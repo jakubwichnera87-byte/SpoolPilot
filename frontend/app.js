@@ -1430,7 +1430,30 @@ function renderSingleSlotCard(slot) {
 
 const ENCLOSED_AMS_TYPES = new Set(["ams_std", "ams_2_pro", "ams_ht"]);
 
-function buildAmsUnitTelemetryBarHtml(groupName, amsTypeRaw, telemetry) {
+function buildAmsHumiditySparklineHtml(amsId, isGood) {
+  const histMap = state.dashboard?.ams_humidity_history;
+  const rawPts = histMap && amsId !== null && amsId !== undefined ? histMap[String(amsId)] : null;
+  if (!Array.isArray(rawPts) || rawPts.length < 2) return "";
+  const pts = rawPts.map(Number).filter((v) => Number.isFinite(v) && v >= 0 && v <= 100);
+  if (pts.length < 2) return "";
+  const minV = Math.min(...pts);
+  const maxV = Math.max(...pts);
+  const span = Math.max(4, maxV - minV);
+  const w = 44;
+  const h = 14;
+  const coords = pts
+    .map((v, idx) => {
+      const x = ((idx / (pts.length - 1)) * (w - 2) + 1).toFixed(1);
+      const y = (h - 2 - ((v - minV) / span) * (h - 4)).toFixed(1);
+      return `${x},${y}`;
+    })
+    .join(" ");
+  const stroke = isGood ? "#10b981" : "#f59e0b";
+  const tip = _t("ams.hum_trend_title", { min: Math.round(minV), max: Math.round(maxV) });
+  return `<span class="ams-badge ams-hum-spark" title="${esc(tip)}" style="display:inline-flex;align-items:center;padding:2px 6px"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="${esc(tip)}"><polyline fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${coords}"/></svg></span>`;
+}
+
+function buildAmsUnitTelemetryBarHtml(groupName, amsTypeRaw, telemetry, amsId = null) {
   const amsType = String(amsTypeRaw || "ams_lite").toLowerCase();
   const isExternal = amsType === "external" || amsType === "none" || groupName === "External";
   if (isExternal) {
@@ -1454,6 +1477,11 @@ function buildAmsUnitTelemetryBarHtml(groupName, amsTypeRaw, telemetry) {
     const valStr = `${Math.round(humPct)}%${idxPart}`;
     const isGood = humPct <= 38;
     badges.push(`<span class="ams-badge ${isGood ? "hum-good" : "hum-warn"}">${esc(_t("ams.humidity", { val: valStr }))}</span>`);
+    const sparkHtml = buildAmsHumiditySparklineHtml(amsId, isGood);
+    if (sparkHtml) badges.push(sparkHtml);
+  } else if (isEnclosedUnit) {
+    const sparkHtml = buildAmsHumiditySparklineHtml(amsId, true);
+    if (sparkHtml) badges.push(sparkHtml);
   }
 
   if (isEnclosedUnit && tel.temp_c !== null && tel.temp_c !== undefined && Number(tel.temp_c) > 0) {
@@ -1622,7 +1650,7 @@ function renderSlots(slots, printerCfg) {
     container.className = "ams-units-stack";
     container.innerHTML = `
       <div class="ams-unit-section">
-        ${buildAmsUnitTelemetryBarHtml(firstUnit.name, firstUnit.amsType, firstUnit.telemetry)}
+        ${buildAmsUnitTelemetryBarHtml(firstUnit.name, firstUnit.amsType, firstUnit.telemetry, firstUnit.slots[0]?.ams_id)}
         <div class="slots-grid">${list.map(renderSingleSlotCard).join("")}</div>
       </div>`;
     return;
@@ -1634,7 +1662,7 @@ function renderSlots(slots, printerCfg) {
     .map(
       (g) => `
       <div class="ams-unit-section">
-        ${buildAmsUnitTelemetryBarHtml(g.name, g.amsType, g.telemetry)}
+        ${buildAmsUnitTelemetryBarHtml(g.name, g.amsType, g.telemetry, g.slots[0]?.ams_id)}
         <div class="slots-grid">${g.slots.map(renderSingleSlotCard).join("")}</div>
       </div>`
     )

@@ -352,7 +352,8 @@ function renderSpoolKeySvg(snapshot, slotMode = "active", customLowGrams = 100) 
   const isVeryDark = hexLuminance(filHex) < 0.12;
   const ringOutline = isVeryDark ? "#94A3B8" : filHex;
   const remG = Math.max(0, Math.round(Number(sp.remaining_g) || 0));
-  const pct = Math.max(4, Math.min(100, Math.round(Number(sp.pct_remaining ?? (remG / 10)) || 0)));
+  const lblW = Math.max(1, Number(sp.label_weight || 1000));
+  const pct = Math.max(4, Math.min(100, Math.round(Number(sp.pct_remaining ?? ((remG / lblW) * 100)) || 0)));
   const isLow = Boolean(sp.low_spool);
   const matTxt = truncateText(sp.material || "PLA", 9);
 
@@ -404,7 +405,8 @@ function renderSpoolEncoderFeedback(snapshot, slotMode = "active", customLowGram
   const filHex = normalizeHex(sp.hex, "#00AE42");
   const barHex = hexLuminance(filHex) < 0.08 ? "#64748B" : filHex;
   const remG = Math.max(0, Math.round(Number(sp.remaining_g) || 0));
-  const pct = Math.max(0, Math.min(100, Math.round(Number(sp.pct_remaining ?? (remG / 10)) || 0)));
+  const lblW = Math.max(1, Number(sp.label_weight || 1000));
+  const pct = Math.max(0, Math.min(100, Math.round(Number(sp.pct_remaining ?? ((remG / lblW) * 100)) || 0)));
   const shortHdr = view.mode === "active" ? "Active" : `AMS ${view.mode.split("_")[1]}`;
 
   return {

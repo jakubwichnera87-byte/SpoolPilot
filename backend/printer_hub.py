@@ -260,6 +260,7 @@ class PrinterHub:
         self._last_gcode_state: str = "OFFLINE"
         self._active_session: ActivePrintSession | None = None
         self._last_rfid_sig: dict[tuple[int, int], str] = {}
+        self._last_hum_logged: dict[int, tuple[float, float | None]] = {}
         self._last_broadcast_mono: float = 0.0
 
         # Runtime (motogodziny) tracking
@@ -1515,6 +1516,46 @@ class PrinterHub:
                     broadcast_ws_cb=self.broadcast_raw,
                 )
 
+    async def _maybe_record_ams_humidity(
+        self,
+        ams_id: int,
+        hum_pct: int | None,
+        hum_idx: int | None,
+        temp_c: float | None,
+    ) -> None:
+        now_m = time.monotonic()
+        prev = self._last_hum_logged.get(ams_id)
+        pct_val = float(hum_pct) if hum_pct is not None else None
+        if prev is not None:
+            prev_ts, prev_pct = prev
+            elapsed = now_m - prev_ts
+            delta_ok = pct_val is not None and prev_pct is not None and abs(pct_val - prev_pct) >= 2.0
+            if elapsed < 600.0 and not delta_ok:
+                return
+        self._last_hum_logged[ams_id] = (now_m, pct_val)
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            conn = await get_db()
+            try:
+                await conn.execute(
+                    "INSERT INTO ams_humidity_history (ams_id, humidity_pct, humidity_idx, temp_c, recorded_at) VALUES (?, ?, ?, ?, ?)",
+                    (ams_id, pct_val, hum_idx, temp_c, now_iso),
+                )
+                await conn.execute(
+                    """
+                    DELETE FROM ams_humidity_history
+                    WHERE ams_id = ? AND id NOT IN (
+                        SELECT id FROM ams_humidity_history WHERE ams_id = ? ORDER BY id DESC LIMIT 500
+                    )
+                    """,
+                    (ams_id, ams_id),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("AMS humidity log skipped: %s", exc)
+
     async def _update_ams_and_trays(self, pr: dict[str, Any]) -> None:
         ams_block = pr.get("ams")
         trays_updated = False
@@ -1533,13 +1574,18 @@ class PrinterHub:
                     except (ValueError, TypeError):
                         ams_id = 0
 
+                    hum_idx = _int_or_none(unit.get("humidity"))
+                    hum_pct = _int_or_none(unit.get("humidity_raw"))
+                    temp_c = _float_or_none(unit.get("temp"))
                     self.state["ams_units_info"][str(ams_id)] = {
                         "id": ams_id,
-                        "humidity_idx": _int_or_none(unit.get("humidity")),
-                        "humidity_pct": _int_or_none(unit.get("humidity_raw")),
-                        "temp_c": _float_or_none(unit.get("temp")),
+                        "humidity_idx": hum_idx,
+                        "humidity_pct": hum_pct,
+                        "temp_c": temp_c,
                         "dry_time_min": int(_int_or_none(unit.get("dry_time")) or 0),
                     }
+                    if (hum_pct is not None and hum_pct > 0) or (hum_idx is not None and hum_idx > 0):
+                        await self._maybe_record_ams_humidity(ams_id, hum_pct, hum_idx, temp_c)
 
                     exist_mask = None
                     if unit.get("tray_exist_bits") is not None:

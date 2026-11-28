@@ -1705,6 +1705,43 @@ async def websocket_endpoint(ws: WebSocket):
         hub.unregister_ws(ws)
 
 
+@app.get("/api/ams/humidity-history")
+async def get_ams_humidity_history(ams_id: int | None = None, limit: int = 48):
+    lim = max(1, min(200, int(limit or 48)))
+    conn = await get_db()
+    try:
+        if ams_id is not None:
+            cur = await conn.execute(
+                "SELECT ams_id, humidity_pct, humidity_idx, temp_c, recorded_at FROM ams_humidity_history WHERE ams_id = ? ORDER BY id DESC LIMIT ?",
+                (int(ams_id), lim),
+            )
+        else:
+            cur = await conn.execute(
+                "SELECT ams_id, humidity_pct, humidity_idx, temp_c, recorded_at FROM ams_humidity_history ORDER BY id DESC LIMIT ?",
+                (lim * 4,),
+            )
+        rows = await cur.fetchall()
+    finally:
+        await conn.close()
+
+    units: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        ak = str(int(r["ams_id"] or 0))
+        lst = units.setdefault(ak, [])
+        if len(lst) < lim:
+            lst.append(
+                {
+                    "humidity_pct": round(float(r["humidity_pct"]), 1) if r["humidity_pct"] is not None else None,
+                    "humidity_idx": int(r["humidity_idx"]) if r["humidity_idx"] is not None else None,
+                    "temp_c": round(float(r["temp_c"]), 1) if r["temp_c"] is not None else None,
+                    "recorded_at": r["recorded_at"],
+                }
+            )
+    for ak in list(units.keys()):
+        units[ak] = list(reversed(units[ak]))
+    return {"ok": True, "units": units}
+
+
 @app.get("/api/dashboard")
 async def get_dashboard(request: Request, lang: str = ""):
     conn = await get_db()
@@ -1827,6 +1864,22 @@ async def get_dashboard(request: Request, lang: str = ""):
         if ai_camera_guard._enabled != ai_en_dash:
             ai_camera_guard.set_enabled(ai_en_dash, ui_lang)
 
+        ams_hum_history: dict[str, list[float]] = {}
+        try:
+            cur_hum = await conn.execute(
+                "SELECT ams_id, humidity_pct FROM ams_humidity_history WHERE humidity_pct IS NOT NULL ORDER BY id DESC LIMIT 120"
+            )
+            tmp_hum: dict[str, list[float]] = {}
+            for hr in await cur_hum.fetchall():
+                ak = str(int(hr["ams_id"] or 0))
+                lst = tmp_hum.setdefault(ak, [])
+                if len(lst) < 24:
+                    lst.append(round(float(hr["humidity_pct"]), 1))
+            for ak, lst in tmp_hum.items():
+                ams_hum_history[ak] = list(reversed(lst))
+        except Exception:
+            ams_hum_history = {}
+
         return {
             "has_configured_printer": printer_row is not None,
             "printer": printer_live_out,
@@ -1835,6 +1888,7 @@ async def get_dashboard(request: Request, lang: str = ""):
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),
             "slots": slots,
+            "ams_humidity_history": ams_hum_history,
             "spools": spools,
             "filament_shopping_list": filament_shopping_list,
             "drying_alerts": drying_alerts,

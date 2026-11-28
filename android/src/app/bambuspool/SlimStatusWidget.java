@@ -42,7 +42,8 @@ public class SlimStatusWidget extends AppWidgetProvider {
         String pctOrState = activePrint ? (d.pct + "% · " + d.etaShort) : d.stateLabel;
         String summary = String.format(
             Locale.US,
-            "🟢 %s · %.0f°/%.0f° · %s",
+            "%s %s · %.0f°/%.0f° · %s",
+            PrinterAppWidget.stateDot(d.state),
             pctOrState,
             d.noz,
             d.bed,

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -37,6 +38,7 @@ DRYING_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 _aumid_registered = False
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def _parse_dt(ts: str | None) -> datetime | None:
@@ -103,7 +105,13 @@ def evaluate_spool_drying(
     preset = get_material_drying_preset(material, settings)
 
     custom_interval = spool_row["dry_interval_days"] if "dry_interval_days" in row_keys else None
-    interval_days = int(custom_interval) if custom_interval is not None else int(preset["default_days"])
+    parsed_custom_interval: int | None = None
+    if custom_interval is not None and str(custom_interval).strip() != "":
+        try:
+            parsed_custom_interval = int(float(custom_interval))
+        except (ValueError, TypeError):
+            parsed_custom_interval = None
+    interval_days = parsed_custom_interval if parsed_custom_interval is not None else int(preset["default_days"])
 
     last_dried_at = spool_row["last_dried_at"] if "last_dried_at" in row_keys else None
     last_dried_temp = spool_row["last_dried_temp"] if "last_dried_temp" in row_keys else None
@@ -245,7 +253,7 @@ def evaluate_spool_drying(
         "last_dried_hours": eff_last_dried_hours,
         "days_since_dried": days_since_dried,
         "interval_days": interval_days,
-        "custom_interval_days": int(custom_interval) if custom_interval is not None else None,
+        "custom_interval_days": parsed_custom_interval,
         "hygroscopic": preset["hygroscopic"],
         "hygroscopic_tier": preset.get("tier", "low"),
         "recommended_temp_c": preset["temp_c"],
@@ -365,8 +373,10 @@ def _is_hhmm_in_window(now_minutes: int, start_hhmm: str, end_hhmm: str) -> bool
     try:
         sh, sm = (int(x) for x in start_hhmm.strip().split(":", 1))
         eh, em = (int(x) for x in end_hhmm.strip().split(":", 1))
-        start_m = (sh % 24) * 60 + (sm % 60)
-        end_m = (eh % 24) * 60 + (em % 60)
+        if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+            return False
+        start_m = sh * 60 + sm
+        end_m = eh * 60 + em
     except Exception:
         return False
     if start_m == end_m:
@@ -387,7 +397,12 @@ def is_quiet_hours_active(settings: dict[str, Any] | None, now_dt: datetime | No
 
 def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime | None = None) -> float:
     s = settings or {}
-    day_rate = max(0.0, float(s.get("energy_cost_per_kwh") or 1.15))
+    try:
+        raw_day = s.get("energy_cost_per_kwh")
+        day_val = float(raw_day if raw_day not in (None, "") else 1.15)
+        day_rate = max(0.0, day_val) if math.isfinite(day_val) else 1.15
+    except (ValueError, TypeError):
+        day_rate = 1.15
     night_raw = s.get("energy_night_rate_kwh")
     if night_raw is None or str(night_raw).strip() == "":
         return day_rate
@@ -395,7 +410,10 @@ def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime 
     if not night_enabled:
         return day_rate
     try:
-        night_rate = max(0.0, float(night_raw))
+        night_val = float(night_raw)
+        if not math.isfinite(night_val):
+            return day_rate
+        night_rate = max(0.0, night_val)
     except (ValueError, TypeError):
         return day_rate
     dt = now_dt or datetime.now()
@@ -468,7 +486,9 @@ async def emit_notification(
     ntfy_topic = settings.get("ntfy_topic") or ""
     discord_url = settings.get("discord_webhook_url") or ""
     if (ntfy_topic.strip() or discord_url.strip()) and (not quiet_muted or force_deliver):
-        asyncio.create_task(_send_external_pushes(title, body, severity, ntfy_topic, discord_url))
+        t = asyncio.create_task(_send_external_pushes(title, body, severity, ntfy_topic, discord_url))
+        _BACKGROUND_TASKS.add(t)
+        t.add_done_callback(_BACKGROUND_TASKS.discard)
 
     logger.info("Notification [%s/%s]: %s — %s", category, severity, title, body)
     return notif_obj

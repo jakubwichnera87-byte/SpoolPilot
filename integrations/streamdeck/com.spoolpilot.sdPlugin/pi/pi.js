@@ -49,12 +49,14 @@ function populateFormFields() {
 
   const lowInp = document.getElementById("inp-low-grams");
   if (lowInp) {
-    lowInp.value = Number(actionSettings.lowSpoolGrams || 100);
+    const rawLow = Number(actionSettings.lowSpoolGrams);
+    lowInp.value = Number.isFinite(rawLow) && rawLow >= 10 ? rawLow : 100;
   }
 
   const holdRange = document.getElementById("rng-hold-ms");
   const holdLbl = document.getElementById("lbl-hold-sec");
-  const ms = Number(actionSettings.holdDurationMs || 1200);
+  const rawMs = Number(actionSettings.holdDurationMs);
+  const ms = Number.isFinite(rawMs) && rawMs >= 500 ? rawMs : 1200;
   if (holdRange) holdRange.value = String(ms);
   if (holdLbl) holdLbl.textContent = (ms / 1000).toFixed(1) + " s";
 }

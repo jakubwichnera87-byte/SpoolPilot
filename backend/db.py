@@ -403,6 +403,16 @@ CREATE TABLE IF NOT EXISTS deleted_cloud_spools (
     cloud_spool_id INTEGER PRIMARY KEY,
     deleted_at TEXT DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS ams_humidity_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ams_id INTEGER NOT NULL DEFAULT 0,
+    humidity_pct REAL,
+    humidity_idx INTEGER,
+    temp_c REAL,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ams_hum_ams_id ON ams_humidity_history(ams_id, id DESC);
 """
 
 TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {

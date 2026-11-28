@@ -69,8 +69,12 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
             # 1. Parse Metadata/slice_info.config
             if "Metadata/slice_info.config" in names and zf.getinfo("Metadata/slice_info.config").file_size <= 16 * 1024 * 1024:
                 xml_text = zf.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
-                root = ET.fromstring(xml_text)
-                plates = root.findall(".//plate")
+                try:
+                    root = ET.fromstring(xml_text)
+                except ET.ParseError as exc:
+                    logger.warning("Malformed Metadata/slice_info.config in %s: %s", file_path, exc)
+                    root = None
+                plates = root.findall(".//plate") if root is not None else []
                 selected_plates = plates
                 if wanted_plate is not None and len(plates) > 1:
                     matched = [p for p in plates if _read_plate_idx(p) == wanted_plate]

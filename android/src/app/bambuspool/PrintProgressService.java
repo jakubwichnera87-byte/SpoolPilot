@@ -253,7 +253,7 @@ public class PrintProgressService extends Service {
             return START_STICKY;
         }
 
-        if (!running) {
+        if (ACTION_START_OR_RECONNECT.equals(act) || !running) {
             startMqttBackground();
         } else if (!serial.isEmpty()) {
             publishRequest(serial, "{\"pushing\":{\"sequence_id\":\"2\",\"command\":\"pushall\"}}");
@@ -389,6 +389,12 @@ public class PrintProgressService extends Service {
 
                 if (serial.isEmpty()) {
                     notifyUiStatus("disconnected", "Waiting for printer setup");
+                    if (uiListener == null && !previewForced) {
+                        running = false;
+                        try { stopForeground(true); } catch (Exception ignored) {}
+                        try { stopSelf(); } catch (Exception ignored) {}
+                        break;
+                    }
                     Thread.sleep(10000);
                     continue;
                 }
@@ -551,7 +557,7 @@ public class PrintProgressService extends Service {
                                 ? ((jobName.isEmpty() ? "Model" : jobName) + " gotowy. Czekam aż stół ostygnie poniżej " + Math.round(bedTargetCooldownC) + "°C.")
                                 : ((jobName.isEmpty() ? "Model" : jobName) + " finished. Waiting for build plate to cool ≤ " + Math.round(bedTargetCooldownC) + "°C.")
                         );
-                    } else if (("RUNNING".equals(lastState) || "PREPARE".equals(lastState)) && "FAILED".equals(ns)) {
+                    } else if (("RUNNING".equals(lastState) || "PREPARE".equals(lastState) || "PAUSE".equals(lastState)) && "FAILED".equals(ns)) {
                         etaMin = 0;
                         boolean pl = isPolishPref();
                         fireHighAlert(
@@ -648,7 +654,7 @@ public class PrintProgressService extends Service {
     private Notification buildProgressNotification() {
         boolean pl = isPolishPref();
         boolean isPrint = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
-        boolean isCooling = !isPrint && ("FINISH".equals(gcodeState) || bedCooldownArmed) && bedTemp > bedTargetCooldownC;
+        boolean isCooling = !isPrint && ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState)) && bedCooldownArmed && bedTemp > bedTargetCooldownC;
 
         String title;
         String detail;

@@ -786,47 +786,84 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             sendToJs("window.onNativeNfcWriteResult && window.onNativeNfcWriteResult(" + ok + ", " + writeId + ")");
             return;
         }
+        Ndef ndef = null;
         try {
-            Ndef ndef = Ndef.get(tag);
+            ndef = Ndef.get(tag);
             if (ndef != null) {
                 ndef.connect();
                 NdefMessage msg = ndef.getNdefMessage();
-                ndef.close();
-                int sid = parseSpoolIdFromNdef(msg);
-                if (sid > 0) {
-                    pendingSpoolDeepLinkId = sid;
-                    flushPendingDeepLinks();
+                if (msg != null) {
+                    int sid = parseSpoolIdFromNdef(msg);
+                    if (sid > 0) {
+                        pendingSpoolDeepLinkId = sid;
+                        flushPendingDeepLinks();
+                    } else {
+                        for (NdefRecord r : msg.getRecords()) {
+                            Uri u = r.toUri();
+                            if (u != null) {
+                                String full = u.toString();
+                                if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?") || full.endsWith("/pair")) {
+                                    pendingPairUri = full;
+                                    flushPendingDeepLinks();
+                                    break;
+                                } else if (full.startsWith("spoolpilot://scan") || full.startsWith("bambuspool://scan")) {
+                                    pendingActionShortcut = "scan_label";
+                                    flushPendingDeepLinks();
+                                    break;
+                                } else if (full.startsWith("spoolpilot://tab/") || full.startsWith("bambuspool://tab/")) {
+                                    String rawTab = full.substring(full.indexOf("://tab/") + 7).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+                                    if (!rawTab.isEmpty()) {
+                                        pendingTabShortcut = rawTab;
+                                        flushPendingDeepLinks();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            if (ndef != null) {
+                try { ndef.close(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     private boolean writeSpoolNdefToTag(Tag tag, int spoolId) {
+        Ndef ndef = null;
+        NdefFormatable fmt = null;
         try {
             NdefRecord uriRec = NdefRecord.createUri("spoolpilot://spool/" + spoolId);
             NdefRecord aarRec = NdefRecord.createApplicationRecord(getPackageName());
             NdefMessage msg = new NdefMessage(new NdefRecord[]{uriRec, aarRec});
 
-            Ndef ndef = Ndef.get(tag);
+            ndef = Ndef.get(tag);
             if (ndef != null) {
                 ndef.connect();
                 if (!ndef.isWritable() || ndef.getMaxSize() < msg.toByteArray().length) {
-                    ndef.close();
                     return false;
                 }
                 ndef.writeNdefMessage(msg);
-                ndef.close();
                 return true;
             } else {
-                NdefFormatable fmt = NdefFormatable.get(tag);
+                fmt = NdefFormatable.get(tag);
                 if (fmt != null) {
                     fmt.connect();
                     fmt.format(msg);
-                    fmt.close();
                     return true;
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            if (ndef != null) {
+                try { ndef.close(); } catch (Exception ignored) {}
+            }
+            if (fmt != null) {
+                try { fmt.close(); } catch (Exception ignored) {}
+            }
+        }
         return false;
     }
 
@@ -835,9 +872,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
             String sharedTxt = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (sharedTxt != null && !sharedTxt.isEmpty()) {
+            if (sharedTxt != null && !sharedTxt.trim().isEmpty()) {
                 Matcher m = Pattern.compile("https?://[^\\s\"<>]+").matcher(sharedTxt);
-                pendingSharedUrl = m.find() ? m.group(0) : sharedTxt.trim();
+                if (m.find()) {
+                    pendingSharedUrl = m.group(0).replaceAll("[.,;:!?\\)\\]]+$", "");
+                } else {
+                    pendingSharedUrl = sharedTxt.trim();
+                }
                 return;
             }
         }
@@ -845,7 +886,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         Uri data = intent.getData();
         if (data != null) {
             String full = data.toString();
-            if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?")) {
+            if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?") || full.endsWith("/pair")) {
                 pendingPairUri = full;
                 return;
             }
@@ -854,11 +895,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 return;
             }
             if (full.startsWith("spoolpilot://tab/")) {
-                pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[^a-z]", "");
+                pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
                 return;
             }
             if (full.startsWith("bambuspool://tab/")) {
-                pendingTabShortcut = full.substring("bambuspool://tab/".length()).replaceAll("[^a-z]", "");
+                pendingTabShortcut = full.substring("bambuspool://tab/".length()).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
                 return;
             }
             int sid = parseSpoolIdFromUri(full);

@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import shutil
 import sqlite3
@@ -501,7 +502,7 @@ def _build_backup_zip_sync(
     ts_slug = datetime.now().strftime("%Y%m%d_%H%M%S")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     zip_name = f"BambuSpool_Backup_{ts_slug}.zip"
-    staged_db = staging_dir / f"snap_{ts_slug}.db"
+    staged_db = staging_dir / f"snap_{ts_slug}_{os.getpid()}.db"
     staged_zip = staging_dir / zip_name
 
     # 1. Atomic SQLite online backup snapshot (100% WAL-safe)
@@ -896,8 +897,8 @@ def _restore_db_sync(
                             expected_sha = manifest.get("db_sha256")
                             if expected_sha and _sha256_file(staged_db) != expected_sha:
                                 return {"ok": False, "error": "Suma kontrolna SHA-256 bazy w archiwum jest nieprawidłowa!"}
-                        except Exception:
-                            pass
+                        except (ValueError, UnicodeDecodeError) as m_err:
+                            return {"ok": False, "error": f"Uszkodzony manifest.json w archiwum kopii: {m_err}"}
                     # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
                     data_root = live_db_path.parent.resolve()
                     allowed_media_roots = [(data_root / "thumbnails").resolve(), (data_root / "photos").resolve()]
@@ -1099,6 +1100,9 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 imported_printers += 1
 
         if spools_in:
+            if not printers_in:
+                conn.execute("DELETE FROM slot_assignments")
+                conn.execute("UPDATE printers SET mounted_spool_id = NULL")
             conn.execute("DELETE FROM spools")
             for sp in spools_in:
                 if not isinstance(sp, dict):
@@ -1106,11 +1110,14 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 raw_rgba = str(sp.get("rgba") or sp.get("color_hex") or sp.get("hex") or "00AE42FF").lstrip("#").upper()
                 if len(raw_rgba) == 6:
                     raw_rgba += "FF"
-                lw = float(sp.get("label_weight") or 1000.0)
+                raw_lw = float(sp.get("label_weight") or 1000.0)
+                lw = raw_lw if (math.isfinite(raw_lw) and raw_lw > 0) else 1000.0
                 if sp.get("weight_used") is not None:
-                    wu = max(0.0, float(sp.get("weight_used") or 0.0))
+                    raw_wu = float(sp.get("weight_used") or 0.0)
+                    wu = max(0.0, raw_wu) if math.isfinite(raw_wu) else 0.0
                 elif sp.get("remaining_g") is not None:
-                    wu = max(0.0, lw - float(sp.get("remaining_g") or 0.0))
+                    raw_rem = float(sp.get("remaining_g") or 0.0)
+                    wu = max(0.0, lw - raw_rem) if math.isfinite(raw_rem) else 0.0
                 else:
                     wu = 0.0
                 conn.execute(

@@ -968,6 +968,13 @@ async def _cached_multi_engine_stream(
                 merged.append(dict(lst[i]))
 
     if merged:
+        if len(_REC_LIVE_CACHE) >= 128:
+            expired = [k for k, (ts, _) in _REC_LIVE_CACHE.items() if (now_m - ts) >= _REC_CACHE_TTL_SEC]
+            for ek in expired:
+                _REC_LIVE_CACHE.pop(ek, None)
+            while len(_REC_LIVE_CACHE) >= 128:
+                oldest_k = min(_REC_LIVE_CACHE, key=lambda k: _REC_LIVE_CACHE[k][0])
+                _REC_LIVE_CACHE.pop(oldest_k, None)
         _REC_LIVE_CACHE[ckey] = (now_m, merged)
     return merged
 
@@ -1331,7 +1338,7 @@ async def get_personalized_recommendations(
     q_recent_2 = top_t4["queries"][rng_idx % len(top_t4["queries"])]
 
     top_quest = rpg["next_best_quests"][0] if rpg["next_best_quests"] else {
-        "title": "Mistrz Wielokoloru AMS",
+        "title": "Mistrz Wielokoloru AMS" if is_pl else "AMS Multicolor Master",
         "xp": 220,
         "search_query": "multicolor ams coaster sign",
     }

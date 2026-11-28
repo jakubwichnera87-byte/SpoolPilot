@@ -80,6 +80,20 @@ public class PrinterAppWidget extends AppWidgetProvider {
         }
     }
 
+    static int safeReadableTextColor(int colorInt, int darkBgFallback) {
+        int r = Color.red(colorInt);
+        int g = Color.green(colorInt);
+        int b = Color.blue(colorInt);
+        double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        return lum < 75.0 ? darkBgFallback : colorInt;
+    }
+
+    static String stateDot(String state) {
+        if ("FAILED".equals(state)) return "🔴";
+        if ("PAUSE".equals(state)) return "🟡";
+        return "🟢";
+    }
+
     static WidgetData loadWidgetData(Context context) {
         WidgetData d = new WidgetData();
         JSONObject snap = MqttHelper.loadLiveSnapshot(context);
@@ -106,8 +120,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
         int eta = snap.optInt("eta", 0);
         d.noz = snap.optDouble("noz", 0.0);
         d.bed = snap.optDouble("bed", 0.0);
-        double coolTargetC = snap.optDouble("bedTargetCooldownC", 38.0);
-        if (coolTargetC <= 0.0) coolTargetC = 38.0;
+        double settingsCoolC = st != null ? st.optDouble("bed_cooled_temp_c", 35.0) : 35.0;
+        double coolTargetC = snap.optDouble("bedTargetCooldownC", settingsCoolC);
+        if (coolTargetC <= 0.0) coolTargetC = 35.0;
 
         d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
 
@@ -281,15 +296,23 @@ public class PrinterAppWidget extends AppWidgetProvider {
 
     public static void triggerWidgetRefresh(Context context) {
         if (!PrintProgressService.requestPushAllStatic()) {
+            boolean hasPrinter = false;
             try {
-                Intent svc = new Intent(context, PrintProgressService.class);
-                svc.setAction(PrintProgressService.ACTION_PUSHALL);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(svc);
-                } else {
-                    context.startService(svc);
-                }
+                JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(context));
+                JSONObject pr = store.optJSONObject("printer");
+                hasPrinter = pr != null && !pr.optString("serial_number", "").trim().isEmpty();
             } catch (Exception ignored) {}
+            if (hasPrinter) {
+                try {
+                    Intent svc = new Intent(context, PrintProgressService.class);
+                    svc.setAction(PrintProgressService.ACTION_PUSHALL);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(svc);
+                    } else {
+                        context.startService(svc);
+                    }
+                } catch (Exception ignored) {}
+            }
         }
         updateAllWidgets(context);
     }
@@ -323,7 +346,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
 
         for (int id : ids) {
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_printer);
-            rv.setTextViewText(R.id.w_title, "🟢 " + d.printerName);
+            rv.setTextViewText(R.id.w_title, stateDot(d.state) + " " + d.printerName);
             rv.setTextViewText(R.id.w_state, d.stateLabel);
             rv.setTextColor(R.id.w_state, d.stateColor);
             rv.setTextViewText(R.id.w_job, d.jobLabel);

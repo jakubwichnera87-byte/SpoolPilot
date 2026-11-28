@@ -23,11 +23,12 @@ import base64
 import io
 import json
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-from PIL import Image, ImageChops, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat, UnidentifiedImageError
 
 from .camera_stream import camera_broadcaster
 from .db import PHOTOS_DIR, ensure_dirs, get_all_settings, get_data_dir, get_db
@@ -171,8 +172,28 @@ class AICameraGuard:
 
     def _analyze_cv_sync(self, jpeg_bytes: bytes, is_printing: bool, lang: str = "en") -> dict[str, Any]:
         is_pl = str(lang or "en").strip().lower() == "pl"
-        img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
-        gray = img.resize((320, 180), Image.Resampling.BILINEAR).convert("L")
+        try:
+            img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
+            gray = img.resize((320, 180), Image.Resampling.BILINEAR).convert("L")
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            logger.warning("AI Guard received corrupt/unreadable camera frame: %s", exc)
+            bad_msg = (
+                "Odebrano uszkodzoną klatkę z kamery (błąd dekodowania obrazu)."
+                if is_pl
+                else "Received corrupt/unreadable camera frame (image decode failed)."
+            )
+            return {
+                "invalid_frame": True,
+                "dark_frame": False,
+                "status": "ok",
+                "engine": "cv_v2",
+                "spaghetti_score": 0.0,
+                "blob_score": 0.0,
+                "diagonal_chaos_pct": 0.0,
+                "confidence": 0.0,
+                "summary": bad_msg,
+                "summary_pl": bad_msg,
+            }
 
         mean_luma = ImageStat.Stat(gray).mean[0]
         if mean_luma < 16.0:
@@ -460,6 +481,8 @@ class AICameraGuard:
 
         loop = asyncio.get_running_loop()
         cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing, lang)
+        if cv_res.get("invalid_frame"):
+            return {"ok": False, "error": cv_res["summary"]}
 
         # Auto-LED illumination for Bambu chambers; gracefully skipped on non-LED drivers or when disabled
         if cv_res.get("dark_frame") and auto_light and supports_led and not was_light_on and (manual_trigger or self._enabled):
@@ -469,11 +492,16 @@ class AICameraGuard:
                     await asyncio.sleep(2.2)
                     lit_frame = await self._capture_frame(hub, prow)
                     if lit_frame:
-                        frame = lit_frame
-                        cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing, lang)
+                        lit_res = await loop.run_in_executor(None, self._analyze_cv_sync, lit_frame, is_printing, lang)
+                        if not lit_res.get("invalid_frame"):
+                            frame = lit_frame
+                            cv_res = lit_res
             finally:
                 if turned_light_on_temp:
-                    await hub.set_chamber_light(False)
+                    try:
+                        await hub.set_chamber_light(False)
+                    except Exception:
+                        pass
 
         if not manual_trigger and not self._enabled:
             return self.set_enabled(False, lang)
@@ -509,7 +537,13 @@ class AICameraGuard:
         else:
             self._last_gemini_error = None
 
-        threshold = float(settings.get("ai_guard_sensitivity") or 72.0)
+        try:
+            threshold = float(settings.get("ai_guard_sensitivity") or 72.0)
+            if not math.isfinite(threshold):
+                threshold = 72.0
+        except (ValueError, TypeError):
+            threshold = 72.0
+        threshold = max(10.0, min(99.0, threshold))
         conf = float(result["confidence"])
         if conf >= threshold and (
             not is_printing
@@ -525,7 +559,7 @@ class AICameraGuard:
         photo_filename = None
 
         if manual_trigger or result["status"] in ("warning", "alert"):
-            photo_filename = f"aiguard_{now_dt.strftime('%Y%m%d_%H%M%S')}.jpg"
+            photo_filename = f"aiguard_{now_dt.strftime('%Y%m%d_%H%M%S_%f')}.jpg"
             photos_dir = get_data_dir() / "photos"
             photos_dir.mkdir(parents=True, exist_ok=True)
             (photos_dir / photo_filename).write_bytes(frame)

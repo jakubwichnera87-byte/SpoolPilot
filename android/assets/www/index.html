@@ -11,10 +11,11 @@
       --danger: #ef4444; --cloud: #38bdf8; --slate: #94a3b8;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-    body { font-family: -apple-system, Roboto, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 11px 11px 92px; font-variant-numeric: tabular-nums; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 6px; }
-    .title { font-weight: 800; font-size: 0.98rem; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-    .badge { font-size: 0.64rem; padding: 3px 7px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.18); color: #4ade80; display: inline-flex; align-items: center; gap: 3px; }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    body { font-family: -apple-system, Roboto, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 11px 11px calc(92px + env(safe-area-inset-bottom, 0px)); font-variant-numeric: tabular-nums; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 6px; flex-wrap: wrap; }
+    .title { font-weight: 800; font-size: 0.98rem; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+    .badge { font-size: 0.64rem; padding: 3px 7px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.18); color: #4ade80; display: inline-flex; align-items: center; gap: 3px; max-width: 100%; }
     .badge.warn { background: rgba(245,158,11,0.2); color: #fcd34d; }
     .badge.off { background: rgba(239,68,68,0.2); color: #fca5a5; }
     .badge.info { background: rgba(56,189,248,0.2); color: #7dd3fc; }
@@ -22,9 +23,9 @@
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
     .muted { color: var(--muted); font-size: 0.75rem; line-height: 1.38; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
     .kpi { background: var(--elev); border-radius: 11px; padding: 9px 10px; min-width: 0; }
     .kpi-v { font-size: 1.06rem; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .bar { height: 8px; background: #090d12; border-radius: 99px; overflow: hidden; margin: 7px 0; }
@@ -50,7 +51,7 @@
     .bnav button { background: none; border: none; color: var(--muted); font-size: 0.65rem; font-weight: 700; min-height: 52px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; transition: background .15s, color .15s; }
     .bnav button span.ico { font-size: 1.15rem; line-height: 1.1; }
     .bnav button.act { color: #4ade80; background: rgba(0,174,66,0.14); }
-    .mob-fab { position: fixed; right: 16px; bottom: 72px; width: 54px; height: 54px; border-radius: 50%; border: 1px solid rgba(74,222,128,0.65); background: var(--accent); color: #fff; font-size: 1.35rem; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4); z-index: 48; cursor: pointer; }
+    .mob-fab { position: fixed; right: 16px; bottom: calc(68px + env(safe-area-inset-bottom, 0px)); width: 54px; height: 54px; border-radius: 50%; border: 1px solid rgba(74,222,128,0.65); background: var(--accent); color: #fff; font-size: 1.35rem; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4); z-index: 48; cursor: pointer; }
     .mob-fab:active { transform: scale(0.94); }
     .mob-upd-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 9px 11px; margin-bottom: 9px; border-radius: 12px; background: rgba(0,174,66,0.12); border: 1px solid rgba(74,222,128,0.5); font-size: 0.78rem; font-weight: 700; }
     .mob-upd-banner.alpha-mode { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.55); }
@@ -3060,59 +3061,88 @@
     }
 
     // Replays ALL queued offline operations idempotently (`op_id` + `client_temp_id` remapping + `ts` stale guard)!
+    let _flushPendingOpsPromise = null;
     async function flushPendingOpsToPc(force = false) {
       if (!Array.isArray(store.pending_ops) || !store.pending_ops.length) return true;
-      const batchKinds = new Set([
-        "dry", "dry_snooze", "weigh", "slot", "maint_done", "spool_delete",
-        "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct"
-      ]);
-      const batchOps = [];
-      const customOps = [];
-      store.pending_ops.forEach(op => {
-        if (!op.op_id) op.op_id = makeMobOpId();
-        if (!op.ts && op._ts) op.ts = new Date(op._ts).toISOString();
-        if (
-          batchKinds.has(op.kind)
-          || ((op.kind === "spool_create" || op.kind === "spool_update") && op.spool_data && typeof op.spool_data === "object")
-        ) {
-          batchOps.push(op);
-        } else {
-          customOps.push(op);
-        }
-      });
+      if (_flushPendingOpsPromise) return _flushPendingOpsPromise;
+      _flushPendingOpsPromise = (async () => {
+        const snapshotOps = store.pending_ops.slice();
+        const queuedIds = new Set(snapshotOps.map(o => o.op_id).filter(Boolean));
+        const batchKinds = new Set([
+          "dry", "dry_snooze", "weigh", "slot", "maint_done", "spool_delete",
+          "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct"
+        ]);
+        const batchOps = [];
+        const customOps = [];
+        snapshotOps.forEach(op => {
+          if (!op.op_id) op.op_id = makeMobOpId();
+          queuedIds.add(op.op_id);
+          if (!op.ts && op._ts) op.ts = new Date(op._ts).toISOString();
+          if (
+            batchKinds.has(op.kind)
+            || ((op.kind === "spool_create" || op.kind === "spool_update") && op.spool_data && typeof op.spool_data === "object")
+          ) {
+            batchOps.push(op);
+          } else {
+            customOps.push(op);
+          }
+        });
 
-      const failedOps = [];
-      if (batchOps.length) {
-        const rb = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps }, { force });
-        if (!rb || !rb.ok) {
-          failedOps.push(...batchOps);
-        } else {
-          try {
-            const parsed = JSON.parse(rb.body || "{}");
-            const idMap = parsed.id_map || {};
-            Object.keys(idMap).forEach(tmpK => {
-              const realId = Number(idMap[tmpK]);
-              const tmpId = Number(tmpK);
-              if (realId > 0 && tmpId !== realId) {
-                (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
-                (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
-              }
-            });
-          } catch (_) {}
+        const failedOps = [];
+        const idMap = {};
+        if (batchOps.length) {
+          const rb = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps }, { force });
+          if (!rb || !rb.ok) {
+            failedOps.push(...batchOps);
+          } else {
+            try {
+              const parsed = JSON.parse(rb.body || "{}");
+              Object.assign(idMap, parsed.id_map || {});
+              Object.keys(idMap).forEach(tmpK => {
+                const realId = Number(idMap[tmpK]);
+                const tmpId = Number(tmpK);
+                if (realId > 0 && tmpId !== realId) {
+                  (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
+                  (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
+                  if (store.printer && Number(store.printer.mounted_spool_id) === tmpId) {
+                    store.printer.mounted_spool_id = realId;
+                  }
+                  (store.printers_list || []).forEach(pr => {
+                    if (pr && Number(pr.mounted_spool_id) === tmpId) pr.mounted_spool_id = realId;
+                  });
+                }
+              });
+            } catch (_) {}
+          }
         }
-      }
-      for (const cop of customOps) {
-        const m = cop._method || "POST";
-        const p = cop._path || "";
-        if (!p) continue;
-        const rc = await callPcIfReachable(m, p, cop._payload || null, { force });
-        if (!rc || (!rc.ok && rc.status !== 404)) {
-          failedOps.push(cop);
+        for (const cop of customOps) {
+          const m = cop._method || "POST";
+          const p = cop._path || "";
+          if (!p) continue;
+          const rc = await callPcIfReachable(m, p, cop._payload || null, { force });
+          if (!rc || (!rc.ok && rc.status !== 404 && rc.status !== 400 && rc.status !== 422)) {
+            failedOps.push(cop);
+          }
         }
+        // Preserve any new ops pushed while flush was in-flight, and remap temp IDs
+        const newlyAdded = (store.pending_ops || []).filter(o => o.op_id && !queuedIds.has(o.op_id));
+        const combined = [...failedOps, ...newlyAdded];
+        if (Object.keys(idMap).length) {
+          combined.forEach(op => {
+            if (op.spool_id != null && idMap[String(op.spool_id)]) {
+              op.spool_id = Number(idMap[String(op.spool_id)]);
+            }
+          });
+        }
+        store.pending_ops = combined;
+        persist();
+        return combined.length === 0;
+      })();
+      try {
+        return await _flushPendingOpsPromise;
+      } finally {
+        _flushPendingOpsPromise = null;
       }
-      store.pending_ops = failedOps;
-      persist();
-      return failedOps.length === 0;
     }
 
     function normalizeBookmarkEntry(b) {
@@ -4751,7 +4781,7 @@
     }
 
     // --- NFC / Spool Action Bottom-Sheet (Weigh + Dry + 3d Snooze + QR) ---
-    window.onNativeSpoolScanned = (spoolId) => { vibrateIfEnabled(); openSpoolSheet(Number(spoolId)); };
+    window.onNativeSpoolScanned = (spoolId) => { vibrateIfEnabled(); mobTab("spools"); openSpoolSheet(Number(spoolId)); };
     window.onNativeNfcWriteResult = (ok, spoolId) => {
       document.getElementById("sm-nfc-wait").classList.add("hidden");
       vibrateIfEnabled();
@@ -4762,7 +4792,12 @@
 
     function openSpoolSheet(spoolId) {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
-      if (!sp) return;
+      if (!sp) {
+        alert(isMobPl()
+          ? `Nie znaleziono szpuli #${spoolId} w pamięci telefonu — zsynchronizuj z PC lub sprawdź archiwum.`
+          : `Spool #${spoolId} not found on this device — sync with PC or check archived spools.`);
+        return;
+      }
       activeSpoolModalId = Number(sp.id);
       const labelW = Number(sp.label_weight || 1000);
       const tareW = Number(sp.core_weight || 250);
@@ -9186,7 +9221,8 @@
     }
 
     async function pullSilentBundleFromPc() {
-      await flushPendingOpsToPc();
+      const allFlushed = await flushPendingOpsToPc();
+      if (!allFlushed) return;
       const res = await callPcIfReachable("GET", "/api/mobile/bundle", null);
       if (res && res.ok) {
         try {
@@ -9846,7 +9882,12 @@
         await syncBambuCloudNow(false, true);
         return;
       }
-      mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
+      try {
+        mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
+      } catch (e) {
+        alert(isMobPl() ? "Błąd odpowiedzi z PC (nieprawidłowy JSON)." : "Invalid response from PC server (expected JSON).");
+        return;
+      }
       if (allFlushed) store.pending_ops = [];
       persist(true);
       applyMobLang(getMobLang());

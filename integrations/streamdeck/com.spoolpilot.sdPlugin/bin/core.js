@@ -65,7 +65,10 @@ class Rfc6455WebSocketClient extends EventEmitter {
       .update(wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
       .digest("base64");
 
-    const opts = { host, port, servername: host };
+    const opts = { host, port };
+    if (isSecure && !net.isIP(host)) {
+      opts.servername = host;
+    }
     const sock = isSecure ? tls.connect(opts) : net.connect(opts);
     this.socket = sock;
     sock.setNoDelay(true);
@@ -134,6 +137,11 @@ class Rfc6455WebSocketClient extends EventEmitter {
         if (this._buffer.length < 10) return;
         payloadLen = Number(this._buffer.readBigUInt64BE(2));
         offset = 10;
+      }
+      if (!Number.isFinite(payloadLen) || payloadLen < 0 || payloadLen > 16 * 1024 * 1024) {
+        this.emit("error", new Error("WebSocket frame too large"));
+        this.close();
+        return;
       }
 
       const maskLen = masked ? 4 : 0;
@@ -397,6 +405,7 @@ class SpoolPilotStreamDeckPlugin {
     this.backendWs = null;
     this.backendWsUrl = "";
     this.backendReconnectTimer = null;
+    this._startDelayTimer = null;
     this.pollTimer = null;
     this.flashTimer = null;
     this.flashPhase = 0;
@@ -413,6 +422,7 @@ class SpoolPilotStreamDeckPlugin {
     this.instances = new Map();
     // context -> { startedAt, intervalId, timeoutId, triggered, durationMs }
     this.pauseHolds = new Map();
+    this._noticeTimers = new Map();
     this.inspectingAi = false;
 
     this.snapshot = {
@@ -432,7 +442,8 @@ class SpoolPilotStreamDeckPlugin {
     if (this.sdPort && !this.sendToHostFn) {
       this._connectStreamDeckHost();
       // Give Stream Deck host 180ms to deliver didReceiveGlobalSettings before first poll
-      setTimeout(() => {
+      this._startDelayTimer = setTimeout(() => {
+        this._startDelayTimer = null;
         if (!this.stopped && !this.pollTimer) this._startBackendLoop();
       }, 180);
     } else {
@@ -448,9 +459,26 @@ class SpoolPilotStreamDeckPlugin {
 
   stop() {
     this.stopped = true;
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    if (this.flashTimer) clearInterval(this.flashTimer);
-    if (this.backendReconnectTimer) clearTimeout(this.backendReconnectTimer);
+    if (this._startDelayTimer) {
+      clearTimeout(this._startDelayTimer);
+      this._startDelayTimer = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.flashTimer) {
+      clearInterval(this.flashTimer);
+      this.flashTimer = null;
+    }
+    if (this.backendReconnectTimer) {
+      clearTimeout(this.backendReconnectTimer);
+      this.backendReconnectTimer = null;
+    }
+    for (const t of this._noticeTimers.values()) {
+      clearTimeout(t);
+    }
+    this._noticeTimers.clear();
     for (const ctx of this.pauseHolds.keys()) {
       this._clearPauseHold(ctx);
     }
@@ -527,7 +555,7 @@ class SpoolPilotStreamDeckPlugin {
           this.snapshot = snap;
           this.renderAllInstances();
           this._broadcastStatusToPI();
-          if (urlChanged || !this.backendWs || this.backendWs.readyState !== 1) {
+          if (urlChanged || !this.backendWs || (this.backendWs.readyState !== 0 && this.backendWs.readyState !== 1)) {
             this._connectBackendWebSocket(cand);
           }
           return true;
@@ -558,7 +586,7 @@ class SpoolPilotStreamDeckPlugin {
     if (this.stopped) return;
     const wsScheme = baseUrl.startsWith("https://") ? "wss://" : "ws://";
     const wsTarget = wsScheme + baseUrl.replace(/^https?:\/\//i, "") + "/ws";
-    if (this.backendWs && this.backendWs.readyState === 1 && this.backendWsUrl === wsTarget) {
+    if (this.backendWs && (this.backendWs.readyState === 0 || this.backendWs.readyState === 1) && this.backendWsUrl === wsTarget) {
       return;
     }
     if (this.backendWs) {
@@ -571,6 +599,7 @@ class SpoolPilotStreamDeckPlugin {
     this.backendWs = ws;
 
     ws.on("message", (txt) => {
+      if (this.backendWs !== ws) return;
       try {
         const msg = JSON.parse(txt);
         this.applyBackendWsEvent(msg);
@@ -578,7 +607,7 @@ class SpoolPilotStreamDeckPlugin {
     });
 
     ws.on("close", () => {
-      if (this.stopped) return;
+      if (this.stopped || this.backendWs !== ws) return;
       if (this.backendReconnectTimer) clearTimeout(this.backendReconnectTimer);
       this.backendReconnectTimer = setTimeout(() => {
         if (!this.stopped) this.pollBackendOnce();
@@ -680,7 +709,7 @@ class SpoolPilotStreamDeckPlugin {
         const controller = payload?.controller || existing?.controller || "Keypad";
         const settings = { ...(payload?.settings || {}) };
         this.instances.set(context, { action, context, controller, settings });
-        if (settings.serverUrl) {
+        if (settings.serverUrl && !this.globalSettings.serverUrlCustomized) {
           this.globalSettings.serverUrl = sanitizeBaseUrl(settings.serverUrl);
           await this.pollBackendOnce();
         } else {
@@ -905,6 +934,9 @@ class SpoolPilotStreamDeckPlugin {
       this.sendToHost({ event: "showAlert", context });
       return false;
     }
+    if (this.inspectingAi) {
+      return false;
+    }
     this.inspectingAi = true;
     this.renderAllInstances([ACTION_UUIDS.AIGUARD]);
 
@@ -989,7 +1021,9 @@ class SpoolPilotStreamDeckPlugin {
       if (res.ok) {
         this.snapshot.printer.gcode_state = cmdAction === "pause" ? "PAUSE" : "RUNNING";
         this.sendToHost({ event: "showOk", context });
-        setTimeout(() => this.renderAllInstances([ACTION_UUIDS.PAUSE, ACTION_UUIDS.PROGRESS]), 350);
+        setTimeout(() => {
+          if (!this.stopped) this.renderAllInstances([ACTION_UUIDS.PAUSE, ACTION_UUIDS.PROGRESS]);
+        }, 350);
         return true;
       }
     } catch (_) {}
@@ -1007,9 +1041,15 @@ class SpoolPilotStreamDeckPlugin {
       if (!wasTriggered) {
         const secs = (Math.max(400, holdMs) / 1000).toFixed(1);
         this.renderInstance(context, { holdProgress: 0, noticeText: `Hold >= ${secs}s!` });
-        setTimeout(() => {
-          if (this.instances.has(context)) this.renderInstance(context, { holdProgress: 0 });
+        const prevTimer = this._noticeTimers.get(context);
+        if (prevTimer) clearTimeout(prevTimer);
+        const timerId = setTimeout(() => {
+          this._noticeTimers.delete(context);
+          if (!this.stopped && this.instances.has(context)) {
+            this.renderInstance(context, { holdProgress: 0 });
+          }
         }, 1200);
+        this._noticeTimers.set(context, timerId);
       }
       return;
     }

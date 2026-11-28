@@ -55,7 +55,9 @@ public class MiniPrinterWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.wm_temps, temps);
             rv.setTextViewText(R.id.wm_spool, spoolLine);
             if (d.activeSpool != null) {
-                rv.setTextColor(R.id.wm_spool, d.activeSpool.colorInt);
+                rv.setTextColor(R.id.wm_spool, PrinterAppWidget.safeReadableTextColor(d.activeSpool.colorInt, android.graphics.Color.parseColor("#CBD5E1")));
+            } else {
+                rv.setTextColor(R.id.wm_spool, android.graphics.Color.parseColor("#8B9BB0"));
             }
             rv.setOnClickPendingIntent(R.id.widget_mini_root, openPi);
             rv.setOnClickPendingIntent(R.id.wm_refresh, refreshPi);
