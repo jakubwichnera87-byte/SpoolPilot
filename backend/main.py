@@ -304,12 +304,12 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
             try:
                 settings = await get_all_settings(conn)
                 enabled = (settings.get("cloud_sync_enabled") or "true").lower() == "true"
-                interval = max(20, int(float(settings.get("cloud_sync_interval_sec") or 60)))
+                interval = max(20, _int_set(settings, "cloud_sync_interval_sec", 60))
                 has_token = bool(settings.get("bambu_cloud_token"))
                 studio_auto = (settings.get("studio_auto_sync_spools") or "true").lower() == "true"
-                studio_interval_sec = max(60.0, float(settings.get("studio_sync_interval_min") or 15.0) * 60.0)
+                studio_interval_sec = max(60.0, _float_set(settings, "studio_sync_interval_min", 15.0) * 60.0)
                 backup_auto = (settings.get("backup_auto_enabled") or "true").lower() == "true"
-                backup_interval_h = max(1.0, float(settings.get("backup_interval_hours") or 24.0))
+                backup_interval_h = max(1.0, _float_set(settings, "backup_interval_hours", 24.0))
                 last_bkp_iso = settings.get("last_backup_at") or ""
             finally:
                 await conn.close()
@@ -559,7 +559,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.0", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.1", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -899,9 +899,19 @@ class MaintenanceCreateRequest(BaseModel):
     interval_hours: float = 50.0
     icon: str = "🔧"
 
+    @field_validator("interval_hours")
+    @classmethod
+    def _val_interval_hours(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.1, 100000.0, "interval_hours"))
+
 
 class PrinterHoursOffsetRequest(BaseModel):
     print_hours_offset: float
+
+    @field_validator("print_hours_offset")
+    @classmethod
+    def _val_hours_offset(cls, v: float) -> float:
+        return float(_check_finite_float(v, -100000.0, 500000.0, "print_hours_offset"))
 
 
 class PrinterConfigUpdate(BaseModel):
@@ -948,6 +958,11 @@ class PrinterCreatePayload(BaseModel):
     print_hours_offset: float = 0.0
     set_active: bool = True
     activate: bool | None = None
+
+    @field_validator("print_hours_offset")
+    @classmethod
+    def _val_create_hours_offset(cls, v: float) -> float:
+        return float(_check_finite_float(v, -100000.0, 500000.0, "print_hours_offset"))
 
 
 class PrinterTestConnectionPayload(BaseModel):
@@ -1003,6 +1018,17 @@ def _float_set(settings: dict[str, Any], key: str, default: float) -> float:
     try:
         fv = float(raw)
         return fv if math.isfinite(fv) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def _int_set(settings: dict[str, Any], key: str, default: int) -> int:
+    raw = settings.get(key)
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return default
+    try:
+        fv = float(raw)
+        return int(fv) if math.isfinite(fv) else default
     except (ValueError, TypeError):
         return default
 
@@ -1921,7 +1947,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "uid": settings.get("bambu_cloud_uid") or "",
                 "region": settings.get("bambu_cloud_region") or "global",
                 "cloud_sync_enabled": _bool_set(settings, "cloud_sync_enabled", True),
-                "cloud_sync_interval_sec": int(float(settings.get("cloud_sync_interval_sec") or 60)),
+                "cloud_sync_interval_sec": _int_set(settings, "cloud_sync_interval_sec", 60),
                 "baseline_task_id": settings.get("cloud_baseline_task_id") or "",
                 "last_sync_at": sync_info.get("last_sync_at") or settings.get("last_cloud_sync_at"),
                 "last_ok": sync_info.get("last_ok"),
@@ -1933,34 +1959,34 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "export_all_slicers": _bool_set(settings, "export_all_slicers", True),
                 "default_cost_per_kg": default_cost_kg,
                 "energy_cost_per_kwh": _float_set(settings, "energy_cost_per_kwh", 1.15),
-                "energy_night_rate_kwh": float(settings.get("energy_night_rate_kwh") or 0.75),
+                "energy_night_rate_kwh": _float_set(settings, "energy_night_rate_kwh", 0.75),
                 "energy_night_tariff_enabled": _bool_set(settings, "energy_night_tariff_enabled", False),
                 "energy_night_start": settings.get("energy_night_start") or "22:00",
                 "energy_night_end": settings.get("energy_night_end") or "06:00",
                 "printer_avg_watts": _float_set(settings, "printer_avg_watts", 95.0),
-                "machine_depreciation_pln_h": float(settings.get("machine_depreciation_pln_h") or 1.50),
-                "labor_rate_pln_h": float(settings.get("labor_rate_pln_h") or 40.0),
-                "printer_purchase_price_pln": float(settings.get("printer_purchase_price_pln") or 899.0),
+                "machine_depreciation_pln_h": _float_set(settings, "machine_depreciation_pln_h", 1.50),
+                "labor_rate_pln_h": _float_set(settings, "labor_rate_pln_h", 40.0),
+                "printer_purchase_price_pln": _float_set(settings, "printer_purchase_price_pln", 899.0),
                 "voice_tts_enabled": _bool_set(settings, "voice_tts_enabled", False),
                 "auto_finish_photo": _bool_set(settings, "auto_finish_photo", True),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
-                "prints_since_pei_wash": int(float(settings.get("prints_since_pei_wash") or 0)),
+                "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
                 "notify_low_spool": _bool_set(settings, "notify_low_spool", True),
                 "watch_windows_downloads": _bool_set(settings, "watch_windows_downloads", True),
                 "auto_open_caught_in_studio": _bool_set(settings, "auto_open_caught_in_studio", False),
                 "studio_inject_ams_spools": _bool_set(settings, "studio_inject_ams_spools", True),
                 "studio_auto_sync_spools": _bool_set(settings, "studio_auto_sync_spools", True),
-                "studio_sync_interval_min": int(float(settings.get("studio_sync_interval_min") or 15)),
+                "studio_sync_interval_min": _int_set(settings, "studio_sync_interval_min", 15),
                 "studio_weight_in_preset_name": _bool_set(settings, "studio_weight_in_preset_name", True),
                 "last_studio_sync_at": settings.get("last_studio_sync_at") or settings.get("last_studio_filament_sync_at") or "",
                 "last_studio_filament_sync_at": settings.get("last_studio_filament_sync_at") or settings.get("last_studio_sync_at") or "",
-                "last_studio_sync_count": int(float(settings.get("last_studio_sync_count") or settings.get("last_studio_filament_sync_count") or 0)),
-                "last_studio_filament_sync_count": int(float(settings.get("last_studio_filament_sync_count") or settings.get("last_studio_sync_count") or 0)),
+                "last_studio_sync_count": _int_set(settings, "last_studio_sync_count", _int_set(settings, "last_studio_filament_sync_count", 0)),
+                "last_studio_filament_sync_count": _int_set(settings, "last_studio_filament_sync_count", _int_set(settings, "last_studio_sync_count", 0)),
                 "backup_auto_enabled": _bool_set(settings, "backup_auto_enabled", True),
-                "backup_interval_hours": int(float(settings.get("backup_interval_hours") or 24)),
+                "backup_interval_hours": _int_set(settings, "backup_interval_hours", 24),
                 "backup_after_print": _bool_set(settings, "backup_after_print", True),
-                "backup_keep_count": int(float(settings.get("backup_keep_count") or 10)),
+                "backup_keep_count": _int_set(settings, "backup_keep_count", 10),
                 "backup_include_thumbnails": _bool_set(settings, "backup_include_thumbnails", False),
                 "backup_local_dir": "" if str(settings.get("backup_local_dir") or "").strip().lower() in ("true", "false", "1", "0") else (settings.get("backup_local_dir") or ""),
                 "backup_sync_documents_local": _bool_set(settings, "backup_sync_documents_local", True),
@@ -1979,11 +2005,11 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "search_default_sort": settings.get("search_default_sort") or "smart",
                 "rec_preferred_themes": settings.get("rec_preferred_themes") or "",
                 "gamification_enabled": gamif_on,
-                "reorder_lead_days": int(float(settings.get("reorder_lead_days") or 5)),
+                "reorder_lead_days": _int_set(settings, "reorder_lead_days", 5),
                 "thingiverse_token_set": bool((settings.get("thingiverse_api_token") or "").strip()),
                 "ai_guard_enabled": _bool_set(settings, "ai_guard_enabled", True),
-                "ai_guard_interval_sec": int(float(settings.get("ai_guard_interval_sec") or 150)),
-                "ai_guard_sensitivity": float(settings.get("ai_guard_sensitivity") or 72.0),
+                "ai_guard_interval_sec": _int_set(settings, "ai_guard_interval_sec", 150),
+                "ai_guard_sensitivity": _float_set(settings, "ai_guard_sensitivity", 72.0),
                 "ai_guard_auto_pause": _bool_set(settings, "ai_guard_auto_pause", False),
                 "ai_guard_auto_light": _bool_set(settings, "ai_guard_auto_light", True),
                 "gemini_api_key_set": bool((settings.get("gemini_api_key") or "").strip()),
@@ -1993,7 +2019,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "smart_plug_user": settings.get("smart_plug_user") or "",
                 "smart_plug_device_id": settings.get("smart_plug_device_id") or "",
                 "smart_plug_auto_off_night": _bool_set(settings, "smart_plug_auto_off_night", False),
-                "smart_plug_off_nozzle_c": float(settings.get("smart_plug_off_nozzle_c") or 50.0),
+                "smart_plug_off_nozzle_c": _float_set(settings, "smart_plug_off_nozzle_c", 50.0),
                 "currency": settings.get("currency") or "PLN",
                 "auto_create_rfid_spools": _bool_set(settings, "auto_create_rfid_spools", True),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
@@ -2007,11 +2033,11 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "notify_stage_changes": _bool_set(settings, "notify_stage_changes", True),
                 "notify_progress_milestones": _bool_set(settings, "notify_progress_milestones", True),
                 "notify_bed_cooled": _bool_set(settings, "notify_bed_cooled", True),
-                "bed_cooled_temp_c": float(settings.get("bed_cooled_temp_c") or 35.0),
+                "bed_cooled_temp_c": _float_set(settings, "bed_cooled_temp_c", 35.0),
                 "notify_drying_reminder": _bool_set(settings, "notify_drying_reminder", True),
                 "notify_maintenance_due": _bool_set(settings, "notify_maintenance_due", True),
-                "dry_days_pla": int(float(settings.get("dry_days_pla") or 30)),
-                "dry_days_petg_tpu": int(float(settings.get("dry_days_petg_tpu") or 14)),
+                "dry_days_pla": _int_set(settings, "dry_days_pla", 30),
+                "dry_days_petg_tpu": _int_set(settings, "dry_days_petg_tpu", 14),
                 "ntfy_topic": settings.get("ntfy_topic") or "",
                 "discord_webhook_url": settings.get("discord_webhook_url") or "",
             },
@@ -2462,9 +2488,9 @@ async def get_backups_overview():
         "backups": existing_backups,
         "settings": {
             "backup_auto_enabled": _bool_set(settings, "backup_auto_enabled", True),
-            "backup_interval_hours": int(float(settings.get("backup_interval_hours") or 24)),
+            "backup_interval_hours": _int_set(settings, "backup_interval_hours", 24),
             "backup_after_print": _bool_set(settings, "backup_after_print", True),
-            "backup_keep_count": int(float(settings.get("backup_keep_count") or 10)),
+            "backup_keep_count": _int_set(settings, "backup_keep_count", 10),
             "backup_include_thumbnails": _bool_set(settings, "backup_include_thumbnails", False),
             "backup_local_dir": clean_local_dir,
             "backup_sync_documents_local": _bool_set(settings, "backup_sync_documents_local", True),
@@ -3713,13 +3739,13 @@ async def studio_filament_sync_status():
     uid = settings.get("bambu_cloud_uid")
     targets = detect_bambu_studio_user_targets(bambu_uid=uid)
     last_at = settings.get("last_studio_sync_at") or settings.get("last_studio_filament_sync_at") or ""
-    last_cnt = int(float(settings.get("last_studio_sync_count") or settings.get("last_studio_filament_sync_count") or 0))
+    last_cnt = _int_set(settings, "last_studio_sync_count", _int_set(settings, "last_studio_filament_sync_count", 0))
     return {
         "ok": True,
         "installed": exe is not None,
         "exe_path": str(exe) if exe else None,
         "studio_auto_sync_spools": _bool_set(settings, "studio_auto_sync_spools", True),
-        "studio_sync_interval_min": int(float(settings.get("studio_sync_interval_min") or 15)),
+        "studio_sync_interval_min": _int_set(settings, "studio_sync_interval_min", 15),
         "studio_weight_in_preset_name": _bool_set(settings, "studio_weight_in_preset_name", True),
         "last_studio_sync_at": last_at,
         "last_studio_filament_sync_at": last_at,
@@ -3800,6 +3826,31 @@ class MobilePendingOp(BaseModel):
     bookmark_data: dict[str, Any] | None = None
     platform: str | None = None
     external_id: str | None = None
+
+    @field_validator("deduct_percent")
+    @classmethod
+    def _val_deduct_pct(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100.0, "deduct_percent")
+
+    @field_validator("deduct_grams", "measured_gross_g")
+    @classmethod
+    def _val_grams_fields(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 50000.0, "grams")
+
+    @field_validator("core_weight_g")
+    @classmethod
+    def _val_core_w(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 10000.0, "core_weight_g")
+
+    @field_validator("duration_hours")
+    @classmethod
+    def _val_dur_h(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.1, 72.0, "duration_hours")
+
+    @field_validator("temp_c")
+    @classmethod
+    def _val_temp_c(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 150.0, "temp_c")
 
 
 class MobileSyncOpsPayload(BaseModel):
@@ -4123,35 +4174,35 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
                 "export_all_slicers": _bool_set(settings, "export_all_slicers", True),
                 "default_cost_per_kg": default_cost_kg,
                 "energy_cost_per_kwh": _float_set(settings, "energy_cost_per_kwh", 1.15),
-                "energy_night_rate_kwh": float(settings.get("energy_night_rate_kwh") or 0.75),
+                "energy_night_rate_kwh": _float_set(settings, "energy_night_rate_kwh", 0.75),
                 "energy_night_tariff_enabled": _bool_set(settings, "energy_night_tariff_enabled", False),
                 "printer_avg_watts": _float_set(settings, "printer_avg_watts", 95.0),
-                "machine_depreciation_pln_h": float(settings.get("machine_depreciation_pln_h") or 1.50),
-                "labor_rate_pln_h": float(settings.get("labor_rate_pln_h") or 40.0),
-                "printer_purchase_price_pln": float(settings.get("printer_purchase_price_pln") or 899.0),
+                "machine_depreciation_pln_h": _float_set(settings, "machine_depreciation_pln_h", 1.50),
+                "labor_rate_pln_h": _float_set(settings, "labor_rate_pln_h", 40.0),
+                "printer_purchase_price_pln": _float_set(settings, "printer_purchase_price_pln", 899.0),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
-                "prints_since_pei_wash": int(float(settings.get("prints_since_pei_wash") or 0)),
+                "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",
                 "studio_auto_sync_spools": _bool_set(settings, "studio_auto_sync_spools", True),
-                "studio_sync_interval_min": int(float(settings.get("studio_sync_interval_min") or 15)),
+                "studio_sync_interval_min": _int_set(settings, "studio_sync_interval_min", 15),
                 "studio_weight_in_preset_name": _bool_set(settings, "studio_weight_in_preset_name", True),
                 "last_studio_sync_at": settings.get("last_studio_sync_at") or settings.get("last_studio_filament_sync_at") or "",
-                "last_studio_sync_count": int(float(settings.get("last_studio_sync_count") or settings.get("last_studio_filament_sync_count") or 0)),
+                "last_studio_sync_count": _int_set(settings, "last_studio_sync_count", _int_set(settings, "last_studio_filament_sync_count", 0)),
                 "last_backup_at": settings.get("last_backup_at") or "",
                 "last_backup_path": settings.get("last_backup_path") or "",
                 "csv_delimiter": settings.get("csv_delimiter") or ";",
                 "search_bilingual_enabled": _bool_set(settings, "search_bilingual_enabled", True),
                 "search_default_sort": settings.get("search_default_sort") or "smart",
                 "gamification_enabled": gamif_on,
-                "reorder_lead_days": int(float(settings.get("reorder_lead_days") or 5)),
-                "bed_cooled_temp_c": float(settings.get("bed_cooled_temp_c") or 35.0),
-                "dry_days_pa_tpu": int(float(settings.get("dry_days_pa_tpu") or 3)),
-                "dry_days_petg_abs": int(float(settings.get("dry_days_petg_abs") or 7)),
-                "dry_days_pla": int(float(settings.get("dry_days_pla") or 30)),
-                "dry_days_petg_tpu": int(float(settings.get("dry_days_petg_tpu") or 14)),
+                "reorder_lead_days": _int_set(settings, "reorder_lead_days", 5),
+                "bed_cooled_temp_c": _float_set(settings, "bed_cooled_temp_c", 35.0),
+                "dry_days_pa_tpu": _int_set(settings, "dry_days_pa_tpu", 3),
+                "dry_days_petg_abs": _int_set(settings, "dry_days_petg_abs", 7),
+                "dry_days_pla": _int_set(settings, "dry_days_pla", 30),
+                "dry_days_petg_tpu": _int_set(settings, "dry_days_petg_tpu", 14),
             },
             "slots": [
                 {
@@ -4257,7 +4308,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -4347,10 +4398,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -4384,24 +4435,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.0.apk",
+        filename="SpoolPilot-v8.3.1.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.0.exe",
+        filename="SpoolPilot_Setup_v8.3.1.exe",
         media_type="application/octet-stream",
     )
 
@@ -5628,6 +5679,26 @@ class QuoteCalcRequest(BaseModel):
     quantity: int = 1
     vat_pct: float = 0.0
 
+    @field_validator("grams", "filament_grams")
+    @classmethod
+    def _val_q_grams(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 500000.0, "grams")
+
+    @field_validator("filament_cost_per_kg")
+    @classmethod
+    def _val_q_cost(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100000.0, "filament_cost_per_kg")
+
+    @field_validator("waste_pct", "failure_risk_pct", "friend_markup_pct", "client_markup_pct", "vat_pct")
+    @classmethod
+    def _val_q_pcts(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 5000.0, "percentage"))
+
+    @field_validator("prep_minutes")
+    @classmethod
+    def _val_q_prep(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 10000.0, "prep_minutes"))
+
 
 @app.post("/api/pricing/calculate")
 async def api_calculate_quote(payload: QuoteCalcRequest):
@@ -5651,9 +5722,9 @@ async def api_calculate_quote(payload: QuoteCalcRequest):
         waste_pct=payload.waste_pct,
         energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
         avg_watts=_float_set(settings, "printer_avg_watts", 95.0),
-        depreciation_pln_h=float(settings.get("machine_depreciation_pln_h") or 1.50),
+        depreciation_pln_h=_float_set(settings, "machine_depreciation_pln_h", 1.50),
         prep_minutes=payload.prep_minutes,
-        labor_rate_pln_h=float(settings.get("labor_rate_pln_h") or 40.0),
+        labor_rate_pln_h=_float_set(settings, "labor_rate_pln_h", 40.0),
         failure_risk_pct=payload.failure_risk_pct,
         friend_markup_pct=payload.friend_markup_pct,
         client_markup_pct=payload.client_markup_pct,
@@ -5802,6 +5873,11 @@ class ModelBookmarkPayload(BaseModel):
     duration_sec: int = 0
     has_3mf: bool = False
     collection_name: str = "Ulubione"
+
+    @field_validator("weight_g")
+    @classmethod
+    def _val_bm_weight(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 100000.0, "weight_g"))
 
 
 @app.get("/api/models/bookmarks")
@@ -6183,9 +6259,9 @@ def _enrich_library_item(
         print_seconds=max(300, secs),
         filament_cost_per_kg=fil_rate,
         energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
-        avg_watts=float(settings.get("printer_avg_watts") or spec.get("avg_watts") or 95.0),
-        depreciation_pln_h=float(settings.get("machine_depreciation_pln_h") or 1.50),
-        labor_rate_pln_h=float(settings.get("labor_rate_pln_h") or 40.0),
+        avg_watts=_float_set(settings, "printer_avg_watts", float(spec.get("avg_watts") or 95.0)),
+        depreciation_pln_h=_float_set(settings, "machine_depreciation_pln_h", 1.50),
+        labor_rate_pln_h=_float_set(settings, "labor_rate_pln_h", 40.0),
     )
 
     dx = float(row.get("dim_x_mm") or 0.0)
@@ -6268,6 +6344,11 @@ class PlateFillerPayload(BaseModel):
     model_ids: list[int] = []
     filament_type: str = ""
     max_grams: float = 15.0
+
+    @field_validator("max_grams")
+    @classmethod
+    def _val_max_grams(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.1, 10000.0, "max_grams"))
 
 
 @app.post("/api/library/plate-filler-suggestions")
@@ -6474,6 +6555,16 @@ class QueueAddPayload(BaseModel):
     quoted_price_pln: float = 0.0
     night_auto_off: bool = False
     notes: str = ""
+
+    @field_validator("estimated_grams")
+    @classmethod
+    def _val_est_grams(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 100000.0, "estimated_grams"))
+
+    @field_validator("quoted_price_pln")
+    @classmethod
+    def _val_quoted_price(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 1000000.0, "quoted_price_pln"))
 
 
 @app.get("/api/queue")
@@ -6713,6 +6804,16 @@ class ClientOrderCreatePayload(BaseModel):
     spool_id: int | None = None
     notes: str = ""
 
+    @field_validator("grams_total")
+    @classmethod
+    def _val_ord_grams(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 500000.0, "grams_total"))
+
+    @field_validator("cost_self_pln", "price_charged_pln")
+    @classmethod
+    def _val_ord_money(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 10000000.0, "price"))
+
 
 class ClientOrderPatchPayload(BaseModel):
     status: str
@@ -6723,7 +6824,7 @@ async def list_client_orders():
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        printer_cost = float(settings.get("printer_purchase_price_pln") or 899.0)
+        printer_cost = _float_set(settings, "printer_purchase_price_pln", 899.0)
         cur = await conn.execute("SELECT * FROM client_orders ORDER BY id DESC LIMIT 120")
         items = [dict(r) for r in await cur.fetchall()]
 
@@ -6845,9 +6946,9 @@ async def printable_quote_pdf_sheet(
         print_seconds=minutes * 60,
         filament_cost_per_kg=_float_set(settings, "default_cost_per_kg", 60.0),
         energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
-        avg_watts=float(settings.get("printer_avg_watts") or active_spec.get("avg_watts") or 95.0),
-        depreciation_pln_h=float(settings.get("machine_depreciation_pln_h") or 1.50),
-        labor_rate_pln_h=float(settings.get("labor_rate_pln_h") or 40.0),
+        avg_watts=_float_set(settings, "printer_avg_watts", float(active_spec.get("avg_watts") or 95.0)),
+        depreciation_pln_h=_float_set(settings, "machine_depreciation_pln_h", 1.50),
+        labor_rate_pln_h=_float_set(settings, "labor_rate_pln_h", 40.0),
         client_markup_pct=margin,
         quantity=qty,
         vat_pct=vat,

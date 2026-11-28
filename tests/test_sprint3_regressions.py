@@ -240,3 +240,56 @@ def test_streamdeck_svg_renderer_and_android_invariants():
 
     mqtt_helper = (REPO_ROOT / "android" / "src" / "app" / "bambuspool" / "MqttHelper.java").read_text(encoding="utf-8")
     assert "STORE_LOCK" in mqtt_helper, "Missing STORE_LOCK in MqttHelper.java"
+
+
+def test_nan_inf_float_payloads_rejected_cleanly_422(isolated_client):
+    client, _ = isolated_client
+    cases = [
+        ("POST", "/api/maintenance", {"name": "Test", "interval_hours": float("nan")}),
+        ("PATCH", "/api/printer/hours-offset", {"print_hours_offset": float("inf")}),
+        ("POST", "/api/orders", {"title": "Test", "price_charged_pln": float("nan"), "cost_self_pln": 10.0}),
+        ("POST", "/api/queue", {"title": "Test", "estimated_grams": float("nan")}),
+        ("POST", "/api/pricing/calculate", {"title": "Test", "grams": float("nan"), "print_seconds": 3600}),
+        ("POST", "/api/models/bookmarks", {"platform": "makerworld", "external_id": "1", "title": "T", "weight_g": float("inf")}),
+        ("POST", "/api/library/plate-filler-suggestions", {"max_grams": float("nan")}),
+        ("POST", "/api/mobile/sync-ops", {"ops": [{"kind": "weigh", "spool_id": 1, "measured_gross_g": float("nan")}]}),
+    ]
+    for method, path, body in cases:
+        raw = json.dumps(body, allow_nan=True)
+        r = client.request(method, path, content=raw, headers={"Content-Type": "application/json"})
+        assert r.status_code == 422, f"{method} {path} returned {r.status_code} instead of 422: {r.text}"
+
+
+def test_corrupt_settings_never_crash_endpoints(isolated_client):
+    client, _ = isolated_client
+
+    async def _seed_bad_settings():
+        conn = await db_mod.get_db()
+        try:
+            for k, v in (
+                ("printer_purchase_price_pln", "not-a-number"),
+                ("machine_depreciation_pln_h", "NaN"),
+                ("labor_rate_pln_h", "Infinity"),
+                ("backup_interval_hours", "bad"),
+                ("reorder_lead_days", ""),
+                ("bed_cooled_temp_c", "xyz"),
+                ("dry_days_pla", "NaN"),
+            ):
+                await db_mod.set_setting(conn, k, v)
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    asyncio.run(_seed_bad_settings())
+
+    for method, path, body in [
+        ("GET", "/api/dashboard", None),
+        ("GET", "/api/orders", None),
+        ("GET", "/api/mobile/bundle", None),
+        ("POST", "/api/pricing/calculate", {"title": "Test", "grams": 50.0, "print_seconds": 3600}),
+        ("GET", "/quote/sheet?grams=50&minutes=60", None),
+    ]:
+        r = client.request(method, path, json=body)
+        assert r.status_code == 200, f"{method} {path} crashed with {r.status_code}: {r.text[:200]}"
+
+
