@@ -424,7 +424,7 @@ async def _poll_windows_downloads_watcher() -> None:
         watch_on = (settings.get("watch_windows_downloads") or "true").lower() == "true"
         auto_open = (settings.get("auto_open_caught_in_studio") or "false").lower() == "true"
         inject = (settings.get("studio_inject_ams_spools") or "true").lower() == "true"
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         p_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
@@ -832,6 +832,11 @@ class SpoolSnoozeDryingRequest(BaseModel):
     days: int = 3
     disable_permanently: bool = False
 
+    @field_validator("days")
+    @classmethod
+    def _val_days(cls, v: int) -> int:
+        return int(_check_int_bounds(v, 1, 3650, "days"))
+
 
 class SlotAssignRequest(BaseModel):
     ams_id: int
@@ -979,6 +984,17 @@ def _bool_set(settings: dict[str, Any], key: str, default: bool = True) -> bool:
     if val is None:
         return default
     return str(val).lower() == "true"
+
+
+def _float_set(settings: dict[str, Any], key: str, default: float) -> float:
+    raw = settings.get(key)
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return default
+    try:
+        fv = float(raw)
+        return fv if math.isfinite(fv) else default
+    except (ValueError, TypeError):
+        return default
 
 
 def _compute_printer_total_hours(printer_row: Any) -> float:
@@ -1684,7 +1700,7 @@ async def get_dashboard(request: Request, lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
 
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         printer_row = await cur_p.fetchone()
@@ -1852,12 +1868,12 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "preferred_slicer": settings.get("preferred_slicer") or "auto",
                 "export_all_slicers": _bool_set(settings, "export_all_slicers", True),
                 "default_cost_per_kg": default_cost_kg,
-                "energy_cost_per_kwh": float(settings.get("energy_cost_per_kwh") or 1.15),
+                "energy_cost_per_kwh": _float_set(settings, "energy_cost_per_kwh", 1.15),
                 "energy_night_rate_kwh": float(settings.get("energy_night_rate_kwh") or 0.75),
                 "energy_night_tariff_enabled": _bool_set(settings, "energy_night_tariff_enabled", False),
                 "energy_night_start": settings.get("energy_night_start") or "22:00",
                 "energy_night_end": settings.get("energy_night_end") or "06:00",
-                "printer_avg_watts": float(settings.get("printer_avg_watts") or 95.0),
+                "printer_avg_watts": _float_set(settings, "printer_avg_watts", 95.0),
                 "machine_depreciation_pln_h": float(settings.get("machine_depreciation_pln_h") or 1.50),
                 "labor_rate_pln_h": float(settings.get("labor_rate_pln_h") or 40.0),
                 "printer_purchase_price_pln": float(settings.get("printer_purchase_price_pln") or 899.0),
@@ -1865,7 +1881,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "auto_finish_photo": _bool_set(settings, "auto_finish_photo", True),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
                 "prints_since_pei_wash": int(float(settings.get("prints_since_pei_wash") or 0)),
-                "low_spool_threshold_g": float(settings.get("low_spool_threshold_g") or 100.0),
+                "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
                 "notify_low_spool": _bool_set(settings, "notify_low_spool", True),
                 "watch_windows_downloads": _bool_set(settings, "watch_windows_downloads", True),
                 "auto_open_caught_in_studio": _bool_set(settings, "auto_open_caught_in_studio", False),
@@ -2541,7 +2557,7 @@ async def list_spools(include_archived: bool = False):
     try:
         await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         _, assignments_by_spool = await _build_slots_view(
@@ -2615,7 +2631,7 @@ async def create_spool(payload: SpoolCreate):
         spool_id = cur.lastrowid
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur2.fetchone()
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(row, default_cost_kg, None, settings)
@@ -2707,7 +2723,7 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
         )
         await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
@@ -2749,7 +2765,7 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         )
         await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
@@ -2806,7 +2822,7 @@ async def record_spool_drying(spool_id: int, payload: SpoolDryRequest):
         await conn.commit()
 
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
@@ -2847,7 +2863,7 @@ async def start_spool_dryer(spool_id: int, payload: SpoolDryerStartRequest):
         await conn.commit()
 
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
     finally:
@@ -2879,14 +2895,7 @@ async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
                 hrs = round(float(preset["hours"]), 1)
             temp_c = int(row["drying_target_temp"]) if row["drying_target_temp"] is not None else int(preset["temp_c"])
             dried_iso = now.strftime("%Y-%m-%d %H:%M:%S")
-            await conn.execute(
-                """
-                INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c, notes)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (spool_id, dried_iso, hrs, temp_c, (payload.notes or "").strip() or None),
-            )
-            await conn.execute(
+            cur_upd = await conn.execute(
                 """
                 UPDATE spools
                 SET last_dried_at = ?,
@@ -2897,10 +2906,18 @@ async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
                     drying_target_temp = NULL,
                     drying_snoozed_until = NULL,
                     updated_at = datetime('now')
-                WHERE id = ?
+                WHERE id = ? AND (drying_until IS NOT NULL OR drying_started_at IS NOT NULL)
                 """,
                 (dried_iso, hrs, temp_c, spool_id),
             )
+            if cur_upd.rowcount == 1:
+                await conn.execute(
+                    """
+                    INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c, notes)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (spool_id, dried_iso, hrs, temp_c, (payload.notes or "").strip() or None),
+                )
         else:
             await conn.execute(
                 """
@@ -2916,7 +2933,7 @@ async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
 
         await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
     finally:
@@ -3231,7 +3248,7 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur = await conn.execute("SELECT * FROM prints WHERE id = ?", (print_id,))
         row = await cur.fetchone()
         if not row:
@@ -3577,9 +3594,9 @@ async def studio_overview():
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
+        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         _, assignments_by_spool = await _build_slots_view(
@@ -3643,9 +3660,9 @@ async def studio_analyze_3mf(file: UploadFile = File(...)):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
+        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
         cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         spools = [_serialize_spool(r, default_cost_kg, None, settings) for r in await cur_s.fetchall()]
     finally:
@@ -3783,7 +3800,7 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
                 )
                 applied += 1
             elif op.kind == "dry_snooze" and eff_spool_id:
-                await snooze_spool_drying(eff_spool_id, SpoolSnoozeDryingRequest(days=max(1, int(op.snooze_days or 3))))
+                await snooze_spool_drying(eff_spool_id, SpoolSnoozeDryingRequest(days=max(1, min(3650, int(op.snooze_days or 3)))))
                 applied += 1
             elif op.kind == "weigh" and op.measured_gross_g is not None and eff_spool_id:
                 if await _is_stale_spool_write(eff_spool_id, op.ts):
@@ -3935,7 +3952,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
     try:
         await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         printer_id = int(pr["id"]) if pr else None
@@ -4020,16 +4037,16 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
                 "preferred_slicer": settings.get("preferred_slicer") or "auto",
                 "export_all_slicers": _bool_set(settings, "export_all_slicers", True),
                 "default_cost_per_kg": default_cost_kg,
-                "energy_cost_per_kwh": float(settings.get("energy_cost_per_kwh") or 1.15),
+                "energy_cost_per_kwh": _float_set(settings, "energy_cost_per_kwh", 1.15),
                 "energy_night_rate_kwh": float(settings.get("energy_night_rate_kwh") or 0.75),
                 "energy_night_tariff_enabled": _bool_set(settings, "energy_night_tariff_enabled", False),
-                "printer_avg_watts": float(settings.get("printer_avg_watts") or 95.0),
+                "printer_avg_watts": _float_set(settings, "printer_avg_watts", 95.0),
                 "machine_depreciation_pln_h": float(settings.get("machine_depreciation_pln_h") or 1.50),
                 "labor_rate_pln_h": float(settings.get("labor_rate_pln_h") or 40.0),
                 "printer_purchase_price_pln": float(settings.get("printer_purchase_price_pln") or 899.0),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
                 "prints_since_pei_wash": int(float(settings.get("prints_since_pei_wash") or 0)),
-                "low_spool_threshold_g": float(settings.get("low_spool_threshold_g") or 100.0),
+                "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",
@@ -5150,32 +5167,75 @@ async def patch_settings(payload: dict[str, Any]):
         "webdav_password",
         "thingiverse_api_token",
     }
+    numeric_setting_bounds: dict[str, tuple[float, float, bool]] = {
+        "default_cost_per_kg": (0.0, 100000.0, False),
+        "energy_cost_per_kwh": (0.0, 1000.0, False),
+        "energy_night_rate_kwh": (0.0, 1000.0, False),
+        "printer_avg_watts": (0.0, 50000.0, False),
+        "machine_depreciation_pln_h": (0.0, 10000.0, False),
+        "labor_rate_pln_h": (0.0, 10000.0, False),
+        "printer_purchase_price_pln": (0.0, 10000000.0, False),
+        "low_spool_threshold_g": (0.0, 50000.0, False),
+        "smart_plug_off_nozzle_c": (0.0, 500.0, False),
+        "bed_cooled_temp_c": (0.0, 200.0, False),
+        "prints_since_pei_wash": (0.0, 100000.0, True),
+        "studio_sync_interval_min": (1.0, 10080.0, True),
+        "backup_interval_hours": (1.0, 8760.0, True),
+        "backup_keep_count": (1.0, 1000.0, True),
+        "reorder_lead_days": (0.0, 365.0, True),
+        "cloud_sync_interval_sec": (5.0, 86400.0, True),
+        "ai_guard_interval_sec": (5.0, 3600.0, True),
+        "dry_days_pla": (0.0, 3650.0, True),
+        "dry_days_petg_tpu": (0.0, 3650.0, True),
+    }
+
+    validated_updates: list[tuple[str, str]] = []
     studio_keys_touched = False
     ai_guard_toggled: bool | None = None
+    for k, v in payload.items():
+        if k not in allowed or v is None:
+            continue
+        if k in secret_non_empty_keys and str(v).strip() == "":
+            continue
+        if k in numeric_setting_bounds:
+            lo, hi, is_int = numeric_setting_bounds[k]
+            if isinstance(v, bool):
+                raise HTTPException(status_code=422, detail=f"Setting '{k}' must be a finite number.")
+            try:
+                fv = float(str(v).strip())
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=422, detail=f"Setting '{k}' must be a finite number.")
+            if not math.isfinite(fv) or fv < lo or fv > hi:
+                raise HTTPException(status_code=422, detail=f"Setting '{k}' must be a finite number between {lo} and {hi}.")
+            if is_int and not fv.is_integer():
+                raise HTTPException(status_code=422, detail=f"Setting '{k}' must be an integer between {int(lo)} and {int(hi)}.")
+            val_str = str(int(fv)) if is_int else str(fv)
+            validated_updates.append((k, val_str))
+            continue
+
+        if isinstance(v, bool):
+            val_str = normalize_channel(str(v)) if k == "update_channel" else ("true" if v else "false")
+            validated_updates.append((k, val_str))
+            if k == "ai_guard_enabled":
+                ai_guard_toggled = v
+        else:
+            if k == "update_channel":
+                val_str = normalize_channel(str(v))
+            else:
+                val_str = str(v).strip() if k == "gemini_api_key" else str(v)
+            validated_updates.append((k, val_str))
+            if k == "ai_guard_enabled":
+                ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
+        if k in ("studio_auto_sync_spools", "studio_weight_in_preset_name"):
+            studio_keys_touched = True
+
     ui_lang = "en"
     conn = await get_db()
     try:
         if payload.get("clear_gemini_api_key") is True:
             await set_setting(conn, "gemini_api_key", "")
-        for k, v in payload.items():
-            if k in allowed and v is not None:
-                if k in secret_non_empty_keys and str(v).strip() == "":
-                    continue
-                if isinstance(v, bool):
-                    val_str = normalize_channel(str(v)) if k == "update_channel" else ("true" if v else "false")
-                    await set_setting(conn, k, val_str)
-                    if k == "ai_guard_enabled":
-                        ai_guard_toggled = v
-                else:
-                    if k == "update_channel":
-                        val_str = normalize_channel(str(v))
-                    else:
-                        val_str = str(v).strip() if k == "gemini_api_key" else str(v)
-                    await set_setting(conn, k, val_str)
-                    if k == "ai_guard_enabled":
-                        ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
-                if k in ("studio_auto_sync_spools", "studio_weight_in_preset_name"):
-                    studio_keys_touched = True
+        for k, val_str in validated_updates:
+            await set_setting(conn, k, val_str)
         ui_lang = (await get_setting(conn, "language", "en") or "en").strip().lower()
         await conn.commit()
     finally:
@@ -5232,8 +5292,8 @@ async def get_streamdeck_status(request: Request):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        low_thr = float(settings.get("low_spool_threshold_g") or 100.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        low_thr = _float_set(settings, "low_spool_threshold_g", 100.0)
         ui_lang = (settings.get("language") or "en").strip()
 
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
@@ -5414,7 +5474,7 @@ async def printable_qr_labels_page(request: Request, lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         spools = [_serialize_spool(r, default_cost_kg, None, settings) for r in await cur.fetchall()]
         ui_lang = (lang or settings.get("language") or "en").strip()
@@ -5430,7 +5490,7 @@ async def quick_spool_nfc_qr_page(spool_id: int, lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur.fetchone()
         if not row:
@@ -5494,7 +5554,7 @@ async def api_calculate_quote(payload: QuoteCalcRequest):
     fil_rate = (
         float(payload.filament_cost_per_kg)
         if payload.filament_cost_per_kg is not None
-        else float(settings.get("default_cost_per_kg") or 60.0)
+        else _float_set(settings, "default_cost_per_kg", 60.0)
     )
     eff_grams = payload.grams if payload.grams is not None else (payload.filament_grams if payload.filament_grams is not None else 25.0)
     eff_secs = payload.print_seconds if payload.print_seconds is not None else (payload.duration_seconds if payload.duration_seconds is not None else 3600)
@@ -5504,8 +5564,8 @@ async def api_calculate_quote(payload: QuoteCalcRequest):
         print_seconds=eff_secs,
         filament_cost_per_kg=fil_rate,
         waste_pct=payload.waste_pct,
-        energy_rate_kwh=float(settings.get("energy_cost_per_kwh") or 1.15),
-        avg_watts=float(settings.get("printer_avg_watts") or 95.0),
+        energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
+        avg_watts=_float_set(settings, "printer_avg_watts", 95.0),
         depreciation_pln_h=float(settings.get("machine_depreciation_pln_h") or 1.50),
         prep_minutes=payload.prep_minutes,
         labor_rate_pln_h=float(settings.get("labor_rate_pln_h") or 40.0),
@@ -5555,9 +5615,9 @@ async def api_search_3d_models(
         all_spools, _, settings = await _load_serialized_spools(conn)
         token = settings.get("bambu_cloud_token")
         tv_token = settings.get("thingiverse_api_token") or ""
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
+        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
         gamif_on = _bool_set(settings, "gamification_enabled", True)
         use_bilingual = bilingual if bilingual is not None else _bool_set(settings, "search_bilingual_enabled", True)
 
@@ -5775,9 +5835,9 @@ async def api_inspect_makerworld(design_id: str):
     try:
         settings = await get_all_settings(conn)
         token = settings.get("bambu_cloud_token")
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
+        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         _, assignments_by_spool = await _build_slots_view(
@@ -5798,7 +5858,7 @@ async def api_inspect_makerworld(design_id: str):
 async def _load_serialized_spools(conn) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     await _auto_complete_expired_dryers(conn)
     settings = await get_all_settings(conn)
-    default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+    default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
     cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
     pr = await cur_p.fetchone()
     _, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
@@ -6027,7 +6087,7 @@ def _enrich_library_item(
         (s for s in spools if s["material"].upper() == mat and s.get("assigned_slots")),
         next((s for s in spools if s["material"].upper() == mat), spools[0] if spools else None),
     )
-    fil_rate = float(best_sp["effective_cost_per_kg"]) if best_sp else float(settings.get("default_cost_per_kg") or 60.0)
+    fil_rate = float(best_sp["effective_cost_per_kg"]) if best_sp else _float_set(settings, "default_cost_per_kg", 60.0)
     avail_g = float(best_sp.get("free_after_queue_g", best_sp["remaining_g"])) if best_sp else 0.0
     enough = bool(best_sp and avail_g >= grams)
     wet = bool(best_sp and (best_sp.get("drying") or {}).get("is_due"))
@@ -6037,7 +6097,7 @@ def _enrich_library_item(
         grams=max(1.0, grams),
         print_seconds=max(300, secs),
         filament_cost_per_kg=fil_rate,
-        energy_rate_kwh=float(settings.get("energy_cost_per_kwh") or 1.15),
+        energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
         avg_watts=float(settings.get("printer_avg_watts") or spec.get("avg_watts") or 95.0),
         depreciation_pln_h=float(settings.get("machine_depreciation_pln_h") or 1.50),
         labor_rate_pln_h=float(settings.get("labor_rate_pln_h") or 40.0),
@@ -6698,8 +6758,8 @@ async def printable_quote_pdf_sheet(
         title=title,
         grams=grams,
         print_seconds=minutes * 60,
-        filament_cost_per_kg=float(settings.get("default_cost_per_kg") or 60.0),
-        energy_rate_kwh=float(settings.get("energy_cost_per_kwh") or 1.15),
+        filament_cost_per_kg=_float_set(settings, "default_cost_per_kg", 60.0),
+        energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
         avg_watts=float(settings.get("printer_avg_watts") or active_spec.get("avg_watts") or 95.0),
         depreciation_pln_h=float(settings.get("machine_depreciation_pln_h") or 1.50),
         labor_rate_pln_h=float(settings.get("labor_rate_pln_h") or 40.0),
@@ -6783,9 +6843,9 @@ async def api_get_similar_recommendations(
     try:
         all_spools, _, settings = await _load_serialized_spools(conn)
         token = settings.get("bambu_cloud_token")
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
+        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
         gamif_on = _bool_set(settings, "gamification_enabled", True)
         cur_bm = await conn.execute("SELECT platform, external_id FROM saved_models")
         bm_keys = {(str(r["platform"]), str(r["external_id"])) for r in await cur_bm.fetchall()}
@@ -6844,9 +6904,9 @@ async def api_get_personalized_recommendations(
     try:
         all_spools, _, settings = await _load_serialized_spools(conn)
         token = settings.get("bambu_cloud_token")
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
+        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
         pref_themes = settings.get("rec_preferred_themes") or ""
         gamif_on = _bool_set(settings, "gamification_enabled", True)
         eff_lang = (lang or settings.get("language") or "en").strip()
@@ -7150,7 +7210,7 @@ async def api_preflight_check_3mf(
     try:
         await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         slots_view, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
@@ -7257,7 +7317,7 @@ async def api_import_spoolman(
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         cur_existing = await conn.execute("SELECT spoolman_id FROM spools WHERE spoolman_id IS NOT NULL")
         existing_sm_ids: set[int] = {int(r["spoolman_id"]) for r in await cur_existing.fetchall()}
 

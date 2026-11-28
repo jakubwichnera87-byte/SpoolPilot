@@ -928,8 +928,9 @@ def _restore_db_sync(
             if not f_chk.read(16).startswith(b"SQLite format 3"):
                 return {"ok": False, "error": "Wyodrębniony plik nie jest prawidłową bazą SQLite 3."}
 
-        chk_conn = sqlite3.connect(str(staged_db))
+        chk_conn: sqlite3.Connection | None = None
         try:
+            chk_conn = sqlite3.connect(str(staged_db))
             integ = chk_conn.execute("PRAGMA integrity_check;").fetchone()
             if not integ or str(integ[0]).lower() != "ok":
                 return {"ok": False, "error": f"Baza nie przeszła testu spójności: {integ[0] if integ else 'błąd'}"}
@@ -939,28 +940,43 @@ def _restore_db_sync(
             restored_prints = int(chk_conn.execute("SELECT COUNT(*) FROM prints").fetchone()[0] or 0)
             restored_spools = int(chk_conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0)
             restored_printers = int(chk_conn.execute("SELECT COUNT(*) FROM printers").fetchone()[0] or 0) if "printers" in tables else 0
+        except sqlite3.Error as exc:
+            return {"ok": False, "error": f"Corrupt SQLite database: {exc}"}
         finally:
-            chk_conn.close()
+            if chk_conn is not None:
+                chk_conn.close()
 
         # 1. Create safety backup of current live DB first (`pre_restore_safety.db`)
         safety_path = get_data_dir() / "pre_restore_safety.db"
         if live_db_path.is_file() and live_db_path.stat().st_size > 0:
-            cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
-            saf_conn = sqlite3.connect(str(safety_path))
+            cur_live: sqlite3.Connection | None = None
+            saf_conn: sqlite3.Connection | None = None
             try:
+                cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
+                saf_conn = sqlite3.connect(str(safety_path))
                 cur_live.backup(saf_conn)
+            except sqlite3.Error as exc:
+                return {"ok": False, "error": f"Failed to create pre-restore safety backup: {exc}"}
             finally:
-                saf_conn.close()
-                cur_live.close()
+                if saf_conn is not None:
+                    saf_conn.close()
+                if cur_live is not None:
+                    cur_live.close()
 
         # 2. Atomically copy validated backup pages into live DB via sqlite3.backup() (Windows WAL lock-safe!)
-        src_restore = sqlite3.connect(str(staged_db))
-        dst_live = sqlite3.connect(str(live_db_path), timeout=20.0)
+        src_restore: sqlite3.Connection | None = None
+        dst_live: sqlite3.Connection | None = None
         try:
+            src_restore = sqlite3.connect(str(staged_db))
+            dst_live = sqlite3.connect(str(live_db_path), timeout=20.0)
             src_restore.backup(dst_live)
+        except sqlite3.Error as exc:
+            return {"ok": False, "error": f"SQLite restore failed: {exc}"}
         finally:
-            dst_live.close()
-            src_restore.close()
+            if dst_live is not None:
+                dst_live.close()
+            if src_restore is not None:
+                src_restore.close()
 
         for media_dst, media_bytes in zip_media_blobs:
             try:

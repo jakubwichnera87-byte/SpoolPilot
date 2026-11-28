@@ -4380,7 +4380,11 @@
       document.getElementById("spool-edit-modal").classList.remove("hidden");
     }
 
+    let _spoolSaving = false;
+
     function closeSpoolEditorModal() {
+      _spoolSaving = false;
+      document.querySelectorAll("#spool-edit-modal button[onclick*='saveSpoolFromEditor'], #spool-edit-modal button[onclick*='duplicateSpoolFromEditor']").forEach(b => { b.disabled = false; });
       document.getElementById("spool-edit-modal").classList.add("hidden");
     }
 
@@ -4436,65 +4440,74 @@
     }
 
     async function saveSpoolFromEditor() {
-      const editId = document.getElementById("se-id").value;
-      const data = collectSpoolEditorPayload();
-      if (!Array.isArray(store.spools)) store.spools = [];
+      if (_spoolSaving) return;
+      _spoolSaving = true;
+      const saveBtns = Array.from(document.querySelectorAll("#spool-edit-modal button[onclick*='saveSpoolFromEditor'], #spool-edit-modal button[onclick*='duplicateSpoolFromEditor']"));
+      saveBtns.forEach(b => { b.disabled = true; });
+      try {
+        const editId = document.getElementById("se-id").value;
+        const data = collectSpoolEditorPayload();
+        if (!Array.isArray(store.spools)) store.spools = [];
 
-      if (editId) {
-        const idx = store.spools.findIndex(s => String(s.id) === String(editId));
-        if (idx >= 0) {
-          store.spools[idx] = { ...store.spools[idx], ...data };
-        }
-        const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, data, { force: true });
-        if (!pcUpd.ok) {
-          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-          store.pending_ops.push({
-            op_id: makeMobOpId(),
-            ts: new Date().toISOString(),
-            kind: "spool_update",
-            spool_id: Number(editId),
-            spool_data: data,
-            _method: "PATCH",
-            _path: `/api/spools/${encodeURIComponent(editId)}`,
-            _payload: data,
-            _ts: Date.now()
-          });
-          if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
-        }
-        persist();
-      } else {
-        const localId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
-        const clientUuid = makeMobOpId();
-        const createPayload = { ...data, client_uuid: clientUuid };
-        const newSpool = { id: localId, archived: false, client_uuid: clientUuid, ...data };
-        const pcRes = await callPcIfReachable("POST", "/api/spools", createPayload, { force: true });
-        if (pcRes.ok) {
-          try {
-            const parsed = JSON.parse(pcRes.body || "{}");
-            if (parsed.id || parsed.spool?.id) newSpool.id = parsed.id || parsed.spool.id;
-          } catch (_) {}
+        if (editId) {
+          const idx = store.spools.findIndex(s => String(s.id) === String(editId));
+          if (idx >= 0) {
+            store.spools[idx] = { ...store.spools[idx], ...data };
+          }
+          const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, data, { force: true });
+          if (!pcUpd.ok) {
+            if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+            store.pending_ops.push({
+              op_id: makeMobOpId(),
+              ts: new Date().toISOString(),
+              kind: "spool_update",
+              spool_id: Number(editId),
+              spool_data: data,
+              _method: "PATCH",
+              _path: `/api/spools/${encodeURIComponent(editId)}`,
+              _payload: data,
+              _ts: Date.now()
+            });
+            if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
+          }
+          persist();
         } else {
-          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-          store.pending_ops.push({
-            op_id: makeMobOpId(),
-            ts: new Date().toISOString(),
-            kind: "spool_create",
-            spool_id: localId,
-            client_temp_id: localId,
-            client_uuid: clientUuid,
-            spool_data: createPayload,
-            _method: "POST",
-            _path: "/api/spools",
-            _payload: createPayload,
-            _ts: Date.now()
-          });
+          const localId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
+          const clientUuid = makeMobOpId();
+          const createPayload = { ...data, client_uuid: clientUuid };
+          const newSpool = { id: localId, archived: false, client_uuid: clientUuid, ...data };
+          const pcRes = await callPcIfReachable("POST", "/api/spools", createPayload, { force: true });
+          if (pcRes.ok) {
+            try {
+              const parsed = JSON.parse(pcRes.body || "{}");
+              if (parsed.id || parsed.spool?.id) newSpool.id = parsed.id || parsed.spool.id;
+            } catch (_) {}
+          } else {
+            if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+            store.pending_ops.push({
+              op_id: makeMobOpId(),
+              ts: new Date().toISOString(),
+              kind: "spool_create",
+              spool_id: localId,
+              client_temp_id: localId,
+              client_uuid: clientUuid,
+              spool_data: createPayload,
+              _method: "POST",
+              _path: "/api/spools",
+              _payload: createPayload,
+              _ts: Date.now()
+            });
+          }
+          store.spools.push(newSpool);
+          persist();
         }
-        store.spools.push(newSpool);
-        persist();
+        vibrateIfEnabled();
+        closeSpoolEditorModal();
+        renderAll();
+      } finally {
+        _spoolSaving = false;
+        saveBtns.forEach(b => { b.disabled = false; });
       }
-      vibrateIfEnabled();
-      closeSpoolEditorModal();
-      renderAll();
     }
 
     function duplicateSpoolFromEditor() {
@@ -4651,67 +4664,87 @@
       );
     }
 
+    let _dryerBusyMobile = false;
+
     async function startSpoolDryerMobile() {
+      if (_dryerBusyMobile) return;
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
-      const hrs = Math.max(0.25, Math.min(72, Number(document.getElementById("sm-dry-hrs").value || 6)));
-      const temp = Math.max(30, Math.min(150, Math.round(Number(document.getElementById("sm-dry-temp").value || getRecommendedDryTemp(sp.material)))));
-      const nowMs = Date.now();
-      const startedIso = new Date(nowMs).toISOString().slice(0, 19).replace("T", " ");
-      const untilIso = new Date(nowMs + hrs * 3600000).toISOString().slice(0, 19).replace("T", " ");
-      sp.drying_started_at = startedIso;
-      sp.drying_until = untilIso;
-      sp.drying_target_temp = temp;
-      sp.drying_snoozed_until = null;
-      if (!sp.drying) sp.drying = {};
-      sp.drying.status = "drying";
-      sp.drying.moisture_state = "drying";
-      sp.drying.is_drying = true;
-      sp.drying.drying_started_at = startedIso;
-      sp.drying.drying_until = untilIso;
-      sp.drying.drying_target_temp = temp;
-      sp.drying.needs_drying = false;
-      persist();
-      await queueOrPushOp(
-        { kind: "dryer_start", spool_id: sp.id, duration_hours: hrs, temp_c: temp },
-        "POST",
-        `/api/spools/${encodeURIComponent(sp.id)}/dryer/start`,
-        { duration_hours: hrs, temp_c: temp }
-      );
-      vibrateIfEnabled();
-      closeSpoolSheet();
-      renderAll();
+      _dryerBusyMobile = true;
+      const btns = Array.from(document.querySelectorAll("#spool-modal button[onclick*='startSpoolDryerMobile'], #spool-modal button[onclick*='stopSpoolDryerMobile']"));
+      btns.forEach(b => { b.disabled = true; });
+      try {
+        const hrs = Math.max(0.25, Math.min(72, Number(document.getElementById("sm-dry-hrs").value || 6)));
+        const temp = Math.max(30, Math.min(150, Math.round(Number(document.getElementById("sm-dry-temp").value || getRecommendedDryTemp(sp.material)))));
+        const nowMs = Date.now();
+        const startedIso = new Date(nowMs).toISOString().slice(0, 19).replace("T", " ");
+        const untilIso = new Date(nowMs + hrs * 3600000).toISOString().slice(0, 19).replace("T", " ");
+        sp.drying_started_at = startedIso;
+        sp.drying_until = untilIso;
+        sp.drying_target_temp = temp;
+        sp.drying_snoozed_until = null;
+        if (!sp.drying) sp.drying = {};
+        sp.drying.status = "drying";
+        sp.drying.moisture_state = "drying";
+        sp.drying.is_drying = true;
+        sp.drying.drying_started_at = startedIso;
+        sp.drying.drying_until = untilIso;
+        sp.drying.drying_target_temp = temp;
+        sp.drying.needs_drying = false;
+        persist();
+        await queueOrPushOp(
+          { kind: "dryer_start", spool_id: sp.id, duration_hours: hrs, temp_c: temp },
+          "POST",
+          `/api/spools/${encodeURIComponent(sp.id)}/dryer/start`,
+          { duration_hours: hrs, temp_c: temp }
+        );
+        vibrateIfEnabled();
+        closeSpoolSheet();
+        renderAll();
+      } finally {
+        _dryerBusyMobile = false;
+        btns.forEach(b => { b.disabled = false; });
+      }
     }
 
     async function stopSpoolDryerMobile(complete = true) {
+      if (_dryerBusyMobile) return;
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
-      const nowIso = new Date().toISOString().slice(0, 19).replace("T", " ");
-      sp.drying_started_at = null;
-      sp.drying_until = null;
-      sp.drying_target_temp = null;
-      if (complete) sp.last_dried_at = nowIso;
-      if (!sp.drying) sp.drying = {};
-      sp.drying.is_drying = false;
-      sp.drying.drying_started_at = null;
-      sp.drying.drying_until = null;
-      sp.drying.drying_target_temp = null;
-      if (complete) {
-        sp.drying.last_dried_at = nowIso;
-        sp.drying.status = "ok";
-        sp.drying.moisture_state = "dry";
-        sp.drying.needs_drying = false;
+      _dryerBusyMobile = true;
+      const btns = Array.from(document.querySelectorAll("#spool-modal button[onclick*='startSpoolDryerMobile'], #spool-modal button[onclick*='stopSpoolDryerMobile']"));
+      btns.forEach(b => { b.disabled = true; });
+      try {
+        const nowIso = new Date().toISOString().slice(0, 19).replace("T", " ");
+        sp.drying_started_at = null;
+        sp.drying_until = null;
+        sp.drying_target_temp = null;
+        if (complete) sp.last_dried_at = nowIso;
+        if (!sp.drying) sp.drying = {};
+        sp.drying.is_drying = false;
+        sp.drying.drying_started_at = null;
+        sp.drying.drying_until = null;
+        sp.drying.drying_target_temp = null;
+        if (complete) {
+          sp.drying.last_dried_at = nowIso;
+          sp.drying.status = "ok";
+          sp.drying.moisture_state = "dry";
+          sp.drying.needs_drying = false;
+        }
+        persist();
+        await queueOrPushOp(
+          { kind: "dryer_stop", spool_id: sp.id, complete: Boolean(complete) },
+          "POST",
+          `/api/spools/${encodeURIComponent(sp.id)}/dryer/stop`,
+          { complete: Boolean(complete) }
+        );
+        vibrateIfEnabled();
+        closeSpoolSheet();
+        renderAll();
+      } finally {
+        _dryerBusyMobile = false;
+        btns.forEach(b => { b.disabled = false; });
       }
-      persist();
-      await queueOrPushOp(
-        { kind: "dryer_stop", spool_id: sp.id, complete: Boolean(complete) },
-        "POST",
-        `/api/spools/${encodeURIComponent(sp.id)}/dryer/stop`,
-        { complete: Boolean(complete) }
-      );
-      vibrateIfEnabled();
-      closeSpoolSheet();
-      renderAll();
     }
 
     function snoozeSpoolDrying3Days() {

@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -100,17 +101,18 @@ def _parse_json_object(raw_text: str) -> dict[str, Any]:
 
 
 def _safe_float(val: Any, default: float | None = None) -> float | None:
-    if val is None or val == "":
+    if val is None or val == "" or isinstance(val, bool):
         return default
     try:
-        return float(str(val).replace(",", ".").strip())
+        fv = float(str(val).replace(",", ".").strip())
+        return fv if math.isfinite(fv) else default
     except (ValueError, TypeError):
         return default
 
 
 def _safe_int(val: Any, default: int | None = None) -> int | None:
     f = _safe_float(val, None)
-    if f is None:
+    if f is None or not math.isfinite(f):
         return default
     return int(round(f))
 

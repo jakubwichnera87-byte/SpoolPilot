@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry
+from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry, as_dict, finite_float, finite_float_or_none, safe_int
 from .filament_math import mm_to_grams
 
 PRUSALINK_STATE_MAP: dict[str, str] = {
@@ -89,81 +89,92 @@ class PrusaLinkDriver(BasePrinterDriver):
             tel.error_message = f"PrusaLink unreachable: {exc}"
             return tel
 
-        pr = s_data.get("printer") or {}
-        st_job = s_data.get("job") or {}
-        raw_state = str(pr.get("state") or j_data.get("state") or "IDLE").strip().upper()
-        mapped_state = PRUSALINK_STATE_MAP.get(raw_state, "IDLE")
+        if not isinstance(s_data, dict):
+            tel.error_message = "PrusaLink returned malformed JSON payload."
+            return tel
+        j_data = as_dict(j_data)
 
-        job_id = j_data.get("id") if j_data.get("id") is not None else st_job.get("id")
-        if job_id is not None:
-            try:
-                self._last_job_id = int(job_id)
-            except (ValueError, TypeError):
-                pass
-
-        raw_prog = j_data.get("progress") if j_data.get("progress") is not None else st_job.get("progress")
         try:
-            pct = int(round(max(0.0, min(100.0, float(raw_prog or 0.0)))))
-        except (ValueError, TypeError):
-            pct = 0
-        if mapped_state == "FINISH":
-            pct = 100
+            pr = as_dict(s_data.get("printer"))
+            st_job = as_dict(s_data.get("job"))
+            raw_state = str(pr.get("state") or j_data.get("state") or "IDLE").strip().upper()
+            mapped_state = PRUSALINK_STATE_MAP.get(raw_state, "IDLE")
 
-        rem_sec = j_data.get("time_remaining") if j_data.get("time_remaining") is not None else st_job.get("time_remaining")
-        rem_min = max(0, int(round(float(rem_sec or 0.0) / 60.0))) if rem_sec else 0
+            job_id = j_data.get("id") if j_data.get("id") is not None else st_job.get("id")
+            if job_id is not None:
+                parsed_jid = safe_int(job_id, -1)
+                if parsed_jid >= 0:
+                    self._last_job_id = parsed_jid
 
-        file_obj = j_data.get("file") if isinstance(j_data.get("file"), dict) else {}
-        meta = file_obj.get("meta") if isinstance(file_obj.get("meta"), dict) else {}
-        gcode_file = str(file_obj.get("name") or "").strip()
-        disp_name = str(file_obj.get("display_name") or gcode_file).strip()
-        for suf in (".bgcode", ".gcode", ".3mf"):
-            if disp_name.lower().endswith(suf):
-                disp_name = disp_name[: -len(suf)]
-                break
+            raw_prog = j_data.get("progress") if j_data.get("progress") is not None else st_job.get("progress")
+            pct = int(round(max(0.0, min(100.0, finite_float(raw_prog, 0.0)))))
+            if mapped_state == "FINISH":
+                pct = 100
 
-        # Extract filament usage (live status/job fields or scaled slicer metadata)
-        fil_mm = float(
-            j_data.get("filament_used_mm")
-            or st_job.get("filament_used_mm")
-            or pr.get("filament_used_mm")
-            or 0.0
-        )
-        fil_g = float(j_data.get("filament_used_g") or st_job.get("filament_used_g") or 0.0)
+            rem_sec = j_data.get("time_remaining") if j_data.get("time_remaining") is not None else st_job.get("time_remaining")
+            rem_sec_f = finite_float(rem_sec, 0.0)
+            rem_min = max(0, safe_int(rem_sec_f / 60.0, 0)) if rem_sec_f > 0.0 else 0
 
-        meta_mm = float(meta.get("filament used [mm]") or meta.get("filament_used_mm") or 0.0)
-        meta_g = float(meta.get("filament used [g]") or meta.get("filament_used_g") or 0.0)
-        scale = 1.0 if mapped_state == "FINISH" else (max(0.0, min(100.0, float(pct))) / 100.0)
+            file_obj = as_dict(j_data.get("file"))
+            meta = as_dict(file_obj.get("meta"))
+            gcode_file = str(file_obj.get("name") or "").strip()
+            disp_name = str(file_obj.get("display_name") or gcode_file).strip()
+            for suf in (".bgcode", ".gcode", ".3mf"):
+                if disp_name.lower().endswith(suf):
+                    disp_name = disp_name[: -len(suf)]
+                    break
 
-        if fil_mm <= 0.0 and meta_mm > 0.0 and scale > 0.0:
-            fil_mm = round(meta_mm * scale, 2)
-        if fil_mm > 0.0:
-            fil_g = mm_to_grams(fil_mm, self.material_hint)
-        elif fil_g <= 0.0 and meta_g > 0.0 and scale > 0.0:
-            fil_g = round(meta_g * scale, 2)
+            # Extract filament usage (live status/job fields or scaled slicer metadata)
+            fil_mm = max(
+                0.0,
+                finite_float(
+                    j_data.get("filament_used_mm")
+                    or st_job.get("filament_used_mm")
+                    or pr.get("filament_used_mm"),
+                    0.0,
+                ),
+            )
+            fil_g = max(0.0, finite_float(j_data.get("filament_used_g") or st_job.get("filament_used_g"), 0.0))
 
-        tot_layers = int(meta.get("layer_count") or meta.get("total_layer_count") or j_data.get("total_layers") or 0)
-        cur_layer = int(j_data.get("current_layer") or st_job.get("current_layer") or 0)
-        if cur_layer <= 0 and tot_layers > 0 and pct > 0:
-            cur_layer = max(1, int(round(tot_layers * (pct / 100.0))))
+            meta_mm = max(0.0, finite_float(meta.get("filament used [mm]") or meta.get("filament_used_mm"), 0.0))
+            meta_g = max(0.0, finite_float(meta.get("filament used [g]") or meta.get("filament_used_g"), 0.0))
+            scale = 1.0 if mapped_state == "FINISH" else (max(0.0, min(100.0, float(pct))) / 100.0)
 
-        tel.online = True
-        tel.state = mapped_state
-        tel.raw_state = raw_state
-        tel.progress_pct = pct
-        tel.layer = max(0, cur_layer)
-        tel.total_layers = max(0, tot_layers)
-        tel.nozzle_temp = round(float(pr.get("temp_nozzle") or 0.0), 1)
-        tel.nozzle_target = round(float(pr.get("target_nozzle") or 0.0), 1)
-        tel.bed_temp = round(float(pr.get("temp_bed") or 0.0), 1)
-        tel.bed_target = round(float(pr.get("target_bed") or 0.0), 1)
-        if pr.get("temp_chamber") is not None:
-            tel.chamber_temp = round(float(pr["temp_chamber"]), 1)
-        tel.filament_used_mm = round(fil_mm, 2)
-        tel.filament_used_g = round(fil_g, 2)
-        tel.gcode_file = gcode_file
-        tel.job_name = disp_name
-        tel.remaining_minutes = rem_min
-        return tel
+            if fil_mm <= 0.0 and meta_mm > 0.0 and scale > 0.0:
+                fil_mm = round(meta_mm * scale, 2)
+            if fil_mm > 0.0:
+                fil_g = finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
+            elif fil_g <= 0.0 and meta_g > 0.0 and scale > 0.0:
+                fil_g = round(meta_g * scale, 2)
+
+            tot_layers = safe_int(meta.get("layer_count") or meta.get("total_layer_count") or j_data.get("total_layers"), 0)
+            cur_layer = safe_int(j_data.get("current_layer") or st_job.get("current_layer"), 0)
+            if cur_layer <= 0 and tot_layers > 0 and pct > 0:
+                cur_layer = max(1, int(round(tot_layers * (pct / 100.0))))
+
+            tel.online = True
+            tel.state = mapped_state
+            tel.raw_state = raw_state
+            tel.progress_pct = pct
+            tel.layer = max(0, cur_layer)
+            tel.total_layers = max(0, tot_layers)
+            tel.nozzle_temp = round(finite_float(pr.get("temp_nozzle"), 0.0), 1)
+            tel.nozzle_target = round(finite_float(pr.get("target_nozzle"), 0.0), 1)
+            tel.bed_temp = round(finite_float(pr.get("temp_bed"), 0.0), 1)
+            tel.bed_target = round(finite_float(pr.get("target_bed"), 0.0), 1)
+            chamber_val = finite_float_or_none(pr.get("temp_chamber"))
+            if chamber_val is not None:
+                tel.chamber_temp = round(chamber_val, 1)
+            tel.filament_used_mm = round(fil_mm, 2)
+            tel.filament_used_g = round(fil_g, 2)
+            tel.gcode_file = gcode_file
+            tel.job_name = disp_name
+            tel.remaining_minutes = rem_min
+            return tel
+        except Exception as exc:
+            tel.online = False
+            tel.error_message = f"PrusaLink telemetry parse error: {exc}"
+            return tel
 
     async def test_connection(self) -> dict[str, Any]:
         res = await super().test_connection()
@@ -172,7 +183,7 @@ class PrusaLinkDriver(BasePrinterDriver):
                 async with httpx.AsyncClient(timeout=2.5, verify=False) as client:
                     ir = await self._request(client, "GET", "/api/v1/info")
                     if ir.status_code == 200:
-                        info = ir.json() or {}
+                        info = as_dict(ir.json())
                         fw = info.get("firmware") or info.get("version") or ""
                         if fw:
                             res["firmware_version"] = str(fw)
@@ -183,10 +194,12 @@ class PrusaLinkDriver(BasePrinterDriver):
     async def _resolve_active_job_id(self, client: httpx.AsyncClient) -> int | None:
         resp = await self._request(client, "GET", "/api/v1/job")
         if resp.status_code == 200 and resp.content:
-            jid = (resp.json() or {}).get("id")
+            jid = as_dict(resp.json()).get("id")
             if jid is not None:
-                self._last_job_id = int(jid)
-                return self._last_job_id
+                parsed_jid = safe_int(jid, -1)
+                if parsed_jid >= 0:
+                    self._last_job_id = parsed_jid
+                    return self._last_job_id
         return self._last_job_id
 
     async def pause(self) -> tuple[bool, str]:

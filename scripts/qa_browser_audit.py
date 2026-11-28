@@ -479,6 +479,64 @@ def _audit_pc_live(browser, base_url: str) -> list[str]:
                     else:
                         print("[OK] PC EN C2: Calibration + Dryer Start/Stop + Waste KPI strips verified.")
 
+                    # Cycle 3 Regression Gate: 5x rapid double-click guard on PC #form-spool & dryer start/stop
+                    c3_pc_posts = {"spools": 0, "dry_start": 0, "dry_stop": 0}
+                    def _on_c3_pc_req(req):
+                        if req.method == "POST":
+                            if req.url.endswith("/api/spools"):
+                                c3_pc_posts["spools"] += 1
+                            elif "/dryer/start" in req.url:
+                                c3_pc_posts["dry_start"] += 1
+                            elif "/dryer/stop" in req.url:
+                                c3_pc_posts["dry_stop"] += 1
+                    page.on("request", _on_c3_pc_req)
+                    before_spools = len(
+                        page.evaluate("async () => (await (await fetch('/api/spools')).json())")
+                    )
+                    page.evaluate(
+                        """async () => {
+                          document.getElementById('spool-id').value = '';
+                          document.getElementById('spool-brand').value = 'Bambu Lab';
+                          document.getElementById('spool-material').value = 'PLA';
+                          document.getElementById('spool-subtype').value = 'Basic';
+                          document.getElementById('spool-color-name').value = 'C3 Guard Red';
+                          document.getElementById('spool-color-hex').value = '#EF4444';
+                          document.getElementById('spool-label-weight').value = '1000';
+                          document.getElementById('spool-remaining').value = '900';
+                          document.getElementById('spool-core-weight').value = '250';
+                          document.getElementById('spool-cost').value = '';
+                          document.getElementById('spool-notes').value = '';
+                          openModal('modal-spool');
+                          const form = document.getElementById('form-spool');
+                          const btn = form.querySelector("button[type='submit']");
+                          for (let i = 0; i < 3; i++) btn.click();
+                          for (let i = 0; i < 2; i++) form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+                        }"""
+                    )
+                    page.wait_for_timeout(450)
+                    after_spools_list = page.evaluate("async () => (await (await fetch('/api/spools')).json())")
+                    created_delta = len(after_spools_list) - before_spools
+                    guard_sid = after_spools_list[-1]["id"] if after_spools_list else sid
+                    page.evaluate(
+                        f"async () => {{ await Promise.all([0,1,2,3,4].map(() => window.startSpoolDryer({guard_sid}, 4, 55))); }}"
+                    )
+                    page.wait_for_timeout(300)
+                    page.evaluate(
+                        f"async () => {{ await Promise.all([0,1,2,3,4].map(() => window.stopSpoolDryer({guard_sid}, true))); }}"
+                    )
+                    page.wait_for_timeout(300)
+                    page.remove_listener("request", _on_c3_pc_req)
+                    if created_delta != 1 or c3_pc_posts["spools"] != 1:
+                        failures.append(
+                            f"[PC EN C3 GUARD] 5x rapid #form-spool submit created={created_delta} posts={c3_pc_posts['spools']} (expected 1)"
+                        )
+                    if c3_pc_posts["dry_start"] != 1 or c3_pc_posts["dry_stop"] != 1:
+                        failures.append(
+                            f"[PC EN C3 GUARD] 5x rapid dryer start/stop posts={c3_pc_posts!r} (expected 1 start, 1 stop)"
+                        )
+                    if created_delta == 1 and c3_pc_posts["spools"] == 1 and c3_pc_posts["dry_start"] == 1 and c3_pc_posts["dry_stop"] == 1:
+                        print("[OK] PC EN C3: 5x rapid spool save (1 POST) + 5x rapid dryer start/stop (1+1 POST) guards verified.")
+
             # HARD ZERO-POLISH-LEAK EN DOM ASSERTION
             if lang == "en":
                 dom_report = page.evaluate(DOM_AUDIT_JS)
@@ -971,6 +1029,63 @@ def _audit_android_live(browser, base_url: str) -> list[str]:
                     failures.append(f"[ANDROID EN C2 OVERFLOW] +{c2_and.get('ov')}px")
                 else:
                     print("[OK] Android EN C2: Calibration + Dryer Sheet + se-hdr EN + Waste Strip (0px overflow) verified.")
+
+                # Cycle 3 Regression Gate: 5x rapid double-click guard on Android saveSpoolFromEditor & dryer start/stop
+                c3_and_posts = {"spools": 0, "dry_start": 0, "dry_stop": 0}
+                def _on_c3_and_req(req):
+                    if req.method == "POST":
+                        if req.url.endswith("/api/spools"):
+                            c3_and_posts["spools"] += 1
+                        elif "/dryer/start" in req.url:
+                            c3_and_posts["dry_start"] += 1
+                        elif "/dryer/stop" in req.url:
+                            c3_and_posts["dry_stop"] += 1
+                page.on("request", _on_c3_and_req)
+                c3_and_res = page.evaluate(
+                    """async () => {
+                      const prevLan = store.lan_base_url;
+                      store.lan_base_url = (window.NativeBridge && window.NativeBridge.getServerUrl) ? window.NativeBridge.getServerUrl() : '';
+                      try {
+                        const beforeLen = (store.spools || []).length;
+                        openSpoolEditorModal(null);
+                        document.getElementById('se-brand').value = 'Bambu Lab';
+                        document.getElementById('se-mat').value = 'PLA';
+                        document.getElementById('se-color-name').value = 'C3 Mobile Green';
+                        document.getElementById('se-hex').value = '#22C55E';
+                        document.getElementById('se-label-w').value = '1000';
+                        document.getElementById('se-rem-w').value = '950';
+                        await Promise.all([0,1,2,3,4].map(() => saveSpoolFromEditor()));
+                        const afterLen = (store.spools || []).length;
+                        const createdSpool = store.spools[store.spools.length - 1];
+                        if (createdSpool) {
+                          openSpoolSheet(createdSpool.id);
+                          await Promise.all([0,1,2,3,4].map(() => startSpoolDryerMobile()));
+                          openSpoolSheet(createdSpool.id);
+                          await Promise.all([0,1,2,3,4].map(() => stopSpoolDryerMobile(true)));
+                        }
+                        return { delta: afterLen - beforeLen };
+                      } finally {
+                        store.lan_base_url = prevLan;
+                      }
+                    }"""
+                )
+                page.wait_for_timeout(300)
+                page.remove_listener("request", _on_c3_and_req)
+                if c3_and_res.get("delta") != 1 or c3_and_posts["spools"] != 1:
+                    failures.append(
+                        f"[ANDROID EN C3 GUARD] 5x rapid saveSpoolFromEditor delta={c3_and_res.get('delta')} posts={c3_and_posts['spools']} (expected 1)"
+                    )
+                if c3_and_posts["dry_start"] != 1 or c3_and_posts["dry_stop"] != 1:
+                    failures.append(
+                        f"[ANDROID EN C3 GUARD] 5x rapid dryer start/stop posts={c3_and_posts!r} (expected 1 start, 1 stop)"
+                    )
+                if (
+                    c3_and_res.get("delta") == 1
+                    and c3_and_posts["spools"] == 1
+                    and c3_and_posts["dry_start"] == 1
+                    and c3_and_posts["dry_stop"] == 1
+                ):
+                    print("[OK] Android EN C3: 5x rapid saveSpoolFromEditor (1 spool) + 5x rapid dryer start/stop (1+1 POST) guards verified.")
 
             if lang == "en":
                 dom_report = page.evaluate(DOM_AUDIT_JS)

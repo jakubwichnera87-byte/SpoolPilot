@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry
+from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry, as_dict, finite_float, safe_int
 from .filament_math import mm_to_grams
 
 MOONRAKER_STATE_MAP: dict[str, str] = {
@@ -76,59 +76,65 @@ class MoonrakerDriver(BasePrinterDriver):
             tel.error_message = f"Moonraker unreachable: {exc}"
             return tel
 
-        status_obj = ((payload or {}).get("result") or {}).get("status") or {}
-        p_stats = status_obj.get("print_stats") or {}
-        extruder = status_obj.get("extruder") or {}
-        bed = status_obj.get("heater_bed") or {}
-        vsd = status_obj.get("virtual_sdcard") or {}
-        disp = status_obj.get("display_status") or {}
+        if not isinstance(payload, dict):
+            tel.error_message = "Moonraker returned malformed JSON payload."
+            return tel
 
-        raw_state = str(p_stats.get("state") or "standby").strip().lower()
-        mapped_state = MOONRAKER_STATE_MAP.get(raw_state, "IDLE")
-
-        raw_prog = disp.get("progress")
-        if raw_prog is None:
-            raw_prog = vsd.get("progress")
         try:
-            pct = int(round(max(0.0, min(1.0, float(raw_prog or 0.0))) * 100.0))
-        except (ValueError, TypeError):
-            pct = 0
-        if mapped_state == "FINISH":
-            pct = 100
+            status_obj = as_dict(as_dict(payload.get("result")).get("status"))
+            p_stats = as_dict(status_obj.get("print_stats"))
+            extruder = as_dict(status_obj.get("extruder"))
+            bed = as_dict(status_obj.get("heater_bed"))
+            vsd = as_dict(status_obj.get("virtual_sdcard"))
+            disp = as_dict(status_obj.get("display_status"))
 
-        info_blk = p_stats.get("info") if isinstance(p_stats.get("info"), dict) else {}
-        cur_layer = int(info_blk.get("current_layer") or 0) if info_blk.get("current_layer") is not None else 0
-        tot_layers = int(info_blk.get("total_layer") or 0) if info_blk.get("total_layer") is not None else 0
+            raw_state = str(p_stats.get("state") or "standby").strip().lower()
+            mapped_state = MOONRAKER_STATE_MAP.get(raw_state, "IDLE")
 
-        fil_mm = max(0.0, float(p_stats.get("filament_used") or 0.0))
-        fil_g = mm_to_grams(fil_mm, self.material_hint)
+            raw_prog = disp.get("progress")
+            if raw_prog is None:
+                raw_prog = vsd.get("progress")
+            prog_float = max(0.0, min(1.0, finite_float(raw_prog, 0.0)))
+            pct = int(round(prog_float * 100.0))
+            if mapped_state == "FINISH":
+                pct = 100
 
-        gcode_file = str(p_stats.get("filename") or "").strip()
-        job_name = _clean_job_title(gcode_file)
+            info_blk = as_dict(p_stats.get("info"))
+            cur_layer = safe_int(info_blk.get("current_layer"), 0)
+            tot_layers = safe_int(info_blk.get("total_layer"), 0)
 
-        rem_min = 0
-        print_dur_s = float(p_stats.get("print_duration") or 0.0)
-        prog_float = float(raw_prog or 0.0)
-        if mapped_state in ("RUNNING", "PAUSE") and 0.01 <= prog_float < 1.0 and print_dur_s > 5.0:
-            est_total_s = print_dur_s / prog_float
-            rem_min = max(1, int(round(max(0.0, est_total_s - print_dur_s) / 60.0)))
+            fil_mm = max(0.0, finite_float(p_stats.get("filament_used"), 0.0))
+            fil_g = finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
 
-        tel.online = mapped_state != "OFFLINE"
-        tel.state = mapped_state
-        tel.raw_state = raw_state
-        tel.progress_pct = pct
-        tel.layer = max(0, cur_layer)
-        tel.total_layers = max(0, tot_layers)
-        tel.nozzle_temp = round(float(extruder.get("temperature") or 0.0), 1)
-        tel.nozzle_target = round(float(extruder.get("target") or 0.0), 1)
-        tel.bed_temp = round(float(bed.get("temperature") or 0.0), 1)
-        tel.bed_target = round(float(bed.get("target") or 0.0), 1)
-        tel.filament_used_mm = round(fil_mm, 2)
-        tel.filament_used_g = fil_g
-        tel.gcode_file = gcode_file
-        tel.job_name = job_name
-        tel.remaining_minutes = rem_min
-        return tel
+            gcode_file = str(p_stats.get("filename") or "").strip()
+            job_name = _clean_job_title(gcode_file)
+
+            rem_min = 0
+            print_dur_s = max(0.0, finite_float(p_stats.get("print_duration"), 0.0))
+            if mapped_state in ("RUNNING", "PAUSE") and 0.01 <= prog_float < 1.0 and print_dur_s > 5.0:
+                est_total_s = print_dur_s / prog_float
+                rem_min = max(1, safe_int(max(0.0, est_total_s - print_dur_s) / 60.0, 0))
+
+            tel.online = mapped_state != "OFFLINE"
+            tel.state = mapped_state
+            tel.raw_state = raw_state
+            tel.progress_pct = pct
+            tel.layer = max(0, cur_layer)
+            tel.total_layers = max(0, tot_layers)
+            tel.nozzle_temp = round(finite_float(extruder.get("temperature"), 0.0), 1)
+            tel.nozzle_target = round(finite_float(extruder.get("target"), 0.0), 1)
+            tel.bed_temp = round(finite_float(bed.get("temperature"), 0.0), 1)
+            tel.bed_target = round(finite_float(bed.get("target"), 0.0), 1)
+            tel.filament_used_mm = round(fil_mm, 2)
+            tel.filament_used_g = fil_g
+            tel.gcode_file = gcode_file
+            tel.job_name = job_name
+            tel.remaining_minutes = rem_min
+            return tel
+        except Exception as exc:
+            tel.online = False
+            tel.error_message = f"Moonraker telemetry parse error: {exc}"
+            return tel
 
     async def test_connection(self) -> dict[str, Any]:
         res = await super().test_connection()
@@ -137,7 +143,7 @@ class MoonrakerDriver(BasePrinterDriver):
                 async with httpx.AsyncClient(timeout=2.5, verify=False) as client:
                     info_r = await client.get(f"{self.base_url}/printer/info", headers=self._headers())
                     if info_r.status_code == 200:
-                        sw = ((info_r.json() or {}).get("result") or {}).get("software_version") or ""
+                        sw = as_dict(as_dict(info_r.json()).get("result")).get("software_version") or ""
                         if sw:
                             res["firmware_version"] = str(sw)
             except Exception:

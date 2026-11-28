@@ -364,10 +364,11 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
     rgba = normalize_rgba(raw_color)
 
     def _f(v: Any, default: float | None = None) -> float | None:
-        if v is None or v == "":
+        if v is None or v == "" or isinstance(v, bool):
             return default
         try:
-            return float(str(v).replace(",", ".").strip())
+            fv = float(str(v).replace(",", ".").strip())
+            return fv if math.isfinite(fv) else default
         except (ValueError, TypeError):
             return default
 
@@ -377,27 +378,27 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         or _f(raw.get("filament.weight"))
         or 1000.0
     )
-    if initial_w < 50.0:
+    if initial_w < 50.0 or initial_w > 50000.0:
         initial_w = 1000.0
 
     rem_w = _f(raw.get("remaining_weight"))
     used_w_direct = _f(raw.get("used_weight"))
     if rem_w is not None:
-        rem_w = max(0.0, rem_w)
+        rem_w = max(0.0, min(50000.0, rem_w))
         if rem_w > initial_w:
             initial_w = rem_w
         used_w = round(max(0.0, initial_w - rem_w), 2)
     elif used_w_direct is not None:
-        used_w = round(max(0.0, used_w_direct), 2)
+        used_w = round(max(0.0, min(initial_w, used_w_direct)), 2)
     else:
         used_w = 0.0
 
-    tare_w = (
-        _f(raw.get("spool_weight"))
-        or _f(fil.get("spool_weight"))
-        or _f(raw.get("filament.spool_weight"))
-        or 200.0
+    tare_candidates = (
+        _f(raw.get("spool_weight")),
+        _f(fil.get("spool_weight")),
+        _f(raw.get("filament.spool_weight")),
     )
+    tare_w = next((v for v in tare_candidates if v is not None and 0.0 < v <= 1000.0), 200.0)
 
     price_total = _f(raw.get("price"))
     if price_total is None:

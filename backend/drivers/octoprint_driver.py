@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry
+from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry, as_dict, finite_float, finite_float_or_none, safe_int
 from .filament_math import mm_to_grams
 
 
@@ -60,88 +60,97 @@ class OctoPrintDriver(BasePrinterDriver):
             tel.error_message = f"OctoPrint unreachable: {exc}"
             return tel
 
-        state_blk = p_data.get("state") or {}
-        flags = state_blk.get("flags") or {}
-        raw_text = str(state_blk.get("text") or j_data.get("state") or "Operational").strip()
-        low_text = raw_text.lower()
+        if not isinstance(p_data, dict):
+            tel.error_message = "OctoPrint returned malformed JSON payload."
+            return tel
+        j_data = as_dict(j_data)
 
-        prog = j_data.get("progress") or {}
-        raw_comp = prog.get("completion")
         try:
-            pct = int(round(max(0.0, min(100.0, float(raw_comp or 0.0)))))
-        except (ValueError, TypeError):
-            pct = 0
+            state_blk = as_dict(p_data.get("state"))
+            flags = as_dict(state_blk.get("flags"))
+            raw_text = str(state_blk.get("text") or j_data.get("state") or "Operational").strip()
+            low_text = raw_text.lower()
 
-        if flags.get("printing") or "printing" in low_text:
-            mapped_state = "RUNNING"
-            self._was_printing = True
-        elif flags.get("paused") or flags.get("pausing") or "paused" in low_text:
-            mapped_state = "PAUSE"
-            self._was_printing = True
-        elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
-            mapped_state = "FAILED"
-            self._was_printing = False
-        elif flags.get("finishing") or pct >= 100 or (self._was_printing and pct >= 99):
-            mapped_state = "FINISH"
-            pct = 100
-            self._was_printing = False
-        else:
-            mapped_state = "IDLE"
-            self._was_printing = False
+            prog = as_dict(j_data.get("progress"))
+            raw_comp = prog.get("completion")
+            comp_float = max(0.0, min(100.0, finite_float(raw_comp, 0.0)))
+            pct = int(round(comp_float))
 
-        temps = p_data.get("temperature") or {}
-        tool0 = temps.get("tool0") or {}
-        bed = temps.get("bed") or {}
-        chamber = temps.get("chamber") or {}
+            if flags.get("printing") or "printing" in low_text:
+                mapped_state = "RUNNING"
+                self._was_printing = True
+            elif flags.get("paused") or flags.get("pausing") or "paused" in low_text:
+                mapped_state = "PAUSE"
+                self._was_printing = True
+            elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
+                mapped_state = "FAILED"
+                self._was_printing = False
+            elif flags.get("finishing") or pct >= 100 or (self._was_printing and pct >= 99):
+                mapped_state = "FINISH"
+                pct = 100
+                self._was_printing = False
+            else:
+                mapped_state = "IDLE"
+                self._was_printing = False
 
-        job_blk = j_data.get("job") or {}
-        file_blk = job_blk.get("file") or {}
-        gcode_file = str(file_blk.get("name") or "").strip()
-        disp_name = str(file_blk.get("display") or gcode_file).strip()
-        for suf in (".gcode", ".gco", ".3mf"):
-            if disp_name.lower().endswith(suf):
-                disp_name = disp_name[: -len(suf)]
-                break
+            temps = as_dict(p_data.get("temperature"))
+            tool0 = as_dict(temps.get("tool0"))
+            bed = as_dict(temps.get("bed"))
+            chamber = as_dict(temps.get("chamber"))
 
-        rem_sec = prog.get("printTimeLeft")
-        rem_min = max(0, int(round(float(rem_sec or 0.0) / 60.0))) if rem_sec else 0
+            job_blk = as_dict(j_data.get("job"))
+            file_blk = as_dict(job_blk.get("file"))
+            gcode_file = str(file_blk.get("name") or "").strip()
+            disp_name = str(file_blk.get("display") or gcode_file).strip()
+            for suf in (".gcode", ".gco", ".3mf"):
+                if disp_name.lower().endswith(suf):
+                    disp_name = disp_name[: -len(suf)]
+                    break
 
-        fil_blk = job_blk.get("filament") or {}
-        tool0_fil = fil_blk.get("tool0") if isinstance(fil_blk.get("tool0"), dict) else {}
-        total_len_mm = float(tool0_fil.get("length") or 0.0)
-        direct_used_mm = float(prog.get("filament_used") or prog.get("filamentUsed") or 0.0)
+            rem_sec = finite_float(prog.get("printTimeLeft"), 0.0)
+            rem_min = max(0, safe_int(rem_sec / 60.0, 0)) if rem_sec > 0.0 else 0
 
-        if direct_used_mm > 0.0:
-            fil_mm = direct_used_mm
-        elif total_len_mm > 0.0:
-            scale = 1.0 if mapped_state == "FINISH" else (max(0.0, min(100.0, float(raw_comp or 0.0))) / 100.0)
-            fil_mm = total_len_mm * scale
-        else:
-            fil_mm = 0.0
+            fil_blk = as_dict(job_blk.get("filament"))
+            tool0_fil = as_dict(fil_blk.get("tool0"))
+            total_len_mm = max(0.0, finite_float(tool0_fil.get("length"), 0.0))
+            direct_used_mm = max(0.0, finite_float(prog.get("filament_used") or prog.get("filamentUsed"), 0.0))
 
-        fil_g = mm_to_grams(fil_mm, self.material_hint)
+            if direct_used_mm > 0.0:
+                fil_mm = direct_used_mm
+            elif total_len_mm > 0.0:
+                scale = 1.0 if mapped_state == "FINISH" else (comp_float / 100.0)
+                fil_mm = total_len_mm * scale
+            else:
+                fil_mm = 0.0
 
-        cur_layer = int(prog.get("currentLayer") or prog.get("layer") or 0)
-        tot_layers = int(prog.get("totalLayers") or prog.get("total_layers") or 0)
+            fil_g = finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
 
-        tel.online = True
-        tel.state = mapped_state
-        tel.raw_state = raw_text
-        tel.progress_pct = pct
-        tel.layer = max(0, cur_layer)
-        tel.total_layers = max(0, tot_layers)
-        tel.nozzle_temp = round(float(tool0.get("actual") or 0.0), 1)
-        tel.nozzle_target = round(float(tool0.get("target") or 0.0), 1)
-        tel.bed_temp = round(float(bed.get("actual") or 0.0), 1)
-        tel.bed_target = round(float(bed.get("target") or 0.0), 1)
-        if chamber.get("actual") is not None:
-            tel.chamber_temp = round(float(chamber["actual"]), 1)
-        tel.filament_used_mm = round(fil_mm, 2)
-        tel.filament_used_g = fil_g
-        tel.gcode_file = gcode_file
-        tel.job_name = disp_name
-        tel.remaining_minutes = rem_min
-        return tel
+            cur_layer = safe_int(prog.get("currentLayer") or prog.get("layer"), 0)
+            tot_layers = safe_int(prog.get("totalLayers") or prog.get("total_layers"), 0)
+
+            tel.online = True
+            tel.state = mapped_state
+            tel.raw_state = raw_text
+            tel.progress_pct = pct
+            tel.layer = max(0, cur_layer)
+            tel.total_layers = max(0, tot_layers)
+            tel.nozzle_temp = round(finite_float(tool0.get("actual"), 0.0), 1)
+            tel.nozzle_target = round(finite_float(tool0.get("target"), 0.0), 1)
+            tel.bed_temp = round(finite_float(bed.get("actual"), 0.0), 1)
+            tel.bed_target = round(finite_float(bed.get("target"), 0.0), 1)
+            chamber_val = finite_float_or_none(chamber.get("actual"))
+            if chamber_val is not None:
+                tel.chamber_temp = round(chamber_val, 1)
+            tel.filament_used_mm = round(fil_mm, 2)
+            tel.filament_used_g = fil_g
+            tel.gcode_file = gcode_file
+            tel.job_name = disp_name
+            tel.remaining_minutes = rem_min
+            return tel
+        except Exception as exc:
+            tel.online = False
+            tel.error_message = f"OctoPrint telemetry parse error: {exc}"
+            return tel
 
     async def test_connection(self) -> dict[str, Any]:
         res = await super().test_connection()
@@ -150,7 +159,7 @@ class OctoPrintDriver(BasePrinterDriver):
                 async with httpx.AsyncClient(timeout=2.5, verify=False) as client:
                     vr = await client.get(f"{self.base_url}/api/version", headers=self._headers())
                     if vr.status_code == 200:
-                        vinfo = vr.json() or {}
+                        vinfo = as_dict(vr.json())
                         ver = vinfo.get("text") or vinfo.get("server") or ""
                         if ver:
                             res["firmware_version"] = str(ver)

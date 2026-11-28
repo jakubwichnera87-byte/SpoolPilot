@@ -5023,6 +5023,10 @@ async function loadBambuStudioTab() {
 }
 
 window.exportAllSlicersNow = async () => {
+  if (state._slicerExporting) return;
+  state._slicerExporting = true;
+  const btns = [$("#btn-export-all-slicers-tab"), $("#btn-export-all-slicers-set")].filter(Boolean);
+  btns.forEach((b) => { b.disabled = true; });
   const pl = isPlLang();
   const pref = $("#sel-preferred-slicer-tab")?.value || $("#sel-preferred-slicer-set")?.value || "auto";
   toast(pl ? "🎨 Eksportowanie profili szpul do zainstalowanych Slicerów…" : "🎨 Exporting spool presets to Bambu Studio, OrcaSlicer, PrusaSlicer & Creality Print…");
@@ -5032,19 +5036,30 @@ window.exportAllSlicersNow = async () => {
       method: "POST",
       body: JSON.stringify({ slicer: "all" }),
     });
-    const counts = res.counts_by_slicer || {};
+    const counts = res.counts_by_slicer || res.slicers || {};
+    const extractCount = (v) => {
+      if (typeof v === "object" && v !== null) {
+        return Number(v.written ?? v.presets_written ?? v.exported ?? v.count ?? 0) || 0;
+      }
+      return Number(v) || 0;
+    };
     const summaryParts = Object.entries(counts)
-      .filter(([, n]) => Number(n) > 0)
+      .map(([k, v]) => [k, extractCount(v)])
+      .filter(([, n]) => n > 0)
       .map(([k, n]) => `${k}: ${n}`);
+    const total = res.total_exported ?? res.total_written ?? Object.values(counts).reduce((acc, v) => acc + extractCount(v), 0);
     toast(
       pl
-        ? `✅ Wyeksportowano szpule (${summaryParts.join(" • ") || res.total_exported || 0})!`
-        : `✅ Exported spool presets (${summaryParts.join(" • ") || res.total_exported || 0})!`
+        ? `✅ Wyeksportowano szpule (${summaryParts.join(" • ") || total})!`
+        : `✅ Exported spool presets (${summaryParts.join(" • ") || total})!`
     );
     await loadDashboard();
     if (state.activeTab === "studio") await loadBambuStudioTab();
   } catch (err) {
     toast(esc(err.message), "error");
+  } finally {
+    state._slicerExporting = false;
+    btns.forEach((b) => { b.disabled = false; });
   }
 };
 
@@ -5466,27 +5481,45 @@ window.openDryModal = async (spoolId) => {
 };
 
 window.startSpoolDryer = async (spoolId, durationHours, tempC, notes = "") => {
-  await api(`/api/spools/${spoolId}/dryer/start`, {
-    method: "POST",
-    body: JSON.stringify({
-      duration_hours: Number(durationHours),
-      temp_c: Math.round(Number(tempC)),
-      notes: notes || null,
-    }),
-  });
-  closeModal("modal-dry");
-  toast(_t("dry.started_toast", "Dryer timer started"));
-  loadDashboard();
+  if (state._dryerBusy) return;
+  state._dryerBusy = true;
+  const btns = [$("#btn-start-dryer-timer"), $("#btn-stop-dryer-complete"), $("#btn-stop-dryer-cancel")].filter(Boolean);
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    await api(`/api/spools/${spoolId}/dryer/start`, {
+      method: "POST",
+      body: JSON.stringify({
+        duration_hours: Number(durationHours),
+        temp_c: Math.round(Number(tempC)),
+        notes: notes || null,
+      }),
+    });
+    closeModal("modal-dry");
+    toast(_t("dry.started_toast", "Dryer timer started"));
+    loadDashboard();
+  } finally {
+    state._dryerBusy = false;
+    btns.forEach((b) => { b.disabled = false; });
+  }
 };
 
 window.stopSpoolDryer = async (spoolId, complete = true) => {
-  await api(`/api/spools/${spoolId}/dryer/stop`, {
-    method: "POST",
-    body: JSON.stringify({ complete: Boolean(complete) }),
-  });
-  closeModal("modal-dry");
-  toast(complete ? _t("dry.stopped_toast", "Drying session completed") : _t("dry.cancelled_toast", "Dryer timer cancelled"));
-  loadDashboard();
+  if (state._dryerBusy) return;
+  state._dryerBusy = true;
+  const btns = [$("#btn-start-dryer-timer"), $("#btn-stop-dryer-complete"), $("#btn-stop-dryer-cancel")].filter(Boolean);
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    await api(`/api/spools/${spoolId}/dryer/stop`, {
+      method: "POST",
+      body: JSON.stringify({ complete: Boolean(complete) }),
+    });
+    closeModal("modal-dry");
+    toast(complete ? _t("dry.stopped_toast", "Drying session completed") : _t("dry.cancelled_toast", "Dryer timer cancelled"));
+    loadDashboard();
+  } finally {
+    state._dryerBusy = false;
+    btns.forEach((b) => { b.disabled = false; });
+  }
 };
 
 async function refreshDryingLogsList(spoolId) {
@@ -7216,35 +7249,44 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-spool").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const id = $("#spool-id").value;
-    const costRaw = $("#spool-cost").value.trim();
-    const parseOptNum = (sel, isInt = false) => {
-      const raw = ($(sel)?.value || "").trim();
-      if (raw === "") return null;
-      const n = Number(raw);
-      return Number.isFinite(n) ? (isInt ? Math.round(n) : n) : null;
-    };
-    const payload = {
-      brand: $("#spool-brand").value,
-      material: $("#spool-material").value,
-      subtype: $("#spool-subtype").value,
-      color_name: $("#spool-color-name").value,
-      color_hex: $("#spool-color-hex").value,
-      label_weight: Number($("#spool-label-weight").value),
-      remaining_grams: Number($("#spool-remaining").value),
-      core_weight: Number($("#spool-core-weight").value),
-      cost_per_kg: costRaw ? Number(costRaw) : null,
-      clear_custom_cost: !costRaw,
-      flow_ratio: parseOptNum("#spool-flow-ratio", false),
-      pa_k: parseOptNum("#spool-pa-k", false),
-      nozzle_temp: parseOptNum("#spool-nozzle-temp", true),
-      bed_temp: parseOptNum("#spool-bed-temp", true),
-      notes: $("#spool-notes").value,
-    };
-    if (id) await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-    else await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
-    closeModal("modal-spool");
-    loadDashboard();
+    if (state._spoolSaving) return;
+    state._spoolSaving = true;
+    const submitBtn = e.currentTarget?.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const id = $("#spool-id").value;
+      const costRaw = $("#spool-cost").value.trim();
+      const parseOptNum = (sel, isInt = false) => {
+        const raw = ($(sel)?.value || "").trim();
+        if (raw === "") return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? (isInt ? Math.round(n) : n) : null;
+      };
+      const payload = {
+        brand: $("#spool-brand").value,
+        material: $("#spool-material").value,
+        subtype: $("#spool-subtype").value,
+        color_name: $("#spool-color-name").value,
+        color_hex: $("#spool-color-hex").value,
+        label_weight: Number($("#spool-label-weight").value),
+        remaining_grams: Number($("#spool-remaining").value),
+        core_weight: Number($("#spool-core-weight").value),
+        cost_per_kg: costRaw ? Number(costRaw) : null,
+        clear_custom_cost: !costRaw,
+        flow_ratio: parseOptNum("#spool-flow-ratio", false),
+        pa_k: parseOptNum("#spool-pa-k", false),
+        nozzle_temp: parseOptNum("#spool-nozzle-temp", true),
+        bed_temp: parseOptNum("#spool-bed-temp", true),
+        notes: $("#spool-notes").value,
+      };
+      if (id) await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      else await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
+      closeModal("modal-spool");
+      loadDashboard();
+    } finally {
+      state._spoolSaving = false;
+      if (submitBtn) submitBtn.disabled = false;
+    }
   });
 
   $("#form-weigh").addEventListener("submit", async (e) => {

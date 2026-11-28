@@ -544,34 +544,45 @@ def export_spools_to_all_slicers(
     """Export spools across Bambu Studio, OrcaSlicer, PrusaSlicer, and Creality Print."""
     targets = [s.lower() for s in target_slicers] if target_slicers else ["bambu_studio", "orcaslicer", "prusaslicer", "creality_print"]
     results: dict[str, Any] = {}
+    counts_by_slicer: dict[str, int] = {}
     total_written = 0
 
     if "bambu_studio" in targets and appdata_override is None:
         bs_res = export_spools_to_bambu_studio_presets(
             spools,
             bambu_uid=bambu_uid,
-            include_remaining_in_name=include_remaining_in_name,
+            include_grams_in_name=include_remaining_in_name,
         )
         results["bambu_studio"] = bs_res
-        total_written += int(bs_res.get("presets_written") or 0)
+        bs_written = int(bs_res.get("presets_written") or 0)
+        counts_by_slicer["bambu_studio"] = bs_written
+        total_written += bs_written
 
     if "orcaslicer" in targets:
         orca_res = export_spools_to_orcaslicer(spools, include_remaining_in_name, appdata_override=appdata_override)
         results["orcaslicer"] = orca_res
-        total_written += int(orca_res.get("written") or 0)
+        orca_written = int(orca_res.get("written") or 0)
+        counts_by_slicer["orcaslicer"] = orca_written
+        total_written += orca_written
 
     if "prusaslicer" in targets:
         prusa_res = export_spools_to_prusaslicer(spools, include_remaining_in_name, appdata_override=appdata_override)
         results["prusaslicer"] = prusa_res
-        total_written += int(prusa_res.get("written") or 0)
+        prusa_written = int(prusa_res.get("written") or 0)
+        counts_by_slicer["prusaslicer"] = prusa_written
+        total_written += prusa_written
 
     if "creality_print" in targets:
         cr_res = export_spools_to_creality_print(spools, include_remaining_in_name, appdata_override=appdata_override)
         results["creality_print"] = cr_res
-        total_written += int(cr_res.get("written") or 0)
+        cr_written = int(cr_res.get("written") or 0)
+        counts_by_slicer["creality_print"] = cr_written
+        total_written += cr_written
 
     return {
         "ok": True,
         "total_written": total_written,
+        "total_exported": total_written,
         "slicers": results,
+        "counts_by_slicer": counts_by_slicer,
     }

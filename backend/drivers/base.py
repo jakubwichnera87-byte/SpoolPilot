@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -13,6 +14,44 @@ from PIL import Image
 
 BADGE_VERIFIED = "Verified"
 BADGE_BETA = "Beta"
+
+
+def as_dict(val: Any) -> dict[str, Any]:
+    """Return val if it is a dict, otherwise an empty dict."""
+    return val if isinstance(val, dict) else {}
+
+
+def finite_float(val: Any, default: float = 0.0) -> float:
+    """Parse val into a finite float, returning default on invalid/NaN/Infinity."""
+    if val is None or val == "" or isinstance(val, bool):
+        return default
+    try:
+        fv = float(val)
+        return fv if math.isfinite(fv) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def finite_float_or_none(val: Any) -> float | None:
+    """Parse val into a finite float, or None on invalid/NaN/Infinity."""
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        fv = float(val)
+        return fv if math.isfinite(fv) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def safe_int(val: Any, default: int = 0) -> int:
+    """Parse val into a finite integer, returning default on invalid/NaN/Infinity."""
+    fv = finite_float_or_none(val)
+    if fv is None:
+        return default
+    try:
+        return int(round(fv))
+    except (ValueError, OverflowError):
+        return default
 
 
 def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int = 80) -> tuple[str, int, str]:
