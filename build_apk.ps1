@@ -21,13 +21,20 @@ $work = "$appDir\build\apk"
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path "$work\gen", "$work\classes", "$work\dex", "$appDir\android\res\drawable", "$appDir\dist" | Out-Null
 
-# 1. Prepare launcher icon (192x192 PNG) + seed_bundle.json from live database
+# 1. Prepare launcher icon (192x192 PNG) + seed_bundle.json (isolated clean DB by default!)
 $env:PYTHONPATH = $appDir
 $env:BS_EMBED_PERSONAL_CREDS = if ($EmbedPersonalCreds) { "1" } else { "0" }
+if (-not $EmbedPersonalCreds) {
+    New-Item -ItemType Directory -Force -Path "$work\clean_seed_db" | Out-Null
+    $env:BAMBUSPOOL_DATA_DIR = "$work\clean_seed_db"
+} else {
+    Remove-Item Env:BAMBUSPOOL_DATA_DIR -ErrorAction SilentlyContinue
+}
 @'
 import asyncio, json, os
 from pathlib import Path
 from PIL import Image
+import backend.main as main_mod
 from backend.main import get_mobile_standalone_bundle
 from backend.recommendation_engine import build_offline_curated_recommendations
 from backend.db import init_db
@@ -36,12 +43,17 @@ app_dir = Path(os.environ["PYTHONPATH"]).resolve()
 im = Image.open(app_dir / "assets" / "bambuspool.png").resize((192, 192), Image.Resampling.LANCZOS)
 im.save(app_dir / "android" / "res" / "drawable" / "ic_launcher.png", format="PNG")
 
+embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
+if not embed_creds:
+    main_mod.DEFAULT_BAMBUDDY_DATA_DIR = Path(os.environ["BAMBUSPOOL_DATA_DIR"]) / "_isolated_no_bambuddy"
+
 async def export_seed():
     await init_db()
     bundle = await get_mobile_standalone_bundle()
-    embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
     if not embed_creds:
         bundle["sanitized_seed"] = True
+        bundle["has_configured_printer"] = False
+        bundle["active_print_filament"] = None
         bundle["cloud"] = {
             "token": "",
             "email": "",
@@ -69,10 +81,10 @@ async def export_seed():
         bundle["maintenance"] = []
         bundle["bookmarks"] = []
         bundle["saved_models"] = []
-        bundle["lan_base_url"] = "http://192.168.1.100:8090"
+        bundle["lan_base_url"] = ""
         def_cost = float((bundle.get("settings") or {}).get("default_cost_per_kg") or 60.0)
         clean_off = build_offline_curated_recommendations(
-            spools=bundle.get("spools") or [],
+            spools=[],
             prints=[],
             orders=[],
             motogodziny=0.0,
@@ -91,6 +103,7 @@ async def export_seed():
 
 asyncio.run(export_seed())
 '@ | & "$appDir\.venv\Scripts\python.exe" -
+Remove-Item Env:BAMBUSPOOL_DATA_DIR -ErrorAction SilentlyContinue
 
 # 2. Compile resources & link base APK + R.java via aapt2
 & "$bt\aapt2.exe" compile --dir "$appDir\android\res" -o "$work\res.zip"
@@ -116,12 +129,13 @@ $classFiles = Get-ChildItem "$work\classes" -Recurse -Filter "*.class" | Select-
 
 # 5. Add classes.dex to root of unaligned.apk
 @'
-import zipfile
+import os, zipfile
 from pathlib import Path
 work = Path(os.environ["PYTHONPATH"]).resolve() / "build" / "apk"
 with zipfile.ZipFile(work / "unaligned.apk", "a", compression=zipfile.ZIP_DEFLATED) as zf:
     zf.write(work / "dex" / "classes.dex", arcname="classes.dex")
 '@ | & "$appDir\.venv\Scripts\python.exe" -
+if ($LASTEXITCODE -ne 0) { throw "Failed to append classes.dex to unaligned.apk" }
 
 # 6. Align on 4-byte boundary via zipalign
 & "$bt\zipalign.exe" -f -p 4 "$work\unaligned.apk" "$work\aligned.apk"

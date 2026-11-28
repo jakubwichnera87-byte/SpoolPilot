@@ -943,6 +943,79 @@ async def _build_slots_view(
     return slots_out, assignments_by_spool
 
 
+def _compute_active_print_filament(
+    pr_state: dict[str, Any],
+    slots: list[dict[str, Any]],
+    spools: list[dict[str, Any]],
+    recent_prints: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Computes read-only live spool & gram usage summary for the narrow Live Status Bar (PC, Mini-HUD & Android)."""
+    gstate = str(pr_state.get("gcode_state") or "OFFLINE").upper()
+    is_printing = gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING")
+    act_slot = pr_state.get("active_slot")
+
+    matched_slot: dict[str, Any] | None = None
+    if isinstance(act_slot, dict):
+        matched_slot = next(
+            (
+                sl
+                for sl in slots
+                if int(sl.get("ams_id", -9)) == int(act_slot.get("ams_id", -8))
+                and int(sl.get("slot_id", -9)) == int(act_slot.get("slot_id", -8))
+            ),
+            None,
+        )
+    if matched_slot is None or not matched_slot.get("spool"):
+        matched_slot = next((sl for sl in slots if sl.get("is_active_extruder") and sl.get("spool")), None)
+    if matched_slot is None or not matched_slot.get("spool"):
+        matched_slot = next((sl for sl in slots if sl.get("spool")), None)
+
+    sp = matched_slot.get("spool") if matched_slot else (spools[0] if spools else None)
+    if not sp and not is_printing:
+        return None
+
+    est_g = float(pr_state.get("estimated_job_grams") or 0.0)
+    sess = getattr(hub, "_active_session", None)
+    if est_g <= 0.0 and sess is not None and getattr(sess, "parsed_3mf", None) is not None:
+        est_g = float(getattr(sess.parsed_3mf, "total_grams", 0.0) or 0.0)
+    if est_g <= 0.0 and recent_prints:
+        active_db_pr = next((p for p in recent_prints if str(p.get("status") or "") == "printing"), None)
+        if active_db_pr and float(active_db_pr.get("filament_grams") or 0.0) > 0:
+            est_g = float(active_db_pr["filament_grams"])
+    is_estimated = False
+    if est_g <= 0.0 and is_printing:
+        pct = max(1, min(99, int(pr_state.get("progress_pct") or 0)))
+        rem_m = max(0, int(pr_state.get("remaining_minutes") or 0))
+        if rem_m > 0:
+            tot_m = rem_m / max(0.05, (100.0 - pct) / 100.0)
+            est_g = round(max(4.0, tot_m * 0.42), 1)
+            is_estimated = True
+
+    rem_now = round(float(sp.get("remaining_g") or 0.0), 1) if sp else 0.0
+    after_g = round(max(0.0, rem_now - est_g), 1) if sp else 0.0
+    slot_lbl = (
+        (matched_slot.get("title") if matched_slot else None)
+        or (act_slot.get("label") if isinstance(act_slot, dict) else None)
+        or "Magazyn"
+    )
+    spool_lbl = (
+        f"{sp.get('material', 'PLA')} {sp.get('subtype', '')} {sp.get('color_name', '')}".replace("  ", " ").strip()
+        if sp
+        else "Brak przypisanej szpuli"
+    )
+    return {
+        "is_printing": is_printing,
+        "slot_label": slot_lbl,
+        "spool_id": sp.get("id") if sp else None,
+        "spool_label": spool_lbl,
+        "hex": sp.get("hex", "#00ae42") if sp else "#64748b",
+        "remaining_now_g": rem_now,
+        "estimated_total_g": round(est_g, 1),
+        "after_print_g": after_g,
+        "is_approx_estimate": is_estimated,
+    }
+
+
 async def _get_active_printer_creds() -> tuple[str, str, int | None]:
     conn = await get_db()
     try:
@@ -1092,15 +1165,25 @@ async def get_dashboard():
         cur_unread = await conn.execute("SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0")
         unread_count = int((await cur_unread.fetchone())["cnt"] or 0)
 
+        cur_ai_logs = await conn.execute("SELECT * FROM ai_guard_logs ORDER BY id DESC LIMIT 8")
+        ai_guard_logs_recent = [
+            {**dict(r), "photo_url": f"/photos/{r['photo_file']}" if r["photo_file"] else None}
+            for r in await cur_ai_logs.fetchall()
+        ]
+
         printers_list = await _load_all_printers_serialized(conn)
         active_printer_cfg = _serialize_printer_row(printer_row, due_maint_count=due_maint_count)
+        active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints)
+        printer_live_out = {**hub.state, "active_print_filament": active_print_filament}
 
         sync_info = get_last_sync_info()
         fil_cost = round(float(st["total_cost_pln"] or 0.0), 2)
         en_cost = round(float(st["total_energy_pln"] or 0.0), 2)
 
         return {
-            "printer": hub.state,
+            "has_configured_printer": printer_row is not None,
+            "printer": printer_live_out,
+            "active_print_filament": active_print_filament,
             "printer_config": active_printer_cfg,
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),
@@ -1109,6 +1192,7 @@ async def get_dashboard():
             "drying_alerts": drying_alerts,
             "unread_notifications": unread_count,
             "ai_guard": ai_camera_guard.last_result,
+            "ai_guard_logs": ai_guard_logs_recent,
             "smart_plug": smart_plug_manager.state,
             "lan_base_url": f"http://{get_local_lan_ip()}:8090",
             "library_count": library_count,
@@ -2599,6 +2683,12 @@ async def get_mobile_standalone_bundle():
         active_printer_cfg = _serialize_printer_row(pr, due_maint_count=due_maint_count)
         printers_list = await _load_all_printers_serialized(conn)
         lib_enriched = [_enrich_library_item(li, spools, settings, printer_spec=active_printer_cfg["spec"]) for li in lib_items]
+        active_print_filament = _compute_active_print_filament(hub.state, slots, spools, prints)
+        cur_ai_logs = await conn.execute("SELECT * FROM ai_guard_logs ORDER BY id DESC LIMIT 6")
+        ai_guard_logs_recent = [
+            {**dict(r), "photo_url": f"/photos/{r['photo_file']}" if r["photo_file"] else None}
+            for r in await cur_ai_logs.fetchall()
+        ]
         cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
         dis_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
         off_rec = build_offline_curated_recommendations(
@@ -2615,7 +2705,11 @@ async def get_mobile_standalone_bundle():
             "version": "7.0.0",
             "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             "lan_base_url": f"http://{get_local_lan_ip()}:8090",
+            "has_configured_printer": pr is not None,
             "printer": active_printer_cfg,
+            "active_print_filament": active_print_filament,
+            "ai_guard": ai_camera_guard.last_result,
+            "ai_guard_logs": ai_guard_logs_recent,
             "printer_config": active_printer_cfg,
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),
@@ -2689,14 +2783,17 @@ async def get_mobile_standalone_bundle():
 
 
 def _resolve_dist_artifact(filename: str) -> Path:
-    candidates = [
-        BASE_DIR / "dist" / filename,
-        Path.home() / ".gemini" / "antigravity" / "scratch" / "bambuspool" / "dist" / filename,
-    ]
+    import os
+
+    candidates: list[Path] = []
+    env_dist = (os.environ.get("BAMBUSPOOL_DIST_DIR") or "").strip()
+    if env_dist:
+        candidates.append(Path(env_dist) / filename)
+    candidates.append(BASE_DIR / "dist" / filename)
     for c in candidates:
         if c.is_file():
             return c
-    return candidates[0]
+    return candidates[-1]
 
 
 @app.get("/api/downloads/info")
@@ -3110,7 +3207,7 @@ async def sync_printers_fleet_from_cloud():
             ex = await cur_ex.fetchone()
 
             if ex:
-                # Never overwrite existing LAN IP address (e.g. A1 Mini 192.168.0.123)!
+                # Preserve existing user-configured LAN IP address on Cloud sync
                 new_code = dev_code if dev_code else (ex["access_code"] or "")
                 ex_model = ex["model"] if ex["model"] else detected_model
                 if new_code != (ex["access_code"] or "") or not ex["model"]:
@@ -4302,76 +4399,82 @@ async def desktop_mini_hud_page():
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   body { background: #0b1017; color: #eef2f7; font-family: Segoe UI, sans-serif; padding: 11px 13px; font-variant-numeric: tabular-nums; overflow: hidden; }
   .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .badge { font-size: 0.68rem; padding: 2px 8px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.2); color: #4ade80; }
-  .job { font-size: 0.82rem; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 5px; }
+  .badge { font-size: 0.68rem; padding: 2px 8px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.2); color: #4ade80; border: 1px solid rgba(0,174,66,0.35); }
+  .badge.warn { background: rgba(245,158,11,0.2); color: #fcd34d; border-color: rgba(245,158,11,0.4); }
+  .badge.err { background: rgba(239,68,68,0.22); color: #fca5a5; border-color: rgba(239,68,68,0.5); }
+  .job { font-size: 0.83rem; font-weight: 700; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }
   .bar { height: 8px; background: #1a2433; border-radius: 99px; overflow: hidden; margin: 7px 0; }
   .bar > div { height: 100%; background: linear-gradient(90deg, #00ae42, #4ade80); transition: width .3s; }
-  .row { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: #cbd5e1; }
-  .btns { display: flex; gap: 6px; margin-top: 9px; }
-  button { background: #192331; color: #eef2f7; border: 1px solid #2a3a50; border-radius: 7px; padding: 5px 9px; font-size: 0.74rem; font-weight: 700; cursor: pointer; }
-  button:hover { border-color: #00ae42; }
-  #cam { width: 100%; height: 115px; object-fit: cover; border-radius: 8px; margin-top: 8px; display: none; border: 1px solid #263548; }
+  .row { display: flex; justify-content: space-between; align-items: center; font-size: 0.76rem; color: #cbd5e1; gap: 6px; }
+  .spool-strip { margin-top: 7px; padding: 5px 8px; border-radius: 8px; background: #131b26; border: 1px solid #233043; font-size: 0.73rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.55); flex-shrink: 0; }
+  .ai-row { margin-top: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 0.72rem; color: #94a3b8; }
 </style>
 </head>
 <body>
   <div class="top">
-    <strong style="font-size:0.9rem" id="pname">🟢 Bambu HUD</strong>
+    <strong style="font-size:0.88rem" id="pname">🟢 BambuSpool HUD</strong>
     <span class="badge" id="st">Łączenie…</span>
   </div>
   <div class="job" id="job">Oczekiwanie na wydruk</div>
   <div class="bar"><div id="fill" style="width:0%"></div></div>
   <div class="row">
-    <span><strong id="pct" style="color:#4ade80;font-size:1rem">0%</strong> • Warstwa <span id="lay">0/0</span></span>
+    <span><strong id="pct" style="color:#4ade80;font-size:0.98rem">0%</strong> • Warstwa <span id="lay">0/0</span></span>
     <span id="eta">ETA —</span>
   </div>
-  <div class="row" style="margin-top:5px">
-    <span>🔥 Dysza: <strong id="noz">0.0</strong>°C</span>
-    <span>🛏️ Stół: <strong id="bed">0.0</strong>°C</span>
+  <div class="spool-strip">
+    <span class="dot" id="spdot" style="background:#00ae42"></span>
+    <span id="sptxt" style="overflow:hidden;text-overflow:ellipsis">🧵 Magazyn AMS gotowy</span>
   </div>
-  <img id="cam" alt="Kamera" />
-  <div class="btns">
-    <button onclick="toggleCam()">📷 Kamera</button>
-    <button onclick="toggleLed()">💡 LED</button>
-    <button onclick="pauseResume()" id="pbtn">⏸️ Pauza</button>
+  <div class="row" style="margin-top:6px">
+    <span>🔥 <strong id="noz">0.0</strong>°C &nbsp;•&nbsp; 🛏️ <strong id="bed">0.0</strong>°C</span>
+    <span id="ai" class="badge">🤖 AI Guard: OK</span>
   </div>
 <script>
-  let curState = "IDLE", lightOn = false, camOn = false;
-  function apply(p) {
+  function apply(p, ai, fil) {
     if (!p) return;
-    curState = p.gcode_state || "IDLE";
-    lightOn = Boolean(p.chamber_light);
-    document.getElementById("pname").textContent = "🟢 " + (p.model || "Bambu") + " HUD";
-    document.getElementById("st").textContent = p.state_pl || curState;
-    document.getElementById("job").textContent = p.subtask_name || p.stage_pl || "Gotowa do pracy";
+    const curState = (p.gcode_state || "IDLE").toUpperCase();
+    document.getElementById("pname").textContent = "🟢 " + (p.model || "Bambu") + " Live";
+    const stEl = document.getElementById("st");
+    stEl.textContent = p.state_pl || curState;
+    stEl.className = "badge" + (curState === "FAILED" || curState === "OFFLINE" ? " err" : (curState === "PAUSE" ? " warn" : ""));
+    document.getElementById("job").textContent = p.subtask_name || p.stage_pl || "Gotowa na kolejny wydruk";
     document.getElementById("pct").textContent = (p.progress_pct || 0) + "%";
     document.getElementById("fill").style.width = (p.progress_pct || 0) + "%";
     document.getElementById("lay").textContent = (p.current_layer || 0) + "/" + (p.total_layers || 0);
-    document.getElementById("eta").textContent = p.remaining_minutes > 0 ? ("~" + p.remaining_minutes + " min") : "—";
+    document.getElementById("eta").textContent = p.remaining_minutes > 0 ? ("ETA ~" + p.remaining_minutes + " min") : (curState === "FINISH" && p.bed_temp > 35 ? "❄️ Studzenie PEI" : "ETA —");
     document.getElementById("noz").textContent = Number(p.nozzle_temp || 0).toFixed(1);
     document.getElementById("bed").textContent = Number(p.bed_temp || 0).toFixed(1);
-    document.getElementById("pbtn").textContent = curState === "PAUSE" ? "▶️ Wznów" : "⏸️ Pauza";
+    const f = fil || p.active_print_filament;
+    if (f) {
+      document.getElementById("spdot").style.background = f.hex || "#00ae42";
+      document.getElementById("sptxt").textContent = f.estimated_total_g > 0
+        ? (f.slot_label + " • " + f.spool_label + " (−" + f.estimated_total_g + "g → " + f.after_print_g + "g)")
+        : (f.slot_label + " • " + f.spool_label + " (" + f.remaining_now_g + "g)");
+    }
+    if (ai) {
+      const aiEl = document.getElementById("ai");
+      aiEl.textContent = ai.status === "alert" ? "🚨 AI ALARM!" : (ai.status === "warning" ? "⚠️ AI Czuwa" : "🤖 AI Guard: OK");
+      aiEl.className = "badge" + (ai.status === "alert" ? " err" : (ai.status === "warning" ? " warn" : ""));
+    }
+  }
+  function refreshHud() {
+    fetch("/api/dashboard").then(r => r.json()).then(d => apply(d.printer, d.ai_guard, d.active_print_filament)).catch(()=>{});
   }
   function connect() {
-    fetch("/api/dashboard").then(r => r.json()).then(d => apply(d.printer)).catch(()=>{});
+    refreshHud();
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
-    ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.printer) apply(m.printer); } catch(_){} };
-    ws.onclose = () => setTimeout(connect, 3000);
-  }
-  function toggleCam() {
-    camOn = !camOn;
-    const im = document.getElementById("cam");
-    im.style.display = camOn ? "block" : "none";
-    im.src = camOn ? ("/api/camera/stream?t=" + Date.now()) : "";
-  }
-  function toggleLed() {
-    fetch("/api/printer/light", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ on: !lightOn }) });
-  }
-  function pauseResume() {
-    const act = curState === "PAUSE" ? "resume" : "pause";
-    if (!confirm(act === "pause" ? "Wstrzymać druk?" : "Wznowić druk?")) return;
-    fetch("/api/printer/action", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ action: act }) });
+    ws.onmessage = e => {
+      try {
+        const m = JSON.parse(e.data);
+        if (m.printer) apply(m.printer, null, m.printer.active_print_filament);
+        else refreshHud();
+      } catch(_){}
+    };
+    ws.onclose = () => setTimeout(connect, 3500);
   }
   connect();
+  setInterval(refreshHud, 15000);
 </script>
 </body>
 </html>"""

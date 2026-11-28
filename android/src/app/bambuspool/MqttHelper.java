@@ -1,11 +1,10 @@
-package com.jakub.bambuspool;
+package app.bambuspool;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -38,11 +37,11 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
 /**
- * BambuSpool v5.1 Network & MQTT Core:
- * Eliminates "Unable to resolve host api.bambulab.com: No address associated with hostname" via:
- * 1. Validated Android Network selection (picks working LTE if Wi-Fi has dead DNS/upstream)
- * 2. DNS-over-HTTPS (DoH) resolver using literal IPs 1.1.1.1 & 8.8.8.8 (zero OS DNS required!)
- * 3. Emergency Anycast IP cache + Direct-IP TLS Socket with explicit SNI ("api.bambulab.com" / "us.mqtt.bambulab.com")!
+ * BambuSpool v7.0 Network, Tailscale VPN & DoH MQTT Core:
+ * Supports 3 Seamless Mobile Modes:
+ * 1. Home Wi-Fi LAN (192.168.x.x / 10.x.x.x / 172.16-31.x.x)
+ * 2. Optional Tailscale VPN Overlay (100.64.0.0/10 & *.ts.net routed via OS tun0 over Wi-Fi or 4G/5G)
+ * 3. Standalone 4G/5G LTE Cloud Mode (DoH 1.1.1.1 / 8.8.8.8 + Direct-IP SNI TLS)
  */
 public final class MqttHelper {
 
@@ -79,6 +78,30 @@ public final class MqttHelper {
             }
         }
         return false;
+    }
+
+    /**
+     * Recognizes Tailscale CGNAT range (100.64.0.0/10 -> 100.64.*..100.127.*) and MagicDNS (*.ts.net).
+     */
+    public static boolean isTailscaleOrVpnHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.isEmpty()) return false;
+        if (h.endsWith(".ts.net")) return true;
+        if (h.startsWith("100.")) {
+            String[] parts = h.split("\\.");
+            if (parts.length == 4) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    if (second >= 64 && second <= 127) return true;
+                } catch (Exception ignored) {}
+            }
+        }
+        return false;
+    }
+
+    public static boolean isDirectOverlayOrLanHost(String host) {
+        return isPrivateLanHost(host) || isTailscaleOrVpnHost(host);
     }
 
     public static Network findBestValidatedInternetNetwork(Context ctx) {
@@ -129,6 +152,13 @@ public final class MqttHelper {
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return "unknown";
+            Network active = cm.getActiveNetwork();
+            if (active != null) {
+                NetworkCapabilities ac = cm.getNetworkCapabilities(active);
+                if (ac != null && ac.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return "vpn";
+                }
+            }
             Network net = findBestValidatedInternetNetwork(ctx);
             if (net == null) return "offline";
             NetworkCapabilities caps = cm.getNetworkCapabilities(net);
@@ -143,17 +173,11 @@ public final class MqttHelper {
     }
 
     public static boolean canAttemptHost(Context ctx, String host) {
+        if (isTailscaleOrVpnHost(host)) return true;
         if (!isPrivateLanHost(host)) return true;
         return isOnWifiOrVpn(ctx);
     }
 
-    /**
-     * Multi-stage IPv4 resolver:
-     * 1) In-memory cache
-     * 2) System/Validated-Network DNS (preferring IPv4 to avoid broken carrier IPv6 AAAA)
-     * 3) DNS-over-HTTPS via literal IP 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google) — needs ZERO system DNS!
-     * 4) Hardcoded Cloudflare Anycast emergency fallback for api.bambulab.com
-     */
     public static String resolveHostSmart(Context ctx, String host, boolean forceDoh) throws Exception {
         String h = host.trim();
         if (h.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) return h;
@@ -165,7 +189,8 @@ public final class MqttHelper {
 
         if (!forceDoh) {
             try {
-                Network bestNet = findBestValidatedInternetNetwork(ctx);
+                boolean useOsRoute = isDirectOverlayOrLanHost(h);
+                Network bestNet = useOsRoute ? null : findBestValidatedInternetNetwork(ctx);
                 InetAddress[] addrs = (bestNet != null) ? bestNet.getAllByName(h) : InetAddress.getAllByName(h);
                 for (InetAddress a : addrs) {
                     if (a instanceof Inet4Address) {
@@ -184,7 +209,6 @@ public final class MqttHelper {
             }
         }
 
-        // Stage 3: DNS-over-HTTPS via literal IPv4 1.1.1.1 and 8.8.8.8!
         String[] dohServers = new String[]{
             "https://1.1.1.1/dns-query?name=" + URLEncoder.encode(h, "UTF-8") + "&type=A",
             "https://8.8.8.8/resolve?name=" + URLEncoder.encode(h, "UTF-8") + "&type=A"
@@ -223,7 +247,6 @@ public final class MqttHelper {
             }
         }
 
-        // Stage 4: Emergency Anycast Edge IPs for Bambu Cloud
         if ("api.bambulab.com".equalsIgnoreCase(h)) return "104.18.35.41";
         if ("us.mqtt.bambulab.com".equalsIgnoreCase(h)) return "166.117.187.107";
         throw new UnknownHostException("Brak połączenia z internetem (nie udało się rozwiązać adresu " + h + ")");
@@ -231,8 +254,9 @@ public final class MqttHelper {
 
     public static SSLSocket connectTlsWithSni(Context ctx, String host, int port, int timeoutMs) throws Exception {
         SSLSocketFactory factory = buildPermissiveSslFactory();
-        String targetIp = isPrivateLanHost(host) ? host : resolveHostSmart(ctx, host, false);
-        Network bestNet = isPrivateLanHost(host) ? null : findBestValidatedInternetNetwork(ctx);
+        boolean isLocalOrVpn = isDirectOverlayOrLanHost(host);
+        String targetIp = host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$") ? host : resolveHostSmart(ctx, host, false);
+        Network bestNet = isLocalOrVpn ? null : findBestValidatedInternetNetwork(ctx);
         Socket raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
         raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
         SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
@@ -245,10 +269,6 @@ public final class MqttHelper {
         return connectTlsWithSni(null, host, port, timeoutMs);
     }
 
-    /**
-     * Executes an HTTPS HTTP/1.1 request directly over a DoH-resolved IPv4 address while preserving
-     * full TLS SNI and Host header — completely immune to Android OS UnknownHostException!
-     */
     public static HttpsRawResult httpsViaDirectIpSni(
         Context ctx,
         String method,
@@ -279,7 +299,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: BambuSpool-Android/6.5\r\n");
+            req.append("User-Agent: BambuSpool-Android/7.0\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -331,7 +351,7 @@ public final class MqttHelper {
                     int chunkLen = Integer.parseInt(szLine, 16);
                     if (chunkLen <= 0) break;
                     readExact(in, bos, chunkLen);
-                    readAsciiLine(in); // consume trailing CRLF
+                    readAsciiLine(in);
                 }
             } else if (contentLength >= 0) {
                 readExact(in, bos, contentLength);

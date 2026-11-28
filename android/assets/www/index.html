@@ -94,17 +94,31 @@
     .tree-card { background: var(--card); border: 1px solid var(--border); border-radius: 13px; padding: 11px; margin-bottom: 9px; }
     .tree-node { background: var(--elev); border: 1px solid var(--border); border-radius: 10px; padding: 8px 9px; margin-top: 6px; }
     .tree-node.done { border-color: rgba(0,174,66,0.65); background: linear-gradient(180deg, rgba(0,174,66,0.13), var(--elev)); }
+    .handy-hero-btn { width: 100%; min-height: 43px; border-radius: 11px; border: 1.5px solid rgba(74,222,128,0.75); background: linear-gradient(90deg, #00ae42, #059669); color: #fff; font-weight: 800; font-size: 0.82rem; display: flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,174,66,0.25); }
+    .handy-hero-btn:active { transform: scale(0.985); }
+    .live-spool-chip { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-top: 8px; border-radius: 10px; background: rgba(0,174,66,0.11); border: 1px solid rgba(74,222,128,0.38); font-size: 0.76rem; line-height: 1.3; }
+    .live-temps-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .temp-pill-ro { flex: 1; min-width: 96px; background: var(--elev); border: 1px solid var(--border); border-radius: 9px; padding: 6px 8px; font-size: 0.74rem; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    .onboard-mob-card { background: linear-gradient(135deg, rgba(0,174,66,0.16), rgba(56,189,248,0.12), var(--card)); border: 1.5px solid rgba(74,222,128,0.6); border-radius: 14px; padding: 13px; margin-bottom: 10px; }
+    .onboard-step-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(10,14,19,0.55); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-top: 7px; }
+    .adv-details { margin-top: 8px; background: rgba(10,14,19,0.45); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+    .adv-details summary { cursor: pointer; font-weight: 700; font-size: 0.77rem; color: #93c5fd; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+    .adv-details summary::-webkit-details-marker { display: none; }
+    .adv-details summary::after { content: "▾"; font-size: 0.8rem; color: var(--muted); }
+    .adv-details[open] summary::after { content: "▴"; }
+    .adv-details-body { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); }
+    .empty-mob-box { text-align: center; padding: 16px 12px; background: rgba(10,14,19,0.45); border: 1px dashed var(--border); border-radius: 12px; }
   </style>
 </head>
 <body>
-  <!-- TOP HEADER WITH PRO SETTINGS & BACKUP BUTTON -->
+  <!-- TOP HEADER WITH 3-MODE BADGE, PRO SETTINGS & SYNC -->
   <div class="hdr">
     <div style="min-width:0;flex:1">
       <div class="title">
-        🟢 BambuSpool <span class="badge">v7.0 Pro</span>
-        <span class="badge info" id="net-pill">🏠 Wi-Fi + Cloud</span>
+        🟢 BambuSpool <span class="badge">v7.0 Pilot</span>
+        <span class="badge info" id="net-pill">🏠 Wi-Fi LAN</span>
       </div>
-      <div class="muted" id="sub-conn" data-i18n="hdr_sub">Ekosystem 360° (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)</div>
+      <div class="muted" id="sub-conn" data-i18n="hdr_sub">Pilot warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
     </div>
     <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
       <select id="mob-lang" class="btn btn-sm" style="padding:5px 4px;min-width:56px" onchange="setMobLang(this.value)" aria-label="Language">
@@ -121,13 +135,39 @@
     </div>
   </div>
 
-  <!-- TAB 1: NA ŻYWO (LIVE PRINTER + HMS + FINISH/COOLDOWN + WORKSHOP XYZ + AI/PLUG + MULTI-AMS) -->
+  <!-- TAB 1: NA ŻYWO (READ-ONLY LIVE STATUS BAR + BAMBU HANDY 1-TAP + AI GUARD + NEXT PRINT + MULTI-AMS) -->
   <div id="p-live" class="pane act">
     <div id="mob-fleet-bar" class="fleet-scroll hidden"></div>
     <div id="mob-hms-banner" class="hms-box hidden"></div>
     <div id="mob-dry-alert" class="card hidden" style="border-color:rgba(245,158,11,0.6)"></div>
 
-    <div class="card">
+    <!-- CLEAN-START FIRST-RUN ONBOARDING GUIDE FOR NEW GITHUB USERS -->
+    <div id="mob-onboarding-card" class="onboard-mob-card hidden">
+      <div class="row">
+        <strong style="font-size:0.88rem;color:#bbf7d0">🚀 Witaj w BambuSpool Pilot! Szybki start w 2 krokach</strong>
+        <span class="badge info">Nowy warsztat</span>
+      </div>
+      <div class="muted" style="margin-top:4px;color:#cbd5e1">
+        Bambu Handy służy jako pilot i kamera maszyny, a BambuSpool to Twój mobilny mózg szpul NFC/QR, finansów i pomysłów (Wi-Fi LAN / Tailscale VPN / 4G LTE).
+      </div>
+      <div class="onboard-step-row">
+        <div style="min-width:0;flex:1">
+          <strong style="font-size:0.79rem">1️⃣ Połącz drukarkę lub serwer PC</strong>
+          <div class="muted" style="font-size:0.71rem">Domowe Wi-Fi LAN, opcjonalny Tailscale lub Bambu Cloud</div>
+        </div>
+        <button class="btn btn-sm btn-p" onclick="openSettingsModal('fleet')">⚙️ Połącz</button>
+      </div>
+      <div class="onboard-step-row">
+        <div style="min-width:0;flex:1">
+          <strong style="font-size:0.79rem">2️⃣ Dodaj pierwszą szpulę filamentu</strong>
+          <div class="muted" style="font-size:0.71rem">Gotowa baza tary pustych rolek, 18 kolorów, NFC i kody QR</div>
+        </div>
+        <button class="btn btn-sm btn-c" onclick="openSpoolEditorModal(null)">➕ Szpula</button>
+      </div>
+    </div>
+
+    <!-- NARROW READ-ONLY LIVE STATUS BAR + 1-TAP BAMBU HANDY -->
+    <div class="card" id="mob-live-strip-card">
       <div class="row">
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -135,25 +175,20 @@
             <span class="badge info" id="pr-spec-badge">A1 Mini • 180³</span>
             <span class="badge hidden" id="pr-wifi-badge">📶 —</span>
           </div>
-          <div class="muted" id="pr-mode-lbl">Łączenie…</div>
+          <div class="muted" id="pr-mode-lbl">Tryb odczytu statusu na żywo</div>
         </div>
-        <span id="pr-state" class="badge">IDLE</span>
+        <span id="pr-state" class="badge">GOTOWA</span>
       </div>
 
-      <!-- LIVE CAMERA VIEWPORT ON PHONE -->
-      <div id="mob-cam-wrap" class="hidden" style="margin-top:9px">
-        <img id="mob-cam-img" style="width:100%;border-radius:10px;border:1px solid var(--border);max-height:220px;object-fit:cover" alt="Bambu Live Camera" onerror="this.onerror=null;this.alt='Kamera LAN niedostępna';" />
-      </div>
-
-      <!-- ACTIVE / IDLE JOB PROGRESS AREA -->
+      <!-- ACTIVE / IDLE JOB READ-ONLY PROGRESS STRIP -->
       <div id="pr-progress-section">
-        <div style="margin-top:9px;display:flex;gap:10px;align-items:center">
-          <img id="pr-cover" class="mthumb hidden" style="width:52px;height:52px" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />
+        <div style="margin-top:8px;display:flex;gap:10px;align-items:center">
+          <img id="pr-cover" class="mthumb hidden" style="width:48px;height:48px" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />
           <div style="min-width:0;flex:1">
-            <div style="font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="pr-job">Gotowa do pracy</div>
-            <div class="muted" id="pr-stage">Zdalny monitoring aktywny</div>
+            <div style="font-weight:700;font-size:0.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="pr-job">Gotowa do pracy</div>
+            <div class="muted" id="pr-stage">Monitoring statusu na żywo (tylko do odczytu)</div>
           </div>
-          <div style="font-size:1.4rem;font-weight:800;color:#4ade80" id="pr-pct">0%</div>
+          <div style="font-size:1.35rem;font-weight:800;color:#4ade80" id="pr-pct">0%</div>
         </div>
         <div class="bar" id="pr-main-bar-wrap"><div id="pr-bar" style="width:0%"></div></div>
         <div class="row muted" id="pr-meta-row">
@@ -162,6 +197,9 @@
           <span>ETA: <strong id="pr-eta" style="color:#fff">—</strong></span>
         </div>
       </div>
+
+      <!-- EXACT ACTIVE SPOOL & GRAMS DEDUCTION CHIP -->
+      <div id="mob-active-spool-chip" class="live-spool-chip hidden"></div>
 
       <!-- PEI COOLDOWN BOX (WHEN FINISH & BED WARM) -->
       <div id="pr-finish-cool-box" class="finish-cool-box hidden">
@@ -181,46 +219,55 @@
         <button class="btn btn-p btn-lg" style="width:100%;margin-top:8px" onclick="clearFinishedPlateMobile()">🧹 <span data-i18n="btn_clear_plate">Zdjęto ze stołu (Wyczyść)</span></button>
       </div>
 
-      <!-- MULTI-TEMP KPI TILES (WITH TARGET TEMPS) -->
-      <div id="pr-kpi-grid" class="grid2" style="margin-top:9px">
-        <div class="kpi" id="kpi-noz">
-          <div class="muted" id="lbl-noz-title">🔥 Dysza</div>
-          <div class="kpi-v"><span id="pr-noz">0.0</span><span id="pr-noz-tar" class="muted" style="font-size:0.76rem;font-weight:600"></span>°C</div>
+      <!-- COMPACT READ-ONLY TEMPERATURES STRIP -->
+      <div id="pr-kpi-grid" class="live-temps-strip">
+        <div class="temp-pill-ro" id="kpi-noz">
+          <span class="muted" id="lbl-noz-title">🔥 Dysza</span>
+          <strong><span id="pr-noz">0.0</span><span id="pr-noz-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
         </div>
-        <div class="kpi hidden" id="kpi-noz2">
-          <div class="muted" id="lbl-noz2-title">🔥 Dysza 2</div>
-          <div class="kpi-v"><span id="pr-noz2">0.0</span><span id="pr-noz2-tar" class="muted" style="font-size:0.76rem;font-weight:600"></span>°C</div>
+        <div class="temp-pill-ro hidden" id="kpi-noz2">
+          <span class="muted" id="lbl-noz2-title">🔥 Dysza 2</span>
+          <strong><span id="pr-noz2">0.0</span><span id="pr-noz2-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
         </div>
-        <div class="kpi" id="kpi-bed">
-          <div class="muted" data-i18n="lbl_bed">🛏️ Stół PEI</div>
-          <div class="kpi-v"><span id="pr-bed">0.0</span><span id="pr-bed-tar" class="muted" style="font-size:0.76rem;font-weight:600"></span>°C</div>
+        <div class="temp-pill-ro" id="kpi-bed">
+          <span class="muted" data-i18n="lbl_bed">🛏️ Stół PEI</span>
+          <strong><span id="pr-bed">0.0</span><span id="pr-bed-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
         </div>
-        <div class="kpi hidden" id="kpi-chamber">
-          <div class="muted" data-i18n="lbl_chamber">🌡️ Komora</div>
-          <div class="kpi-v"><span id="pr-chamber">—</span><span id="pr-ch-tar" class="muted" style="font-size:0.76rem;font-weight:600"></span>°C</div>
+        <div class="temp-pill-ro hidden" id="kpi-chamber">
+          <span class="muted" data-i18n="lbl_chamber">🌡️ Komora</span>
+          <strong><span id="pr-chamber">—</span><span id="pr-ch-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
         </div>
       </div>
 
-      <!-- ALWAYS-AVAILABLE CONTROLS -->
-      <div class="chips" style="margin-top:9px">
-        <button class="btn btn-p" onclick="toggleMobileCamera()" data-i18n="btn_cam">📷 Kamera</button>
-        <button class="btn" id="btn-led" onclick="toggleLight()">💡 LED</button>
-        <button class="btn" onclick="armBedCooldown()" id="btn-bed-watch">❄️ ≤35°C</button>
+      <!-- 1-TAP BAMBU HANDY REMOTE & CAMERA LAUNCHER + COOLDOWN ALERT -->
+      <div style="margin-top:10px;display:grid;gap:6px">
+        <button type="button" class="handy-hero-btn" onclick="openBambuHandyMobile()">
+          <span>↗ Steruj / Kamera w Bambu Handy</span>
+        </button>
+        <div class="grid2">
+          <button type="button" class="btn btn-sm" onclick="armBedCooldown()" id="btn-bed-watch">❄️ Alert stołu ≤35°C</button>
+          <button type="button" class="btn btn-sm btn-c" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">📱 Pasek blokady</button>
+        </div>
       </div>
+    </div>
 
-      <!-- ACTIVE-PRINT-ONLY CONTROLS (HIDDEN ON FINISH / IDLE) -->
-      <div id="live-active-print-ctrls">
-        <div class="chips" style="margin-top:6px">
-          <button class="btn btn-w" style="flex:1" onclick="pauseOrResumePrint()" id="btn-pause">⏸️ Pauza</button>
-          <button class="btn btn-d" style="flex:1" onclick="stopPrintRemote()" data-i18n="btn_stop">⏹️ Stop</button>
+    <!-- CUSTOM AI SPAGHETTI GUARD STATUS CARD (FOR A1 MINI / A1 / P1S) -->
+    <div class="card" id="mob-ai-guard-card" style="border-color:rgba(56,189,248,0.42)">
+      <div class="row">
+        <div>
+          <strong style="font-size:0.84rem">🛡️ AI Spaghetti Guard (PC LAN)</strong>
+          <div class="muted" style="font-size:0.69rem">Darmowa detekcja nitek dla A1 Mini / A1 / P1S (brak w Bambu Handy)</div>
         </div>
-        <div class="chips" style="margin-top:6px">
-          <span class="muted" style="align-self:center" data-i18n="lbl_speed">⚡ Bieg:</span>
-          <button class="btn btn-sm" onclick="setSpeedRemote(1, '50%')">50%</button>
-          <button class="btn btn-sm" onclick="setSpeedRemote(2, '100%')">100%</button>
-          <button class="btn btn-sm" onclick="setSpeedRemote(3, '124%')">124%</button>
-          <button class="btn btn-sm" onclick="setSpeedRemote(4, '166%')">166%</button>
-        </div>
+        <span class="badge" id="mob-ai-pill">✅ Czuwa</span>
+      </div>
+      <div id="ai-snap-wrap" class="hidden" style="margin-top:8px;position:relative">
+        <img id="ai-snap-img" style="width:100%;max-height:132px;object-fit:cover;border-radius:10px;border:1px solid var(--border)" alt="Klatka AI Guard" onerror="this.onerror=null;document.getElementById('ai-snap-wrap').classList.add('hidden')" />
+        <span id="ai-conf-badge" class="badge" style="position:absolute;top:7px;right:7px;background:rgba(10,14,19,0.88)">AI OK</span>
+      </div>
+      <div class="muted" id="pc-extras-status" style="margin-top:6px">Analiza pojedynczych klatek LAN w tle na komputerze PC.</div>
+      <div class="grid2" style="margin-top:7px">
+        <button class="btn btn-sm" onclick="triggerPcAiCheck()" data-i18n="btn_ai_scan">🔍 Skanuj klatkę AI</button>
+        <button class="btn btn-sm" id="btn-auto-off-toggle" onclick="togglePcNightAutoOff()">🌙 Auto-Off: OFF</button>
       </div>
     </div>
 
@@ -239,94 +286,7 @@
       </div>
       <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
       <div id="live-rec-carousel" class="rec-hero-scroll"></div>
-      <button class="btn btn-p btn-lg" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">🌊 Zobacz 200+ propozycji →</button>
-    </div>
-
-    <!-- COLLAPSIBLE WORKSHOP TOOLS & SAFE XYZ MOTION PANEL -->
-    <div class="card" style="border-color:rgba(245,158,11,0.4)">
-      <div class="row" style="cursor:pointer" onclick="toggleWorkshopPanel()">
-        <strong data-i18n="hdr_workshop">🧰 Narzędzia Warsztatowe i Ruch XYZ</strong>
-        <div style="display:flex;align-items:center;gap:6px">
-          <span id="ws-lock-badge" class="badge warn hidden">🔒 Druk w toku</span>
-          <span class="btn btn-sm" id="ws-chevron">▾ Rozwiń</span>
-        </div>
-      </div>
-      <div id="workshop-body" class="hidden" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
-        <div class="muted" style="margin-bottom:7px" data-i18n="ws_hint">Szybkie grzanie, Cold Pull i ruch osi XYZ przez MQTT (zablokowane podczas druku):</div>
-        <div class="grid2">
-          <button class="btn ws-act-btn" onclick="runWorkshopGcode('preheat_pla')">🔥 Preheat PLA (215/60°C)</button>
-          <button class="btn ws-act-btn" onclick="runWorkshopGcode('preheat_petg')">🔥 Preheat PETG (240/70°C)</button>
-          <button class="btn ws-act-btn" onclick="runWorkshopGcode('preheat_abs')">🔥 ABS/ASA (260/100°C)</button>
-          <button class="btn ws-act-btn" onclick="runWorkshopGcode('cold_pull')">🧹 Cold Pull (220°C)</button>
-          <button class="btn btn-c ws-act-btn" onclick="runWorkshopGcode('cool_all')">❄️ Wyłącz grzałki (0°C)</button>
-          <button class="btn btn-p ws-act-btn" onclick="runWorkshopGcode('home_xyz')">🏠 Bazuj XYZ (G28)</button>
-        </div>
-
-        <div class="grid2" style="margin-top:9px">
-          <div>
-            <span class="muted">🔥 Ręczna dysza (°C)</span>
-            <div class="row" style="margin-top:3px">
-              <input id="ws-noz-inp" type="number" min="0" max="350" value="220" class="inp" style="margin:0;flex:1" />
-              <button class="btn ws-act-btn" onclick="setManualHeater('nozzle')">Ustaw</button>
-            </div>
-          </div>
-          <div>
-            <span class="muted">🛏️ Ręczny stół (°C)</span>
-            <div class="row" style="margin-top:3px">
-              <input id="ws-bed-inp" type="number" min="0" max="120" value="60" class="inp" style="margin:0;flex:1" />
-              <button class="btn ws-act-btn" onclick="setManualHeater('bed')">Ustaw</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="muted" style="margin:9px 0 5px">🕹️ Bezpieczny ruch względny osi (`M211 S1` + `G91`):</div>
-        <div class="grid3">
-          <button class="btn ws-act-btn" onclick="jogAxisSafe('X', -10)">⬅️ X −10mm</button>
-          <button class="btn ws-act-btn" onclick="jogAxisSafe('Y', 10)">⬆️ Y +10mm</button>
-          <button class="btn ws-act-btn" onclick="jogAxisSafe('X', 10)">➡️ X +10mm</button>
-          <button class="btn ws-act-btn" onclick="jogAxisSafe('Z', 10)">🔽 Stół Z +10</button>
-          <button class="btn ws-act-btn" onclick="jogAxisSafe('Y', -10)">⬇️ Y −10mm</button>
-          <button class="btn ws-act-btn" onclick="jogAxisSafe('Z', 50)">⏬ Stół Z +50</button>
-        </div>
-        <div class="grid2" style="margin-top:6px">
-          <button class="btn ws-act-btn" onclick="runWorkshopGcode('fan_100')">💨 Nadmuch 100%</button>
-          <button class="btn ws-act-btn" onclick="runWorkshopGcode('fan_0')">💨 Nadmuch 0%</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- LOCK SCREEN + WIDGET + TIMELAPSE CARD -->
-    <div class="card" style="border-color:rgba(56,189,248,0.45)">
-      <div class="row">
-        <strong data-i18n="card_lock_sd">📱 Ekran blokady + Widget + Karta SD</strong>
-        <button class="btn btn-sm" onclick="loadSdTimelapseMobile()" data-i18n="btn_timelapse">🎬 Timelapse SD</button>
-      </div>
-      <div id="mob-sd-box" class="hidden" style="margin-top:7px"></div>
-      <div class="row" style="margin-top:8px">
-        <button class="btn btn-p" style="flex:1" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">📱 Pasek na ekran blokady</button>
-        <button class="btn" onclick="Bridge.stopLockScreenBar()" data-i18n="btn_hide">✖ Ukryj</button>
-      </div>
-    </div>
-
-    <!-- UPGRADED AI GUARD & SMART PLUG CARD -->
-    <div class="card">
-      <div class="row">
-        <strong data-i18n="card_ai_plug">🤖 Strażnik AI & 🔌 Smart-Gniazdko</strong>
-        <button class="btn btn-sm" onclick="pollPcExtras()" data-i18n="btn_status">🔄 Stan</button>
-      </div>
-      <div id="ai-snap-wrap" class="hidden" style="margin-top:8px;position:relative">
-        <img id="ai-snap-img" style="width:100%;max-height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--border)" alt="AI Guard" onerror="this.onerror=null;document.getElementById('ai-snap-wrap').classList.add('hidden')" />
-        <span id="ai-conf-badge" class="badge" style="position:absolute;top:7px;right:7px;background:rgba(10,14,19,0.86)">AI 98%</span>
-      </div>
-      <div class="muted" id="pc-extras-status" style="margin-top:6px" data-i18n="ai_hint">Sprawdź obraz AI lub przełącz nocne wyłączenie zasilania.</div>
-      <div class="grid2" style="margin-top:8px">
-        <button class="btn" onclick="triggerPcAiCheck()" data-i18n="btn_ai_scan">🔍 Skanuj AI</button>
-        <button class="btn" id="btn-auto-off-toggle" onclick="togglePcNightAutoOff()">🌙 Auto-Off: OFF</button>
-      </div>
-      <div class="grid2" style="margin-top:6px">
-        <button class="btn btn-p" onclick="switchSmartPlugPower(true)">🔌 Włącz zasilanie</button>
-        <button class="btn btn-d" onclick="switchSmartPlugPower(false)">🔌 Wyłącz zasilanie</button>
-      </div>
+      <button class="btn btn-p btn-lg" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">🌊 Zobacz 200+ propozycji (1-tap do Kolejki PC) →</button>
     </div>
 
     <!-- MULTI-AMS SLOTS CARD -->
@@ -953,8 +913,8 @@
         </label>
       </div>
 
-      <!-- SECTION 2: PRICING, ELECTRICITY, NIGHT TARIFF, CURRENCY & ROI -->
-      <div class="sec-hdr" id="sec-rates">💰 2. Stawki Wyceny, Prądu, Taryfy Nocnej, Waluty i ROI</div>
+      <!-- SECTION 2: PRICING, ELECTRICITY, CURRENCY & ROI -->
+      <div class="sec-hdr" id="sec-rates">💰 2. Stawki Wyceny, Prądu i Waluta</div>
       <div class="card" style="background:var(--elev)">
         <div class="grid2">
           <label class="muted">Domyślny filament (za kg)<input id="st-cost-kg" type="number" step="1" class="inp" /></label>
@@ -967,52 +927,59 @@
         </div>
         <div class="grid2">
           <label class="muted">Prąd dzienny (za kWh)<input id="st-kwh-day" type="number" step="0.01" class="inp" /></label>
-          <label class="muted">Taryfa nocna G12 (za kWh)<input id="st-kwh-night" type="number" step="0.01" class="inp" /></label>
-        </div>
-        <div class="grid2">
-          <label class="muted">Średnia moc drukarki (W)<input id="st-watts" type="number" step="5" class="inp" /></label>
-          <label class="muted">Amortyzacja (za godz.)<input id="st-depr" type="number" step="0.1" class="inp" /></label>
-        </div>
-        <div class="grid2">
-          <label class="muted">Robocizna (za godz.)<input id="st-labor" type="number" step="1" class="inp" /></label>
           <label class="muted">Cena zakupu drukarki (ROI)<input id="st-pr-price" type="number" step="10" class="inp" /></label>
         </div>
+        <details class="adv-details">
+          <summary>⚙️ Zaawansowane: Taryfa nocna G12, Amortyzacja i Robocizna</summary>
+          <div class="adv-details-body">
+            <div class="grid2">
+              <label class="muted">Taryfa nocna G12 (za kWh)<input id="st-kwh-night" type="number" step="0.01" class="inp" /></label>
+              <label class="muted">Średnia moc drukarki (W)<input id="st-watts" type="number" step="5" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted">Amortyzacja (za godz.)<input id="st-depr" type="number" step="0.1" class="inp" /></label>
+              <label class="muted">Robocizna (za godz.)<input id="st-labor" type="number" step="1" class="inp" /></label>
+            </div>
+          </div>
+        </details>
       </div>
 
-      <!-- SECTION 3: NOTIFICATIONS, COOLDOWN, LOW SPOOL, QUIET HOURS, HAPTICS, STUDIO SYNC -->
-      <div class="sec-hdr">🔔 3. Powiadomienia, Stół PEI, Końcówki Szpul, Cisza Nocna i NFC</div>
+      <!-- SECTION 3: NOTIFICATIONS, COOLDOWN, LOW SPOOL & PRO AUTOMATIONS -->
+      <div class="sec-hdr">🔔 3. Alerty Warsztatowe, Stół PEI, NFC i Automatyzacja</div>
       <div class="card" style="background:var(--elev)">
         <div class="grid2">
           <label class="muted">Próg zimnego stołu PEI (°C)<input id="st-bed-cool" type="number" step="1" class="inp" /></label>
           <label class="muted">Próg końcówki szpuli (g)<input id="st-low-spool" type="number" step="10" class="inp" /></label>
         </div>
-        <div class="grid2">
-          <label class="muted">Suszenie PETG/TPU (dni)<input id="st-dry-petg" type="number" class="inp" /></label>
-          <label class="muted">Suszenie PLA (dni)<input id="st-dry-pla" type="number" class="inp" /></label>
-        </div>
         <label class="chk-row" style="background:var(--card)"><span>📳 Wibracje haptyczne przy akcjach i skanowaniu NFC</span><input type="checkbox" id="st-haptic" /></label>
-        <label class="chk-row" style="background:var(--card)"><span>🌙 Cisza nocna dla alertów głosowych (22:00 – 07:00)</span><input type="checkbox" id="st-quiet-night" /></label>
         <label class="chk-row" style="background:var(--card)"><span>🎨 Auto-Sync szpul AMS do Bambu Studio na PC</span><input type="checkbox" id="st-studio-sync" /></label>
+
+        <details class="adv-details">
+          <summary>⚙️ Zaawansowane: AI Spaghetti Guard, Smart-Gniazdko i Dni Suszenia</summary>
+          <div class="adv-details-body">
+            <label class="chk-row" style="background:var(--card)"><span>🤖 Strażnik AI kamery aktywny na PC</span><input type="checkbox" id="st-ai-on" /></label>
+            <label class="chk-row" style="background:var(--card)"><span>⏸️ Bezpiecznik Auto-Pauzy po wykryciu spaghetti AI</span><input type="checkbox" id="st-ai-pause" /></label>
+            <label class="chk-row" style="background:var(--card)"><span>🌙 Cisza nocna dla alertów głosowych (22:00 – 07:00)</span><input type="checkbox" id="st-quiet-night" /></label>
+            <div class="grid2">
+              <label class="muted">Suszenie PETG/TPU (dni)<input id="st-dry-petg" type="number" class="inp" /></label>
+              <label class="muted">Suszenie PLA (dni)<input id="st-dry-pla" type="number" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted">Typ Smart-Gniazdka
+                <select id="st-plug-type" class="inp">
+                  <option value="shelly">Shelly Plug / Gen2</option>
+                  <option value="tasmota">Tasmota HTTP</option>
+                  <option value="tapo">TP-Link Tapo</option>
+                  <option value="tuya">Tuya Local</option>
+                </select>
+              </label>
+              <label class="muted">IP Smart-Gniazdka<input id="st-plug-ip" class="inp" placeholder="np. 192.168.1.60" /></label>
+            </div>
+          </div>
+        </details>
       </div>
 
-      <!-- SECTION 4: AI GUARD, SMART PLUG, FLEET & BAMBU CLOUD -->
-      <div class="sec-hdr">🤖 4. AI Guard, Smart-Gniazdko, Flota Drukarek &amp; Bambu Cloud</div>
-      <div class="card" style="background:var(--elev)">
-        <label class="chk-row" style="background:var(--card)"><span>🤖 Strażnik AI kamery aktywny na PC</span><input type="checkbox" id="st-ai-on" /></label>
-        <label class="chk-row" style="background:var(--card)"><span>⏸️ Auto-Pauza druku po wykryciu spaghetti AI</span><input type="checkbox" id="st-ai-pause" /></label>
-        <div class="grid2">
-          <label class="muted">Typ Smart-Gniazdka
-            <select id="st-plug-type" class="inp">
-              <option value="shelly">Shelly Plug / Gen2</option>
-              <option value="tasmota">Tasmota HTTP</option>
-              <option value="tapo">TP-Link Tapo</option>
-              <option value="tuya">Tuya Local</option>
-            </select>
-          </label>
-          <label class="muted">IP Smart-Gniazdka<input id="st-plug-ip" class="inp" placeholder="192.168.0.x" /></label>
-        </div>
-      </div>
-
+      <div class="sec-hdr" id="sec-fleet">🖨️ 4. Flota Drukarek i 3 Tryby Połączenia (Wi-Fi / Tailscale / LTE)</div>
       <div class="card" style="background:var(--elev);border-color:rgba(0,174,66,0.5)">
         <div class="row" style="margin-bottom:7px">
           <strong data-i18n="hdr_fleet_hw">🖨️ Flota drukarek Bambu Lab i moduły AMS</strong>
@@ -1061,21 +1028,30 @@
           </label>
         </div>
 
+        <label class="muted"><span data-i18n="lbl_lan_url">🏠 Tryb 1 — Adres domowego serwera PC (Wi-Fi LAN)</span>
+          <input id="cfg-pc-url" class="inp" value="" placeholder="np. http://192.168.1.100:8090" />
+        </label>
+        <label class="muted"><span data-i18n="lbl_rem_url">🛡️ Tryb 2 — Zdalny adres PC spoza domu (Opcjonalny Tailscale VPN)</span>
+          <input id="cfg-remote-url" class="inp" placeholder="np. http://100.x.y.z:8090" />
+        </label>
+        <div class="muted" style="margin:-3px 0 9px;font-size:0.7rem;color:#93c5fd">
+          💡 Podpowiedź Tailscale: zainstaluj darmowy Tailscale na PC i telefonie, a tutaj wpisz adres IP Tailscale swojego komputera (np. <code>http://100.x.y.z:8090</code>) — zyskasz pełny dostęp do Kolejki Bambu Studio i AI Spaghetti Guard również na 4G/5G! Bez PC aplikacja automatycznie przełącza się w <strong>🌍 Tryb 3 (Samodzielny 4G/5G LTE)</strong>.
+        </div>
+
         <div class="grid2">
-          <label class="muted"><span data-i18n="lbl_pr_ip">IP drukarki (LAN)</span><input id="cfg-ip" class="inp" /></label>
-          <label class="muted">Serial Number (SN)<input id="cfg-sn" class="inp" /></label>
+          <label class="muted"><span data-i18n="lbl_pr_ip">IP drukarki (LAN)</span><input id="cfg-ip" class="inp" placeholder="np. 192.168.1.50" /></label>
+          <label class="muted">Serial Number (SN)<input id="cfg-sn" class="inp" placeholder="np. 01P00A..." /></label>
         </div>
         <div class="grid2">
-          <label class="muted">Access Code<input id="cfg-code" class="inp" /></label>
-          <label class="muted">Bambu UID<input id="cfg-uid" class="inp" /></label>
+          <label class="muted">Access Code (LAN)<input id="cfg-code" class="inp" placeholder="8 znaków z ekranu" /></label>
+          <label class="muted">Bambu Cloud UID<input id="cfg-uid" class="inp" placeholder="Opcjonalnie dla 4G/5G" /></label>
         </div>
-        <label class="muted">Bambu Cloud Token<input id="cfg-token" type="password" class="inp" /></label>
-        <label class="muted"><span data-i18n="lbl_lan_url">Adres domowego serwera PC (Wi-Fi)</span>
-          <input id="cfg-pc-url" class="inp" value="http://192.168.0.197:8090" />
-        </label>
-        <label class="muted"><span data-i18n="lbl_rem_url">Zdalny adres PC spoza domu (Tailscale / VPN)</span>
-          <input id="cfg-remote-url" class="inp" placeholder="http://100.85.12.34:8090" />
-        </label>
+        <details class="adv-details" style="margin-bottom:6px">
+          <summary>⚙️ Zaawansowane: Token Bambu Cloud (dla samodzielnego trybu 4G/5G LTE)</summary>
+          <div class="adv-details-body">
+            <label class="muted">Bambu Cloud Token<input id="cfg-token" type="password" class="inp" placeholder="Synchronizuje się też automatycznie z PC" /></label>
+          </div>
+        </details>
       </div>
 
       <button class="btn btn-p btn-lg" style="width:100%" onclick="saveAllProSettingsAndReconnect()">💾 Zapisz wszystkie ustawienia i połącz MQTT</button>
@@ -1187,7 +1163,8 @@
       isNfcSupported: () => false,
       armNfcWrite: () => {},
       cancelNfcWrite: () => {},
-      openExternalUrl: (u) => window.open(u, "_blank")
+      openExternalUrl: (u) => window.open(u, "_blank"),
+      openBambuHandy: () => { window.open("https://bambulab.com/en/download/app", "_blank"); return false; }
     };
 
     // --- All Bambu Lab Printer Specifications ---
@@ -1325,9 +1302,9 @@
     // --- 6-Language Mobile Dictionary (PL, EN, DE, ES, FR, CS) ---
     const MOB_I18N = {
       pl: {
-        hdr_sub: "Ekosystem 360° (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
+        hdr_sub: "Pilot warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE",
         btn_sync: "Sync",
-        net_lte: "🌍 LTE/5G Chmura", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Chmura",
+        net_lte: "🌍 4G/5G LTE", net_vpn: "🛡️ Tailscale VPN", net_wifi: "🏠 Wi-Fi LAN",
         nav_live: "Na żywo", nav_trends: "Trendy 3D", nav_lib: "Biblioteka", nav_spools: "Szpule", nav_quote: "Wycena", nav_cfg: "Historia",
         connecting: "Łączenie…", live_conn: "Na żywo: {mode}", ready_job: "Gotowa do pracy", remote_mon: "Zdalny monitoring aktywny",
         st_IDLE: "GOTOWA", st_RUNNING: "DRUKUJE", st_PREPARE: "PRZYGOTOWANIE", st_PAUSE: "PAUZA", st_FINISH: "UKOŃCZONO ✓", st_FAILED: "BŁĄD",
@@ -1634,8 +1611,10 @@
 
     // --- Persistent Mobile Store ---
     let store = {
-      lan_base_url: "http://192.168.0.197:8090",
+      lan_base_url: "",
       remote_base_url: "",
+      has_configured_printer: false,
+      active_print_filament: null,
       tts_on: false,
       last_auto_backup_date: "",
       pending_ops: [],
@@ -1678,11 +1657,12 @@
     let live = {
       state: "IDLE", stage: "", stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
       noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
-      fan: 0, wifiSignal: "", hmsAlerts: [],
+      fan: 0, wifiSignal: "", hmsAlerts: [], activeSlot: null, activeTrayNow: null, jobGrams: 0,
       job: "", cover: "", light: false, mode: "", amsUnits: {}
     };
 
     let currentMobTab = "live";
+    let lastActiveConnMode = "auto";
     let plateClearedByUser = false;
     let bedWatchArmed = false;
     let mobCamTimer = null;
@@ -1970,28 +1950,47 @@
     }
     function isOnMobileData() { return (Bridge.getNetworkMode ? Bridge.getNetworkMode() : "wifi") === "cellular"; }
 
+    function sanitizeConfiguredBaseUrl(raw) {
+      const s = String(raw || "").trim().replace(/\/$/, "");
+      if (!s || !/^https?:\/\//i.test(s)) return "";
+      if (s === "http://192.168.1.100:8090" && isSanitizedSeedBundle(store)) return "";
+      return s;
+    }
+
     function getReachablePcBase() {
-      const lan = (document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "http://192.168.0.197:8090").trim().replace(/\/$/, "");
-      const rem = (document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "").trim().replace(/\/$/, "");
-      return (isOnMobileData() && rem) ? rem : lan;
+      const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
+      const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
+      if (lastActiveConnMode === "tailscale" && rem) return rem;
+      if (isOnMobileData() && rem) return rem;
+      return lan || rem || "";
     }
 
     function callPcIfReachable(method, path, bodyObj) {
-      const lan = (document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "http://192.168.0.197:8090").trim().replace(/\/$/, "");
-      const rem = (document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "").trim().replace(/\/$/, "");
+      const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
+      const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
       const bodyStr = bodyObj ? JSON.stringify(bodyObj) : "";
-      if (!isOnMobileData()) {
+      if (lan && !isOnMobileData()) {
         try {
           const r1 = JSON.parse(Bridge.httpRequest(method, lan + path, bodyStr, ""));
-          if (r1.ok) return r1;
+          if (r1.ok) {
+            lastActiveConnMode = "wifi_lan";
+            updateNetworkBadge();
+            return r1;
+          }
         } catch (_) {}
       }
       if (rem) {
         try {
           const r2 = JSON.parse(Bridge.httpRequest(method, rem + path, bodyStr, ""));
-          if (r2.ok) return r2;
+          if (r2.ok) {
+            lastActiveConnMode = "tailscale";
+            updateNetworkBadge();
+            return r2;
+          }
         } catch (_) {}
       }
+      lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
+      updateNetworkBadge();
       return { ok: false, away: true };
     }
 
@@ -2152,11 +2151,12 @@
       if (!mergedPrinter.serial_number && prevPrinter.serial_number) mergedPrinter.serial_number = prevPrinter.serial_number;
       if (!mergedPrinter.access_code && prevPrinter.access_code) mergedPrinter.access_code = prevPrinter.access_code;
 
+      const cleanIncomingLan = (bundle.sanitized_seed || bundle.lan_base_url === "http://192.168.1.100:8090") ? "" : (bundle.lan_base_url || "");
       store = {
         ...store,
         ...bundle,
-        lan_base_url: bundle.lan_base_url || prevLan || "http://192.168.0.197:8090",
-        remote_base_url: bundle.remote_base_url || prevRem,
+        lan_base_url: cleanIncomingLan || prevLan || "",
+        remote_base_url: bundle.remote_base_url || prevRem || "",
         tts_on: bundle.tts_on !== undefined ? bundle.tts_on : prevTts,
         cloud: mergedCloud,
         printer: mergedPrinter,
@@ -2347,88 +2347,30 @@
       const m = Bridge.getNetworkMode ? Bridge.getNetworkMode() : "wifi";
       const pill = document.getElementById("net-pill");
       if (!pill) return;
-      if (m === "cellular") { pill.textContent = tM("net_lte"); pill.className = "badge info"; }
-      else if (m === "vpn") { pill.textContent = tM("net_vpn"); pill.className = "badge info"; }
-      else { pill.textContent = tM("net_wifi"); pill.className = "badge"; }
-    }
-
-    // --- Workshop Tools & Safe XYZ Jogging via MQTT ---
-    function toggleWorkshopPanel() {
-      const body = document.getElementById("workshop-body");
-      const chev = document.getElementById("ws-chevron");
-      const isHidden = body.classList.toggle("hidden");
-      chev.textContent = isHidden ? "▾ Rozwiń" : "▴ Zwiń";
-    }
-
-    function isPrinterBusyPrinting() {
-      const s = String(live.state || "").toUpperCase();
-      return s === "RUNNING" || s === "PREPARE" || s === "PAUSE";
-    }
-
-    function sendRawGcodeLine(gcodeStr, labelMsg) {
-      if (isPrinterBusyPrinting()) {
-        Bridge.notifyUser("🔒 Blokada bezpieczeństwa", "Komendy warsztatowe i ruch XYZ są zablokowane w trakcie druku!");
-        return false;
-      }
-      const sn = store.printer?.serial_number || "";
-      const cmdJson = JSON.stringify({
-        print: { sequence_id: String(Math.floor(Date.now() % 90000) + 100), command: "gcode_line", param: gcodeStr }
-      });
-      const sentMqtt = sn ? Bridge.sendMqttCommand(sn, cmdJson) : false;
-      if (!sentMqtt) {
-        return false;
-      }
-      vibrateIfEnabled();
-      if (labelMsg) Bridge.notifyUser("🧰 BambuSpool", labelMsg);
-      return true;
-    }
-
-    function runWorkshopGcode(preset) {
-      if (isPrinterBusyPrinting()) {
-        alert("🔒 Zablokowano: trwa aktywny wydruk!");
-        return;
-      }
-      const spec = getActivePrinterSpec();
-      const maxBed = spec.max_bed || 80;
-      const map = {
-        preheat_pla:  { g: "M104 S215\nM140 S60\n", lbl: "🔥 Preheat PLA (215 / 60°C)", pc: "preheat_pla" },
-        preheat_petg: { g: "M104 S240\nM140 S70\n", lbl: "🔥 Preheat PETG (240 / 70°C)", pc: "preheat_petg" },
-        preheat_abs:  { g: `M104 S260\nM140 S${Math.min(100, maxBed)}\n`, lbl: `🔥 ABS/ASA (260 / ${Math.min(100, maxBed)}°C)`, pc: "" },
-        cold_pull:    { g: "M104 S220\n", lbl: "🧹 Cold Pull — grzanie dyszy 220°C", pc: "cold_pull" },
-        cool_all:     { g: "M104 S0\nM140 S0\nM106 P1 S0\n", lbl: "❄️ Wyłączono grzałki i nadmuch (0°C)", pc: "cool_all" },
-        home_xyz:     { g: "G28\n", lbl: "🏠 Bazowanie osi XYZ (G28)", pc: "home_xyz" },
-        fan_100:      { g: "M106 P1 S255\n", lbl: "💨 Nadmuch chłodzenia 100%", pc: "fan_test_100" },
-        fan_0:        { g: "M106 P1 S0\n", lbl: "💨 Nadmuch wyłączony (0%)", pc: "" }
-      };
-      const item = map[preset];
-      if (!item) return;
-      if (!sendRawGcodeLine(item.g, item.lbl) && item.pc) {
-        const r = callPcIfReachable("POST", "/api/printer/workshop", { preset: item.pc });
-        if (r.ok) { vibrateIfEnabled(); Bridge.notifyUser("🧰 BambuSpool", item.lbl); }
-        else alert("Brak aktywnego połączenia MQTT z drukarką.");
-      }
-    }
-
-    function setManualHeater(target) {
-      if (isPrinterBusyPrinting()) { alert("🔒 Zablokowano w trakcie druku!"); return; }
-      const spec = getActivePrinterSpec();
-      if (target === "nozzle") {
-        const v = Math.max(0, Math.min(spec.max_noz || 300, Math.round(Number(document.getElementById("ws-noz-inp").value || 0))));
-        sendRawGcodeLine(`M104 S${v}\n`, `🔥 Dysza ustawiona na ${v}°C`);
+      if (lastActiveConnMode === "tailscale" || m === "vpn") {
+        pill.textContent = "🛡️ Tailscale VPN";
+        pill.className = "badge purp";
+      } else if (lastActiveConnMode === "wifi_lan") {
+        pill.textContent = "🏠 Wi-Fi LAN + PC";
+        pill.className = "badge";
+      } else if (m === "cellular" || lastActiveConnMode === "lte") {
+        pill.textContent = "🌍 4G/5G LTE";
+        pill.className = "badge info";
       } else {
-        const v = Math.max(0, Math.min(spec.max_bed || 100, Math.round(Number(document.getElementById("ws-bed-inp").value || 0))));
-        sendRawGcodeLine(`M140 S${v}\n`, `🛏️ Stół PEI ustawiony na ${v}°C`);
+        pill.textContent = "🏠 Wi-Fi Standalone";
+        pill.className = "badge info";
       }
     }
 
-    function jogAxisSafe(axis, mm) {
-      if (isPrinterBusyPrinting()) { alert("🔒 Ruch osi zablokowany podczas druku!"); return; }
-      const feed = axis === "Z" ? 900 : 3000;
-      const gcode = `M211 S1\nG91\nG0 ${axis}${mm} F${feed}\nG90\n`;
-      sendRawGcodeLine(gcode, `🕹️ Ruch ${axis} ${mm > 0 ? "+" + mm : mm} mm`);
+    function openBambuHandyMobile() {
+      vibrateIfEnabled();
+      if (Bridge.openBambuHandy) {
+        Bridge.openBambuHandy();
+      } else {
+        Bridge.openExternalUrl("https://play.google.com/store/apps/details?id=bbl.intl.bambulab.com");
+      }
     }
 
-    // --- Clear Finished Plate (Resets UI + PC + Android LockScreen & Widget) ---
     function clearFinishedPlateMobile() {
       plateClearedByUser = true;
       bedWatchArmed = false;
@@ -2444,27 +2386,6 @@
       if (Bridge.clearFinishedPrintState) Bridge.clearFinishedPrintState();
       vibrateIfEnabled();
       renderLive();
-    }
-
-    // --- Live Camera & SD Card Timelapse ---
-    function toggleMobileCamera() {
-      const wrap = document.getElementById("mob-cam-wrap");
-      const img = document.getElementById("mob-cam-img");
-      if (!wrap.classList.contains("hidden")) {
-        wrap.classList.add("hidden");
-        if (mobCamTimer) { clearInterval(mobCamTimer); mobCamTimer = null; }
-        img.src = "";
-        return;
-      }
-      if (isOnMobileData() && !store.remote_base_url) {
-        alert("Podgląd kamery LAN wymaga domowego Wi-Fi lub adresu Tailscale/VPN w ⚙️ Ustawieniach.");
-        return;
-      }
-      const base = getReachablePcBase();
-      wrap.classList.remove("hidden");
-      const refreshSnap = () => { img.src = `${base}/api/camera/snapshot?t=${Date.now()}`; };
-      refreshSnap();
-      mobCamTimer = setInterval(refreshSnap, 2500);
     }
 
     let lastSdFilesCache = [];
@@ -2532,14 +2453,14 @@
       if (!box) return;
       const items = store.library || [];
       if (!items.length) {
-        box.innerHTML = `<div class="muted">${escM(tM("lib_empty"))}</div>`;
+        box.innerHTML = `<div class="empty-mob-box"><div style="font-size:1.3rem">🧊</div><strong>Biblioteka 3D jest pusta</strong><div class="muted" style="margin-top:3px">Wklej link z MakerWorld/Printables w zakładce „Trendy 3D” lub zsynchronizuj z PC.</div></div>`;
         return;
       }
       const base = getReachablePcBase();
       box.innerHTML = items.map((m, idx) => {
         const idNum = Number(m.id) || 0;
         const inB = mobPlateBasket.some(x => Number(x.id) === idNum);
-        const th = m.thumbnail_url ? (String(m.thumbnail_url).startsWith("http") ? m.thumbnail_url : base + m.thumbnail_url) : "";
+        const th = m.thumbnail_url ? (String(m.thumbnail_url).startsWith("http") ? m.thumbnail_url : (base ? base + m.thumbnail_url : "")) : "";
         return `<div class="mcard" style="${inB ? 'border-color:#00ae42' : ''}">
           ${th ? `<img class="mthumb" src="${escM(th)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="mthumb"></div>`}
           <div style="flex:1;min-width:0">
@@ -2954,7 +2875,9 @@
 
       const box = document.getElementById("mob-spools");
       if (!filtered.length) {
-        box.innerHTML = `<div class="muted">Brak szpul spełniających filtr — wyczyść filtr lub kliknij „➕ Nowa szpula”.</div>`;
+        box.innerHTML = all.length === 0
+          ? `<div class="empty-mob-box"><div style="font-size:1.35rem">🧵</div><strong>Twój magazyn szpul jest pusty</strong><div class="muted" style="margin:4px 0 9px">Dodaj pierwszą szpulę (z gotową tarą pustej rolki, kodem QR i tagiem NFC) lub zsynchronizuj z PC.</div><button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">➕ Dodaj pierwszą szpulę</button></div>`
+          : `<div class="muted">Brak szpul spełniających filtr — wyczyść filtr lub kliknij „➕ Nowa szpula”.</div>`;
         return;
       }
 
@@ -3592,7 +3515,9 @@
       const box = document.getElementById("mob-prints");
       if (!box) return;
       if (!lastFilteredPrints.length) {
-        box.innerHTML = `<div class="muted">Brak wydruków dla wybranego filtra.</div>`;
+        box.innerHTML = all.length === 0
+          ? `<div class="empty-mob-box"><div style="font-size:1.35rem">📜</div><strong>Brak historii wydruków</strong><div class="muted" style="margin:4px 0 9px">Połącz z domowym PC (Wi-Fi / Tailscale) lub zaloguj token Bambu Cloud, aby pobrać historię i statystyki.</div><button class="btn btn-sm btn-c" onclick="openSettingsModal('fleet')">⚙️ Skonfiguruj połączenie</button></div>`
+          : `<div class="muted">Brak wydruków dla wybranego filtra.</div>`;
         return;
       }
 
@@ -3603,7 +3528,7 @@
         const mins = Math.round(Number(p.duration_seconds || 0) / 60);
         const durStr = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
         const costVal = Number(p.total_cost_pln ?? p.cost_pln ?? 0).toFixed(2);
-        const th = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : base + p.thumbnail_url) : "";
+        const th = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : (base ? base + p.thumbnail_url : "")) : "";
         return `<div class="spool" style="cursor:pointer" onclick="openPrintDetailSheet(${idx})">
           ${th ? `<img class="mthumb" style="width:46px;height:46px" src="${escM(th)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="ring" style="${spoolRingStyle(p.filament_color || '#00ae42')}"></div>`}
           <div style="flex:1;min-width:0">
@@ -4035,8 +3960,8 @@
       document.getElementById("st-plug-type").value = st.smart_plug_type || "shelly";
       document.getElementById("st-plug-ip").value = st.smart_plug_ip || "";
 
-      document.getElementById("cfg-pc-url").value = store.lan_base_url || "http://192.168.0.197:8090";
-      document.getElementById("cfg-remote-url").value = store.remote_base_url || "";
+      document.getElementById("cfg-pc-url").value = sanitizeConfiguredBaseUrl(store.lan_base_url);
+      document.getElementById("cfg-remote-url").value = sanitizeConfiguredBaseUrl(store.remote_base_url);
       document.getElementById("cfg-name").value = store.printer.name || spec.label;
       document.getElementById("cfg-model").value = spec.model;
       document.getElementById("cfg-ams-type").value = normMobAmsType(store.printer.ams_type, spec.def_ams);
@@ -4056,6 +3981,10 @@
       document.getElementById("settings-modal").classList.remove("hidden");
       if (scrollSec === "rates") {
         setTimeout(() => document.getElementById("sec-rates")?.scrollIntoView({ behavior: "smooth" }), 60);
+      } else if (scrollSec === "fleet") {
+        setTimeout(() => document.getElementById("sec-fleet")?.scrollIntoView({ behavior: "smooth" }), 60);
+      } else if (scrollSec === "backup") {
+        setTimeout(() => document.getElementById("sec-backup")?.scrollIntoView({ behavior: "smooth" }), 60);
       }
     }
 
@@ -4190,20 +4119,68 @@
       Bridge.notifyUser("🛠️ BambuSpool", `${tM("btn_done")}: ${mName}`);
     }
 
-    // --- Live Telemetry Card Renderer (Finish / Cooldown / Ready State Machine) ---
+    function hasConfiguredMobileWorkshop() {
+      const hasPr = Boolean(
+        store.has_configured_printer ||
+        store.printer?.serial_number ||
+        store.printer?.ip_address ||
+        store.cloud?.token
+      );
+      const hasSpools = Array.isArray(store.spools) && store.spools.some(s => !s.archived);
+      const hasPrints = Array.isArray(store.prints) && store.prints.length > 0;
+      return hasPr || hasSpools || hasPrints;
+    }
+
+    function computeMobileActiveSpoolInfo(isPrinting) {
+      const pcFil = store.active_print_filament;
+      if (pcFil && (isPrinting || pcFil.active)) {
+        return pcFil;
+      }
+      if (!isPrinting) return null;
+      const slots = getEffectiveSlots();
+      let matchedSlot = null;
+      if (live.activeSlot && live.activeSlot.ams_id !== undefined) {
+        matchedSlot = slots.find(s => Number(s.ams_id) === Number(live.activeSlot.ams_id) && Number(s.slot_id) === Number(live.activeSlot.slot_id || 0));
+      } else if (live.activeTrayNow !== null && live.activeTrayNow !== undefined && live.activeTrayNow !== 255) {
+        const tn = Number(live.activeTrayNow);
+        if (tn === 254) matchedSlot = slots.find(s => Number(s.ams_id) === 254) || slots.find(s => Number(s.ams_id) === 255);
+        else if (tn >= 0 && tn <= 15) matchedSlot = slots.find(s => Number(s.ams_id) === Math.floor(tn / 4) && Number(s.slot_id) === (tn % 4));
+      } else if (live.activeTrayNow === 255) {
+        matchedSlot = slots.find(s => Number(s.ams_id) === 255);
+      }
+      if (!matchedSlot) matchedSlot = slots.find(s => s.spool_id);
+      if (!matchedSlot) return null;
+      const sp = (store.spools || []).find(x => Number(x.id) === Number(matchedSlot.spool_id));
+      const estG = Number(live.jobGrams || 0);
+      const remG = sp ? Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)) : null;
+      return {
+        slot_label: formatSlotDisplayTitle(matchedSlot),
+        spool_name: sp ? `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim() : "Nieprzypisana szpula",
+        color_hex: sp ? (sp.color_hex || sp.hex || "#00ae42") : "#38bdf8",
+        estimated_total_g: estG > 0 ? estG : null,
+        after_print_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG
+      };
+    }
+
+    // --- Read-Only Live Status Bar Renderer ---
     function renderLive() {
       const spec = getActivePrinterSpec();
       const stUpper = String(live.state || "IDLE").toUpperCase();
       const isPrinting = stUpper === "RUNNING" || stUpper === "PREPARE" || stUpper === "PAUSE";
       const coolLim = Number(store.settings?.bed_cooled_temp_c || 35);
 
+      const onboardEl = document.getElementById("mob-onboarding-card");
+      if (onboardEl) {
+        onboardEl.classList.toggle("hidden", hasConfiguredMobileWorkshop());
+      }
+
       const stEl = document.getElementById("pr-state");
       stEl.textContent = tM("st_" + stUpper) !== ("st_" + stUpper) ? tM("st_" + stUpper) : stUpper;
       stEl.className = stUpper === "FAILED" ? "badge off" : (stUpper === "PAUSE" ? "badge warn" : (stUpper === "FINISH" && live.bed > coolLim ? "badge info" : "badge"));
 
-      document.getElementById("pr-name").textContent = getActivePrinterShortName();
+      document.getElementById("pr-name").textContent = hasConfiguredMobileWorkshop() ? getActivePrinterShortName() : "Nie podłączono drukarki";
       document.getElementById("pr-spec-badge").textContent = `${spec.model} • ${spec.dimShort}`;
-      document.getElementById("pr-mode-lbl").textContent = live.mode || tM("connecting");
+      document.getElementById("pr-mode-lbl").textContent = live.mode || (hasConfiguredMobileWorkshop() ? tM("connecting") : "Skonfiguruj połączenie powyżej lub w ⚙️");
 
       const wifiEl = document.getElementById("pr-wifi-badge");
       if (live.wifiSignal) {
@@ -4229,13 +4206,6 @@
         hmsBox.classList.add("hidden");
         hmsBox.innerHTML = "";
       }
-
-      // Hide Pause / Stop / Speed controls whenever NOT actively printing or paused!
-      document.getElementById("live-active-print-ctrls").classList.toggle("hidden", !isPrinting);
-
-      // Lock workshop buttons visually when printing
-      document.getElementById("ws-lock-badge").classList.toggle("hidden", !isPrinting);
-      document.querySelectorAll(".ws-act-btn").forEach(b => { b.disabled = isPrinting; });
 
       // Progress vs Finish Cooldown vs Finish Cold Ready Box
       const progSec = document.getElementById("pr-progress-section");
@@ -4263,8 +4233,8 @@
         coolBox.classList.add("hidden");
         readyBox.classList.add("hidden");
         progSec.classList.remove("hidden");
-        document.getElementById("pr-job").textContent = live.job || tM("ready_job");
-        document.getElementById("pr-stage").textContent = live.stage || tM("remote_mon");
+        document.getElementById("pr-job").textContent = live.job || (hasConfiguredMobileWorkshop() ? tM("ready_job") : "Brak aktywnego wydruku");
+        document.getElementById("pr-stage").textContent = live.stage || (hasConfiguredMobileWorkshop() ? "Pasek statusu NA ŻYWO (tylko do odczytu)" : "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli");
         const shownPct = isPrinting ? live.pct : 0;
         document.getElementById("pr-pct").textContent = shownPct + "%";
         document.getElementById("pr-bar").style.width = shownPct + "%";
@@ -4273,38 +4243,56 @@
         document.getElementById("pr-eta").textContent = (isPrinting && live.eta > 0) ? ("~" + live.eta + " min") : "—";
       }
 
-      // Multi-Temp KPI Tiles with Target Temperatures
+      // Active Spool & Exact Grams Deduction Chip
+      const spoolChip = document.getElementById("mob-active-spool-chip");
+      if (spoolChip) {
+        const af = computeMobileActiveSpoolInfo(isPrinting);
+        if (af && isPrinting) {
+          const spTitle = af.spool_name || af.spool_label || [af.brand, af.material, af.subtype, af.color_name].filter(Boolean).join(" ") || "";
+          const gTxt = af.estimated_total_g ? `Zejdzie ~<strong>${Number(af.estimated_total_g).toFixed(1)} g</strong>` : "Aktywna szpula";
+          const remTxt = (af.after_print_g !== null && af.after_print_g !== undefined) ? ` (zostanie ~<strong>${Math.round(Number(af.after_print_g))} g</strong>)` : "";
+          spoolChip.innerHTML = `
+            <span class="ring" style="width:20px;height:20px;${spoolRingStyle(af.color_hex || '#00ae42')}"></span>
+            <div style="min-width:0;flex:1">
+              <strong>🧵 ${escM(af.slot_label || 'AMS')}${spTitle ? ': ' + escM(spTitle) : ''}</strong>
+              <div class="muted" style="color:#d1fae5;font-size:0.71rem">${gTxt}${remTxt}</div>
+            </div>`;
+          spoolChip.classList.remove("hidden");
+        } else {
+          spoolChip.classList.add("hidden");
+        }
+      }
+
+      // Compact Read-Only Temperatures Strip
       const showDual = Boolean(spec.dual_nozzle || (live.noz2 !== null && live.noz2 !== undefined));
       const showChamber = Boolean(spec.enclosed);
 
       document.getElementById("lbl-noz-title").textContent = showDual ? tM("lbl_nozzle1") : tM("lbl_nozzle");
       document.getElementById("lbl-noz2-title").textContent = tM("lbl_nozzle2");
       document.getElementById("pr-noz").textContent = Number(live.noz || 0).toFixed(1);
-      document.getElementById("pr-noz-tar").textContent = Number(live.nozTarget) > 0 ? ` / ${Math.round(live.nozTarget)}` : "";
+      document.getElementById("pr-noz-tar").textContent = Number(live.nozTarget) > 0 ? `/${Math.round(live.nozTarget)}` : "";
       document.getElementById("pr-bed").textContent = Number(live.bed || 0).toFixed(1);
-      document.getElementById("pr-bed-tar").textContent = Number(live.bedTarget) > 0 ? ` / ${Math.round(live.bedTarget)}` : "";
+      document.getElementById("pr-bed-tar").textContent = Number(live.bedTarget) > 0 ? `/${Math.round(live.bedTarget)}` : "";
 
       const noz2Card = document.getElementById("kpi-noz2");
       if (showDual) {
         noz2Card.classList.remove("hidden");
         document.getElementById("pr-noz2").textContent = live.noz2 !== null ? Number(live.noz2).toFixed(1) : "0.0";
-        document.getElementById("pr-noz2-tar").textContent = Number(live.noz2Target) > 0 ? ` / ${Math.round(live.noz2Target)}` : "";
+        document.getElementById("pr-noz2-tar").textContent = Number(live.noz2Target) > 0 ? `/${Math.round(live.noz2Target)}` : "";
       } else noz2Card.classList.add("hidden");
 
       const chCard = document.getElementById("kpi-chamber");
       if (showChamber) {
         chCard.classList.remove("hidden");
         document.getElementById("pr-chamber").textContent = (live.chamber !== null && live.chamber !== undefined) ? Number(live.chamber).toFixed(1) : "—";
-        document.getElementById("pr-ch-tar").textContent = Number(live.chamberTarget) > 0 ? ` / ${Math.round(live.chamberTarget)}` : "";
+        document.getElementById("pr-ch-tar").textContent = Number(live.chamberTarget) > 0 ? `/${Math.round(live.chamberTarget)}` : "";
       } else chCard.classList.add("hidden");
 
-      const kpiGrid = document.getElementById("pr-kpi-grid");
-      const visibleTiles = 2 + (showDual ? 1 : 0) + (showChamber ? 1 : 0);
-      kpiGrid.className = visibleTiles === 3 ? "grid3" : "grid2";
-
-      document.getElementById("btn-pause").textContent = stUpper === "PAUSE" ? tM("btn_resume") : tM("btn_pause");
-      document.getElementById("btn-bed-watch").textContent = bedWatchArmed ? tM("btn_active") : `❄️ ≤${Math.round(coolLim)}°C`;
-      document.getElementById("btn-led").className = live.light ? "btn btn-w" : "btn";
+      const bwBtn = document.getElementById("btn-bed-watch");
+      if (bwBtn) {
+        bwBtn.textContent = bedWatchArmed ? "❄️ Alert stołu: AKTYWNY ✓" : `❄️ Alert stołu ≤${Math.round(coolLim)}°C`;
+        bwBtn.className = bedWatchArmed ? "btn btn-sm btn-p" : "btn btn-sm";
+      }
 
       const cov = document.getElementById("pr-cover");
       if (live.cover && isPrinting) { cov.src = live.cover; cov.classList.remove("hidden"); }
@@ -5895,11 +5883,13 @@
             arr.forEach(t => {
               const mid = String(t.modelId || t.id || "");
               if (!mid) return;
+              const rawTh = String(t.thumbnailUrl || (t.thumbnails && t.thumbnails[0]) || "");
+              const safeTh = rawTh.includes("storage.googleapis.com/thangs-thumbnails/") ? "" : rawTh;
               out.push({
                 platform: "thangs", platform_label: "Thangs 3D", id: mid, external_id: mid,
                 title: t.name || t.title || ("Thangs #" + mid),
                 author: t.ownerUsername || t.attributionUsername || "Thangs",
-                thumbnail_url: t.thumbnailUrl || (t.thumbnails && t.thumbnails[0]) || "",
+                thumbnail_url: safeTh,
                 likes: Number(t.likesCount || 0), downloads: Number(t.downloadCount || 0),
                 web_url: t.modelPageUrl || `https://thangs.com/m/${mid}`
               });
@@ -6178,31 +6168,52 @@
     function pollPcExtras() {
       const r = callPcIfReachable("GET", "/api/dashboard", null);
       const el = document.getElementById("pc-extras-status");
+      const pill = document.getElementById("mob-ai-pill");
       if (!r.ok) {
-        el.textContent = isOnMobileData() ? "🌍 Tryb 4G/5G LTE Standalone (Bambu Cloud MQTT)" : "Tryb Standalone (PC wyłączony)";
+        if (pill) { pill.textContent = isOnMobileData() ? "🌍 Tryb 4G/5G" : "⚪ PC Offline"; pill.className = "badge info"; }
+        if (el) {
+          el.textContent = isOnMobileData()
+            ? "🌍 Samodzielny tryb 4G/5G LTE — wpisz opcjonalny adres Tailscale PC w ⚙️, aby widzieć klatki AI Guard spoza domu."
+            : "Tryb samodzielny (PC wyłączony lub nieskonfigurowany) — AI Spaghetti Guard aktywuje się automatycznie po połączeniu z PC.";
+        }
         return;
       }
       const d = JSON.parse(r.body || "{}");
+      if (d.has_configured_printer !== undefined) store.has_configured_printer = Boolean(d.has_configured_printer);
+      if (d.active_print_filament !== undefined) store.active_print_filament = d.active_print_filament;
       const ai = d.ai_guard || {}, sp = d.smart_plug || {};
       pcExtrasState.autoOffArmed = Boolean(sp.auto_off_armed);
       pcExtrasState.plugOn = Boolean(sp.is_on ?? sp.relay_on ?? true);
       pcExtrasState.powerWatts = Number(sp.power_watts || sp.power_w || 0);
-      pcExtrasState.aiConf = Math.round(Number(ai.confidence ?? ai.spaghetti_score ?? 98));
+      pcExtrasState.aiConf = Math.round(Number(ai.spaghetti_score ?? ai.confidence ?? 0));
       pcExtrasState.aiStatus = ai.status || "ok";
-      pcExtrasState.aiSummary = ai.summary_pl || "Brak anomalii";
+      pcExtrasState.aiSummary = ai.summary_pl || "Obraz czysty — brak nitek spaghetti";
       updateAutoOffToggleUi();
+
+      if (pill) {
+        if (ai.status === "alert") { pill.textContent = "🚨 SPAGHETTI!"; pill.className = "badge off"; }
+        else if (ai.status === "warning") { pill.textContent = "⚠️ Obserwuję"; pill.className = "badge warn"; }
+        else { pill.textContent = "✅ Obraz czysty"; pill.className = "badge"; }
+      }
 
       const snapWrap = document.getElementById("ai-snap-wrap");
       const snapImg = document.getElementById("ai-snap-img");
       const photoPath = ai.photo_url || ai.last_photo_url || "";
-      if (photoPath) {
-        const base = getReachablePcBase();
+      const base = getReachablePcBase();
+      if (photoPath && (photoPath.startsWith("http") || base)) {
         snapImg.src = photoPath.startsWith("http") ? photoPath : (base + photoPath + `?t=${Date.now()}`);
-        document.getElementById("ai-conf-badge").textContent = `🤖 AI ${pcExtrasState.aiConf}%`;
+        const fuseTxt = store.settings?.ai_guard_auto_pause ? " • Auto-Pauza ON" : "";
+        document.getElementById("ai-conf-badge").textContent = `🛡️ Indeks spaghetti: ${pcExtrasState.aiConf}%${fuseTxt}`;
         snapWrap.classList.remove("hidden");
+      } else if (snapWrap) {
+        snapWrap.classList.add("hidden");
       }
 
-      el.innerHTML = `🤖 AI: <strong>${ai.status === 'alert' ? '🚨 ALERT!' : '✅ OK'}</strong> (${escM(pcExtrasState.aiSummary)})<br>🔌 Gniazdko: <strong>${pcExtrasState.plugOn ? 'WŁ.' : 'WYŁ.'}</strong> • Pobór: <strong>${pcExtrasState.powerWatts.toFixed(1)} W</strong> • Auto-Off: <strong>${pcExtrasState.autoOffArmed ? 'ON' : 'OFF'}</strong>`;
+      if (el) {
+        const plugHint = sp.enabled ? ` • 🔌 Pobór: <strong>${pcExtrasState.powerWatts.toFixed(0)} W</strong>` : "";
+        el.innerHTML = `${escM(pcExtrasState.aiSummary)}${plugHint}`;
+      }
+      renderLive();
     }
 
     function triggerPcAiCheck() {
@@ -6232,20 +6243,6 @@
         el.innerHTML = `🤖 AI: <strong>${pcExtrasState.aiStatus === 'alert' ? '🚨 ALERT!' : '✅ OK'}</strong> (${escM(pcExtrasState.aiSummary || 'OK')})<br>🔌 Gniazdko: <strong>${pcExtrasState.plugOn ? 'WŁ.' : 'WYŁ.'}</strong> • Pobór: <strong>${pcExtrasState.powerWatts.toFixed(1)} W</strong> • Auto-Off: <strong>${pcExtrasState.autoOffArmed ? 'ON' : 'OFF'}</strong>`;
       }
       Bridge.notifyUser("🔌 Smart-Gniazdko", pcExtrasState.autoOffArmed ? "🌙 Auto-Off po ostygnięciu stołu: WŁĄCZONE" : "🌙 Auto-Off: WYŁĄCZONE");
-    }
-
-    function switchSmartPlugPower(turnOn) {
-      if (!turnOn && isPrinterBusyPrinting()) {
-        if (!confirm("⚠️ UWAGA: Drukarka aktualnie drukuje! Czy na pewno odciąć zasilanie Smart-Gniazdka?")) return;
-      }
-      const r = callPcIfReachable("POST", "/api/smart-plug/power", { on: Boolean(turnOn) });
-      if (!r.ok) {
-        alert("Nie udało się przełączyć Smart-Gniazdka (sprawdź IP gniazdka w ⚙️ Ustawieniach oraz połączenie z PC).");
-        return;
-      }
-      vibrateIfEnabled();
-      pollPcExtras();
-      Bridge.notifyUser("🔌 Smart-Gniazdko", turnOn ? "Włączono zasilanie drukarki" : "Wyłączono zasilanie drukarki");
     }
 
     // --- Extended Bambu Lab MQTT Telemetry Parser (Stages, Targets, Wi-Fi, HMS, Finish Sync) ---
@@ -6392,6 +6389,11 @@
           });
         }
 
+        if (pr.ams && pr.ams.tray_now !== undefined && pr.ams.tray_now !== null && pr.ams.tray_now !== "") {
+          live.activeTrayNow = Number(pr.ams.tray_now);
+        } else if (pr.tray_now !== undefined && pr.tray_now !== null && pr.tray_now !== "") {
+          live.activeTrayNow = Number(pr.tray_now);
+        }
         if (pr.mc_percent !== undefined) live.pct = Number(pr.mc_percent);
         if (pr.mc_remaining_time !== undefined) live.eta = Number(pr.mc_remaining_time);
         if (pr.layer_num !== undefined) live.layer = Number(pr.layer_num);
@@ -6450,37 +6452,6 @@
 
     function connectMqttAuto() {
       Bridge.startMqtt(store.printer.ip_address || "", 8883, "bblp", store.printer.access_code || "", store.printer.serial_number || "", "Auto");
-    }
-
-    function pauseOrResumePrint() {
-      const cmd = live.state === "PAUSE" ? "resume" : "pause";
-      if (confirm(cmd === "resume" ? tM("btn_resume") + "?" : tM("btn_pause") + "?")) {
-        vibrateIfEnabled();
-        Bridge.sendMqttCommand(store.printer.serial_number, JSON.stringify({ print: { sequence_id: "77", command: cmd, param: "" } }));
-      }
-    }
-
-    function stopPrintRemote() {
-      if (confirm("⚠️ " + tM("btn_stop") + "?")) {
-        vibrateIfEnabled();
-        Bridge.sendMqttCommand(store.printer.serial_number, JSON.stringify({ print: { sequence_id: "78", command: "stop", param: "" } }));
-      }
-    }
-
-    function setSpeedRemote(level, label) {
-      if (confirm(`${tM("lbl_speed")} ${label}?`)) {
-        vibrateIfEnabled();
-        Bridge.sendMqttCommand(store.printer.serial_number, JSON.stringify({ print: { sequence_id: "79", command: "print_speed", param: String(level) } }));
-      }
-    }
-
-    function toggleLight() {
-      live.light = !live.light;
-      vibrateIfEnabled();
-      Bridge.sendMqttCommand(store.printer.serial_number, JSON.stringify({
-        system: { sequence_id: "9", command: "ledctrl", led_node: "chamber_light", led_mode: live.light ? "on" : "off", led_on_time: 500, led_off_time: 500, loop_times: 0, interval_time: 0 }
-      }));
-      renderLive();
     }
 
     function armBedCooldown() { bedWatchArmed = !bedWatchArmed; vibrateIfEnabled(); renderLive(); }

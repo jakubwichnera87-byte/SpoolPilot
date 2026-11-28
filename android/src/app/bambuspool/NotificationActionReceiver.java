@@ -1,4 +1,4 @@
-package com.jakub.bambuspool;
+package app.bambuspool;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -6,13 +6,11 @@ import android.content.Intent;
 import android.os.Build;
 
 /**
- * Handles Lock-Screen live notification action buttons (Pause/Resume, LED Light, Dismiss).
+ * Handles Lock-Screen live notification Dismiss action.
  */
 public class NotificationActionReceiver extends BroadcastReceiver {
 
-    public static final String ACTION_PAUSE_RESUME = "com.jakub.bambuspool.ACTION_PAUSE_RESUME";
-    public static final String ACTION_TOGGLE_LED = "com.jakub.bambuspool.ACTION_TOGGLE_LED";
-    public static final String ACTION_DISMISS_BAR = "com.jakub.bambuspool.ACTION_DISMISS_BAR";
+    public static final String ACTION_DISMISS_BAR = "app.bambuspool.ACTION_DISMISS_BAR";
 
     @Override
     public void onReceive(Context context, Intent intent) {

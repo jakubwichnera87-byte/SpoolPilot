@@ -37,16 +37,16 @@ WINDOW_TITLE = "BambuSpool Ultimate v7.0 — Bambu Lab Ecosystem 360°"
 if getattr(sys, "frozen", False):
     BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     APP_HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BambuSpoolData"
+    _exe_dir = Path(sys.executable).resolve().parent
+    _portable_candidates = [_exe_dir / "data", _exe_dir.parent / "data", _exe_dir.parent.parent / "data"]
 else:
     BUNDLE_DIR = Path(__file__).resolve().parent
     APP_HOME = BUNDLE_DIR
+    _portable_candidates = [BUNDLE_DIR / "data"]
 
-SCRATCH_DATA = Path.home() / ".gemini" / "antigravity" / "scratch" / "bambuspool" / "data"
 if "BAMBUSPOOL_DATA_DIR" not in os.environ:
-    if (SCRATCH_DATA / "bambuspool.db").is_file():
-        os.environ["BAMBUSPOOL_DATA_DIR"] = str(SCRATCH_DATA)
-    else:
-        os.environ["BAMBUSPOOL_DATA_DIR"] = str(APP_HOME / "data")
+    _existing_portable = next((d for d in _portable_candidates if (d / "bambuspool.db").is_file()), None)
+    os.environ["BAMBUSPOOL_DATA_DIR"] = str(_existing_portable if _existing_portable else (APP_HOME / "data"))
 
 from backend.bambu_studio import launch_bambu_studio  # noqa: E402
 from backend.db import LOGS_DIR, ensure_dirs  # noqa: E402

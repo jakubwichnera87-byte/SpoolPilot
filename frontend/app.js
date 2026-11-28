@@ -6,11 +6,12 @@ const state = {
   catalogs: null,
   discoverData: null,
   activeDiscoverCat: "hot",
-  skillTreesExpanded: true,
+  skillTreesExpanded: false,
   challengesExpanded: false,
   ranksLadderExpanded: false,
-  curatedIdeasExpanded: true,
+  curatedIdeasExpanded: false,
   showAll85IdeasOverride: false,
+  onboardingDismissed: false,
   cameraOpen: false,
   activeTab: "dashboard",
   lastQuoteShareText: "",
@@ -692,20 +693,24 @@ function renderPrinterLive(pr) {
     }
   }
 
-  if ($("#btn-toggle-camera")) {
-    $("#btn-toggle-camera").textContent = state.cameraOpen ? _t("live.camera_hide", "⏹️ Ukryj kamerę") : _t("live.camera_open", "📷 Kamera na żywo");
-  }
-  $("#btn-toggle-light").textContent = pr.chamber_light ? _t("live.led_on", "💡 LED: WŁ.") : _t("live.led_off", "💡 LED: Wył.");
-  const curSpd = Number(pr.speed_level || 2);
-  $$(".spd-btn").forEach((b) => {
-    const lv = Number(b.dataset.speed);
-    b.classList.toggle("active", lv === curSpd);
-    b.disabled = !isPrintingOrPaused;
-    b.textContent = _t(`speed.${lv}`, b.textContent);
-  });
-
-  if ($("#live-workshop-summary")) {
-    $("#live-workshop-summary").textContent = _t("live.workshop_summary", { model: spec.model });
+  // Active Spool & Gram Deduction Pill in Read-Only Live Status Bar
+  const fil = pr.active_print_filament || state.dashboard?.active_print_filament || null;
+  const spoolChip = $("#live-active-spool-chip");
+  if (spoolChip) {
+    if (!state.dashboard?.has_configured_printer && (!state.dashboard?.printers_list || !state.dashboard.printers_list.length)) {
+      spoolChip.innerHTML = `🖨️ Nie podłączono jeszcze drukarki — użyj przewodnika powyżej`;
+    } else if (fil) {
+      const dotCls = isDarkHexColor(fil.hex) ? " dark-spool-ring" : "";
+      const dotHtml = `<span class="bd-dot${dotCls}" style="background:${esc(fil.hex || "#00ae42")}"></span>`;
+      if (isPrintingOrPaused && Number(fil.estimated_total_g || 0) > 0) {
+        const approxPrefix = fil.is_approx_estimate ? "~" : "";
+        spoolChip.innerHTML = `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: zejdzie <strong>${approxPrefix}${Number(fil.estimated_total_g).toFixed(1)} g</strong> (zostanie ~<strong>${Math.round(Number(fil.after_print_g || 0))} g</strong>)</span>`;
+      } else {
+        spoolChip.innerHTML = `${dotHtml} <span>Aktywna szpula <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>)</span>`;
+      }
+    } else {
+      spoolChip.textContent = `🧵 Magazyn szpul gotowy`;
+    }
   }
 
   const cdBar = $("#bed-cooldown-bar");
@@ -772,34 +777,113 @@ function speakPolishTts(text) {
   } catch (_) {}
 }
 
-function renderAiAndSmartPlug(ai, plug) {
+function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
   if (ai) {
-    $("#ai-guard-status-txt").textContent = ai.summary_pl || _t("live.ai_guard_idle");
+    if ($("#ai-guard-status-txt")) {
+      $("#ai-guard-status-txt").textContent = ai.summary_pl || _t("live.ai_guard_idle");
+    }
+    const aiBadge = $("#ai-guard-badge");
+    if (aiBadge) {
+      const enabled = settings ? Boolean(settings.ai_guard_enabled) : true;
+      if (!enabled) {
+        aiBadge.textContent = "Wyłączony";
+        aiBadge.className = "state-badge idle";
+      } else if (ai.status === "alert") {
+        aiBadge.textContent = "🚨 ALARM SPAGHETTI";
+        aiBadge.className = "state-badge failed";
+      } else if (ai.status === "warning") {
+        aiBadge.textContent = "⚠️ Obserwacja";
+        aiBadge.className = "state-badge cooling";
+      } else {
+        aiBadge.textContent = "🟢 Czuwa w tle";
+        aiBadge.className = "state-badge running";
+      }
+    }
+
+    if ($("#ai-guard-metrics")) {
+      const spg = Number(ai.spaghetti_score || 0).toFixed(0);
+      const blb = Number(ai.blob_score || 0).toFixed(0);
+      const eng = String(ai.engine || "cv_v2").toUpperCase();
+      $("#ai-guard-metrics").textContent = `Silnik: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
+    }
+
+    const apPill = $("#ai-autopause-pill");
+    if (apPill && settings) {
+      const apOn = Boolean(settings.ai_guard_auto_pause);
+      apPill.textContent = apOn ? "⏸️ Bezpiecznik Auto-Pauzy (≥85%): WŁ." : "⏸️ Bezpiecznik Auto-Pauzy: WYŁ. (ustaw)";
+      apPill.className = `slot-tag ${apOn ? "rfid" : "manual"}`;
+    }
+
+    const frameWrap = $("#ai-guard-frame-wrap");
+    const frameImg = $("#ai-guard-frame-img");
+    if (frameWrap && frameImg) {
+      if (ai.photo_url) {
+        frameWrap.classList.remove("hidden");
+        frameImg.src = ai.photo_url;
+        if ($("#ai-guard-frame-cap")) {
+          $("#ai-guard-frame-cap").textContent = ai.checked_at ? `Ostatnia klatka LAN: ${fmtDate(ai.checked_at)}` : "Pojedyncza klatka inspekcyjna LAN";
+        }
+      } else {
+        frameWrap.classList.add("hidden");
+      }
+    }
+
     const em = $("#ai-emergency-banner");
-    if (ai.status === "alert") {
-      em.classList.remove("hidden");
-      em.innerHTML = `
-        <div style="display:flex;gap:14px;align-items:center">
-          ${ai.photo_url ? `<a href="${esc(ai.photo_url)}" target="_blank"><img src="${esc(ai.photo_url)}" class="print-thumb" style="width:82px;height:62px" /></a>` : "🚨"}
-          <div>
-            <strong style="color:#fca5a5;font-size:1rem">${esc(_t("banner.ai_alarm", { conf: Number(ai.confidence || 0).toFixed(0) }))}</strong>
-            <div>${esc(ai.summary_pl)}</div>
+    if (em) {
+      if (ai.status === "alert") {
+        em.classList.remove("hidden");
+        em.innerHTML = `
+          <div style="display:flex;gap:14px;align-items:center">
+            ${ai.photo_url ? `<a href="${esc(ai.photo_url)}" target="_blank"><img src="${esc(ai.photo_url)}" class="print-thumb" style="width:82px;height:62px" /></a>` : "🚨"}
+            <div>
+              <strong style="color:#fca5a5;font-size:1rem">${esc(_t("banner.ai_alarm", { conf: Number(ai.confidence || 0).toFixed(0) }))}</strong>
+              <div>${esc(ai.summary_pl)}</div>
+            </div>
           </div>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-primary" style="background:#ef4444" onclick="emergencyPauseNow()">${esc(_t("banner.emergency_pause"))}</button>
-          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('ai-emergency-banner').classList.add('hidden')">${esc(_t("banner.hide"))}</button>
-        </div>
-      `;
-    } else {
-      em.classList.add("hidden");
+          <div class="btn-row">
+            <button class="btn btn-primary" style="background:#ef4444" onclick="emergencyPauseNow()">${esc(_t("banner.emergency_pause"))}</button>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('ai-emergency-banner').classList.add('hidden')">${esc(_t("banner.hide"))}</button>
+          </div>
+        `;
+      } else {
+        em.classList.add("hidden");
+      }
     }
   }
 
-  if (plug) {
+  const logsBox = $("#ai-guard-logs-list");
+  if (logsBox && Array.isArray(aiLogs)) {
+    if (!aiLogs.length) {
+      logsBox.innerHTML = `<div class="muted-line" style="font-size:0.76rem">Brak zapisanych klatek — Strażnik AI sprawdza pojedyncze klatki LAN automatycznie od 2. warstwy druku.</div>`;
+    } else {
+      logsBox.innerHTML = aiLogs
+        .slice(0, 6)
+        .map((lg) => {
+          const stCls = lg.status === "alert" ? "alert" : lg.status === "warning" ? "warn" : "";
+          const ico = lg.status === "alert" ? "🚨" : lg.status === "warning" ? "⚠️" : "✅";
+          const thumbHtml = lg.photo_url
+            ? `<a href="${esc(lg.photo_url)}" target="_blank" title="Otwórz pełną klatkę"><img src="${esc(lg.photo_url)}" class="print-thumb" style="width:42px;height:32px;border-radius:6px" onerror="this.style.display='none'" /></a>`
+            : `<span style="font-size:1rem">${ico}</span>`;
+          return `
+            <div class="ai-log-mini-row ${stCls}">
+              ${thumbHtml}
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;justify-content:space-between;gap:6px">
+                  <strong>${ico} Warstwa ${Number(lg.layer_num || 0)} (${Math.round(Number(lg.confidence || 0))}%)</strong>
+                  <span class="muted-line" style="font-size:0.69rem">${fmtDate(lg.created_at)}</span>
+                </div>
+                <div class="muted-line" style="font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(lg.summary_pl)}">${esc(lg.summary_pl)}</div>
+              </div>
+            </div>`;
+        })
+        .join("");
+    }
+  }
+
+  if (plug && $("#smart-plug-bar")) {
     const pb = $("#smart-plug-bar");
     const pbtn = $("#btn-toggle-night-off");
-    pbtn.textContent = plug.auto_off_armed ? _t("live.auto_off_active") : _t("live.auto_off");
+    if (pbtn) pbtn.textContent = plug.auto_off_armed ? _t("live.auto_off_active") : _t("live.auto_off");
     pb.classList.toggle("armed", Boolean(plug.auto_off_armed));
     if (plug.enabled && plug.reachable) {
       $("#smart-plug-text").innerHTML =
@@ -1037,25 +1121,43 @@ function renderSlots(slots, printerCfg) {
 window.renderSlots = renderSlots;
 
 function renderTopbarAndFleetPrinters(printersList, activeCfg) {
-  const list = Array.isArray(printersList) && printersList.length ? printersList : activeCfg ? [{ ...activeCfg, is_active: true }] : [];
+  const hasRealPrinters = Array.isArray(printersList) && printersList.length > 0;
+  const list = hasRealPrinters ? printersList : [];
 
   // Topbar quick switcher (#sel-active-printer)
   const sel = $("#sel-active-printer");
   if (sel && document.activeElement !== sel) {
-    sel.innerHTML = list
-      .map((p) => {
-        const isAct = Boolean(p.is_active || (activeCfg && p.id === activeCfg.id));
-        const mod = normalizeModelName(p.model || "A1 Mini");
-        const nameTxt = p.name || `Bambu Lab ${mod}`;
-        const label = nameTxt.toLowerCase().includes(mod.toLowerCase()) ? nameTxt : `${nameTxt} (${mod})`;
-        return `<option value="${esc(p.id)}" ${isAct ? "selected" : ""}>${isAct ? "🟢" : "🖨️"} ${esc(label)}</option>`;
-      })
-      .join("");
+    if (!hasRealPrinters) {
+      sel.innerHTML = `<option value="add_new">🖨️ + Podłącz drukarkę…</option>`;
+    } else {
+      sel.innerHTML = list
+        .map((p) => {
+          const isAct = Boolean(p.is_active || (activeCfg && p.id === activeCfg.id));
+          const mod = normalizeModelName(p.model || "A1 Mini");
+          const nameTxt = p.name || `Bambu Lab ${mod}`;
+          const label = nameTxt.toLowerCase().includes(mod.toLowerCase()) ? nameTxt : `${nameTxt} (${mod})`;
+          return `<option value="${esc(p.id)}" ${isAct ? "selected" : ""}>${isAct ? "🟢" : "🖨️"} ${esc(label)}</option>`;
+        })
+        .join("");
+    }
   }
 
   // Settings Fleet list (#fleet-printers-list)
   const fleetBox = $("#fleet-printers-list");
   if (fleetBox) {
+    if (!hasRealPrinters) {
+      fleetBox.innerHTML = `
+        <div class="empty-state-box" style="padding:18px">
+          <div style="font-size:1.5rem">🖨️</div>
+          <strong>Brak skonfigurowanych drukarek Bambu Lab w bazie</strong>
+          <div class="muted-line">Wpisz poniżej lokalne IP + 8-znakowy Access Code z ekranu drukarki lub zaloguj się do Bambu Cloud, aby wykryć flotę automatycznie.</div>
+          <div class="btn-row wrap" style="margin-top:4px">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openModal('modal-add-printer')">+ Dodaj pierwszą drukarkę</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">☁️ Zaloguj Bambu Cloud</button>
+          </div>
+        </div>`;
+      return;
+    }
     fleetBox.innerHTML = list
       .map((p) => {
         const isAct = Boolean(p.is_active || (activeCfg && p.id === activeCfg.id));
@@ -1118,6 +1220,75 @@ window.deletePrinterFromFleet = async (printerId) => {
   }
 };
 
+function renderOnboardingWizard(data) {
+  const box = $("#onboarding-wizard-card");
+  if (!box) return;
+  const hasPrinter = Boolean(data.has_configured_printer || (Array.isArray(data.printers_list) && data.printers_list.length > 0));
+  const hasSpools = Array.isArray(data.spools) && data.spools.length > 0;
+  const hasCloudOrPrints = Boolean(data.cloud?.authenticated || Number(data.stats?.total_prints || 0) > 0);
+
+  if ((hasPrinter && hasSpools) || state.onboardingDismissed) {
+    box.classList.add("hidden");
+    return;
+  }
+
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="card-header" style="margin-bottom:4px">
+      <div>
+        <h2>🚀 Witaj w BambuSpool Ultimate v7.0 — Szybki Start w 3 Krokach</h2>
+        <div class="muted-line">Skonfiguruj swój warsztat w mniej niż 2 minuty: lokalne połączenie z drukarką Bambu Lab, magazyn szpul z wagą/QR/NFC i synchronizację z Bambu Studio.</div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="state.onboardingDismissed=true;document.getElementById('onboarding-wizard-card').classList.add('hidden')">Ukryj przewodnik ✕</button>
+    </div>
+    <div class="onboarding-steps-grid">
+      <div class="onboarding-step-box ${hasPrinter ? "done" : ""}">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span class="slot-tag ${hasPrinter ? "rfid" : "manual"}">${hasPrinter ? "✅ Krok 1 gotowy" : "Krok 1 z 3"}</span>
+            <span>🖨️</span>
+          </div>
+          <strong style="font-size:0.93rem">1. Podłącz drukarkę Bambu Lab</strong>
+          <p class="muted-line" style="margin-top:4px">Odczytaj <strong>Adres IP</strong>, <strong>Serial Number</strong> i 8-znakowy <strong>Access Code</strong> z ekranu drukarki (<em>Ustawienia → Sieć / LAN</em>) lub zaloguj się do Bambu Cloud.</p>
+        </div>
+        <div class="btn-row wrap">
+          <button type="button" class="btn ${hasPrinter ? "btn-secondary" : "btn-primary"} btn-sm" onclick="openModal('modal-add-printer')">🖨️ Dodaj drukarkę LAN</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">☁️ Konto Cloud</button>
+        </div>
+      </div>
+
+      <div class="onboarding-step-box ${hasSpools ? "done" : ""}">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span class="slot-tag ${hasSpools ? "rfid" : "manual"}">${hasSpools ? "✅ Krok 2 gotowy" : "Krok 2 z 3"}</span>
+            <span>🧵</span>
+          </div>
+          <strong style="font-size:0.93rem">2. Dodaj pierwszą szpulę i slot AMS</strong>
+          <p class="muted-line" style="margin-top:4px">Wybierz kolor z wbudowanego katalogu Bambu Lab, wpisz wagę lub tarę rolki i przypisz szpulę do slotu AMS — BambuSpool sam odejmie gramy po każdym wydruku!</p>
+        </div>
+        <div class="btn-row wrap">
+          <button type="button" class="btn ${hasSpools ? "btn-secondary" : "btn-primary"} btn-sm" onclick="document.getElementById('btn-add-spool').click()">+ Dodaj pierwszą szpulę</button>
+        </div>
+      </div>
+
+      <div class="onboarding-step-box ${hasCloudOrPrints ? "done" : ""}">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span class="slot-tag ${hasCloudOrPrints ? "rfid" : ""}">Krok 3 z 3</span>
+            <span>🎯</span>
+          </div>
+          <strong style="font-size:0.93rem">3. Połącz Bambu Studio i odkryj 250+ modeli</strong>
+          <p class="muted-line" style="margin-top:4px">Wyślij szpule z cenami prosto do Filament Managera w Bambu Studio i przeglądaj spersonalizowane propozycje modeli 3D z wyceną i punktami XP.</p>
+        </div>
+        <div class="btn-row wrap">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('studio')">📐 Bambu Studio</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">🎯 Propozycje 250+ →</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderDashboard(data) {
   if (!data) return;
   state.dashboard = data;
@@ -1159,9 +1330,10 @@ function renderDashboard(data) {
     $("#tts-pill-lbl").textContent = data.settings.voice_tts_enabled ? _t("topbar.tts_on") : _t("topbar.tts_off");
   }
 
+  renderOnboardingWizard(data);
   renderTopbarAndFleetPrinters(data.printers_list, data.printer_config);
   renderDryingBanner(data.drying_alerts, data.printer_config.due_maintenance_count);
-  renderAiAndSmartPlug(data.ai_guard, data.smart_plug);
+  renderAiAndSmartPlug(data.ai_guard, data.smart_plug, data.ai_guard_logs, data.settings);
 
   const cloudBtn = $("#btn-quick-sync");
   cloudBtn.className = `status-pill cloud-btn ${data.cloud.authenticated ? "cloud-ok" : "offline"}`;
@@ -1194,23 +1366,36 @@ function renderDashboard(data) {
   }
 
   // Recent Prints
-  $("#recent-prints-grid").innerHTML = data.recent_prints
-    .map((p) => {
-      const thumb = p.thumbnail_url ? `<img class="print-thumb" src="${esc(p.thumbnail_url)}" alt="" loading="lazy" />` : `<div class="print-thumb-placeholder">🧊</div>`;
-      return `
-        <div class="print-mini-card">
-          ${thumb}
-          <div class="print-mini-body">
-            <div class="print-mini-title" title="${esc(p.title)}">${p.is_favorite ? "⭐ " : ""}${esc(p.title)}</div>
-            <div class="print-mini-meta"><strong>${p.filament_grams.toFixed(1)} g</strong> • ${fmtPln(p.total_cost_pln)} • ${fmtDuration(p.duration_seconds)}</div>
-            <div class="print-mini-meta" style="display:flex;justify-content:space-between;align-items:center">
-              <span><span class="source-pill ${esc(p.source)}">${esc(p.source)}</span> ${fmtDate(p.completed_at)}</span>
-              <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${JSON.stringify(p.title)}, ${p.filament_grams}, ${p.duration_seconds})'>💰</button>
+  if (!data.recent_prints || !data.recent_prints.length) {
+    $("#recent-prints-grid").innerHTML = `
+      <div class="empty-state-box">
+        <div class="empty-state-icon">📜</div>
+        <strong>Brak zapisanych jeszcze wydruków w historii</strong>
+        <div class="muted-line">Po ukończeniu pierwszego wydruku LAN lub synchronizacji konta Bambu Cloud pojawią się tutaj miniatury 3MF, zużyte gramy, koszt prądu i szybka wycena 💰.</div>
+        <div class="btn-row wrap" style="margin-top:4px">
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">🎯 Wybierz pierwszy model z 250+ propozycji</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">☁️ Zaimportuj historię z Bambu Cloud</button>
+        </div>
+      </div>`;
+  } else {
+    $("#recent-prints-grid").innerHTML = data.recent_prints
+      .map((p) => {
+        const thumb = p.thumbnail_url ? `<img class="print-thumb" src="${esc(p.thumbnail_url)}" alt="" loading="lazy" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('div'),{className:'print-thumb-placeholder',textContent:'🧊'}))" />` : `<div class="print-thumb-placeholder">🧊</div>`;
+        return `
+          <div class="print-mini-card">
+            ${thumb}
+            <div class="print-mini-body">
+              <div class="print-mini-title" title="${esc(p.title)}">${p.is_favorite ? "⭐ " : ""}${esc(p.title)}</div>
+              <div class="print-mini-meta"><strong>${p.filament_grams.toFixed(1)} g</strong> • ${fmtPln(p.total_cost_pln)} • ${fmtDuration(p.duration_seconds)}</div>
+              <div class="print-mini-meta" style="display:flex;justify-content:space-between;align-items:center">
+                <span><span class="source-pill ${esc(p.source)}">${esc(p.source)}</span> ${fmtDate(p.completed_at)}</span>
+                <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${JSON.stringify(p.title)}, ${p.filament_grams}, ${p.duration_seconds})'>💰</button>
+              </div>
             </div>
-          </div>
-        </div>`;
-    })
-    .join("");
+          </div>`;
+      })
+      .join("");
+  }
 
   renderSpoolsInventory(data.spools);
 
@@ -1307,6 +1492,19 @@ function renderDashboard(data) {
 function renderSpoolsInventory(spools) {
   const box = $("#spools-grid");
   if (!box) return;
+  if (!spools || !spools.length) {
+    box.innerHTML = `
+      <div class="empty-state-box">
+        <div class="empty-state-icon">🧵</div>
+        <strong style="font-size:1.05rem">Twój magazyn szpul jest jeszcze pusty</strong>
+        <div class="muted-line" style="max-width:580px">Dodaj pierwszą szpulę filamentu (z wbudowanym katalogiem kolorów Bambu Lab i tarą pustych rolek), wydrukuj etykiety QR lub zapisz tagi NFC NTAG213/215 do błyskawicznego ważenia telefonem!</div>
+        <div class="btn-row wrap" style="margin-top:6px">
+          <button type="button" class="btn btn-primary" onclick="document.getElementById('btn-add-spool').click()">+ Dodaj pierwszą szpulę do magazynu</button>
+          <button type="button" class="btn btn-secondary" onclick="switchTab('dashboard')">🗄️ Zobacz sloty AMS na Pulpicie</button>
+        </div>
+      </div>`;
+    return;
+  }
   const lowThr = Number(state.dashboard?.settings?.low_spool_threshold_g || 120);
   box.innerHTML = spools
     .map((sp) => {
@@ -1679,13 +1877,13 @@ function renderSingleModelCardHtml(it, opts = {}) {
   return `
     <div class="spool-card" data-model-key="${esc(modelKey)}">
       ${recRibbonHtml}
-      ${it.thumbnail_url ? `<img class="model-card-cover" src="${esc(it.thumbnail_url)}" alt="" loading="lazy" />` : `<div class="model-card-cover" style="display:grid;place-items:center;font-size:2.2rem">🧊</div>`}
+      ${it.thumbnail_url ? `<img class="model-card-cover" src="${esc(it.thumbnail_url)}" alt="" loading="lazy" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('div'),{className:'model-card-cover',style:'display:grid;place-items:center;font-size:2.2rem',textContent:'🧊'}))" />` : `<div class="model-card-cover" style="display:grid;place-items:center;font-size:2.2rem">🧊</div>`}
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
           ${platBadge}
           <span class="muted-line" style="font-size:0.74rem">${statsParts.join(" • ")}</span>
         </div>
-        <h3 style="font-size:0.94rem;line-height:1.32">${esc(it.title)}</h3>
+        <h3 class="model-card-title-clamp" title="${esc(it.title)}">${esc(it.title)}</h3>
         <div class="muted-line">${esc(_t("disc.author", { author: it.author || "Twórca 3D" }, `Autor: ${it.author || "Twórca 3D"}`))}${it.license ? ` • ${esc(it.license)}` : ""}</div>
         ${techBadges.length ? `<div class="spool-badges" style="margin-top:6px">${techBadges.join("")}</div>` : ""}
       </div>
@@ -3182,7 +3380,12 @@ function renderLibraryGrid(items) {
   const grid = $("#library-models-grid");
   if (!grid) return;
   if (!items.length) {
-    grid.innerHTML = `<p class="muted-line">${esc(_t("studio.lib_empty"))}</p>`;
+    grid.innerHTML = `
+      <div class="empty-state-box" style="grid-column:1/-1">
+        <div class="empty-state-icon">🧊</div>
+        <strong>Twoja lokalna Biblioteka 3D jest jeszcze pusta</strong>
+        <div class="muted-line">Wklej link z MakerWorld / Printables w zakładce „Odkrywaj Modele 3D”, wgraj plik .3mf/.stl powyżej lub przeskanuj swój folder Pobrane.</div>
+      </div>`;
     return;
   }
   grid.innerHTML = items
@@ -3508,7 +3711,7 @@ async function loadBambuStudioTab() {
           </div>`
           )
           .join("")
-      : `<p class="muted-line">Kolejka jest pusta — dodaj modele przyciskiem 📋 w Bibliotece 3D lub ➕ w Wyszukiwarce.</p>`;
+      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">📋</div><strong>Kolejka zleceń druku jest pusta</strong><div class="muted-line">Dodaj modele przyciskiem 📋 z Rekomendacji 3D, Wyszukiwarki lub telefonu z Androidem — gramy zostaną automatycznie zarezerwowane na szpuli.</div></div>`;
   } catch (err) {
     toast(`Bambu Studio: ${err.message}`, "error");
   }
@@ -3613,7 +3816,12 @@ async function loadPrints() {
   const res = await api(`/api/prints?${qs}`);
   const listBox = $("#prints-list");
   if (!res.items.length) {
-    listBox.innerHTML = `<div class="card"><p class="muted-line">${esc(_t("prints.empty"))}</p></div>`;
+    listBox.innerHTML = `
+      <div class="empty-state-box">
+        <div class="empty-state-icon">📜</div>
+        <strong>Brak wydruków spełniających kryteria</strong>
+        <div class="muted-line">Połącz drukarkę Bambu Lab po LAN lub pobierz pełną historię zadań z konta Bambu Cloud jednym kliknięciem powyżej.</div>
+      </div>`;
     return;
   }
   listBox.innerHTML = res.items
@@ -3692,29 +3900,31 @@ async function loadMaintenanceAndAnalytics() {
           </div>`
           )
           .join("")
-      : `<p class="muted-line">${esc(_t("maint.orders_empty"))}</p>`;
+      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">💼</div><strong>Brak zapisanych zleceń komercyjnych i koleżeńskich</strong><div class="muted-line">Otwórz „💰 Kalkulator wyceny”, oblicz koszt prądu, materiału i amortyzacji, a następnie zapisz zlecenie, aby śledzić zwrot zakupu drukarki (ROI).</div></div>`;
   }
   $("#maint-total-hours-badge").textContent = _t("maint.hours_badge", { model: spec.model, hours: maint.total_hours.toFixed(1) });
-  $("#maint-items-grid").innerHTML = maint.items
-    .map((it) => {
-      const barCls = it.status === "due" ? "crit" : it.status === "soon" ? "low" : "";
-      const stTxt = it.status === "due" ? _t("maint.due_now", { hrs: Math.abs(it.hours_remaining).toFixed(1) }) : _t("maint.in_hours", { hrs: it.hours_remaining.toFixed(1) });
-      return `
-        <div class="spool-card ${it.status === "due" ? "spool-due" : ""}">
-          <div style="display:flex;justify-content:space-between;gap:8px">
-            <div><h3>${esc(it.icon)} ${esc(it.name)}</h3><div class="muted-line">${esc(it.description)}</div></div>
-            <span class="dry-pill ${esc(it.status)}">${it.pct_worn.toFixed(0)}%</span>
-          </div>
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">
-              <span>${esc(_t("maint.since_last"))} <strong>${it.hours_since.toFixed(1)}h</strong></span><span class="muted-line">${esc(stTxt)}</span>
-            </div>
-            <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${it.pct_worn}%"></div></div>
-          </div>
-          <button class="btn ${it.status === "due" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="performMaint(${it.id})">${esc(_t("maint.perform_now"))}</button>
-        </div>`;
-    })
-    .join("");
+  $("#maint-items-grid").innerHTML = maint.items.length
+    ? maint.items
+        .map((it) => {
+          const barCls = it.status === "due" ? "crit" : it.status === "soon" ? "low" : "";
+          const stTxt = it.status === "due" ? _t("maint.due_now", { hrs: Math.abs(it.hours_remaining).toFixed(1) }) : _t("maint.in_hours", { hrs: it.hours_remaining.toFixed(1) });
+          return `
+            <div class="spool-card ${it.status === "due" ? "spool-due" : ""}">
+              <div style="display:flex;justify-content:space-between;gap:8px">
+                <div><h3>${esc(it.icon)} ${esc(it.name)}</h3><div class="muted-line">${esc(it.description)}</div></div>
+                <span class="dry-pill ${esc(it.status)}">${it.pct_worn.toFixed(0)}%</span>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">
+                  <span>${esc(_t("maint.since_last"))} <strong>${it.hours_since.toFixed(1)}h</strong></span><span class="muted-line">${esc(stTxt)}</span>
+                </div>
+                <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${it.pct_worn}%"></div></div>
+              </div>
+              <button class="btn ${it.status === "due" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="performMaint(${it.id})">${esc(_t("maint.perform_now"))}</button>
+            </div>`;
+        })
+        .join("")
+    : `<div class="empty-state-box" style="padding:20px"><div class="empty-state-icon">🛠️</div><strong>Harmonogram serwisowy pojawi się po dodaniu drukarki</strong><div class="muted-line">Po skonfigurowaniu modelu (np. A1 Mini, P1S, X1C, H2D) BambuSpool automatycznie utworzy listę przeglądów prowadnic, dyszy i stołu PEI.</div></div>`;
 
   $("#maint-logs-list").innerHTML = maint.logs.slice(0, 12).map(
     (l) => `<div class="log-item"><div><strong>✅ ${esc(l.item_name)}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
@@ -4198,6 +4408,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("#sel-active-printer")?.addEventListener("change", (e) => {
+    if (e.target.value === "add_new") {
+      openModal("modal-add-printer");
+      return;
+    }
     const pid = Number(e.target.value);
     if (pid) window.activatePrinterById(pid);
   });
@@ -4516,37 +4730,22 @@ window.reopenPrintInStudio = async (printId) => {
     })
   );
 
-  // Camera & AI Guard
-  $("#btn-toggle-camera").addEventListener("click", () => {
-    state.cameraOpen = !state.cameraOpen;
-    const vp = $("#camera-viewport");
-    const img = $("#camera-stream-img");
-    if (state.cameraOpen) {
-      vp.classList.remove("hidden");
-      img.src = `/api/camera/stream?t=${Date.now()}`;
-      $("#btn-toggle-camera").textContent = _t("live.camera_hide", "⏹️ Ukryj kamerę");
-    } else {
-      img.src = "";
-      vp.classList.add("hidden");
-      $("#btn-toggle-camera").textContent = _t("live.camera_open", "📷 Kamera na żywo");
-    }
-  });
-
+  // AI Spaghetti Guard (Background single-frame LAN inspection — zero manual machine remote duplication)
   const runAiCheck = async () => {
     const modelLbl = resolvePrinterSpec().model;
-    toast(`🤖 AI (${esc(modelLbl)})…`);
+    toast(`🤖 Skanowanie pojedynczej klatki LAN (${esc(modelLbl)})…`);
     try {
       const res = await api("/api/ai-guard/check-now", { method: "POST" });
       if (res.ok) {
         toast(`🤖 AI (${esc(res.engine.toUpperCase())}): ${esc(res.summary_pl)}`, res.status === "alert" ? "error" : "info");
         loadDashboard();
-      } else toast(esc(res.error || "Camera error"), "error");
+      } else toast(esc(res.error || "Kamera LAN niedostępna"), "error");
     } catch (err) {
       toast(esc(err.message), "error");
     }
   };
-  $("#btn-ai-check-now").addEventListener("click", runAiCheck);
-  $("#btn-ai-test-settings").addEventListener("click", runAiCheck);
+  $("#btn-ai-check-now")?.addEventListener("click", runAiCheck);
+  $("#btn-ai-test-settings")?.addEventListener("click", runAiCheck);
 
   $("#form-ai-guard").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -4608,35 +4807,11 @@ window.reopenPrintInStudio = async (printId) => {
     } catch (err) { toast(err.message, "error"); }
   });
 
-  // Printer Controls
-  $("#btn-toggle-light").addEventListener("click", async () => {
-    const nextState = !Boolean(state.dashboard?.printer?.chamber_light);
-    await api("/api/printer/light", { method: "POST", body: JSON.stringify({ on: nextState }) });
-  });
-
-  $$(".spd-btn").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      await api("/api/printer/speed", { method: "POST", body: JSON.stringify({ level: Number(btn.dataset.speed) }) });
-      toast(`⚡ Bieg prędkości: ${btn.textContent}`);
-    })
-  );
-
-  $("#btn-act-pause").addEventListener("click", async () => {
-    if (!confirm("Wstrzymać aktualny wydruk?")) return;
-    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "pause" }) });
-  });
-  $("#btn-act-resume").addEventListener("click", async () => {
-    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "resume" }) });
-  });
-  $("#btn-act-stop").addEventListener("click", async () => {
-    if (!confirm("⚠️ ZATRZYMAĆ całkowicie trwający wydruk?")) return;
-    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "stop" }) });
-  });
-
+  // Bambu Studio Launcher (Manual printer remote buttons removed in favor of Bambu Handy / Bambu Studio role split)
   const launchStudio = () => window.openProjectInStudio(null);
-  $("#btn-launch-studio-top").addEventListener("click", launchStudio);
-  $("#btn-open-bambu-studio").addEventListener("click", launchStudio);
-  $("#btn-refresh-studio").addEventListener("click", loadBambuStudioTab);
+  $("#btn-launch-studio-top")?.addEventListener("click", launchStudio);
+  $("#btn-open-bambu-studio")?.addEventListener("click", launchStudio);
+  $("#btn-refresh-studio")?.addEventListener("click", loadBambuStudioTab);
 
   $("#inp-analyze-3mf").addEventListener("change", async (e) => {
     const f = e.target.files?.[0];

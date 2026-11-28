@@ -1,11 +1,12 @@
 # 📖 Dokumentacja Techniczna i Przewodnik Systemu BambuSpool Ultimate v7.0
 
-## 1. Wizja i Rozwiązywane Problemy
-**BambuSpool Ultimate v7.0** powstał jako kompletne centrum dowodzenia dla właścicieli drukarek **Bambu Lab** (od kompaktowej `A1 Mini` po dwugłowicową `H2D`), łączące w jednym ekosystemie to, czego brakuje w standardowym Bambu Handy i Bambu Studio:
-1. **Precyzyjny magazyn szpul z automatycznym odejmowaniem gramów** po każdym wydruku (zarówno dla szpul z chipem RFID Bambu, jak i dowolnych zamienników PLA/PETG/TPU/ASA/ABS/PA bez RFID).
-2. **Brak dylematu „co wydrukować dalej?”** — spersonalizowany silnik rekomendacji analizujący dotychczasowe wydruki użytkownika i proponujący **setki dopasowanych modeli na żywo** wraz z pełnym systemem **grywalizacji RPG 2.0**.
-3. **Dwukierunkowy most z Bambu Studio 2.07–2.09** — Twoje szpule z aktualną wagą `[g]`, kolorem i kosztem `zł/kg` pojawiają się automatycznie na liście filamentów w Bambu Studio, a pobrane modele z 6 platform 3D otwierają się jednym kliknięciem na stole roboczym.
-4. **Niezawodne działanie na telefonie Android również poza domem (4G/5G LTE)** — bez konieczności zestawiania VPN czy przekierowania portów na routerze, z odpornym na błędy sieci komórkowych resolverem **DNS-over-HTTPS (DoH)**.
+## 1. Wizja i Ostry Podział Ról („Bambu Handy = pilot maszyny, BambuSpool = mózg warsztatu”)
+**BambuSpool Ultimate v7.0** został zaprojektowany według czystej zasady architektonicznej: **nie dublujemy ciężkiego pilota osi XYZ ani strumienia wideo z Bambu Handy** — zamiast tego dostarczamy kompletny **mózg warsztatu, magazynu szpul, finansów, ochrony AI i pomysłów do druku** dla wszystkich drukarek **Bambu Lab** (od `A1 Mini` po dwugłowicową `H2D`):
+1. **Wąski pasek statusu NA ŻYWO (tylko do odczytu) + 1-Tap Bambu Handy:** na PC i Androidzie widzisz błyskawicznie aktualny wydruk, `%`, warstwę, `ETA`, **ile gramów i z której szpuli zejdzie** oraz alert ostygnięcia stołu PEI (`≤35°C`), a na telefonie jednym dotknięciem przycisku **`↗ Steruj / Kamera w Bambu Handy`** przechodzisz bezpośrednio do oficjalnej aplikacji Bambu Handy.
+2. **Darmowy AI Spaghetti Guard dla `A1 Mini`, `A1` i `P1S`:** serie A1 oraz P1 w ogóle nie posiadają wykrywania spaghetti w Bambu Handy — BambuSpool realizuje tę ochronę lokalnie w tle na PC na pojedynczych klatkach LAN wraz z dziennikiem podejrzanych klatek i opcjonalnym bezpiecznikiem Auto-Pauzy.
+3. **Precyzyjny magazyn szpul z automatycznym odejmowaniem gramów i synchronizacją Bambu Studio 2.07–2.09:** obsługuje zarówno szpule RFID Bambu, jak i zamienniki bez RFID (katalog tary pustych rolek, ważenie kuchenne, alerty suszenia, tagi NFC i etykiety QR), eksportując aktualną wagę `[g]` i koszt `zł/kg` prosto do listy filamentów w Bambu Studio.
+4. **Silnik Rekomendacji 250+ i Grywalizacja RPG 2.0:** analizuje historię wydruków i stan szpul, proponując setki dopasowanych modeli z 6 platform 3D bez powtarzania już wydrukowanych projektów.
+5. **3 Automatyczne Tryby Pilota Android (`Wi-Fi LAN` / `Opcjonalny Tailscale VPN` / `Samodzielny 4G/5G LTE`):** lekki mobilny pilot warsztatowy działa błyskawicznie w domu po Wi-Fi, zdalnie z PC przez Tailscale (`http://100.x.y.z:8090`) lub całkowicie bez PC na danych komórkowych 4G/5G z wbudowanym resolverem **DNS-over-HTTPS (DoH)**.
 
 ---
 
@@ -72,11 +73,14 @@ Bambu Studio 2.09 w bibliotece natywnej `BambuStudio.dll` (`PresetBundle::load_u
 
 ---
 
-## 5. Architektura Aplikacji Mobilnej Android Pro (Wi-Fi + 4G/5G LTE)
+## 5. Architektura Pilota Warsztatowego Android (3 Tryby: Wi-Fi LAN / Tailscale VPN / 4G LTE)
 
-Aplikacja w katalogu `android/` kompilowana jest skryptem `build_apk.ps1` przy użyciu oficjalnych narzędzi `aapt2`, `javac`, `d8` i `apksigner` bez konieczności instalowania wielogigabajtowego Android Studio:
-- **Natywny mostek Java (`MainActivity.java` → `window.NativeBridge`):** udostępnia wykonywanie zapytań HTTP z pominięciem ograniczeń CORS WebView, odczyt i zapis tagów **NFC NDEF (`bambuspool://spool/{id}`)**, powiadomienia systemowe Androida oraz usługę pierwszoplanową `PrinterMonitorService` monitorującą druk w tle.
-- **Odporność na błąd `Unable to resolve host api.bambulab.com` na 4G/5G:** w przypadku zawieszenia systemowego DNS operatora komórkowego mostek automatycznie odpytuje serwery **DNS-over-HTTPS (`1.1.1.1` Cloudflare oraz `8.8.8.8` Google)**, zestawiając połączenie TLS z prawidłowym nagłówkiem `SNI` bezpośrednio po adresie IP.
+Aplikacja w katalogu `android/` (`package app.bambuspool`) kompilowana jest skryptem `build_apk.ps1` przy użyciu oficjalnych narzędzi `aapt2`, `javac`, `d8` i `apksigner` z odizolowanej, czystej bazy danych (zero zaszytych sekretów w dystrybucyjnym APK):
+- **3 Automatyczne Tryby Łączności:**
+  1. **Domowe Wi-Fi LAN (`http://192.168.x.x:8090`):** bezpośrednia synchronizacja z Centrum Dowodzenia PC, podgląd pojedynczych klatek AI Spaghetti Guard, skanowanie NFC/QR i wysyłka modeli 1-tap do Kolejki Bambu Studio.
+  2. **Opcjonalny Tailscale VPN (`http://100.x.y.z:8090` / `*.ts.net`):** `MqttHelper.isTailscaleOrVpnHost()` rozpoznaje adresację CGNAT `100.64.0.0/10` i kieruje połączenia przez systemowy interfejs VPN `tun0` nawet podczas korzystania z sieci komórkowej 4G/5G.
+  3. **Samodzielny 4G/5G LTE (PC wyłączony):** bezpośrednia komunikacja z Bambu Cloud i TLS MQTT `:8883` z wbudowanym resolverem **DNS-over-HTTPS (`1.1.1.1` Cloudflare oraz `8.8.8.8` Google)**, 200+ rekomendacjami LTE oraz kolejką `pending_ops`.
+- **1-Tap Integracja z Bambu Handy (`MainActivity.openBambuHandy`):** natywny mostek uruchamia pakiet `bbl.intl.bambulab.com` jednym dotknięciem zarówno z głównego paska statusu, jak i bezpośrednio z powiadomienia na ekranie blokady Androida.
 
 ---
 

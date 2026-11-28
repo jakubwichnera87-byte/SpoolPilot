@@ -1,4 +1,4 @@
-package com.jakub.bambuspool;
+package app.bambuspool;
 
 import android.app.Activity;
 import android.app.Notification;
@@ -52,19 +52,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * BambuSpool Ultimate Pro v6.5.0 Android Host:
- * - Supports all Bambu Lab printers (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D, H2D Laser) & Multi-AMS (up to 16+ slots)
- * - Works 100% WITHOUT PC (Bambu Cloud HTTPS + TLS MQTT 8883 over Wi-Fi & 4G/5G LTE)
- * - Controls PrintProgressService (Lock-Screen Live Progress Bar + PEI Cooldown Auto-Dismiss + Clean Finish Reset)
- * - Updates Home Screen AppWidgetProvider (PrinterAppWidget)
- * - Native Downloads/BambuSpool exporter (.json, .csv BOM, .db, timelapse), SAF Cloud Picker & Share Sheet (Google Drive / Dropbox / OneDrive)
- * - Native NFC Reader & Writer (NfcAdapter) + Haptic vibration feedback
- * - Smart Back Gesture (closes modals -> returns to Live tab -> exits cleanly)
- * - Native 6-Language TextToSpeech voice assistant (PL, EN, DE, ES, FR, CS)
+ * BambuSpool Ultimate Pro v7.0.0 Android Workshop Pilot:
+ * - 3 Automatic Modes: Home Wi-Fi LAN / Optional Tailscale VPN (100.x.y.z) / Standalone 4G/5G LTE
+ * - 1-Tap Bambu Handy Launcher (`bbl.intl.bambulab.com`) for machine remote & live camera
+ * - Read-only Live Progress Bar + PEI Cooldown Alert + Active Spool Gram Deduction
+ * - Native NFC/QR Spoolman, Weighing, Drying, Quote/ROI, 200+ Recommendations & Cloud/CSV Backups
  */
 public class MainActivity extends Activity implements PrintProgressService.UiTelemetryListener {
 
     private static final String CHANNEL_ID = "bambuspool_alerts";
+    public static final String BAMBU_HANDY_PKG = "bbl.intl.bambulab.com";
+    private static final String BAMBU_HANDY_ALT_PKG = "com.bambulab.bambuhandy";
     private static final int REQ_SAF_CREATE_DOC = 201;
     private static final int REQ_SAF_OPEN_BACKUP = 202;
 
@@ -93,6 +91,63 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             this.uri = uri;
             this.error = error;
         }
+    }
+
+    /**
+     * Builds an Intent that launches official Bambu Handy (`bbl.intl.bambulab.com`),
+     * or falls back to Google Play Store if not installed.
+     */
+    public static Intent buildBambuHandyOrStoreIntent(Context ctx) {
+        if (ctx != null) {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm != null) {
+                Intent launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_PKG);
+                if (launch == null) {
+                    launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_ALT_PKG);
+                }
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    return launch;
+                }
+            }
+        }
+        Intent webFallback = new Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/apps/details?id=" + BAMBU_HANDY_PKG)
+        );
+        webFallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return webFallback;
+    }
+
+    public static boolean launchBambuHandyApp(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm != null) {
+                Intent launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_PKG);
+                if (launch == null) {
+                    launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_ALT_PKG);
+                }
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(launch);
+                    return true;
+                }
+            }
+            try {
+                Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + BAMBU_HANDY_PKG));
+                market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(market);
+            } catch (Exception e) {
+                Intent web = new Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=" + BAMBU_HANDY_PKG)
+                );
+                web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(web);
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     @Override
@@ -362,7 +417,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 resolver.update(uri, done, null, null);
                 return new SavedFileResult(true, publicDisplayPath, uri, null);
             } else {
-                // Android 8.0 - 9.0 (API 26-28)
                 if (checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 102);
                 }
@@ -493,7 +547,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private void extractIncomingIntent(Intent intent) {
         if (intent == null) return;
 
-        // 1. Android System Share Sheet ("Udostępnij -> BambuSpool")
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
             String sharedTxt = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (sharedTxt != null && !sharedTxt.isEmpty()) {
@@ -503,7 +556,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             }
         }
 
-        // 2. App Shortcuts & Deep-Links
         Uri data = intent.getData();
         if (data != null) {
             String full = data.toString();
@@ -683,20 +735,23 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public String httpRequest(String method, String urlStr, String bodyJson, String bearerToken) {
             HttpURLConnection conn = null;
             URL parsedUrl = null;
-            boolean isLan = false;
+            boolean isLocalOrVpn = false;
             try {
                 parsedUrl = new URL(urlStr);
                 String host = parsedUrl.getHost();
                 if (!MqttHelper.canAttemptHost(MainActivity.this, host)) {
                     return "{\"ok\":false,\"status\":0,\"away_from_lan\":true,\"error\":\"Poza siecią domową Wi-Fi — tryb Chmury LTE/5G\"}";
                 }
-                isLan = MqttHelper.isPrivateLanHost(host);
-                android.net.Network bestNet = isLan ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                boolean isLan = MqttHelper.isPrivateLanHost(host);
+                boolean isTailscale = MqttHelper.isTailscaleOrVpnHost(host);
+                isLocalOrVpn = isLan || isTailscale;
+                // Route LAN and Tailscale VPN (100.x.y.z / *.ts.net) via default OS routing table so tun0 works seamlessly!
+                android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
                 conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
                 conn.setRequestMethod(method);
-                conn.setConnectTimeout(isLan ? 1500 : 8000);
+                conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
                 conn.setReadTimeout(isLan ? 6000 : 16000);
-                conn.setRequestProperty("User-Agent", "BambuSpool-Android/6.5");
+                conn.setRequestProperty("User-Agent", "BambuSpool-Android/7.0");
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
@@ -720,7 +775,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 }
                 return "{\"ok\":" + (code >= 200 && code < 300) + ",\"status\":" + code + ",\"body\":" + jsQuote(sb.toString().trim()) + "}";
             } catch (Exception primaryErr) {
-                if (!isLan && parsedUrl != null && "https".equalsIgnoreCase(parsedUrl.getProtocol())) {
+                if (!isLocalOrVpn && parsedUrl != null && "https".equalsIgnoreCase(parsedUrl.getProtocol())) {
                     try {
                         MqttHelper.HttpsRawResult rescued = MqttHelper.httpsViaDirectIpSni(
                             MainActivity.this, method, parsedUrl, bodyJson, bearerToken, true
@@ -816,12 +871,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                             return;
                         }
                         boolean isLan = MqttHelper.isPrivateLanHost(host);
-                        android.net.Network bestNet = isLan ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                        boolean isLocalOrVpn = MqttHelper.isDirectOverlayOrLanHost(host);
+                        android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
                         conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
                         conn.setRequestMethod("GET");
                         conn.setConnectTimeout(isLan ? 3000 : 10000);
                         conn.setReadTimeout(isLan ? 30000 : 45000);
-                        conn.setRequestProperty("User-Agent", "BambuSpool-Android/6.5");
+                        conn.setRequestProperty("User-Agent", "BambuSpool-Android/7.0");
 
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
@@ -940,6 +996,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                 startActivity(i);
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public boolean openBambuHandy() {
+            triggerShortVibration();
+            return launchBambuHandyApp(MainActivity.this);
         }
     }
 }

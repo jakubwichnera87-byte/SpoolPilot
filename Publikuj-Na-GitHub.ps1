@@ -23,6 +23,73 @@ $GhExe = Resolve-ToolPath "gh" @(
     "C:\Program Files\GitHub CLI\gh.exe",
     "$env:LOCALAPPDATA\Programs\GitHub CLI\bin\gh.exe"
 )
+$PyExe = Resolve-ToolPath "python" @(
+    "$RepoRoot\.venv\Scripts\python.exe"
+)
+if (Test-Path "$RepoRoot\.venv\Scripts\python.exe") {
+    $PyExe = "$RepoRoot\.venv\Scripts\python.exe"
+}
+
+function Assert-CleanApkForRelease {
+    param([string]$ApkPath)
+    if (-not (Test-Path $ApkPath)) { return }
+    Write-Host "🔍 Kontrola bezpieczeństwa wnętrza APK ($ApkPath -> assets/www/seed_bundle.json)..." -ForegroundColor Cyan
+    if (-not $PyExe) {
+        Write-Host "❌ Brak interpretera Python do weryfikacji wnętrza APK przed publikacją!" -ForegroundColor Red
+        exit 1
+    }
+    $env:BS_AUDIT_APK_PATH = $ApkPath
+    @'
+import json, os, sys, zipfile
+
+apk_path = os.environ["BS_AUDIT_APK_PATH"]
+leaks = []
+with zipfile.ZipFile(apk_path, "r") as zf:
+    if "assets/www/seed_bundle.json" in zf.namelist():
+        data = json.loads(zf.read("assets/www/seed_bundle.json").decode("utf-8"))
+        cl = data.get("cloud") or {}
+        if (cl.get("token") or "").strip():
+            leaks.append("cloud.token")
+        if (cl.get("uid") or "").strip():
+            leaks.append("cloud.uid")
+        if (cl.get("email") or "").strip():
+            leaks.append("cloud.email")
+        for pk in ("printer", "printer_config"):
+            pr = data.get(pk) or {}
+            if isinstance(pr, dict):
+                if (pr.get("access_code") or "").strip():
+                    leaks.append(f"{pk}.access_code")
+                if (pr.get("serial_number") or "").strip():
+                    leaks.append(f"{pk}.serial_number")
+                if (pr.get("ip_address") or "").strip():
+                    leaks.append(f"{pk}.ip_address")
+        for idx, p in enumerate(data.get("printers_list") or []):
+            if isinstance(p, dict):
+                if (p.get("access_code") or "").strip():
+                    leaks.append(f"printers_list[{idx}].access_code")
+                if (p.get("serial_number") or "").strip():
+                    leaks.append(f"printers_list[{idx}].serial_number")
+                if (p.get("ip_address") or "").strip():
+                    leaks.append(f"printers_list[{idx}].ip_address")
+        if len(data.get("prints") or []) > 0:
+            leaks.append(f"prints ({len(data['prints'])} rekordów)")
+        if len(data.get("spools") or []) > 0:
+            leaks.append(f"spools ({len(data['spools'])} rekordów)")
+
+if leaks:
+    print("LEAKS:" + ", ".join(leaks))
+    sys.exit(2)
+print("CLEAN_APK_OK")
+'@ | & $PyExe -
+    $auditCode = $LASTEXITCODE
+    Remove-Item Env:BS_AUDIT_APK_PATH -ErrorAction SilentlyContinue
+    if ($auditCode -ne 0) {
+        Write-Host "🚨 ZABLOKOWANO PUBLIKACJĘ RELEASE: Plik $ApkPath zawiera prywatne sekrety (token Cloud / access_code / historię)!" -ForegroundColor Red
+        Write-Host "Przebuduj czystą paczkę bez flagi -EmbedPersonalCreds komendą: .\build_apk.ps1" -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host "✅ Wnętrze BambuSpool-Android.apk zweryfikowane: 0 tokenów Cloud, 0 kodów access_code, 0 danych prywatnych!" -ForegroundColor Green
+}
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
@@ -95,7 +162,8 @@ if ((Test-Path $setupFile) -and (Test-Path $apkFile)) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
     $relAns = Read-Host "Czy dołączyć instalator Windows (BambuSpool-Setup.exe) i Android APK do wydania v7.0.0 na GitHubie? [t/N]"
     if ($relAns -match '^[tTyY]') {
-        & $GhExe release create "v7.0.0" $setupFile $apkFile --title "BambuSpool Ultimate v7.0.0 (Windows + Android Pro)" --notes "Wydanie v7.0.0: Silnik Rekomendacji 200+ modeli, Grywalizacja RPG 2.0, 6-Silnikowa Metawyszukiwarka 3D, Auto-Sync Bambu Studio 2.09 i Centrum Kopii Zapasowych."
+        Assert-CleanApkForRelease -ApkPath $apkFile
+        & $GhExe release create "v7.0.0" $setupFile $apkFile --title "BambuSpool Ultimate v7.0.0 (Windows + Android Pilot)" --notes "Wydanie v7.0.0: Ostry podział ról (Bambu Handy = pilot maszyny, BambuSpool = mózg warsztatu, magazynu, finansów i pomysłów), darmowy AI Spaghetti Guard dla A1/A1 Mini/P1S, 3 tryby Androida (Wi-Fi LAN / Tailscale VPN / 4G LTE), Silnik Rekomendacji 250+ modeli i Grywalizacja RPG 2.0."
         Write-Host "✅ Utworzono wydanie Release v7.0.0 z instalatorami!" -ForegroundColor Green
     }
 }

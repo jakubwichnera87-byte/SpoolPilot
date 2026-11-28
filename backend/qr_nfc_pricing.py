@@ -19,7 +19,7 @@ def get_local_lan_ip() -> str:
             s.connect(("8.8.8.8", 80))
             return s.getsockname()[0]
     except Exception:
-        return "192.168.0.197"
+        return "127.0.0.1"
 
 
 def _safe_hex_color(raw: Any, fallback: str = "#00AE42") -> str:

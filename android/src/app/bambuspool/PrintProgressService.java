@@ -1,4 +1,4 @@
-package com.jakub.bambuspool;
+package app.bambuspool;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -13,7 +13,6 @@ import android.net.Network;
 import android.os.Build;
 import android.os.IBinder;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.DataInputStream;
@@ -24,13 +23,12 @@ import java.util.Locale;
 import javax.net.ssl.SSLSocket;
 
 /**
- * Foreground Service keeping live MQTT telemetry (LAN or Bambu Cloud with PC OFF)
+ * Foreground Service keeping read-only live MQTT telemetry (LAN or Bambu Cloud with PC OFF)
  * and rendering the Android Lock-Screen Live Progress Notification:
- *  - Shows %, Layer X/Y, ETA minutes, Nozzle & PEI Bed °C, Pause/Resume + LED action buttons
+ *  - Shows %, Layer X/Y, ETA minutes, Nozzle & PEI Bed °C
+ *  - Direct 1-tap "↗ Bambu Handy" button (honoring Bambu Handy = remote / BambuSpool = workshop brain)
  *  - Immediately zeroes ETA on FINISH / IDLE / FAILED
  *  - Automatically transitions to PEI Bed Cooldown tracking after print completion
- *  - Properly handles Android 8-14 foreground notification lifecycle whether UI is open or in background!
- *  - Pushes real-time updates to PrinterAppWidget and MainActivity WebView.
  */
 public class PrintProgressService extends Service {
 
@@ -38,11 +36,11 @@ public class PrintProgressService extends Service {
     public static final String CHANNEL_ALERTS = "bambuspool_alerts";
     public static final int NOTIF_PROGRESS_ID = 8090;
 
-    public static final String ACTION_START_OR_RECONNECT = "com.jakub.bambuspool.START_OR_RECONNECT";
-    public static final String ACTION_PREVIEW_LOCKSCREEN = "com.jakub.bambuspool.PREVIEW_LOCKSCREEN";
-    public static final String ACTION_PUSHALL = "com.jakub.bambuspool.PUSHALL";
-    public static final String ACTION_CLEAR_FINISHED = "com.jakub.bambuspool.CLEAR_FINISHED";
-    public static final String ACTION_STOP = "com.jakub.bambuspool.STOP_SERVICE";
+    public static final String ACTION_START_OR_RECONNECT = "app.bambuspool.START_OR_RECONNECT";
+    public static final String ACTION_PREVIEW_LOCKSCREEN = "app.bambuspool.PREVIEW_LOCKSCREEN";
+    public static final String ACTION_PUSHALL = "app.bambuspool.PUSHALL";
+    public static final String ACTION_CLEAR_FINISHED = "app.bambuspool.CLEAR_FINISHED";
+    public static final String ACTION_STOP = "app.bambuspool.STOP_SERVICE";
 
     public interface UiTelemetryListener {
         void onStatus(String status, String modeLabel);
@@ -59,7 +57,7 @@ public class PrintProgressService extends Service {
     private ConnectivityManager.NetworkCallback netCallback;
     private volatile String lastTransport = "";
 
-    private String printerName = "Bambu Lab A1 Mini";
+    private String printerName = "Bambu Lab 3D";
     private String serial = "";
     private String gcodeState = "IDLE";
     private String jobName = "";
@@ -70,7 +68,6 @@ public class PrintProgressService extends Service {
     private double nozzleTemp = 0.0;
     private double bedTemp = 0.0;
     private double bedTargetCooldownC = 35.0;
-    private boolean chamberLight = false;
     private boolean bedCooldownArmed = false;
     private String lastState = "IDLE";
     private int alertSeq = 2000;
@@ -80,11 +77,6 @@ public class PrintProgressService extends Service {
         uiListener = l;
     }
 
-    /**
-     * Called from MainActivity.onStop() when user leaves or locks the phone.
-     * If no print or PEI cooldown or lockscreen preview is active, cleanly stop foreground service
-     * so no idle notification remains stuck on the lock screen!
-     */
     public static void onUiDetached() {
         PrintProgressService svc = instance;
         if (svc == null) return;
@@ -197,7 +189,6 @@ public class PrintProgressService extends Service {
         ensureChannels();
         String act = intent != null ? intent.getAction() : null;
 
-        // Always satisfy Android 8-14 startForegroundService contract within 5s before any early return/stopSelf!
         promoteForeground(buildProgressNotification());
 
         if (NotificationActionReceiver.ACTION_DISMISS_BAR.equals(act) || ACTION_STOP.equals(act)) {
@@ -219,24 +210,6 @@ public class PrintProgressService extends Service {
             return uiListener == null ? START_NOT_STICKY : START_STICKY;
         }
 
-        if (NotificationActionReceiver.ACTION_PAUSE_RESUME.equals(act)) {
-            if (!serial.isEmpty()) {
-                String cmd = "PAUSE".equals(gcodeState) ? "resume" : "pause";
-                publishRequest(serial, "{\"print\":{\"sequence_id\":\"55\",\"command\":\"" + cmd + "\",\"param\":\"\"}}");
-            }
-            return START_STICKY;
-        }
-
-        if (NotificationActionReceiver.ACTION_TOGGLE_LED.equals(act)) {
-            if (!serial.isEmpty()) {
-                chamberLight = !chamberLight;
-                String mode = chamberLight ? "on" : "off";
-                publishRequest(serial, "{\"system\":{\"sequence_id\":\"56\",\"command\":\"ledctrl\",\"led_node\":\"chamber_light\",\"led_mode\":\"" + mode + "\",\"led_on_time\":500,\"led_off_time\":500,\"loop_times\":0,\"interval_time\":0}}");
-                refreshLockScreenNotification(true);
-            }
-            return START_STICKY;
-        }
-
         if (ACTION_PREVIEW_LOCKSCREEN.equals(act)) {
             previewForced = true;
             refreshLockScreenNotification(true);
@@ -253,7 +226,6 @@ public class PrintProgressService extends Service {
             return START_STICKY;
         }
 
-        // Default start / reconnect
         if (!running) {
             startMqttBackground();
         } else if (!serial.isEmpty()) {
@@ -389,7 +361,7 @@ public class PrintProgressService extends Service {
                 String region = cl != null ? cl.optString("region", "global") : "global";
 
                 if (serial.isEmpty()) {
-                    notifyUiStatus("disconnected", "Brak numeru seryjnego");
+                    notifyUiStatus("disconnected", "Oczekuje na konfigurację drukarki");
                     Thread.sleep(10000);
                     continue;
                 }
@@ -531,16 +503,6 @@ public class PrintProgressService extends Service {
             if (pr.optInt("total_layer_num", 0) > 0) { totLayers = pr.optInt("total_layer_num", totLayers); changed = true; }
             if (!pr.optString("subtask_name", "").isEmpty()) { jobName = pr.optString("subtask_name"); changed = true; }
 
-            JSONArray lights = pr.optJSONArray("lights_report");
-            if (lights != null) {
-                for (int i = 0; i < lights.length(); i++) {
-                    JSONObject item = lights.optJSONObject(i);
-                    if (item != null && "chamber_light".equals(item.optString("node"))) {
-                        chamberLight = "on".equalsIgnoreCase(item.optString("mode"));
-                    }
-                }
-            }
-
             if (pr.has("gcode_state")) {
                 String ns = pr.optString("gcode_state", gcodeState).toUpperCase(Locale.ROOT);
                 if (!ns.isEmpty()) {
@@ -568,7 +530,6 @@ public class PrintProgressService extends Service {
                 }
             }
 
-            // Always zero ETA when print is finished, idle or failed (prevents stale firmware mc_remaining_time)
             if ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState) || "FAILED".equals(gcodeState)) {
                 if (etaMin != 0) {
                     etaMin = 0;
@@ -588,7 +549,6 @@ public class PrintProgressService extends Service {
             boolean isCoolingAfterPrint = ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState))
                 && bedCooldownArmed && bedTemp > bedTargetCooldownC;
 
-            // Check if PEI bed just finished cooling down!
             if (!isActivePrint && bedCooldownArmed && bedTemp > 1.0 && bedTemp <= bedTargetCooldownC) {
                 bedCooldownArmed = false;
                 previewForced = false;
@@ -610,13 +570,11 @@ public class PrintProgressService extends Service {
             if (isActivePrint || isCoolingAfterPrint || previewForced) {
                 refreshLockScreenNotification(stateJustChanged);
             } else {
-                // Print finished & bed already cool (<= target) and no preview forced:
                 if (uiListener == null) {
                     stopMqttLoop();
                     stopForeground(true);
                     stopSelf();
                 } else {
-                    // User has the app open on screen: immediately replace any frozen 99% bar with clean Ready status!
                     refreshLockScreenNotification(true);
                 }
             }
@@ -674,16 +632,9 @@ public class PrintProgressService extends Service {
             this, 1, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Intent pauseIntent = new Intent(this, NotificationActionReceiver.class);
-        pauseIntent.setAction(NotificationActionReceiver.ACTION_PAUSE_RESUME);
-        PendingIntent pausePi = PendingIntent.getBroadcast(
-            this, 2, pauseIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        Intent ledIntent = new Intent(this, NotificationActionReceiver.class);
-        ledIntent.setAction(NotificationActionReceiver.ACTION_TOGGLE_LED);
-        PendingIntent ledPi = PendingIntent.getBroadcast(
-            this, 3, ledIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        Intent handyIntent = MainActivity.buildBambuHandyOrStoreIntent(this);
+        PendingIntent handyPi = PendingIntent.getActivity(
+            this, 2, handyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
         Intent dismissIntent = new Intent(this, NotificationActionReceiver.class);
@@ -706,11 +657,7 @@ public class PrintProgressService extends Service {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openPi);
 
-        if (isPrint) {
-            String pauseLbl = "PAUSE".equals(gcodeState) ? "▶️ Wznów" : "⏸️ Wstrzymaj";
-            b.addAction(new Notification.Action.Builder(0, pauseLbl, pausePi).build());
-        }
-        b.addAction(new Notification.Action.Builder(0, chamberLight ? "💡 Zgaś LED" : "💡 Włącz LED", ledPi).build());
+        b.addAction(new Notification.Action.Builder(0, "↗ Bambu Handy", handyPi).build());
         b.addAction(new Notification.Action.Builder(0, "✖ Ukryj", dismissPi).build());
 
         return b.build();

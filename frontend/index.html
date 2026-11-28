@@ -71,10 +71,13 @@
     </header>
 
     <main class="main-content">
-      <!-- TAB 1: DASHBOARD, AI GUARD & SMART PLUG -->
+      <!-- TAB 1: DASHBOARD, READ-ONLY LIVE TELEMETRY, AMS INVENTORY & AI SPAGHETTI GUARD -->
       <section id="tab-dashboard" class="tab-pane active">
         <div id="ai-emergency-banner" class="ai-alert-banner hidden"></div>
         <div id="drying-alerts-banner" class="drying-banner hidden"></div>
+
+        <!-- FIRST-RUN ONBOARDING GUIDE FOR NEW USERS (EMPTY DB / UNCONFIGURED) -->
+        <div id="onboarding-wizard-card" class="card onboarding-card hidden"></div>
 
         <div class="kpi-grid">
           <div class="kpi-card">
@@ -99,139 +102,99 @@
           </div>
         </div>
 
-        <div class="live-layout">
-          <div class="card printer-card">
-            <div class="card-header">
-              <div>
-                <h2 id="live-printer-name">Bambu Lab A1 Mini</h2>
-                <div class="muted-line" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px">
-                  <span id="live-printer-model-badge" class="model-spec-pill">A1 Mini (180×180×180 mm)</span>
-                  <span><span id="live-printer-ip">192.168.0.123</span> • <span id="live-printer-fw">FW: —</span></span>
-                  <span id="live-wifi-wrap" class="hidden">• Wi-Fi <span id="live-printer-wifi"></span></span>
-                </div>
+        <!-- NARROW READ-ONLY LIVE STATUS BAR (Bambu Handy = Machine Remote, BambuSpool = Workshop Brain) -->
+        <div class="card live-status-strip" id="live-status-strip">
+          <div class="live-strip-top">
+            <div class="live-strip-identity">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <h2 id="live-printer-name" style="font-size:1.02rem">Bambu Lab</h2>
+                <span id="live-printer-model-badge" class="model-spec-pill">A1 Mini (180×180×180 mm)</span>
+                <span id="live-state-badge" class="state-badge idle">Gotowa</span>
+                <span class="muted-line" style="margin:0"><span id="live-printer-ip">—</span> • <span id="live-printer-fw">FW: —</span><span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span></span>
               </div>
-              <span id="live-state-badge" class="state-badge idle">Gotowa</span>
-            </div>
-
-            <!-- Camera & AI Guard Strip -->
-            <div class="camera-panel">
-              <div class="camera-toolbar">
-                <button id="btn-toggle-camera" class="btn btn-secondary btn-sm">📷 Kamera na żywo</button>
-                <button id="btn-ai-check-now" class="btn btn-secondary btn-sm" data-i18n="live.ai_check" data-i18n-title="live.ai_check_title" title="Przeanalizuj teraz klatkę pod kątem Spaghetti i Bloba">🤖 Sprawdź AI</button>
-                <button id="btn-toggle-light" class="btn btn-secondary btn-sm">💡 LED: Wył.</button>
-                <a href="/api/camera/snapshot" target="_blank" class="btn btn-ghost btn-sm">📸</a>
-              </div>
-              <div id="ai-guard-mini-status" class="ai-mini-bar">
-                🤖 <strong data-i18n="live.ai_guard_label">Strażnik AI:</strong> <span id="ai-guard-status-txt">Czuwa (co 2,5 min podczas druku)</span>
-              </div>
-              <div id="camera-viewport" class="camera-viewport hidden">
-                <img id="camera-stream-img" alt="Kamera Bambu Lab" />
+              <div class="role-split-note">
+                🧭 <strong>Podział ról:</strong> BambuSpool to mózg magazynu szpul, finansów, rekomendacji i AI Spaghetti Guard • ręczne sterowanie osią/wideo na żywo w <strong>Bambu Studio / Bambu Handy</strong>
               </div>
             </div>
 
-            <div class="print-progress-box">
-              <div class="print-job-row">
+            <div class="live-strip-temps">
+              <div id="box-nozzle-1" class="temp-chip" title="Temperatura dyszy (tylko do odczytu)">
+                <span>🔥</span>
                 <div>
-                  <div class="job-label" data-i18n="live.current_job">Aktualne zadanie / etap</div>
-                  <div class="job-title" id="live-job-title">Brak aktywnego wydruku</div>
-                  <div class="job-stage" id="live-job-stage">Oczekiwanie na zlecenie</div>
-                </div>
-                <div class="job-pct" id="live-progress-pct">0%</div>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" id="live-progress-bar" style="width: 0%"></div>
-              </div>
-              <div class="job-metrics-row">
-                <span><span data-i18n="live.layer">Warstwa:</span> <strong id="live-layers">0 / 0</strong></span>
-                <span><span data-i18n="live.eta">Pozostało:</span> <strong id="live-eta">—</strong></span>
-                <span><span data-i18n="live.fan">Nadmuch:</span> <strong id="live-fan">0%</strong></span>
-              </div>
-              <div id="live-aux-chamber-fans" class="aux-fans-strip hidden">
-                <span><span data-i18n="live.aux_fan">💨 Aux:</span> <strong id="live-aux-fan">0%</strong></span>
-                <span><span data-i18n="live.chamber_fan">🌪️ Komora:</span> <strong id="live-chamber-fan">0%</strong></span>
-              </div>
-            </div>
-
-            <div id="live-finished-banner" class="finished-plate-banner hidden"></div>
-
-            <div class="controls-strip" id="live-controls-strip">
-              <div class="speed-pills">
-                <button class="spd-btn" data-speed="1" data-i18n="speed.1">🐢 Cichy</button>
-                <button class="spd-btn active" data-speed="2" data-i18n="speed.2">⚖️ Std</button>
-                <button class="spd-btn" data-speed="3" data-i18n="speed.3">🏎️ Sport</button>
-                <button class="spd-btn" data-speed="4" data-i18n="speed.4">🚀 Max</button>
-              </div>
-              <div class="action-pills" id="live-action-pills">
-                <button id="btn-act-pause" class="btn btn-secondary btn-sm" data-i18n-title="live.pause" title="Wstrzymaj">⏸️</button>
-                <button id="btn-act-resume" class="btn btn-secondary btn-sm" data-i18n-title="live.resume" title="Wznów">▶️</button>
-                <button id="btn-act-stop" class="btn btn-danger-ghost btn-sm" data-i18n-title="live.stop" title="Zatrzymaj">⏹️</button>
-              </div>
-            </div>
-
-            <div class="temps-grid">
-              <div id="box-nozzle-1" class="temp-box">
-                <div class="temp-icon">🔥</div>
-                <div>
-                  <div class="temp-label" id="lbl-nozzle-1" data-i18n="live.nozzle">Dysza (Hotend)</div>
-                  <div class="temp-val"><span id="live-nozzle-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle-target">0</span>°C</span></div>
+                  <span class="temp-chip-lbl" id="lbl-nozzle-1" data-i18n="live.nozzle">Dysza</span>
+                  <strong><span id="live-nozzle-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle-target">0</span>°C</span></strong>
                 </div>
               </div>
-              <div id="box-nozzle-2" class="temp-box hidden">
-                <div class="temp-icon">🔥🔥</div>
+              <div id="box-nozzle-2" class="temp-chip hidden" title="Druga dysza (H2D)">
+                <span>🔥🔥</span>
                 <div>
-                  <div class="temp-label" id="lbl-nozzle-2" data-i18n="live.nozzle_right">Dysza P (Hotend 2)</div>
-                  <div class="temp-val"><span id="live-nozzle2-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle2-target">0</span>°C</span></div>
+                  <span class="temp-chip-lbl" id="lbl-nozzle-2" data-i18n="live.nozzle_right">Dysza P</span>
+                  <strong><span id="live-nozzle2-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle2-target">0</span>°C</span></strong>
                 </div>
               </div>
-              <div class="temp-box">
-                <div class="temp-icon">🛏️</div>
+              <div class="temp-chip" title="Temperatura stołu PEI (tylko do odczytu)">
+                <span>🛏️</span>
                 <div>
-                  <div class="temp-label" data-i18n="live.bed">Stół grzewczy</div>
-                  <div class="temp-val"><span id="live-bed-temp">0.0</span>°C <span class="temp-target">/ <span id="live-bed-target">0</span>°C</span></div>
+                  <span class="temp-chip-lbl" data-i18n="live.bed">Stół PEI</span>
+                  <strong><span id="live-bed-temp">0.0</span>°C <span class="temp-target">/ <span id="live-bed-target">0</span>°C</span></strong>
                 </div>
               </div>
-              <div id="box-chamber-temp" class="temp-box hidden">
-                <div class="temp-icon">🌡️</div>
+              <div id="box-chamber-temp" class="temp-chip hidden" title="Temperatura komory">
+                <span>🌡️</span>
                 <div>
-                  <div class="temp-label" data-i18n="live.chamber">Komora robocza</div>
-                  <div class="temp-val"><span id="live-chamber-temp">0.0</span>°C <span id="live-chamber-target-wrap" class="temp-target hidden">/ <span id="live-chamber-target">0</span>°C</span></div>
+                  <span class="temp-chip-lbl" data-i18n="live.chamber">Komora</span>
+                  <strong><span id="live-chamber-temp">0.0</span>°C <span id="live-chamber-target-wrap" class="temp-target hidden">/ <span id="live-chamber-target">0</span>°C</span></strong>
                 </div>
               </div>
             </div>
+          </div>
 
-            <!-- Bed Cooldown Watcher -->
-            <div id="bed-cooldown-bar" class="cooldown-bar">
+          <div class="live-strip-progress">
+            <div class="live-strip-job-main">
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+                  <span class="job-title" id="live-job-title">Gotowa na kolejny wydruk</span>
+                  <span class="job-stage" id="live-job-stage">Oczekiwanie na zlecenie</span>
+                </div>
+                <div class="progress-track" style="margin:7px 0 6px">
+                  <div class="progress-fill" id="live-progress-bar" style="width: 0%"></div>
+                </div>
+                <div class="job-metrics-row">
+                  <span><span data-i18n="live.layer">Warstwa:</span> <strong id="live-layers">0 / 0</strong></span>
+                  <span><span data-i18n="live.eta">ETA:</span> <strong id="live-eta">—</strong></span>
+                  <span><span data-i18n="live.fan">Nadmuch:</span> <strong id="live-fan">0%</strong></span>
+                  <span id="live-aux-chamber-fans" class="hidden">💨 Aux: <strong id="live-aux-fan">0%</strong> • 🌪️ Komora: <strong id="live-chamber-fan">0%</strong></span>
+                  <span id="live-active-spool-chip" class="live-spool-deduct-pill">🧵 Magazyn szpul gotowy</span>
+                </div>
+              </div>
+              <div class="job-pct" id="live-progress-pct">0%</div>
+            </div>
+          </div>
+
+          <div id="live-finished-banner" class="finished-plate-banner hidden"></div>
+          <div id="hms-alerts-box" class="hidden" style="margin-top:8px"></div>
+
+          <div class="live-strip-watchers">
+            <div id="bed-cooldown-bar" class="cooldown-bar compact">
               <div class="cooldown-info">
                 <span>❄️</span>
-                <span id="bed-cooldown-text">Powiadomienie po wydruku, gdy płyta PEI ostygnie.</span>
+                <span id="bed-cooldown-text">Alert po wydruku, gdy płyta PEI ostygnie ≤ 35°C.</span>
               </div>
               <button id="btn-toggle-cooldown" class="btn btn-secondary btn-sm">Czuwaj teraz</button>
             </div>
 
-            <!-- Smart Plug Live Watts + Night Auto-Off Bar -->
-            <div id="smart-plug-bar" class="cooldown-bar" style="margin-top:8px">
+            <div id="smart-plug-bar" class="cooldown-bar compact">
               <div class="cooldown-info">
                 <span>🔌</span>
-                <span id="smart-plug-text">Smart-gniazdko: skonfiguruj w zakładce ustawień, aby włączyć Auto-Off na noc.</span>
+                <span id="smart-plug-text">Smart-gniazdko: opcjonalny Auto-Off na noc po ostygnięciu dyszy.</span>
               </div>
               <button id="btn-toggle-night-off" class="btn btn-secondary btn-sm">🌙 Auto-Off</button>
             </div>
-
-            <!-- HMS Diagnostics & Safe Workshop Presets -->
-            <div id="hms-alerts-box" class="hidden" style="margin-top:8px"></div>
-            <details style="margin-top:10px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:10px;padding:8px 11px">
-              <summary id="live-workshop-summary" style="cursor:pointer;font-size:0.81rem;font-weight:700;color:var(--muted)">🧰 Narzędzia warsztatowe (rozgrzewanie, Cold Pull, bazowanie XYZ)</summary>
-              <div class="btn-row wrap" style="margin-top:8px">
-                <button type="button" class="btn btn-secondary btn-sm" data-ws-preset="preheat_pla" data-i18n="live.ws_pla">🔥 PLA (215/60°C)</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-ws-preset="preheat_petg" data-i18n="live.ws_petg">🔥 PETG (240/70°C)</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-ws-preset="cold_pull" data-i18n="live.ws_cold_pull">🧹 Cold Pull (220°C)</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-ws-preset="bed_warm_60" data-i18n="live.ws_bed60">🛏️ Stół PEI 60°C</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-ws-preset="home_xyz" data-i18n="live.ws_home">🏠 Bazuj XYZ</button>
-                <button type="button" class="btn btn-danger-ghost btn-sm" data-ws-preset="cool_all" data-i18n="live.ws_cool">❄️ Wyłącz grzałki (0°C)</button>
-              </div>
-            </details>
           </div>
+        </div>
 
+        <!-- CORE WORKSHOP GRID: AMS SPOOL INVENTORY + DEDICATED AI SPAGHETTI GUARD -->
+        <div class="workshop-core-grid">
           <!-- AMS Systems (Lite / Standard / 2 Pro / HT / Cascade) + External Spool -->
           <div class="card slots-card">
             <div class="card-header">
@@ -239,12 +202,50 @@
                 <h2 id="slots-card-title">Sloty AMS Lite + Szpula Zewnętrzna</h2>
                 <div class="muted-line" id="slots-card-sub" data-i18n="slots.sub">RFID Bambu • Suszenie 🔥 • Waga kuchenna ⚖️ • Tagi QR/NFC 🏷️</div>
               </div>
-              <div class="btn-row">
+              <div class="btn-row wrap">
                 <a href="/spools/labels" target="_blank" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="slots.qr_labels">🏷️ Etykiety QR/NFC</a>
                 <button id="btn-launch-studio-top" class="btn btn-primary btn-sm">🚀 Bambu Studio</button>
               </div>
             </div>
             <div id="slots-container" class="slots-grid"></div>
+          </div>
+
+          <!-- 100% PRESERVED & ELEVATED: AUTONOMOUS AI SPAGHETTI & BLOB GUARD (Works on A1 Mini / A1 / P1S!) -->
+          <div class="card ai-guard-dash-card" id="ai-guard-card">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <h2>🤖 AI Spaghetti Guard</h2>
+                  <span id="ai-guard-badge" class="state-badge running">Czuwa w tle</span>
+                </div>
+                <div class="muted-line">Lokalna analiza klatek LAN (CV Sobel + Gemini Vision) — darmowa ochrona także dla <strong>A1 Mini, A1 i P1S</strong> (brak w Bambu Handy!)</div>
+              </div>
+              <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" title="Pobierz pojedynczą klatkę LAN i przeanalizuj pod kątem Spaghetti i Bloba">🔍 Skanuj klatkę</button>
+            </div>
+
+            <div id="ai-guard-mini-status" class="ai-mini-bar">
+              🤖 <strong data-i18n="live.ai_guard_label">Status AI:</strong> <span id="ai-guard-status-txt">Czuwa w tle (pojedyncze klatki LAN co 2,5 min podczas druku)</span>
+            </div>
+
+            <div class="ai-guard-meta-pills">
+              <span id="ai-guard-metrics" class="slot-tag">Sobel Chaos: 0% • Blob: 0%</span>
+              <button type="button" id="ai-autopause-pill" class="slot-tag manual" style="cursor:pointer;border:none" onclick="switchTab('settings')" title="Kliknij, aby zmienić bezpiecznik Auto-Pauzy w ustawieniach">⏸️ Bezpiecznik Auto-Pauzy: WYŁ.</button>
+            </div>
+
+            <div id="ai-guard-frame-wrap" class="ai-frame-preview hidden">
+              <img id="ai-guard-frame-img" alt="Ostatnia klatka AI Guard" />
+              <span id="ai-guard-frame-cap" class="ai-frame-cap">Pojedyncza klatka inspekcyjna LAN</span>
+            </div>
+
+            <div class="ai-logs-section">
+              <div class="ai-logs-hdr">
+                <span>📋 Dziennik inspekcji i podejrzanych klatek</span>
+                <button type="button" class="link-btn" onclick="switchTab('settings')">⚙️ Czułość / Auto-Pauza</button>
+              </div>
+              <div id="ai-guard-logs-list" class="ai-logs-mini-list">
+                <div class="muted-line" style="font-size:0.76rem">Brak zapisanych alertów — klatki będą analizowane automatycznie od 2. warstwy wydruku.</div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -847,33 +848,32 @@
                 </div>
               </div>
 
-              <div class="form-row three-col">
-                <label class="checkbox-row box-check">
+              <div class="btn-row wrap">
+                <label class="checkbox-row box-check" style="flex:1;min-width:230px">
                   <input type="checkbox" id="chk-backup-auto" checked />
                   <span><strong>⏰ Automatyczna kopia w tle</strong></span>
                 </label>
-                <label class="checkbox-row box-check">
+                <label class="checkbox-row box-check" style="flex:1;min-width:260px">
                   <input type="checkbox" id="chk-backup-after-print" checked />
-                  <span><strong>✅ Kopia automatyczna po każdym ukończonym wydruku</strong></span>
-                </label>
-                <label>Własny dodatkowy folder kopii (np. dysk NAS / pendrive)
-                  <input type="text" id="inp-backup-custom-dir" class="input" placeholder="np. D:\Kopie_3D\BambuSpool" />
+                  <span><strong>✅ Kopia po każdym ukończonym wydruku</strong></span>
                 </label>
               </div>
 
-              <div class="form-row two-col">
-                <label>Automatyczna kopia zapasowa co (godz.)
-                  <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="12" />
-                </label>
-                <label>Liczba trzymanych kopii na dysku (rotacja starszych plików)
-                  <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
-                </label>
-              </div>
-
-              <details class="cloud-remote-details">
-                <summary>🌐 Zdalna wysyłka chmurowa API (Opcjonalny Dropbox Access Token oraz WebDAV NAS / Nextcloud)</summary>
-                <div class="form-stack" style="margin-top:10px">
-                  <label>📦 Dropbox Access Token (opcjonalnie — bezpośredni upload przez API Dropbox poza folderem lokalnym)
+              <details class="adv-settings-box">
+                <summary>⚙️ Zaawansowane: Harmonogram rotacji, folder NAS, Dropbox API i WebDAV</summary>
+                <div class="form-stack" style="margin-top:12px">
+                  <div class="form-row three-col">
+                    <label>Automatyczna kopia zapasowa co (godz.)
+                      <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="12" />
+                    </label>
+                    <label>Liczba trzymanych kopii (rotacja starszych)
+                      <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
+                    </label>
+                    <label>Własny dodatkowy folder kopii (np. NAS / pendrive)
+                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="np. D:\Kopie_3D\BambuSpool" />
+                    </label>
+                  </div>
+                  <label>📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)
                     <input type="password" id="inp-dropbox-token" class="input" placeholder="sl.B... (zostaw puste jeśli używasz folderu Dropbox na dysku)" />
                   </label>
                   <div class="form-row three-col">
@@ -921,8 +921,8 @@
               <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
                 <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0" alt="QR APK" />
                 <div>
-                  <h3 data-i18n="set.apk_title">🤖 Android APK v7.0 (Propozycje AI + RPG 2.0 + Flota Bambu + AMS + DoH LTE + NFC)</h3>
-                  <p class="muted-line">QR / LAN: <strong id="apk-lan-url">http://192.168.0.197:8090/download/apk</strong></p>
+                  <h3 data-i18n="set.apk_title">🤖 Android APK v7.0 (Pilot Warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE + NFC)</h3>
+                  <p class="muted-line">QR / LAN: <strong id="apk-lan-url">http://localhost:8090/download/apk</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
                     <a href="/download/apk" class="btn btn-primary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Pobierz BambuSpool-Android.apk (v7.0)</a>
                   </div>
@@ -963,44 +963,49 @@
             <div class="card-header">
               <div>
                 <h2>🤖 Strażnik AI Kamery („Spaghetti” i „Blob”)</h2>
-                <div class="muted-line">Lokalna analiza obrazu CV + opcjonalne głębokie AI Gemini Vision</div>
+                <div class="muted-line">Darmowa analiza pojedynczych klatek LAN w tle (także dla A1 Mini / A1 / P1S!)</div>
               </div>
               <button type="button" id="btn-ai-test-settings" class="btn btn-secondary btn-sm">🔍 Testuj teraz</button>
             </div>
             <form id="form-ai-guard" class="form-stack">
-              <label class="checkbox-row">
+              <label class="checkbox-row box-check">
                 <input type="checkbox" id="chk-ai-enabled" />
-                <span>Włącz automatyczną analizę klatek podczas drukowania</span>
+                <span><strong>Włącz automatyczną analizę klatek LAN podczas druku</strong></span>
+              </label>
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-ai-autopause" />
+                <span><strong>⏸️ Bezpiecznik Auto-Pauzy:</strong> automatycznie wstrzymaj druk przy krytycznym wykryciu awarii (&ge;85%)</span>
               </label>
               <label class="checkbox-row">
                 <input type="checkbox" id="chk-ai-autolight" />
-                <span>Automatycznie zapalaj LED na 2 sekundy podczas sprawdzania w ciemnym pokoju</span>
+                <span>Automatycznie doświetl komorę LED na 2 s podczas nocnej klatki</span>
               </label>
-              <label class="checkbox-row">
-                <input type="checkbox" id="chk-ai-autopause" />
-                <span><strong>Automatycznie wstrzymaj druk (Pauza)</strong> przy krytycznym wykryciu awarii (&ge;85%)</span>
-              </label>
-              <div class="form-row two-col">
-                <label>Co ile sekund sprawdzać klatkę?
-                  <input type="number" min="45" max="900" step="15" id="inp-ai-interval" class="input" value="150" />
-                </label>
-                <label>Próg alarmu (%)
-                  <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
-                </label>
-              </div>
-              <label>Klucz API Google Gemini Vision (opcjonalnie — darmowy z Google AI Studio)
-                <input type="password" id="inp-gemini-key" class="input" placeholder="AIzaSy… (zostaw puste, aby używać lokalnego CV)" />
-              </label>
-              <button type="submit" class="btn btn-primary btn-sm">Zapisz ustawienia Strażnika AI</button>
+              <details class="adv-settings-box">
+                <summary>⚙️ Zaawansowane: Fine-tuning czułości CV, interwał i klucz Gemini Vision API</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row two-col">
+                    <label>Co ile sekund sprawdzać klatkę?
+                      <input type="number" min="45" max="900" step="15" id="inp-ai-interval" class="input" value="150" />
+                    </label>
+                    <label>Próg alarmu (%)
+                      <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
+                    </label>
+                  </div>
+                  <label>Klucz API Google Gemini Vision (opcjonalnie — sędzia multimodalny)
+                    <input type="password" id="inp-gemini-key" class="input" placeholder="AIzaSy… (zostaw puste, aby używać w 100% darmowego lokalnego CV)" />
+                  </label>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm">💾 Zapisz ustawienia Strażnika AI</button>
             </form>
           </div>
 
-          <!-- Smart Plug Wi-Fi Settings -->
+          <!-- Smart Plug Wi-Fi Settings (Collapsed Pro Details) -->
           <div class="card">
             <div class="card-header">
               <div>
                 <h2>🔌 Smart-Gniazdko Wi-Fi (Pomiar W + Auto-Off na noc)</h2>
-                <div class="muted-line">Obsługuje Shelly, TP-Link Tapo (P110/P115) / Kasa, Tasmota (Nous A1T), Tuya oraz Webhook</div>
+                <div class="muted-line">Opcjonalne odcięcie zasilania po schłodzeniu dyszy (&lt;50°C) i stołu PEI</div>
               </div>
               <div class="btn-row">
                 <button type="button" id="btn-plug-on" class="btn btn-secondary btn-sm">Włącz</button>
@@ -1008,42 +1013,47 @@
               </div>
             </div>
             <form id="form-smart-plug" class="form-stack">
-              <label class="checkbox-row">
+              <label class="checkbox-row box-check">
                 <input type="checkbox" id="chk-plug-enabled" />
-                <span>Włącz integrację ze smart-gniazdkiem drukarki</span>
+                <span><strong>Włącz integrację ze smart-gniazdkiem drukarki</strong></span>
               </label>
-              <div class="form-row two-col">
-                <label>Typ gniazdka
-                  <select id="sel-plug-type" class="input">
-                    <option value="shelly">Shelly (Plug S / Plus Plug S / 1PM)</option>
-                    <option value="tapo">TP-Link Tapo (P110 / P115 / P100)</option>
-                    <option value="kasa">TP-Link Kasa (KP115 / HS110)</option>
-                    <option value="tasmota">Tasmota (Nous A1T / Gosund / Sonoff)</option>
-                    <option value="tuya">Tuya Local (Gosund / LSC / Avatto)</option>
-                    <option value="webhook">Własny Webhook URL (Home Assistant)</option>
-                  </select>
-                </label>
-                <label>Adres IP gniazdka (lub URL Webhooka)
-                  <input type="text" id="inp-plug-ip" class="input" placeholder="np. 192.168.0.155" />
-                </label>
-              </div>
-              <div class="form-row two-col">
-                <label>Login e-mail Tapo (tylko dla Tapo)
-                  <input type="text" id="inp-plug-user" class="input" placeholder="Twój e-mail TP-Link" />
-                </label>
-                <label>Hasło Tapo (tylko dla Tapo)
-                  <input type="password" id="inp-plug-pass" class="input" placeholder="Hasło TP-Link" />
-                </label>
-              </div>
-              <div class="form-row two-col">
-                <label>Tuya Device ID (tylko dla Tuya)
-                  <input type="text" id="inp-plug-devid" class="input" />
-                </label>
-                <label>Tuya Local Key (tylko dla Tuya)
-                  <input type="password" id="inp-plug-key" class="input" />
-                </label>
-              </div>
-              <button type="submit" class="btn btn-primary btn-sm">Zapisz konfigurację gniazdka</button>
+              <details class="adv-settings-box">
+                <summary>⚙️ Zaawansowane: Adres IP, typ gniazdka (Shelly / Tapo / Tasmota / Tuya) i klucze</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row two-col">
+                    <label>Typ gniazdka
+                      <select id="sel-plug-type" class="input">
+                        <option value="shelly">Shelly (Plug S / Plus Plug S / 1PM)</option>
+                        <option value="tapo">TP-Link Tapo (P110 / P115 / P100)</option>
+                        <option value="kasa">TP-Link Kasa (KP115 / HS110)</option>
+                        <option value="tasmota">Tasmota (Nous A1T / Gosund / Sonoff)</option>
+                        <option value="tuya">Tuya Local (Gosund / LSC / Avatto)</option>
+                        <option value="webhook">Własny Webhook URL (Home Assistant)</option>
+                      </select>
+                    </label>
+                    <label>Adres IP gniazdka (lub URL Webhooka)
+                      <input type="text" id="inp-plug-ip" class="input" placeholder="np. 192.168.1.155" />
+                    </label>
+                  </div>
+                  <div class="form-row two-col">
+                    <label>Login e-mail Tapo (tylko dla Tapo)
+                      <input type="text" id="inp-plug-user" class="input" placeholder="E-mail TP-Link" />
+                    </label>
+                    <label>Hasło Tapo (tylko dla Tapo)
+                      <input type="password" id="inp-plug-pass" class="input" placeholder="Hasło TP-Link" />
+                    </label>
+                  </div>
+                  <div class="form-row two-col">
+                    <label>Tuya Device ID (tylko dla Tuya)
+                      <input type="text" id="inp-plug-devid" class="input" />
+                    </label>
+                    <label>Tuya Local Key (tylko dla Tuya)
+                      <input type="password" id="inp-plug-key" class="input" />
+                    </label>
+                  </div>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm">💾 Zapisz konfigurację gniazdka</button>
             </form>
           </div>
 
@@ -1051,7 +1061,7 @@
           <div class="card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2>🔔 Powiadomienia o wydruku, etapach, stole i suszeniu</h2>
+                <h2>🔔 Powiadomienia o wydruku, stole PEI i suszeniu szpul</h2>
               </div>
               <div class="btn-row">
                 <button type="button" id="btn-enable-browser-notif" class="btn btn-secondary btn-sm">🌐 Zezwól w przeglądarce</button>
@@ -1063,35 +1073,40 @@
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-win" /><span><strong>Windows Toast</strong> — pulpit PC</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-browser" /><span><strong>Przeglądarka</strong> — banery WWW</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-sound" /><span><strong>Dźwięk</strong> — sygnał audio</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-finish" /><span><strong>✅ Koniec wydruku</strong> — gramy i PLN</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-finish" /><span><strong>✅ Koniec wydruku</strong> — gramy i koszt</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-failed" /><span><strong>❌ Błąd / przerwanie</strong></span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span><strong>📐 Etapy druku</strong> — kalibracja, 1. warstwa</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span><strong>⏳ Postęp (25%, 50%, 75%)</strong></span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-bed" /><span><strong>❄️ Wystygnięcie stołu PEI</strong></span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-drying" /><span><strong>💧 Przypomnienia „Wysusz!”</strong></span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span><strong>📐 Etapy druku</strong> — 1. warstwa</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span><strong>⏳ Postęp (25%, 50%, 75%)</strong></span></label>
               </div>
-              <div class="form-row three-col">
-                <label>Temp. wystygnięcia stołu (°C)<input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
-                <label>Suszenie PETG/TPU co (dni)<input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
-                <label>Suszenie PLA co (dni)<input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
-              </div>
-              <div class="form-row three-col">
-                <label class="checkbox-row box-check">
-                  <input type="checkbox" id="chk-quiet-hours" />
-                  <span><strong>🌙 Cisza nocna</strong> — wycisz dźwięki i głos TTS w nocy</span>
-                </label>
-                <label>Cisza nocna od (godz.)
-                  <input type="time" id="inp-quiet-start" class="input" value="23:00" />
-                </label>
-                <label>Cisza nocna do (godz.)
-                  <input type="time" id="inp-quiet-end" class="input" value="07:00" />
-                </label>
-              </div>
-              <div class="form-row two-col">
-                <label>📱 Temat ntfy.sh na telefon<input type="text" id="inp-ntfy-topic" class="input" placeholder="np. bambuspool-jakub" /></label>
-                <label>💬 Webhook Discord<input type="url" id="inp-discord-webhook" class="input" /></label>
-              </div>
-              <button type="submit" class="btn btn-primary btn-sm">Zapisz powiadomienia i Ciszę Nocną</button>
+              <details class="adv-settings-box">
+                <summary>⚙️ Zaawansowane: Progi temperatur/suszenia, Cisza nocna, ntfy.sh i Discord Webhook</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row three-col">
+                    <label>Temp. wystygnięcia stołu (°C)<input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
+                    <label>Suszenie PETG/TPU co (dni)<input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
+                    <label>Suszenie PLA co (dni)<input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
+                  </div>
+                  <div class="form-row three-col">
+                    <label class="checkbox-row box-check">
+                      <input type="checkbox" id="chk-quiet-hours" />
+                      <span><strong>🌙 Cisza nocna</strong> — wycisz dźwięki i TTS w nocy</span>
+                    </label>
+                    <label>Cisza nocna od (godz.)
+                      <input type="time" id="inp-quiet-start" class="input" value="23:00" />
+                    </label>
+                    <label>Cisza nocna do (godz.)
+                      <input type="time" id="inp-quiet-end" class="input" value="07:00" />
+                    </label>
+                  </div>
+                  <div class="form-row two-col">
+                    <label>📱 Temat ntfy.sh na telefon<input type="text" id="inp-ntfy-topic" class="input" placeholder="np. bambuspool-warsztat" /></label>
+                    <label>💬 Webhook Discord<input type="url" id="inp-discord-webhook" class="input" placeholder="https://discord.com/api/webhooks/..." /></label>
+                  </div>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start">💾 Zapisz powiadomienia</button>
             </form>
           </div>
 
@@ -1194,19 +1209,8 @@
             <hr class="divider" style="margin:14px 0" />
             <form id="form-settings" class="form-stack">
               <div class="form-row three-col">
-                <label>Domyślny filament (za 1 kg)<input type="number" min="0" step="0.5" id="inp-default-cost" class="input" /></label>
-                <label>Prąd — taryfa dzienna (za kWh)<input type="number" min="0" step="0.01" id="inp-energy-cost" class="input" /></label>
-                <label>Prąd — taryfa nocna G12 (za kWh)<input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.62" /></label>
-              </div>
-              <div class="form-row three-col">
-                <label>Średnia moc drukarki (W)<input type="number" min="0" step="5" id="inp-avg-watts" class="input" /></label>
-                <label>Amortyzacja drukarki (/godz.)<input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
-                <label>Robocizna własna (/godz.)<input type="number" min="0" step="1" id="inp-labor-rate" class="input" value="40" /></label>
-              </div>
-              <div class="form-row three-col">
-                <label>Próg alarmu końcówki szpuli (g)
-                  <input type="number" min="10" max="950" step="5" id="inp-low-spool-threshold" class="input" value="120" />
-                </label>
+                <label>Domyślny koszt filamentu (za 1 kg)<input type="number" min="0" step="0.5" id="inp-default-cost" class="input" /></label>
+                <label>Prąd — taryfa podstawowa (za kWh)<input type="number" min="0" step="0.01" id="inp-energy-cost" class="input" /></label>
                 <label>Waluta rozliczeń i wycen
                   <select id="sel-currency" class="input">
                     <option value="PLN">PLN (zł)</option>
@@ -1216,21 +1220,38 @@
                     <option value="CZK">CZK (Kč)</option>
                   </select>
                 </label>
-                <label>Separator kolumn w plikach CSV
-                  <select id="sel-csv-delimiter" class="input">
-                    <option value=";">Średnik (;) — Polski MS Excel</option>
-                    <option value=",">Przecinek (,) — Google Sheets / US</option>
-                  </select>
-                </label>
               </div>
-              <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span>🧹 Automatycznie czyść kartę zakończonego wydruku po wystygnięciu stołu PEI</span></label>
-              <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span>📸 Zdjęcie z kamery po ukończonym wydruku</span></label>
-              <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span>📥 Auto-przechwytuj modele 3D (.stl/.3mf/.zip) pobierane do folderu Pobrane</span></label>
-              <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span>🚀 Automatycznie otwieraj przechwycony model od razu w Bambu Studio</span></label>
-              <label class="checkbox-row"><input type="checkbox" id="chk-inject-spools" /><span>🎨 Wstrzykuj moje aktywne szpule AMS i ceny przy otwieraniu .STL w Bambu Studio</span></label>
-              <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span>☁️ Auto-sync Cloud co <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /> s</span></label>
-              <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span>🏷️ Auto-dodawanie szpul RFID Bambu</span></label>
-              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.save_rates">Zapisz stawki i automatyzację</button>
+
+              <details class="adv-settings-box">
+                <summary>⚙️ Zaawansowane: Taryfa nocna G12, amortyzacja, robocizna, progi szpul i automatyzacja</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row three-col">
+                    <label>Prąd — taryfa nocna G12 (za kWh)<input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.62" /></label>
+                    <label>Średnia moc drukarki (W)<input type="number" min="0" step="5" id="inp-avg-watts" class="input" /></label>
+                    <label>Amortyzacja drukarki (/godz.)<input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
+                  </div>
+                  <div class="form-row three-col">
+                    <label>Robocizna własna (/godz.)<input type="number" min="0" step="1" id="inp-labor-rate" class="input" value="40" /></label>
+                    <label>Próg alarmu końcówki szpuli (g)
+                      <input type="number" min="10" max="950" step="5" id="inp-low-spool-threshold" class="input" value="120" />
+                    </label>
+                    <label>Separator kolumn w plikach CSV
+                      <select id="sel-csv-delimiter" class="input">
+                        <option value=";">Średnik (;) — Polski MS Excel</option>
+                        <option value=",">Przecinek (,) — Google Sheets / US</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span>🧹 Automatycznie czyść kartę zakończonego wydruku po wystygnięciu stołu PEI</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span>📸 Zdjęcie z kamery po ukończonym wydruku</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span>📥 Auto-przechwytuj modele 3D (.stl/.3mf/.zip) pobierane do folderu Pobrane</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span>🚀 Automatycznie otwieraj przechwycony model od razu w Bambu Studio</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-inject-spools" /><span>🎨 Wstrzykuj moje aktywne szpule AMS i ceny przy otwieraniu .STL w Bambu Studio</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span>☁️ Auto-sync Cloud co <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /> s</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span>🏷️ Auto-dodawanie szpul RFID Bambu</span></label>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.save_rates">💾 Zapisz stawki i automatyzację</button>
             </form>
           </div>
         </div>

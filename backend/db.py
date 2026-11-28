@@ -503,6 +503,72 @@ DEFAULT_SETTINGS: dict[str, str] = {
 }
 
 
+DEFAULT_COLOR_CATALOG: list[tuple[str, str, str, str]] = [
+    ("Bambu Lab", "PLA Basic", "Bambu Green", "#00AE42"),
+    ("Bambu Lab", "PLA Basic", "Black", "#000000"),
+    ("Bambu Lab", "PLA Basic", "Jade White", "#FFFFFF"),
+    ("Bambu Lab", "PLA Basic", "Gold", "#E4BD68"),
+    ("Bambu Lab", "PLA Basic", "Silver", "#A6A9AA"),
+    ("Bambu Lab", "PLA Basic", "Orange", "#FF6A13"),
+    ("Bambu Lab", "PLA Basic", "Sunflower Yellow", "#FEC600"),
+    ("Bambu Lab", "PLA Basic", "Cobalt Blue", "#0056B8"),
+    ("Bambu Lab", "PLA Basic", "Cyan", "#0086D6"),
+    ("Bambu Lab", "PLA Basic", "Magenta", "#EC008C"),
+    ("Bambu Lab", "PLA Matte", "Charcoal", "#1E293B"),
+    ("Bambu Lab", "PLA Matte", "Ivory White", "#F8FAFC"),
+    ("Bambu Lab", "PLA Matte", "Ash Gray", "#9B9EA0"),
+    ("Bambu Lab", "PLA Matte", "Scarlet Red", "#DE4343"),
+    ("Bambu Lab", "PLA Matte", "Ice Blue", "#A3D8E1"),
+    ("Bambu Lab", "PLA Matte", "Sakura Pink", "#E8AFCF"),
+    ("Bambu Lab", "PLA Matte", "Latte Brown", "#AE835B"),
+    ("Bambu Lab", "PLA Matte", "Lemon Yellow", "#F7D959"),
+    ("Bambu Lab", "PLA Matte", "Marine Blue", "#0078BF"),
+    ("Bambu Lab", "PLA Matte", "Dark Green", "#2D5A27"),
+    ("Bambu Lab", "PLA Silk", "Gold", "#D97706"),
+    ("Bambu Lab", "PLA Silk", "Copper", "#B45309"),
+    ("Bambu Lab", "PLA Silk", "Silver", "#CBD5E1"),
+    ("Bambu Lab", "PETG HF", "Black", "#111827"),
+    ("Bambu Lab", "PETG HF", "White", "#F1F5F9"),
+    ("Bambu Lab", "PETG HF", "Gray", "#64748B"),
+    ("Bambu Lab", "PETG HF", "Blue", "#0056B8"),
+    ("Bambu Lab", "PETG HF", "Red", "#DC2626"),
+    ("Bambu Lab", "PETG HF", "Green", "#00AE42"),
+    ("Bambu Lab", "ASA", "Black", "#18181B"),
+    ("Bambu Lab", "ASA", "Gray", "#71717A"),
+    ("Bambu Lab", "TPU 95A HF", "Black", "#0F172A"),
+    ("Bambu Lab", "TPU 95A HF", "Yellow", "#EAB308"),
+    ("Polymaker", "PolyTerra PLA", "Charcoal Black", "#1F2937"),
+    ("Polymaker", "PolyTerra PLA", "Cotton White", "#F9FAFB"),
+    ("Polymaker", "PolyLite PETG", "Teal", "#14B8A6"),
+    ("Polymaker", "PolyLite ASA", "Galaxy Gray", "#6B7280"),
+    ("Fiberlogy", "Easy PLA", "Graphite", "#334155"),
+    ("Fiberlogy", "Easy PET-G", "Orange", "#F97316"),
+    ("Devil Design", "PLA", "Bright Green", "#22C55E"),
+    ("Devil Design", "PETG", "Ruby Red", "#B91C1C"),
+    ("Prusament", "PLA", "Prusa Orange", "#FA6831"),
+    ("Prusament", "PETG", "Galaxy Black", "#1E1E24"),
+    ("Sunlu", "PLA+", "Black", "#090D16"),
+    ("Sunlu", "PETG", "Pure White", "#FFFFFF"),
+    ("eSUN", "PLA+", "Cold White", "#F8FAFC"),
+    ("eSUN", "ABS+", "Fire Engine Red", "#EF4444"),
+]
+
+DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
+    ("Bambu Lab — Wielorazowa szpula ABS (High-Temp / Standard)", 250.0),
+    ("Bambu Lab — Rdzeń kartonowy Refill (bez boczków)", 32.0),
+    ("Polymaker / eSUN — Szpula kartonowa 1 kg", 140.0),
+    ("Sunlu / Jayo — Szpula plastikowa 1 kg", 195.0),
+    ("Prusament — Szpula heksagonalna PC 1 kg", 200.0),
+    ("Fiberlogy — Szpula plastikowa 0.85 kg", 240.0),
+    ("Devil Design — Szpula przezroczysta 1 kg", 230.0),
+    ("Spectrum Filaments — Szpula czarna 1 kg", 220.0),
+    ("Rosa3D — Szpula Masterspool / Eko 1 kg", 165.0),
+    ("Eryone / Elegoo — Szpula kartonowa 1 kg", 150.0),
+    ("Creality Hyper PLA — Szpula plastikowa 1 kg", 185.0),
+    ("Overture — Szpula kartonowa 1 kg", 145.0),
+]
+
+
 async def get_db() -> aiosqlite.Connection:
     ensure_dirs()
     conn = await aiosqlite.connect(str(get_db_path()), timeout=15.0)
@@ -530,6 +596,21 @@ async def init_db() -> None:
             await conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
                 (k, v),
+            )
+
+        # Seed built-in color & tare catalogs for clean GitHub installs (zero external DB needed)
+        cur_cc = await conn.execute("SELECT COUNT(*) AS cnt FROM color_catalog")
+        if int((await cur_cc.fetchone())["cnt"] or 0) == 0:
+            await conn.executemany(
+                "INSERT INTO color_catalog (manufacturer, material, color_name, hex_color) VALUES (?, ?, ?, ?)",
+                DEFAULT_COLOR_CATALOG,
+            )
+
+        cur_sc = await conn.execute("SELECT COUNT(*) AS cnt FROM spool_catalog")
+        if int((await cur_sc.fetchone())["cnt"] or 0) == 0:
+            await conn.executemany(
+                "INSERT OR IGNORE INTO spool_catalog (name, core_weight) VALUES (?, ?)",
+                DEFAULT_SPOOL_TARES,
             )
 
         # v6.5.0 repair: fix truncated duration_seconds (< 60s) on completed prints caused by mid-print restart

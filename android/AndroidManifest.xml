@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.jakub.bambuspool"
+    package="app.bambuspool"
     android:versionCode="70"
     android:versionName="7.0.0">
 
@@ -17,6 +17,12 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
+    <!-- Android 11+ (API 30+) package visibility for 1-tap launch of official Bambu Handy -->
+    <queries>
+        <package android:name="bbl.intl.bambulab.com" />
+        <package android:name="com.bambulab.bambuhandy" />
+    </queries>
 
     <application
         android:label="@string/app_name"
@@ -81,7 +87,7 @@
             android:label="BambuSpool — Drukarka 3D">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.jakub.bambuspool.WIDGET_REFRESH" />
+                <action android:name="app.bambuspool.WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

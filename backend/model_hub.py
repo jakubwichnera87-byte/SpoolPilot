@@ -766,7 +766,9 @@ async def search_thangs(query: str, page: int = 1, page_size: int = 25) -> list[
                 continue
             domain = str(r.get("domain") or "Thangs").strip()
             thumbs = r.get("thumbnails") or []
-            thumb = str(r.get("thumbnailUrl") or (thumbs[0] if thumbs else "") or "")
+            raw_thumb = str(r.get("thumbnailUrl") or (thumbs[0] if thumbs else "") or "").strip()
+            # Filter out deprecated Thangs GCS bucket URLs that consistently return HTTP 404
+            thumb = "" if "storage.googleapis.com/thangs-thumbnails/" in raw_thumb else raw_thumb
             ftypes = [str(ft).lower() for ft in (r.get("fileTypes") or [])]
             is_native_thangs = domain.lower() == "thangs"
             web_u = str(r.get("modelPageUrl") or r.get("attributionUrl") or f"https://thangs.com/m/{mid}")

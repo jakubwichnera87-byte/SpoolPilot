@@ -8,8 +8,8 @@
         android:shortcutLongLabel="@string/sc_live">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.jakub.bambuspool"
-            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:targetPackage="app.bambuspool"
+            android:targetClass="app.bambuspool.MainActivity"
             android:data="bambuspool://tab/live" />
     </shortcut>
     <shortcut
@@ -20,8 +20,8 @@
         android:shortcutLongLabel="@string/sc_search">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.jakub.bambuspool"
-            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:targetPackage="app.bambuspool"
+            android:targetClass="app.bambuspool.MainActivity"
             android:data="bambuspool://tab/search" />
     </shortcut>
     <shortcut
@@ -32,8 +32,8 @@
         android:shortcutLongLabel="@string/sc_quote">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.jakub.bambuspool"
-            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:targetPackage="app.bambuspool"
+            android:targetClass="app.bambuspool.MainActivity"
             android:data="bambuspool://tab/quote" />
     </shortcut>
     <shortcut
@@ -44,8 +44,8 @@
         android:shortcutLongLabel="@string/sc_spools">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.jakub.bambuspool"
-            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:targetPackage="app.bambuspool"
+            android:targetClass="app.bambuspool.MainActivity"
             android:data="bambuspool://tab/spools" />
     </shortcut>
 </shortcuts>

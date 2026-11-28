@@ -1,4 +1,4 @@
-package com.jakub.bambuspool;
+package app.bambuspool;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -15,11 +15,11 @@ import org.json.JSONObject;
 import java.util.Locale;
 
 /**
- * Home Screen Widget ("BambuSpool — Drukarka 3D") showing live progress %, layer, ETA, and Nozzle/Bed °C.
+ * Home Screen Widget ("BambuSpool — Drukarka 3D") showing read-only live progress %, layer, ETA, and Nozzle/Bed °C.
  */
 public class PrinterAppWidget extends AppWidgetProvider {
 
-    public static final String ACTION_WIDGET_REFRESH = "com.jakub.bambuspool.WIDGET_REFRESH";
+    public static final String ACTION_WIDGET_REFRESH = "app.bambuspool.WIDGET_REFRESH";
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -52,7 +52,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
             if (ids == null || ids.length == 0) return;
 
             JSONObject snap = MqttHelper.loadLiveSnapshot(context);
-            String printerName = snap.optString("printerName", "Bambu Lab A1 Mini");
+            String printerName = snap.optString("printerName", "Bambu Lab 3D");
             String state = snap.optString("state", "IDLE").toUpperCase(Locale.ROOT);
             String job = snap.optString("job", "");
             int pct = snap.optInt("pct", 0);
@@ -91,7 +91,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
                 stateColor = Color.parseColor("#FCA5A5");
                 barProgress = Math.max(0, Math.min(100, pct));
                 jobLabel = job.isEmpty() ? "Wydruk zatrzymany / błąd" : job;
-                meta = "Warstwa " + layer + "/" + totLayers + " • Sprawdź drukarkę";
+                meta = "Warstwa " + layer + "/" + totLayers + " • Sprawdź w Bambu Handy";
             } else if ("FINISH".equals(state)) {
                 if (bed > 38.0) {
                     stateLabel = "UKOŃCZONO ✓";
@@ -103,11 +103,10 @@ public class PrinterAppWidget extends AppWidgetProvider {
                     stateLabel = job.isEmpty() ? "GOTOWA" : "UKOŃCZONO ✓";
                     stateColor = Color.parseColor("#4ADE80");
                     barProgress = job.isEmpty() ? 0 : 100;
-                    jobLabel = job.isEmpty() ? "Gotowa do pracy (bez PC)" : ("✅ " + job);
+                    jobLabel = job.isEmpty() ? "Gotowa do pracy" : ("✅ " + job);
                     meta = "Stół zimny — gotowa na kolejny druk";
                 }
             } else {
-                // IDLE / GOTOWA / OFFLINE
                 if (bed > 38.0) {
                     stateLabel = String.format(Locale.US, "STUDZENIE %.0f°C", bed);
                     stateColor = Color.parseColor("#38BDF8");
@@ -118,14 +117,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
                     stateLabel = "GOTOWA";
                     stateColor = Color.parseColor("#4ADE80");
                     barProgress = 0;
-                    jobLabel = job.isEmpty() ? "Gotowa do druku (działa bez PC)" : job;
+                    jobLabel = job.isEmpty() ? "Pilot warsztatowy (Wi-Fi / Tailscale / LTE)" : job;
                     meta = "Stół gotowy • Brak aktywnego wydruku";
                 }
-            }
-
-            if (!isActivePrint) {
-                // Never show stale ETA when not printing!
-                eta = 0;
             }
 
             String temps = String.format(Locale.US, "🔥 %.0f°C  🛏️ %.0f°C", noz, bed);
