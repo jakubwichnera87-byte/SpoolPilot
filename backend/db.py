@@ -1,4 +1,4 @@
-"""SQLite database schema, safe migrations, and async helpers for BambuSpool v7.1.0 MAX Ecosystem."""
+"""SQLite database schema, safe migrations, and async helpers for SpoolPilot v8.0.0."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from typing import Any
 import aiosqlite
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("BAMBUSPOOL_DATA_DIR", str(BASE_DIR / "data")))
+_INITIAL_ENV_DIR = os.environ.get("SPOOLPILOT_DATA_DIR") or os.environ.get("BAMBUSPOOL_DATA_DIR")
+DATA_DIR = Path(_INITIAL_ENV_DIR) if _INITIAL_ENV_DIR else (BASE_DIR / "data")
 THUMBNAILS_DIR = DATA_DIR / "thumbnails"
 PHOTOS_DIR = DATA_DIR / "photos"
 ARCHIVES_DIR = DATA_DIR / "archives"
@@ -22,17 +23,21 @@ DB_PATH = DATA_DIR / "bambuspool.db"
 
 
 def get_data_dir() -> Path:
-    env_override = os.environ.get("BAMBUSPOOL_DATA_DIR")
+    env_override = os.environ.get("SPOOLPILOT_DATA_DIR") or os.environ.get("BAMBUSPOOL_DATA_DIR")
     if env_override:
         return Path(env_override)
     return DATA_DIR
 
 
 def get_db_path() -> Path:
-    env_override = os.environ.get("BAMBUSPOOL_DATA_DIR")
-    if env_override:
-        return Path(env_override) / "bambuspool.db"
-    return DB_PATH
+    dd = get_data_dir()
+    legacy_db = dd / "bambuspool.db"
+    if legacy_db.exists():
+        return legacy_db
+    sp_db = dd / "spoolpilot.db"
+    if sp_db.exists():
+        return sp_db
+    return legacy_db
 
 
 def ensure_dirs() -> None:
@@ -72,6 +77,16 @@ CREATE TABLE IF NOT EXISTS printers (
     ip_address TEXT NOT NULL,
     access_code TEXT NOT NULL,
     model TEXT DEFAULT 'A1 Mini',
+    brand TEXT DEFAULT 'Bambu Lab',
+    driver_type TEXT DEFAULT 'bambu',
+    port INTEGER DEFAULT 0,
+    api_key TEXT DEFAULT '',
+    camera_url TEXT DEFAULT '',
+    bed_x INTEGER DEFAULT 0,
+    bed_y INTEGER DEFAULT 0,
+    bed_z INTEGER DEFAULT 0,
+    avg_watts INTEGER DEFAULT 0,
+    mounted_spool_id INTEGER,
     ams_type TEXT DEFAULT 'ams_lite',
     ams_count INTEGER DEFAULT 1,
     ht_count INTEGER DEFAULT 0,
@@ -109,10 +124,6 @@ CREATE TABLE IF NOT EXISTS spools (
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
-
-CREATE INDEX IF NOT EXISTS idx_spools_tray_uuid ON spools(tray_uuid);
-CREATE INDEX IF NOT EXISTS idx_spools_tag_uid ON spools(tag_uid);
-CREATE INDEX IF NOT EXISTS idx_spools_cloud_id ON spools(cloud_spool_id);
 
 CREATE TABLE IF NOT EXISTS slot_assignments (
     printer_id INTEGER NOT NULL,
@@ -371,6 +382,16 @@ CREATE TABLE IF NOT EXISTS dismissed_recommendations (
 
 TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "printers": [
+        ("brand", "TEXT DEFAULT 'Bambu Lab'"),
+        ("driver_type", "TEXT DEFAULT 'bambu'"),
+        ("port", "INTEGER DEFAULT 0"),
+        ("api_key", "TEXT DEFAULT ''"),
+        ("camera_url", "TEXT DEFAULT ''"),
+        ("bed_x", "INTEGER DEFAULT 0"),
+        ("bed_y", "INTEGER DEFAULT 0"),
+        ("bed_z", "INTEGER DEFAULT 0"),
+        ("avg_watts", "INTEGER DEFAULT 0"),
+        ("mounted_spool_id", "INTEGER"),
         ("ams_type", "TEXT DEFAULT 'ams_lite'"),
         ("ams_count", "INTEGER DEFAULT 1"),
         ("ht_count", "INTEGER DEFAULT 0"),
@@ -380,6 +401,10 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("updated_at", "TEXT"),
     ],
     "spools": [
+        ("tag_uid", "TEXT"),
+        ("tray_uuid", "TEXT"),
+        ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
+        ("is_rfid", "INTEGER DEFAULT 0"),
         ("cloud_spool_id", "INTEGER"),
         ("last_dried_at", "TEXT"),
         ("last_dried_temp", "INTEGER"),
@@ -410,7 +435,9 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
 }
 
 DEFAULT_SETTINGS: dict[str, str] = {
-    "language": "pl",
+    "language": "en",
+    "preferred_slicer": "auto",
+    "export_all_slicers": "true",
     "default_cost_per_kg": "60.0",
     "currency": "PLN",
     "energy_cost_per_kwh": "1.15",
@@ -559,18 +586,18 @@ DEFAULT_COLOR_CATALOG: list[tuple[str, str, str, str]] = [
 ]
 
 DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
-    ("Bambu Lab — Wielorazowa szpula ABS (High-Temp / Standard)", 250.0),
-    ("Bambu Lab — Rdzeń kartonowy Refill (bez boczków)", 32.0),
-    ("Polymaker / eSUN — Szpula kartonowa 1 kg", 140.0),
-    ("Sunlu / Jayo — Szpula plastikowa 1 kg", 195.0),
-    ("Prusament — Szpula heksagonalna PC 1 kg", 200.0),
-    ("Fiberlogy — Szpula plastikowa 0.85 kg", 240.0),
-    ("Devil Design — Szpula przezroczysta 1 kg", 230.0),
-    ("Spectrum Filaments — Szpula czarna 1 kg", 220.0),
-    ("Rosa3D — Szpula Masterspool / Eko 1 kg", 165.0),
-    ("Eryone / Elegoo — Szpula kartonowa 1 kg", 150.0),
-    ("Creality Hyper PLA — Szpula plastikowa 1 kg", 185.0),
-    ("Overture — Szpula kartonowa 1 kg", 145.0),
+    ("Bambu Lab — Reusable ABS Spool (High-Temp / Standard)", 250.0),
+    ("Bambu Lab — Cardboard Refill Core", 32.0),
+    ("Polymaker / eSUN — Cardboard Spool 1 kg", 140.0),
+    ("Sunlu / Jayo — Plastic Spool 1 kg", 195.0),
+    ("Prusament — Hexagonal PC Spool 1 kg", 200.0),
+    ("Fiberlogy — Plastic Spool 0.85 kg", 240.0),
+    ("Devil Design — Clear Plastic Spool 1 kg", 230.0),
+    ("Spectrum Filaments — Black Plastic Spool 1 kg", 220.0),
+    ("Rosa3D — Masterspool / Eco 1 kg", 165.0),
+    ("Eryone / Elegoo — Cardboard Spool 1 kg", 150.0),
+    ("Creality Hyper PLA — Plastic Spool 1 kg", 185.0),
+    ("Overture — Cardboard Spool 1 kg", 145.0),
 ]
 
 
@@ -596,6 +623,10 @@ async def init_db() -> None:
             for col_name, col_def in cols:
                 if col_name not in existing_cols:
                     await conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
+
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_tray_uuid ON spools(tray_uuid)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_tag_uid ON spools(tag_uid)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_cloud_id ON spools(cloud_spool_id)")
 
         for k, v in DEFAULT_SETTINGS.items():
             await conn.execute(

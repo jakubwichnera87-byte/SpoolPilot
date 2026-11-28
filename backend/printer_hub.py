@@ -47,8 +47,16 @@ from .bambu_hardware import (
     get_printer_spec,
 )
 from .camera_stream import camera_broadcaster
-from .db import ARCHIVES_DIR, TEMP_DIR, THUMBNAILS_DIR, ensure_dirs, get_all_settings, get_db, set_setting
+from .db import ARCHIVES_DIR, PHOTOS_DIR, TEMP_DIR, THUMBNAILS_DIR, ensure_dirs, get_all_settings, get_db, set_setting
+from .drivers import (
+    BasePrinterDriver,
+    create_printer_driver,
+    get_driver_badge,
+    mm_to_grams,
+    normalize_driver_type,
+)
 from .notifier import emit_notification, evaluate_spool_drying, get_effective_energy_rate
+from .printer_presets import get_printer_preset_by_model
 from .smart_plug import smart_plug_manager
 from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
@@ -65,11 +73,29 @@ STATE_PL: dict[str, str] = {
     "OFFLINE": "Rozłączona",
 }
 
+STATE_EN: dict[str, str] = {
+    "IDLE": "Ready",
+    "RUNNING": "Printing",
+    "PAUSE": "Paused",
+    "PREPARE": "Preparing",
+    "FINISH": "Finished",
+    "FAILED": "Stopped / Failed",
+    "SLICING": "Slicing",
+    "OFFLINE": "Offline",
+}
+
 SPEED_LEVEL_PL: dict[int, str] = {
     1: "Cichy (50%)",
     2: "Standard (100%)",
     3: "Sport (124%)",
     4: "Szalony (166%)",
+}
+
+SPEED_LEVEL_EN: dict[int, str] = {
+    1: "Silent (50%)",
+    2: "Standard (100%)",
+    3: "Sport (124%)",
+    4: "Ludicrous (166%)",
 }
 
 STAGE_PL: dict[int, str] = {
@@ -91,12 +117,39 @@ STAGE_PL: dict[int, str] = {
     255: "Gotowa",
 }
 
+STAGE_EN: dict[int, str] = {
+    -1: "Idle",
+    0: "Printing",
+    1: "Auto bed leveling",
+    2: "Heating build plate",
+    3: "Vibration resonance check",
+    4: "Changing filament",
+    5: "Cleaning nozzle",
+    6: "Filament runout / tangle sensor",
+    7: "Heating nozzle",
+    8: "Flow dynamics calibration",
+    13: "Homing toolhead",
+    14: "Wiping nozzle tip",
+    17: "Paused by user",
+    22: "Unloading filament",
+    24: "Loading filament",
+    255: "Ready",
+}
+
 NOTIFY_STAGE_MESSAGES: dict[int, tuple[str, str, str]] = {
     1: ("📐 Poziomowanie stołu", "{printer} rozpoczęła autopoziomowanie stołu przed wydrukiem.", "info"),
     4: ("🎨 Zmiana filamentu", "System AMS zmienia aktywną szpulę filamentu.", "info"),
     6: ("⚠️ Problem z filamentem!", "Czujnik filamentu zgłosił problem (koniec szpuli lub splątanie).", "error"),
     8: ("🧪 Kalibracja przepływu", "Trwa kalibracja Flow Dynamics — za chwilę ruszy pierwsza warstwa.", "info"),
     17: ("⏸️ Wydruk wstrzymany", "Drukarka {printer} została wstrzymana (pauza).", "warning"),
+}
+
+NOTIFY_STAGE_MESSAGES_EN: dict[int, tuple[str, str, str]] = {
+    1: ("📐 Auto Bed Leveling", "{printer} started automatic bed leveling before the print.", "info"),
+    4: ("🎨 Filament Swap", "AMS is changing the active filament spool.", "info"),
+    6: ("⚠️ Filament Sensor Alert!", "Filament sensor detected runout or a tangled spool.", "error"),
+    8: ("🧪 Flow Calibration", "Running dynamic flow calibration — first layer starts shortly.", "info"),
+    17: ("⏸️ Print Paused", "{printer} was paused.", "warning"),
 }
 
 BAMBU_COLOR_NAMES: dict[str, str] = {
@@ -175,6 +228,10 @@ class ActivePrintSession:
     max_layer: int = 0
     total_layers: int = 0
     max_progress: int = 0
+    max_filament_mm: float = 0.0
+    max_filament_g: float = 0.0
+    driver_type: str = "bambu"
+    mounted_spool_id: int | None = None
     slot_snapshot: dict[tuple[int, int], int] = field(default_factory=dict)
     active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
     parsed_3mf: Parsed3MF | None = None
@@ -192,9 +249,11 @@ class PrinterHub:
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event = asyncio.Event()
+        self._reconnect_event = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._ws_clients: set[Any] = set()
         self._mqtt_client: mqtt.Client | None = None
+        self._active_driver: BasePrinterDriver | None = None
         self._mqtt_payload_lock = asyncio.Lock()
         self._seq_id: int = 1
         self._initial_state_seen: bool = False
@@ -221,6 +280,18 @@ class PrinterHub:
         self.state: dict[str, Any] = {
             "printer_id": None,
             "name": "Bambu Lab A1 Mini",
+            "brand": "Bambu Lab",
+            "driver_type": "bambu",
+            "support_badge": "Verified",
+            "port": 8883,
+            "camera_url": "",
+            "supports_ams": True,
+            "supports_chamber_light": True,
+            "mounted_spool_id": None,
+            "bed_x": 180,
+            "bed_y": 180,
+            "bed_z": 180,
+            "avg_watts": 95,
             "serial_number": "",
             "ip_address": "",
             "model": "A1 Mini",
@@ -235,9 +306,9 @@ class PrinterHub:
             "last_message_at": None,
             "wifi_signal": None,
             "gcode_state": "OFFLINE",
-            "state_pl": "Rozłączona",
+            "state_pl": STATE_EN["OFFLINE"],
             "stage_code": -1,
-            "stage_pl": "Oczekiwanie na połączenie",
+            "stage_pl": "Waiting for connection",
             "nozzle_temp": 0.0,
             "nozzle_target": 0.0,
             "nozzle_2_temp": None,
@@ -251,12 +322,14 @@ class PrinterHub:
             "remaining_minutes": 0,
             "current_layer": 0,
             "total_layers": 0,
+            "filament_used_mm": 0.0,
+            "filament_used_g": 0.0,
             "subtask_name": "",
             "gcode_file": "",
             "subtask_id": "",
             "chamber_light": False,
             "speed_level": 2,
-            "speed_label_pl": SPEED_LEVEL_PL[2],
+            "speed_label_pl": SPEED_LEVEL_EN[2],
             "cooling_fan_pct": 0,
             "heatbreak_fan_pct": 0,
             "aux_fan_pct": 0,
@@ -274,10 +347,28 @@ class PrinterHub:
             "prints_since_pei_wash": 0,
         }
 
-    def _printer_label(self) -> str:
-        return str(self.state.get("name") or self.state.get("model") or "Bambu Lab")
+    def _is_pl(self) -> bool:
+        return str((self._notif_prefs or {}).get("language") or "en").strip().lower() == "pl"
 
-    def _apply_printer_row_to_state(self, printer: Any) -> dict[str, Any]:
+    def _state_label(self, code: str) -> str:
+        tbl = STATE_PL if self._is_pl() else STATE_EN
+        return tbl.get(code, code)
+
+    def _stage_label(self, stg: int, fallback_gstate: str = "IDLE") -> str:
+        tbl = STAGE_PL if self._is_pl() else STAGE_EN
+        return tbl.get(stg, self._state_label(fallback_gstate))
+
+    def _speed_label(self, lvl: int) -> str:
+        tbl = SPEED_LEVEL_PL if self._is_pl() else SPEED_LEVEL_EN
+        return tbl.get(lvl, tbl[2])
+
+    def supports_chamber_light(self) -> bool:
+        return bool(self.state.get("supports_chamber_light", True))
+
+    def _printer_label(self) -> str:
+        return str(self.state.get("name") or self.state.get("model") or "3D Printer")
+
+    def _apply_printer_row_to_state(self, printer: Any, material_hint: str = "PLA") -> dict[str, Any]:
         keys = printer.keys() if hasattr(printer, "keys") else printer
         new_id = int(printer["id"])
         prev_id = self.state.get("printer_id")
@@ -292,9 +383,9 @@ class PrinterHub:
                     "cloud_mqtt_connected": False,
                     "connection_mode": "disconnected",
                     "gcode_state": "OFFLINE",
-                    "state_pl": "Rozłączona",
+                    "state_pl": self._state_label("OFFLINE"),
                     "stage_code": -1,
-                    "stage_pl": "Przełączanie drukarki…",
+                    "stage_pl": "Przełączanie drukarki…" if self._is_pl() else "Switching active printer…",
                     "nozzle_temp": 0.0,
                     "nozzle_target": 0.0,
                     "nozzle_2_temp": None,
@@ -303,6 +394,8 @@ class PrinterHub:
                     "bed_target": 0.0,
                     "chamber_temp": None,
                     "chamber_target": 0.0,
+                    "filament_used_mm": 0.0,
+                    "filament_used_g": 0.0,
                     "aux_fan_pct": 0,
                     "chamber_fan_pct": 0,
                     "hms_alerts": [],
@@ -313,21 +406,73 @@ class PrinterHub:
                 }
             )
 
-        raw_model = printer["model"] if ("model" in keys and printer["model"]) else "A1 Mini"
-        spec = get_printer_spec(raw_model)
-        model_name = spec["model"]
+        drv_type = normalize_driver_type(printer["driver_type"] if ("driver_type" in keys and printer["driver_type"]) else "bambu")
+        badge = get_driver_badge(drv_type)
+        raw_model = str(printer["model"] if ("model" in keys and printer["model"]) else ("A1 Mini" if drv_type == "bambu" else "Klipper")).strip()
+        preset = get_printer_preset_by_model(raw_model)
+
+        if drv_type == "bambu":
+            spec = dict(get_printer_spec(raw_model))
+            model_name = spec["model"]
+            brand = str((printer["brand"] if "brand" in keys else "") or "Bambu Lab").strip() or "Bambu Lab"
+        else:
+            base_spec = dict(get_printer_spec("A1 Mini"))
+            model_name = preset["name"] if preset else raw_model
+            brand = str((printer["brand"] if "brand" in keys else "") or (preset["brand"] if preset else drv_type.title())).strip()
+            spec = {
+                **base_spec,
+                "code": preset["model_code"] if preset else raw_model,
+                "model": model_name,
+                "series": brand,
+                "default_ams_type": "none",
+                "enclosed": False,
+                "chamber_sensor": False,
+                "chamber_heater": False,
+                "dual_nozzle": False,
+                "camera_protocol": "http",
+            }
+
+        bx = int((printer["bed_x"] if ("bed_x" in keys and printer["bed_x"]) else 0) or (preset["bed_x"] if preset else 0) or spec.get("bed_x") or 220)
+        by = int((printer["bed_y"] if ("bed_y" in keys and printer["bed_y"]) else 0) or (preset["bed_y"] if preset else 0) or spec.get("bed_y") or 220)
+        bz = int((printer["bed_z"] if ("bed_z" in keys and printer["bed_z"]) else 0) or (preset["bed_z"] if preset else 0) or spec.get("bed_z") or 250)
+        watts = int((printer["avg_watts"] if ("avg_watts" in keys and printer["avg_watts"]) else 0) or (preset["avg_watts"] if preset else 0) or 120)
+        spec["bed_x"] = bx
+        spec["bed_y"] = by
+        spec["bed_z"] = bz
+        spec["driver_type"] = drv_type
+        spec["support_badge"] = badge
+        spec["brand"] = brand
+
         ams_type = (
             printer["ams_type"]
             if ("ams_type" in keys and printer["ams_type"])
-            else spec.get("default_ams_type", "ams_lite")
+            else ("none" if drv_type != "bambu" else spec.get("default_ams_type", "ams_lite"))
         )
-        ams_count = int(printer["ams_count"]) if ("ams_count" in keys and printer["ams_count"] is not None) else 1
+        if drv_type != "bambu":
+            ams_type = "none"
+        ams_count = int(printer["ams_count"]) if ("ams_count" in keys and printer["ams_count"] is not None) else (1 if drv_type == "bambu" else 0)
         ht_count = int(printer["ht_count"]) if ("ht_count" in keys and printer["ht_count"] is not None) else 0
         ip = str(printer["ip_address"] or "").strip()
         access_code = str(printer["access_code"] or "").strip()
+        api_key = str(printer["api_key"] or "").strip() if "api_key" in keys else ""
+        cam_url = str(printer["camera_url"] or "").strip() if "camera_url" in keys else ""
+        port_val = int(printer["port"] or 0) if ("port" in keys and printer["port"] is not None) else 0
+        mounted_id = int(printer["mounted_spool_id"]) if ("mounted_spool_id" in keys and printer["mounted_spool_id"] is not None) else None
 
         self.state["printer_id"] = new_id
-        self.state["name"] = printer["name"] or f"Bambu Lab {model_name}"
+        self.state["name"] = printer["name"] or (f"Bambu Lab {model_name}" if drv_type == "bambu" else model_name)
+        self.state["brand"] = brand
+        self.state["driver_type"] = drv_type
+        self.state["support_badge"] = badge
+        self.state["port"] = port_val or (8883 if drv_type == "bambu" else (7125 if drv_type == "moonraker" else 80))
+        self.state["camera_url"] = cam_url
+        self.state["supports_ams"] = bool(drv_type == "bambu" and ams_type != "none")
+        self.state["supports_chamber_light"] = bool(drv_type == "bambu")
+        self.state["mounted_spool_id"] = mounted_id
+        self.state["bed_x"] = bx
+        self.state["bed_y"] = by
+        self.state["bed_z"] = bz
+        self.state["avg_watts"] = watts
         self.state["serial_number"] = str(printer["serial_number"] or "").strip()
         self.state["ip_address"] = ip
         self.state["model"] = model_name
@@ -336,18 +481,41 @@ class PrinterHub:
         self.state["ht_count"] = ht_count
         self.state["printer_spec"] = spec
         self.state["dual_nozzle"] = bool(spec.get("dual_nozzle", False))
-        camera_broadcaster.configure(ip, access_code, protocol=spec.get("camera_protocol", "tls_6000"))
+
+        self._active_driver = create_printer_driver(
+            driver_type=drv_type,
+            ip_address=ip,
+            port=port_val,
+            api_key=api_key,
+            access_code=access_code,
+            serial_number=self.state["serial_number"],
+            camera_url=cam_url,
+            model_code=raw_model,
+            material_hint=material_hint,
+            hub=self,
+        )
+        if drv_type == "bambu":
+            camera_broadcaster.configure(ip, access_code, protocol=spec.get("camera_protocol", "tls_6000"))
         return spec
 
     async def reload_active_printer_meta(self) -> None:
         conn = await get_db()
+        mat_hint = "PLA"
         try:
             cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
             printer = await cur.fetchone()
+            if printer:
+                p_keys = printer.keys()
+                msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
+                if msid:
+                    cur_s = await conn.execute("SELECT material FROM spools WHERE id = ?", (int(msid),))
+                    srow = await cur_s.fetchone()
+                    if srow and srow["material"]:
+                        mat_hint = str(srow["material"])
         finally:
             await conn.close()
         if printer:
-            self._apply_printer_row_to_state(printer)
+            self._apply_printer_row_to_state(printer, material_hint=mat_hint)
 
     def register_ws(self, ws: Any) -> None:
         self._ws_clients.add(ws)
@@ -382,6 +550,15 @@ class PrinterHub:
             self.state["prints_since_pei_wash"] = max(
                 0, int(float(self._notif_prefs.get("prints_since_pei_wash") or 0))
             )
+            gstate = str(self.state.get("gcode_state") or "OFFLINE").upper()
+            self.state["state_pl"] = self._state_label(gstate)
+            self.state["speed_label_pl"] = self._speed_label(int(self.state.get("speed_level") or 2))
+            if gstate == "OFFLINE":
+                self.state["stage_pl"] = "Oczekiwanie na połączenie" if self._is_pl() else "Waiting for connection"
+            elif gstate == "IDLE":
+                self.state["stage_pl"] = "Gotowa do druku" if self._is_pl() else "Ready to print"
+            else:
+                self.state["stage_pl"] = self._stage_label(int(self.state.get("stage_code") or -1), gstate)
             return self._notif_prefs
         finally:
             await conn.close()
@@ -420,8 +597,8 @@ class PrinterHub:
         self.state["plate_cleared"] = True
         self.state["finish_ready_to_clear"] = False
         self.state["gcode_state"] = "IDLE"
-        self.state["state_pl"] = "Gotowa"
-        self.state["stage_pl"] = "Gotowa na kolejny wydruk"
+        self.state["state_pl"] = self._state_label("IDLE")
+        self.state["stage_pl"] = "Gotowa na kolejny wydruk" if self._is_pl() else "Ready for next print"
         self.state["progress_pct"] = 0
         self.state["current_layer"] = 0
         self.state["total_layers"] = 0
@@ -499,6 +676,8 @@ class PrinterHub:
             return False
 
     async def set_chamber_light(self, on: bool) -> bool:
+        if not self.supports_chamber_light():
+            return False
         ok = self._publish_command(
             {
                 "system": {
@@ -532,14 +711,12 @@ class PrinterHub:
         )
         if ok:
             self.state["speed_level"] = level
-            self.state["speed_label_pl"] = SPEED_LEVEL_PL[level]
+            self.state["speed_label_pl"] = self._speed_label(level)
             await self.broadcast("state")
         return ok
 
-    async def send_print_action(self, action: str) -> bool:
-        if action not in ("pause", "resume", "stop"):
-            return False
-        return self._publish_command(
+    async def _bambu_print_action(self, action: str) -> tuple[bool, str]:
+        ok = self._publish_command(
             {
                 "print": {
                     "sequence_id": self._next_seq(),
@@ -548,6 +725,33 @@ class PrinterHub:
                 }
             }
         )
+        return ok, ("MQTT command sent" if ok else "Bambu MQTT disconnected")
+
+    async def send_print_action(self, action: str) -> bool:
+        if action not in ("pause", "resume", "stop"):
+            return False
+        if self.state.get("printer_id") is None or self._active_driver is None:
+            await self.reload_active_printer_meta()
+        drv_type = str(self.state.get("driver_type") or "bambu").lower()
+        if drv_type == "bambu":
+            ok, _ = await self._bambu_print_action(action)
+            return ok
+        if self._active_driver is None:
+            return False
+        fn = getattr(self._active_driver, action, None)
+        if fn is None:
+            return False
+        ok, _msg = await fn()
+        if ok:
+            asyncio.create_task(self.poll_rest_driver_once())
+        return bool(ok)
+
+    async def get_camera_snapshot(self) -> bytes | None:
+        if self.state.get("printer_id") is None or self._active_driver is None:
+            await self.reload_active_printer_meta()
+        if self._active_driver is None:
+            return None
+        return await self._active_driver.get_camera_snapshot()
 
     async def send_workshop_preset(self, preset: str) -> dict[str, Any]:
         """Safe workshop temperature / homing presets — strictly blocked during active printing!"""
@@ -600,6 +804,7 @@ class PrinterHub:
                 pass
 
     async def force_reconnect(self) -> None:
+        self._reconnect_event.set()
         self._disconnect_mqtt()
 
     def _disconnect_mqtt(self) -> None:
@@ -638,21 +843,41 @@ class PrinterHub:
     async def _connection_supervisor(self) -> None:
         auth_fail_streak = 0
         while not self._stop_event.is_set():
+            self._reconnect_event.clear()
             conn = await get_db()
+            mat_hint = "PLA"
             try:
                 cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
                 printer = await cur.fetchone()
                 settings = await get_all_settings(conn)
                 self._notif_prefs = settings
                 self._prefs_loaded_mono = time.monotonic()
+                if printer:
+                    p_keys = printer.keys()
+                    msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
+                    if msid:
+                        cur_s = await conn.execute("SELECT material FROM spools WHERE id = ?", (int(msid),))
+                        srow = await cur_s.fetchone()
+                        if srow and srow["material"]:
+                            mat_hint = str(srow["material"])
             finally:
                 await conn.close()
 
-            if not printer or not printer["serial_number"]:
+            if not printer:
                 await asyncio.sleep(5.0)
                 continue
 
-            self._apply_printer_row_to_state(printer)
+            self._apply_printer_row_to_state(printer, material_hint=mat_hint)
+            drv_type = str(self.state.get("driver_type") or "bambu").lower()
+
+            if drv_type != "bambu":
+                await self._run_rest_driver_polling_loop()
+                continue
+
+            if not printer["serial_number"]:
+                await asyncio.sleep(5.0)
+                continue
+
             ip = (printer["ip_address"] or "").strip()
             access_code = (printer["access_code"] or "").strip()
             serial = printer["serial_number"].strip()
@@ -660,7 +885,7 @@ class PrinterHub:
             if ip and access_code:
                 rc_reason = await self._run_single_mqtt_session(
                     host=ip,
-                    port=8883,
+                    port=int(self.state.get("port") or 8883),
                     username="bblp",
                     password=access_code,
                     serial=serial,
@@ -668,6 +893,8 @@ class PrinterHub:
                 )
                 if self._stop_event.is_set():
                     break
+                if self._reconnect_event.is_set():
+                    continue
                 if rc_reason == "auth_failed":
                     auth_fail_streak += 1
                     logger.warning("LAN MQTT auth rejected on %s — attempting Cloud Access Code refresh...", ip)
@@ -681,7 +908,7 @@ class PrinterHub:
             cloud_token = settings.get("bambu_cloud_token") or ""
             cloud_uid = settings.get("bambu_cloud_uid") or ""
             region = settings.get("bambu_cloud_region") or "global"
-            if cloud_token and cloud_uid and not self._stop_event.is_set():
+            if cloud_token and cloud_uid and not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 await self._run_single_mqtt_session(
                     host=get_cloud_mqtt_host(region),
                     port=8883,
@@ -692,8 +919,130 @@ class PrinterHub:
                     max_duration_sec=180.0 if ip else None,
                 )
 
-            if not self._stop_event.is_set():
+            if not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 await asyncio.sleep(5.0 if auth_fail_streak < 3 else 15.0)
+
+    async def _run_rest_driver_polling_loop(self) -> None:
+        while not self._stop_event.is_set() and not self._reconnect_event.is_set():
+            await self.poll_rest_driver_once()
+            gstate = str(self.state.get("gcode_state") or "OFFLINE").upper()
+            interval = 2.5 if gstate in ("RUNNING", "PAUSE", "PREPARE") else 5.0
+            try:
+                await asyncio.wait_for(self._reconnect_event.wait(), timeout=interval)
+                break
+            except asyncio.TimeoutError:
+                pass
+
+    async def poll_rest_driver_once(self) -> dict[str, Any]:
+        """Poll Moonraker / PrusaLink / OctoPrint driver once and drive full session & deduction lifecycle."""
+        if self._active_driver is None:
+            await self.reload_active_printer_meta()
+        drv = self._active_driver
+        if drv is None or drv.driver_type == "bambu":
+            return self.state
+
+        # Refresh mounted spool material hint before querying mm->g math
+        conn = await get_db()
+        try:
+            cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+            prow = await cur_p.fetchone()
+            if prow:
+                p_keys = prow.keys()
+                msid = prow["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
+                self.state["mounted_spool_id"] = int(msid) if msid is not None else None
+                sp_row = None
+                if msid is not None:
+                    cur_s = await conn.execute("SELECT material FROM spools WHERE id = ? AND archived = 0", (int(msid),))
+                    sp_row = await cur_s.fetchone()
+                if sp_row is None:
+                    sp_row = await resolve_spool_for_slot(conn, int(prow["id"]), EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+                if sp_row and sp_row["material"]:
+                    drv.material_hint = str(sp_row["material"])
+        finally:
+            await conn.close()
+
+        tel = await drv.get_status()
+        async with self._mqtt_payload_lock:
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            if not tel.online:
+                self.state["lan_connected"] = False
+                self.state["connection_mode"] = "disconnected"
+                self.state["gcode_state"] = "OFFLINE"
+                self.state["state_pl"] = self._state_label("OFFLINE")
+                self.state["stage_pl"] = tel.error_message or (
+                    "Brak połączenia z drukarką" if self._is_pl() else "Printer unreachable"
+                )
+                self._last_running_tick_mono = None
+                await self.broadcast("state")
+                return self.state
+
+            self.state["lan_connected"] = True
+            self.state["connection_mode"] = drv.driver_type
+            self.state["last_message_at"] = now_iso
+            if tel.firmware_version:
+                self.state["firmware_version"] = tel.firmware_version
+
+            self.state["nozzle_temp"] = tel.nozzle_temp
+            self.state["nozzle_target"] = tel.nozzle_target
+            self.state["bed_temp"] = tel.bed_temp
+            self.state["bed_target"] = tel.bed_target
+            self.state["chamber_temp"] = tel.chamber_temp
+            self.state["progress_pct"] = tel.progress_pct
+            self.state["current_layer"] = tel.layer
+            self.state["total_layers"] = tel.total_layers
+            self.state["remaining_minutes"] = tel.remaining_minutes
+            self.state["filament_used_mm"] = tel.filament_used_mm
+            self.state["filament_used_g"] = tel.filament_used_g
+            if tel.job_name:
+                self.state["subtask_name"] = tel.job_name
+            if tel.gcode_file:
+                self.state["gcode_file"] = tel.gcode_file
+
+            if self.state.get("plate_cleared") and tel.state in ("PREPARE", "RUNNING", "PAUSE"):
+                self.state["plate_cleared"] = False
+                self.state["finish_ready_to_clear"] = False
+                self._cleared_subtask = ""
+
+            new_state = tel.state
+            prev_state = self._last_gcode_state
+            self.state["gcode_state"] = new_state
+            self.state["state_pl"] = self._state_label(new_state)
+            if new_state == "IDLE":
+                self.state["stage_pl"] = "Gotowa do druku" if self._is_pl() else "Ready to print"
+            elif new_state == "RUNNING":
+                self.state["stage_pl"] = "Drukowanie" if self._is_pl() else "Printing"
+            elif new_state == "PAUSE":
+                self.state["stage_pl"] = "Wstrzymano" if self._is_pl() else "Paused"
+            elif new_state == "FINISH":
+                if self.state.get("subtask_name"):
+                    self.state["last_finished_title"] = self.state["subtask_name"]
+                self.state["stage_pl"] = "Wydruk ukończony" if self._is_pl() else "Print finished"
+            elif new_state == "FAILED":
+                self.state["stage_pl"] = "Wydruk przerwany" if self._is_pl() else "Print stopped"
+
+            # Record peak filament usage BEFORE state transition finalizes a cancelled/finished session!
+            if self._active_session is not None and not self._active_session.finalized:
+                if tel.filament_used_mm > self._active_session.max_filament_mm:
+                    self._active_session.max_filament_mm = tel.filament_used_mm
+                if tel.filament_used_g > self._active_session.max_filament_g:
+                    self._active_session.max_filament_g = tel.filament_used_g
+
+            if new_state != prev_state or not self._initial_state_seen:
+                await self._on_gcode_state_update(prev_state, new_state)
+                self._last_gcode_state = new_state
+                self._initial_state_seen = True
+                if self._active_session is not None and not self._active_session.finalized:
+                    if tel.filament_used_mm > self._active_session.max_filament_mm:
+                        self._active_session.max_filament_mm = tel.filament_used_mm
+                    if tel.filament_used_g > self._active_session.max_filament_g:
+                        self._active_session.max_filament_g = tel.filament_used_g
+            elif self._active_session is not None:
+                await self._update_active_session_metrics()
+
+            await self._tick_runtime_counter()
+            await self._check_bed_cooldown()
+            await self.broadcast("state")
+            return self.state
 
     async def _run_single_mqtt_session(
         self,
@@ -787,8 +1136,8 @@ class PrinterHub:
         self.state["connection_mode"] = mode
         if self.state["gcode_state"] == "OFFLINE":
             self.state["gcode_state"] = "IDLE"
-            self.state["state_pl"] = STATE_PL["IDLE"]
-            self.state["stage_pl"] = "Połączono"
+            self.state["state_pl"] = self._state_label("IDLE")
+            self.state["stage_pl"] = "Połączono" if self._is_pl() else "Connected"
         asyncio.create_task(self.broadcast("state"))
 
     def _mark_disconnected(self) -> None:
@@ -980,7 +1329,7 @@ class PrinterHub:
                 slvl = int(pr["spd_lvl"])
                 if slvl in SPEED_LEVEL_PL:
                     self.state["speed_level"] = slvl
-                    self.state["speed_label_pl"] = SPEED_LEVEL_PL[slvl]
+                    self.state["speed_label_pl"] = self._speed_label(slvl)
             except (ValueError, TypeError):
                 pass
         if "cooling_fan_speed" in pr:
@@ -1024,7 +1373,7 @@ class PrinterHub:
                 if stg != self.state["stage_code"]:
                     stage_changed_to = stg
                 self.state["stage_code"] = stg
-                self.state["stage_pl"] = STAGE_PL.get(stg, STATE_PL.get(self.state["gcode_state"], "Praca"))
+                self.state["stage_pl"] = self._stage_label(stg, self.state["gcode_state"])
             except (ValueError, TypeError):
                 pass
 
@@ -1034,19 +1383,19 @@ class PrinterHub:
             new_state = incoming_gstate
             prev_state = self._last_gcode_state
             self.state["gcode_state"] = new_state
-            self.state["state_pl"] = STATE_PL.get(new_state, new_state)
+            self.state["state_pl"] = self._state_label(new_state)
             if new_state in ("FINISH", "IDLE", "FAILED"):
                 self.state["remaining_minutes"] = 0
                 self.state["cooling_fan_pct"] = 0
             if new_state == "IDLE":
-                self.state["stage_pl"] = "Gotowa do druku"
+                self.state["stage_pl"] = "Gotowa do druku" if self._is_pl() else "Ready to print"
                 self.state["finish_ready_to_clear"] = False
             elif new_state == "FINISH":
                 if self.state.get("subtask_name"):
                     self.state["last_finished_title"] = self.state["subtask_name"]
-                self.state["stage_pl"] = "Wydruk ukończony"
+                self.state["stage_pl"] = "Wydruk ukończony" if self._is_pl() else "Print finished"
             elif new_state == "FAILED":
-                self.state["stage_pl"] = "Wydruk przerwany"
+                self.state["stage_pl"] = "Wydruk przerwany" if self._is_pl() else "Print stopped"
                 self.state["finish_ready_to_clear"] = False
 
             await self._on_gcode_state_update(prev_state, new_state)
@@ -1065,8 +1414,8 @@ class PrinterHub:
         # Keep clean terminal state & plate_cleared view consistent across periodic MQTT reports
         if self.state.get("plate_cleared"):
             self.state["gcode_state"] = "IDLE"
-            self.state["state_pl"] = "Gotowa"
-            self.state["stage_pl"] = "Gotowa na kolejny wydruk"
+            self.state["state_pl"] = self._state_label("IDLE")
+            self.state["stage_pl"] = "Gotowa na kolejny wydruk" if self._is_pl() else "Ready for next print"
             self.state["progress_pct"] = 0
             self.state["current_layer"] = 0
             self.state["total_layers"] = 0
@@ -1083,7 +1432,9 @@ class PrinterHub:
                 if self.state.get("subtask_name"):
                     self.state["last_finished_title"] = self.state["subtask_name"]
                 if float(self.state.get("bed_temp") or 0.0) <= target_c_now:
-                    self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+                    self.state["stage_pl"] = (
+                        "Wydruk gotowy — zdejmij ze stołu" if self._is_pl() else "Print ready — remove from build plate"
+                    )
                     self.state["finish_ready_to_clear"] = auto_clr
                 else:
                     self.state["finish_ready_to_clear"] = False
@@ -1095,15 +1446,16 @@ class PrinterHub:
 
     async def _check_stage_notification(self, stg: int) -> None:
         sess = self._active_session
-        if sess is None or stg in sess.notified_stages or stg not in NOTIFY_STAGE_MESSAGES:
+        msg_tbl = NOTIFY_STAGE_MESSAGES if self._is_pl() else NOTIFY_STAGE_MESSAGES_EN
+        if sess is None or stg in sess.notified_stages or stg not in msg_tbl:
             return
         prefs = await self._get_prefs()
         if (prefs.get("notify_stage_changes") or "true").lower() != "true":
             return
 
         sess.notified_stages.add(stg)
-        title_short, msg_tpl, sev = NOTIFY_STAGE_MESSAGES[stg]
-        job = sess.subtask_name or "Aktywny wydruk"
+        title_short, msg_tpl, sev = msg_tbl[stg]
+        job = sess.subtask_name or ("Aktywny wydruk" if self._is_pl() else "Active print")
         await emit_notification(
             category="stage",
             severity=sev,
@@ -1124,6 +1476,7 @@ class PrinterHub:
             return
 
         prefs = await self._get_prefs()
+        is_pl = self._is_pl()
         target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
         self._bed_cooldown_target_c = target_c
         self.state["bed_cooldown_target"] = target_c
@@ -1133,17 +1486,23 @@ class PrinterHub:
             self._bed_cooldown_armed = False
             self.state["bed_cooldown_waiting"] = False
             if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
-                self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+                self.state["stage_pl"] = (
+                    "Wydruk gotowy — zdejmij ze stołu" if is_pl else "Print ready — remove from build plate"
+                )
                 self.state["finish_ready_to_clear"] = (
                     prefs.get("auto_clear_finished_after_cooldown") or "true"
                 ).lower() == "true"
             if (prefs.get("notify_bed_cooled") or "true").lower() == "true":
-                job = self._bed_cooldown_title or self.state.get("last_finished_title") or "ostatni wydruk"
+                job = self._bed_cooldown_title or self.state.get("last_finished_title") or ("ostatni wydruk" if is_pl else "finished print")
                 await emit_notification(
                     category="bed_cooled",
                     severity="success",
-                    title=f"❄️ Stół wystygł ({bed_c:.1f}°C)!",
-                    body=f"Możesz bezpiecznie zdjąć „{job}” z płyty PEI — model powinien sam lekko odejść.",
+                    title=(f"❄️ Stół wystygł ({bed_c:.1f}°C)!" if is_pl else f"❄️ Build Plate Cooled ({bed_c:.1f}°C)!"),
+                    body=(
+                        f"Możesz bezpiecznie zdjąć „{job}” z płyty PEI — model powinien sam lekko odejść."
+                        if is_pl
+                        else f"Safe to remove '{job}' from the build plate — part should release cleanly."
+                    ),
                     broadcast_ws_cb=self.broadcast_raw,
                 )
 
@@ -1384,6 +1743,8 @@ class PrinterHub:
         cur_layer = int(self.state["current_layer"] or 0)
         tot_layers = int(self.state["total_layers"] or 0)
         pct = int(self.state["progress_pct"] or 0)
+        cur_mm = float(self.state.get("filament_used_mm") or 0.0)
+        cur_g = float(self.state.get("filament_used_g") or 0.0)
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer
@@ -1391,6 +1752,10 @@ class PrinterHub:
             sess.total_layers = tot_layers
         if pct > sess.max_progress:
             sess.max_progress = pct
+        if cur_mm > sess.max_filament_mm:
+            sess.max_filament_mm = cur_mm
+        if cur_g > sess.max_filament_g:
+            sess.max_filament_g = cur_g
         if self.state["subtask_name"] and not sess.subtask_name:
             sess.subtask_name = self.state["subtask_name"]
         if self.state["gcode_file"] and not sess.gcode_file:
@@ -1398,12 +1763,17 @@ class PrinterHub:
         if self.state["subtask_id"] and not sess.subtask_id:
             sess.subtask_id = self.state["subtask_id"]
 
-        if not sess.ftps_attempted and (sess.subtask_name or sess.gcode_file):
+        if (
+            self.state.get("driver_type", "bambu") == "bambu"
+            and not sess.ftps_attempted
+            and (sess.subtask_name or sess.gcode_file)
+        ):
             sess.ftps_attempted = True
             asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
 
         prefs = await self._get_prefs()
-        job = sess.subtask_name or "Wydruk"
+        is_pl = self._is_pl()
+        job = sess.subtask_name or ("Wydruk" if is_pl else "Print job")
 
         if not sess.wet_spool_checked and self.state["active_slot"]:
             sess.wet_spool_checked = True
@@ -1422,8 +1792,12 @@ class PrinterHub:
                 await emit_notification(
                     category="stage",
                     severity="info",
-                    title=f"🟢 Pierwsza warstwa — {job}",
-                    body=f"Rozpoczęto nakładanie warstwy {tot_txt}. Dobry moment, aby sprawdzić przyczepność do stołu!",
+                    title=(f"🟢 Pierwsza warstwa — {job}" if is_pl else f"🟢 First Layer — {job}"),
+                    body=(
+                        f"Rozpoczęto nakładanie warstwy {tot_txt}. Dobry moment, aby sprawdzić przyczepność do stołu!"
+                        if is_pl
+                        else f"Started printing layer {tot_txt}. Good time to verify first-layer bed adhesion!"
+                    ),
                     broadcast_ws_cb=self.broadcast_raw,
                 )
 
@@ -1432,13 +1806,21 @@ class PrinterHub:
                 if pct >= m and m not in sess.notified_milestones:
                     sess.notified_milestones.add(m)
                     rem_min = int(self.state.get("remaining_minutes") or 0)
-                    eta_str = f", pozostało ok. {rem_min} min" if rem_min > 0 else ""
-                    layer_str = f"warstwa {cur_layer}/{tot_layers}" if tot_layers > 0 else f"postęp {pct}%"
+                    if is_pl:
+                        eta_str = f", pozostało ok. {rem_min} min" if rem_min > 0 else ""
+                        layer_str = f"warstwa {cur_layer}/{tot_layers}" if tot_layers > 0 else f"postęp {pct}%"
+                        title_txt = f"⏳ Postęp wydruku: {m}% — {job}"
+                        body_txt = f"Ukończono {pct}% ({layer_str}{eta_str})."
+                    else:
+                        eta_str = f", ~{rem_min} min left" if rem_min > 0 else ""
+                        layer_str = f"layer {cur_layer}/{tot_layers}" if tot_layers > 0 else f"{pct}% complete"
+                        title_txt = f"⏳ Print Progress: {m}% — {job}"
+                        body_txt = f"Completed {pct}% ({layer_str}{eta_str})."
                     await emit_notification(
                         category="stage",
                         severity="info",
-                        title=f"⏳ Postęp wydruku: {m}% — {job}",
-                        body=f"Ukończono {pct}% ({layer_str}{eta_str}).",
+                        title=title_txt,
+                        body=body_txt,
                         broadcast_ws_cb=self.broadcast_raw,
                     )
 
@@ -1458,14 +1840,22 @@ class PrinterHub:
             return
         ev = evaluate_spool_drying(spool, prefs, is_mounted_in_ams=(ams_id not in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)))
         if ev["needs_drying"]:
+            is_pl = self._is_pl()
             slot_lbl = format_slot_label(ams_id, slot_id, self.state.get("ams_type", "ams_lite"))
             await emit_notification(
                 category="drying",
                 severity="warning",
-                title=f"💧 Szpula w {slot_lbl} może być wilgotna!",
+                title=(
+                    f"💧 Szpula w {slot_lbl} może być wilgotna!"
+                    if is_pl
+                    else f"💧 Spool in {slot_lbl} may need drying!"
+                ),
                 body=(
                     f"Drukujesz „{job_title}” z {spool['brand']} {spool['material']} {spool['color_name']} "
                     f"({ev['label_pl']}). Zalecane suszenie: {ev['recommended_temp_c']}°C przez {ev['recommended_hours']:.0f} godz."
+                    if is_pl
+                    else f"Printing '{job_title}' with {spool['brand']} {spool['material']} {spool['color_name']} "
+                    f"({ev['label_pl']}). Recommended drying: {ev['recommended_temp_c']}°C for {ev['recommended_hours']:.0f}h."
                 ),
                 broadcast_ws_cb=self.broadcast_raw,
             )
@@ -1527,13 +1917,18 @@ class PrinterHub:
                 await self._update_active_session_metrics()
             if new_state == "PAUSE" and prev_state != "PAUSE" and self._initial_state_seen:
                 prefs = await self._get_prefs()
+                is_pl = self._is_pl()
                 if (prefs.get("notify_stage_changes") or "true").lower() == "true":
-                    job = (self._active_session.subtask_name if self._active_session else "") or "Wydruk"
+                    job = (self._active_session.subtask_name if self._active_session else "") or ("Wydruk" if is_pl else "Print job")
                     await emit_notification(
                         category="stage",
                         severity="warning",
-                        title=f"⏸️ Wstrzymano wydruk — {job}",
-                        body=f"Etap: {self.state['stage_pl']} (warstwa {self.state['current_layer']}/{self.state['total_layers']}).",
+                        title=(f"⏸️ Wstrzymano wydruk — {job}" if is_pl else f"⏸️ Print Paused — {job}"),
+                        body=(
+                            f"Etap: {self.state['stage_pl']} (warstwa {self.state['current_layer']}/{self.state['total_layers']})."
+                            if is_pl
+                            else f"Stage: {self.state['stage_pl']} (layer {self.state['current_layer']}/{self.state['total_layers']})."
+                        ),
                         broadcast_ws_cb=self.broadcast_raw,
                     )
         elif new_state in terminal_states:
@@ -1562,8 +1957,9 @@ class PrinterHub:
                         ).lower() == "true"
 
     async def _start_print_session(self, attaching_mid_print: bool = False) -> None:
-        if not attaching_mid_print:
-            # Zero out previous print values immediately so old 100% never triggers 25/50/75% or max_progress=100!
+        drv_type = str(self.state.get("driver_type") or "bambu").lower()
+        if not attaching_mid_print and drv_type == "bambu":
+            # Zero out previous Bambu MQTT print values immediately so old 100% never triggers 25/50/75% or max_progress=100!
             self.state["progress_pct"] = 0
             self.state["current_layer"] = 0
             self.state["total_layers"] = 0
@@ -1571,9 +1967,14 @@ class PrinterHub:
             self.state["plate_cleared"] = False
             self.state["finish_ready_to_clear"] = False
             self._cleared_subtask = ""
+        elif not attaching_mid_print:
+            self.state["plate_cleared"] = False
+            self.state["finish_ready_to_clear"] = False
+            self._cleared_subtask = ""
 
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         existing_started_at: str | None = None
+        is_pl = self._is_pl()
         conn = await get_db()
         try:
             printer_id = self.state.get("printer_id")
@@ -1584,7 +1985,8 @@ class PrinterHub:
             rows = await cur.fetchall()
             snapshot = {(int(r["ams_id"]), int(r["slot_id"])): int(r["spool_id"]) for r in rows}
 
-            title = self.state["subtask_name"] or self.state["gcode_file"] or "Aktywny wydruk"
+            default_job_lbl = "Aktywny wydruk" if is_pl else "Active Print"
+            title = self.state["subtask_name"] or self.state["gcode_file"] or default_job_lbl
             subtask_id = self.state["subtask_id"] or None
             cur_norm = _norm_title(self.state["subtask_name"]) or _norm_title(self.state["gcode_file"])
 
@@ -1623,20 +2025,24 @@ class PrinterHub:
                 r_norm = _norm_title(r_act["title"]) or _norm_title(r_act["filename"])
                 same_job = bool(
                     (cur_norm and r_norm and cur_norm == r_norm)
-                    or (attaching_mid_print and existing_id is None and (not cur_norm or r_act["title"] == "Aktywny wydruk"))
+                    or (
+                        attaching_mid_print
+                        and existing_id is None
+                        and (not cur_norm or r_act["title"] in ("Aktywny wydruk", "Active Print"))
+                    )
                 )
                 if existing_id is None and same_job:
                     existing_id = rid
                     existing_thumb = r_act["thumbnail_file"]
                     existing_started_at = r_act["started_at"]
                 else:
-                    # Never overwrite an old 'printing' row belonging to another subtask_name!
                     orphan_status = "completed" if float(r_act["filament_grams"] or 0.0) > 0 else "failed"
                     await conn.execute(
                         "UPDATE prints SET status = ?, completed_at = COALESCE(completed_at, ?) WHERE id = ?",
                         (orphan_status, now_iso, rid),
                     )
 
+            src_tag = drv_type if drv_type != "bambu" else ("lan" if self.state["lan_connected"] else "cloud")
             if existing_id is None:
                 cur3 = await conn.execute(
                     """
@@ -1649,7 +2055,7 @@ class PrinterHub:
                         printer_id,
                         title,
                         self.state["gcode_file"] or "",
-                        "lan" if self.state["lan_connected"] else "cloud",
+                        src_tag,
                         subtask_id if subtask_id != "0" else None,
                         now_iso,
                     ),
@@ -1659,9 +2065,11 @@ class PrinterHub:
         finally:
             await conn.close()
 
-        cur_pct = int(self.state["progress_pct"] or 0) if attaching_mid_print else 0
-        cur_layer = int(self.state["current_layer"] or 0) if attaching_mid_print else 0
-        tot_layers = int(self.state["total_layers"] or 0) if attaching_mid_print else 0
+        cur_pct = int(self.state["progress_pct"] or 0) if (attaching_mid_print or drv_type != "bambu") else 0
+        cur_layer = int(self.state["current_layer"] or 0) if (attaching_mid_print or drv_type != "bambu") else 0
+        tot_layers = int(self.state["total_layers"] or 0) if (attaching_mid_print or drv_type != "bambu") else 0
+        cur_mm = float(self.state.get("filament_used_mm") or 0.0) if drv_type != "bambu" else 0.0
+        cur_g = float(self.state.get("filament_used_g") or 0.0) if drv_type != "bambu" else 0.0
         already_passed = {m for m in (25, 50, 75) if cur_pct >= m} if attaching_mid_print else set()
         sess_started_iso = str(existing_started_at) if existing_started_at else now_iso
 
@@ -1675,6 +2083,10 @@ class PrinterHub:
             max_layer=cur_layer,
             total_layers=tot_layers,
             max_progress=cur_pct,
+            max_filament_mm=cur_mm,
+            max_filament_g=cur_g,
+            driver_type=drv_type,
+            mounted_spool_id=self.state.get("mounted_spool_id"),
             slot_snapshot=snapshot,
             thumbnail_file=existing_thumb,
             notified_layer1=(attaching_mid_print and cur_layer >= 1),
@@ -1688,20 +2100,25 @@ class PrinterHub:
         self._active_session = sess
         self._bed_cooldown_armed = False
         self.state["bed_cooldown_waiting"] = False
-        logger.info("Started tracking print session #%s: '%s'", existing_id, sess.subtask_name or sess.gcode_file)
+        logger.info("Started tracking print session #%s (%s): '%s'", existing_id, drv_type, sess.subtask_name or sess.gcode_file)
 
         if not attaching_mid_print:
             prefs = await self._get_prefs()
             if (prefs.get("notify_stage_changes") or "true").lower() == "true":
+                job_lbl = sess.subtask_name or ("Nowy wydruk" if is_pl else "New print job")
                 await emit_notification(
                     category="stage",
                     severity="info",
-                    title=f"🚀 Rozpoczęto zadanie — {sess.subtask_name or 'Nowy wydruk'}",
-                    body=f"Drukarka {self._printer_label()} rozpoczęła przygotowanie do druku.",
+                    title=(f"🚀 Rozpoczęto zadanie — {job_lbl}" if is_pl else f"🚀 Print Started — {job_lbl}"),
+                    body=(
+                        f"Drukarka {self._printer_label()} rozpoczęła przygotowanie do druku."
+                        if is_pl
+                        else f"{self._printer_label()} started preparing the print job."
+                    ),
                     broadcast_ws_cb=self.broadcast_raw,
                 )
 
-        if sess.subtask_name or sess.gcode_file:
+        if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file):
             sess.ftps_attempted = True
             asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
 
@@ -1785,7 +2202,8 @@ class PrinterHub:
             duration_sec = mono_dur
         printer_id = self.state.get("printer_id")
 
-        if sess.parsed_3mf is None and (sess.subtask_name or sess.gcode_file):
+        drv_type = str(sess.driver_type or self.state.get("driver_type") or "bambu").lower()
+        if drv_type == "bambu" and sess.parsed_3mf is None and (sess.subtask_name or sess.gcode_file):
             await self._fetch_and_parse_active_3mf(sess)
 
         # Preserve .3mf in ARCHIVES_DIR so user can re-download it later
@@ -1800,34 +2218,44 @@ class PrinterHub:
             except Exception:
                 pass
 
-        # Capture finish camera snapshot if enabled
+        # Capture finish camera snapshot if enabled (works across Bambu TLS/RTSPS & Moonraker/PrusaLink/OctoPrint HTTP!)
         finish_photo: str | None = None
         prefs = await self._get_prefs()
+        is_pl = self._is_pl()
         if (prefs.get("auto_finish_photo") or "true").lower() == "true" and sess.print_db_id:
-            conn_p = await get_db()
-            try:
-                cur_p = await conn_p.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (printer_id,))
-                prow = await cur_p.fetchone()
-            finally:
-                await conn_p.close()
-            if prow and prow["ip_address"] and prow["access_code"]:
-                cam_proto = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
-                finish_photo = await camera_broadcaster.save_finish_photo(
-                    prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
-                )
+            if drv_type == "bambu":
+                conn_p = await get_db()
+                try:
+                    cur_p = await conn_p.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (printer_id,))
+                    prow = await cur_p.fetchone()
+                finally:
+                    await conn_p.close()
+                if prow and prow["ip_address"] and prow["access_code"]:
+                    cam_proto = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
+                    finish_photo = await camera_broadcaster.save_finish_photo(
+                        prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
+                    )
+            else:
+                snap_bytes = await self.get_camera_snapshot()
+                if snap_bytes:
+                    ensure_dirs()
+                    fname = f"finish_{int(sess.print_db_id)}.jpg"
+                    (PHOTOS_DIR / fname).write_bytes(snap_bytes)
+                    finish_photo = fname
 
         total_g = 0.0
         total_cost = 0.0
-        final_title = sess.subtask_name or "Wydruk"
+        final_title = sess.subtask_name or ("Wydruk" if is_pl else "Print job")
         low_spool_warnings: list[str] = []
 
         conn = await get_db()
         try:
             settings = await get_all_settings(conn)
             self._notif_prefs = settings
+            is_pl = self._is_pl()
             default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
             energy_rate = get_effective_energy_rate(settings)
-            avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+            avg_watts = float(self.state.get("avg_watts") or settings.get("printer_avg_watts") or 95.0)
             low_thresh_g = max(0.0, float(settings.get("low_spool_threshold_g") or 100.0))
 
             cur_pr_row = await conn.execute(
@@ -1901,12 +2329,12 @@ class PrinterHub:
                             "spool_id": spool["id"] if spool else None,
                             "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
                             if spool
-                            else "Nieprzypisana szpula",
+                            else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
                             "cost_pln": c_pln,
                         }
                     )
 
-                final_title = parsed.title or sess.subtask_name or "Wydruk"
+                final_title = parsed.title or sess.subtask_name or ("Wydruk" if is_pl else "Print job")
                 await conn.execute(
                     """
                     UPDATE prints
@@ -1981,17 +2409,149 @@ class PrinterHub:
                                     low_spool_warnings.append(
                                         f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
                                     )
-                logger.info("Finalized LAN/FTPS print '%s' (%s): %.2fg, %.2f PLN", final_title, outcome, total_g, total_cost)
+                logger.info("Finalized LAN/FTPS print '%s' (%s): %.2fg, %.2f", final_title, outcome, total_g, total_cost)
             else:
-                await conn.execute(
-                    """
-                    UPDATE prints
-                    SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost_pln = ?,
-                        photo_file = COALESCE(?, photo_file), completed_at = ?
-                    WHERE id = ? AND grams_deducted = 0
-                    """,
-                    (outcome, eff_dur, e_kwh, e_pln, finish_photo, now_iso, sess.print_db_id),
-                )
+                # Single-spool / Non-AMS / Moonraker / PrusaLink / OctoPrint exact mm->g deduction on finish OR cancel!
+                used_mm = max(sess.max_filament_mm, float(self.state.get("filament_used_mm") or 0.0))
+                fallback_g = max(sess.max_filament_g, float(self.state.get("filament_used_g") or 0.0))
+
+                spool = None
+                msid = self.state.get("mounted_spool_id") or sess.mounted_spool_id
+                if printer_id and not msid:
+                    cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
+                    r_ms = await cur_ms.fetchone()
+                    if r_ms and r_ms["mounted_spool_id"] is not None:
+                        msid = int(r_ms["mounted_spool_id"])
+                if msid:
+                    cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
+                    spool = await cur_sp_m.fetchone()
+                if spool is None and printer_id:
+                    spool = await resolve_spool_for_slot(conn, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+
+                mat_type = str(spool["material"] or "PLA") if spool else "PLA"
+                col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
+                g_used = mm_to_grams(used_mm, mat_type) if used_mm > 0.0 else round(fallback_g, 2)
+
+                if g_used > 0.0:
+                    cost_kg = (
+                        float(spool["cost_per_kg"])
+                        if (spool is not None and spool["cost_per_kg"] is not None)
+                        else default_cost_kg
+                    )
+                    total_g = g_used
+                    total_cost = round((g_used / 1000.0) * cost_kg, 2)
+                    breakdown_single = [
+                        {
+                            "ams_id": EXTERNAL_AMS_ID,
+                            "slot_id": EXTERNAL_SLOT_ID,
+                            "slot_label": "Zamontowana szpula" if is_pl else "Mounted Spool",
+                            "grams": g_used,
+                            "length_mm": round(used_mm, 1),
+                            "filament_type": mat_type,
+                            "color": col_hex,
+                            "spool_id": int(spool["id"]) if spool else None,
+                            "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                            if spool
+                            else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
+                            "cost_pln": total_cost,
+                        }
+                    ]
+                    await conn.execute(
+                        """
+                        UPDATE prints
+                        SET title = ?,
+                            status = ?,
+                            filament_grams = ?,
+                            filament_type = ?,
+                            filament_color = ?,
+                            cost_pln = ?,
+                            duration_seconds = ?,
+                            energy_kwh = ?,
+                            energy_cost_pln = ?,
+                            photo_file = COALESCE(?, photo_file),
+                            grams_deducted = 1,
+                            slot_breakdown_json = ?,
+                            completed_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            final_title,
+                            outcome,
+                            total_g,
+                            mat_type,
+                            col_hex,
+                            total_cost,
+                            eff_dur,
+                            e_kwh,
+                            e_pln,
+                            finish_photo,
+                            json.dumps(breakdown_single, ensure_ascii=False),
+                            now_iso,
+                            sess.print_db_id,
+                        ),
+                    )
+                    if spool is not None:
+                        sp_id = int(spool["id"])
+                        await conn.execute(
+                            """
+                            UPDATE spools
+                            SET weight_used = ROUND(weight_used + ?, 2),
+                                last_used_at = ?,
+                                updated_at = datetime('now')
+                            WHERE id = ?
+                            """,
+                            (g_used, now_iso, sp_id),
+                        )
+                        await conn.execute(
+                            """
+                            INSERT INTO spool_usage_logs (
+                                spool_id, print_id, printer_id, print_title,
+                                grams_used, cost_pln, status, source, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                sp_id,
+                                sess.print_db_id,
+                                printer_id,
+                                final_title,
+                                g_used,
+                                total_cost,
+                                outcome,
+                                drv_type,
+                                now_iso,
+                            ),
+                        )
+                        if low_thresh_g > 0:
+                            cur_sp = await conn.execute(
+                                "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
+                                (sp_id,),
+                            )
+                            sp_after = await cur_sp.fetchone()
+                            if sp_after:
+                                rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
+                                if rem_after <= low_thresh_g:
+                                    low_spool_warnings.append(
+                                        f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
+                                    )
+                    logger.info(
+                        "Finalized %s print '%s' (%s): %.1f mm -> %.2f g (%s)",
+                        drv_type,
+                        final_title,
+                        outcome,
+                        used_mm,
+                        total_g,
+                        mat_type,
+                    )
+                else:
+                    await conn.execute(
+                        """
+                        UPDATE prints
+                        SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost_pln = ?,
+                            photo_file = COALESCE(?, photo_file), completed_at = ?
+                        WHERE id = ? AND grams_deducted = 0
+                        """,
+                        (outcome, eff_dur, e_kwh, e_pln, finish_photo, now_iso, sess.print_db_id),
+                    )
 
             if outcome == "completed":
                 new_pei = max(0, int(float(settings.get("prints_since_pei_wash") or 0))) + 1
@@ -2011,6 +2571,7 @@ class PrinterHub:
         target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
         auto_clear = (prefs.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
         bed_c = float(self.state.get("bed_temp") or 0.0)
+        currency = str(prefs.get("currency") or "PLN").strip()
         bed_note = ""
         if bed_c > target_c + 2.0:
             self._bed_cooldown_armed = True
@@ -2019,26 +2580,42 @@ class PrinterHub:
             self.state["bed_cooldown_waiting"] = True
             self.state["bed_cooldown_target"] = target_c
             self.state["finish_ready_to_clear"] = False
-            bed_note = f" Stół ma {bed_c:.0f}°C — powiadomię Cię, gdy ostygnie do {target_c:.0f}°C."
+            bed_note = (
+                f" Stół ma {bed_c:.0f}°C — powiadomię Cię, gdy ostygnie do {target_c:.0f}°C."
+                if is_pl
+                else f" Bed is at {bed_c:.0f}°C — you will be notified once it cools to {target_c:.0f}°C."
+            )
         elif self.state.get("gcode_state") == "FINISH" and bed_c <= target_c:
-            self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+            self.state["stage_pl"] = (
+                "Wydruk gotowy — zdejmij ze stołu" if is_pl else "Print ready — remove from build plate"
+            )
             self.state["finish_ready_to_clear"] = auto_clear
 
         if outcome == "completed" and (prefs.get("notify_print_finish") or "true").lower() == "true":
-            grams_txt = f"Zużyto {total_g:.1f} g ({total_cost:.2f} zł)." if total_g > 0 else "Synchronizacja zużycia z chmurą…"
+            if is_pl:
+                grams_txt = f"Zużyto {total_g:.1f} g ({total_cost:.2f} {currency})." if total_g > 0 else "Synchronizacja zużycia…"
+                fin_title = f"✅ Wydruk zakończony — {final_title}"
+            else:
+                grams_txt = f"Used {total_g:.1f} g ({total_cost:.2f} {currency})." if total_g > 0 else "Finalizing filament usage…"
+                fin_title = f"✅ Print Completed — {final_title}"
             await emit_notification(
                 category="print_finish",
                 severity="success",
-                title=f"✅ Wydruk zakończony — {final_title}",
+                title=fin_title,
                 body=f"{grams_txt}{bed_note}",
                 broadcast_ws_cb=self.broadcast_raw,
             )
         elif outcome != "completed" and (prefs.get("notify_print_failed") or "true").lower() == "true":
+            ded_note = (f" Deducted {total_g:.1f} g." if not is_pl else f" Odliczono {total_g:.1f} g.") if total_g > 0 else ""
             await emit_notification(
                 category="print_failed",
                 severity="error",
-                title=f"❌ Wydruk przerwany — {final_title}",
-                body=f"Zatrzymano na {sess.max_progress}% (warstwa {sess.max_layer}/{sess.total_layers}).{bed_note}",
+                title=(f"❌ Wydruk przerwany — {final_title}" if is_pl else f"❌ Print Stopped — {final_title}"),
+                body=(
+                    f"Zatrzymano na {sess.max_progress}% (warstwa {sess.max_layer}/{sess.total_layers}).{ded_note}{bed_note}"
+                    if is_pl
+                    else f"Stopped at {sess.max_progress}% (layer {sess.max_layer}/{sess.total_layers}).{ded_note}{bed_note}"
+                ),
                 broadcast_ws_cb=self.broadcast_raw,
             )
 
@@ -2046,12 +2623,15 @@ class PrinterHub:
             await emit_notification(
                 category="spool",
                 severity="warning",
-                title="🧵 Końcówka filamentu na szpuli!",
-                body=f"Po wydruku pozostało mało materiału: {', '.join(low_spool_warnings)}.",
+                title=("🧵 Końcówka filamentu na szpuli!" if is_pl else "🧵 Low Filament Spool Warning!"),
+                body=(
+                    f"Po wydruku pozostało mało materiału: {', '.join(low_spool_warnings)}."
+                    if is_pl
+                    else f"Low remaining filament after print: {', '.join(low_spool_warnings)}."
+                ),
                 broadcast_ws_cb=self.broadcast_raw,
             )
 
-        # v6.5.0 Post-print lifecycle hooks: Smart Plug Auto-Off, Studio Filament Sync & Auto-Backup
         try:
             await smart_plug_manager.check_night_auto_off(self, print_just_finished=True)
         except Exception as exc:
@@ -2072,7 +2652,8 @@ class PrinterHub:
                 logger.debug("Post-print auto-backup error: %s", exc)
 
         await self.broadcast("refresh")
-        asyncio.create_task(self._delayed_cloud_sync())
+        if drv_type == "bambu":
+            asyncio.create_task(self._delayed_cloud_sync())
 
     async def _delayed_cloud_sync(self) -> None:
         for wait_s in (15.0, 45.0):

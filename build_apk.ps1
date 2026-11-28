@@ -1,4 +1,4 @@
-# Compiles & signs standalone BambuSpool-Android.apk using JDK 17 + Android SDK 34 build-tools.
+# Compiles & signs standalone SpoolPilot-v8.0.0.apk using JDK 17 + Android SDK 34 build-tools.
 param(
     [switch]$EmbedPersonalCreds = $false
 )
@@ -98,7 +98,10 @@ async def export_seed():
             preferred_themes_csv="",
             dismissed_keys=set(),
             default_cost_kg=def_cost,
+            lang="en",
         )
+        if isinstance(bundle.get("settings"), dict):
+            bundle["settings"]["language"] = "en"
         bundle["gamification"] = clean_off["gamification"]
         bundle["taste_profile"] = clean_off["taste_profile"]
         bundle["curated_ideas"] = clean_off["smart_blueprints"]
@@ -179,7 +182,7 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "Step 7a failed: keytool exited with code $LASTEXITCODE" }
 }
 
-$outApk = "$appDir\dist\BambuSpool-Android.apk"
+$outApk = "$appDir\dist\SpoolPilot-v8.0.0.apk"
 & "$bt\apksigner.bat" sign `
     --ks "$keystore" `
     --ks-pass "pass:bambuspool123" `
@@ -187,6 +190,7 @@ $outApk = "$appDir\dist\BambuSpool-Android.apk"
     --out "$outApk" `
     "$work\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7b failed: apksigner sign exited with code $LASTEXITCODE" }
+Copy-Item -Path "$outApk" -Destination "$appDir\dist\BambuSpool-Android.apk" -Force
 
 $verifyLines = & "$bt\apksigner.bat" verify --verbose "$outApk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7c failed: apksigner verify failed with code $LASTEXITCODE" }
@@ -197,7 +201,7 @@ $verifyLines | Select-Object -First 8
 import json, os, zipfile
 from pathlib import Path
 app_dir = Path(os.environ["PYTHONPATH"]).resolve()
-apk_path = app_dir / "dist" / "BambuSpool-Android.apk"
+apk_path = app_dir / "dist" / "SpoolPilot-v8.0.0.apk"
 embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
 with zipfile.ZipFile(apk_path, "r") as zf:
     names = set(zf.namelist())
@@ -208,6 +212,7 @@ with zipfile.ZipFile(apk_path, "r") as zf:
     assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
     if not embed_creds:
         seed = json.loads(zf.read("assets/www/seed_bundle.json").decode("utf-8"))
+        assert (seed.get("settings") or {}).get("language") == "en", "Expected default language 'en' in dist APK!"
         assert not (seed.get("cloud") or {}).get("token"), "LEAK: cloud.token present in dist APK!"
         assert not (seed.get("printer") or {}).get("access_code"), "LEAK: printer.access_code present in dist APK!"
         assert not (seed.get("printer") or {}).get("ip_address"), "LEAK: printer.ip_address present in dist APK!"

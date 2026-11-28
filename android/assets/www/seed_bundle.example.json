@@ -1,14 +1,18 @@
 {
-  "version": "7.0.0",
+  "version": "8.0.0",
+  "app_name": "SpoolPilot",
+  "sanitized_seed": true,
   "exported_at": "2026-01-01 00:00:00",
-  "lan_base_url": "http://192.168.1.100:8090",
+  "lan_base_url": "",
   "printer": {
     "id": 1,
-    "name": "Bambu Lab A1 Mini",
+    "name": "3D Printer",
     "serial_number": "",
     "ip_address": "",
     "access_code": "",
     "model": "A1 Mini",
+    "driver_type": "bambu",
+    "support_badge": "Verified",
     "ams_type": "ams_lite",
     "ams_count": 1,
     "ht_count": 0
@@ -21,7 +25,7 @@
     "baseline_task_id": "0"
   },
   "settings": {
-    "language": "pl",
+    "language": "en",
     "default_cost_per_kg": 60.0,
     "energy_cost_per_kwh": 1.15
   },

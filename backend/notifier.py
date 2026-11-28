@@ -102,6 +102,7 @@ def evaluate_spool_drying(
         days_since_dried = round(max(0.0, (now - dt_dried).total_seconds() / 86400.0), 1)
 
     is_snoozed = bool(dt_snooze and dt_snooze > now)
+    is_pl = str((settings or {}).get("language") or "en").strip().lower() == "pl"
 
     needs_drying = False
     status = "ok"
@@ -109,53 +110,69 @@ def evaluate_spool_drying(
 
     if interval_days <= 0:
         status = "disabled"
-        label_pl = "Przypomnienia wyłączone"
+        label_pl = "Przypomnienia wyłączone" if is_pl else "Reminders disabled"
     elif dt_dried is not None and days_since_dried is not None:
         days_int = int(days_since_dried)
-        when_txt = "dzisiaj" if days_since_dried < 0.8 else (
-            "wczoraj" if days_since_dried < 1.8 else f"{days_int} dni temu"
-        )
+        if is_pl:
+            when_txt = "dzisiaj" if days_since_dried < 0.8 else (
+                "wczoraj" if days_since_dried < 1.8 else f"{days_int} dni temu"
+            )
+        else:
+            when_txt = "today" if days_since_dried < 0.8 else (
+                "yesterday" if days_since_dried < 1.8 else f"{days_int}d ago"
+            )
         if days_since_dried >= interval_days:
             if is_snoozed:
                 status = "snoozed"
-                label_pl = f"Wyciszono (suszony {when_txt})"
+                label_pl = f"Wyciszono (suszony {when_txt})" if is_pl else f"Snoozed (dried {when_txt})"
             else:
                 needs_drying = True
                 status = "due"
-                label_pl = f"Wysusz filament! ({when_txt})"
+                label_pl = f"Wysusz filament! ({when_txt})" if is_pl else f"Dry filament! ({when_txt})"
         elif days_since_dried >= interval_days * 0.75:
             rem_days = max(1, round(interval_days - days_since_dried))
             status = "soon"
-            label_pl = f"Wkrótce wysusz (za ~{rem_days} dni)"
+            label_pl = f"Wkrótce wysusz (za ~{rem_days} dni)" if is_pl else f"Dry soon (~{rem_days}d)"
         else:
             status = "ok"
-            label_pl = f"Wysuszony ({when_txt})"
+            label_pl = f"Wysuszony ({when_txt})" if is_pl else f"Dried ({when_txt})"
     else:
         # Never dried in log yet
         age_days = (now - dt_created).total_seconds() / 86400.0 if dt_created else 0.0
         if preset["hygroscopic"]:
             if is_snoozed:
                 status = "snoozed"
-                label_pl = "Wyciszono przypomnienie"
+                label_pl = "Wyciszono przypomnienie" if is_pl else "Reminder snoozed"
+            else:
+                needs_drying = True
+                status = "due"
+                if is_pl:
+                    label_pl = (
+                        f"Wysusz {material}! (otwarty AMS Lite)"
+                        if is_mounted_in_ams
+                        else f"Wysusz {material} przed drukiem"
+                    )
+                else:
+                    label_pl = (
+                        f"Dry {material}! (open mount)"
+                        if is_mounted_in_ams
+                        else f"Dry {material} before printing"
+                    )
+        elif age_days >= interval_days:
+            if is_snoozed:
+                status = "snoozed"
+                label_pl = "Wyciszono przypomnienie" if is_pl else "Reminder snoozed"
             else:
                 needs_drying = True
                 status = "due"
                 label_pl = (
-                    f"Wysusz {material}! (otwarty AMS Lite)"
-                    if is_mounted_in_ams
-                    else f"Wysusz {material} przed drukiem"
+                    f"Wysusz! (ponad {interval_days} dni od otwarcia)"
+                    if is_pl
+                    else f"Dry filament! (> {interval_days}d since opened)"
                 )
-        elif age_days >= interval_days:
-            if is_snoozed:
-                status = "snoozed"
-                label_pl = "Wyciszono przypomnienie"
-            else:
-                needs_drying = True
-                status = "due"
-                label_pl = f"Wysusz! (ponad {interval_days} dni od otwarcia)"
         else:
             status = "never_ok"
-            label_pl = "Brak zapisu suszenia"
+            label_pl = "Brak zapisu suszenia" if is_pl else "No drying record"
 
     return {
         "last_dried_at": last_dried_at,
@@ -169,6 +186,7 @@ def evaluate_spool_drying(
         "recommended_hours": preset["hours"],
         "needs_drying": needs_drying,
         "status": status,
+        "label": label_pl,
         "label_pl": label_pl,
     }
 
@@ -199,17 +217,17 @@ def _send_windows_toast_sync(title: str, body: str, play_sound: bool = True) -> 
 
     ps_script = r"""
 $ErrorActionPreference = 'Stop'
-$regPath = 'HKCU:\Software\Classes\AppUserModelId\BambuSpool.Desktop'
+$regPath = 'HKCU:\Software\Classes\AppUserModelId\SpoolPilot.Desktop'
 if (-not (Test-Path $regPath)) {
     New-Item -Path $regPath -Force | Out-Null
-    New-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'BambuSpool — A1 Mini' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'SpoolPilot — 3D Command Center' -PropertyType String -Force | Out-Null
 }
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($env:BAMBUSPOOL_TOAST_XML)
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('BambuSpool.Desktop').Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('SpoolPilot.Desktop').Show($toast)
 """
     env = dict(**__import__("os").environ)
     env["BAMBUSPOOL_TOAST_XML"] = toast_xml
@@ -248,7 +266,7 @@ async def _send_external_pushes(
                     url,
                     content=f"{title}\n{body}".encode("utf-8"),
                     headers={
-                        "Title": "BambuSpool A1 Mini",
+                        "Title": "SpoolPilot",
                         "Priority": prio,
                         "Tags": "printer,package",
                     },
@@ -262,7 +280,7 @@ async def _send_external_pushes(
                 await client.post(
                     discord_webhook.strip(),
                     json={
-                        "username": "BambuSpool",
+                        "username": "SpoolPilot",
                         "embeds": [{"title": title, "description": body, "color": color}],
                     },
                 )
@@ -402,11 +420,12 @@ async def check_daily_drying_reminders(
 
         cur_sp = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         due_names: list[str] = []
+        is_pl = str(settings.get("language") or "en").strip().lower() == "pl"
         for sp in await cur_sp.fetchall():
             in_ams = int(sp["id"]) in mounted_ids
             ev = evaluate_spool_drying(sp, settings, is_mounted_in_ams=in_ams)
             if ev["needs_drying"]:
-                slot_note = " [w AMS]" if in_ams else ""
+                slot_note = (" [w AMS]" if is_pl else " [mounted]") if in_ams else ""
                 due_names.append(f"{sp['material']} {sp['color_name']}{slot_note}")
 
         if not due_names:
@@ -421,8 +440,16 @@ async def check_daily_drying_reminders(
     await emit_notification(
         category="drying",
         severity="warning",
-        title=f"💧 Przypomnienie o suszeniu ({len(due_names)})",
-        body=f"Warto wysuszyć filament: {preview}. Otwórz Magazyn szpul, aby sprawdzić parametry.",
+        title=(
+            f"💧 Przypomnienie o suszeniu ({len(due_names)})"
+            if is_pl
+            else f"💧 Filament Drying Reminder ({len(due_names)})"
+        ),
+        body=(
+            f"Warto wysuszyć filament: {preview}. Otwórz Magazyn szpul, aby sprawdzić parametry."
+            if is_pl
+            else f"Recommended to dry: {preview}. Open Spool Inventory for temperature & time."
+        ),
         broadcast_ws_cb=broadcast_ws_cb,
     )
     return len(due_names)

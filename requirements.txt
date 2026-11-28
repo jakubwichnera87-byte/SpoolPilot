@@ -1,4 +1,4 @@
-# BambuSpool Ultimate v7.0.0 — Python 3.11+ Dependencies
+# SpoolPilot v8.0.0 — Python 3.11+ Dependencies
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 aiosqlite>=0.20.0
@@ -8,8 +8,11 @@ Pillow>=10.4.0
 numpy>=1.26.0
 qrcode[pil]>=7.4.2
 python-multipart>=0.0.9
+paho-mqtt>=2.1.0
 pywebview>=5.2
 pystray>=0.19.5
 
-# Optional packaging tools (Windows .exe build)
+# Testing & packaging tools
+pytest>=8.2.0
+pytest-asyncio>=0.23.0
 pyinstaller>=6.10.0

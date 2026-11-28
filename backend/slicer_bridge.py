@@ -1,0 +1,492 @@
+"""Universal Slicer Bridge for SpoolPilot v8.0 (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print).
+
+Supports:
+1. Auto-detecting installed desktop slicers on Windows/macOS/Linux (`detect_installed_slicers`).
+2. 1-click `.3mf` / `.stl` / `.obj` / `.step` launching in the user's preferred or auto-matched slicer.
+3. Exporting active SpoolPilot filament inventory (exact color HEX, density, cost, flow ratio, temps, remaining grams) to:
+   - Bambu Studio 2.09+ (`user/<uid>/filament/*.json` + `filament_inventory/spools.json`)
+   - OrcaSlicer (`user/default/filament/*.json` + `.info`)
+   - Creality Print (`user/default/filament/*.json`)
+   - PrusaSlicer (`filament/*.ini` + `SpoolPilot_Config_Bundle.ini`)
+"""
+
+from __future__ import annotations
+
+import configparser
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from .bambu_cloud import hex6
+from .bambu_studio import (
+    export_spools_to_bambu_studio_presets,
+    find_bambu_studio_exe,
+    launch_bambu_studio,
+    launch_bambu_studio_smart_plate,
+)
+from .drivers.filament_math import get_material_density
+
+MATERIAL_SLICER_DEFAULTS: dict[str, dict[str, Any]] = {
+    "PLA": {"nozzle": 220, "bed": 60, "inherits": "Generic PLA"},
+    "PLA+": {"nozzle": 220, "bed": 60, "inherits": "Generic PLA"},
+    "PLA-CF": {"nozzle": 225, "bed": 60, "inherits": "Generic PLA-CF"},
+    "PETG": {"nozzle": 245, "bed": 70, "inherits": "Generic PETG"},
+    "PETG-CF": {"nozzle": 255, "bed": 70, "inherits": "Generic PETG-CF"},
+    "TPU": {"nozzle": 230, "bed": 45, "inherits": "Generic TPU"},
+    "ABS": {"nozzle": 260, "bed": 95, "inherits": "Generic ABS"},
+    "ASA": {"nozzle": 260, "bed": 95, "inherits": "Generic ASA"},
+    "PA": {"nozzle": 275, "bed": 90, "inherits": "Generic PA"},
+    "PA-CF": {"nozzle": 285, "bed": 90, "inherits": "Generic PA-CF"},
+    "PC": {"nozzle": 275, "bed": 100, "inherits": "Generic PC"},
+    "PVA": {"nozzle": 215, "bed": 60, "inherits": "Generic PVA"},
+}
+
+
+def _safe_filename_part(raw: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(raw or "")).strip()
+    return re.sub(r"\s+", " ", cleaned) or "Generic"
+
+SLICER_DEFINITIONS: dict[str, dict[str, Any]] = {
+    "bambu_studio": {
+        "id": "bambu_studio",
+        "name": "Bambu Studio",
+        "which_names": ["bambu-studio", "BambuStudio"],
+        "win_rel_paths": [
+            r"Bambu Studio\bambu-studio.exe",
+            r"BambuStudio\bambu-studio.exe",
+        ],
+        "appdata_folder": "BambuStudio",
+    },
+    "orcaslicer": {
+        "id": "orcaslicer",
+        "name": "OrcaSlicer",
+        "which_names": ["orca-slicer", "OrcaSlicer"],
+        "win_rel_paths": [
+            r"OrcaSlicer\orca-slicer.exe",
+        ],
+        "appdata_folder": "OrcaSlicer",
+    },
+    "prusaslicer": {
+        "id": "prusaslicer",
+        "name": "PrusaSlicer",
+        "which_names": ["prusa-slicer", "prusaslicer"],
+        "win_rel_paths": [
+            r"Prusa3D\PrusaSlicer\prusa-slicer.exe",
+            r"PrusaSlicer\prusa-slicer.exe",
+        ],
+        "appdata_folder": "PrusaSlicer",
+    },
+    "creality_print": {
+        "id": "creality_print",
+        "name": "Creality Print",
+        "which_names": ["CrealityPrint", "creality-print"],
+        "win_rel_paths": [
+            r"Creality\Creality Print 6.0\CrealityPrint.exe",
+            r"Creality\Creality Print 5.1\CrealityPrint.exe",
+            r"Creality\Creality Print 5.0\CrealityPrint.exe",
+            r"Creality\Creality Print\CrealityPrint.exe",
+            r"Creality Print\CrealityPrint.exe",
+        ],
+        "appdata_folder": r"Creality\Creality Print",
+    },
+}
+
+
+def find_slicer_exe(slicer_id: str) -> Path | None:
+    sid = str(slicer_id or "").strip().lower()
+    if sid == "bambu_studio":
+        return find_bambu_studio_exe()
+    spec = SLICER_DEFINITIONS.get(sid)
+    if not spec:
+        return None
+
+    roots = [
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"),
+        os.environ.get("LOCALAPPDATA", ""),
+    ]
+    for root in roots:
+        if not root:
+            continue
+        for rel in spec["win_rel_paths"]:
+            cand = Path(root) / rel
+            if cand.is_file():
+                return cand
+
+    for wname in spec["which_names"]:
+        found = shutil.which(wname)
+        if found:
+            return Path(found)
+    return None
+
+
+def detect_installed_slicers() -> list[dict[str, Any]]:
+    appdata = Path(os.environ.get("APPDATA", "")) if os.environ.get("APPDATA") else None
+    out: list[dict[str, Any]] = []
+    for sid, spec in SLICER_DEFINITIONS.items():
+        exe = find_slicer_exe(sid)
+        cfg_dir = (appdata / spec["appdata_folder"]) if appdata else None
+        out.append(
+            {
+                "id": sid,
+                "name": spec["name"],
+                "installed": exe is not None,
+                "exe_path": str(exe) if exe else None,
+                "config_dir": str(cfg_dir) if (cfg_dir and cfg_dir.exists()) else None,
+            }
+        )
+    return out
+
+
+def resolve_preferred_slicer(preferred_slicer: str = "auto", active_driver_type: str = "bambu") -> str:
+    pref = str(preferred_slicer or "auto").strip().lower()
+    installed_map = {item["id"]: item["installed"] for item in detect_installed_slicers()}
+
+    if pref in SLICER_DEFINITIONS and installed_map.get(pref):
+        return pref
+
+    drv = str(active_driver_type or "bambu").strip().lower()
+    if drv == "prusalink":
+        order = ["prusaslicer", "orcaslicer", "bambu_studio", "creality_print"]
+    elif drv in ("moonraker", "octoprint"):
+        order = ["orcaslicer", "creality_print", "prusaslicer", "bambu_studio"]
+    else:
+        order = ["bambu_studio", "orcaslicer", "prusaslicer", "creality_print"]
+
+    for cand in order:
+        if installed_map.get(cand):
+            return cand
+    return pref if pref in SLICER_DEFINITIONS else "bambu_studio"
+
+
+def open_in_slicer(
+    model_paths: list[str | Path] | None = None,
+    slicer_id: str = "auto",
+    active_driver_type: str = "bambu",
+    active_spools: list[dict[str, Any]] | None = None,
+    inject_spools: bool = True,
+    printer_spec: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Launch 1 or N 3D model files (or empty slicer window) in the resolved desktop slicer."""
+    chosen = resolve_preferred_slicer(slicer_id, active_driver_type)
+    paths = [Path(p) for p in (model_paths or []) if p and Path(p).is_file()]
+
+    if chosen == "bambu_studio":
+        if paths:
+            res = launch_bambu_studio_smart_plate(
+                [str(p) for p in paths],
+                active_spools or [],
+                inject_spools=inject_spools,
+                printer_spec=printer_spec,
+            )
+            return {**res, "slicer_id": "bambu_studio", "slicer_name": "Bambu Studio"}
+        res = launch_bambu_studio(None)
+        return {**res, "slicer_id": "bambu_studio", "slicer_name": "Bambu Studio"}
+
+    exe = find_slicer_exe(chosen)
+    slicer_name = SLICER_DEFINITIONS.get(chosen, {}).get("name", chosen)
+    if exe is None:
+        return {
+            "ok": False,
+            "slicer_id": chosen,
+            "slicer_name": slicer_name,
+            "error": f"{slicer_name} was not found on this PC. Install {slicer_name} or choose another slicer in Settings.",
+        }
+
+    cmd = [str(exe)] + [str(p.resolve()) for p in paths]
+    creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    try:
+        subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        return {
+            "ok": True,
+            "slicer_id": chosen,
+            "slicer_name": slicer_name,
+            "exe_path": str(exe),
+            "opened_files": [str(p) for p in paths],
+        }
+    except Exception as exc:
+        return {"ok": False, "slicer_id": chosen, "slicer_name": slicer_name, "error": str(exc)}
+
+
+def _build_json_filament_preset(
+    sp: dict[str, Any],
+    app_prefix: str = "SpoolPilot",
+    version_str: str = "2.2.0.0",
+    include_remaining_in_name: bool = True,
+) -> tuple[str, dict[str, Any], str]:
+    mat = str(sp.get("material") or "PLA").upper().strip()
+    base_key = mat.split("-")[0].split()[0]
+    m_def = MATERIAL_SLICER_DEFAULTS.get(mat) or MATERIAL_SLICER_DEFAULTS.get(base_key) or MATERIAL_SLICER_DEFAULTS["PLA"]
+
+    brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
+    color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
+    rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
+    weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
+    preset_name = f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"
+    preset_id = f"SP_FIL_{int(sp.get('id') or 0):04d}"
+
+    color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
+    cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
+    density = get_material_density(mat)
+    flow_ratio = float(sp.get("flow_ratio") or 0.98)
+    if not (0.70 <= flow_ratio <= 1.30):
+        flow_ratio = 0.98
+
+    nozzle_t = str(int(sp.get("nozzle_temp_opt") or m_def["nozzle"]))
+    bed_t = str(int(sp.get("bed_temp_opt") or m_def["bed"]))
+
+    payload = {
+        "type": "filament",
+        "name": preset_name,
+        "from": "User",
+        "instantiation": "true",
+        "inherits": m_def["inherits"],
+        "filament_id": preset_id,
+        "setting_id": preset_id,
+        "filament_settings_id": [preset_name],
+        "filament_vendor": [brand],
+        "filament_type": [base_key],
+        "filament_colour": [color_hex],
+        "filament_cost": [f"{cost_val:.2f}"],
+        "filament_density": [f"{density:.2f}"],
+        "filament_flow_ratio": [f"{flow_ratio:.3f}"],
+        "nozzle_temperature": [nozzle_t],
+        "nozzle_temperature_initial_layer": [nozzle_t],
+        "hot_plate_temp": [bed_t],
+        "hot_plate_temp_initial_layer": [bed_t],
+        "textured_plate_temp": [bed_t],
+        "textured_plate_temp_initial_layer": [bed_t],
+        "version": version_str,
+    }
+    now_ts = int(time.time())
+    info_text = (
+        "sync_info = create\n"
+        "user_id = default\n"
+        f"setting_id = {preset_id}\n"
+        "base_id = GFSA04\n"
+        f"updated_time = {now_ts}\n"
+    )
+    return preset_name, payload, info_text
+
+
+def export_spools_to_orcaslicer(
+    spools: list[dict[str, Any]],
+    include_remaining_in_name: bool = True,
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    base_appdata = appdata_override or (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None)
+    if base_appdata is None:
+        return {"ok": False, "slicer": "orcaslicer", "written": 0, "error": "APPDATA not set"}
+
+    orca_root = base_appdata / "OrcaSlicer"
+    version_str = "2.2.0.0"
+    conf_file = orca_root / "OrcaSlicer.conf"
+    if conf_file.is_file():
+        try:
+            conf_json = json.loads(conf_file.read_text(encoding="utf-8", errors="ignore"))
+            raw_v = str((conf_json.get("header") or {}).get("version") or "").strip()
+            if re.match(r"^\d+\.\d+\.\d+", raw_v):
+                parts = raw_v.split(".")
+                version_str = ".".join((parts + ["0", "0", "0", "0"])[:4])
+        except Exception:
+            pass
+
+    target_dirs: list[Path] = [orca_root / "user" / "default" / "filament"]
+    user_root = orca_root / "user"
+    if user_root.is_dir():
+        for child in user_root.iterdir():
+            if child.is_dir() and child.name.isdigit():
+                for sub in (child / "filament" / "base", child / "filament"):
+                    if sub.is_dir() and sub not in target_dirs:
+                        target_dirs.append(sub)
+                        break
+
+    active_spools = [s for s in spools if not s.get("archived")]
+    written = 0
+    for f_dir in target_dirs:
+        f_dir.mkdir(parents=True, exist_ok=True)
+        for old in list(f_dir.glob("SpoolPilot #*.json")) + list(f_dir.glob("SpoolPilot #*.info")):
+            old.unlink(missing_ok=True)
+        for sp in active_spools:
+            p_name, data, info_txt = _build_json_filament_preset(
+                sp, app_prefix="SpoolPilot", version_str=version_str, include_remaining_in_name=include_remaining_in_name
+            )
+            (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            (f_dir / f"{p_name}.info").write_text(info_txt, encoding="utf-8")
+            written += 1
+
+    return {
+        "ok": True,
+        "slicer": "orcaslicer",
+        "written": written,
+        "spools_count": len(active_spools),
+        "target_folders": [str(d) for d in target_dirs],
+    }
+
+
+def export_spools_to_creality_print(
+    spools: list[dict[str, Any]],
+    include_remaining_in_name: bool = True,
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    base_appdata = appdata_override or (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None)
+    if base_appdata is None:
+        return {"ok": False, "slicer": "creality_print", "written": 0, "error": "APPDATA not set"}
+
+    creality_root = base_appdata / "Creality" / "Creality Print"
+    target_dirs: list[Path] = []
+    if creality_root.is_dir():
+        for ver_dir in sorted(creality_root.iterdir(), reverse=True):
+            if ver_dir.is_dir() and re.match(r"^\d+(\.\d+)?$", ver_dir.name):
+                target_dirs.append(ver_dir / "user" / "default" / "filament")
+                break
+    if not target_dirs:
+        target_dirs.append(creality_root / "6.0" / "user" / "default" / "filament")
+
+    active_spools = [s for s in spools if not s.get("archived")]
+    written = 0
+    for f_dir in target_dirs:
+        f_dir.mkdir(parents=True, exist_ok=True)
+        for old in f_dir.glob("SpoolPilot #*.json"):
+            old.unlink(missing_ok=True)
+        for sp in active_spools:
+            p_name, data, _ = _build_json_filament_preset(
+                sp, app_prefix="SpoolPilot", version_str="6.0.0.0", include_remaining_in_name=include_remaining_in_name
+            )
+            data["inherits"] = f"Generic {data['filament_type'][0]}"
+            (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            written += 1
+
+    return {
+        "ok": True,
+        "slicer": "creality_print",
+        "written": written,
+        "spools_count": len(active_spools),
+        "target_folders": [str(d) for d in target_dirs],
+    }
+
+
+def export_spools_to_prusaslicer(
+    spools: list[dict[str, Any]],
+    include_remaining_in_name: bool = True,
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    base_appdata = appdata_override or (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None)
+    if base_appdata is None:
+        return {"ok": False, "slicer": "prusaslicer", "written": 0, "error": "APPDATA not set"}
+
+    fil_dir = base_appdata / "PrusaSlicer" / "filament"
+    fil_dir.mkdir(parents=True, exist_ok=True)
+    for old in fil_dir.glob("SpoolPilot #*.ini"):
+        old.unlink(missing_ok=True)
+
+    active_spools = [s for s in spools if not s.get("archived")]
+    bundle_lines: list[str] = ["# generated by SpoolPilot v8.0.0 — PrusaSlicer Filament Config Bundle", ""]
+    written = 0
+
+    for sp in active_spools:
+        mat = str(sp.get("material") or "PLA").upper().strip()
+        base_key = mat.split("-")[0].split()[0]
+        m_def = MATERIAL_SLICER_DEFAULTS.get(mat) or MATERIAL_SLICER_DEFAULTS.get(base_key) or MATERIAL_SLICER_DEFAULTS["PLA"]
+        brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
+        color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
+        rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
+        weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
+        preset_name = f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"
+
+        color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
+        cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
+        density = get_material_density(mat)
+        flow_ratio = float(sp.get("flow_ratio") or 0.98)
+        if not (0.70 <= flow_ratio <= 1.30):
+            flow_ratio = 0.98
+        nozzle_t = int(sp.get("nozzle_temp_opt") or m_def["nozzle"])
+        bed_t = int(sp.get("bed_temp_opt") or m_def["bed"])
+
+        kv_lines = [
+            f"filament_type = {base_key}",
+            f"filament_vendor = {brand}",
+            f"filament_colour = {color_hex}",
+            "filament_diameter = 1.75",
+            f"filament_density = {density:.2f}",
+            f"filament_cost = {cost_val:.2f}",
+            f"extrusion_multiplier = {flow_ratio:.3f}",
+            f"temperature = {nozzle_t}",
+            f"first_layer_temperature = {nozzle_t}",
+            f"bed_temperature = {bed_t}",
+            f"first_layer_bed_temperature = {bed_t}",
+            f'filament_notes = "Synced from SpoolPilot spool #{sp.get("id")} ({rem_g}g remaining)"',
+        ]
+        ini_text = "# generated by SpoolPilot v8.0.0\n" + "\n".join(kv_lines) + "\n"
+        (fil_dir / f"{preset_name}.ini").write_text(ini_text, encoding="utf-8")
+
+        bundle_lines.append(f"[filament:{preset_name}]")
+        bundle_lines.extend(kv_lines)
+        bundle_lines.append("")
+        written += 1
+
+    bundle_path = fil_dir / "SpoolPilot_Config_Bundle.ini"
+    bundle_path.write_text("\n".join(bundle_lines), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "slicer": "prusaslicer",
+        "written": written,
+        "spools_count": len(active_spools),
+        "bundle_path": str(bundle_path),
+        "target_folders": [str(fil_dir)],
+    }
+
+
+def export_spools_to_all_slicers(
+    spools: list[dict[str, Any]],
+    bambu_uid: str | None = None,
+    include_remaining_in_name: bool = True,
+    target_slicers: list[str] | None = None,
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    """Export spools across Bambu Studio, OrcaSlicer, PrusaSlicer, and Creality Print."""
+    targets = [s.lower() for s in target_slicers] if target_slicers else ["bambu_studio", "orcaslicer", "prusaslicer", "creality_print"]
+    results: dict[str, Any] = {}
+    total_written = 0
+
+    if "bambu_studio" in targets and appdata_override is None:
+        bs_res = export_spools_to_bambu_studio_presets(
+            spools,
+            bambu_uid=bambu_uid,
+            include_remaining_in_name=include_remaining_in_name,
+        )
+        results["bambu_studio"] = bs_res
+        total_written += int(bs_res.get("presets_written") or 0)
+
+    if "orcaslicer" in targets:
+        orca_res = export_spools_to_orcaslicer(spools, include_remaining_in_name, appdata_override=appdata_override)
+        results["orcaslicer"] = orca_res
+        total_written += int(orca_res.get("written") or 0)
+
+    if "prusaslicer" in targets:
+        prusa_res = export_spools_to_prusaslicer(spools, include_remaining_in_name, appdata_override=appdata_override)
+        results["prusaslicer"] = prusa_res
+        total_written += int(prusa_res.get("written") or 0)
+
+    if "creality_print" in targets:
+        cr_res = export_spools_to_creality_print(spools, include_remaining_in_name, appdata_override=appdata_override)
+        results["creality_print"] = cr_res
+        total_written += int(cr_res.get("written") or 0)
+
+    return {
+        "ok": True,
+        "total_written": total_written,
+        "slicers": results,
+    }

@@ -42,6 +42,7 @@ __pycache__/
 dist/
 build/*
 !build/BambuSpool.spec
+!build/SpoolPilot.spec
 android/build/
 
 # Temporary Test / Runtime Outputs

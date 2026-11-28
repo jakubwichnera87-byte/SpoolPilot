@@ -1,18 +1,19 @@
-"""AI Camera Guard v2.0 ("Spaghetti", "Blob of Death" & Bed Detachment Detector) for Bambu Lab A1 Mini.
+"""Universal AI Camera Guard v2.0 ("Spaghetti", "Blob of Death" & Bed Detachment Detector) for SpoolPilot v8.0.
 
-5-Signal Hybrid Vision Architecture:
+5-Signal Hybrid Vision Architecture (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint & HTTP Webcams):
 1. Directional Sobel Orientation Chaos (`diagonal_ratio`):
    Distinguishes structured horizontal 3D-printed layers (`Gy`) & vertical walls (`Gx`) from chaotic,
    curling mid-air spaghetti loops (`G45` / `G135` diagonal strand energy)! Cuts false alarms on tall ribbed parts.
 2. High-Frequency Laplacian Thin-Strand Energy (`hf_ratio`):
-   Detects suspended ~0.4 mm filament threads against the A1 Mini background.
+   Detects suspended ~0.4 mm filament threads against the build chamber background.
 3. Toolhead / Nozzle "Blob of Death" Mass & Specular Shift (`blob_score`):
    Monitors frame-to-frame delta and high-contrast plastic accumulation in the hotend zone.
 4. 2-Frame Temporal Persistence Confirmation (`_consecutive_elevated`):
-   Prevents motion-blur false positives while the A1 Mini Y-bed or X-toolhead moves rapidly across a single frame.
+   Prevents motion-blur false positives while the Y-bed or X-toolhead moves rapidly across a single frame.
 5. Optional Multimodal Google Gemini Vision (`gemini-3-flash-preview` + fallback `gemini-3.1-flash-lite`):
    When `gemini_api_key` is configured, performs semantic 3D-printer vision inspection (spaghetti, blob, warping, layer shift).
-+ Auto-LED Night Illumination: briefly turns LED on for 2.2s in dark rooms, captures a clear frame, and restores LED!
++ Auto-LED Night Illumination: briefly turns chamber LED on for 2.2s on supported Bambu printers, captures a clear frame,
+  and gracefully skips LED toggle on drivers without chamber LED control!
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import httpx
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 from .camera_stream import camera_broadcaster
-from .db import PHOTOS_DIR, ensure_dirs, get_all_settings, get_db
+from .db import PHOTOS_DIR, ensure_dirs, get_all_settings, get_data_dir, get_db
 from .notifier import emit_notification
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,15 @@ GEMINI_VISION_MODELS = (
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
 )
+
+LANG_NAMES = {
+    "en": "English",
+    "pl": "Polish",
+    "de": "German",
+    "es": "Spanish",
+    "fr": "French",
+    "cs": "Czech",
+}
 
 
 class AICameraGuard:
@@ -56,7 +66,8 @@ class AICameraGuard:
             "blob_score": 0.0,
             "diagonal_chaos_pct": 0.0,
             "confidence": 0.0,
-            "summary_pl": "Strażnik AI v2.0 (5-sygnałowy Sobel + CV + Gemini) gotowy do pracy.",
+            "summary": "AI Spaghetti Guard v2.0 (5-signal Sobel + CV + Gemini Vision) ready.",
+            "summary_pl": "AI Spaghetti Guard v2.0 (5-signal Sobel + CV + Gemini Vision) ready.",
             "photo_url": None,
             "gemini_error": None,
         }
@@ -66,12 +77,18 @@ class AICameraGuard:
         self._prev_gray = None
         self._consecutive_elevated = 0
 
-    def _analyze_cv_sync(self, jpeg_bytes: bytes, is_printing: bool) -> dict[str, Any]:
+    def _analyze_cv_sync(self, jpeg_bytes: bytes, is_printing: bool, lang: str = "en") -> dict[str, Any]:
+        is_pl = str(lang or "en").strip().lower() == "pl"
         img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
         gray = img.resize((320, 180), Image.Resampling.BILINEAR).convert("L")
 
         mean_luma = ImageStat.Stat(gray).mean[0]
         if mean_luma < 16.0:
+            dark_msg = (
+                "Zbyt ciemny obraz w komorze (włącz LED lub auto-doświetlanie)."
+                if is_pl
+                else "Camera frame is too dark (enable chamber light or illumination)."
+            )
             return {
                 "dark_frame": True,
                 "status": "ok",
@@ -80,7 +97,8 @@ class AICameraGuard:
                 "blob_score": 0.0,
                 "diagonal_chaos_pct": 0.0,
                 "confidence": 0.0,
-                "summary_pl": "Zbyt ciemny obraz w komorze (włącz LED lub auto-doświetlanie).",
+                "summary": dark_msg,
+                "summary_pl": dark_msg,
             }
 
         # Central build plate & nozzle ROI (excludes outer room background)
@@ -95,8 +113,6 @@ class AICameraGuard:
         mid = Image.new("L", roi.size, 128)
         ortho_max = ImageChops.lighter(ImageChops.difference(gx, mid), ImageChops.difference(gy, mid))
         diag_max = ImageChops.lighter(ImageChops.difference(g45, mid), ImageChops.difference(g135, mid))
-        # Normal FDM horizontal layers (0°) & vertical walls (90°) yield diag_max/ortho_max <= 0.75 (0% chaos);
-        # curled mid-air 45°/135° spaghetti loops yield diag_max/ortho_max > 1.0 (up to 100% chaos)!
         diag_ratio = ImageStat.Stat(diag_max).mean[0] / max(ImageStat.Stat(ortho_max).mean[0], 1.0)
         diagonal_chaos_pct = round(min(100.0, max(0.0, (diag_ratio - 0.78) * 220.0)), 1)
 
@@ -116,7 +132,6 @@ class AICameraGuard:
         spaghetti_score = round(min(99.0, raw_spag), 1)
 
         # Signal 3: Toolhead / Nozzle "Blob of Death" Mass & Contrast Anomaly
-        # (High thresholds avoid false positives from normal A1 Mini X-toolhead travel between 150s snapshots)
         blob_score = 0.0
         if self._baseline_gray is None and is_printing:
             self._baseline_gray = gray.copy()
@@ -129,27 +144,42 @@ class AICameraGuard:
 
         self._prev_gray = gray.copy()
 
-        # Signal 4: 2-Frame Temporal Persistence Filter (suppresses single-frame bedslinger motion blur!)
+        # Signal 4: 2-Frame Temporal Persistence Filter (suppresses single-frame motion blur!)
         instant_conf = max(spaghetti_score, blob_score)
         if instant_conf >= 55.0 and is_printing:
             self._consecutive_elevated += 1
         elif is_printing:
             self._consecutive_elevated = max(0, self._consecutive_elevated - 1)
 
-        # Require 2 consecutive elevated frames for medium anomalies (55-86%), immediate alert only for extreme >= 87%
         confidence = instant_conf
         if is_printing and 55.0 <= instant_conf < 87.0 and self._consecutive_elevated < 2:
             status = "warning"
-            summary = f"Wykryto chwilowe zawirowanie w kadrze ({instant_conf:.0f}%) — weryfikuję kolejną klatkę (filtr ruchu osi)."
+            summary = (
+                f"Wykryto chwilowe zawirowanie w kadrze ({instant_conf:.0f}%) — weryfikuję kolejną klatkę (filtr ruchu osi)."
+                if is_pl
+                else f"Transient frame motion detected ({instant_conf:.0f}%) — verifying next snapshot (motion filter)."
+            )
         elif confidence >= 75.0:
-            kind = "pajączka (Spaghetti)" if spaghetti_score >= blob_score else "oblepienia głowicy (Blob)"
-            summary = f"⚠️ Potwierdzono podejrzenie {kind} (pewność {confidence:.0f}%)! Sprawdź podgląd kamery."
+            if is_pl:
+                kind = "pajączka (Spaghetti)" if spaghetti_score >= blob_score else "oblepienia głowicy (Blob)"
+                summary = f"⚠️ Potwierdzono podejrzenie {kind} (pewność {confidence:.0f}%)! Sprawdź podgląd kamery."
+            else:
+                kind = "Spaghetti strands" if spaghetti_score >= blob_score else "Nozzle Blob"
+                summary = f"⚠️ Confirmed suspected {kind} (anomaly {confidence:.0f}%)! Inspect the print immediately."
             status = "alert"
         elif confidence >= 52.0:
-            summary = f"Podwyższona ilość detali/nitek ({confidence:.0f}%) — monitoruję kolejne klatki."
+            summary = (
+                f"Podwyższona ilość detali/nitek ({confidence:.0f}%) — monitoruję kolejne klatki."
+                if is_pl
+                else f"Elevated strand/edge activity ({confidence:.0f}%) — monitoring subsequent frames."
+            )
             status = "warning"
         else:
-            summary = f"Obraz czysty — brak oznak odklejenia lub spaghetti (indeks {confidence:.0f}%)."
+            summary = (
+                f"Obraz czysty — brak oznak odklejenia lub spaghetti (indeks {confidence:.0f}%)."
+                if is_pl
+                else f"Frame clean — no signs of spaghetti, warping, or nozzle blob (anomaly {confidence:.0f}%)."
+            )
             status = "ok"
 
         return {
@@ -160,24 +190,51 @@ class AICameraGuard:
             "blob_score": blob_score,
             "diagonal_chaos_pct": diagonal_chaos_pct,
             "confidence": confidence,
+            "summary": summary,
             "summary_pl": summary,
         }
 
-    async def _analyze_gemini_vision(self, jpeg_bytes: bytes, api_key: str, layer_info: str = "") -> dict[str, Any] | None:
+    async def _analyze_gemini_vision(
+        self,
+        jpeg_bytes: bytes,
+        api_key: str,
+        layer_info: str = "",
+        lang: str = "en",
+        printer_label: str = "3D Printer",
+    ) -> dict[str, Any] | None:
         self._last_gemini_error = None
-        prompt = (
-            "Jesteś ekspertem kontroli jakości druku 3D na drukarce Bambu Lab A1 Mini. "
-            f"{layer_info} "
-            "Przeanalizuj zdjęcie z kamery i wykryj ewentualną awarię: "
-            "1) 'spaghetti' (splątane cienkie nitki filamentu w powietrzu), "
-            "2) 'blob' (oblepiona gorąca głowica / dysza kulą stopionego plastiku), "
-            "3) 'warping' (odklejenie rogów lub przewrócenie wydruku na stole PEI). "
-            "Jeśli wydruk wygląda normalnie albo drukarka nie drukuje, zwróć status 'ok' i niskie wyniki (0-15). "
-            "Odpowiedz WYŁĄCZNIE czystym JSON-em bez markdownu: "
-            '{"status": "ok"|"warning"|"alert", "spaghetti_score": 0-100, "blob_score": 0-100, '
-            '"anomaly_score": 0-100, "summary_pl": "krótki opis po polsku (1 zdanie)"} '
-            "(gdzie anomaly_score to prawdopodobieństwo AWARII 0-100; przy normalnym wydruku anomaly_score <= 15)."
-        )
+        norm_lang = str(lang or "en").strip().lower()
+        target_lang_name = LANG_NAMES.get(norm_lang, "English")
+
+        if norm_lang == "pl":
+            prompt = (
+                f"Jesteś ekspertem kontroli jakości druku 3D na drukarce {printer_label}. "
+                f"{layer_info} "
+                "Przeanalizuj zdjęcie z kamery i wykryj ewentualną awarię: "
+                "1) 'spaghetti' (splątane cienkie nitki filamentu w powietrzu), "
+                "2) 'blob' (oblepiona gorąca głowica / dysza kulą stopionego plastiku), "
+                "3) 'warping' (odklejenie rogów lub przewrócenie wydruku na stole). "
+                "Jeśli wydruk wygląda normalnie albo drukarka nie drukuje, zwróć status 'ok' i niskie wyniki (0-15). "
+                "Odpowiedz WYŁĄCZNIE czystym JSON-em bez markdownu: "
+                '{"status": "ok"|"warning"|"alert", "spaghetti_score": 0-100, "blob_score": 0-100, '
+                '"anomaly_score": 0-100, "summary": "krótki opis po polsku (1 zdanie)"} '
+                "(gdzie anomaly_score to prawdopodobieństwo AWARII 0-100; przy normalnym wydruku anomaly_score <= 15)."
+            )
+        else:
+            prompt = (
+                f"You are an expert 3D printing quality-control inspector monitoring a {printer_label}. "
+                f"{layer_info} "
+                "Inspect this camera snapshot and detect any active print failure: "
+                "1) 'spaghetti' (tangled mid-air filament strands), "
+                "2) 'blob' (molten plastic mass stuck around the hotend/nozzle), "
+                "3) 'warping' (bed detachment or knocked-over print). "
+                "If the print looks healthy or the printer is idle, return status 'ok' and low scores (0-15). "
+                "Respond ONLY with raw JSON (no markdown fences): "
+                '{"status": "ok"|"warning"|"alert", "spaghetti_score": 0-100, "blob_score": 0-100, '
+                f'"anomaly_score": 0-100, "summary": "1 concise sentence in {target_lang_name}"}} '
+                "(where anomaly_score is the FAILURE probability 0-100; healthy prints MUST have anomaly_score <= 15)."
+            )
+
         b64 = base64.b64encode(jpeg_bytes).decode("ascii")
         payload = {
             "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}],
@@ -198,7 +255,6 @@ class AICameraGuard:
                             msg = resp.text[:140]
                         last_err = f"HTTP {resp.status_code} ({model_name}): {msg}"
                         logger.warning("Gemini Vision %s failed: %s", model_name, last_err)
-                        # Stop retrying other models if key itself is invalid/unauthorized
                         if resp.status_code in (401, 403):
                             break
                         continue
@@ -219,6 +275,12 @@ class AICameraGuard:
                         anom_score = max(spag, blob)
                     else:
                         anom_score = max(spag, blob, float(parsed.get("confidence") or 0.0))
+                    default_done = (
+                        "Analiza Gemini Vision zakończona."
+                        if norm_lang == "pl"
+                        else "Gemini Vision inspection complete."
+                    )
+                    summary_txt = str(parsed.get("summary") or parsed.get("summary_pl") or default_done)
                     return {
                         "dark_frame": False,
                         "status": raw_status if raw_status in ("ok", "warning", "alert") else "ok",
@@ -227,7 +289,8 @@ class AICameraGuard:
                         "blob_score": blob,
                         "diagonal_chaos_pct": 0.0,
                         "confidence": round(min(100.0, max(0.0, anom_score)), 1),
-                        "summary_pl": str(parsed.get("summary_pl") or "Analiza Gemini Vision zakończona."),
+                        "summary": summary_txt,
+                        "summary_pl": summary_txt,
                     }
                 except Exception as exc:
                     last_err = f"{model_name}: {exc}"
@@ -236,40 +299,82 @@ class AICameraGuard:
         self._last_gemini_error = last_err or "Gemini Vision unavailable"
         return None
 
+    async def _capture_frame(self, hub: Any, prow: Any) -> bytes | None:
+        if hasattr(hub, "get_camera_snapshot"):
+            snap = await hub.get_camera_snapshot()
+            if snap:
+                return snap
+        p_keys = prow.keys() if hasattr(prow, "keys") else prow
+        drv = str(prow["driver_type"] if ("driver_type" in p_keys and prow["driver_type"]) else "bambu").lower()
+        ip = str(prow["ip_address"] or "").strip()
+        code = str(prow["access_code"] or "").strip() if "access_code" in p_keys else ""
+        if drv == "bambu" and ip and code:
+            return await camera_broadcaster.get_snapshot(ip, code, timeout=10.0)
+        return None
+
     async def inspect_now(self, hub: Any, manual_trigger: bool = False) -> dict[str, Any]:
         conn = await get_db()
         try:
             settings = await get_all_settings(conn)
-            cur_p = await conn.execute("SELECT ip_address, access_code FROM printers WHERE is_active = 1 LIMIT 1")
+            cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 LIMIT 1")
             prow = await cur_p.fetchone()
         finally:
             await conn.close()
 
-        if not prow or not prow["ip_address"] or not prow["access_code"]:
-            return {"ok": False, "error": "Brak skonfigurowanej drukarki"}
+        lang = str(settings.get("language") or "en").strip().lower()
+        is_pl = lang == "pl"
 
-        ip, code = prow["ip_address"], prow["access_code"]
+        if not prow:
+            return {"ok": False, "error": "Brak skonfigurowanej drukarki" if is_pl else "No active printer configured."}
+
+        p_keys = prow.keys()
+        ip = str(prow["ip_address"] or "").strip()
+        cam_url = str(prow["camera_url"] or "").strip() if "camera_url" in p_keys else ""
+        drv = str(prow["driver_type"] if ("driver_type" in p_keys and prow["driver_type"]) else "bambu").lower()
+        code = str(prow["access_code"] or "").strip()
+
+        if not ip and not cam_url:
+            return {
+                "ok": False,
+                "error": "Brak adresu IP lub kamery drukarki" if is_pl else "Missing printer IP address or camera URL.",
+            }
+        if drv == "bambu" and not code and not cam_url:
+            return {
+                "ok": False,
+                "error": "Brak kodu Access Code kamery Bambu Lab" if is_pl else "Missing Bambu Lab LAN Access Code.",
+            }
+
         is_printing = hub.state.get("gcode_state") == "RUNNING"
         auto_light = (settings.get("ai_guard_auto_light") or "true").lower() == "true"
+        supports_led = bool(hub.supports_chamber_light()) if hasattr(hub, "supports_chamber_light") else (drv == "bambu")
         was_light_on = bool(hub.state.get("chamber_light"))
         turned_light_on_temp = False
 
-        frame = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0)
+        frame = await self._capture_frame(hub, prow)
         if not frame:
-            return {"ok": False, "error": "Kamera A1 Mini nie odpowiedziała"}
+            p_name = str(prow["name"] or prow["model"] or "3D Printer")
+            return {
+                "ok": False,
+                "error": (
+                    f"Kamera drukarki ({p_name}) nie odpowiedziała"
+                    if is_pl
+                    else f"Camera snapshot unavailable from {p_name}"
+                ),
+            }
 
         loop = asyncio.get_running_loop()
-        cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing)
+        cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing, lang)
 
-        if cv_res.get("dark_frame") and auto_light and not was_light_on:
+        # Auto-LED illumination for Bambu chambers; gracefully skipped on non-LED drivers
+        if cv_res.get("dark_frame") and auto_light and supports_led and not was_light_on:
             try:
                 turned_light_on_temp = await hub.set_chamber_light(True)
                 if turned_light_on_temp:
                     await asyncio.sleep(2.2)
-                    lit_frame = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0)
+                    lit_frame = await self._capture_frame(hub, prow)
                     if lit_frame:
                         frame = lit_frame
-                        cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing)
+                        cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing, lang)
             finally:
                 if turned_light_on_temp:
                     await hub.set_chamber_light(False)
@@ -277,21 +382,42 @@ class AICameraGuard:
         result = cv_res
         layer_num = int(hub.state.get("current_layer") or 0)
         tot_layers = int(hub.state.get("total_layers") or 0)
+        printer_label = str(prow["name"] or prow["model"] or "3D Printer")
         gemini_key = (settings.get("gemini_api_key") or "").strip()
         if gemini_key:
+            layer_txt = (
+                f"Aktualna warstwa: {layer_num}/{tot_layers}."
+                if is_pl
+                else f"Current layer: {layer_num}/{tot_layers}."
+            )
             gem_res = await self._analyze_gemini_vision(
-                frame, gemini_key, layer_info=f"Aktualna warstwa: {layer_num}/{tot_layers}."
+                frame,
+                gemini_key,
+                layer_info=layer_txt,
+                lang=lang,
+                printer_label=printer_label,
             )
             if gem_res is not None:
                 result = gem_res
             elif self._last_gemini_error:
-                result["summary_pl"] = f"{result['summary_pl']} [Gemini API błąd — fallback CV v2: {self._last_gemini_error[:90]}]"
+                fb_note = (
+                    f"[Gemini API błąd — fallback CV v2: {self._last_gemini_error[:90]}]"
+                    if is_pl
+                    else f"[Gemini API fallback to CV v2: {self._last_gemini_error[:90]}]"
+                )
+                result["summary_pl"] = f"{result['summary_pl']} {fb_note}"
+                result["summary"] = result["summary_pl"]
         else:
             self._last_gemini_error = None
 
         threshold = float(settings.get("ai_guard_sensitivity") or 72.0)
         conf = float(result["confidence"])
-        if conf >= threshold and (not is_printing or self._consecutive_elevated >= 2 or str(result["engine"]).startswith("gemini_vision") or conf >= 87.0):
+        if conf >= threshold and (
+            not is_printing
+            or self._consecutive_elevated >= 2
+            or str(result["engine"]).startswith("gemini_vision")
+            or conf >= 87.0
+        ):
             result["status"] = "alert"
 
         ensure_dirs()
@@ -301,7 +427,9 @@ class AICameraGuard:
 
         if manual_trigger or result["status"] in ("warning", "alert"):
             photo_filename = f"aiguard_{now_dt.strftime('%Y%m%d_%H%M%S')}.jpg"
-            (PHOTOS_DIR / photo_filename).write_bytes(frame)
+            photos_dir = get_data_dir() / "photos"
+            photos_dir.mkdir(parents=True, exist_ok=True)
+            (photos_dir / photo_filename).write_bytes(frame)
 
         conn2 = await get_db()
         try:
@@ -322,7 +450,9 @@ class AICameraGuard:
                     now_iso,
                 ),
             )
-            await conn2.execute("DELETE FROM ai_guard_logs WHERE id NOT IN (SELECT id FROM ai_guard_logs ORDER BY id DESC LIMIT 80)")
+            await conn2.execute(
+                "DELETE FROM ai_guard_logs WHERE id NOT IN (SELECT id FROM ai_guard_logs ORDER BY id DESC LIMIT 80)"
+            )
             await conn2.commit()
         finally:
             await conn2.close()
@@ -337,6 +467,7 @@ class AICameraGuard:
             "blob_score": result["blob_score"],
             "diagonal_chaos_pct": result.get("diagonal_chaos_pct", 0.0),
             "confidence": conf,
+            "summary": result.get("summary") or result["summary_pl"],
             "summary_pl": result["summary_pl"],
             "photo_url": photo_url,
             "gemini_error": self._last_gemini_error,
@@ -347,11 +478,24 @@ class AICameraGuard:
             paused_now = False
             if auto_pause and conf >= max(threshold, 82.0):
                 paused_now = await hub.send_print_action("pause")
-            pause_note = " Drukarka została AUTOMATYCZNIE WSTRZYMANA!" if paused_now else " Kliknij pilnie Wstrzymaj w aplikacji!"
+            if is_pl:
+                pause_note = (
+                    " Drukarka została AUTOMATYCZNIE WSTRZYMANA!"
+                    if paused_now
+                    else " Sprawdź pilnie wydruk i wstrzymaj maszynę!"
+                )
+                alert_title = "🚨 ALARM KAMERY AI: Wykryto Spaghetti / Blob!"
+            else:
+                pause_note = (
+                    " Printer was AUTOMATICALLY PAUSED!"
+                    if paused_now
+                    else " Inspect the print immediately and pause if needed!"
+                )
+                alert_title = "🚨 AI CAMERA ALERT: Spaghetti / Blob Detected!"
             await emit_notification(
                 category="ai_guard_alert",
                 severity="error",
-                title="🚨 ALARM KAMERY AI: Wykryto Spaghetti / Blob!",
+                title=alert_title,
                 body=f"{result['summary_pl']}{pause_note}",
                 meta={"photo_url": photo_url, "confidence": conf},
                 broadcast_ws_cb=hub.broadcast_raw,

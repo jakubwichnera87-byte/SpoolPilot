@@ -1,18 +1,18 @@
-; Inno Setup Script for BambuSpool Ultimate v7.1 MAX (Multi-Language Windows Installer)
+; Inno Setup Script for SpoolPilot v8.0.0 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
 
 [Setup]
 AppId={{9B4E2D1A-7C83-4F2A-A915-B4D88090A1AA}
-AppName=BambuSpool Pro
-AppVersion=7.1.0
-AppPublisher=BambuSpool Hybrid
-DefaultDirName={autopf}\BambuSpool
-DefaultGroupName=BambuSpool Pro
+AppName=SpoolPilot
+AppVersion=8.0.0
+AppPublisher=SpoolPilot Open-Source
+DefaultDirName={autopf}\SpoolPilot
+DefaultGroupName=SpoolPilot
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=dist
-OutputBaseFilename=BambuSpool-Setup
+OutputBaseFilename=SpoolPilot_Setup_v8.0.0
 SetupIconFile=assets\bambuspool.ico
-UninstallDisplayIcon={app}\BambuSpool.exe
+UninstallDisplayIcon={app}\SpoolPilot.exe
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -20,21 +20,35 @@ CloseApplications=yes
 CloseApplicationsFilter=*.exe
 
 [Languages]
-Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
+
+[CustomMessages]
+english.CreateDesktopIcon=Create a &desktop shortcut
+polish.CreateDesktopIcon=Utwórz skrót na &Pulpicie
+english.AdditionalIcons=Additional shortcuts:
+polish.AdditionalIcons=Dodatkowe ikony:
+english.StartInTray=Start minimized in system tray on &Windows startup
+polish.StartInTray=Uruchamiaj w zasobniku systemowym przy &starcie systemu Windows
+english.AutomationGroup=Automation:
+polish.AutomationGroup=Automatyzacja:
+english.LaunchNow=Launch SpoolPilot v8.0.0 now
+polish.LaunchNow=Uruchom aplikację SpoolPilot v8.0.0 teraz
+english.UninstallApp=Uninstall SpoolPilot
+polish.UninstallApp=Odinstaluj SpoolPilot
 
 [Tasks]
-Name: "desktopicon"; Description: "Utwórz skrót na &Pulpicie"; GroupDescription: "Dodatkowe ikony:"
-Name: "autostart"; Description: "Uruchamiaj w zasobniku systemowym przy &starcie systemu Windows"; GroupDescription: "Automatyzacja:"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart"; Description: "{cm:StartInTray}"; GroupDescription: "{cm:AutomationGroup}"
 
 [Files]
-Source: "dist\BambuSpool\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\SpoolPilot\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\BambuSpool Pro"; Filename: "{app}\BambuSpool.exe"; IconFilename: "{app}\_internal\assets\bambuspool.ico"
-Name: "{group}\Odinstaluj BambuSpool Pro"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\BambuSpool Pro"; Filename: "{app}\BambuSpool.exe"; IconFilename: "{app}\_internal\assets\bambuspool.ico"; Tasks: desktopicon
-Name: "{userstartup}\BambuSpool Pro"; Filename: "{app}\BambuSpool.exe"; Parameters: "--minimized"; Tasks: autostart
+Name: "{group}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; IconFilename: "{app}\_internal\assets\bambuspool.ico"
+Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; IconFilename: "{app}\_internal\assets\bambuspool.ico"; Tasks: desktopicon
+Name: "{userstartup}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; Parameters: "--minimized"; Tasks: autostart
 
 [Run]
-Filename: "{app}\BambuSpool.exe"; Description: "Uruchom aplikację BambuSpool Ultimate 7.1 MAX teraz"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SpoolPilot.exe"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent

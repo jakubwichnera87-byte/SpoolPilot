@@ -31,12 +31,14 @@ import uvicorn
 import webview
 from PIL import Image, ImageDraw, ImageFont
 
-APP_VERSION = "7.1.0"
-WINDOW_TITLE = "BambuSpool Ultimate v7.1 MAX — Bambu Lab Ecosystem 360°"
+APP_VERSION = "8.0.0"
+WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 if getattr(sys, "frozen", False):
     BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
-    APP_HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BambuSpoolData"
+    _local_app = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+    _legacy_home = _local_app / "BambuSpoolData"
+    APP_HOME = _legacy_home if (_legacy_home / "data" / "bambuspool.db").is_file() else (_local_app / "SpoolPilotData")
     _exe_dir = Path(sys.executable).resolve().parent
     _portable_candidates = [_exe_dir / "data", _exe_dir.parent / "data", _exe_dir.parent.parent / "data"]
 else:
@@ -44,14 +46,17 @@ else:
     APP_HOME = BUNDLE_DIR
     _portable_candidates = [BUNDLE_DIR / "data"]
 
-if "BAMBUSPOOL_DATA_DIR" not in os.environ:
-    _existing_portable = next((d for d in _portable_candidates if (d / "bambuspool.db").is_file()), None)
+if "BAMBUSPOOL_DATA_DIR" not in os.environ and "SPOOLPILOT_DATA_DIR" not in os.environ:
+    _existing_portable = next(
+        (d for d in _portable_candidates if (d / "bambuspool.db").is_file() or (d / "spoolpilot.db").is_file()),
+        None,
+    )
     os.environ["BAMBUSPOOL_DATA_DIR"] = str(_existing_portable if _existing_portable else (APP_HOME / "data"))
 
 from backend.backup_sync import reveal_path_in_windows_explorer  # noqa: E402
-from backend.bambu_studio import launch_bambu_studio  # noqa: E402
 from backend.db import LOGS_DIR, ensure_dirs, get_data_dir, get_db_path  # noqa: E402
 from backend.main import app as fastapi_app  # noqa: E402
+from backend.slicer_bridge import open_in_slicer  # noqa: E402
 
 PORT = int(os.environ.get("BAMBUSPOOL_PORT", "8090"))
 APP_URL = f"http://127.0.0.1:{PORT}"
@@ -321,7 +326,7 @@ class DesktopController:
         threading.Thread(target=_bg, daemon=True).start()
 
     def open_studio(self, *_args) -> None:
-        launch_bambu_studio(None)
+        open_in_slicer(None)
 
     def open_in_browser(self, *_args) -> None:
         webbrowser.open(APP_URL)
@@ -350,7 +355,10 @@ class DesktopController:
             try:
                 r = httpx.get(f"{APP_URL}/api/dashboard", timeout=4.0)
                 if r.status_code == 200:
-                    pr = r.json().get("printer") or {}
+                    dash = r.json()
+                    pr = dash.get("printer") or {}
+                    lang = str((dash.get("settings") or {}).get("language") or "en").lower()
+                    is_pl = lang == "pl"
                     st = (pr.get("gcode_state") or "IDLE").upper()
                     pct = int(pr.get("progress_pct") or 0)
                     bed = float(pr.get("bed_temp") or 0.0)
@@ -360,29 +368,62 @@ class DesktopController:
                     if self.tray is not None and self.base_icon is not None:
                         self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed)
                         if st in ("RUNNING", "PREPARE", "PAUSE"):
-                            self.tray.title = f"BambuSpool: {pct}% (~{eta}m) | Stół {bed:.0f}°C"[:120]
+                            self.tray.title = (
+                                f"SpoolPilot: {pct}% (~{eta}m) | Stół {bed:.0f}°C"
+                                if is_pl
+                                else f"SpoolPilot: {pct}% (~{eta}m) | Bed {bed:.0f}°C"
+                            )[:120]
                         elif st == "FINISH" and bed > 36.0:
-                            self.tray.title = f"BambuSpool: Studzenie PEI ({bed:.0f}°C) | Dysza {noz:.0f}°C"[:120]
+                            self.tray.title = (
+                                f"SpoolPilot: Studzenie stołu ({bed:.0f}°C) | Dysza {noz:.0f}°C"
+                                if is_pl
+                                else f"SpoolPilot: Cooling Bed ({bed:.0f}°C) | Nozzle {noz:.0f}°C"
+                            )[:120]
                         else:
-                            self.tray.title = f"BambuSpool: Gotowa | Stół {bed:.0f}°C Dysza {noz:.0f}°C"[:120]
+                            self.tray.title = (
+                                f"SpoolPilot: Gotowa | Stół {bed:.0f}°C Dysza {noz:.0f}°C"
+                                if is_pl
+                                else f"SpoolPilot: Ready | Bed {bed:.0f}°C Nozzle {noz:.0f}°C"
+                            )[:120]
             except Exception:
                 pass
             time.sleep(8.0)
 
+    def _detect_saved_lang(self) -> str:
+        try:
+            import sqlite3
+
+            db_f = get_db_path()
+            if db_f.is_file():
+                con = sqlite3.connect(str(db_f))
+                try:
+                    row = con.execute("SELECT value FROM settings WHERE key = 'language' LIMIT 1").fetchone()
+                    if row and row[0]:
+                        return str(row[0]).strip().lower()
+                finally:
+                    con.close()
+        except Exception:
+            pass
+        return "en"
+
     def start_tray(self) -> None:
         self.base_icon = self.load_tray_image()
+        is_pl = self._detect_saved_lang() == "pl"
         menu = pystray.Menu(
-            pystray.MenuItem("Otwórz BambuSpool Pro", self.show_window, default=True),
-            pystray.MenuItem("🪟 Pływający Mini-HUD (Zawsze na wierzchu)", self.toggle_mini_hud),
-            pystray.MenuItem("☁️ Synchronizuj Bambu Cloud", self.sync_cloud_now),
-            pystray.MenuItem("🚀 Uruchom Bambu Studio", self.open_studio),
-            pystray.MenuItem("🌐 Otwórz w przeglądarce", self.open_in_browser),
+            pystray.MenuItem("Otwórz SpoolPilot" if is_pl else "Open SpoolPilot", self.show_window, default=True),
+            pystray.MenuItem(
+                "🪟 Pływający Mini-HUD (Zawsze na wierzchu)" if is_pl else "🪟 Floating Mini-HUD (Always on Top)",
+                self.toggle_mini_hud,
+            ),
+            pystray.MenuItem("☁️ Synchronizuj chmurę" if is_pl else "☁️ Sync Cloud History", self.sync_cloud_now),
+            pystray.MenuItem("🚀 Uruchom Slicer 3D" if is_pl else "🚀 Launch 3D Slicer", self.open_studio),
+            pystray.MenuItem("🌐 Otwórz w przeglądarce" if is_pl else "🌐 Open in Web Browser", self.open_in_browser),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Zamknij całkowicie", self.quit_app),
+            pystray.MenuItem("Zamknij całkowicie" if is_pl else "Quit SpoolPilot", self.quit_app),
         )
-        self.tray = pystray.Icon("BambuSpool", self.base_icon, WINDOW_TITLE, menu)
-        threading.Thread(target=self.tray.run, name="bambuspool-tray", daemon=True).start()
-        threading.Thread(target=self._tray_live_updater_loop, name="bambuspool-tray-live", daemon=True).start()
+        self.tray = pystray.Icon("SpoolPilot", self.base_icon, WINDOW_TITLE, menu)
+        threading.Thread(target=self.tray.run, name="spoolpilot-tray", daemon=True).start()
+        threading.Thread(target=self._tray_live_updater_loop, name="spoolpilot-tray-live", daemon=True).start()
 
     def on_closing(self) -> bool:
         if self.quitting:
@@ -451,7 +492,7 @@ class DesktopController:
             js_api=self.js_api,
         )
         self.hud_window = webview.create_window(
-            title="BambuSpool Mini-HUD",
+            title="SpoolPilot Mini-HUD",
             url=MINI_HUD_URL,
             width=375,
             height=235,
@@ -523,8 +564,9 @@ def run_headless_smoke_test() -> int:
             con.close()
 
         checks = {
-            "root_html_200": r_html.status_code == 200 and "BambuSpool" in r_html.text,
+            "root_html_200": r_html.status_code == 200 and "SpoolPilot" in r_html.text,
             "dashboard_200": r_dash.status_code == 200 and isinstance(dash_json, dict),
+            "default_language_en": str((dash_json.get("settings") or {}).get("language") or "") == "en",
             "spools_200": r_spools.status_code == 200,
             "studio_sync_status_200": r_studio.status_code == 200 and r_studio.json().get("ok") is True,
             "backups_overview_200": r_bkp.status_code == 200 and r_bkp.json().get("ok") is True,

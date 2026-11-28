@@ -1,166 +1,128 @@
-# 🟢 BambuSpool Ultimate v7.1 MAX — Mózg Warsztatu, Magazynu Szpul, Finansów, AI Guard i Pomysłów 3D dla Bambu Lab
+# 🟢 SpoolPilot v8.0 — Universal Multi-Vendor 3D Printer & Filament Command Center
 
-[![Version](https://img.shields.io/badge/version-7.1.0-00ae42?style=for-the-badge)](docs/DOKUMENTACJA_PL.md)
-[![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20Pilot%20%7C%20Web-0ea5e9?style=for-the-badge)](#3-automatyczne-tryby-pilota-android-wi-fi--tailscale--4g-lte)
-[![Printers](https://img.shields.io/badge/Bambu%20Lab-A1%20Mini%20%E2%80%A2%20A1%20%E2%80%A2%20P1S%20%E2%80%A2%20X1C%20%E2%80%A2%20H2D-22c55e?style=for-the-badge)](#obs%C5%82ugiwane-drukarki-i-systemy-ams)
+> 🌐 **Languages:** **English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📖 **[Pełna Dokumentacja Techniczna PL](docs/DOKUMENTACJA_PL.md)**
+
+[![Version](https://img.shields.io/badge/version-8.0.0-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20Companion%20%7C%20Web-0ea5e9?style=for-the-badge)](#3-seamless-android-companion-modes)
+[![Drivers](https://img.shields.io/badge/Drivers-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
 
+**SpoolPilot v8.0** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, and Android. It unifies **multi-vendor printer telemetry**, **automatic filament gram deduction** (via AMS/RFID or exact `1.75 mm × material density` physics), **30-day Burn-Rate & Smart Reorder forecasting**, **free AI Spaghetti Guard** (Gemini 3 Flash Vision + local CV v2), **Universal Slicer preset export** (`Bambu Studio`, `OrcaSlicer`, `PrusaSlicer`, `Creality Print`), **Print Cost / Client Quote PDF / Printer ROI tracking**, and **Mega-Search 3.0** across 6 live 3D model repositories.
+
 <p align="center">
-  <img src="docs/screenshots/01_pc_dashboard.png" alt="BambuSpool v7.0 — Centrum Dowodzenia PC (Pasek NA ŻYWO, AMS & AI Spaghetti Guard)" width="100%" />
+  <img src="docs/screenshots/01_pc_dashboard.png" alt="SpoolPilot v8.0 — Universal PC Command Center (Live Multi-Vendor Telemetry, Active Spool & AI Spaghetti Guard)" width="100%" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/02_pc_recommendations.png" alt="Silnik Rekomendacji 250+ Modeli 3D, Boss Tygodnia i Grywalizacja RPG 2.0" width="49%" />
-  <img src="docs/screenshots/03_pc_spools_qr.png" alt="Magazyn Szpul Filamentu, Suszenie, Ważenie i Kody QR / NFC" width="49%" />
+  <img src="docs/screenshots/02_pc_recommendations.png" alt="SpoolPilot v8.0 — 250+ Personalized 3D Recommendations, Mega-Search 3.0 & Optional RPG MAX" width="49%" />
+  <img src="docs/screenshots/03_pc_spools_qr.png" alt="SpoolPilot v8.0 — Spool Inventory, 30-Day Burn-Rate Forecast, Kitchen-Scale Weighing & QR/NFC Labels" width="49%" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/04_android_pilot_showcase.png" alt="BambuSpool Android Pilot — Pasek Statusu + 1-Tap Bambu Handy, Rekomendacje 200+ i Szpule NFC" width="100%" />
+  <img src="docs/screenshots/04_android_pilot_showcase.png" alt="SpoolPilot v8.0 Android Companion — Live Telemetry, Mounted Spool Selector, 200+ Ideas & NFC Spools" width="100%" />
 </p>
 
-*(Wszystkie powyższe zrzuty ekranu pochodzą z czystej, fikcyjnej bazy demonstracyjnej — zero danych prywatnych).*
+*(All screenshots above are captured from an isolated, sanitized English demo database — zero personal credentials or LAN IPs).*
 
 ---
 
-## 🌍 International Community — English Overview
+## 🖨️ Supported Printers & Protocols Compatibility Matrix
 
-**BambuSpool Ultimate v7.1 MAX** is an open-source **Workshop Brain, Multi-Brand Spool Inventory (with 30-Day Burn-Rate & Smart Reorder), AI Spaghetti Guard, Print Cost/ROI Suite, and Mega-Search 3.0 + RPG MAX Idea Engine** built specifically to complement official **Bambu Handy** and **Bambu Studio 2.07–2.09** across **all Bambu Lab 3D printers** (`A1 Mini`, `A1`, `P1P`, `P1S`, `P2S`, `X1`, `X1C`, `X1E`, `H2D`, `H2S` + `AMS Lite`, `AMS`, `AMS 2 Pro`, `AMS HT`).
+SpoolPilot v8.0 ships with **43+ built-in printer presets** in a **60-Second Add-Printer Wizard** with a live **Test Connection** verifier:
 
-### Why BambuSpool instead of duplicating Bambu Handy?
-We follow a strict, zero-bloat philosophy — **"Bambu Handy = Machine Remote & Live Video, BambuSpool = Workshop Brain"**:
-- **Free Local AI Spaghetti Guard for `A1 Mini`, `A1`, and `P1S`:** Official Bambu Handy has **no** AI spaghetti detection on A1/P1 series printers. BambuSpool analyzes single LAN frames in the background on your PC (`Pillow` directional Sobel edge/orientation chaos + optional Gemini Vision judge + suspicious frame log + optional Auto-Pause safety fuse) with zero cloud subscription fees.
-- **True Remaining Grams Sync for `AMS Lite` → Official Bambu Studio 2.09 Filament Manager & Bambu Handy (PC + Autonomous Android):** Unlike enclosed AMS units with odometer wheels, `AMS Lite` cannot write remaining filament weight back to RFID tags — leaving spools frozen at `1000 g / 1000 g` in Bambu Studio's Filament Manager! BambuSpool solves this automatically on both PC and standalone Android (`PUT` / `POST /v1/design-user-service/my/filament/v2` with zero duplicates + local `02.09.*` User Presets) after every print, kitchen-scale weigh-in, or edit, plus **30-day Burn-Rate velocity (`g/day`, runout date & Smart Shopping List)**.
-- **Automatic Spool Gram Deduction & NFC/QR Spoolman:** Tracks exact remaining grams across both Bambu RFID and 3rd-party spools, kitchen-scale net weighing (`gross − tare` with built-in spool tare catalog), drying alerts, and bidirectional **Bambu Studio filament preset sync** (`GFUS*` with live `[g]` weight & PLN/EUR cost).
-- **Sleek Read-Only Live Status Bar + 1-Tap Bambu Handy:** Shows active print `%`, layer, `ETA`, PEI bed cooldown (`≤35°C`), and **exact grams deducted from the active spool** — while Android provides a **1-tap `↗ Open in Bambu Handy` button** whenever you want live video or manual axis/speed controls.
-- **Mega-Search 3.0 & 260+ Blueprints + Optional RPG MAX:** Searches MakerWorld, Printables, Thangs, MyMiniFactory, GitHub/NASA 3D & Smithsonian CC0 simultaneously (including Global All-Time TOP on empty query, 48 categories in 8 departments, 24 PRO filters, Finish-By clock, AMS Palette Match, `<15g` Plate Filler, and 28 Smart Sort modes), plus optional **RPG MAX** (50 Ranks in 10 Leagues, 16 Skill Trees × 6 Tiers = 96 Nodes, 60 Challenges, 16 Weekly Bosses — with a 1-click toggle to disable gamification completely).
-- **3 Seamless Android Modes:** Works automatically over **Home Wi-Fi LAN**, **Optional Tailscale VPN** (`http://100.x.y.z:8090`), or **100% Standalone 4G/5G LTE** (via built-in Cloudflare/Google DNS-over-HTTPS).
-- 🌐 **6 Built-in UI Languages:** Switch instantly between `PL`, `EN`, `DE`, `ES`, `FR`, and `CS` in the top bar.
-- 📖 **Full Technical Documentation (Polish):** See **[docs/DOKUMENTACJA_PL.md](docs/DOKUMENTACJA_PL.md)** and **[docs/INSTRUKCJA_GITHUB.md](docs/INSTRUKCJA_GITHUB.md)**.
+| Ecosystem / Protocol | Driver Badge | Supported Printer Families | Live Telemetry | Pause / Resume / Stop | Spool Tracking & Deduction | AI Spaghetti Guard |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: |
+| **Bambu Lab** *(LAN TLS MQTT `:8883` + Bambu Cloud)* | `✓ Verified` | `A1 Mini`, `A1`, `P1P`, `P1S`, `X1`, `X1C`, `X1E`, `H2D`, `H2D Laser` | Layers, `%`, ETA, Nozzle/Bed/Chamber °C, Fans, HMS Wiki | ✅ MQTT + 1-Tap Bambu Handy | `AMS Lite`, `AMS`, `AMS 2 Pro`, `AMS HT` (up to 24 slots) + **Cloud Filament Manager v2 Sync** | ✅ Port `6000` JPEG TLS / `322` RTSPS + Auto-LED |
+| **Klipper / Moonraker** *(HTTP REST `:7125`)* | `⚡ Beta` | **Creality** (`K1`, `K1C`, `K1 Max`, `K2 Plus`, `Ender-3 V3 KE/Plus/Hi`), **Voron** (`2.4`, `Trident`, `V0.2`), **Elegoo** (`Neptune 4/Pro/Plus/Max`, `Centauri Carbon`), **QIDI** (`Plus4`, `Q1 Pro`, `X-Max 3`), **Anycubic** (`Kobra 3`, `Kobra S1`), **Sovol** (`SV08`), **RatRig** (`V-Core 4`) | `print_stats`, `virtual_sdcard`, `extruder`, `heater_bed`, Layers, ETA, `filament_used` (mm) | ✅ `/printer/print/pause`, `resume`, `cancel` | **1-Click Mounted Spool** + exact `mm → grams` deduction on finish *or* cancel | ✅ Crowsnest / MJPEG `/webcam/?action=snapshot` |
+| **PrusaLink** *(HTTP REST `:80` • `X-Api-Key` & Digest Auth)* | `🟠 Beta` | **Prusa Research** (`MK4`, `MK4S`, `Core One`, `XL`, `MINI+`, `MK3.5`) | `/api/v1/status` & `/api/v1/job` (`%`, ETA, Nozzle/Bed °C, Job Name) | ✅ `/api/v1/job` (`PAUSE`, `RESUME`, `STOP`) | **1-Click Mounted Spool** + automatic gram deduction | ✅ Custom HTTP snapshot URL |
+| **OctoPrint** *(HTTP REST `:80` / `:5000` • `X-Api-Key`)* | `🐙 Beta` | **Creality** (`Ender-3`, `Ender-3 V2/S1`, `CR-10`), **Anycubic** (`Kobra`, `Vyper`), **Artillery** (`Sidewinder`), Generic **Marlin** | `/api/job` & `/api/printer` (`%`, ETA, Tool0/Bed °C, `filament.tool0.length`) | ✅ `/api/job` (`pause`, `resume`, `cancel`) | **1-Click Mounted Spool** + exact `mm → grams` deduction on finish *or* cancel | ✅ OctoPrint `/webcam/?action=snapshot` |
 
 ---
 
-## 🎯 Bambu Handy vs BambuSpool — Ostry Podział Ról
+## ✨ Key Highlights in SpoolPilot v8.0
 
-Zamiast dublować ciężki strumień wideo i ręczne przyciski osi XYZ, **BambuSpool v7.0** robi perfekcyjnie wszystko to, czego nie ma w oficjalnej aplikacji:
+### 1. Accurate Multi-Vendor Spool Inventory, Physics Math & Burn-Rate Forecast
+- **1-Click Mounted Spool for Non-AMS Printers:** Select the active spool loaded on any Klipper, Prusa, OctoPrint, or external-holder printer directly from the Dashboard or Android Companion.
+- **Exact `1.75 mm` Volume × Density Deduction:** Converts extruded filament length (`mm`) into exact net grams (`π × 0.875² × length_mm / 1000 × density_g_cm3` — `PLA 1.24`, `PETG 1.27`, `ABS 1.04`, `ASA 1.07`, `TPU 1.21`, `PA/Nylon 1.14`, `PC 1.20 g/cm³`), deducting real usage on **both completed and cancelled/aborted prints** so mid-print failures never corrupt your inventory.
+- **True `AMS Lite` Cloud Sync for Bambu Studio 2.09:** Automatically updates `netWeight` in Bambu Lab's Cloud Filament Manager (`/v1/design-user-service/my/filament/v2`) with zero duplicate entries.
+- **30-Day Burn-Rate & Smart Reorder List:** Computes daily consumption (`g/day`), estimated runout date, courier lead-time cutoff (`Order by DD.MM`), and a consolidated **Smart Filament Shopping List**.
+- **Kitchen-Scale Weighing, Drying Tracker & QR/NFC Labels:** Built-in catalog of **638 filament colors** and **91 empty spool tare weights**, plus printable QR sheets and NTAG213/215 NFC deep-links.
 
-| Obszar | 📱 Oficjalne Bambu Handy | 🟢 BambuSpool Ultimate v7.0 (PC + Android Pilot) |
-| :--- | :--- | :--- |
-| **Rola główna** | Pilot do maszyny i podgląd wideo na żywo | **Mózg warsztatu, magazynu szpul, finansów, AI i pomysłów 3D** |
-| **Sterowanie głowicą / Kamera Live** | ✅ Pełny live-stream wideo, pauza, prędkość, ruch XYZ | ↗ **Wąski pasek statusu NA ŻYWO (tylko do odczytu)** + na Androidzie przycisk **1-tap `↗ Steruj / Kamera w Bambu Handy`** |
-| **Wykrywanie Spaghetti AI na `A1 Mini` / `A1` / `P1S`** | ❌ **Brak** (dostępne wyłącznie w drogiej serii X1 / H2D) | ✅ **100% Darmowy AI Spaghetti Guard w tle na PC** (analiza klatek LAN CV Sobel + dziennik podejrzanych klatek + opcjonalny bezpiecznik Auto-Pauzy!) |
-| **Śledzenie zużycia gramów na `AMS Lite` w Filament Managerze** | ❌ Zamrożone `1000 g / 1000 g` (AMS Lite nie zapisuje zużycia na tagach RFID!) | ✅ **Prawdziwa synchronizacja `netWeight` do Chmury Filament Managera Bambu Studio 2.09 i Bambu Handy** (automatyczny `PUT`/`POST` po każdym druku i ważeniu — zero duplikatów!) |
-| **Magazyn szpul (zamienniki bez RFID)** | ❌ Tylko oryginalne tagi RFID Bambu | ✅ **Pełny Spoolman:** dowolne marki, katalog tary pustych rolek, ważenie kuchenne `brutto − tara`, alerty suszenia, tagi **NFC** i etykiety **QR** |
-| **Podgląd zejścia filamentu w trakcie druku** | ❌ Brak informacji ile gramów zostanie na rolce | ✅ **Dokładny chip na pasku NA ŻYWO:** ile gramów i z której szpuli zejdzie oraz ile gramów zostanie po wydruku + alert ostygnięcia stołu PEI (`≤35°C`) |
-| **Integracja z Bambu Studio 2.09 (PC)** | ❌ Jednostronna wysyłka z chmury | ✅ **Dwukierunkowy mostek 2.09:** chmurowy sync Filament Managera (`my/filament/v2`) + lokalne User Presets (`sync_info = create`) z ceną PLN/kg, wspólny stół `.3mf`/`.stl` i Kolejka Zleceń |
-| **Wyszukiwanie i pomysły do druku** | 🔸 Tylko MakerWorld | ✅ **6 baz równolegle** (MakerWorld, Printables, Thangs, MMF, GitHub/NASA, Smithsonian) + **250+ spersonalizowanych rekomendacji** + **RPG 2.0** |
-| **Finanse, Wycena PDF i ROI drukarki** | ❌ Brak | ✅ Kalkulator **„Po koleżeńsku vs Klient”** (filament + odpad AMS + prąd G11/G12 + amortyzacja), rejestr zleceń, pasek spłaty drukarki (**ROI**) i oferty A4/PDF |
-| **Kopie zapasowe i własność danych** | ☁️ Tylko chmura producenta | ✅ **100% lokalna baza SQLite** + automatyczne kopie `.zip` (**SHA-256**) do **Google Drive / OneDrive / Dropbox / WebDAV** oraz arkusze **Excel CSV (UTF-8 BOM)** |
+### 2. Universal Slicer Bridge (`Bambu Studio` • `OrcaSlicer` • `PrusaSlicer` • `Creality Print`)
+- **Auto-Detection & 1-Click Launch:** Detects installed slicers on Windows and opens `.3mf`, `.stl`, `.step`, or multi-model plates in your preferred slicer.
+- **Universal Spool Preset Export:** Exports your active spool inventory (brand, material, color hex, temperatures, live `[g]` remaining weight, and cost per kg) into **Bambu Studio** (`filament_inventory/spools.json` + user presets), **OrcaSlicer** (`user/default/filament/*.json` + `.info`), **Creality Print**, and **PrusaSlicer** (`filament/*.ini` + `SpoolPilot_Config_Bundle.ini`).
 
----
+### 3. Universal AI Spaghetti Guard (Gemini 3 Flash Vision + Local CV v2)
+- Pulls snapshots seamlessly through `active_driver.get_camera_snapshot()` — supporting Bambu TLS `:6000` / RTSPS `:322` (with automatic chamber LED toggle) as well as Moonraker Crowsnest, PrusaLink, and OctoPrint HTTP webcams.
+- Combines **zero-cost local directional Sobel/edge-chaos computer vision (`cv_v2`)** with **Google Gemini Vision (`gemini-3-flash-preview` + `gemini-3.1-flash-lite` fallback)** and an optional **Auto-Pause Safety Fuse (`≥85%` confidence)**.
 
-## 📱 3 Automatyczne Tryby Pilota Android (`Wi-Fi LAN` / `Tailscale` / `4G/5G LTE`)
+### 4. Mega-Search 3.0, Dynamic Bed-Fit & Optional RPG MAX
+- **6 Live 3D Engines Simultaneously:** Searches **MakerWorld**, **Printables**, **Thangs 3D**, **MyMiniFactory**, **GitHub / NASA 3D**, and **Smithsonian CC0** in parallel — with **48 categories**, **24 PRO filters**, **28 Smart Sort modes**, and **260+ curated Blueprints**.
+- **Dynamic Printer Bed-Fit:** Automatically checks model dimensions against your active printer's real build volume (`180³` A1 Mini, `220×220×250` K1C, `250×210×220` Prusa MK4S, `350³` Voron 2.4 / K2 Plus, etc.).
+- **Optional RPG Gamification MAX:** 50 Ranks across 10 Leagues, 16 Skill Trees (96 nodes), 60 Challenges, and Weekly Bosses — with a **1-click master switch** in Settings for a pure pro-workshop interface.
 
-Podczas gdy aplikacja **PC Windows** pełni rolę stacjonarnego **Centrum Dowodzenia** (mostek Bambu Studio, 6-silnikowa metawyszukiwarka, finanse PDF/ROI, AI Spaghetti Guard w tle, kopie chmurowe), lekka aplikacja **Android Pilot (`BambuSpool-Android.apk`)** przełącza się całkowicie automatycznie pomiędzy 3 trybami:
-
-1. 🏠 **Tryb 1: Domowe Wi-Fi LAN (Pełna synchronizacja `<1 s` z PC)**
-   - Telefon łączy się bezpośrednio z domowym serwerem PC (`http://192.168.x.x:8090`).
-   - Natychmiastowa synchronizacja szpul, skanowanie naklejek **NFC / QR** przy półce z filamentami, ważenie szpul na wadze kuchennej, podgląd klatek **AI Spaghetti Guard** i wysyłanie modeli z rekomendacji 1 kliknięciem prosto do **Kolejki Bambu Studio** na PC.
-2. 🛡️ **Tryb 2: Opcjonalny Tailscale VPN (Pełna moc PC z dowolnego miejsca na świecie)**
-   - Wystarczy wpisać w ustawieniach Androida opcjonalny adres swojego komputera z darmowej sieci **Tailscale** (np. `http://100.x.y.z:8090`).
-   - Natywny stos sieciowy aplikacji rozpoznaje podsieć CGNAT Tailscale (`100.64.0.0/10` oraz `*.ts.net`) i kieruje ruch przez interfejs VPN `tun0` nawet na danych komórkowych 4G/5G — bez otwierania żadnych portów na domowym routerze!
-3. 🌍 **Tryb 3: Samodzielny 4G/5G LTE (100% bez włączonego PC)**
-   - Gdy komputer PC jest wyłączony, aplikacja działa w pełni samodzielnie przez **Bambu Cloud + TLS MQTT (`:8883`)** z wbudowanym resolverem **DNS-over-HTTPS (`1.1.1.1` / `8.8.8.8`)** eliminującym błędy DNS operatorów komórkowych.
-   - Masz dostęp do paska statusu NA ŻYWO na ekranie blokady, 1-tap przejścia do Bambu Handy, kalkulatora wyceny, **200+ spersonalizowanych rekomendacji LTE** oraz kolejki zmian offline (`pending_ops`), które zsynchronizują się z PC automatycznie po powrocie do domu.
+### 5. Print Pricing Calculator, Client Quote PDF, Printer ROI & Encrypted/Verified Backups
+- **Friend vs. Commercial Pricing:** Calculates material + purge waste + day/night electricity (`kWh`) + machine wear + labor + failure buffer, generates printable **A4/PDF Client Quotes**, and tracks **Printer Payoff ROI**.
+- **100% Local SQLite Ownership:** Automatic `.zip` backups (with `SHA-256` manifest verification) to local folders, **Google Drive**, **OneDrive**, **Dropbox**, **MEGA**, or **WebDAV**, plus UTF-8 BOM **Excel CSV** exports.
+- **6 Instant UI Languages:** **English (`EN` — Default)**, Polish (`PL`), German (`DE`), Spanish (`ES`), French (`FR`), and Czech (`CS`), with automatic zero-data-loss migration from legacy `data/bambuspool.db`.
 
 ---
 
-## 🏗️ Architektura Systemu
+## 📱 3 Seamless Android Companion Modes
 
-```mermaid
-flowchart TD
-    subgraph Sprzet["🖨️ Ekosystem Sprzętowy Bambu Lab"]
-        PR["Drukarki Bambu Lab (A1 Mini / A1 / P1 / X1 / H2D)\nTelemetria MQTT TLS :8883 • Pojedyncze klatki LAN :6000 / RTSPS :322"]
-        HANDY["Oficjalne Bambu Handy\n(Pilot maszyny & Live Video — uruchamiane 1-tap z Androida)"]
-        CLOUD["Bambu Lab Cloud API\n(Historia zadań, okładki 3MF, telemetria poza domem)"]
-    end
-
-    subgraph Core["🧠 BambuSpool Ultimate v7.0 — Centrum Dowodzenia PC (FastAPI + SQLite WAL)"]
-        HUB["Pasek Statusu NA ŻYWO + Auto-Odejmowanie Gramów ze Szpul + Alert Stołu PEI ≤35°C"]
-        AI["🛡️ AI Spaghetti Guard (Darmowa ochrona dla A1/A1 Mini/P1S)\nCV Sobel/Chaos + Gemini Vision + Dziennik Klatek + Opcjonalna Auto-Pauza"]
-        REC["Silnik Rekomendacji 250+ & Grywalizacja RPG 2.0 + 6-Silnikowa Metawyszukiwarka"]
-        STUDIO["Mostek Bambu Studio 2.07–2.09\nAuto-Sync szpul GFUS* + Wspólny Stół + Kolejka Zleceń"]
-        FIN["Finanse, Kalkulator PLN/EUR, Oferty A4/PDF, ROI & Kopie Zapasowe (ZIP SHA-256 / CSV)"]
-    end
-
-    subgraph Mobile["📱 Lekki Pilot Warsztatowy Android (.apk)"]
-        APK["Pasek Statusu + 1-Tap Bambu Handy • Szpule NFC/QR/Waga/Suszenie\n200+ Rekomendacji & RPG -> Wyślij do Kolejki na PC"]
-    end
-
-    PR -->|"Tylko odczyt telemetrii + klatki AI"| HUB
-    HUB --> AI
-    CLOUD <--> HUB
-    Core <-->|"Tryb 1: Wi-Fi LAN / Tryb 2: Tailscale 100.x.y.z"| APK
-    CLOUD <-->|"Tryb 3: Samodzielny 4G/5G LTE (DoH)"| APK
-    APK -.->|"1-Tap Intent"| HANDY
-    STUDIO <-->|"Profile szpul .json/.info + .3mf"| BS["Bambu Studio Desktop"]
-```
+`SpoolPilot-v8.0.0.apk` switches automatically between three network modes:
+1. 🏠 **Home Wi-Fi LAN (`http://192.168.x.x:8090`)** — Sub-second sync with your PC Command Center, live Moonraker/PrusaLink/OctoPrint/Bambu telemetry, NFC/QR spool scanning, kitchen-scale weighing, and 1-tap send to PC Slicer Queue.
+2. 🛡️ **Optional Tailscale VPN (`http://100.x.y.z:8090`)** — Full remote access to your home PC and AI Spaghetti Guard snapshots over 4G/5G without opening router ports.
+3. 🌍 **Standalone 4G/5G LTE** — Direct Bambu Cloud & TLS MQTT telemetry via built-in Cloudflare/Google DNS-over-HTTPS (`1.1.1.1` / `8.8.8.8`), offline operation queue (`pending_ops`), and 200+ personalized model recommendations on the go.
 
 ---
 
-## 🖨️ Obsługiwane Drukarki i Systemy AMS
-
-- **Seria A:** `A1 Mini` (180×180×180 mm), `A1` (256×256×256 mm) — pełna obsługa `AMS Lite` + szpula zewnętrzna + **darmowy AI Spaghetti Guard na PC!**
-- **Seria P:** `P1P`, `P1S`, `P2S` (256×256×256 mm) — kaskadowa obsługa do `4× AMS / AMS 2 Pro` (16 slotów) + **darmowy AI Spaghetti Guard na PC!**
-- **Seria X:** `X1`, `X1 Carbon (X1C)`, `X1E` (komora grzana, klatki RTSPS) — do `4× AMS / AMS 2 Pro` + `AMS HT`
-- **Seria H (Flagowce wielkoformatowe):** `H2D`, `H2D Pro`, `H2S` (do 350×320×325 mm, podwójna głowica, `4× AMS 2 Pro` + `8× AMS HT` — do **24 slotów filamentu**)
-
----
-
-## 🚀 Szybki Start dla Nowego Użytkownika („Czysty Start”)
-
-Po pierwszym uruchomieniu na pustej bazie danych aplikacja automatycznie wyświetla **Przewodnik Pierwszego Startu w 3 Krokach** (oraz ładuje wbudowany katalog 48 kolorów i 12 wag pustych szpul najpopularniejszych producentów):
+## 🚀 Quick Start (From Source)
 
 ```powershell
-# 1. Utwórz wirtualne środowisko Python 3.11+ i zainstaluj zależności
+# 1. Create a Python 3.11+ virtual environment and install dependencies
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 
-# 2. Uruchom serwer w tle + otwórz panel w przeglądarce:
-.\Otworz-BambuSpool.cmd
+# 2. Start the local Web Command Center (http://localhost:8090)
+.\.venv\Scripts\python.exe run_server.py
 
-# LUB uruchom natywną aplikację okienkową Windows 11 z ikoną w zasobniku i pływającym Mini-HUD:
+# OR launch the native Windows 11 Desktop App (System Tray + Always-on-Top Mini-HUD):
 .\.venv\Scripts\python.exe desktop_app.py
 ```
 
-Panel WWW działa lokalnie pod adresem `http://localhost:8090` (oraz w sieci domowej pod `http://<TWOJE_IP_LAN>:8090`).
+> **Upgrading from BambuSpool v7.x?** SpoolPilot v8.0 automatically detects and migrates your existing `data/bambuspool.db` (preserving all spools, print history, Bambu Cloud Filament Manager links, API keys, and saved language preference).
 
 ---
 
-## 📦 Samodzielna Kompilacja Pakietów (`APK` + `EXE` + `Setup.exe`)
+## 📦 Building Release Binaries (`APK` + `Portable EXE` + `Windows Setup`)
 
-1. **Czysta paczka Android Pilot (`dist\BambuSpool-Android.apk`):**
-   ```powershell
-   # Domyślnie buduje w 100% czystą paczkę z odizolowanej pustej bazy (0 prywatnych tokenów i kodów LAN):
-   .\build_apk.ps1
-   ```
-   *(Do wygenerowania prywatnej instancji APK z własnymi tokenami służy opcjonalna flaga `.\build_apk.ps1 -EmbedPersonalCreds`).*
-2. **Aplikacja przenośna Windows (`dist\BambuSpool\BambuSpool.exe`):**
-   ```powershell
-   .\.venv\Scripts\pyinstaller.exe --noconfirm .\build\BambuSpool.spec
-   ```
-3. **Instalator Windows Inno Setup (`dist\BambuSpool-Setup.exe`):**
-   ```powershell
-   iscc .\installer.iss
-   ```
+```powershell
+# 1. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.0.0.apk
+.\build_apk.ps1
 
----
+# 2. Build Windows 11 Portable App -> dist\SpoolPilot\SpoolPilot.exe
+.\.venv\Scripts\pyinstaller.exe --noconfirm .\build\SpoolPilot.spec
 
-## 🔒 Bezpieczeństwo Danych i Publikacja na GitHubie
+# 3. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.0.0.exe
+iscc .\installer.iss
+```
 
-- Lokalna baza danych `data/bambuspool.db`, tokeny Bambu Cloud, kody dostępu LAN (`access_code`), zdjęcia z kamery oraz klucze podpisu `.keystore` są wykluczone w `.gitignore` i chronione testem CI (`.github/workflows/ci.yml`).
-- Skrypt `.\Publikuj-Na-GitHub.ps1` przed publikacją wydania **GitHub Release** automatycznie otwiera archiwum `dist\BambuSpool-Android.apk` i weryfikuje, że wewnętrzny `seed_bundle.json` nie zawiera żadnego tokenu Cloud ani `access_code`.
+Run the automated multi-vendor mock server & regression test suite:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
 
 ---
 
-## 📚 Pełna Dokumentacja Projektu
+## 🔒 Privacy & Security Architecture
 
-- 📖 **[Pełna Dokumentacja Techniczna i Przewodnik Użytkownika (PL)](docs/DOKUMENTACJA_PL.md)** — szczegółowy opis podziału ról, algorytmu AI Spaghetti Guard (Sobel + Gemini Vision), silnika rekomendacji 250+, grywalizacji RPG 2.0, synchronizacji Bambu Studio 2.09 oraz API.
-- 🐙 **[Instrukcja Publikacji na GitHub i Wydań Releases (PL)](docs/INSTRUKCJA_GITHUB.md)** — instrukcja publikacji repozytorium i wydań `.exe` / `.apk` krok po kroku.
+- **100% Local-First:** All databases (`*.db`), cloud tokens, LAN access codes, API keys, camera snapshots, and signing keystores (`*.keystore`) are gitignored and enforced by CI security gates (`.github/workflows/ci.yml`).
+- **Sanitized APK Verification:** `build_apk.ps1` and `Publikuj-Na-GitHub.ps1` inspect `assets/www/seed_bundle.json` inside `dist/SpoolPilot-v8.0.0.apk` to guarantee zero private credentials or IPs are ever bundled in release builds.
+
+---
+
+## 📚 Documentation
+
+- 🇵🇱 **[Polish Overview — README_PL.md](README_PL.md)**
+- 📖 **[Comprehensive Technical & User Documentation (PL)](docs/DOKUMENTACJA_PL.md)**
+- 🐙 **[GitHub Release & Publishing Guide (PL)](docs/INSTRUKCJA_GITHUB.md)**

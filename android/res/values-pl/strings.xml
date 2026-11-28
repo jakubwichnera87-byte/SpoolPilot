@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SpoolPilot</string>
+    <string name="sc_live">Drukarka na żywo</string>
+    <string name="sc_search">Szukaj modelu 3D</string>
+    <string name="sc_quote">Kalkulator wyceny</string>
+    <string name="sc_spools">Szpule i suszenie</string>
+</resources>

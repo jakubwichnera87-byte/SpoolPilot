@@ -1,0 +1,177 @@
+"""Klipper / Moonraker REST & Webcam driver (Creality K1/K2/V3 KE, Elegoo Neptune 4, Voron, QIDI, Sovol, RatRig)."""
+
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+from typing import Any
+
+import httpx
+
+from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry
+from .filament_math import mm_to_grams
+
+MOONRAKER_STATE_MAP: dict[str, str] = {
+    "standby": "IDLE",
+    "printing": "RUNNING",
+    "paused": "PAUSE",
+    "complete": "FINISH",
+    "cancelled": "FAILED",
+    "canceled": "FAILED",
+    "error": "FAILED",
+    "startup": "PREPARE",
+    "shutdown": "OFFLINE",
+}
+
+
+def _clean_job_title(filename: str) -> str:
+    if not filename:
+        return ""
+    name = PurePosixPath(filename.replace("\\", "/")).name
+    for suf in (".gcode.3mf", ".3mf", ".gcode", ".gco", ".ufp"):
+        if name.lower().endswith(suf):
+            name = name[: -len(suf)]
+            break
+    return name.strip()
+
+
+class MoonrakerDriver(BasePrinterDriver):
+    driver_type = "moonraker"
+    support_badge = BADGE_BETA
+    supports_ams = False
+    supports_chamber_light = False
+    default_port = 7125
+
+    def _headers(self) -> dict[str, str]:
+        hdrs = {"Accept": "application/json"}
+        if self.api_key:
+            hdrs["X-Api-Key"] = self.api_key
+        return hdrs
+
+    async def get_status(self) -> PrinterTelemetry:
+        tel = PrinterTelemetry(
+            driver_type=self.driver_type,
+            support_badge=self.support_badge,
+            supports_ams=False,
+            supports_chamber_light=False,
+        )
+        if not self.base_url:
+            tel.error_message = "Missing printer IP address."
+            return tel
+
+        query_url = (
+            f"{self.base_url}/printer/objects/query"
+            "?print_stats&extruder&heater_bed&virtual_sdcard&display_status"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_sec, verify=False) as client:
+                resp = await client.get(query_url, headers=self._headers())
+                if resp.status_code in (401, 403):
+                    tel.error_message = "Moonraker authentication failed (check API Key)."
+                    return tel
+                if resp.status_code != 200:
+                    tel.error_message = f"Moonraker HTTP {resp.status_code}"
+                    return tel
+                payload = resp.json()
+        except Exception as exc:
+            tel.error_message = f"Moonraker unreachable: {exc}"
+            return tel
+
+        status_obj = ((payload or {}).get("result") or {}).get("status") or {}
+        p_stats = status_obj.get("print_stats") or {}
+        extruder = status_obj.get("extruder") or {}
+        bed = status_obj.get("heater_bed") or {}
+        vsd = status_obj.get("virtual_sdcard") or {}
+        disp = status_obj.get("display_status") or {}
+
+        raw_state = str(p_stats.get("state") or "standby").strip().lower()
+        mapped_state = MOONRAKER_STATE_MAP.get(raw_state, "IDLE")
+
+        raw_prog = disp.get("progress")
+        if raw_prog is None:
+            raw_prog = vsd.get("progress")
+        try:
+            pct = int(round(max(0.0, min(1.0, float(raw_prog or 0.0))) * 100.0))
+        except (ValueError, TypeError):
+            pct = 0
+        if mapped_state == "FINISH":
+            pct = 100
+
+        info_blk = p_stats.get("info") if isinstance(p_stats.get("info"), dict) else {}
+        cur_layer = int(info_blk.get("current_layer") or 0) if info_blk.get("current_layer") is not None else 0
+        tot_layers = int(info_blk.get("total_layer") or 0) if info_blk.get("total_layer") is not None else 0
+
+        fil_mm = max(0.0, float(p_stats.get("filament_used") or 0.0))
+        fil_g = mm_to_grams(fil_mm, self.material_hint)
+
+        gcode_file = str(p_stats.get("filename") or "").strip()
+        job_name = _clean_job_title(gcode_file)
+
+        rem_min = 0
+        print_dur_s = float(p_stats.get("print_duration") or 0.0)
+        prog_float = float(raw_prog or 0.0)
+        if mapped_state in ("RUNNING", "PAUSE") and 0.01 <= prog_float < 1.0 and print_dur_s > 5.0:
+            est_total_s = print_dur_s / prog_float
+            rem_min = max(1, int(round(max(0.0, est_total_s - print_dur_s) / 60.0)))
+
+        tel.online = mapped_state != "OFFLINE"
+        tel.state = mapped_state
+        tel.raw_state = raw_state
+        tel.progress_pct = pct
+        tel.layer = max(0, cur_layer)
+        tel.total_layers = max(0, tot_layers)
+        tel.nozzle_temp = round(float(extruder.get("temperature") or 0.0), 1)
+        tel.nozzle_target = round(float(extruder.get("target") or 0.0), 1)
+        tel.bed_temp = round(float(bed.get("temperature") or 0.0), 1)
+        tel.bed_target = round(float(bed.get("target") or 0.0), 1)
+        tel.filament_used_mm = round(fil_mm, 2)
+        tel.filament_used_g = fil_g
+        tel.gcode_file = gcode_file
+        tel.job_name = job_name
+        tel.remaining_minutes = rem_min
+        return tel
+
+    async def test_connection(self) -> dict[str, Any]:
+        res = await super().test_connection()
+        if res.get("ok") and self.base_url:
+            try:
+                async with httpx.AsyncClient(timeout=2.5, verify=False) as client:
+                    info_r = await client.get(f"{self.base_url}/printer/info", headers=self._headers())
+                    if info_r.status_code == 200:
+                        sw = ((info_r.json() or {}).get("result") or {}).get("software_version") or ""
+                        if sw:
+                            res["firmware_version"] = str(sw)
+            except Exception:
+                pass
+        return res
+
+    async def _post_action(self, endpoint: str, label: str) -> tuple[bool, str]:
+        if not self.base_url:
+            return False, "Missing printer IP address."
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_sec, verify=False) as client:
+                resp = await client.post(f"{self.base_url}{endpoint}", headers=self._headers())
+                if resp.status_code in (200, 201, 204):
+                    return True, f"Moonraker command sent: {label}"
+                return False, f"Moonraker HTTP {resp.status_code} on {endpoint}"
+        except Exception as exc:
+            return False, f"Moonraker command failed: {exc}"
+
+    async def pause(self) -> tuple[bool, str]:
+        return await self._post_action("/printer/print/pause", "pause")
+
+    async def resume(self) -> tuple[bool, str]:
+        return await self._post_action("/printer/print/resume", "resume")
+
+    async def stop(self) -> tuple[bool, str]:
+        return await self._post_action("/printer/print/cancel", "cancel")
+
+    async def get_camera_snapshot(self) -> bytes | None:
+        urls = self.resolve_camera_candidates(
+            [
+                "http://{host}/webcam/?action=snapshot",
+                "http://{host}:8080/?action=snapshot",
+                "{base_url}/webcam/?action=snapshot",
+                "http://{host}/webcam/snapshot",
+            ]
+        )
+        return await self._fetch_http_snapshot(urls, headers=self._headers())

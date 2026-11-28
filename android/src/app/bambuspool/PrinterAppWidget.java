@@ -54,7 +54,16 @@ public class PrinterAppWidget extends AppWidgetProvider {
             if (ids == null || ids.length == 0) return;
 
             JSONObject snap = MqttHelper.loadLiveSnapshot(context);
-            String printerName = snap.optString("printerName", "Bambu Lab 3D");
+            boolean pl = false;
+            try {
+                JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(context));
+                JSONObject st = root.optJSONObject("settings");
+                if (st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl")) {
+                    pl = true;
+                }
+            } catch (Exception ignored) {}
+
+            String printerName = snap.optString("printerName", "SpoolPilot 3D");
             String state = snap.optString("state", "IDLE").toUpperCase(Locale.ROOT);
             String job = snap.optString("job", "");
             int pct = snap.optInt("pct", 0);
@@ -66,8 +75,6 @@ public class PrinterAppWidget extends AppWidgetProvider {
             double coolTargetC = snap.optDouble("bedTargetCooldownC", 38.0);
             if (coolTargetC <= 0.0) coolTargetC = 38.0;
 
-            boolean isActivePrint = "RUNNING".equals(state) || "PREPARE".equals(state) || "PAUSE".equals(state);
-
             String stateLabel;
             int stateColor = Color.parseColor("#4ADE80");
             int barProgress;
@@ -75,52 +82,52 @@ public class PrinterAppWidget extends AppWidgetProvider {
             String meta;
 
             if ("RUNNING".equals(state) || "PREPARE".equals(state)) {
-                stateLabel = ("PREPARE".equals(state) ? "PRZYGOT. " : "DRUK ") + pct + "%";
+                stateLabel = ("PREPARE".equals(state) ? (pl ? "PRZYGOT. " : "PREP ") : (pl ? "DRUK " : "PRINT ")) + pct + "%";
                 stateColor = Color.parseColor("#4ADE80");
                 barProgress = Math.max(0, Math.min(100, pct));
-                jobLabel = job.isEmpty() ? "Trwa drukowanie…" : job;
-                String etaStr = eta > 0 ? ("~" + eta + " min") : "liczę…";
-                meta = "Warstwa " + layer + "/" + totLayers + " • ETA " + etaStr;
+                jobLabel = job.isEmpty() ? (pl ? "Trwa drukowanie…" : "Printing in progress…") : job;
+                String etaStr = eta > 0 ? ("~" + eta + " min") : (pl ? "liczę…" : "calc…");
+                meta = (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers + " • ETA " + etaStr;
             } else if ("PAUSE".equals(state)) {
-                stateLabel = "PAUZA " + pct + "%";
+                stateLabel = (pl ? "PAUZA " : "PAUSED ") + pct + "%";
                 stateColor = Color.parseColor("#FCD34D");
                 barProgress = Math.max(0, Math.min(100, pct));
-                jobLabel = job.isEmpty() ? "Wydruk wstrzymany" : job;
+                jobLabel = job.isEmpty() ? (pl ? "Wydruk wstrzymany" : "Print paused") : job;
                 String etaStr = eta > 0 ? ("~" + eta + " min") : "—";
-                meta = "Warstwa " + layer + "/" + totLayers + " • ETA " + etaStr;
+                meta = (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers + " • ETA " + etaStr;
             } else if ("FAILED".equals(state)) {
-                stateLabel = "BŁĄD";
+                stateLabel = pl ? "BŁĄD" : "ERROR";
                 stateColor = Color.parseColor("#FCA5A5");
                 barProgress = Math.max(0, Math.min(100, pct));
-                jobLabel = job.isEmpty() ? "Wydruk zatrzymany / błąd" : job;
-                meta = "Warstwa " + layer + "/" + totLayers + " • Sprawdź w Bambu Handy";
+                jobLabel = job.isEmpty() ? (pl ? "Wydruk zatrzymany / błąd" : "Print stopped / failed") : job;
+                meta = (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
             } else if ("FINISH".equals(state)) {
                 if (bed > 38.0) {
-                    stateLabel = "UKOŃCZONO ✓";
+                    stateLabel = pl ? "UKOŃCZONO ✓" : "DONE ✓";
                     stateColor = Color.parseColor("#38BDF8");
                     barProgress = 100;
-                    jobLabel = job.isEmpty() ? "Wydruk ukończony — studzenie stołu" : ("✅ " + job);
-                    meta = String.format(Locale.US, "❄️ Studzenie PEI: %.0f°C → ≤%.0f°C", bed, coolTargetC);
+                    jobLabel = job.isEmpty() ? (pl ? "Wydruk ukończony — studzenie stołu" : "Print finished — cooling bed") : ("✅ " + job);
+                    meta = String.format(Locale.US, pl ? "❄️ Studzenie: %.0f°C → ≤%.0f°C" : "❄️ Cooling: %.0f°C → ≤%.0f°C", bed, coolTargetC);
                 } else {
-                    stateLabel = job.isEmpty() ? "GOTOWA" : "UKOŃCZONO ✓";
+                    stateLabel = job.isEmpty() ? (pl ? "GOTOWA" : "READY") : (pl ? "UKOŃCZONO ✓" : "DONE ✓");
                     stateColor = Color.parseColor("#4ADE80");
                     barProgress = job.isEmpty() ? 0 : 100;
-                    jobLabel = job.isEmpty() ? "Gotowa do pracy" : ("✅ " + job);
-                    meta = "Stół zimny — gotowa na kolejny druk";
+                    jobLabel = job.isEmpty() ? (pl ? "Gotowa do pracy" : "Ready to print") : ("✅ " + job);
+                    meta = pl ? "Stół zimny — gotowa na kolejny druk" : "Bed cooled — ready for next print";
                 }
             } else {
                 if (bed > 38.0) {
-                    stateLabel = String.format(Locale.US, "STUDZENIE %.0f°C", bed);
+                    stateLabel = String.format(Locale.US, pl ? "STUDZENIE %.0f°C" : "COOLING %.0f°C", bed);
                     stateColor = Color.parseColor("#38BDF8");
                     barProgress = 0;
-                    jobLabel = job.isEmpty() ? "Studzenie stołu PEI" : job;
-                    meta = "Czekam aż stół ostygnie ≤38°C";
+                    jobLabel = job.isEmpty() ? (pl ? "Studzenie stołu" : "Cooling build plate") : job;
+                    meta = pl ? "Czekam aż stół ostygnie ≤38°C" : "Waiting for bed ≤ 38°C";
                 } else {
-                    stateLabel = "GOTOWA";
+                    stateLabel = pl ? "GOTOWA" : "READY";
                     stateColor = Color.parseColor("#4ADE80");
                     barProgress = 0;
-                    jobLabel = job.isEmpty() ? "Pilot warsztatowy (Wi-Fi / Tailscale / LTE)" : job;
-                    meta = "Stół gotowy • Brak aktywnego wydruku";
+                    jobLabel = job.isEmpty() ? (pl ? "Pilot warsztatowy (Wi-Fi / Tailscale / LTE)" : "SpoolPilot Companion (Wi-Fi / Tailscale / LTE)") : job;
+                    meta = pl ? "Stół gotowy • Brak aktywnego wydruku" : "Plate ready • No active print";
                 }
             }
 

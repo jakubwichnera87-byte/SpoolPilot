@@ -544,13 +544,22 @@ public class PrintProgressService extends Service {
                         pct = 100;
                         etaMin = 0;
                         bedCooldownArmed = true;
+                        boolean pl = isPolishPref();
                         fireHighAlert(
-                            "✅ Wydruk zakończony!",
-                            (jobName.isEmpty() ? "Model" : jobName) + " gotowy. Czekam aż stół PEI ostygnie poniżej " + Math.round(bedTargetCooldownC) + "°C."
+                            pl ? "✅ Wydruk zakończony!" : "✅ Print completed!",
+                            pl
+                                ? ((jobName.isEmpty() ? "Model" : jobName) + " gotowy. Czekam aż stół ostygnie poniżej " + Math.round(bedTargetCooldownC) + "°C.")
+                                : ((jobName.isEmpty() ? "Model" : jobName) + " finished. Waiting for build plate to cool ≤ " + Math.round(bedTargetCooldownC) + "°C.")
                         );
                     } else if (("RUNNING".equals(lastState) || "PREPARE".equals(lastState)) && "FAILED".equals(ns)) {
                         etaMin = 0;
-                        fireHighAlert("⚠️ Wydruk zatrzymany / błąd!", "Sprawdź drukarkę " + printerName + " (" + jobName + ").");
+                        boolean pl = isPolishPref();
+                        fireHighAlert(
+                            pl ? "⚠️ Wydruk zatrzymany / błąd!" : "⚠️ Print stopped / failed!",
+                            pl
+                                ? ("Sprawdź drukarkę " + printerName + " (" + jobName + ").")
+                                : ("Check printer " + printerName + " (" + jobName + ").")
+                        );
                     }
                     lastState = ns;
                     changed = true;
@@ -580,9 +589,14 @@ public class PrintProgressService extends Service {
                 bedCooldownArmed = false;
                 previewForced = false;
                 etaMin = 0;
+                boolean pl = isPolishPref();
                 fireHighAlert(
-                    String.format(Locale.US, "❄️ Stół PEI wystygł (%.1f°C)!", bedTemp),
-                    "Możesz bezpiecznie zdjąć wydruk ze stołu — drukarka gotowa na kolejny druk."
+                    pl
+                        ? String.format(Locale.US, "❄️ Stół PEI wystygł (%.1f°C)!", bedTemp)
+                        : String.format(Locale.US, "❄️ Build plate cooled (%.1f°C)!", bedTemp),
+                    pl
+                        ? "Możesz bezpiecznie zdjąć wydruk ze stołu — drukarka gotowa na kolejny druk."
+                        : "Safe to remove print — build plate is ready for your next job."
                 );
                 if (uiListener == null) {
                     stopMqttLoop();
@@ -620,7 +634,19 @@ public class PrintProgressService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private boolean isPolishPref() {
+        try {
+            JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(this));
+            JSONObject st = root.optJSONObject("settings");
+            String lang = st != null ? st.optString("language", "en") : "en";
+            return lang.trim().toLowerCase(Locale.ROOT).startsWith("pl");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private Notification buildProgressNotification() {
+        boolean pl = isPolishPref();
         boolean isPrint = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
         boolean isCooling = !isPrint && ("FINISH".equals(gcodeState) || bedCooldownArmed) && bedTemp > bedTargetCooldownC;
 
@@ -633,23 +659,26 @@ public class PrintProgressService extends Service {
         if (isPrint) {
             showBar = true;
             barVal = Math.max(0, Math.min(100, pct));
-            String etaTxt = etaMin > 0 ? ("~" + etaMin + " min") : "liczę…";
-            String statePrefix = "PAUSE".equals(gcodeState) ? "⏸️ PAUZA " : "🖨️ ";
-            title = statePrefix + pct + "% • " + etaTxt + " • Warstwa " + layer + "/" + totLayers;
-            detail = (jobName.isEmpty() ? printerName : jobName) + String.format(Locale.US, " • Stół %.1f°C • Dysza %.0f°C", bedTemp, nozzleTemp);
+            String etaTxt = etaMin > 0 ? ("~" + etaMin + " min") : (pl ? "liczę…" : "calc…");
+            String statePrefix = "PAUSE".equals(gcodeState) ? (pl ? "⏸️ PAUZA " : "⏸️ PAUSED ") : "🖨️ ";
+            title = statePrefix + pct + "% • " + etaTxt + " • " + (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
+            detail = (jobName.isEmpty() ? printerName : jobName)
+                + String.format(Locale.US, pl ? " • Stół %.1f°C • Dysza %.0f°C" : " • Bed %.1f°C • Nozzle %.0f°C", bedTemp, nozzleTemp);
         } else if (isCooling) {
             showBar = true;
-            title = String.format(Locale.US, "❄️ Studzenie stołu PEI: %.1f°C → %.0f°C", bedTemp, bedTargetCooldownC);
-            detail = "Wydruk ukończony (" + (jobName.isEmpty() ? "gotowy" : jobName) + ") — zniknie automatycznie po ostygnięciu";
+            title = String.format(Locale.US, pl ? "❄️ Studzenie stołu: %.1f°C → %.0f°C" : "❄️ Cooling build plate: %.1f°C → %.0f°C", bedTemp, bedTargetCooldownC);
+            detail = pl
+                ? ("Wydruk ukończony (" + (jobName.isEmpty() ? "gotowy" : jobName) + ") — zniknie po ostygnięciu")
+                : ("Print finished (" + (jobName.isEmpty() ? "ready" : jobName) + ") — auto-clears once cooled");
             int coolPct = (int) Math.max(5, Math.min(99, Math.round(((65.0 - bedTemp) / Math.max(5.0, 65.0 - bedTargetCooldownC)) * 100.0)));
             barVal = coolPct;
         } else if ("FINISH".equals(gcodeState) && !jobName.isEmpty()) {
-            title = "🟢 Gotowa — Wydruk ukończony";
-            detail = jobName + String.format(Locale.US, " • Stół %.1f°C (zimny)", bedTemp);
+            title = pl ? "🟢 Gotowa — Wydruk ukończony" : "🟢 Ready — Print completed";
+            detail = jobName + String.format(Locale.US, pl ? " • Stół %.1f°C (zimny)" : " • Bed %.1f°C (cooled)", bedTemp);
             showBar = false;
         } else {
-            title = "🟢 " + printerName + " — Gotowa";
-            detail = String.format(Locale.US, " Połączono • Stół %.1f°C • Dysza %.1f°C", bedTemp, nozzleTemp).trim();
+            title = "🟢 " + printerName + (pl ? " — Gotowa" : " — Ready");
+            detail = String.format(Locale.US, pl ? "Połączono • Stół %.1f°C • Dysza %.1f°C" : "Connected • Bed %.1f°C • Nozzle %.1f°C", bedTemp, nozzleTemp);
             showBar = false;
         }
 
@@ -685,7 +714,7 @@ public class PrintProgressService extends Service {
             .setContentIntent(openPi);
 
         b.addAction(new Notification.Action.Builder(0, "↗ Bambu Handy", handyPi).build());
-        b.addAction(new Notification.Action.Builder(0, "✖ Ukryj", dismissPi).build());
+        b.addAction(new Notification.Action.Builder(0, pl ? "✖ Ukryj" : "✖ Dismiss", dismissPi).build());
 
         return b.build();
     }

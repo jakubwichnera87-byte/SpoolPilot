@@ -2978,3 +2978,88 @@ body.gamification-off [data-lane-id="xp_quests"] {
 
 
 
+/* =========================================================================
+   SpoolPilot v8.0 — Universal Multi-Vendor Drivers, Mounted Spool & Wizard
+   ========================================================================= */
+
+.driver-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.driver-badge-pill.verified {
+  background: rgba(0, 174, 66, 0.16);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #86efac;
+}
+
+.driver-badge-pill.beta {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+}
+
+.live-driver-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mounted-spool-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(19, 32, 48, 0.85));
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.mounted-spool-select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mounted-spool-select-row select {
+  flex: 1;
+  min-width: 240px;
+}
+
+.wiz-brand-strip {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.conn-test-box {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 0.81rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.conn-test-box.ok {
+  border-color: rgba(74, 222, 128, 0.5);
+  background: rgba(0, 174, 66, 0.13);
+  color: #bbf7d0;
+}
+
+.conn-test-box.err {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fecaca;
+}

@@ -233,12 +233,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 @Override
                 public void onInit(int status) {
                     if (status == TextToSpeech.SUCCESS && tts != null) {
-                        String initTag = "pl-PL";
+                        String initTag = "en-US";
                         try {
                             JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
                             JSONObject st = root.optJSONObject("settings");
                             if (st != null) {
-                                initTag = normalizeLangTag(st.optString("language", "pl-PL"));
+                                initTag = normalizeLangTag(st.optString("language", "en-US"));
                             }
                         } catch (Exception ignored) {}
                         tts.setLanguage(Locale.forLanguageTag(initTag));
@@ -250,18 +250,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     private static String normalizeLangTag(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return "pl-PL";
+        if (raw == null || raw.trim().isEmpty()) return "en-US";
         String s = raw.trim();
         if (s.contains("-")) return s;
         String low = s.toLowerCase(Locale.ROOT);
         switch (low) {
-            case "en": return "en-US";
+            case "pl": return "pl-PL";
             case "de": return "de-DE";
             case "es": return "es-ES";
             case "fr": return "fr-FR";
             case "cs": return "cs-CZ";
-            case "pl":
-            default: return "pl-PL";
+            case "en":
+            default: return "en-US";
         }
     }
 
@@ -414,9 +414,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     private SavedFileResult writeBytesToPublicDownloads(String fileName, String mimeType, byte[] dataBytes) {
-        String cleanName = sanitizeFileName(fileName, "bambuspool_export.json");
+        String cleanName = sanitizeFileName(fileName, "spoolpilot_export.json");
         String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.trim();
-        String publicDisplayPath = "/storage/emulated/0/Download/BambuSpool/" + cleanName;
+        String publicDisplayPath = "/storage/emulated/0/Download/SpoolPilot/" + cleanName;
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -495,7 +495,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     send.putExtra(Intent.EXTRA_SUBJECT, fileName);
                     send.setClipData(ClipData.newRawUri(fileName, contentUri));
                     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    Intent chooser = Intent.createChooser(send, "Zapisz w Chmurze (Google Drive / Dropbox) lub wyślij");
+                    Intent chooser = Intent.createChooser(send, "Save to Cloud (Google Drive / Dropbox) or Share");
                     chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(chooser);
                 } catch (Exception ignored) {}
@@ -595,6 +595,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         Uri data = intent.getData();
         if (data != null) {
             String full = data.toString();
+            if (full.startsWith("spoolpilot://tab/")) {
+                pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[^a-z]", "");
+                return;
+            }
             if (full.startsWith("bambuspool://tab/")) {
                 pendingTabShortcut = full.substring("bambuspool://tab/".length()).replaceAll("[^a-z]", "");
                 return;

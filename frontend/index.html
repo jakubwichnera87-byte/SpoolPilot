@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BambuSpool Ultimate v7.1 MAX — Bambu Lab Ecosystem 360° (A1 • P1 • X1 • H2D • AMS • AI • RPG MAX)</title>
+  <title>SpoolPilot v8.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,51 +19,51 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">BambuSpool <span class="version-pill">Ultimate v7.1 MAX</span></div>
-          <div class="brand-sub" data-i18n="brand.sub">Ekosystem Bambu Lab 360° • Wszystkie Drukarki i AMS • AI Guard • Mega-Wyszukiwarka 3.0 &amp; RPG MAX</div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.0 Universal</span></div>
+          <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
 
       <nav class="nav-tabs" role="tablist">
-        <button class="nav-tab active" data-tab="dashboard" data-i18n="nav.dashboard">Pulpit i AI</button>
-        <button class="nav-tab" data-tab="models" data-i18n="nav.models">🎯 Propozycje 250+ &amp; Modele 3D</button>
-        <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">📐 Biblioteka i Studio</button>
-        <button class="nav-tab" data-tab="spools"><span data-i18n="nav.spools">🧵 Szpule i QR/NFC</span> <span id="nav-spools-count" class="tab-count">0</span></button>
-        <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">📜 Historia</span> <span id="nav-prints-count" class="tab-count">0</span></button>
-        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">💼 Zlecenia, ROI i Serwis</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
-        <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">⚙️ Flota / AMS / APK / AI</button>
+        <button class="nav-tab active" data-tab="dashboard" data-i18n="nav.dashboard">Dashboard &amp; AI</button>
+        <button class="nav-tab" data-tab="models" data-i18n="nav.models">🎯 250+ Picks &amp; 3D Models</button>
+        <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">📐 Library &amp; Slicers</button>
+        <button class="nav-tab" data-tab="spools"><span data-i18n="nav.spools">🧵 Spools &amp; QR/NFC</span> <span id="nav-spools-count" class="tab-count">0</span></button>
+        <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">📜 History</span> <span id="nav-prints-count" class="tab-count">0</span></button>
+        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">💼 Orders, ROI &amp; Service</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
+        <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">⚙️ Printers / Slicers / AI</button>
       </nav>
 
       <div class="status-pills">
-        <button id="btn-open-minihud" class="status-pill cloud-btn" data-i18n-title="topbar.minihud_title" title="Otwórz pływające okienko Mini-HUD">
+        <button id="btn-open-minihud" class="status-pill cloud-btn" data-i18n-title="topbar.minihud_title" title="Open floating Always-on-Top Mini-HUD">
           <span data-i18n="topbar.minihud">🪟 Mini-HUD</span>
         </button>
-        <button id="btn-toggle-tts" class="status-pill cloud-btn" data-i18n-title="topbar.tts_title" title="Asystent głosowy powiadomień (TTS)">
-          <span id="tts-pill-lbl">🔇 Głos</span>
+        <button id="btn-toggle-tts" class="status-pill cloud-btn" data-i18n-title="topbar.tts_title" title="Voice notification assistant (TTS)">
+          <span id="tts-pill-lbl">🔇 Voice</span>
         </button>
-        <button id="btn-open-quote-top" class="status-pill cloud-btn" data-i18n-title="topbar.quote_title" title="Kalkulator wyceny wydruku dla znajomego lub klienta">
-          <span data-i18n="topbar.quote">💰 Wyceń wydruk</span>
+        <button id="btn-open-quote-top" class="status-pill cloud-btn" data-i18n-title="topbar.quote_title" title="Print pricing calculator for friends or clients">
+          <span data-i18n="topbar.quote">💰 Quote Print</span>
         </button>
-        <select id="sel-active-printer" class="status-pill cloud-btn" data-i18n-title="topbar.switch_printer_title" title="Przełącz aktywną drukarkę Bambu Lab">
-          <option value="">🖨️ Bambu Lab</option>
+        <select id="sel-active-printer" class="status-pill cloud-btn" data-i18n-title="topbar.switch_printer_title" title="Switch active 3D printer">
+          <option value="">🖨️ 3D Printer</option>
         </select>
         <div id="pill-printer" class="status-pill offline">
           <span class="dot"></span>
-          <span id="pill-printer-text">Bambu: Łączenie…</span>
+          <span id="pill-printer-text">Connecting…</span>
         </div>
         <button id="btn-quick-sync" class="status-pill cloud-btn">
           <span class="dot" id="pill-cloud-dot"></span>
           <span id="pill-cloud-text">Cloud</span>
         </button>
-        <select id="sel-lang" class="status-pill cloud-btn" data-i18n-title="topbar.lang_title" title="Język / Language">
-          <option value="pl">🇵🇱 PL</option>
+        <select id="sel-lang" class="status-pill cloud-btn" data-i18n-title="topbar.lang_title" title="Interface Language">
           <option value="en">🇬🇧 EN</option>
+          <option value="pl">🇵🇱 PL</option>
           <option value="de">🇩🇪 DE</option>
           <option value="es">🇪🇸 ES</option>
           <option value="fr">🇫🇷 FR</option>
           <option value="cs">🇨🇿 CS</option>
         </select>
-        <button id="btn-open-notifs" class="status-pill notif-bell-btn" data-i18n-title="topbar.notifs_title" title="Centrum powiadomień">
+        <button id="btn-open-notifs" class="status-pill notif-bell-btn" data-i18n-title="topbar.notifs_title" title="Notification Center">
           <span>🔔</span>
           <span id="notif-unread-badge" class="notif-badge hidden">0</span>
         </button>
@@ -83,37 +83,38 @@
           <div class="kpi-card">
             <div class="kpi-label" data-i18n="kpi.remaining">Dostępny filament</div>
             <div class="kpi-value" id="kpi-remaining">0 g</div>
-            <div class="kpi-meta" id="kpi-spools-sub">0 aktywnych szpul</div>
+            <div class="kpi-meta" id="kpi-spools-sub">0 active spools</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label" data-i18n="kpi.used">Zużyty filament łącznie</div>
+            <div class="kpi-label" data-i18n="kpi.used">Total Filament Used</div>
             <div class="kpi-value" id="kpi-used">0.00 kg</div>
-            <div class="kpi-meta" id="kpi-prints-sub">0 wydruków w bazie</div>
+            <div class="kpi-meta" id="kpi-prints-sub">0 prints in history</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label" data-i18n="kpi.cost">Łączny koszt (Filament + Prąd)</div>
-            <div class="kpi-value accent-text" id="kpi-cost">0,00 zł</div>
-            <div class="kpi-meta" id="kpi-rate-sub">Filament + energia kWh</div>
+            <div class="kpi-label" data-i18n="kpi.cost">Total Cost (Filament + Power)</div>
+            <div class="kpi-value accent-text" id="kpi-cost">0.00 PLN</div>
+            <div class="kpi-meta" id="kpi-rate-sub">Filament + electricity kWh</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label" id="kpi-hours-label" data-i18n="kpi.hours_default">Przebieg drukarki (Motogodziny)</div>
-            <div class="kpi-value" id="kpi-hours">0.0 godz.</div>
-            <div class="kpi-meta" id="kpi-cloud-sub">Czas pracy drukarki</div>
+            <div class="kpi-label" id="kpi-hours-label" data-i18n="kpi.hours_default">Printer Runtime (Hours)</div>
+            <div class="kpi-value" id="kpi-hours">0.0 hrs</div>
+            <div class="kpi-meta" id="kpi-cloud-sub">Active print hours</div>
           </div>
         </div>
 
-        <!-- NARROW READ-ONLY LIVE STATUS BAR (Bambu Handy = Machine Remote, BambuSpool = Workshop Brain) -->
+        <!-- LIVE TELEMETRY & DRIVER BAR (Multi-Vendor: Bambu Lab Verified • Klipper/Moonraker • PrusaLink • OctoPrint) -->
         <div class="card live-status-strip" id="live-status-strip">
           <div class="live-strip-top">
             <div class="live-strip-identity">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <h2 id="live-printer-name" style="font-size:1.02rem">Bambu Lab</h2>
+                <h2 id="live-printer-name" style="font-size:1.02rem">3D Printer</h2>
                 <span id="live-printer-model-badge" class="model-spec-pill">A1 Mini (180×180×180 mm)</span>
-                <span id="live-state-badge" class="state-badge idle">Gotowa</span>
+                <span id="live-driver-badge" class="driver-badge-pill verified">✓ Bambu Lab • Verified</span>
+                <span id="live-state-badge" class="state-badge idle">Ready</span>
                 <span class="muted-line" style="margin:0"><span id="live-printer-ip">—</span> • <span id="live-printer-fw">FW: —</span><span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span></span>
               </div>
               <div class="role-split-note" data-i18n="live.role_split_note">
-                🧭 Podział ról: BambuSpool to mózg magazynu szpul, finansów, rekomendacji i AI Spaghetti Guard • ręczne sterowanie osią/wideo na żywo w Bambu Studio / Bambu Handy
+                🧭 SpoolPilot is your universal workshop brain for spools, burn-rate, finances, 3D search &amp; AI Spaghetti Guard across Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint.
               </div>
             </div>
 
@@ -152,19 +153,27 @@
           <div class="live-strip-progress">
             <div class="live-strip-job-main">
               <div style="min-width:0;flex:1">
-                <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
-                  <span class="job-title" id="live-job-title">Gotowa na kolejny wydruk</span>
-                  <span class="job-stage" id="live-job-stage">Oczekiwanie na zlecenie</span>
+                <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+                    <span class="job-title" id="live-job-title">Ready for next print</span>
+                    <span class="job-stage" id="live-job-stage">Waiting for print job</span>
+                  </div>
+                  <div id="live-action-pills" class="live-driver-controls hidden">
+                    <button type="button" id="btn-act-pause" class="btn btn-secondary btn-sm" onclick="sendLiveDriverAction('pause')">⏸️ <span data-i18n="live.pause">Pause</span></button>
+                    <button type="button" id="btn-act-resume" class="btn btn-primary btn-sm hidden" onclick="sendLiveDriverAction('resume')">▶️ <span data-i18n="live.resume">Resume</span></button>
+                    <button type="button" id="btn-act-stop" class="btn btn-danger-ghost btn-sm" onclick="sendLiveDriverAction('stop')">⏹️ <span data-i18n="live.stop">Stop</span></button>
+                  </div>
                 </div>
                 <div class="progress-track" style="margin:7px 0 6px">
                   <div class="progress-fill" id="live-progress-bar" style="width: 0%"></div>
                 </div>
                 <div class="job-metrics-row">
-                  <span><span data-i18n="live.layer">Warstwa:</span> <strong id="live-layers">0 / 0</strong></span>
-                  <span><span data-i18n="live.eta">ETA:</span> <strong id="live-eta">—</strong></span>
-                  <span><span data-i18n="live.fan">Nadmuch:</span> <strong id="live-fan">0%</strong></span>
-                  <span id="live-aux-chamber-fans" class="hidden">💨 Aux: <strong id="live-aux-fan">0%</strong> • 🌪️ Komora: <strong id="live-chamber-fan">0%</strong></span>
-                  <span id="live-active-spool-chip" class="live-spool-deduct-pill">🧵 Magazyn szpul gotowy</span>
+                  <span><span data-i18n="live.layer">Layer:</span> <strong id="live-layers">0 / 0</strong></span>
+                  <span><span data-i18n="live.eta">Remaining:</span> <strong id="live-eta">—</strong></span>
+                  <span id="live-fan-metric"><span data-i18n="live.fan">Part Fan:</span> <strong id="live-fan">0%</strong></span>
+                  <span id="live-filament-mm-metric" class="hidden">📏 <strong id="live-filament-mm">0 mm (0.0 g)</strong></span>
+                  <span id="live-aux-chamber-fans" class="hidden">💨 Aux: <strong id="live-aux-fan">0%</strong> • 🌪️ Chamber: <strong id="live-chamber-fan">0%</strong></span>
+                  <span id="live-active-spool-chip" class="live-spool-deduct-pill">🧵 Spool inventory ready</span>
                 </div>
               </div>
               <div class="job-pct" id="live-progress-pct">0%</div>
@@ -178,15 +187,15 @@
             <div id="bed-cooldown-bar" class="cooldown-bar compact">
               <div class="cooldown-info">
                 <span>❄️</span>
-                <span id="bed-cooldown-text">Alert po wydruku, gdy płyta PEI ostygnie ≤ 35°C.</span>
+                <span id="bed-cooldown-text">Alert after print when build plate cools ≤ 35°C.</span>
               </div>
-              <button id="btn-toggle-cooldown" class="btn btn-secondary btn-sm">Czuwaj teraz</button>
+              <button id="btn-toggle-cooldown" class="btn btn-secondary btn-sm">Watch now</button>
             </div>
 
             <div id="smart-plug-bar" class="cooldown-bar compact">
               <div class="cooldown-info">
                 <span>🔌</span>
-                <span id="smart-plug-text">Smart-gniazdko: opcjonalny Auto-Off na noc po ostygnięciu dyszy.</span>
+                <span id="smart-plug-text">Smart Wi-Fi plug: optional Night Auto-Off after nozzle cools.</span>
               </div>
               <button id="btn-toggle-night-off" class="btn btn-secondary btn-sm">🌙 Auto-Off</button>
             </div>
@@ -199,12 +208,12 @@
           <div class="card slots-card">
             <div class="card-header">
               <div>
-                <h2 id="slots-card-title">Sloty AMS Lite + Szpula Zewnętrzna</h2>
-                <div class="muted-line" id="slots-card-sub" data-i18n="slots.sub">RFID Bambu • Suszenie 🔥 • Waga kuchenna ⚖️ • Tagi QR/NFC 🏷️</div>
+                <h2 id="slots-card-title">AMS Slots + External Spool</h2>
+                <div class="muted-line" id="slots-card-sub" data-i18n="slots.sub">Auto Gram Deduction • Drying 🔥 • Kitchen Scale ⚖️ • QR/NFC Tags 🏷️</div>
               </div>
               <div class="btn-row wrap">
-                <a href="/spools/labels" target="_blank" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="slots.qr_labels">🏷️ Etykiety QR/NFC</a>
-                <button id="btn-launch-studio-top" class="btn btn-primary btn-sm">🚀 Bambu Studio</button>
+                <a href="/spools/labels" target="_blank" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="slots.qr_labels">🏷️ QR/NFC Labels</a>
+                <button id="btn-launch-studio-top" class="btn btn-primary btn-sm" data-i18n="studio.launch_btn">🚀 Launch 3D Slicer</button>
               </div>
             </div>
             <div id="slots-container" class="slots-grid"></div>
@@ -285,13 +294,13 @@
           <div class="card-header" style="margin-bottom:8px">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <h2 id="disc-rank-title">🏆 Poziom 1/50 — 🌱 Adept Pierwszej Warstwy I</h2>
-                <span class="slot-tag rfid" id="rpg-league-badge">🪨 Liga I: Żelazo</span>
+                <h2 id="disc-rank-title">🏆 Level 1/50 — 🌱 First Layer Novice I</h2>
+                <span class="slot-tag rfid" id="rpg-league-badge">🪨 League I: Iron</span>
                 <span class="slot-tag rfid" id="rpg-level-badge">Lv. 1 / 50</span>
-                <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Seria: 0 dni</span>
-                <span class="slot-tag" id="rpg-week-badge">📅 7 dni: 0</span>
-                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skille: 0 / 96</span>
-                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Wyzwania: 0 / 60</span>
+                <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Streak: 0d</span>
+                <span class="slot-tag" id="rpg-week-badge">📅 7d: 0</span>
+                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skills: 0 / 96</span>
+                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Challenges: 0 / 60</span>
                 <span class="slot-tag" id="disc-kg-badge">⚖️ 0.00 kg</span>
               </div>
               <div class="muted-line" id="disc-low-spool-tip" data-i18n="rpg.hero_sub">Zdobywaj punkty XP za wydruki Bambu Lab, wielokolor AMS, mechanikę 3D, suszenie szpul i zlecenia ROI!</div>
@@ -691,7 +700,7 @@
         </div>
         <div id="models-results-grid" class="spools-grid"></div>
         <div id="models-pagination-wrap" class="models-pagination-wrap hidden">
-          <button type="button" id="btn-load-more-models" class="btn btn-primary">➕ Załaduj kolejną stronę wyników (Strona 2…)</button>
+          <button type="button" id="btn-load-more-models" class="btn btn-primary" data-i18n="disc.load_more_default">➕ Load next page (Page 2…)</button>
         </div>
       </section>
 
@@ -708,31 +717,42 @@
           </div>
         </div>
 
-        <!-- Auto-Sync Spools with Bambu Studio Filament Manager -->
+        <!-- Auto-Sync Spools with Universal Slicers & Bambu Studio Filament Manager -->
         <div class="card studio-autosync-card">
           <div class="card-header" style="margin-bottom:10px">
             <div>
-              <h2 data-i18n="studio.autosync_title">🎨 Automatyczna Synchronizacja Szpul z Filament Managerem Bambu Studio</h2>
-              <div class="muted-line" id="studio-autosync-status-tab">Ostatni auto-zapis: — • Zsynchronizowane profile: 0</div>
+              <h2 data-i18n="studio.autosync_title">🎨 Universal Slicer Bridge &amp; Spool Preset Sync</h2>
+              <div class="muted-line" id="studio-autosync-status-tab">Last sync: — • Synced presets: 0</div>
             </div>
             <div class="btn-row wrap">
-              <button type="button" id="btn-save-studio-autosync-tab" class="btn btn-secondary btn-sm" data-i18n="studio.save_autosync_btn">💾 Zapisz auto-sync</button>
-              <button type="button" id="btn-sync-studio-now-tab" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Zapisz teraz do Bambu Studio</button>
+              <button type="button" id="btn-export-all-slicers-tab" class="btn btn-secondary btn-sm" data-i18n="slicer.export_all_btn">🎨 Export to All Slicers (Orca / Prusa / Creality / Bambu)</button>
+              <button type="button" id="btn-save-studio-autosync-tab" class="btn btn-secondary btn-sm" data-i18n="studio.save_autosync_btn">💾 Save Sync Config</button>
+              <button type="button" id="btn-sync-studio-now-tab" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Sync Spools Now</button>
             </div>
           </div>
           <div class="studio-autosync-controls">
+            <label class="filter-inline-lbl">
+              <span data-i18n="slicer.pref_lbl">Preferred Slicer:</span>
+              <select id="sel-preferred-slicer-tab" class="input select-sm js-preferred-slicer">
+                <option value="auto" data-i18n="slicer.auto_opt">Auto-detect by active printer</option>
+                <option value="bambu_studio">Bambu Studio</option>
+                <option value="orcaslicer">OrcaSlicer</option>
+                <option value="prusaslicer">PrusaSlicer</option>
+                <option value="creality_print">Creality Print</option>
+              </select>
+            </label>
             <label class="checkbox-row">
               <input type="checkbox" id="chk-studio-autosync-tab" />
-              <span data-i18n="studio.autosync_chk">Automatycznie zapisuj moje szpule do Bambu Studio w tle</span>
+              <span data-i18n="studio.autosync_chk">Auto-sync spools to installed slicers in background</span>
             </label>
             <label class="filter-inline-lbl">
-              <span data-i18n="studio.autosync_interval">Co ile minut synchronizować:</span>
+              <span data-i18n="studio.autosync_interval">Interval:</span>
               <input type="number" id="inp-studio-sync-interval-tab" class="input select-sm" min="1" max="1440" value="15" style="width:76px" />
               <span>min</span>
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="chk-studio-weight-name-tab" />
-              <span data-i18n="studio.autosync_weight_name">Dopisuj aktualną wagę [g] w nazwie profilu w Bambu Studio</span>
+              <span data-i18n="studio.autosync_weight_name">Include remaining [g] in preset name</span>
             </label>
           </div>
         </div>
@@ -811,8 +831,8 @@
           <div id="studio-projects-grid" class="spools-grid"></div>
         </div>
 
-        <!-- SD Card & Timelapse -->
-        <div class="card">
+        <!-- SD Card & Timelapse (Bambu FTPS) -->
+        <div class="card" id="studio-sdcard-card">
           <div class="card-header">
             <div>
               <h2 data-i18n="studio.sd_title">💾 Karta SD drukarki Bambu Lab i nagrania Timelapse (FTPS)</h2>
@@ -1037,8 +1057,8 @@
                     <label><span data-i18n="backup.keep_lbl">Liczba trzymanych kopii (rotacja starszych)</span>
                       <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
                     </label>
-                    <label><span data-i18n="backup.custom_dir_lbl">Własny dodatkowy folder kopii (np. NAS / pendrive)</span>
-                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\BambuSpool" />
+                    <label><span data-i18n="backup.custom_dir_lbl">Custom additional backup folder (e.g. NAS / USB drive)</span>
+                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\SpoolPilot" />
                     </label>
                   </div>
                   <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)</span>
@@ -1073,56 +1093,70 @@
           <div class="card highlight-card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.dl_title">📱 Pobierz Instalator Windows (.exe) oraz Aplikację Android v7.1 (.apk — Mega-Wyszukiwarka 3.0, RPG MAX, Burn-Rate &amp; NFC!)</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">Wydanie Ultimate v7.1 MAX wspiera pełną flotę Bambu Lab, 48 kategorii, 260 Blueprintów, RPG MAX, prognozę zamawiania szpul, kopie w chmurze i autonomiczny sync Android!</div>
+                <h2 data-i18n="set.dl_title">📱 Download Windows Installer (.exe) &amp; Android Companion v8.0 (.apk)</h2>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.0 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard!</div>
               </div>
             </div>
             <div class="apps-download-grid">
               <div class="app-dl-box">
-                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Zasobnik Systemowy + Taskbar Progress (v7.1)</h3>
-                <p class="muted-line" data-i18n="set.win_sub">Natywna aplikacja okienkowa z żywą ikoną obok zegara, paskiem postępu na ikonie Windows 11, Mini-HUD i Setup.exe.</p>
+                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Live System Tray + Taskbar Progress (v8.0)</h3>
+                <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress, Mini-HUD &amp; installer.</p>
                 <div class="btn-row wrap" style="margin-top:10px">
-                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Pobierz BambuSpool-Setup.exe (v7.1)</a>
-                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">💾 Kopia bazy (.db)</a>
+                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Download SpoolPilot_Setup_v8.0.0.exe</a>
+                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">💾 Database Backup (.db)</a>
                 </div>
               </div>
               <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
                 <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0" alt="QR APK" />
                 <div>
-                  <h3 data-i18n="set.apk_title">🤖 Android APK v7.1 (Pilot Warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE + NFC)</h3>
+                  <h3 data-i18n="set.apk_title">🤖 SpoolPilot Android APK v8.0 (Wi-Fi LAN • Tailscale VPN • 4G/5G + NFC)</h3>
                   <p class="muted-line">QR / LAN: <strong id="apk-lan-url">http://localhost:8090/download/apk</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
-                    <a href="/download/apk" class="btn btn-primary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Pobierz BambuSpool-Android.apk (v7.1)</a>
+                    <a href="/download/apk" class="btn btn-primary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Download SpoolPilot-v8.0.0.apk</a>
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Bambu Studio Filament Manager Auto-Sync Card in Settings -->
+          <!-- Universal Slicer & Bambu Studio Filament Manager Auto-Sync Card in Settings -->
           <div class="card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="studio.autosync_title">🎨 Automatyczna Synchronizacja Szpul z Filament Managerem Bambu Studio</h2>
+                <h2 data-i18n="studio.autosync_title">🎨 Universal Slicer Bridge &amp; Spool Preset Sync</h2>
                 <div class="muted-line" id="studio-autosync-status-set">—</div>
               </div>
-              <button type="button" id="btn-sync-studio-now-set" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Zapisz teraz do Bambu Studio</button>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-export-all-slicers-set" class="btn btn-secondary btn-sm" data-i18n="slicer.export_all_btn">🎨 Export to All Slicers</button>
+                <button type="button" id="btn-sync-studio-now-set" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Sync Spools Now</button>
+              </div>
             </div>
             <form id="form-studio-autosync" class="form-stack">
               <div class="form-row three-col">
+                <label><span data-i18n="slicer.pref_lbl">Preferred Desktop Slicer</span>
+                  <select id="sel-preferred-slicer-set" class="input js-preferred-slicer">
+                    <option value="auto" data-i18n="slicer.auto_opt">Auto-detect by active printer</option>
+                    <option value="bambu_studio">Bambu Studio</option>
+                    <option value="orcaslicer">OrcaSlicer</option>
+                    <option value="prusaslicer">PrusaSlicer</option>
+                    <option value="creality_print">Creality Print</option>
+                  </select>
+                </label>
                 <label class="checkbox-row box-check">
                   <input type="checkbox" id="chk-studio-autosync-set" />
-                  <span><strong data-i18n="studio.autosync_chk">Automatycznie zapisuj moje szpule do Bambu Studio w tle</strong></span>
+                  <span><strong data-i18n="studio.autosync_chk">Auto-sync spools to installed slicers in background</strong></span>
                 </label>
                 <label class="checkbox-row box-check">
                   <input type="checkbox" id="chk-studio-weight-name-set" />
-                  <span><strong data-i18n="studio.autosync_weight_name">Dopisuj aktualną wagę [g] w nazwie profilu w Bambu Studio</strong></span>
+                  <span><strong data-i18n="studio.autosync_weight_name">Include remaining [g] in preset name</strong></span>
                 </label>
-                <label><span data-i18n="studio.autosync_interval">Co ile minut synchronizować (min)</span>
+              </div>
+              <div class="form-row two-col">
+                <label><span data-i18n="studio.autosync_interval">Sync interval (min)</span>
                   <input type="number" id="inp-studio-sync-interval-set" class="input" min="1" max="1440" step="1" value="15" />
                 </label>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="studio.save_autosync_set_btn">💾 Zapisz ustawienia Auto-Sync Bambu Studio</button>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="studio.save_autosync_set_btn">💾 Save Slicer Sync Settings</button>
             </form>
           </div>
 
@@ -1278,10 +1312,10 @@
             </form>
           </div>
 
-          <!-- Cloud & Fleet / AMS / Rates -->
-          <div class="card">
+          <!-- Cloud & Fleet / Multi-Vendor Printers / Rates -->
+          <div class="card" id="card-bambu-cloud">
             <div class="card-header">
-              <h2 data-i18n="set.cloud_title">☁️ Konto Bambu Cloud</h2>
+              <h2 data-i18n="set.cloud_title">☁️ Bambu Cloud Account</h2>
               <span id="settings-cloud-badge" class="state-badge idle">—</span>
             </div>
             <div class="kv-list">
@@ -1291,87 +1325,122 @@
               <div class="kv-row"><span>Baseline Task ID:</span> <strong id="set-cloud-baseline">—</strong></div>
             </div>
             <div class="btn-row wrap">
-              <button id="btn-cloud-sync-now" class="btn btn-primary btn-sm" data-i18n="set.cloud_sync">🔄 Synchronizuj</button>
-              <button id="btn-cloud-full-settings" class="btn btn-secondary btn-sm" data-i18n="set.cloud_full">📚 Pełna historia</button>
-              <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Pobierz Access Code</button>
-              <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Zmień konto</button>
+              <button id="btn-cloud-sync-now" class="btn btn-primary btn-sm" data-i18n="set.cloud_sync">🔄 Sync Now</button>
+              <button id="btn-cloud-full-settings" class="btn btn-secondary btn-sm" data-i18n="set.cloud_full">📚 Full History</button>
+              <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Fetch Access Code</button>
+              <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Change Account</button>
             </div>
           </div>
 
           <div class="card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.fleet_card_title">🖨️ Flota Drukarek Bambu Lab, System AMS oraz Stawki Wyceny</h2>
-                <div class="muted-line" data-i18n="set.fleet_card_sub">A1 Mini • A1 • P1P • P1S • X1 • X1C • X1E • H2D • H2D Laser • AMS Lite / Standard / 2 Pro / HT (1–16+ slotów)</div>
+                <h2 data-i18n="set.fleet_card_title">🖨️ Multi-Vendor Printer Fleet, Protocols &amp; Pricing Rates</h2>
+                <div class="muted-line" data-i18n="set.fleet_card_sub">Bambu Lab (Verified) • Klipper / Moonraker (Creality, Elegoo, Voron, QIDI, Sovol) • PrusaLink (MK4S, Core One, XL) • OctoPrint</div>
               </div>
               <div class="btn-row wrap">
-                <button type="button" id="btn-add-printer-fleet" class="btn btn-primary btn-sm" data-i18n="set.add_printer_btn">+ Dodaj kolejną drukarkę</button>
-                <button type="button" id="btn-sync-cloud-printers" class="btn btn-secondary btn-sm" data-i18n="set.sync_cloud_printers_btn">☁️ Wykryj drukarki z konta Bambu Cloud</button>
+                <button type="button" id="btn-add-printer-fleet" class="btn btn-primary btn-sm" data-i18n="set.add_printer_btn">+ Add Printer (42+ Presets)</button>
+                <button type="button" id="btn-sync-cloud-printers" class="btn btn-secondary btn-sm" data-i18n="set.sync_cloud_printers_btn">☁️ Detect Bambu Cloud Printers</button>
               </div>
             </div>
 
             <div style="margin-bottom:14px">
-              <h4 style="font-size:0.86rem;margin-bottom:8px" data-i18n="set.fleet_heading">🖨️ Twoja Flota Drukarek Bambu Lab</h4>
+              <h4 style="font-size:0.86rem;margin-bottom:8px" data-i18n="set.fleet_heading">🖨️ Your Configured 3D Printer Fleet</h4>
               <div id="fleet-printers-list" class="logs-list"></div>
             </div>
 
             <hr class="divider" style="margin:12px 0" />
 
             <form id="form-printer" class="form-stack">
-              <div class="form-row two-col">
-                <label><span data-i18n="set.pr_name">Nazwa drukarki</span><input type="text" id="inp-pr-name" class="input" required /></label>
-                <label><span data-i18n="set.pr_serial">Numer seryjny (SN)</span><input type="text" id="inp-pr-serial" class="input" required /></label>
-              </div>
-              <div class="form-row two-col">
-                <label><span data-i18n="set.pr_ip">Adres IP drukarki (LAN)</span><input type="text" id="inp-pr-ip" class="input" required /></label>
-                <label><span data-i18n="set.pr_code">Access Code (8 znaków)</span><input type="text" id="inp-pr-code" class="input" required /></label>
-              </div>
-              <div class="form-row two-col">
-                <label><span data-i18n="set.pr_model">Model drukarki Bambu Lab</span>
-                  <select id="inp-pr-model" class="input">
-                    <option value="A1 Mini">A1 Mini (180×180×180 mm • Bedslinger • 300/80°C)</option>
-                    <option value="A1">A1 (256×256×256 mm • Bedslinger • 300/100°C)</option>
-                    <option value="P1P">P1P (256×256×256 mm • CoreXY • 300/100°C)</option>
-                    <option value="P1S">P1S (256×256×256 mm • CoreXY Enclosed • 300/100°C)</option>
-                    <option value="X1">X1 (256×256×256 mm • CoreXY Lidar • 300/110°C)</option>
-                    <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar • 300/110°C)</option>
-                    <option value="X1E">X1E (256×256×256 mm • 60°C • 320/120°C)</option>
-                    <option value="H2D">H2D (350×320×325 mm • Dual Nozzle 350°C • 65°C)</option>
-                    <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser • 350/120°C)</option>
+              <div class="form-row three-col">
+                <label><span data-i18n="set.pr_name">Printer Name</span><input type="text" id="inp-pr-name" class="input" required /></label>
+                <label><span data-i18n="wiz.driver_lbl">Connection Protocol / Driver</span>
+                  <select id="inp-pr-driver" class="input">
+                    <option value="bambu">Bambu Lab LAN MQTT (✓ Verified)</option>
+                    <option value="moonraker">Klipper / Moonraker REST (⚡ Beta)</option>
+                    <option value="prusalink">PrusaLink REST v1 (⚡ Beta)</option>
+                    <option value="octoprint">OctoPrint / Marlin REST (⚡ Beta)</option>
                   </select>
                 </label>
-                <label><span data-i18n="set.pr_ams_type">Rodzaj systemu AMS</span>
-                  <select id="inp-pr-ams-type" class="input">
-                    <option value="ams_lite" data-i18n="ams.ams_lite">AMS Lite (4 sloty)</option>
-                    <option value="ams_std" data-i18n="ams.ams_std">AMS Standard (zamknięty)</option>
-                    <option value="ams_2_pro" data-i18n="ams.ams_2_pro">AMS 2 Pro (65°C)</option>
-                    <option value="ams_ht" data-i18n="ams.ams_ht">AMS HT (85°C)</option>
-                    <option value="none" data-i18n="ams.none">Brak AMS — tylko szpula zewnętrzna</option>
-                  </select>
-                </label>
+                <label><span data-i18n="set.pr_ip">Printer IP Address / Host</span><input type="text" id="inp-pr-ip" class="input" required /></label>
               </div>
-              <div id="pr-model-spec-hint" class="model-hint-box">📐 A1 Mini: 180×180×180 mm</div>
-              <div class="form-row two-col">
-                <label><span data-i18n="set.pr_ams_count">Liczba jednostek AMS (1–4 = 4–16 slotów)</span>
-                  <select id="inp-pr-ams-count" class="input">
-                    <option value="0" data-i18n="set.ams_cnt_0">0 (Brak AMS)</option>
-                    <option value="1" selected data-i18n="set.ams_cnt_1">1× AMS (4)</option>
-                    <option value="2" data-i18n="set.ams_cnt_2">2× AMS (8)</option>
-                    <option value="3" data-i18n="set.ams_cnt_3">3× AMS (12)</option>
-                    <option value="4" data-i18n="set.ams_cnt_4">4× AMS (16)</option>
-                  </select>
-                </label>
-                <label><span data-i18n="set.pr_ht_count">Dodatkowe moduły AMS HT (0–4)</span>
-                  <select id="inp-pr-ht-count" class="input">
-                    <option value="0" selected data-i18n="set.ht_cnt_0">0 × AMS HT</option>
-                    <option value="1">+1× AMS HT (85°C)</option>
-                    <option value="2">+2× AMS HT (85°C)</option>
-                    <option value="3">+3× AMS HT (85°C)</option>
-                    <option value="4">+4× AMS HT (85°C)</option>
-                  </select>
-                </label>
+
+              <!-- Bambu-specific credentials & AMS -->
+              <div id="bambu-pr-fields" class="form-stack">
+                <div class="form-row three-col">
+                  <label><span data-i18n="set.pr_serial">Serial Number (SN)</span><input type="text" id="inp-pr-serial" class="input" /></label>
+                  <label><span data-i18n="set.pr_code">Access Code (8 chars)</span><input type="text" id="inp-pr-code" class="input" /></label>
+                  <label><span data-i18n="set.pr_model">Bambu Lab Model</span>
+                    <select id="inp-pr-model" class="input">
+                      <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
+                      <option value="A1">A1 (256×256×256 mm)</option>
+                      <option value="P1P">P1P (256×256×256 mm • CoreXY)</option>
+                      <option value="P1S">P1S (256×256×256 mm • CoreXY Enclosed)</option>
+                      <option value="X1">X1 (256×256×256 mm • Lidar)</option>
+                      <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar)</option>
+                      <option value="X1E">X1E (256×256×256 mm • 60°C)</option>
+                      <option value="H2D">H2D (350×320×325 mm • Dual Nozzle)</option>
+                      <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser)</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="pr-model-spec-hint" class="model-hint-box">📐 A1 Mini: 180×180×180 mm</div>
+                <div class="form-row three-col" id="bambu-ams-fields">
+                  <label><span data-i18n="set.pr_ams_type">AMS System Type</span>
+                    <select id="inp-pr-ams-type" class="input">
+                      <option value="ams_lite" data-i18n="ams.ams_lite">AMS Lite (4 slots)</option>
+                      <option value="ams_std" data-i18n="ams.ams_std">AMS Standard (enclosed)</option>
+                      <option value="ams_2_pro" data-i18n="ams.ams_2_pro">AMS 2 Pro (65°C)</option>
+                      <option value="ams_ht" data-i18n="ams.ams_ht">AMS HT (85°C)</option>
+                      <option value="none" data-i18n="ams.none">External Spool Only</option>
+                    </select>
+                  </label>
+                  <label><span data-i18n="set.pr_ams_count">AMS Units Count (1–4)</span>
+                    <select id="inp-pr-ams-count" class="input">
+                      <option value="0" data-i18n="set.ams_cnt_0">0 (No AMS)</option>
+                      <option value="1" selected data-i18n="set.ams_cnt_1">1× AMS (4)</option>
+                      <option value="2" data-i18n="set.ams_cnt_2">2× AMS (8)</option>
+                      <option value="3" data-i18n="set.ams_cnt_3">3× AMS (12)</option>
+                      <option value="4" data-i18n="set.ams_cnt_4">4× AMS (16)</option>
+                    </select>
+                  </label>
+                  <label><span data-i18n="set.pr_ht_count">Extra AMS HT Modules (0–4)</span>
+                    <select id="inp-pr-ht-count" class="input">
+                      <option value="0" selected data-i18n="set.ht_cnt_0">0 × AMS HT</option>
+                      <option value="1">+1× AMS HT (85°C)</option>
+                      <option value="2">+2× AMS HT (85°C)</option>
+                      <option value="3">+3× AMS HT (85°C)</option>
+                      <option value="4">+4× AMS HT (85°C)</option>
+                    </select>
+                  </label>
+                </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.save_printer_btn">💾 Zapisz konfigurację aktywnej drukarki</button>
+
+              <!-- Multi-Vendor REST Driver Fields (Moonraker / PrusaLink / OctoPrint) -->
+              <div id="rest-pr-fields" class="form-stack hidden">
+                <div class="form-row three-col">
+                  <label><span data-i18n="wiz.port_lbl">API Port</span><input type="number" id="inp-pr-port" class="input" value="7125" /></label>
+                  <label><span data-i18n="wiz.apikey_lbl">API Key / Password (if enabled)</span><input type="password" id="inp-pr-apikey" class="input" placeholder="Leave blank if unchanged / open LAN" /></label>
+                  <label><span data-i18n="wiz.cam_lbl">Webcam Snapshot URL (for AI Spaghetti Guard)</span><input type="text" id="inp-pr-camera-url" class="input" placeholder="/webcam/?action=snapshot" /></label>
+                </div>
+                <div class="form-row three-col">
+                  <label><span data-i18n="wiz.bed_lbl">Build Volume X × Y × Z (mm)</span>
+                    <div style="display:flex;gap:6px">
+                      <input type="number" id="inp-pr-bed-x" class="input" min="50" max="1200" value="220" title="Bed X (mm)" />
+                      <input type="number" id="inp-pr-bed-y" class="input" min="50" max="1200" value="220" title="Bed Y (mm)" />
+                      <input type="number" id="inp-pr-bed-z" class="input" min="50" max="1200" value="250" title="Bed Z (mm)" />
+                    </div>
+                  </label>
+                  <label><span data-i18n="wiz.watts_lbl">Avg Power Draw (W)</span><input type="number" id="inp-pr-watts" class="input" min="20" max="1500" value="150" /></label>
+                  <label><span>Model / Hardware Name</span><input type="text" id="inp-pr-custom-model" class="input" placeholder="Creality K1C / Prusa MK4S" /></label>
+                </div>
+              </div>
+
+              <div id="active-pr-test-result" class="conn-test-box hidden"></div>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-test-active-printer" class="btn btn-secondary btn-sm" data-i18n="wiz.test_btn">🔌 Test Connection</button>
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.save_printer_btn">💾 Save Active Printer Configuration</button>
+              </div>
             </form>
 
             <hr class="divider" style="margin:14px 0" />
@@ -1725,69 +1794,109 @@
     </div>
   </div>
 
-  <!-- MODAL: Add Another Bambu Lab Printer to Fleet -->
+  <!-- MODAL: 60-Second Multi-Vendor Add-Printer Wizard (42+ Presets) -->
   <div id="modal-add-printer" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal" style="max-width:720px">
       <div class="modal-header">
-        <h3 data-i18n="modal.add_printer_title">🖨️ Dodaj kolejną drukarkę Bambu Lab do floty</h3>
+        <h3 data-i18n="modal.add_printer_title">🖨️ Add 3D Printer — 60-Second Multi-Vendor Wizard</h3>
         <button class="modal-close" data-close-modal="modal-add-printer">✕</button>
       </div>
       <form id="form-add-printer" class="form-stack">
-        <div class="form-row two-col">
-          <label><span data-i18n="set.pr_name">Nazwa drukarki</span><input type="text" id="add-pr-name" class="input" placeholder="Bambu Lab P1S" required /></label>
-          <label><span data-i18n="set.pr_model">Model drukarki Bambu Lab</span>
-            <select id="add-pr-model" class="input">
-              <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
-              <option value="A1">A1 (256×256×256 mm)</option>
-              <option value="P1P">P1P (256×256×256 mm • CoreXY)</option>
-              <option value="P1S" selected>P1S (256×256×256 mm • CoreXY Enclosed)</option>
-              <option value="X1">X1 (256×256×256 mm • Lidar)</option>
-              <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar)</option>
-              <option value="X1E">X1E (256×256×256 mm • 60°C)</option>
-              <option value="H2D">H2D (350×320×325 mm • Dual Nozzle 350°C)</option>
-              <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser)</option>
+        <div>
+          <div style="font-size:0.78rem;color:var(--text-muted);font-weight:700;margin-bottom:6px" data-i18n="wiz.preset_lbl">1-Click Hardware Preset (42+ Printers — Auto-fills Driver, Build Volume &amp; Wattage)</div>
+          <div id="wiz-brand-pills" class="wiz-brand-strip"></div>
+          <select id="add-pr-preset" class="input" style="margin-top:8px"></select>
+        </div>
+
+        <div class="form-row three-col">
+          <label><span data-i18n="set.pr_name">Printer Name</span><input type="text" id="add-pr-name" class="input" placeholder="Creality K1C / Bambu P1S" required /></label>
+          <label><span data-i18n="wiz.driver_lbl">Connection Protocol / Driver</span>
+            <select id="add-pr-driver" class="input">
+              <option value="bambu">Bambu Lab LAN MQTT (✓ Verified)</option>
+              <option value="moonraker">Klipper / Moonraker REST (⚡ Beta)</option>
+              <option value="prusalink">PrusaLink REST v1 (⚡ Beta)</option>
+              <option value="octoprint">OctoPrint / Marlin REST (⚡ Beta)</option>
             </select>
           </label>
+          <label><span data-i18n="set.pr_ip">Printer IP Address (LAN)</span><input type="text" id="add-pr-ip" class="input" placeholder="192.168.1.50" required /></label>
         </div>
-        <div class="form-row two-col">
-          <label><span data-i18n="set.pr_serial">Numer seryjny (SN)</span><input type="text" id="add-pr-serial" class="input" placeholder="01P00A..." required /></label>
-          <label><span data-i18n="set.pr_ip">Adres IP drukarki (LAN)</span><input type="text" id="add-pr-ip" class="input" placeholder="192.168.0.125" required /></label>
+
+        <!-- Bambu Lab Wizard Fields -->
+        <div id="wiz-bambu-fields" class="form-stack">
+          <div class="form-row three-col">
+            <label><span data-i18n="set.pr_serial">Serial Number (SN)</span><input type="text" id="add-pr-serial" class="input" placeholder="01P00A..." /></label>
+            <label><span data-i18n="set.pr_code">Access Code (8 chars)</span><input type="text" id="add-pr-code" class="input" placeholder="LAN Access Code" /></label>
+            <label><span data-i18n="set.pr_model">Bambu Model</span>
+              <select id="add-pr-model" class="input">
+                <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
+                <option value="A1">A1 (256×256×256 mm)</option>
+                <option value="P1P">P1P (256×256×256 mm)</option>
+                <option value="P1S" selected>P1S (256×256×256 mm)</option>
+                <option value="X1">X1 (256×256×256 mm)</option>
+                <option value="X1C">X1C — X1 Carbon (256×256×256 mm)</option>
+                <option value="X1E">X1E (256×256×256 mm)</option>
+                <option value="H2D">H2D (350×320×325 mm)</option>
+                <option value="H2D Laser">H2D Laser (350×320×325 mm)</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row three-col">
+            <label><span data-i18n="set.pr_ams_type">AMS System Type</span>
+              <select id="add-pr-ams-type" class="input">
+                <option value="ams_lite" data-i18n="ams.ams_lite">AMS Lite (4 slots)</option>
+                <option value="ams_std" selected data-i18n="ams.ams_std">AMS Standard (enclosed)</option>
+                <option value="ams_2_pro" data-i18n="ams.ams_2_pro">AMS 2 Pro (65°C)</option>
+                <option value="ams_ht" data-i18n="ams.ams_ht">AMS HT (85°C)</option>
+                <option value="none" data-i18n="ams.none">No AMS</option>
+              </select>
+            </label>
+            <label><span data-i18n="set.pr_ams_count">AMS Units (1–4)</span>
+              <select id="add-pr-ams-count" class="input">
+                <option value="0" data-i18n="set.ams_cnt_0">0 (No AMS)</option>
+                <option value="1" selected data-i18n="set.ams_cnt_1">1× AMS (4)</option>
+                <option value="2" data-i18n="set.ams_cnt_2">2× AMS (8)</option>
+                <option value="3" data-i18n="set.ams_cnt_3">3× AMS (12)</option>
+                <option value="4" data-i18n="set.ams_cnt_4">4× AMS (16)</option>
+              </select>
+            </label>
+            <label><span data-i18n="set.pr_ht_count">Extra AMS HT (0–4)</span>
+              <select id="add-pr-ht-count" class="input">
+                <option value="0" selected data-i18n="set.ht_cnt_0">0 × AMS HT</option>
+                <option value="1">+1× AMS HT (85°C)</option>
+                <option value="2">+2× AMS HT (85°C)</option>
+                <option value="3">+3× AMS HT (85°C)</option>
+                <option value="4">+4× AMS HT (85°C)</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <div class="form-row two-col">
-          <label><span data-i18n="set.pr_code">Access Code (8 znaków)</span><input type="text" id="add-pr-code" class="input" placeholder="LAN Code" required /></label>
-          <label><span data-i18n="set.pr_ams_type">Rodzaj systemu AMS</span>
-            <select id="add-pr-ams-type" class="input">
-              <option value="ams_lite" data-i18n="ams.ams_lite">AMS Lite (4 sloty)</option>
-              <option value="ams_std" selected data-i18n="ams.ams_std">AMS Standard (zamknięty)</option>
-              <option value="ams_2_pro" data-i18n="ams.ams_2_pro">AMS 2 Pro (65°C)</option>
-              <option value="ams_ht" data-i18n="ams.ams_ht">AMS HT (85°C)</option>
-              <option value="none" data-i18n="ams.none">Brak AMS</option>
-            </select>
-          </label>
+
+        <!-- Moonraker / PrusaLink / OctoPrint Wizard Fields -->
+        <div id="wiz-rest-fields" class="form-stack hidden">
+          <div class="form-row three-col">
+            <label><span data-i18n="wiz.port_lbl">Port</span><input type="number" id="add-pr-port" class="input" value="7125" /></label>
+            <label><span data-i18n="wiz.apikey_lbl">API Key / Password (Optional)</span><input type="password" id="add-pr-apikey" class="input" placeholder="X-Api-Key or PrusaLink password" /></label>
+            <label><span data-i18n="wiz.cam_lbl">Webcam Snapshot URL (AI Guard)</span><input type="text" id="add-pr-camera-url" class="input" placeholder="/webcam/?action=snapshot" /></label>
+          </div>
+          <div class="form-row two-col">
+            <label><span data-i18n="wiz.bed_lbl">Build Volume X × Y × Z (mm)</span>
+              <div style="display:flex;gap:6px">
+                <input type="number" id="add-pr-bed-x" class="input" value="220" min="50" max="1200" />
+                <input type="number" id="add-pr-bed-y" class="input" value="220" min="50" max="1200" />
+                <input type="number" id="add-pr-bed-z" class="input" value="250" min="50" max="1200" />
+              </div>
+            </label>
+            <label><span data-i18n="wiz.watts_lbl">Average Power Draw (W)</span><input type="number" id="add-pr-watts" class="input" value="150" min="20" max="1500" /></label>
+          </div>
         </div>
-        <div class="form-row two-col">
-          <label><span data-i18n="set.pr_ams_count">Liczba jednostek AMS (1–4)</span>
-            <select id="add-pr-ams-count" class="input">
-              <option value="0" data-i18n="set.ams_cnt_0">0 (Brak AMS)</option>
-              <option value="1" selected data-i18n="set.ams_cnt_1">1× AMS (4)</option>
-              <option value="2" data-i18n="set.ams_cnt_2">2× AMS (8)</option>
-              <option value="3" data-i18n="set.ams_cnt_3">3× AMS (12)</option>
-              <option value="4" data-i18n="set.ams_cnt_4">4× AMS (16)</option>
-            </select>
-          </label>
-          <label><span data-i18n="set.pr_ht_count">Dodatkowe moduły AMS HT (0–4)</span>
-            <select id="add-pr-ht-count" class="input">
-              <option value="0" selected data-i18n="set.ht_cnt_0">0 × AMS HT</option>
-              <option value="1">+1× AMS HT (85°C)</option>
-              <option value="2">+2× AMS HT (85°C)</option>
-              <option value="3">+3× AMS HT (85°C)</option>
-              <option value="4">+4× AMS HT (85°C)</option>
-            </select>
-          </label>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" data-close-modal="modal-add-printer" data-i18n="modal.cancel">Anuluj</button>
-          <button type="submit" class="btn btn-primary" data-i18n="modal.add_printer_submit">+ Dodaj i aktywuj drukarkę</button>
+
+        <div id="wiz-test-result" class="conn-test-box hidden"></div>
+        <div class="modal-footer spread">
+          <button type="button" id="btn-test-add-printer" class="btn btn-secondary" data-i18n="wiz.test_btn">🔌 Test Connection</button>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ghost" data-close-modal="modal-add-printer" data-i18n="modal.cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary" data-i18n="modal.add_printer_submit">+ Add &amp; Activate Printer</button>
+          </div>
         </div>
       </form>
     </div>
@@ -1797,12 +1906,12 @@
   <div id="modal-3d-viewer" class="modal-backdrop hidden">
     <div class="modal" style="max-width:740px">
       <div class="modal-header">
-        <h3 id="viewer3d-title">🧊 Interaktywny Podgląd 3D — Stół Bambu Lab</h3>
+        <h3 id="viewer3d-title" data-i18n="viewer.default_title">🧊 Interactive 3D Preview — Active Build Plate</h3>
         <button class="modal-close" data-close-modal="modal-3d-viewer">✕</button>
       </div>
       <div class="viewer3d-stage">
         <canvas id="mesh-3d-canvas" width="680" height="400"></canvas>
-        <div class="viewer3d-overlay" id="viewer3d-meta">Przeciągnij myszką, aby obracać • Rolka myszy przybliża</div>
+        <div class="viewer3d-overlay" id="viewer3d-meta" data-i18n="viewer.default_meta">Drag to rotate • Mouse wheel to zoom</div>
       </div>
       <div class="modal-footer spread" style="margin-top:10px">
         <div class="btn-row">

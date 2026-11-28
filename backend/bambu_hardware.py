@@ -412,8 +412,8 @@ AMS_TYPES: dict[str, dict[str, Any]] = {
     },
     "none": {
         "id": "none",
-        "name": "Brak AMS (tylko szpula zewnętrzna)",
-        "short_name": "Zewnętrzna",
+        "name": "Single / External Spool (No AMS)",
+        "short_name": "External",
         "slots_per_unit": 0,
         "max_units": 0,
         "max_total_slots": 0,
@@ -427,14 +427,14 @@ AMS_TYPES: dict[str, dict[str, Any]] = {
         "ceramic_inlets": False,
         "tpu_bypass": True,
         "description_pl": "Tylko uchwyt szpuli zewnętrznej",
-        "description_en": "External spool holder only",
+        "description_en": "External / single spool holder",
     },
 }
 
 
 SUPPORTED_LANGUAGES: list[dict[str, str]] = [
-    {"code": "pl", "id": "pl", "name": "Polski", "label": "🇵🇱 Polski", "flag": "🇵🇱"},
     {"code": "en", "id": "en", "name": "English", "label": "🇬🇧 English", "flag": "🇬🇧"},
+    {"code": "pl", "id": "pl", "name": "Polski", "label": "🇵🇱 Polski", "flag": "🇵🇱"},
     {"code": "de", "id": "de", "name": "Deutsch", "label": "🇩🇪 Deutsch", "flag": "🇩🇪"},
     {"code": "es", "id": "es", "name": "Español", "label": "🇪🇸 Español", "flag": "🇪🇸"},
     {"code": "fr", "id": "fr", "name": "Français", "label": "🇫🇷 Français", "flag": "🇫🇷"},
@@ -555,12 +555,13 @@ def detect_model_from_cloud_device(dev: dict[str, Any]) -> str:
     return "A1 Mini"
 
 
-def format_slot_label(ams_id: int, slot_id: int, ams_type: str = "ams_lite") -> str:
+def format_slot_label(ams_id: int, slot_id: int, ams_type: str = "ams_lite", lang: str = "en") -> str:
     """Format human-readable slot label for single/multi AMS, AMS HT, and External spools."""
+    is_pl = str(lang or "en").strip().lower() == "pl"
     if ams_id == EXTERNAL_AMS_ID:
-        return "Zewnętrzna"
+        return "Zewnętrzna" if is_pl else "External"
     if ams_id == EXTERNAL_AMS_ID_2:
-        return "Zewnętrzna #2"
+        return "Zewnętrzna #2" if is_pl else "External #2"
     if AMS_HT_BASE_ID <= ams_id < EXTERNAL_AMS_ID_2:
         return f"AMS HT #{ams_id - 127}"
     if 0 <= ams_id <= 3:
@@ -604,6 +605,7 @@ def build_slot_definitions(
     ams_count: int,
     ht_count: int,
     live_ams_trays: dict[Any, Any] | None = None,
+    lang: str = "en",
 ) -> list[dict[str, Any]]:
     """Generate the complete list of slot definitions for a given Bambu Lab printer & AMS topology."""
     spec = get_printer_spec(model)
@@ -679,13 +681,18 @@ def build_slot_definitions(
             _append_ht_units(eff_ht)
 
     is_dual = bool(spec.get("dual_nozzle"))
+    is_pl = str(lang or "en").strip().lower() == "pl"
     slots.append(
         {
             "ams_id": EXTERNAL_AMS_ID,
             "slot_id": 0,
             "unit_group": "External",
-            "title": "Zewnętrzna",
-            "subtitle": "Uchwyt prawy (Dysza R)" if is_dual else "Uchwyt boczny",
+            "title": "Zewnętrzna" if is_pl else "External",
+            "subtitle": (
+                ("Uchwyt prawy (Dysza R)" if is_dual else "Uchwyt boczny")
+                if is_pl
+                else ("Right Holder (Nozzle R)" if is_dual else "Mounted / Side Holder")
+            ),
             "ams_type": "external",
             "is_external": True,
         }
@@ -696,8 +703,8 @@ def build_slot_definitions(
                 "ams_id": EXTERNAL_AMS_ID_2,
                 "slot_id": 0,
                 "unit_group": "External",
-                "title": "Zewnętrzna L",
-                "subtitle": "Uchwyt lewy (Dysza L)",
+                "title": "Zewnętrzna L" if is_pl else "External L",
+                "subtitle": "Uchwyt lewy (Dysza L)" if is_pl else "Left Holder (Nozzle L)",
                 "ams_type": "external",
                 "is_external": True,
             }
@@ -706,10 +713,115 @@ def build_slot_definitions(
     return slots
 
 
-def get_default_maintenance_items(model: str) -> list[tuple[str, str, float, str]]:
+def get_default_maintenance_items(model: str, lang: str = "en") -> list[tuple[str, str, float, str]]:
     """Return model-tailored maintenance schedule tuples: (name, description, interval_hours, icon)."""
+    is_pl = str(lang or "en").strip().lower() == "pl"
     spec = get_printer_spec(model)
     series = spec["series"]
+
+    if not is_pl:
+        if series in ("P1", "X1"):
+            en_items: list[tuple[str, str, float, str]] = [
+                (
+                    "Wash PEI Build Plate",
+                    "Wash the PEI plate with warm water and dish soap to remove oils and restore first-layer adhesion.",
+                    40.0,
+                    "🧼",
+                ),
+                (
+                    "Clean X-Axis Carbon Rods (IPA)",
+                    "Wipe carbon rods with a lint-free cloth and isopropyl alcohol (never apply grease to carbon rods!).",
+                    100.0,
+                    "✨",
+                ),
+                (
+                    "Lubricate Z-Axis Lead Screws",
+                    "Wipe old grease from the Z lead screws and apply a thin coat of PTFE/lithium grease.",
+                    150.0,
+                    "💧",
+                ),
+                (
+                    "Inspect Nozzle, Extruder & Filament Cutter",
+                    "Clean nozzle tip and silicone sock, inspect extruder gears and filament cutter blade.",
+                    200.0,
+                    "🔥",
+                ),
+            ]
+            if spec.get("enclosed"):
+                en_items.append(
+                    (
+                        "Replace Activated Carbon Chamber Filter",
+                        "Replace the chamber carbon filter (especially when printing ABS/ASA/PC/PA).",
+                        300.0,
+                        "🌬️",
+                    )
+                )
+            return en_items
+
+        if series == "H2D":
+            en_items = [
+                (
+                    "Wash PEI Build Plate",
+                    "Wash the PEI plate with warm soapy water for reliable first-layer adhesion.",
+                    40.0,
+                    "🧼",
+                ),
+                (
+                    "Lubricate Linear Rails & Z Lead Screws",
+                    "Clean and lubricate linear motion rails and Z lead screws.",
+                    120.0,
+                    "💧",
+                ),
+                (
+                    "Inspect Dual-Nozzle Toolhead & Cutters",
+                    "Clean both L/R nozzles, silicone socks, and verify nozzle switching mechanism.",
+                    150.0,
+                    "🔥",
+                ),
+                (
+                    "Check CoreXY Belts, Pulleys & Chamber Filter",
+                    "Verify CoreXY belt tension, idler pulleys, and 65°C chamber filter state.",
+                    250.0,
+                    "📏",
+                ),
+            ]
+            if spec.get("laser_module"):
+                en_items.append(
+                    (
+                        "Clean Laser Module Lens & Shields",
+                        "Wipe laser optics and safety sensors with lint-free swabs and IPA.",
+                        25.0,
+                        "🔦",
+                    )
+                )
+            return en_items
+
+        return [
+            (
+                "Wash PEI Build Plate",
+                "Wash the build plate with warm water and dish soap to remove residue and improve adhesion.",
+                35.0,
+                "🧼",
+            ),
+            (
+                "Lubricate Linear Rails / Rods (X/Y/Z)",
+                "Apply a light coat of machine oil or PTFE grease to motion rails for smooth travel.",
+                80.0,
+                "💧",
+            ),
+            (
+                "Inspect Nozzle, Extruder & Silicone Sock",
+                "Clean nozzle residue, inspect hotend silicone sock and extruder drive gears.",
+                150.0,
+                "🔥",
+            ),
+            (
+                "Check Belt Tension, Rollers & PTFE Tubes",
+                "Check X/Y belt tension, motion rollers, and PTFE filament guide tubes.",
+                200.0,
+                "📏",
+            ),
+        ]
 
     if series in ("P1", "X1"):
         items: list[tuple[str, str, float, str]] = [

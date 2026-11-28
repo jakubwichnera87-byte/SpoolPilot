@@ -1,12 +1,12 @@
-/* BambuSpool Ultimate v7.1 MAX — Instant 0ms Multi-Language Engine (PL / EN / DE / ES / FR / CS) */
+/* SpoolPilot v8.0 — Instant 0ms Multi-Language Engine (EN Default • PL / DE / ES / FR / CS) */
 (function () {
   "use strict";
 
-  const SUPPORTED_LANGS = ["pl", "en", "de", "es", "fr", "cs"];
+  const SUPPORTED_LANGS = ["en", "pl", "de", "es", "fr", "cs"];
 
   const LANG_META = {
-    pl: { flag: "🇵🇱", code: "PL", name: "Polski", tts: "pl-PL", locale: "pl-PL" },
     en: { flag: "🇬🇧", code: "EN", name: "English", tts: "en-US", locale: "en-GB" },
+    pl: { flag: "🇵🇱", code: "PL", name: "Polski", tts: "pl-PL", locale: "pl-PL" },
     de: { flag: "🇩🇪", code: "DE", name: "Deutsch", tts: "de-DE", locale: "de-DE" },
     es: { flag: "🇪🇸", code: "ES", name: "Español", tts: "es-ES", locale: "es-ES" },
     fr: { flag: "🇫🇷", code: "FR", name: "Français", tts: "fr-FR", locale: "fr-FR" },
@@ -15,8 +15,8 @@
 
   const DICT = {
     pl: {
-      "page.title": "BambuSpool Ultimate v7.1 MAX — Bambu Lab Ecosystem 360° (A1 • P1 • X1 • H2D • AMS • AI • RPG MAX)",
-      "brand.sub": "Ekosystem Bambu Lab 360° • Wszystkie Drukarki i AMS • AI Guard • Mega-Wyszukiwarka 3.0 & RPG MAX",
+      "page.title": "SpoolPilot v8.0 — Uniwersalne Centrum Druku 3D i Filamentów (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint)",
+      "brand.sub": "Uniwersalne Centrum Druku 3D • Bambu Lab + Klipper + Prusa + OctoPrint • AI Guard • Mega-Wyszukiwarka 3.0 & RPG MAX",
       "nav.dashboard": "Pulpit i AI",
       "nav.models": "🎯 Propozycje 250+ & Modele 3D",
       "nav.studio": "📐 Biblioteka i Studio",
@@ -190,7 +190,7 @@
       "disc.radar_title": "🔥 Radar Trendów 3D i Baza Sprawdzonych Pomysłów (dopasowana do Twoich szpul!)",
       "disc.radar_sub": "Wybierz kategorię, aby zobaczyć gorące hity z MakerWorld + Printables dopasowane do Twojej drukarki.",
       "disc.search_title": "🌐 Wieloplatformowa Wyszukiwarka 3D + Uniwersalny Importer do Bambu Studio",
-      "disc.search_sub": "Przeszukuj na żywo MakerWorld, Printables oraz GitHub 3D / CAD, wklej dowolny link (.stl/.3mf/.step/.zip) lub pobierz z Thingiverse / Cults3D / Thangs — BambuSpool sprawdzi wymiary stołu i otworzy projekt w Bambu Studio!",
+      "disc.search_sub": "Przeszukuj na żywo MakerWorld, Printables oraz GitHub 3D / CAD, wklej dowolny link (.stl/.3mf/.step/.zip) lub pobierz z Thingiverse / Cults3D / Thangs — SpoolPilot sprawdzi wymiary stołu i otworzy projekt w Bambu Studio!",
       "disc.search_placeholder": "Szukaj (np. gridfinity, poop chute, flexi dragon, dummy 13, ams riser) lub wklej link modelu…",
       "disc.plat_all": "Wszystkie (MakerWorld + Printables + GitHub 3D)",
       "disc.plat_mw": "🟢 MakerWorld (profile .3mf)",
@@ -202,7 +202,7 @@
       "disc.bridge_sub": "Wklej link z MakerWorld, Printables, GitHub lub bezpośredni plik .stl/.3mf/.step/.zip — albo przeciągnij pobraną paczkę .zip!",
       "disc.scan_downloads": "📥 Przeskanuj mój folder Pobrane",
       "disc.upload_btn": "📦 Wgraj .STL / .3MF / .STEP / .ZIP",
-      "disc.bookmarklet": "🔖 Zakładka: Wyślij do BambuSpool",
+      "disc.bookmarklet": "🔖 Zakładka: Wyślij do SpoolPilot",
       "disc.import_btn": "🚀 Pobierz i Otwórz w Bambu Studio (z moimi szpulami)",
       "disc.trending_heading": "🔥 Modele na topie (MakerWorld & Printables)",
       "disc.results_for": "🔍 Wyniki wyszukiwania dla „{q}”",
@@ -296,10 +296,10 @@
       "set.dl_sub": "Wydanie Ultimate v7.1 MAX wspiera pełną flotę Bambu Lab, 48 kategorii, 260 Blueprintów, RPG MAX, prognozę zamawiania szpul, kopie w chmurze i autonomiczny sync Android!",
       "set.win_title": "🖥️ Windows Desktop + Zasobnik Systemowy + Taskbar Progress (v7.1)",
       "set.win_sub": "Natywna aplikacja okienkowa z żywą ikoną obok zegara, paskiem postępu na ikonie Windows 11, Mini-HUD i Setup.exe.",
-      "set.win_btn": "💿 Pobierz BambuSpool-Setup.exe (v7.1)",
+      "set.win_btn": "💿 Pobierz SpoolPilot-Setup.exe (v7.1)",
       "set.db_backup": "💾 Kopia bazy (.db)",
       "set.apk_title": "🤖 Android APK v7.1 (Pilot Warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE + NFC)",
-      "set.apk_btn": "📲 Pobierz BambuSpool-Android.apk (v7.1)",
+      "set.apk_btn": "📲 Pobierz SpoolPilot-Android.apk (v7.1)",
 
       "set.fleet_card_title": "🖨️ Flota Drukarek Bambu Lab, System AMS oraz Stawki Wyceny",
       "set.fleet_heading": "🖨️ Twoja Flota Drukarek Bambu Lab",
@@ -352,7 +352,7 @@
       "modal.quote_title": "💰 Kalkulator wyceny wydruku (Znajomy vs Klient)",
       "modal.notifs_title": "🔔 Centrum powiadomień",
 
-      "tts.activated": "Asystent głosowy BambuSpool aktywny.",
+      "tts.activated": "Asystent głosowy SpoolPilot aktywny.",
       "toast.tts_on": "🔊 Włączono powiadomienia głosowe!",
       "toast.tts_off": "🔇 Wyciszono asystenta głosowego.",
       "toast.printer_saved": "✅ Zapisano konfigurację drukarki i systemu AMS.",
@@ -446,7 +446,7 @@
       "rec.restored_toast": "♻️ Przywrócono ukryte propozycje!",
       "rec.prefs_saved_toast": "📌 Zaktualizowano przypięte zainteresowania — ładuję świeże modele!",
 
-      "live.role_split_note": "🧭 Podział ról: BambuSpool to mózg magazynu szpul, finansów, rekomendacji i AI Spaghetti Guard • ręczne sterowanie osią/wideo na żywo w Bambu Studio / Bambu Handy",
+      "live.role_split_note": "🧭 Podział ról: SpoolPilot to mózg magazynu szpul, finansów, rekomendacji i AI Spaghetti Guard • ręczne sterowanie osią/wideo na żywo w Bambu Studio / Bambu Handy",
       "live.nozzle_tip": "Temperatura dyszy (tylko do odczytu)",
       "live.nozzle2_tip": "Druga dysza (H2D)",
       "live.bed_tip": "Temperatura stołu PEI (tylko do odczytu)",
@@ -674,14 +674,36 @@
       "modal.cloud_confirm": "Potwierdź",
       "modal.cloud_tok_lbl": "Lub wklej Access Token",
       "modal.cloud_tok_save": "Zapisz token",
-      "viewer.default_title": "🧊 Interaktywny Podgląd 3D — Stół Bambu Lab",
+      "viewer.default_title": "🧊 Interaktywny Podgląd 3D — Aktywny Stół Roboczy",
       "viewer.default_meta": "Przeciągnij myszką, aby obracać • Rolka myszy przybliża",
-      "viewer.default_open": "🚀 Otwórz w Bambu Studio",
+      "viewer.default_open": "🚀 Otwórz w Slicerze",
+      "live.role_split_note": "🧭 SpoolPilot to uniwersalny mózg warsztatu dla szpul, zużycia (Burn-Rate), finansów, wyszukiwarki 3D i AI Spaghetti Guard (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint).",
+      "drv.bambu_verified": "✓ Bambu Lab • Zweryfikowany",
+      "drv.moonraker_beta": "⚡ Klipper / Moonraker • Beta",
+      "drv.prusalink_beta": "🟠 PrusaLink • Beta",
+      "drv.octoprint_beta": "🐙 OctoPrint • Beta",
+      "mount.card_title": "🧵 Aktywna / Zamontowana Szpula na Drukarce",
+      "mount.card_sub": "Wybierz aktualnie założoną szpulę 1.75 mm — SpoolPilot automatycznie odejmie dokładne gramy (mm × gęstość g/cm³) po zakończeniu lub anulowaniu wydruku!",
+      "mount.select_lbl": "Zamontowana szpula:",
+      "mount.none_opt": "— Brak zamontowanej szpuli (wybierz z magazynu) —",
+      "mount.btn_mount": "📌 Zamontuj na drukarce",
+      "mount.mounted_badge": "⚡ Zamontowana teraz",
+      "wiz.preset_lbl": "Szybki wybór modelu z bazy (43+ drukarek)",
+      "wiz.driver_lbl": "Protokół połączenia / Sterownik",
+      "wiz.port_lbl": "Port API",
+      "wiz.apikey_lbl": "Klucz API / Hasło (opcjonalnie)",
+      "wiz.cam_lbl": "URL klatki kamery JPEG (dla AI Spaghetti Guard)",
+      "wiz.bed_lbl": "Pole robocze X × Y × Z (mm)",
+      "wiz.watts_lbl": "Średni pobór mocy (W)",
+      "wiz.test_btn": "🔌 Testuj połączenie",
+      "slicer.pref_lbl": "Domyślny Slicer:",
+      "slicer.auto_opt": "Auto (wykryj zainstalowany)",
+      "slicer.export_all_btn": "🎨 Eksportuj szpule do Wszystkich Slicerów (Bambu / Orca / Prusa / Creality)",
     },
 
     en: {
-      "page.title": "BambuSpool Ultimate v7.1 MAX — Bambu Lab Ecosystem 360° (A1 • P1 • X1 • H2D • AMS • AI • RPG MAX)",
-      "brand.sub": "Bambu Lab 360° Ecosystem • All Printers & AMS • AI Guard • Mega-Search 3.0 & RPG MAX",
+      "page.title": "SpoolPilot v8.0 — Universal 3D Printer & Filament Command Center (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint)",
+      "brand.sub": "Universal 3D Printing & Filament Command Center • Bambu Lab + Klipper + Prusa + OctoPrint • AI Guard • Mega-Search 3.0 & RPG MAX",
       "nav.dashboard": "Dashboard & AI",
       "nav.models": "🎯 250+ Picks & 3D Models",
       "nav.studio": "📐 Library & Studio",
@@ -855,7 +877,7 @@
       "disc.radar_title": "🔥 3D Trend Radar & Curated Ideas (matched to your spools!)",
       "disc.radar_sub": "Pick a category to explore live hits from MakerWorld + Printables tailored to your printer.",
       "disc.search_title": "🌐 Multi-Platform 3D Search + Universal Bambu Studio Importer",
-      "disc.search_sub": "Search MakerWorld, Printables & GitHub 3D live, paste any .stl/.3mf/.step/.zip URL, or download from Thingiverse / Cults3D — BambuSpool checks build plate fit and opens Bambu Studio!",
+      "disc.search_sub": "Search MakerWorld, Printables & GitHub 3D live, paste any .stl/.3mf/.step/.zip URL, or download from Thingiverse / Cults3D — SpoolPilot checks build plate fit and opens Bambu Studio!",
       "disc.search_placeholder": "Search (e.g. gridfinity, poop chute, flexi dragon, dummy 13, ams riser) or paste URL…",
       "disc.plat_all": "All (MakerWorld + Printables + GitHub 3D)",
       "disc.plat_mw": "🟢 MakerWorld (.3mf profiles)",
@@ -867,7 +889,7 @@
       "disc.bridge_sub": "Paste a MakerWorld, Printables, GitHub or direct .stl/.3mf/.step/.zip link — or upload a .zip pack!",
       "disc.scan_downloads": "📥 Scan Downloads Folder",
       "disc.upload_btn": "📦 Upload .STL / .3MF / .STEP / .ZIP",
-      "disc.bookmarklet": "🔖 Bookmarklet: Send to BambuSpool",
+      "disc.bookmarklet": "🔖 Bookmarklet: Send to SpoolPilot",
       "disc.import_btn": "🚀 Download & Open in Bambu Studio (with my spools)",
       "disc.trending_heading": "🔥 Trending Models (MakerWorld & Printables)",
       "disc.results_for": "🔍 Search results for “{q}”",
@@ -961,10 +983,10 @@
       "set.dl_sub": "Ultimate v7.1 MAX supports the full Bambu Lab fleet, 48 categories, 260 Blueprints, RPG MAX, filament reorder forecast, cloud backups & autonomous Android Cloud Sync!",
       "set.win_title": "🖥️ Windows Desktop + Live System Tray + Taskbar Progress (v7.1)",
       "set.win_sub": "Native desktop window with live progress tray icon, Windows 11 taskbar progress, Mini-HUD and Setup.exe installer.",
-      "set.win_btn": "💿 Download BambuSpool-Setup.exe (v7.1)",
+      "set.win_btn": "💿 Download SpoolPilot-Setup.exe (v7.1)",
       "set.db_backup": "💾 Database Backup (.db)",
       "set.apk_title": "🤖 Android APK v7.1 (Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE + NFC)",
-      "set.apk_btn": "📲 Download BambuSpool-Android.apk (v7.1)",
+      "set.apk_btn": "📲 Download SpoolPilot-Android.apk (v7.1)",
 
       "set.fleet_card_title": "🖨️ Bambu Lab Printer Fleet, AMS System & Pricing Rates",
       "set.fleet_heading": "🖨️ Your Bambu Lab Printer Fleet",
@@ -1017,7 +1039,7 @@
       "modal.quote_title": "💰 Print Quote Calculator (Friend vs Client)",
       "modal.notifs_title": "🔔 Notification Center",
 
-      "tts.activated": "BambuSpool voice assistant activated.",
+      "tts.activated": "SpoolPilot voice assistant activated.",
       "toast.tts_on": "🔊 Voice notifications enabled!",
       "toast.tts_off": "🔇 Voice assistant muted.",
       "toast.printer_saved": "✅ Saved printer and AMS configuration.",
@@ -1111,7 +1133,7 @@
       "rec.restored_toast": "♻️ Restored all hidden suggestions!",
       "rec.prefs_saved_toast": "📌 Updated pinned interests — loading fresh recommendations!",
 
-      "live.role_split_note": "🧭 Role Split: BambuSpool is your workshop brain for spools, finances, recommendations & AI Spaghetti Guard • manual axis/live video control stays in Bambu Studio / Bambu Handy",
+      "live.role_split_note": "🧭 Role Split: SpoolPilot is your workshop brain for spools, finances, recommendations & AI Spaghetti Guard • manual axis/live video control stays in Bambu Studio / Bambu Handy",
       "live.nozzle_tip": "Nozzle temperature (read-only)",
       "live.nozzle2_tip": "Second nozzle (H2D)",
       "live.bed_tip": "PEI heatbed temperature (read-only)",
@@ -1339,9 +1361,9 @@
       "modal.cloud_confirm": "Confirm",
       "modal.cloud_tok_lbl": "Or paste Access Token",
       "modal.cloud_tok_save": "Save Token",
-      "viewer.default_title": "🧊 Interactive 360° 3D Preview — Bambu Lab Build Plate",
+      "viewer.default_title": "🧊 Interactive 360° 3D Preview — Active Build Plate",
       "viewer.default_meta": "Drag mouse to rotate • Scroll wheel to zoom",
-      "viewer.default_open": "🚀 Open in Bambu Studio",
+      "viewer.default_open": "🚀 Open in Slicer",
 
       "disc.spin_btn": "🎲 What to print today? (Spin from 260!)",
       "disc.radar_title": "🔥 3D Trend Radar: 8 Departments • 48 Categories • 260 Proven Blueprints",
@@ -1352,11 +1374,35 @@
       "disc.search_btn": "🔍 Search / Show TOP",
       "disc.flt_spool_end": "♻️ Spool Killer",
       "rpg.ranks_btn": "👑 50 Ranks & 10 Leagues",
+      "live.role_split_note": "🧭 SpoolPilot is your universal workshop brain for spools, burn-rate, finances, 3D search & AI Spaghetti Guard across Bambu Lab, Klipper/Moonraker, PrusaLink & OctoPrint.",
+      "set.fleet_card_sub": "Bambu Lab (Verified) • Klipper / Moonraker (Creality K1/K2, Voron, QIDI, Elegoo, Sovol) • PrusaLink (MK4S, Core One, XL) • OctoPrint",
+      "disc.bookmarklet": "🔖 Bookmarklet: Send to SpoolPilot",
+      "drv.bambu_verified": "✓ Bambu Lab • Verified",
+      "drv.moonraker_beta": "⚡ Klipper / Moonraker • Beta",
+      "drv.prusalink_beta": "🟠 PrusaLink • Beta",
+      "drv.octoprint_beta": "🐙 OctoPrint • Beta",
+      "mount.card_title": "🧵 Active / Mounted Spool on Printer",
+      "mount.card_sub": "Select the 1.75 mm spool currently loaded on your printer — SpoolPilot automatically deducts exact grams (mm × material density g/cm³) when a print finishes or cancels!",
+      "mount.select_lbl": "Mounted Spool:",
+      "mount.none_opt": "— No spool mounted (select from inventory) —",
+      "mount.btn_mount": "📌 Mount Spool",
+      "mount.mounted_badge": "⚡ Currently Mounted",
+      "wiz.preset_lbl": "1-Click Printer Preset (43+ Printers)",
+      "wiz.driver_lbl": "Connection Protocol / Driver",
+      "wiz.port_lbl": "API Port",
+      "wiz.apikey_lbl": "API Key / Password (if enabled)",
+      "wiz.cam_lbl": "Webcam Snapshot URL (for AI Spaghetti Guard)",
+      "wiz.bed_lbl": "Build Volume X × Y × Z (mm)",
+      "wiz.watts_lbl": "Avg Power Draw (W)",
+      "wiz.test_btn": "🔌 Test Connection",
+      "slicer.pref_lbl": "Preferred Slicer:",
+      "slicer.auto_opt": "Auto-Detect Installed Slicer",
+      "slicer.export_all_btn": "🎨 Export Spools to All Slicers (Bambu / Orca / Prusa / Creality)",
     },
 
     de: {
-      "page.title": "BambuSpool Ultimate v7.1 MAX — Bambu Lab Ökosystem 360° (A1 • P1 • X1 • H2D • AMS • KI • RPG MAX)",
-      "brand.sub": "Bambu Lab 360° Ökosystem • Alle Drucker & AMS • KI-Wächter • Mega-Suche 3.0 & RPG MAX",
+      "page.title": "SpoolPilot v8.0 — Universelles 3D-Druck- & Filament-Kontrollzentrum (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint)",
+      "brand.sub": "Universelles 3D-Druck-Kontrollzentrum • Bambu Lab + Klipper + Prusa + OctoPrint • KI-Wächter • Mega-Suche 3.0 & RPG MAX",
       "nav.dashboard": "Dashboard & KI",
       "nav.models": "🎯 250+ Vorschläge & 3D-Modelle",
       "nav.studio": "📐 Bibliothek & Studio",
@@ -1539,7 +1585,7 @@
       "disc.bridge_sub": "Link von MakerWorld, Printables, GitHub einfügen oder .zip/.stl/.3mf hochladen!",
       "disc.scan_downloads": "📥 Downloads-Ordner scannen",
       "disc.upload_btn": "📦 .STL / .3MF / .STEP / .ZIP hochladen",
-      "disc.bookmarklet": "🔖 Lesezeichen: An BambuSpool senden",
+      "disc.bookmarklet": "🔖 Lesezeichen: An SpoolPilot senden",
       "disc.import_btn": "🚀 Herunterladen & in Bambu Studio öffnen",
       "disc.trending_heading": "🔥 Top-Modelle (MakerWorld & Printables)",
       "disc.results_for": "🔍 Suchergebnisse für „{q}“",
@@ -1633,10 +1679,10 @@
       "set.dl_sub": "Ultimate v7.1 unterstützt alle Bambu Lab Drucker (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D), 250+ KI-Empfehlungen, RPG 2.0, 85 Blueprints, Cloud-Backups & NFC!",
       "set.win_title": "🖥️ Windows Desktop + System-Tray (v7.1)",
       "set.win_sub": "Native Desktop-App mit Live-Tray-Icon, Mini-HUD und Setup.exe-Installer.",
-      "set.win_btn": "💿 BambuSpool-Setup.exe (v7.1) laden",
+      "set.win_btn": "💿 SpoolPilot-Setup.exe (v7.1) laden",
       "set.db_backup": "💾 Datenbank-Backup (.db)",
       "set.apk_title": "🤖 Android APK v7.1 (KI-Vorschläge + RPG 2.0 + Bambu-Flotte + AMS + DoH LTE + NFC)",
-      "set.apk_btn": "📲 BambuSpool-Android.apk (v7.1) laden",
+      "set.apk_btn": "📲 SpoolPilot-Android.apk (v7.1) laden",
 
       "set.fleet_card_title": "🖨️ Bambu Lab Druckerflotte, AMS-System & Preissätze",
       "set.fleet_heading": "🖨️ Deine Bambu Lab Druckerflotte",
@@ -1689,7 +1735,7 @@
       "modal.quote_title": "💰 Druckpreis-Kalkulator (Freund vs. Kunde)",
       "modal.notifs_title": "🔔 Benachrichtigungszentrale",
 
-      "tts.activated": "BambuSpool Sprachassistent aktiviert.",
+      "tts.activated": "SpoolPilot Sprachassistent aktiviert.",
       "toast.tts_on": "🔊 Sprachbenachrichtigungen aktiviert!",
       "toast.tts_off": "🔇 Sprachassistent stummgeschaltet.",
       "toast.printer_saved": "✅ Drucker- und AMS-Konfiguration gespeichert.",
@@ -1781,11 +1827,22 @@
       "rec.dismissed_toast": "🙈 Vorschlag ausgeblendet: {title}",
       "rec.restored_toast": "♻️ Ausgeblendete Vorschläge wiederhergestellt!",
       "rec.prefs_saved_toast": "📌 Favoriten gespeichert — lade neue Modelle!",
+      "wiz.preset_lbl": "1-Klick-Druckervorlage (43+ Modelle)",
+      "wiz.driver_lbl": "Verbindungsprotokoll / Treiber",
+      "wiz.port_lbl": "API-Port",
+      "wiz.apikey_lbl": "API-Schlüssel / Passwort",
+      "wiz.cam_lbl": "Webcam-Snapshot-URL (für KI-Spaghetti-Wächter)",
+      "wiz.bed_lbl": "Bauraum X × Y × Z (mm)",
+      "wiz.watts_lbl": "Durchschn. Leistung (W)",
+      "wiz.test_btn": "🔌 Verbindung testen",
+      "slicer.pref_lbl": "Bevorzugter Slicer:",
+      "slicer.auto_opt": "Automatisch erkennen",
+      "slicer.export_all_btn": "🎨 Spulen an alle Slicer exportieren (Bambu / Orca / Prusa / Creality)",
     },
 
     es: {
-      "page.title": "BambuSpool Ultimate v7.1 — Ecosistema Bambu Lab 360° (A1 • P1 • X1 • H2D • AMS • IA • RPG 2.0)",
-      "brand.sub": "Ecosistema Bambu Lab 360° • Todas las Impresoras y AMS • Guardia IA • 250+ Ideas y RPG 2.0",
+      "page.title": "SpoolPilot v8.0 — Centro Universal de Impresión 3D y Filamentos (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint)",
+      "brand.sub": "Centro Universal de Impresión 3D • Bambu Lab + Klipper + Prusa + OctoPrint • Guardia IA • Mega-Búsqueda 3.0 y RPG MAX",
       "nav.dashboard": "Panel e IA",
       "nav.models": "🎯 250+ Propuestas y Modelos 3D",
       "nav.studio": "📐 Biblioteca y Studio",
@@ -1968,7 +2025,7 @@
       "disc.bridge_sub": "Pega un enlace de MakerWorld, Printables, GitHub o sube un archivo .zip/.stl/.3mf.",
       "disc.scan_downloads": "📥 Escanear carpeta Descargas",
       "disc.upload_btn": "📦 Subir .STL / .3MF / .STEP / .ZIP",
-      "disc.bookmarklet": "🔖 Marcador: Enviar a BambuSpool",
+      "disc.bookmarklet": "🔖 Marcador: Enviar a SpoolPilot",
       "disc.import_btn": "🚀 Descargar y Abrir en Bambu Studio",
       "disc.trending_heading": "🔥 Modelos en tendencia (MakerWorld y Printables)",
       "disc.results_for": "🔍 Resultados para «{q}»",
@@ -2062,10 +2119,10 @@
       "set.dl_sub": "Ultimate v7.1 soporta toda la flota Bambu Lab (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D), 250+ recomendaciones IA, RPG 2.0, 85 Blueprints, copias en la nube y NFC.",
       "set.win_title": "🖥️ Windows Desktop + Bandeja del Sistema (v7.1)",
       "set.win_sub": "App nativa con icono de progreso en vivo, Mini-HUD e instalador Setup.exe.",
-      "set.win_btn": "💿 Descargar BambuSpool-Setup.exe (v7.1)",
+      "set.win_btn": "💿 Descargar SpoolPilot-Setup.exe (v7.1)",
       "set.db_backup": "💾 Copia de base (.db)",
       "set.apk_title": "🤖 Android APK v7.1 (Propuestas IA + RPG 2.0 + Flota Bambu + AMS + DoH LTE + NFC)",
-      "set.apk_btn": "📲 Descargar BambuSpool-Android.apk (v7.1)",
+      "set.apk_btn": "📲 Descargar SpoolPilot-Android.apk (v7.1)",
 
       "set.fleet_card_title": "🖨️ Flota de Impresoras Bambu Lab, Sistema AMS y Tarifas",
       "set.fleet_heading": "🖨️ Tu Flota de Impresoras Bambu Lab",
@@ -2118,7 +2175,7 @@
       "modal.quote_title": "💰 Calculadora de cotización (Amigo vs Cliente)",
       "modal.notifs_title": "🔔 Centro de notificaciones",
 
-      "tts.activated": "Asistente de voz BambuSpool activado.",
+      "tts.activated": "Asistente de voz SpoolPilot activado.",
       "toast.tts_on": "🔊 ¡Notificaciones de voz activadas!",
       "toast.tts_off": "🔇 Asistente de voz silenciado.",
       "toast.printer_saved": "✅ Configuración de impresora y AMS guardada.",
@@ -2210,11 +2267,22 @@
       "rec.dismissed_toast": "🙈 Propuesta oculta: {title}",
       "rec.restored_toast": "♻️ ¡Propuestas ocultas restauradas!",
       "rec.prefs_saved_toast": "📌 Temas favoritos guardados — ¡cargando modelos!",
+      "wiz.preset_lbl": "Plantilla rápida de impresora (43+ modelos)",
+      "wiz.driver_lbl": "Protocolo de conexión / Controlador",
+      "wiz.port_lbl": "Puerto API",
+      "wiz.apikey_lbl": "Clave API / Contraseña",
+      "wiz.cam_lbl": "URL de cámara JPEG (para Guardia IA)",
+      "wiz.bed_lbl": "Volumen X × Y × Z (mm)",
+      "wiz.watts_lbl": "Consumo medio (W)",
+      "wiz.test_btn": "🔌 Probar conexión",
+      "slicer.pref_lbl": "Slicer preferido:",
+      "slicer.auto_opt": "Detectar automáticamente",
+      "slicer.export_all_btn": "🎨 Exportar bobinas a todos los Slicers",
     },
 
     fr: {
-      "page.title": "BambuSpool Ultimate v7.1 — Écosystème Bambu Lab 360° (A1 • P1 • X1 • H2D • AMS • IA • RPG 2.0)",
-      "brand.sub": "Écosystème Bambu Lab 360° • Toutes Imprimantes & AMS • Garde IA • 250+ Idées & RPG 2.0",
+      "page.title": "SpoolPilot v8.0 — Centre Universel d'Impression 3D & Filaments (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint)",
+      "brand.sub": "Centre Universel d'Impression 3D • Bambu Lab + Klipper + Prusa + OctoPrint • Garde IA • Méga-Recherche 3.0 & RPG MAX",
       "nav.dashboard": "Tableau de bord & IA",
       "nav.models": "🎯 250+ Idées & Modèles 3D",
       "nav.studio": "📐 Bibliothèque & Studio",
@@ -2397,7 +2465,7 @@
       "disc.bridge_sub": "Collez un lien MakerWorld, Printables, GitHub ou importez un pack .zip/.stl/.3mf !",
       "disc.scan_downloads": "📥 Scanner mes Téléchargements",
       "disc.upload_btn": "📦 Importer .STL / .3MF / .STEP / .ZIP",
-      "disc.bookmarklet": "🔖 Favori : Envoyer vers BambuSpool",
+      "disc.bookmarklet": "🔖 Favori : Envoyer vers SpoolPilot",
       "disc.import_btn": "🚀 Télécharger et Ouvrir dans Bambu Studio",
       "disc.trending_heading": "🔥 Modèles populaires (MakerWorld & Printables)",
       "disc.results_for": "🔍 Résultats pour « {q} »",
@@ -2491,10 +2559,10 @@
       "set.dl_sub": "Ultimate v7.1 prend en charge toute la gamme Bambu Lab (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D), 250+ suggestions IA, RPG 2.0, 85 Blueprints, sauvegardes cloud & NFC !",
       "set.win_title": "🖥️ Windows Desktop + Barre Système (v7.1)",
       "set.win_sub": "Application native avec icône temps réel, Mini-HUD et installateur Setup.exe.",
-      "set.win_btn": "💿 Télécharger BambuSpool-Setup.exe (v7.1)",
+      "set.win_btn": "💿 Télécharger SpoolPilot-Setup.exe (v7.1)",
       "set.db_backup": "💾 Sauvegarde base (.db)",
       "set.apk_title": "🤖 Android APK v7.1 (Idées IA + RPG 2.0 + Flotte Bambu + AMS + DoH LTE + NFC)",
-      "set.apk_btn": "📲 Télécharger BambuSpool-Android.apk (v7.1)",
+      "set.apk_btn": "📲 Télécharger SpoolPilot-Android.apk (v7.1)",
 
       "set.fleet_card_title": "🖨️ Flotte d'Imprimantes Bambu Lab, Système AMS & Tarifs",
       "set.fleet_heading": "🖨️ Votre Flotte d'Imprimantes Bambu Lab",
@@ -2547,7 +2615,7 @@
       "modal.quote_title": "💰 Calculateur de devis (Ami vs Client)",
       "modal.notifs_title": "🔔 Centre de notifications",
 
-      "tts.activated": "Assistant vocal BambuSpool activé.",
+      "tts.activated": "Assistant vocal SpoolPilot activé.",
       "toast.tts_on": "🔊 Notifications vocales activées !",
       "toast.tts_off": "🔇 Assistant vocal coupé.",
       "toast.printer_saved": "✅ Configuration de l'imprimante et de l'AMS enregistrée.",
@@ -2639,11 +2707,22 @@
       "rec.dismissed_toast": "🙈 Suggestion masquée : {title}",
       "rec.restored_toast": "♻️ Suggestions masquées restaurées !",
       "rec.prefs_saved_toast": "📌 Thèmes favoris enregistrés — rechargement !",
+      "wiz.preset_lbl": "Modèle d'imprimante rapide (43+ modèles)",
+      "wiz.driver_lbl": "Protocole de connexion / Pilote",
+      "wiz.port_lbl": "Port API",
+      "wiz.apikey_lbl": "Clé API / Mot de passe",
+      "wiz.cam_lbl": "URL caméra JPEG (pour Garde IA)",
+      "wiz.bed_lbl": "Volume X × Y × Z (mm)",
+      "wiz.watts_lbl": "Consommation moy. (W)",
+      "wiz.test_btn": "🔌 Tester la connexion",
+      "slicer.pref_lbl": "Slicer préféré :",
+      "slicer.auto_opt": "Détection automatique",
+      "slicer.export_all_btn": "🎨 Exporter les bobines vers tous les Slicers",
     },
 
     cs: {
-      "page.title": "BambuSpool Ultimate v7.1 — Bambu Lab Ekosystém 360° (A1 • P1 • X1 • H2D • AMS • AI • RPG 2.0)",
-      "brand.sub": "Ekosystém Bambu Lab 360° • Všechny Tiskárny a AMS • AI Strážce • 250+ Návrhů a RPG 2.0",
+      "page.title": "SpoolPilot v8.0 — Univerzální Centrum 3D Tisku a Filamentů (Bambu Lab • Klipper/Moonraker • PrusaLink • OctoPrint)",
+      "brand.sub": "Univerzální Centrum 3D Tisku • Bambu Lab + Klipper + Prusa + OctoPrint • AI Strážce • Mega-Hledání 3.0 & RPG MAX",
       "nav.dashboard": "Přehled a AI",
       "nav.models": "🎯 250+ Návrhů a 3D Modely",
       "nav.studio": "📐 Knihovna a Studio",
@@ -2814,7 +2893,7 @@
       "disc.radar_title": "🔥 Radar 3D Trendů a Ověřené Nápady (podle vašich cívek!)",
       "disc.radar_sub": "Vyberte kategorii a objevte hity z MakerWorld + Printables pro vaši tiskárnu.",
       "disc.search_title": "🌐 Multiplatformní 3D Vyhledávač + Importér do Bambu Studio",
-      "disc.search_sub": "Prohledávejte živě MakerWorld, Printables a GitHub 3D nebo vložte odkaz .stl/.3mf/.step/.zip — BambuSpool ověří rozměry podložky a otevře Bambu Studio!",
+      "disc.search_sub": "Prohledávejte živě MakerWorld, Printables a GitHub 3D nebo vložte odkaz .stl/.3mf/.step/.zip — SpoolPilot ověří rozměry podložky a otevře Bambu Studio!",
       "disc.search_placeholder": "Hledat (např. gridfinity, poop chute, flexi dragon, dummy 13) nebo vložit odkaz…",
       "disc.plat_all": "Všechny (MakerWorld + Printables + GitHub 3D)",
       "disc.plat_mw": "🟢 MakerWorld (.3mf profily)",
@@ -2826,7 +2905,7 @@
       "disc.bridge_sub": "Vložte odkaz z MakerWorld, Printables, GitHub nebo nahrajte archiv .zip/.stl/.3mf!",
       "disc.scan_downloads": "📥 Prohledat složku Stažené",
       "disc.upload_btn": "📦 Nahrát .STL / .3MF / .STEP / .ZIP",
-      "disc.bookmarklet": "🔖 Záložka: Poslat do BambuSpool",
+      "disc.bookmarklet": "🔖 Záložka: Poslat do SpoolPilot",
       "disc.import_btn": "🚀 Stáhnout a Otevřít v Bambu Studio",
       "disc.trending_heading": "🔥 Populární modely (MakerWorld a Printables)",
       "disc.results_for": "🔍 Výsledky hledání pro „{q}“",
@@ -2920,10 +2999,10 @@
       "set.dl_sub": "Ultimate v7.1 podporuje celou flotilu Bambu Lab (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D), 250+ AI doporučení, RPG 2.0, 85 Blueprintů, cloudové zálohy a NFC!",
       "set.win_title": "🖥️ Windows Desktop + Oznamovací Oblast (v7.1)",
       "set.win_sub": "Nativní okenní aplikace s živou ikonou u hodin, Mini-HUD a instalátorem Setup.exe.",
-      "set.win_btn": "💿 Stáhnout BambuSpool-Setup.exe (v7.1)",
+      "set.win_btn": "💿 Stáhnout SpoolPilot-Setup.exe (v7.1)",
       "set.db_backup": "💾 Záloha databáze (.db)",
       "set.apk_title": "🤖 Android APK v7.1 (AI Návrhy + RPG 2.0 + Flotila Bambu + AMS + DoH LTE + NFC)",
-      "set.apk_btn": "📲 Stáhnout BambuSpool-Android.apk (v7.1)",
+      "set.apk_btn": "📲 Stáhnout SpoolPilot-Android.apk (v7.1)",
 
       "set.fleet_card_title": "🖨️ Flotila Tiskáren Bambu Lab, Systém AMS a Sazby",
       "set.fleet_heading": "🖨️ Vaše Flotila Tiskáren Bambu Lab",
@@ -2976,7 +3055,7 @@
       "modal.quote_title": "💰 Kalkulačka ceny výtisku (Kamarád vs Klient)",
       "modal.notifs_title": "🔔 Centrum oznámení",
 
-      "tts.activated": "Hlasový asistent BambuSpool aktivován.",
+      "tts.activated": "Hlasový asistent SpoolPilot aktivován.",
       "toast.tts_on": "🔊 Hlasová oznámení zapnuta!",
       "toast.tts_off": "🔇 Hlasový asistent ztlumen.",
       "toast.printer_saved": "✅ Konfigurace tiskárny a AMS uložena.",
@@ -3068,6 +3147,17 @@
       "rec.dismissed_toast": "🙈 Návrh skryt: {title}",
       "rec.restored_toast": "♻️ Všechny skryté návrhy obnoveny!",
       "rec.prefs_saved_toast": "📌 Oblíbená témata uložena — načítám modely!",
+      "wiz.preset_lbl": "Rychlá šablona tiskárny (43+ modelů)",
+      "wiz.driver_lbl": "Protokol připojení / Ovladač",
+      "wiz.port_lbl": "API Port",
+      "wiz.apikey_lbl": "API Klíč / Heslo",
+      "wiz.cam_lbl": "URL snímku kamery (pro AI Strážce)",
+      "wiz.bed_lbl": "Tiskový prostor X × Y × Z (mm)",
+      "wiz.watts_lbl": "Průměrná spotřeba (W)",
+      "wiz.test_btn": "🔌 Otestovat připojení",
+      "slicer.pref_lbl": "Preferovaný Slicer:",
+      "slicer.auto_opt": "Automatická detekce",
+      "slicer.export_all_btn": "🎨 Exportovat cívky do všech Slicerů",
     },
   };
 
@@ -3147,11 +3237,11 @@
 
   function normalizeLang(raw) {
     const code = String(raw || "").trim().toLowerCase().slice(0, 2);
-    return SUPPORTED_LANGS.includes(code) ? code : "pl";
+    return SUPPORTED_LANGS.includes(code) ? code : "en";
   }
 
   let currentLang = normalizeLang(
-    (typeof localStorage !== "undefined" && localStorage.getItem("bs_lang")) || "pl"
+    (typeof localStorage !== "undefined" && localStorage.getItem("bs_lang")) || "en"
   );
 
   function interpolate(template, vars) {
@@ -3164,7 +3254,7 @@
   }
 
   function t(key, varsOrFallback, maybeFallback) {
-    const langDict = DICT[currentLang] || DICT.pl;
+    const langDict = DICT[currentLang] || DICT.en;
     const fallbackStr =
       typeof varsOrFallback === "string"
         ? varsOrFallback
@@ -3260,31 +3350,36 @@
   }
 
   function getTtsLangTag() {
-    return (LANG_META[currentLang] || LANG_META.pl).tts;
+    return (LANG_META[currentLang] || LANG_META.en).tts;
   }
 
   function getDateLocaleTag() {
-    return (LANG_META[currentLang] || LANG_META.pl).locale;
+    return (LANG_META[currentLang] || LANG_META.en).locale;
   }
 
   function translatePrinterState(stateCode, fallbackPl) {
     const code = String(stateCode || "OFFLINE").toUpperCase();
     const key = `state.${code}`;
     if (currentLang === "pl" && fallbackPl) return fallbackPl;
-    return t(key, fallbackPl || code);
+    return t(key, currentLang === "pl" ? (fallbackPl || code) : code);
   }
 
   function translatePrinterStage(stageCode, fallbackPl, gcodeState) {
     const stUpper = String(gcodeState || "").toUpperCase();
     if (stUpper === "FINISH" && (Number(stageCode) === 255 || Number(stageCode) === -1 || stageCode === null || stageCode === undefined)) {
-      return t("stage.finish_done", "Wydruk ukończony");
+      return t("stage.finish_done", currentLang === "pl" ? "Wydruk ukończony" : "Print completed");
     }
     if (stageCode !== undefined && stageCode !== null) {
       const key = `stage.${Number(stageCode)}`;
-      const dict = DICT[currentLang] || DICT.pl;
+      const dict = DICT[currentLang] || DICT.en;
       if (dict[key]) return dict[key];
+      if (DICT.en && DICT.en[key]) return DICT.en[key];
     }
-    return fallbackPl || "—";
+    if (currentLang === "pl") return fallbackPl || "—";
+    if (fallbackPl && !/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]|Gotowa|Bezczynna|Drukowanie|Wstrzymano|Rozłączona|Oczekiwanie/i.test(fallbackPl)) {
+      return fallbackPl;
+    }
+    return stUpper === "RUNNING" ? "Printing" : stUpper === "PAUSE" ? "Paused" : "Ready";
   }
 
   function translateSpeedLevel(level, full = false) {

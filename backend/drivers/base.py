@@ -1,0 +1,221 @@
+"""Base interface and unified telemetry payload for SpoolPilot multi-vendor printer drivers."""
+
+from __future__ import annotations
+
+import io
+from abc import ABC, abstractmethod
+from dataclasses import asdict, dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from PIL import Image
+
+BADGE_VERIFIED = "Verified"
+BADGE_BETA = "Beta"
+
+
+def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int = 80) -> tuple[str, int, str]:
+    """Normalize raw IP, host:port, or http(s):// URL into (host, effective_port, base_url)."""
+    raw = str(ip_or_url or "").strip()
+    if not raw:
+        return "", port or default_port, ""
+    if "://" in raw:
+        parsed = urlparse(raw)
+        scheme = parsed.scheme or "http"
+        host = parsed.hostname or ""
+        eff_port = int(port) if int(port or 0) > 0 else (parsed.port or (443 if scheme == "https" else default_port))
+        if (scheme == "http" and eff_port == 80) or (scheme == "https" and eff_port == 443):
+            base = f"{scheme}://{host}"
+        else:
+            base = f"{scheme}://{host}:{eff_port}"
+        return host, eff_port, base.rstrip("/")
+
+    host = raw.rstrip("/")
+    parsed_port = 0
+    if ":" in host and host.count(":") == 1:
+        h_part, p_part = host.split(":", 1)
+        if p_part.isdigit():
+            host = h_part
+            parsed_port = int(p_part)
+
+    eff_port = int(port) if int(port or 0) > 0 else (parsed_port or default_port)
+    if eff_port == 80:
+        base = f"http://{host}"
+    else:
+        base = f"http://{host}:{eff_port}"
+    return host, eff_port, base
+
+
+def ensure_jpeg_bytes(raw_bytes: bytes | None) -> bytes | None:
+    """Validate image bytes (JPEG/PNG/WebP) and normalize to JPEG for AI Spaghetti Guard."""
+    if not raw_bytes or len(raw_bytes) < 64:
+        return None
+    if raw_bytes[:2] == b"\xff\xd8":
+        return raw_bytes
+    try:
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=88)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+@dataclass
+class PrinterTelemetry:
+    online: bool = False
+    state: str = "OFFLINE"  # IDLE | PREPARE | RUNNING | PAUSE | FINISH | FAILED | OFFLINE
+    progress_pct: int = 0
+    layer: int = 0
+    total_layers: int = 0
+    nozzle_temp: float = 0.0
+    nozzle_target: float = 0.0
+    bed_temp: float = 0.0
+    bed_target: float = 0.0
+    chamber_temp: float | None = None
+    filament_used_mm: float = 0.0
+    filament_used_g: float = 0.0
+    job_name: str = ""
+    gcode_file: str = ""
+    remaining_minutes: int = 0
+    firmware_version: str = ""
+    driver_type: str = "bambu"
+    support_badge: str = BADGE_VERIFIED
+    supports_ams: bool = False
+    supports_chamber_light: bool = False
+    raw_state: str = ""
+    error_message: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class BasePrinterDriver(ABC):
+    """Abstract base class implemented by Bambu, Moonraker, PrusaLink, and OctoPrint drivers."""
+
+    driver_type: str = "generic"
+    support_badge: str = BADGE_BETA
+    supports_ams: bool = False
+    supports_chamber_light: bool = False
+    default_port: int = 80
+
+    def __init__(
+        self,
+        ip_address: str,
+        port: int = 0,
+        api_key: str = "",
+        access_code: str = "",
+        serial_number: str = "",
+        camera_url: str = "",
+        model_code: str = "",
+        material_hint: str = "PLA",
+        timeout_sec: float = 4.5,
+    ) -> None:
+        self.raw_ip = str(ip_address or "").strip()
+        self.host, self.port, self.base_url = normalize_host_and_base_url(
+            self.raw_ip, int(port or 0), self.default_port
+        )
+        self.api_key = str(api_key or "").strip()
+        self.access_code = str(access_code or "").strip()
+        self.serial_number = str(serial_number or "").strip()
+        self.camera_url = str(camera_url or "").strip()
+        self.model_code = str(model_code or "").strip()
+        self.material_hint = str(material_hint or "PLA").strip() or "PLA"
+        self.timeout_sec = float(timeout_sec)
+
+    def resolve_camera_candidates(self, default_paths: list[str]) -> list[str]:
+        """Build ordered list of candidate HTTP snapshot URLs."""
+        candidates: list[str] = []
+        if self.camera_url:
+            if self.camera_url.startswith(("http://", "https://")):
+                candidates.append(self.camera_url)
+            elif self.host:
+                rel = self.camera_url if self.camera_url.startswith("/") else f"/{self.camera_url}"
+                candidates.append(f"{self.base_url}{rel}")
+                if f"http://{self.host}{rel}" not in candidates:
+                    candidates.append(f"http://{self.host}{rel}")
+        if self.host:
+            for p in default_paths:
+                url = p.format(host=self.host, base_url=self.base_url)
+                if url not in candidates:
+                    candidates.append(url)
+        return candidates
+
+    async def _fetch_http_snapshot(
+        self,
+        urls: list[str],
+        headers: dict[str, str] | None = None,
+        auth: httpx.Auth | None = None,
+    ) -> bytes | None:
+        for url in urls:
+            if not url:
+                continue
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True, verify=False) as client:
+                    resp = await client.get(url, headers=headers or {}, auth=auth)
+                    if resp.status_code == 200 and resp.content:
+                        ct = (resp.headers.get("content-type") or "").lower()
+                        if "multipart/x-mixed-replace" in ct:
+                            # Extract first JPEG frame if user pointed URL to an MJPEG stream
+                            start = resp.content.find(b"\xff\xd8")
+                            end = resp.content.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+                            if start >= 0 and end > start:
+                                return resp.content[start : end + 2]
+                        jpg = ensure_jpeg_bytes(resp.content)
+                        if jpg:
+                            return jpg
+            except Exception:
+                continue
+        return None
+
+    @abstractmethod
+    async def get_status(self) -> PrinterTelemetry:
+        """Query live telemetry from the printer."""
+
+    @abstractmethod
+    async def pause(self) -> tuple[bool, str]:
+        """Pause the active print job."""
+
+    @abstractmethod
+    async def resume(self) -> tuple[bool, str]:
+        """Resume a paused print job."""
+
+    @abstractmethod
+    async def stop(self) -> tuple[bool, str]:
+        """Cancel/stop the active print job."""
+
+    @abstractmethod
+    async def get_camera_snapshot(self) -> bytes | None:
+        """Capture a single JPEG frame for AI Spaghetti Guard or finish photo."""
+
+    async def get_slots(self) -> list[dict[str, Any]]:
+        """Return hardware filament slots (single external mount for non-AMS printers)."""
+        return [
+            {
+                "ams_id": 255,
+                "slot_id": 0,
+                "present": True,
+                "is_external": True,
+                "driver_type": self.driver_type,
+            }
+        ]
+
+    async def test_connection(self) -> dict[str, Any]:
+        """Non-destructive connectivity probe used by the Add-Printer Wizard."""
+        status = await self.get_status()
+        return {
+            "ok": bool(status.online),
+            "driver_type": self.driver_type,
+            "support_badge": self.support_badge,
+            "state": status.state,
+            "firmware_version": status.firmware_version,
+            "nozzle_temp": status.nozzle_temp,
+            "bed_temp": status.bed_temp,
+            "job_name": status.job_name,
+            "message": (
+                f"Connected ({self.driver_type.upper()} • {status.state})"
+                if status.online
+                else (status.error_message or f"Could not reach {self.base_url or self.raw_ip}")
+            ),
+        }

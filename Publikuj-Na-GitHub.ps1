@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# BambuSpool Ultimate v7.1.0 MAX — Bezpieczny Kreator Publikacji na GitHub
+# SpoolPilot v8.0.0 — Safe GitHub Release & Repository Publisher
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -149,22 +149,22 @@ $existingOrigin = ""
 try { $existingOrigin = (& $GitExe remote get-url origin 2>$null) } catch {}
 
 if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
-    & $GhExe repo create $repoName $visFlag --source "." --remote "origin" --description "BambuSpool Ultimate v7.1 MAX — 360° Ecosystem for Bambu Lab 3D Printers (Windows PC, Android Pro 4G/5G, Burn-Rate Forecast, Mega-Search 3.0, RPG MAX & Bambu Studio 2.09 Sync)" --push
+    & $GhExe repo create $repoName $visFlag --source "." --remote "origin" --description "SpoolPilot v8.0 — Universal Multi-Vendor 3D Printer & Filament Command Center (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint, AI Spaghetti Guard, Burn-Rate & Slicer Bridge)" --push
 } else {
     Write-Host "Wykryto istniejący zdalny adres origin: $existingOrigin — wypycham zmiany..." -ForegroundColor Cyan
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v7.1.0 (.exe + .apk)
-$setupFile = Join-Path $RepoRoot "dist\BambuSpool-Setup.exe"
-$apkFile = Join-Path $RepoRoot "dist\BambuSpool-Android.apk"
+# 4. Opcjonalna publikacja wydania Release v8.0.0 (.exe + .apk)
+$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.0.0.exe"
+$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.0.0.apk"
 if ((Test-Path $setupFile) -and (Test-Path $apkFile)) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
-    $relAns = Read-Host "Czy dołączyć instalator Windows (BambuSpool-Setup.exe) i Android APK do wydania v7.1.0 na GitHubie? [t/N]"
+    $relAns = Read-Host "Czy dołączyć instalator Windows (SpoolPilot_Setup_v8.0.0.exe) i Android APK (SpoolPilot-v8.0.0.apk) do wydania v8.0.0 na GitHubie? [t/N]"
     if ($relAns -match '^[tTyY]') {
         Assert-CleanApkForRelease -ApkPath $apkFile
-        & $GhExe release create "v7.1.0" $setupFile $apkFile --title "BambuSpool Ultimate v7.1.0 MAX (Windows + Android Pilot)" --notes "Wydanie v7.1.0 MAX: Prognoza Burn-Rate i Inteligentna Lista Zakupów Filamentu, Mega-Wyszukiwarka 3.0 (48 kategorii, 260 blueprintów, 24 filtry PRO, 28 sortowań, Globalny TOP), opcjonalna Grywalizacja RPG MAX (50 rang, 16 drzewek, 60 wyzwań + przełącznik ON/OFF), autonomiczny sync Filament Managera na Androidzie oraz 100% lokalizacja EN."
-        Write-Host "✅ Utworzono wydanie Release v7.1.0 z instalatorami!" -ForegroundColor Green
+        & $GhExe release create "v8.0.0" $setupFile $apkFile --title "SpoolPilot v8.0.0 — Universal Multi-Vendor 3D Printing & Filament Command Center" --notes "SpoolPilot v8.0.0: Universal Multi-Vendor Drivers (Bambu Lab Verified + Klipper/Moonraker, PrusaLink & OctoPrint), 43+ Printer Presets, 1-Click Mounted Spool with exact mm-to-grams density deduction on finish & cancel, Universal Slicer Bridge (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print), Universal AI Spaghetti Guard, and English-first 6-language UI."
+        Write-Host "✅ Utworzono wydanie Release v8.0.0 z instalatorami!" -ForegroundColor Green
     }
 }
 
