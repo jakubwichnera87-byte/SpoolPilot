@@ -938,6 +938,7 @@ def _restore_db_sync(
                 return {"ok": False, "error": "Plik SQLite nie zawiera tabel aplikacji BambuSpool (spools, prints, settings)."}
             restored_prints = int(chk_conn.execute("SELECT COUNT(*) FROM prints").fetchone()[0] or 0)
             restored_spools = int(chk_conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0)
+            restored_printers = int(chk_conn.execute("SELECT COUNT(*) FROM printers").fetchone()[0] or 0) if "printers" in tables else 0
         finally:
             chk_conn.close()
 
@@ -971,7 +972,12 @@ def _restore_db_sync(
 
         return {
             "ok": True,
+            "format": "zip" if magic[:2] == b"PK" else "db",
             "safety_backup_path": str(safety_path.resolve()),
+            "printers": restored_printers,
+            "spools": restored_spools,
+            "prints": restored_prints,
+            "restored_printers": restored_printers,
             "restored_prints": restored_prints,
             "restored_spools": restored_spools,
             "restored_media_files": restored_media_files,
@@ -981,16 +987,259 @@ def _restore_db_sync(
         staged_db.unlink(missing_ok=True)
 
 
+def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, Any]:
+    """Validates and atomically imports a portable SpoolPilot `.json` bundle (PC <-> Android)."""
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8-sig"))
+    except Exception as exc:
+        return {"ok": False, "error": f"Invalid JSON backup file: {exc}"}
+
+    if not isinstance(parsed, dict):
+        return {"ok": False, "error": "Invalid SpoolPilot JSON backup: root must be a JSON object."}
+
+    has_known = any(
+        isinstance(parsed.get(k), (list, dict))
+        for k in ("spools", "printers", "printers_list", "prints", "orders", "settings")
+    )
+    if not has_known:
+        return {
+            "ok": False,
+            "error": "JSON file is not a valid SpoolPilot backup bundle (missing spools/printers/prints/settings).",
+        }
+
+    spools_in = parsed.get("spools") if isinstance(parsed.get("spools"), list) else []
+    printers_in = (
+        parsed.get("printers_list")
+        if isinstance(parsed.get("printers_list"), list)
+        else (parsed.get("printers") if isinstance(parsed.get("printers"), list) else [])
+    )
+    if not printers_in and isinstance(parsed.get("printer"), dict) and (
+        parsed["printer"].get("name") or parsed["printer"].get("ip_address") or parsed["printer"].get("model")
+    ):
+        printers_in = [parsed["printer"]]
+    prints_in = parsed.get("prints") if isinstance(parsed.get("prints"), list) else []
+    orders_in = parsed.get("orders") if isinstance(parsed.get("orders"), list) else []
+    settings_in = parsed.get("settings") if isinstance(parsed.get("settings"), dict) else {}
+
+    # 1. Safety backup of current DB before atomic import
+    safety_path = get_data_dir() / "pre_restore_safety.db"
+    if live_db_path.is_file() and live_db_path.stat().st_size > 0:
+        cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
+        saf_conn = sqlite3.connect(str(safety_path))
+        try:
+            cur_live.backup(saf_conn)
+        finally:
+            saf_conn.close()
+            cur_live.close()
+
+    conn = sqlite3.connect(str(live_db_path), timeout=20.0)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        imported_printers = 0
+        imported_spools = 0
+        imported_prints = 0
+
+        if printers_in:
+            conn.execute("DELETE FROM slot_assignments")
+            conn.execute("DELETE FROM printers")
+            has_active = False
+            for idx, p in enumerate(printers_in):
+                if not isinstance(p, dict):
+                    continue
+                is_act = 1 if (p.get("is_active") or (idx == 0 and not has_active)) else 0
+                if is_act:
+                    has_active = True
+                drv = str(p.get("driver_type") or "bambu").strip().lower()
+                conn.execute(
+                    """
+                    INSERT INTO printers (
+                        name, serial_number, ip_address, access_code, model, brand, driver_type, port, api_key, camera_url,
+                        bed_x, bed_y, bed_z, avg_watts, mounted_spool_id, ams_type, ams_count, ht_count, is_active, print_hours_offset
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(p.get("name") or p.get("model") or f"Printer {idx + 1}"),
+                        str(p.get("serial_number") or ""),
+                        str(p.get("ip_address") or ""),
+                        str(p.get("access_code") or ""),
+                        str(p.get("model") or "A1 Mini"),
+                        str(p.get("brand") or ("Bambu Lab" if drv == "bambu" else "")),
+                        drv,
+                        int(p.get("port") or (8883 if drv == "bambu" else (7125 if drv == "moonraker" else 80))),
+                        str(p.get("api_key") or ""),
+                        str(p.get("camera_url") or ""),
+                        int(p.get("bed_x") or 220),
+                        int(p.get("bed_y") or 220),
+                        int(p.get("bed_z") or 250),
+                        float(p.get("avg_watts") or 110.0),
+                        p.get("mounted_spool_id"),
+                        str(p.get("ams_type") or ("ams_lite" if drv == "bambu" else "none")),
+                        int(p.get("ams_count") or 0),
+                        int(p.get("ht_count") or p.get("ams_ht_count") or 0),
+                        is_act,
+                        float(p.get("print_hours_offset") or 0.0),
+                    ),
+                )
+                imported_printers += 1
+
+        if spools_in:
+            conn.execute("DELETE FROM spools")
+            for sp in spools_in:
+                if not isinstance(sp, dict):
+                    continue
+                raw_rgba = str(sp.get("rgba") or sp.get("color_hex") or sp.get("hex") or "00AE42FF").lstrip("#").upper()
+                if len(raw_rgba) == 6:
+                    raw_rgba += "FF"
+                lw = float(sp.get("label_weight") or 1000.0)
+                if sp.get("weight_used") is not None:
+                    wu = max(0.0, float(sp.get("weight_used") or 0.0))
+                elif sp.get("remaining_g") is not None:
+                    wu = max(0.0, lw - float(sp.get("remaining_g") or 0.0))
+                else:
+                    wu = 0.0
+                conn.execute(
+                    """
+                    INSERT INTO spools (
+                        id, brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
+                        cost_per_kg, is_rfid, tag_uid, notes, archived, last_dried_at, cloud_spool_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(sp["id"]) if sp.get("id") else None,
+                        str(sp.get("brand") or "Generic"),
+                        str(sp.get("material") or "PLA"),
+                        str(sp.get("subtype") or ""),
+                        str(sp.get("color_name") or ""),
+                        raw_rgba[:8],
+                        lw,
+                        float(sp.get("core_weight") or 250.0),
+                        wu,
+                        float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else None,
+                        1 if sp.get("is_rfid") else 0,
+                        str(sp.get("tag_uid") or "") or None,
+                        str(sp.get("notes") or ""),
+                        1 if sp.get("archived") else 0,
+                        sp.get("last_dried_at"),
+                        int(sp["cloud_spool_id"]) if sp.get("cloud_spool_id") else None,
+                    ),
+                )
+                imported_spools += 1
+
+        if prints_in:
+            conn.execute("DELETE FROM prints")
+            for pr in prints_in:
+                if not isinstance(pr, dict):
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO prints (
+                        title, status, source, filament_grams, filament_type, filament_color,
+                        cost_pln, duration_seconds, started_at, completed_at, notes, is_favorite
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(pr.get("title") or "3D Print"),
+                        str(pr.get("status") or "completed"),
+                        str(pr.get("source") or "import"),
+                        float(pr.get("filament_grams") or 0.0),
+                        str(pr.get("filament_type") or ""),
+                        str(pr.get("filament_color") or ""),
+                        float(pr.get("cost_pln") or 0.0),
+                        int(pr.get("duration_seconds") or 0),
+                        pr.get("started_at"),
+                        pr.get("completed_at"),
+                        str(pr.get("notes") or ""),
+                        1 if pr.get("is_favorite") else 0,
+                    ),
+                )
+                imported_prints += 1
+
+        if orders_in:
+            conn.execute("DELETE FROM client_orders")
+            for od in orders_in:
+                if not isinstance(od, dict):
+                    continue
+                price_v = float(od.get("price_charged_pln") or od.get("final_price") or 0.0)
+                cost_v = float(od.get("cost_self_pln") or 0.0)
+                prof_v = float(od.get("profit_pln") if od.get("profit_pln") is not None else round(price_v - cost_v, 2))
+                sec_v = int(od.get("print_seconds") or round(float(od.get("print_hours") or 0.0) * 3600))
+                conn.execute(
+                    """
+                    INSERT INTO client_orders (
+                        client_name, title, quantity, grams_total, print_seconds,
+                        cost_self_pln, price_charged_pln, profit_pln, status, notes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(od.get("client_name") or "Client"),
+                        str(od.get("title") or od.get("item_title") or "3D Print"),
+                        max(1, int(od.get("quantity") or 1)),
+                        float(od.get("grams_total") or od.get("grams") or 0.0),
+                        sec_v,
+                        round(cost_v, 2),
+                        round(price_v, 2),
+                        round(prof_v, 2),
+                        str(od.get("status") or "wycenione"),
+                        str(od.get("notes") or ""),
+                    ),
+                )
+
+        if settings_in:
+            for sk, sv in settings_in.items():
+                if sv is None or not isinstance(sk, str) or len(sk) > 80:
+                    continue
+                val_s = ("true" if sv else "false") if isinstance(sv, bool) else str(sv)
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (sk, val_s),
+                )
+
+        conn.commit()
+        tot_pr = int(conn.execute("SELECT COUNT(*) FROM printers").fetchone()[0] or 0)
+        tot_sp = int(conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0)
+        tot_p = int(conn.execute("SELECT COUNT(*) FROM prints").fetchone()[0] or 0)
+        return {
+            "ok": True,
+            "format": "json",
+            "safety_backup_path": str(safety_path.resolve()),
+            "printers": tot_pr,
+            "spools": tot_sp,
+            "prints": tot_p,
+            "restored_printers": imported_printers or tot_pr,
+            "restored_spools": imported_spools or tot_sp,
+            "restored_prints": imported_prints or tot_p,
+            "restored_media_files": 0,
+        }
+    except Exception as exc:
+        conn.rollback()
+        return {"ok": False, "error": f"Failed to import JSON bundle: {exc}"}
+    finally:
+        conn.close()
+
+
 async def restore_backup_from_bytes_or_path(
     raw_bytes: bytes | None = None,
     filename: str = "",
     source_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Validates and restores a BambuSpool `.zip` or `.db` backup, then runs schema migrations."""
+    """Validates and restores a SpoolPilot `.zip`, `.db`, or `.json` backup, then runs schema migrations."""
     ensure_dirs()
     src_p = Path(source_path).resolve() if source_path else None
     live_db = get_db_path()
     loop = asyncio.get_running_loop()
+
+    # Detect JSON portable bundle (.json or leading '{')
+    is_json_file = filename.lower().endswith(".json") or (src_p is not None and src_p.suffix.lower() == ".json")
+    probe_bytes = raw_bytes
+    if probe_bytes is None and is_json_file and src_p is not None and src_p.is_file():
+        probe_bytes = src_p.read_bytes()
+    if probe_bytes is not None and (is_json_file or probe_bytes.lstrip()[:1] == b"{"):
+        await init_db()
+        res = await loop.run_in_executor(None, _import_json_bundle_sync, probe_bytes, live_db)
+        if res.get("ok"):
+            await init_db()
+        return res
+
     res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db)
     if res.get("ok"):
         await init_db()

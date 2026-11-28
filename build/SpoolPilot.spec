@@ -7,14 +7,16 @@ datas_list = [
     (os.path.join(ROOT_DIR, 'frontend'), 'frontend'),
     (os.path.join(ROOT_DIR, 'assets'), 'assets'),
 ]
-for _cand_apk in ('SpoolPilot-v8.1.0.apk', 'SpoolPilot-v8.0.0.apk'):
+for _cand_apk in ('SpoolPilot-v8.1.1.apk', 'SpoolPilot-v8.1.0.apk', 'SpoolPilot-v8.0.0.apk'):
     _apk_path = os.path.join(ROOT_DIR, 'dist', _cand_apk)
     if os.path.isfile(_apk_path):
         datas_list.append((_apk_path, 'dist'))
         break
-sd_plugin_pkg = os.path.join(ROOT_DIR, 'dist', 'SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin')
-if os.path.isfile(sd_plugin_pkg):
-    datas_list.append((sd_plugin_pkg, 'dist'))
+for _cand_sd in ('SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin'):
+    sd_plugin_pkg = os.path.join(ROOT_DIR, 'dist', _cand_sd)
+    if os.path.isfile(sd_plugin_pkg):
+        datas_list.append((sd_plugin_pkg, 'dist'))
+        break
 
 a = Analysis(
     [os.path.join(ROOT_DIR, 'desktop_app.py')],

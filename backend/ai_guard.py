@@ -58,7 +58,9 @@ class AICameraGuard:
         self._prev_gray: Image.Image | None = None
         self._consecutive_elevated: int = 0
         self._last_gemini_error: str | None = None
+        self._enabled: bool = True
         self.last_result: dict[str, Any] = {
+            "enabled": True,
             "checked_at": None,
             "status": "idle",
             "engine": "cv_v2",
@@ -72,6 +74,95 @@ class AICameraGuard:
             "photo_url": None,
             "gemini_error": None,
         }
+
+    def set_enabled(self, enabled: bool, lang: str = "en") -> dict[str, Any]:
+        is_pl = str(lang or "en").strip().lower() == "pl"
+        self._enabled = bool(enabled)
+        if not self._enabled:
+            self.reset_session()
+            self._last_gemini_error = None
+            off_msg = (
+                "Strażnik AI jest WYŁĄCZONY (wyłączono w Ustawieniach)."
+                if is_pl
+                else "AI Spaghetti Guard is OFF (disabled in Settings)."
+            )
+            self.last_result = {
+                "ok": True,
+                "enabled": False,
+                "checked_at": None,
+                "status": "disabled",
+                "engine": "off",
+                "anomaly_score": 0.0,
+                "spaghetti_score": 0.0,
+                "blob_score": 0.0,
+                "diagonal_chaos_pct": 0.0,
+                "confidence": 0.0,
+                "summary": off_msg,
+                "summary_pl": off_msg,
+                "photo_url": None,
+                "gemini_error": None,
+            }
+        else:
+            self.last_result["enabled"] = True
+            if self.last_result.get("status") == "disabled":
+                ready_msg = (
+                    "Strażnik AI v2.0 gotowy (czuwa podczas druku)."
+                    if is_pl
+                    else "AI Spaghetti Guard v2.0 ready (monitoring during prints)."
+                )
+                self.last_result.update(
+                    {
+                        "status": "idle",
+                        "engine": "cv_v2",
+                        "summary": ready_msg,
+                        "summary_pl": ready_msg,
+                    }
+                )
+        return self.last_result
+
+    async def test_gemini_api_key(self, api_key: str) -> dict[str, Any]:
+        clean_key = (api_key or "").strip()
+        if not clean_key:
+            return {
+                "ok": False,
+                "status_code": 400,
+                "error": "No Gemini API key entered or saved. Paste your AIza... key from Google AI Studio.",
+            }
+        payload = {
+            "contents": [{"parts": [{"text": "Reply with one word: OK"}]}],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8},
+        }
+        last_status = 0
+        last_err = "Could not reach Google Gemini API."
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            for model_name in GEMINI_VISION_MODELS[:2]:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
+                try:
+                    resp = await client.post(url, json=payload)
+                    last_status = resp.status_code
+                    if resp.status_code == 200:
+                        return {
+                            "ok": True,
+                            "model": model_name,
+                            "status_code": 200,
+                            "message": f"✅ Connected ({model_name})",
+                        }
+                    err_msg = ""
+                    try:
+                        err_msg = str(resp.json().get("error", {}).get("message", "") or "").strip()[:180]
+                    except Exception:
+                        err_msg = resp.text[:180].strip()
+                    last_err = f"HTTP {resp.status_code} ({model_name}): {err_msg or 'Request rejected'}"
+                    if resp.status_code in (400, 401, 403, 429):
+                        return {
+                            "ok": False,
+                            "model": model_name,
+                            "status_code": resp.status_code,
+                            "error": last_err,
+                        }
+                except Exception as exc:
+                    last_err = f"{model_name}: {exc}"
+        return {"ok": False, "status_code": last_status or 502, "error": last_err}
 
     def reset_session(self) -> None:
         self._baseline_gray = None
@@ -324,6 +415,10 @@ class AICameraGuard:
 
         lang = str(settings.get("language") or "en").strip().lower()
         is_pl = lang == "pl"
+        ai_enabled = (settings.get("ai_guard_enabled") or "true").strip().lower() == "true"
+        self._enabled = ai_enabled
+        if not manual_trigger and not ai_enabled:
+            return self.set_enabled(False, lang)
 
         if not prow:
             return {"ok": False, "error": "Brak skonfigurowanej drukarki" if is_pl else "No active printer configured."}
@@ -366,8 +461,8 @@ class AICameraGuard:
         loop = asyncio.get_running_loop()
         cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing, lang)
 
-        # Auto-LED illumination for Bambu chambers; gracefully skipped on non-LED drivers
-        if cv_res.get("dark_frame") and auto_light and supports_led and not was_light_on:
+        # Auto-LED illumination for Bambu chambers; gracefully skipped on non-LED drivers or when disabled
+        if cv_res.get("dark_frame") and auto_light and supports_led and not was_light_on and (manual_trigger or self._enabled):
             try:
                 turned_light_on_temp = await hub.set_chamber_light(True)
                 if turned_light_on_temp:
@@ -379,6 +474,9 @@ class AICameraGuard:
             finally:
                 if turned_light_on_temp:
                     await hub.set_chamber_light(False)
+
+        if not manual_trigger and not self._enabled:
+            return self.set_enabled(False, lang)
 
         result = cv_res
         layer_num = int(hub.state.get("current_layer") or 0)
@@ -469,8 +567,9 @@ class AICameraGuard:
         )
         self.last_result = {
             "ok": True,
+            "enabled": self._enabled,
             "checked_at": now_iso,
-            "status": result["status"],
+            "status": result["status"] if (manual_trigger or self._enabled) else "disabled",
             "engine": result["engine"],
             "anomaly_score": anomaly_val,
             "spaghetti_score": result["spaghetti_score"],
@@ -487,7 +586,7 @@ class AICameraGuard:
         except Exception:
             pass
 
-        if result["status"] == "alert" and is_printing:
+        if result["status"] == "alert" and is_printing and (manual_trigger or self._enabled):
             auto_pause = (settings.get("ai_guard_auto_pause") or "false").lower() == "true"
             paused_now = False
             if auto_pause and conf >= max(threshold, 82.0):

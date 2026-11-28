@@ -1074,15 +1074,29 @@ function speakPolishTts(text) {
 
 function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
   const pl = isPlLang();
+  const effSettings = settings || state.dashboard?.settings || null;
   if (ai) {
+    const enabledFromSettings = effSettings ? Boolean(effSettings.ai_guard_enabled) : true;
+    const enabled = enabledFromSettings && ai.enabled !== false && ai.status !== "disabled";
+
+    const dashToggleBtn = $("#btn-ai-toggle-dash");
+    if (dashToggleBtn) {
+      dashToggleBtn.textContent = enabled ? (pl ? "🟢 WŁ." : "🟢 ON") : (pl ? "⚫ WYŁ." : "⚫ OFF");
+      dashToggleBtn.className = `btn btn-sm ${enabled ? "btn-secondary" : "btn-danger-ghost"}`;
+      dashToggleBtn.title = enabled
+        ? (pl ? "Kliknij, aby natychmiast wyłączyć Strażnika AI" : "Click to turn AI Spaghetti Guard OFF")
+        : (pl ? "Kliknij, aby włączyć Strażnika AI" : "Click to turn AI Spaghetti Guard ON");
+    }
+
     if ($("#ai-guard-status-txt")) {
-      $("#ai-guard-status-txt").textContent = trAiSummary(ai.summary_pl);
+      $("#ai-guard-status-txt").textContent = enabled
+        ? trAiSummary(ai.summary || ai.summary_pl)
+        : (pl ? "Strażnik AI jest WYŁĄCZONY (brak skanowania w tle i alertów)." : "AI Spaghetti Guard is OFF (background scanning & alerts halted).");
     }
     const aiBadge = $("#ai-guard-badge");
     if (aiBadge) {
-      const enabled = settings ? Boolean(settings.ai_guard_enabled) : true;
       if (!enabled) {
-        aiBadge.textContent = pl ? "Wyłączony" : "Disabled";
+        aiBadge.textContent = pl ? "⚫ WYŁ. / Wyłączony" : "⚫ OFF / Disabled";
         aiBadge.className = "state-badge idle";
       } else if (ai.status === "alert") {
         aiBadge.textContent = pl ? "🚨 ALARM SPAGHETTI" : "🚨 SPAGHETTI ALERT";
@@ -1097,15 +1111,19 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
     }
 
     if ($("#ai-guard-metrics")) {
-      const spg = Number(ai.spaghetti_score || 0).toFixed(0);
-      const blb = Number(ai.blob_score || 0).toFixed(0);
-      const eng = String(ai.engine || "cv_v2").toUpperCase();
-      $("#ai-guard-metrics").textContent = `${pl ? "Silnik" : "Engine"}: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
+      if (!enabled) {
+        $("#ai-guard-metrics").textContent = pl ? "Silnik: WYŁĄCZONY • Skanowanie wstrzymane" : "Engine: OFF • Scanning halted";
+      } else {
+        const spg = Number(ai.spaghetti_score || 0).toFixed(0);
+        const blb = Number(ai.blob_score || 0).toFixed(0);
+        const eng = String(ai.engine || "cv_v2").toUpperCase();
+        $("#ai-guard-metrics").textContent = `${pl ? "Silnik" : "Engine"}: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
+      }
     }
 
     const apPill = $("#ai-autopause-pill");
-    if (apPill && settings) {
-      const apOn = Boolean(settings.ai_guard_auto_pause);
+    if (apPill && effSettings) {
+      const apOn = enabled && Boolean(effSettings.ai_guard_auto_pause);
       apPill.textContent = apOn
         ? pl
           ? "⏸️ Bezpiecznik Auto-Pauzy (≥85%): WŁ."
@@ -1119,7 +1137,7 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
     const frameWrap = $("#ai-guard-frame-wrap");
     const frameImg = $("#ai-guard-frame-img");
     if (frameWrap && frameImg) {
-      if (ai.photo_url) {
+      if (enabled && ai.photo_url) {
         frameWrap.classList.remove("hidden");
         frameImg.src = ai.photo_url;
         if ($("#ai-guard-frame-cap")) {
@@ -1134,14 +1152,14 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
 
     const em = $("#ai-emergency-banner");
     if (em) {
-      if (ai.status === "alert") {
+      if (enabled && ai.status === "alert") {
         em.classList.remove("hidden");
         em.innerHTML = `
           <div style="display:flex;gap:14px;align-items:center">
             ${ai.photo_url ? `<a href="${esc(ai.photo_url)}" target="_blank"><img src="${esc(ai.photo_url)}" class="print-thumb" style="width:82px;height:62px" /></a>` : "🚨"}
             <div>
               <strong style="color:#fca5a5;font-size:1rem">${esc(_t("banner.ai_alarm", { conf: Number(ai.confidence || 0).toFixed(0) }))}</strong>
-              <div>${esc(trAiSummary(ai.summary_pl))}</div>
+              <div>${esc(trAiSummary(ai.summary || ai.summary_pl))}</div>
             </div>
           </div>
           <div class="btn-row">
@@ -1659,10 +1677,13 @@ function renderOnboardingWizard(data) {
   box.innerHTML = `
     <div class="card-header" style="margin-bottom:4px">
       <div>
-        <h2>${pl ? "🚀 Witaj w SpoolPilot v8.0 — Szybki Start w 3 Krokach" : "🚀 Welcome to SpoolPilot v8.0 — 3-Step Quick Start"}</h2>
-        <div class="muted-line">${pl ? "Skonfiguruj swój warsztat w mniej niż 2 minuty: dowolna drukarka 3D (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), magazyn szpul z wagą/QR/NFC i mostek do Slicerów." : "Set up your workshop in under 2 minutes: connect any 3D printer (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), add spools with scale/QR/NFC, and sync your slicer."}</div>
+        <h2>${pl ? "🚀 Witaj w SpoolPilot v8.1.1 — Szybki Start w 3 Krokach" : "🚀 Welcome to SpoolPilot v8.1.1 — 3-Step Quick Start"}</h2>
+        <div class="muted-line">${pl ? "Skonfiguruj swój warsztat w 30 sekund: dowolna drukarka 3D (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), magazyn szpul z wagą/QR/NFC i mostek do Slicerów." : "Set up your workshop in 30 seconds: auto-discover any 3D printer (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), add spools with scale/QR/NFC, and sync your slicer."}</div>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="state.onboardingDismissed=true;document.getElementById('onboarding-wizard-card').classList.add('hidden')">${pl ? "Ukryj przewodnik ✕" : "Hide guide ✕"}</button>
+      <div class="btn-row wrap">
+        ${(!hasPrinter && !hasSpools) ? `<button type="button" id="btn-onboarding-import-backup" class="btn btn-secondary btn-sm" onclick="document.getElementById('inp-restore-backup')?.click()">${pl ? "♻️ Importuj kopię (.db / .zip / .json)" : "♻️ Import Backup (.db / .zip / .json)"}</button>` : ""}
+        <button type="button" class="btn btn-ghost btn-sm" onclick="state.onboardingDismissed=true;document.getElementById('onboarding-wizard-card').classList.add('hidden')">${pl ? "Ukryj przewodnik ✕" : "Hide guide ✕"}</button>
+      </div>
     </div>
     <div class="onboarding-steps-grid">
       <div class="onboarding-step-box ${hasPrinter ? "done" : ""}">
@@ -1857,7 +1878,7 @@ function renderDashboard(data) {
     if ($("#inp-pr-driver")) $("#inp-pr-driver").value = drv;
     if ($("#inp-pr-port")) $("#inp-pr-port").value = String(cfg.port || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80));
     if ($("#inp-pr-apikey")) $("#inp-pr-apikey").value = cfg.api_key || "";
-    if ($("#inp-pr-cam")) $("#inp-pr-cam").value = cfg.camera_url || "";
+    if ($("#inp-pr-camera-url")) $("#inp-pr-camera-url").value = cfg.camera_url || "";
     if ($("#inp-pr-bed-x")) $("#inp-pr-bed-x").value = String(cfg.bed_x || cfg.spec?.bed_x || 220);
     if ($("#inp-pr-bed-y")) $("#inp-pr-bed-y").value = String(cfg.bed_y || cfg.spec?.bed_y || 220);
     if ($("#inp-pr-bed-z")) $("#inp-pr-bed-z").value = String(cfg.bed_z || cfg.spec?.bed_z || 250);
@@ -3659,6 +3680,7 @@ window.restoreAllDismissedRecommendations = async () => {
 };
 
 function renderLiveContestsStrip(contests) {
+  window._lastDiscoverContests = contests;
   const strip = $("#disc-contests-strip");
   if (!strip) return;
   const list = Array.isArray(contests) ? contests : [];
@@ -3666,22 +3688,23 @@ function renderLiveContestsStrip(contests) {
     strip.classList.add("hidden");
     return;
   }
+  const pl = isPlLang();
   strip.classList.remove("hidden");
   strip.innerHTML = `
     <div style="font-size:0.79rem;font-weight:800;color:#fde68a">
-      ${esc(_t("disc.contests_title", "🏆 Żywe Konkursy Projektowe 3D (MakerWorld & Printables)"))}
+      ${pl ? "🏆 Żywe Konkursy Projektowe 3D (MakerWorld &amp; Printables)" : "🏆 Live 3D Design Contests (MakerWorld &amp; Printables)"}
     </div>
     <div class="contests-cards-row">
       ${list
         .map((c) => {
           const safeQ = jsArg(c.search_query || c.query || c.title || "contest");
           const platIcon = String(c.platform || "").toLowerCase().includes("makerworld") ? "🟢" : "🟠";
-          const metaTxt = c.entries_count ? ` (${c.entries_count} prac)` : c.deadline || c.ends_at ? ` • ${c.deadline || c.ends_at}` : "";
+          const metaTxt = c.entries_count ? ` (${c.entries_count} ${pl ? "prac" : "entries"})` : c.deadline || c.ends_at ? ` • ${c.deadline || c.ends_at}` : "";
           const cUrl = safeUrl(c.url || c.web_url);
           return `
             <div class="contest-card-pill">
               <span>${platIcon} <strong>${esc(c.title)}</strong><span class="muted-line">${esc(metaTxt)}</span></span>
-              <button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px;font-size:0.71rem" onclick='quickSearchIdea(${safeQ})'>${isPlLang() ? "🔍 Podgląd" : "🔍 Preview"}</button>
+              <button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px;font-size:0.71rem" onclick='quickSearchIdea(${safeQ})'>${pl ? "🔍 Podgląd" : "🔍 Preview"}</button>
               ${cUrl ? `<a href="${cUrl}" target="_blank" rel="noopener noreferrer" class="mw-link">↗</a>` : ""}
             </div>`;
         })
@@ -5630,6 +5653,156 @@ function connectWebSocket() {
 }
 
 /* 60-Second Multi-Vendor Add-Printer Wizard & Connection Tester */
+const WIZ_SETUP_GUIDES = {
+  bambu: {
+    en: ["1. Open printer touchscreen → Settings → WLAN (note IP) & Access Code (8 chars), OR click ☁️ Bambu Cloud.", "2. Optional: click 🔍 Auto-Scan Local Wi-Fi above to fill IP & Serial automatically.", "3. Click 🔌 Test Connection → + Add & Activate Printer."],
+    pl: ["1. Otwórz ekran drukarki → Ustawienia → WLAN (IP) i Access Code (8 znaków) LUB użyj ☁️ Bambu Cloud.", "2. Opcjonalnie kliknij 🔍 Auto-Skanuj Wi-Fi powyżej, aby automatycznie uzupełnić IP i SN.", "3. Kliknij 🔌 Testuj połączenie → + Dodaj i aktywuj drukarkę."],
+    de: ["1. Drucker-Touchscreen → Einstellungen → WLAN (IP) & Access Code (8 Zeichen) ODER ☁️ Bambu Cloud.", "2. Optional: 🔍 Lokales WLAN scannen klicken, um IP & Seriennummer automatisch auszufüllen.", "3. 🔌 Verbindung testen → + Drucker hinzufügen & aktivieren."],
+    es: ["1. Pantalla de la impresora → Ajustes → WLAN (IP) y Access Code (8 caracteres) O ☁️ Bambu Cloud.", "2. Opcional: pulsa 🔍 Escanear Wi-Fi local para rellenar IP y serie automáticamente.", "3. Pulsa 🔌 Probar conexión → + Añadir y activar impresora."],
+    fr: ["1. Écran de l'imprimante → Paramètres → WLAN (IP) et Access Code (8 car.) OU ☁️ Bambu Cloud.", "2. Optionnel : cliquez sur 🔍 Scanner le Wi-Fi local pour remplir IP et numéro de série.", "3. Cliquez sur 🔌 Tester la connexion → + Ajouter et activer."],
+    cs: ["1. Displej tiskárny → Nastavení → WLAN (IP) a Access Code (8 znaků) NEBO ☁️ Bambu Cloud.", "2. Volitelně klikněte na 🔍 Skenovat lokální Wi-Fi pro automatické vyplnění IP a SN.", "3. Klikněte na 🔌 Otestovat připojení → + Přidat a aktivovat."],
+  },
+  moonraker: {
+    en: ["1. Find your printer's Wi-Fi IP (Mainsail / Fluidd URL) — default Moonraker port is 7125 (Creality K1/K2: enable via Helper Script).", "2. Click 🔍 Auto-Scan Local Wi-Fi above or paste IP; API Key is optional on trusted LANs.", "3. Optional: keep /webcam/?action=snapshot for AI Spaghetti Guard → click 🔌 Test Connection."],
+    pl: ["1. Sprawdź adres IP drukarki (ten sam co Mainsail / Fluidd) — domyślny port Moonraker to 7125 (Creality K1/K2: włącz Helper Script).", "2. Kliknij 🔍 Auto-Skanuj Wi-Fi powyżej lub wpisz IP; klucz API jest opcjonalny w domowej sieci LAN.", "3. Opcjonalnie zostaw /webcam/?action=snapshot dla AI Spaghetti Guard → kliknij 🔌 Testuj połączenie."],
+    de: ["1. IP-Adresse des Druckers ablesen (Mainsail / Fluidd) — Standard-Moonraker-Port ist 7125.", "2. 🔍 Lokales WLAN scannen klicken oder IP eingeben; API-Key im LAN meist optional.", "3. Optional: /webcam/?action=snapshot für AI Spaghetti Guard → 🔌 Verbindung testen."],
+    es: ["1. Busca la IP Wi-Fi de tu impresora (Mainsail / Fluidd) — el puerto Moonraker es 7125.", "2. Pulsa 🔍 Escanear Wi-Fi local o escribe la IP; la clave API es opcional en LAN.", "3. Opcional: deja /webcam/?action=snapshot para AI Guard → 🔌 Probar conexión."],
+    fr: ["1. Trouvez l'IP Wi-Fi de l'imprimante (Mainsail / Fluidd) — le port Moonraker par défaut est 7125.", "2. Cliquez sur 🔍 Scanner le Wi-Fi local ou saisissez l'IP ; la clé API est optionnelle en LAN.", "3. Optionnel : gardez /webcam/?action=snapshot pour AI Guard → 🔌 Tester la connexion."],
+    cs: ["1. Zjistěte Wi-Fi IP tiskárny (Mainsail / Fluidd) — výchozí port Moonraker je 7125.", "2. Klikněte na 🔍 Skenovat lokální Wi-Fi nebo zadejte IP; API klíč je v domácí LAN volitelný.", "3. Volitelně ponechte /webcam/?action=snapshot pro AI Guard → 🔌 Otestovat připojení."],
+  },
+  prusalink: {
+    en: ["1. On Prusa LCD open Settings → Network → PrusaLink and copy the IP & API Key (or Digest Password).", "2. Paste IP (port 80) and API Key / Password below — SpoolPilot auto-detects both X-Api-Key and HTTP Digest!", "3. Click 🔌 Test Connection → + Add & Activate Printer."],
+    pl: ["1. Na ekranie Prusa otwórz Ustawienia → Sieć → PrusaLink i spisz IP oraz Klucz API (lub hasło Digest).", "2. Wpisz IP (port 80) oraz Klucz API / Hasło — SpoolPilot automatycznie obsługuje X-Api-Key i HTTP Digest!", "3. Kliknij 🔌 Testuj połączenie → + Dodaj i aktywuj drukarkę."],
+    de: ["1. Am Prusa-Display: Einstellungen → Netzwerk → PrusaLink öffnen und IP + API-Key (oder Passwort) kopieren.", "2. IP (Port 80) & API-Key eingeben — SpoolPilot unterstützt X-Api-Key und HTTP Digest automatisch!", "3. 🔌 Verbindung testen → + Drucker hinzufügen & aktivieren."],
+    es: ["1. En el LCD de Prusa: Ajustes → Red → PrusaLink y copia la IP y Clave API (o contraseña Digest).", "2. Introduce IP (puerto 80) y Clave API — SpoolPilot soporta X-Api-Key y HTTP Digest automáticamente.", "3. Pulsa 🔌 Probar conexión → + Añadir y activar impresora."],
+    fr: ["1. Sur l'écran Prusa : Réglages → Réseau → PrusaLink, copiez l'IP et la Clé API (ou mot de passe Digest).", "2. Saisissez IP (port 80) et Clé API — SpoolPilot gère X-Api-Key et HTTP Digest automatiquement !", "3. Cliquez sur 🔌 Tester la connexion → + Ajouter et activer."],
+    cs: ["1. Na displeji Prusa: Nastavení → Síť → PrusaLink — opište IP a API klíč (nebo heslo Digest).", "2. Zadejte IP (port 80) a API klíč — SpoolPilot podporuje X-Api-Key i HTTP Digest automaticky!", "3. Klikněte na 🔌 Otestovat připojení → + Přidat a aktivovat."],
+  },
+  octoprint: {
+    en: ["1. Open OctoPrint Web UI → Settings (wrench) → API → copy your Global or Application Key.", "2. Enter OctoPrint IP (port 80 for OctoPi, or 5000 for direct OctoPrint) and paste the API Key.", "3. Keep /webcam/?action=snapshot for AI Spaghetti Guard → click 🔌 Test Connection."],
+    pl: ["1. Otwórz OctoPrint → Ustawienia (klucz) → API → skopiuj Global lub Application Key.", "2. Wpisz IP OctoPrint (port 80 dla OctoPi lub 5000 dla bezpośredniego OctoPrint) i wklej klucz API.", "3. Zostaw /webcam/?action=snapshot dla AI Spaghetti Guard → kliknij 🔌 Testuj połączenie."],
+    de: ["1. OctoPrint Web-UI → Einstellungen → API → Global- oder Application-Key kopieren.", "2. IP (Port 80 für OctoPi oder 5000 direkt) und API-Key eingeben.", "3. /webcam/?action=snapshot für AI Spaghetti Guard behalten → 🔌 Verbindung testen."],
+    es: ["1. Abre OctoPrint → Ajustes → API → copia tu clave Global o de Aplicación.", "2. Introduce la IP (puerto 80 en OctoPi o 5000 directo) y pega la clave API.", "3. Mantén /webcam/?action=snapshot para AI Guard → pulsa 🔌 Probar conexión."],
+    fr: ["1. Ouvrez OctoPrint → Paramètres → API → copiez votre clé Globale ou d'Application.", "2. Saisissez l'IP (port 80 sur OctoPi ou 5000 direct) et collez la clé API.", "3. Gardez /webcam/?action=snapshot pour AI Guard → cliquez sur 🔌 Tester la connexion."],
+    cs: ["1. Otevřete OctoPrint → Nastavení → API → zkopírujte Global nebo Application Key.", "2. Zadejte IP (port 80 pro OctoPi nebo 5000 přímo) a vložte API klíč.", "3. Ponechte /webcam/?action=snapshot pro AI Guard → klikněte na 🔌 Otestovat připojení."],
+  },
+};
+
+function renderWizardSetupGuide(drvRaw) {
+  const box = $("#wiz-setup-guide");
+  if (!box) return;
+  const drv = String(drvRaw || $("#add-pr-driver")?.value || "bambu").toLowerCase();
+  const lang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
+  const byDrv = WIZ_SETUP_GUIDES[drv] || WIZ_SETUP_GUIDES.bambu;
+  const steps = byDrv[lang] || byDrv.en;
+  const titleMap = {
+    en: "📖 3-Step Setup Guide",
+    pl: "📖 Instrukcja konfiguracji (3 kroki)",
+    de: "📖 3-Schritte-Anleitung",
+    es: "📖 Guía rápida en 3 pasos",
+    fr: "📖 Guide rapide en 3 étapes",
+    cs: "📖 Rychlý průvodce (3 kroky)",
+  };
+  const scanBtnMap = {
+    en: "🔍 Auto-Scan Local Wi-Fi",
+    pl: "🔍 Auto-Skanuj lokalne Wi-Fi",
+    de: "🔍 Lokales WLAN scannen",
+    es: "🔍 Escanear Wi-Fi local",
+    fr: "🔍 Scanner le Wi-Fi local",
+    cs: "🔍 Skenovat lokální Wi-Fi",
+  };
+  if ($("#btn-auto-scan-lan") && !$("#btn-auto-scan-lan").disabled) {
+    $("#btn-auto-scan-lan").textContent = scanBtnMap[lang] || scanBtnMap.en;
+  }
+  const drvLabel = drv === "bambu" ? "Bambu Lab" : drv === "moonraker" ? "Klipper / Moonraker" : drv === "prusalink" ? "PrusaLink" : "OctoPrint";
+  box.innerHTML = `<div style="font-weight:700;margin-bottom:4px;color:#7dd3fc">${esc(titleMap[lang] || titleMap.en)} — ${esc(drvLabel)}</div>`
+    + steps.map((s) => `<div style="margin-top:2px;color:var(--text-muted)">${esc(s)}</div>`).join("");
+}
+
+window._lastDiscoveredPrinters = [];
+
+window.applyDiscoveredPrinter = (idx) => {
+  const p = (window._lastDiscoveredPrinters || [])[Number(idx)];
+  if (!p) return;
+  const drv = String(p.driver_type || "bambu").toLowerCase();
+  if ($("#add-pr-driver")) $("#add-pr-driver").value = drv;
+  toggleWizardDriverFields(drv);
+  if (p.preset_id && $("#add-pr-preset")) {
+    const opt = Array.from($("#add-pr-preset").options).find((o) => o.value === p.preset_id);
+    if (opt) $("#add-pr-preset").value = p.preset_id;
+  }
+  if ($("#add-pr-name")) {
+    $("#add-pr-name").value = p.name || p.model || "3D Printer";
+    $("#add-pr-name").dataset.userEdited = "1";
+  }
+  if ($("#add-pr-ip")) $("#add-pr-ip").value = p.ip_address || "";
+  if ($("#add-pr-port")) {
+    $("#add-pr-port").value = String(p.port || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80));
+    $("#add-pr-port").dataset.userEdited = "1";
+  }
+  if ($("#add-pr-serial") && p.serial_number) $("#add-pr-serial").value = p.serial_number;
+  if ($("#add-pr-camera-url") && p.camera_url) $("#add-pr-camera-url").value = p.camera_url;
+  if ($("#add-pr-bed-x") && p.bed_x) $("#add-pr-bed-x").value = String(p.bed_x);
+  if ($("#add-pr-bed-y") && p.bed_y) $("#add-pr-bed-y").value = String(p.bed_y);
+  if ($("#add-pr-bed-z") && p.bed_z) $("#add-pr-bed-z").value = String(p.bed_z);
+  if ($("#add-pr-watts") && p.avg_watts) $("#add-pr-watts").value = String(p.avg_watts);
+  if (drv === "bambu" && $("#add-pr-model") && p.model) {
+    const mOpt = Array.from($("#add-pr-model").options).find((o) => o.value === p.model);
+    if (mOpt) $("#add-pr-model").value = p.model;
+  }
+  toast(isPlLang() ? `✅ Wypełniono dane: ${esc(p.name)} (${esc(p.ip_address)})` : `✅ Autofilled: ${esc(p.name)} (${esc(p.ip_address)})`);
+};
+
+window.runLanPrinterAutoDiscovery = async (customTargets = null) => {
+  const btn = $("#btn-auto-scan-lan");
+  const box = $("#wiz-discovery-results");
+  const pl = isPlLang();
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = pl ? "⏳ Skanowanie Wi-Fi (~2-3 s)…" : "⏳ Scanning local Wi-Fi (~2-3 s)…";
+  }
+  if (box) {
+    box.classList.remove("hidden");
+    box.innerHTML = `<div class="muted-line">${pl ? "🔍 Szukam drukarek Bambu Lab, Klipper/Moonraker, PrusaLink i OctoPrint w sieci lokalnej…" : "🔍 Scanning for Bambu Lab, Klipper/Moonraker, PrusaLink & OctoPrint on local subnet…"}</div>`;
+  }
+  try {
+    const payload = customTargets ? { timeout_sec: 2.5, custom_targets: customTargets } : { timeout_sec: 2.8 };
+    const res = await api("/api/printers/discover", { method: "POST", body: JSON.stringify(payload) });
+    const items = Array.isArray(res.printers) ? res.printers : [];
+    window._lastDiscoveredPrinters = items;
+    if (!items.length) {
+      if (box) {
+        box.innerHTML = `<div class="muted-line">${pl ? `Nie znaleziono drukarek w podsieci ${esc(res.subnet || "")} (${res.elapsed_sec || 0}s). Upewnij się, że drukarka jest włączona w tej samej sieci Wi-Fi lub wpisz jej IP ręcznie poniżej.` : `No printers found on ${esc(res.subnet || "LAN")} (${res.elapsed_sec || 0}s). Ensure your printer is powered on in the same Wi-Fi network or enter its IP manually below.`}</div>`;
+      }
+      return res;
+    }
+    if (box) {
+      box.innerHTML = items
+        .map(
+          (p, i) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border:1px solid rgba(0,174,66,0.45);border-radius:10px;background:rgba(0,174,66,0.08)">
+            <div style="min-width:0">
+              <strong>${esc(p.name || p.model)}</strong>
+              <span class="slot-tag rfid" style="margin-left:6px">${esc(p.badge || p.driver_type)}</span>
+              <div class="muted-line" style="font-size:0.75rem">${esc(p.ip_address)}:${Number(p.port || 80)} • ${esc(p.details || "")}</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm wiz-use-discovered-btn" data-disc-idx="${i}" onclick="applyDiscoveredPrinter(${i})">${pl ? "Użyj tej drukarki" : "Use this printer"}</button>
+          </div>`
+        )
+        .join("");
+    }
+    return res;
+  } catch (err) {
+    if (box) box.innerHTML = `<div class="muted-line" style="color:#fca5a5">❌ ${esc(err.message)}</div>`;
+    return { ok: false, printers: [] };
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      renderWizardSetupGuide();
+    }
+  }
+};
+
 function toggleWizardDriverFields(drvRaw) {
   const drv = String(drvRaw || "bambu").toLowerCase();
   const isBambu = drv === "bambu";
@@ -5637,15 +5810,18 @@ function toggleWizardDriverFields(drvRaw) {
   $("#wiz-rest-fields")?.classList.toggle("hidden", isBambu);
   const portInp = $("#add-pr-port");
   if (portInp && !portInp.dataset.userEdited) {
-    portInp.value = drv === "bambu" ? "8883" : drv === "moonraker" ? "7125" : "80";
+    portInp.value = drv === "bambu" ? "8883" : drv === "moonraker" ? "7125" : drv === "octoprint" ? "5000" : "80";
   }
+  renderWizardSetupGuide(drv);
 }
 
 function toggleEditPrinterDriverFields(drvRaw) {
   const drv = String(drvRaw || "bambu").toLowerCase();
   const isBambu = drv === "bambu";
-  $("#edit-bambu-fields")?.classList.toggle("hidden", !isBambu);
-  $("#edit-rest-fields")?.classList.toggle("hidden", isBambu);
+  $("#bambu-pr-fields")?.classList.toggle("hidden", !isBambu);
+  $("#rest-pr-fields")?.classList.toggle("hidden", isBambu);
+  $("#card-bambu-cloud")?.classList.toggle("hidden", !isBambu);
+  $("#btn-sync-cloud-printers")?.classList.toggle("hidden", !isBambu);
 }
 
 function initPrinterPresetsUI() {
@@ -5771,6 +5947,13 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("bs-lang-changed", () => {
     populateSort28Selects();
     applyGamificationVisibility(state.gamificationEnabled);
+    renderWizardSetupGuide();
+    if (window._lastDiscoverContests) renderLiveContestsStrip(window._lastDiscoverContests);
+    if (state.discoverData) {
+      renderDiscoverDepartmentsAndCategories();
+      renderDiscoverCuratedIdeas();
+    }
+    if (state.dashboard) renderDashboard(state.dashboard);
     loadDashboard();
     state.dashHeroLoading = false;
     state.recLoading = false;
@@ -6302,8 +6485,67 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-ai-check-now")?.addEventListener("click", runAiCheck);
   $("#btn-ai-test-settings")?.addEventListener("click", runAiCheck);
 
+  const persistAiGuardEnabledInstant = async (enabledBool) => {
+    const val = Boolean(enabledBool);
+    if ($("#chk-ai-enabled")) $("#chk-ai-enabled").checked = val;
+    if (state.dashboard?.settings) state.dashboard.settings.ai_guard_enabled = val;
+    try {
+      await api("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ ai_guard_enabled: val }),
+      });
+      toast(
+        val
+          ? (isPlLang() ? "🤖 Strażnik AI WŁĄCZONY!" : "🤖 AI Spaghetti Guard turned ON!")
+          : (isPlLang() ? "⚫ Strażnik AI WYŁĄCZONY (zatrzymano skanowanie i alerty)." : "⚫ AI Spaghetti Guard turned OFF (scanning & alerts halted).")
+      );
+      await loadDashboard();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  };
+
+  $("#chk-ai-enabled")?.addEventListener("change", (e) => {
+    persistAiGuardEnabledInstant(e.target.checked);
+  });
+
+  $("#btn-ai-toggle-dash")?.addEventListener("click", () => {
+    const cur = Boolean(state.dashboard?.settings?.ai_guard_enabled ?? true);
+    persistAiGuardEnabledInstant(!cur);
+  });
+
+  $("#btn-test-gemini-key")?.addEventListener("click", async () => {
+    const out = $("#gemini-key-test-result");
+    const rawKey = ($("#inp-gemini-key")?.value || "").trim();
+    if (out) {
+      out.className = "conn-test-box";
+      out.textContent = isPlLang() ? "⏳ Testowanie klucza Gemini API…" : "⏳ Testing Gemini API key…";
+    }
+    try {
+      const res = await api("/api/ai-guard/test-key", {
+        method: "POST",
+        body: JSON.stringify({ api_key: rawKey || null }),
+      });
+      if (out) {
+        if (res.ok) {
+          out.className = "conn-test-box ok";
+          out.textContent = res.message || `✅ Connected (${res.model || "gemini-3-flash-preview"})`;
+        } else {
+          out.className = "conn-test-box err";
+          out.textContent = `❌ ${res.error || "Invalid Gemini API key"}`;
+        }
+      }
+    } catch (err) {
+      if (out) {
+        out.className = "conn-test-box err";
+        out.textContent = `❌ ${err.message || "Request failed"}`;
+      }
+    }
+  });
+
   $("#form-ai-guard").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const keyVal = ($("#inp-gemini-key")?.value || "").trim();
     await api("/api/settings", {
       method: "PATCH",
       body: JSON.stringify({
@@ -6312,11 +6554,11 @@ window.reopenPrintInStudio = async (printId) => {
         ai_guard_auto_pause: $("#chk-ai-autopause").checked,
         ai_guard_interval_sec: Number($("#inp-ai-interval").value),
         ai_guard_sensitivity: Number($("#inp-ai-sens").value),
-        gemini_api_key: $("#inp-gemini-key").value.trim(),
+        gemini_api_key: keyVal,
       }),
     });
     toast(isPlLang() ? "🤖 Zapisano ustawienia Strażnika AI kamery!" : "🤖 Saved AI Spaghetti Guard settings!");
-    loadDashboard();
+    await loadDashboard();
   });
 
   // Smart Plug Wi-Fi & Night Auto-Off
@@ -6635,16 +6877,31 @@ window.reopenPrintInStudio = async (printId) => {
   $("#inp-restore-backup")?.addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    if (!confirm(`⚠️ Przywrócić bazę danych i ustawienia z pliku „${f.name}”?\n\nObecna baza zostanie automatycznie skopiowana przed przywróceniem.`)) {
+    const pl = isPlLang();
+    const confirmMsg = pl
+      ? `⚠️ Zaimportować bazę danych i ustawienia z pliku „${f.name}”?\n\nObecna baza zostanie automatycznie zabezpieczona przed nadpisaniem.`
+      : `⚠️ Import database & settings from "${f.name}"?\n\nYour current database will be backed up automatically before importing.`;
+    if (!confirm(confirmMsg)) {
       e.target.value = "";
       return;
     }
     const fd = new FormData();
     fd.append("file", f);
-    toast(`♻️ Przywracanie danych z kopii „${esc(f.name)}”…`);
+    toast(pl ? `♻️ Importowanie danych z „${esc(f.name)}”…` : `♻️ Importing data from "${esc(f.name)}"…`);
     try {
-      const res = await api("/api/backups/restore", { method: "POST", body: fd });
-      toast(`✅ Pomyślnie przywrócono dane z kopii! ${esc(res.message || "")}`);
+      const res = await api("/api/backup/import", { method: "POST", body: fd });
+      const spC = Number(res.spools ?? res.restored_spools ?? 0);
+      const prC = Number(res.printers ?? res.restored_printers ?? 0);
+      const hiC = Number(res.prints ?? res.restored_prints ?? 0);
+      const summaryTxt = pl
+        ? `✅ Zaimportowano pomyślnie! Drukarki: ${prC}, Szpule: ${spC}, Wydruki: ${hiC}.`
+        : `✅ Import complete! Printers: ${prC}, Spools: ${spC}, Prints: ${hiC}.`;
+      toast(summaryTxt);
+      const bannerEl = document.getElementById("backup-action-result-banner");
+      if (bannerEl) {
+        bannerEl.classList.remove("hidden");
+        bannerEl.innerHTML = `<strong>${esc(summaryTxt)}</strong>`;
+      }
       await loadDashboard();
       await loadBackupsOverview();
     } catch (err) {
@@ -6715,6 +6972,8 @@ window.reopenPrintInStudio = async (printId) => {
   $("#add-pr-driver")?.addEventListener("change", (e) => toggleWizardDriverFields(e.target.value));
   $("#add-pr-port")?.addEventListener("input", (e) => { e.target.dataset.userEdited = "1"; });
   $("#add-pr-name")?.addEventListener("input", (e) => { e.target.dataset.userEdited = "1"; });
+  $("#btn-auto-scan-lan")?.addEventListener("click", () => window.runLanPrinterAutoDiscovery(window.__testDiscoverTargets || null));
+  renderWizardSetupGuide($("#add-pr-driver")?.value || "bambu");
 
   $("#btn-test-add-printer")?.addEventListener("click", () => {
     const drv = $("#add-pr-driver")?.value || "bambu";
@@ -6726,7 +6985,7 @@ window.reopenPrintInStudio = async (printId) => {
         api_key: ($("#add-pr-apikey")?.value || "").trim(),
         access_code: ($("#add-pr-code")?.value || "").trim(),
         serial_number: ($("#add-pr-serial")?.value || "").trim(),
-        camera_url: ($("#add-pr-cam")?.value || "").trim(),
+        camera_url: ($("#add-pr-camera-url")?.value || "").trim(),
       },
       "wiz-test-result"
     );
@@ -6742,9 +7001,9 @@ window.reopenPrintInStudio = async (printId) => {
         api_key: ($("#inp-pr-apikey")?.value || "").trim(),
         access_code: ($("#inp-pr-code")?.value || "").trim(),
         serial_number: ($("#inp-pr-serial")?.value || "").trim(),
-        camera_url: ($("#inp-pr-cam")?.value || "").trim(),
+        camera_url: ($("#inp-pr-camera-url")?.value || "").trim(),
       },
-      "edit-pr-test-result"
+      "active-pr-test-result"
     );
   });
 
@@ -6812,7 +7071,7 @@ window.reopenPrintInStudio = async (printId) => {
           ip_address: $("#add-pr-ip").value.trim(),
           port: Number($("#add-pr-port")?.value || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80)),
           api_key: ($("#add-pr-apikey")?.value || "").trim(),
-          camera_url: ($("#add-pr-cam")?.value || "").trim(),
+          camera_url: ($("#add-pr-camera-url")?.value || "").trim(),
           access_code: ($("#add-pr-code")?.value || "").trim(),
           model: modelStr,
           bed_x: Number($("#add-pr-bed-x")?.value || presetObj?.bed_x || 220),

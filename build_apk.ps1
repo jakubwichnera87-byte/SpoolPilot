@@ -42,7 +42,7 @@ import asyncio, json, os
 from pathlib import Path
 from PIL import Image
 import backend.main as main_mod
-from backend.main import get_mobile_standalone_bundle
+from backend.main import _build_mobile_standalone_bundle
 from backend.recommendation_engine import build_offline_curated_recommendations
 from backend.db import init_db
 
@@ -56,7 +56,7 @@ if not embed_creds:
 
 async def export_seed():
     await init_db()
-    bundle = await get_mobile_standalone_bundle()
+    bundle = await _build_mobile_standalone_bundle(port=8090, lang="en")
     if not embed_creds:
         bundle["sanitized_seed"] = True
         bundle["has_configured_printer"] = False
@@ -182,7 +182,7 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "Step 7a failed: keytool exited with code $LASTEXITCODE" }
 }
 
-$outApk = "$appDir\dist\SpoolPilot-v8.1.0.apk"
+$outApk = "$appDir\dist\SpoolPilot-v8.1.1.apk"
 & "$bt\apksigner.bat" sign `
     --ks "$keystore" `
     --ks-pass "pass:bambuspool123" `
@@ -190,6 +190,7 @@ $outApk = "$appDir\dist\SpoolPilot-v8.1.0.apk"
     --out "$outApk" `
     "$work\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7b failed: apksigner sign exited with code $LASTEXITCODE" }
+Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.1.0.apk" -Force
 Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.0.0.apk" -Force
 Copy-Item -Path "$outApk" -Destination "$appDir\dist\BambuSpool-Android.apk" -Force
 
@@ -202,7 +203,7 @@ $verifyLines | Select-Object -First 8
 import json, os, zipfile
 from pathlib import Path
 app_dir = Path(os.environ["PYTHONPATH"]).resolve()
-apk_path = app_dir / "dist" / "SpoolPilot-v8.1.0.apk"
+apk_path = app_dir / "dist" / "SpoolPilot-v8.1.1.apk"
 embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
 with zipfile.ZipFile(apk_path, "r") as zf:
     names = set(zf.namelist())

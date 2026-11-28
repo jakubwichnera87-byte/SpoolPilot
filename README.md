@@ -1,13 +1,13 @@
-# 🟢 SpoolPilot v8.1 — Universal Multi-Vendor 3D Printer & Filament Command Center
+# 🟢 SpoolPilot v8.1.1 — Universal Multi-Vendor 3D Printer & Filament Command Center
 
 > 🌐 **Languages:** **English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📖 **[Pełna Dokumentacja Techniczna PL](docs/DOKUMENTACJA_PL.md)**
 
-[![Version](https://img.shields.io/badge/version-8.1.0-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
+[![Version](https://img.shields.io/badge/version-8.1.1-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20%7C%20Stream%20Deck%20%7C%20Web-0ea5e9?style=for-the-badge)](#elgato-stream-deck-plugin)
 [![Drivers](https://img.shields.io/badge/Drivers-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
 
-**SpoolPilot v8.1** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, Android, and **Elgato Stream Deck**. It unifies **multi-vendor printer telemetry**, **automatic filament gram deduction** (via AMS/RFID or exact `1.75 mm × material density` physics), **30-day Burn-Rate & Smart Reorder forecasting**, **free AI Spaghetti Guard** (Gemini 3 Flash Vision + local CV v2), **Universal Slicer preset export** (`Bambu Studio`, `OrcaSlicer`, `PrusaSlicer`, `Creality Print`), **Print Cost / Client Quote PDF / Printer ROI tracking**, and **Mega-Search 3.0** across 6 live 3D model repositories.
+**SpoolPilot v8.1.1** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, Android, and **Elgato Stream Deck**. It unifies **30-second LAN auto-discovery & multi-vendor printer telemetry**, **automatic filament gram deduction** (via AMS/RFID or exact `1.75 mm × material density` physics), **30-day Burn-Rate & Smart Reorder forecasting**, **free AI Spaghetti Guard** (Gemini 3 Flash Vision + local CV v2 with instant ON/OFF & API key tester), **Universal Slicer preset export** (`Bambu Studio`, `OrcaSlicer`, `PrusaSlicer`, `Creality Print`), **1-scan PC ↔ Android QR pairing & full `.db`/`.zip`/`.json` import/export**, **Print Cost / Client Quote PDF / Printer ROI tracking**, and **Mega-Search 3.0** across 6 live 3D model repositories.
 
 <p align="center">
   <img src="docs/screenshots/01_pc_dashboard.png" alt="SpoolPilot v8.0 — Universal PC Command Center (Live Multi-Vendor Telemetry, Active Spool & AI Spaghetti Guard)" width="100%" />
@@ -21,6 +21,23 @@
 </p>
 
 *(All screenshots above are captured from an isolated, sanitized English demo database — zero personal credentials or LAN IPs).*
+
+---
+
+## ⚡ 30-Second Printer Setup Guide
+
+Open **Settings → + Add Printer** and click **🔍 Auto-Scan Local Wi-Fi** (a 2–3 second read-only scan finds Bambu Lab, Klipper/Moonraker, PrusaLink, and OctoPrint printers automatically — click **Use this printer** to autofill IP, port, and model!):
+
+1. **Bambu Lab (`A1 Mini / A1 / P1P / P1S / X1C / X1E / H2D`):**
+   - On the printer touchscreen open **Settings → WLAN** to note the **IP** and **8-character Access Code** (or simply click **☁️ Bambu Cloud** for 1-click import).
+   - Click **🔌 Test Connection** → **+ Add & Activate Printer**.
+2. **Klipper / Moonraker (`Creality K1 / K1C / K2 Plus / Ender-3 V3 KE`, `Voron 2.4 / Trident / V0.2`, `Elegoo Neptune 4`, `QIDI`, `Sovol SV08`):**
+   - Click **🔍 Auto-Scan Local Wi-Fi** (or enter your Mainsail/Fluidd IP + port **`7125`**; on Creality K1/K2 enable Fluidd/Moonraker via Helper Script).
+   - Keep `/webcam/?action=snapshot` for AI Spaghetti Guard → **🔌 Test Connection**.
+3. **PrusaLink (`Prusa MK4 / MK4S / CORE One / XL / MINI+`):**
+   - On the Prusa LCD open **Settings → Network → PrusaLink** and copy your IP (port **`80`**) and **API Key** or **Digest Password** (SpoolPilot auto-detects both).
+4. **OctoPrint (`Ender-3 / CR-10 / Anycubic / Marlin`):**
+   - Open OctoPrint **Settings → API**, copy your **Application Key**, enter IP + port **`5000`** (or **`80`** on OctoPi), and click **🔌 Test Connection**.
 
 ---
 
@@ -70,8 +87,8 @@ SpoolPilot v8.0 ships with **43+ built-in printer presets** in a **60-Second Add
 
 SpoolPilot v8.1 includes an official, zero-bloat **Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`)** supporting **Windows & macOS** and **all Elgato Stream Deck hardware**:
 - **Supported Models:** Stream Deck **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (Rotary Encoders & LCD Touch Strip)**, **Stream Deck Mobile**, and **Stream Deck Pedal**.
-- **1-Second Double-Click Installation:** Download `SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin` from GitHub Releases (or build it locally via `python integrations/streamdeck/build_plugin.py`) and **double-click** the file to install it directly into the Elgato Stream Deck app.
-- **Live WebSocket + LAN Support:** Connects to `http://127.0.0.1:8765` by default (with automatic localhost discovery on `:8090` and user-configurable LAN URLs in the dark-themed Property Inspector).
+- **1-Second Double-Click Installation:** Download `SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin` from GitHub Releases (or build it locally via `python integrations/streamdeck/build_plugin.py`) and **double-click** the file to install it directly into the Elgato Stream Deck app.
+- **Live WebSocket + LAN Support:** Connects to `http://127.0.0.1:8090` by default (with automatic localhost fallback on `:8765` and user-configurable LAN URLs in the dark-themed Property Inspector).
 
 <p align="center">
   <img src="docs/screenshots/05_streamdeck_showcase.png" alt="SpoolPilot v8.1 — Official Elgato Stream Deck & Stream Deck+ Plugin (Live 144x144 SVG Keys, Touch Strip & Property Inspector)" width="100%" />
@@ -88,9 +105,9 @@ SpoolPilot v8.1 includes an official, zero-bloat **Elgato Stream Deck SDK v2 plu
 
 ---
 
-## 📱 3 Seamless Android Companion Modes
+## 📱 3 Seamless Android Companion Modes & 1-Scan QR Pairing
 
-`SpoolPilot-v8.0.0.apk` switches automatically between three network modes:
+`SpoolPilot-v8.1.1.apk` pairs in 1 scan from the PC topbar (`📱 Pair Phone QR`), supports offline `.json` backup export/import (`PC ↔ Android`), and switches automatically between three network modes:
 1. 🏠 **Home Wi-Fi LAN (`http://192.168.x.x:8090`)** — Sub-second sync with your PC Command Center, live Moonraker/PrusaLink/OctoPrint/Bambu telemetry, NFC/QR spool scanning, kitchen-scale weighing, and 1-tap send to PC Slicer Queue.
 2. 🛡️ **Optional Tailscale VPN (`http://100.x.y.z:8090`)** — Full remote access to your home PC and AI Spaghetti Guard snapshots over 4G/5G without opening router ports.
 3. 🌍 **Standalone 4G/5G LTE** — Direct Bambu Cloud & TLS MQTT telemetry via built-in Cloudflare/Google DNS-over-HTTPS (`1.1.1.1` / `8.8.8.8`), offline operation queue (`pending_ops`), and 200+ personalized model recommendations on the go.

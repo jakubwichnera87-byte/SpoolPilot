@@ -254,7 +254,7 @@ class PrinterHub:
         self._ws_clients: set[Any] = set()
         self._mqtt_client: mqtt.Client | None = None
         self._active_driver: BasePrinterDriver | None = None
-        self._mqtt_payload_lock = asyncio.Lock()
+        self._mqtt_payload_locks: dict[int, asyncio.Lock] = {}
         self._seq_id: int = 1
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
@@ -346,6 +346,15 @@ class PrinterHub:
             "last_finished_title": "",
             "prints_since_pei_wash": 0,
         }
+
+    @property
+    def _mqtt_payload_lock(self) -> asyncio.Lock:
+        loop_id = id(asyncio.get_running_loop())
+        lk = self._mqtt_payload_locks.get(loop_id)
+        if lk is None:
+            lk = asyncio.Lock()
+            self._mqtt_payload_locks[loop_id] = lk
+        return lk
 
     def _is_pl(self) -> bool:
         return str((self._notif_prefs or {}).get("language") or "en").strip().lower() == "pl"

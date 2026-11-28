@@ -4636,20 +4636,30 @@
     window.onNativeBackupRestored = function(jsonStr) {
       try {
         const parsed = JSON.parse(jsonStr);
-        if (!parsed || typeof parsed !== "object" || (!parsed.spools && !parsed.prints && !parsed.printer)) {
-          alert("⚠️ Wybrany plik nie wygląda na prawidłową kopię zapasową SpoolPilot (.json).");
+        const hasValid = parsed && typeof parsed === "object" && (
+          Array.isArray(parsed.spools) || Array.isArray(parsed.prints) || Array.isArray(parsed.printers_list) || Array.isArray(parsed.printers) || parsed.printer || parsed.settings
+        );
+        if (!hasValid) {
+          alert(isMobPl() ? "⚠️ Wybrany plik nie wygląda na prawidłową kopię zapasową SpoolPilot (.json)." : "⚠️ Selected file is not a valid SpoolPilot backup bundle (.json).");
           return;
         }
         mergeBundleIntoStore(parsed, { fromRestore: true });
+        if ((store.printers_list || []).length > 0 || store.printer?.ip_address || store.printer?.name) {
+          store.has_configured_printer = true;
+        }
         persist();
         populateSettingsModalFields();
         applyMobLang(getMobLang());
+        renderAll();
         vibrateIfEnabled();
-        const msg = `Przywrócono szpule: ${(store.spools || []).length}, wydruki: ${(store.prints || []).length}, zlecenia: ${(store.orders || []).length}`;
+        const prCnt = (store.printers_list || []).length;
+        const msg = isMobPl()
+          ? `Zaimportowano: drukarki ${prCnt}, szpule ${(store.spools || []).length}, wydruki ${(store.prints || []).length}, zlecenia ${(store.orders || []).length}`
+          : `Imported: ${prCnt} printers, ${(store.spools || []).length} spools, ${(store.prints || []).length} prints, ${(store.orders || []).length} orders`;
         window.onNativeExportResult(true, msg);
-        alert("✅ Kopia przywrócona!\n" + msg);
+        alert((isMobPl() ? "✅ Kopia przywrócona!\n" : "✅ Backup imported!\n") + msg);
       } catch (e) {
-        alert("⚠️ Błąd parsowania pliku JSON: " + e.message);
+        alert((isMobPl() ? "⚠️ Błąd parsowania pliku JSON: " : "⚠️ JSON parse error: ") + e.message);
       }
     };
 
@@ -4659,12 +4669,17 @@
       const reader = new FileReader();
       reader.onload = () => window.onNativeBackupRestored(String(reader.result || ""));
       reader.readAsText(f, "utf-8");
+      inp.value = "";
     }
 
     function buildFullBackupJson() {
+      ensurePrintersList();
       const snapshot = {
         ...store,
-        backup_version: "7.1.0",
+        app_name: "SpoolPilot",
+        printers: store.printers_list || [],
+        printers_list: store.printers_list || [],
+        backup_version: "8.1.1",
         exported_at: new Date().toISOString()
       };
       return JSON.stringify(snapshot, null, 2);

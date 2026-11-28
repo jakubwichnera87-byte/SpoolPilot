@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.1 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.1.1 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.1 Universal</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.1.1 Universal</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
@@ -232,7 +232,10 @@
                 </div>
                 <div class="muted-line" data-i18n="live.ai_card_sub">Lokalna analiza klatek LAN (CV Sobel + Gemini Vision) — darmowa ochrona także dla A1 Mini, A1 i P1S (brak w Bambu Handy!)</div>
               </div>
-              <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" data-i18n-title="live.ai_check_tip" title="Pobierz pojedynczą klatkę LAN i przeanalizuj pod kątem Spaghetti i Bloba">🔍 Skanuj klatkę</button>
+              <div class="btn-row">
+                <button type="button" id="btn-ai-toggle-dash" class="btn btn-secondary btn-sm">🟢 ON</button>
+                <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" data-i18n-title="live.ai_check_tip" title="Pobierz pojedynczą klatkę LAN i przeanalizuj pod kątem Spaghetti i Bloba">🔍 Skanuj klatkę</button>
+              </div>
             </div>
 
             <div id="ai-guard-mini-status" class="ai-mini-bar">
@@ -1010,6 +1013,7 @@
               <div class="btn-row wrap">
                 <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">📂 Pokaż bazę na dysku</button>
                 <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">⬇️ Pobierz surowy .db</a>
+                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none">📦 Export JSON (PC ↔ Android)</a>
               </div>
             </div>
 
@@ -1022,8 +1026,8 @@
                 📊 Zapisz arkusze CSV dla polskiego Excela (Wydruki + Szpule + Zlecenia)
               </button>
               <label class="btn btn-secondary" style="cursor:pointer">
-                <span data-i18n="backup.restore_btn">♻️ Przywróć dane z kopii (.zip / .db)</span>
-                <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3" class="hidden" />
+                <span data-i18n="backup.restore_btn">♻️ Import Database / Backup (.db / .zip / .json)</span>
+                <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3,.json,application/json" class="hidden" />
               </label>
             </div>
 
@@ -1105,7 +1109,7 @@
                 <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Live System Tray + Taskbar Progress (v8.0)</h3>
                 <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress, Mini-HUD &amp; installer.</p>
                 <div class="btn-row wrap" style="margin-top:10px">
-                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Download SpoolPilot_Setup_v8.0.0.exe</a>
+                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Download SpoolPilot_Setup_v8.1.1.exe</a>
                   <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">💾 Database Backup (.db)</a>
                 </div>
               </div>
@@ -1116,7 +1120,7 @@
                   <p class="muted-line">LAN / QR: <strong id="apk-lan-url">http://localhost:8090</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
                     <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">📱 Pair Phone via QR</button>
-                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Download SpoolPilot-v8.1.0.apk</a>
+                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Download SpoolPilot-v8.1.1.apk</a>
                   </div>
                 </div>
               </div>
@@ -1198,8 +1202,12 @@
                     </label>
                   </div>
                   <label><span data-i18n="set.ai_gemini_lbl">Klucz API Google Gemini Vision (opcjonalnie — sędzia multimodalny)</span>
-                    <input type="password" id="inp-gemini-key" class="input" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (zostaw puste, aby używać w 100% darmowego lokalnego CV)" />
+                    <div style="display:flex;gap:8px;align-items:center">
+                      <input type="password" id="inp-gemini-key" class="input" style="flex:1" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (zostaw puste, aby używać w 100% darmowego lokalnego CV)" />
+                      <button type="button" id="btn-test-gemini-key" class="btn btn-secondary btn-sm" style="white-space:nowrap">🧪 Test Gemini API Key</button>
+                    </div>
                   </label>
+                  <div id="gemini-key-test-result" class="conn-test-box hidden"></div>
                 </div>
               </details>
               <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.ai_save">💾 Zapisz ustawienia Strażnika AI</button>
@@ -1830,6 +1838,21 @@
         <button class="modal-close" data-close-modal="modal-add-printer">✕</button>
       </div>
       <form id="form-add-printer" class="form-stack">
+        <!-- 1-Click Local Wi-Fi Auto-Discovery Bar -->
+        <div class="calc-preview" style="display:flex;flex-direction:column;gap:8px;text-align:left">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div>
+              <strong id="wiz-discover-title">⚡ 30-Second Auto-Discovery (Local Wi-Fi)</strong>
+              <div class="muted-line" id="wiz-discover-sub" style="font-size:0.76rem">Finds Bambu Lab, Klipper/Moonraker (Creality/Voron/QIDI/Elegoo), PrusaLink &amp; OctoPrint automatically (read-only scan).</div>
+            </div>
+            <button type="button" id="btn-auto-scan-lan" class="btn btn-primary btn-sm">🔍 Auto-Scan Local Wi-Fi</button>
+          </div>
+          <div id="wiz-discovery-results" class="hidden" style="display:flex;flex-direction:column;gap:6px"></div>
+        </div>
+
+        <!-- Dynamic 3-Step Brand Setup Micro-Guide (6 Languages) -->
+        <div id="wiz-setup-guide" class="calc-preview" style="text-align:left;font-size:0.79rem;border-color:rgba(56,189,248,0.4)"></div>
+
         <div>
           <div style="font-size:0.78rem;color:var(--text-muted);font-weight:700;margin-bottom:6px" data-i18n="wiz.preset_lbl">1-Click Hardware Preset (42+ Printers — Auto-fills Driver, Build Volume &amp; Wattage)</div>
           <div id="wiz-brand-pills" class="wiz-brand-strip"></div>

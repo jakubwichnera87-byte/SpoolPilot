@@ -39,7 +39,7 @@ function updateContextVisibility() {
 function populateFormFields() {
   const srvInput = document.getElementById("inp-server-url");
   if (srvInput) {
-    srvInput.value = globalSettings.serverUrl || actionSettings.serverUrl || "http://127.0.0.1:8765";
+    srvInput.value = globalSettings.serverUrl || actionSettings.serverUrl || "http://127.0.0.1:8090";
   }
 
   const slotSel = document.getElementById("sel-slot-mode");
@@ -85,7 +85,7 @@ function saveActionSettings() {
 
 function saveAndTestServerUrl() {
   const srvInput = document.getElementById("inp-server-url");
-  const urlVal = (srvInput?.value || "http://127.0.0.1:8765").trim() || "http://127.0.0.1:8765";
+  const urlVal = (srvInput?.value || "http://127.0.0.1:8090").trim() || "http://127.0.0.1:8090";
   globalSettings.serverUrl = urlVal;
 
   sendMsg({

@@ -1,16 +1,17 @@
-; Inno Setup Script for SpoolPilot v8.1.0 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
+; Inno Setup Script for SpoolPilot v8.1.1 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
 
 [Setup]
 AppId={{9B4E2D1A-7C83-4F2A-A915-B4D88090A1AA}
 AppName=SpoolPilot
-AppVersion=8.1.0
+AppVersion=8.1.1
 AppPublisher=SpoolPilot Open-Source
-DefaultDirName={autopf}\SpoolPilot
+DefaultDirName={localappdata}\Programs\SpoolPilot
+UsePreviousAppDir=no
 DefaultGroupName=SpoolPilot
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=dist
-OutputBaseFilename=SpoolPilot_Setup_v8.1.0
+OutputBaseFilename=SpoolPilot_Setup_v8.1.1
 SetupIconFile=assets\bambuspool.ico
 UninstallDisplayIcon={app}\SpoolPilot.exe
 Compression=lzma2/fast
@@ -32,8 +33,8 @@ english.StartInTray=Start minimized in system tray on &Windows startup
 polish.StartInTray=Uruchamiaj w zasobniku systemowym przy &starcie systemu Windows
 english.AutomationGroup=Automation:
 polish.AutomationGroup=Automatyzacja:
-english.LaunchNow=Launch SpoolPilot v8.1.0 now
-polish.LaunchNow=Uruchom aplikację SpoolPilot v8.1.0 teraz
+english.LaunchNow=Launch SpoolPilot v8.1.1 now
+polish.LaunchNow=Uruchom aplikację SpoolPilot v8.1.1 teraz
 english.UninstallApp=Uninstall SpoolPilot
 polish.UninstallApp=Odinstaluj SpoolPilot
 
@@ -52,3 +53,16 @@ Name: "{userstartup}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; Parameters: 
 
 [Run]
 Filename: "{app}\SpoolPilot.exe"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  // Cleanly stop any running SpoolPilot.exe, legacy BambuSpool.exe, or background run_server.py before replacing binaries (100% preserves user DB!)
+  Exec('taskkill.exe', '/F /IM SpoolPilot.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM BambuSpool.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter ''Name = ''''python.exe'''' OR Name = ''''pythonw.exe'''''' | Where-Object { $_.CommandLine -match ''run_server\.py|desktop_app\.py'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+  Result := '';
+end;

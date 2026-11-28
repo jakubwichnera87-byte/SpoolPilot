@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .ai_guard import ai_camera_guard
+from .lan_discovery import discover_lan_printers
 from .backup_sync import (
     detect_cloud_and_local_targets,
     export_csv_to_disk,
@@ -166,15 +167,24 @@ logger = logging.getLogger(__name__)
 
 FRONTEND_DIR = BASE_DIR / "frontend"
 hub = PrinterHub()
-_studio_sync_lock = asyncio.Lock()
+_studio_sync_locks: dict[int, asyncio.Lock] = {}
+
+
+def _get_studio_sync_lock() -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    lk = _studio_sync_locks.get(loop_id)
+    if lk is None:
+        lk = asyncio.Lock()
+        _studio_sync_locks[loop_id] = lk
+    return lk
 
 
 async def _run_studio_filament_sync(force: bool = False) -> dict[str, Any]:
-    """Synchronizes active BambuSpool spools into:
-    1) Bambu Studio 2.07–2.09 local user filament presets (`user/<uid>/filament/*.json + .info`), AND
+    """Synchronizes active SpoolPilot spools into:
+    1) Bambu Studio / OrcaSlicer / PrusaSlicer / Creality Print local user filament presets, AND
     2) Official Bambu Cloud Filament Manager (`PUT/POST /v1/design-user-service/my/filament/v2`) for AMS Lite & Bambu Handy!
     """
-    async with _studio_sync_lock:
+    async with _get_studio_sync_lock():
         conn = await get_db()
         try:
             all_spools, _, settings = await _load_serialized_spools(conn)
@@ -505,8 +515,11 @@ async def lifespan(_app: FastAPI):
     try:
         cur = await conn.execute("SELECT COUNT(*) AS cnt FROM color_catalog")
         cc_cnt = int((await cur.fetchone())["cnt"] or 0)
+        init_ai_en = (await get_setting(conn, "ai_guard_enabled", "true") or "true").strip().lower() == "true"
+        init_lang = (await get_setting(conn, "language", "en") or "en").strip().lower()
     finally:
         await conn.close()
+    ai_camera_guard.set_enabled(init_ai_en, init_lang)
 
     if cc_cnt == 0 and (DEFAULT_BAMBUDDY_DATA_DIR / "bambuddy.db").is_file():
         logger.info("Importing / enriching catalogs, maintenance, and metadata from Bambuddy...")
@@ -525,7 +538,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.1.0", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.1.1", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1310,7 +1323,7 @@ async def websocket_endpoint(ws: WebSocket):
 
 
 @app.get("/api/dashboard")
-async def get_dashboard(lang: str = ""):
+async def get_dashboard(request: Request, lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -1427,6 +1440,10 @@ async def get_dashboard(lang: str = ""):
         fil_cost = round(float(st["total_cost_pln"] or 0.0), 2)
         en_cost = round(float(st["total_energy_pln"] or 0.0), 2)
 
+        ai_en_dash = _bool_set(settings, "ai_guard_enabled", True)
+        if ai_camera_guard._enabled != ai_en_dash:
+            ai_camera_guard.set_enabled(ai_en_dash, ui_lang)
+
         return {
             "has_configured_printer": printer_row is not None,
             "printer": printer_live_out,
@@ -1442,7 +1459,7 @@ async def get_dashboard(lang: str = ""):
             "ai_guard": ai_camera_guard.last_result,
             "ai_guard_logs": ai_guard_logs_recent,
             "smart_plug": smart_plug_manager.state,
-            "lan_base_url": f"http://{get_local_lan_ip()}:8090",
+            "lan_base_url": f"http://{get_local_lan_ip()}:{_resolve_server_port(request)}",
             "library_count": library_count,
             "queue_count": queue_count,
             "bookmarks_count": bookmarks_count,
@@ -2058,6 +2075,23 @@ async def trigger_export_csv_to_disk(payload: CsvExportDiskPayload | None = None
     )
 
 
+@app.get("/api/backup/export-json")
+async def export_portable_json_bundle(request: Request, lang: str = ""):
+    """Exports a portable SpoolPilot `.json` bundle compatible with PC <-> Android Companion offline sync."""
+    bundle = await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang)
+    bundle["backup_version"] = app.version
+    bundle["app_name"] = "SpoolPilot"
+    bundle["printers"] = bundle.get("printers_list") or []
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    content = json.dumps(bundle, ensure_ascii=False, indent=2)
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="SpoolPilot_Backup_{ts}.json"'},
+    )
+
+
+@app.post("/api/backup/import")
 @app.post("/api/backups/restore")
 async def restore_database_backup(request: Request, path: str | None = None):
     conn = await get_db()
@@ -2072,9 +2106,16 @@ async def restore_database_backup(request: Request, path: str | None = None):
     source_path: str | None = path
 
     if "application/json" in ctype:
-        body = await request.json()
-        if isinstance(body, dict):
+        body_bytes = await request.body()
+        try:
+            body = json.loads(body_bytes.decode("utf-8-sig"))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}")
+        if isinstance(body, dict) and body.get("path") and not any(k in body for k in ("spools", "printers", "printers_list", "prints")):
             source_path = str(body.get("path") or source_path or "").strip() or None
+        else:
+            raw_bytes = body_bytes
+            filename = "import.json"
     elif "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
         form = await request.form()
         up_file = form.get("file")
@@ -2091,13 +2132,21 @@ async def restore_database_backup(request: Request, path: str | None = None):
         try:
             rp_str = str(cand.resolve()).lower()
         except Exception:
-            raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka pliku kopii.")
+            raise HTTPException(status_code=400, detail="Invalid backup file path.")
         if rp_str not in known_paths and not is_path_within_allowed_roots(cand, allowed_roots):
-            raise HTTPException(status_code=403, detail="Odmowa dostępu do pliku spoza katalogów kopii zapasowych BambuSpool.")
+            raise HTTPException(status_code=403, detail="Access denied: file is outside allowed SpoolPilot backup directories.")
 
     res = await restore_backup_from_bytes_or_path(raw_bytes=raw_bytes, filename=filename, source_path=source_path)
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Przywracanie bazy nie powiodło się.")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Database import/restore failed.")
+
+    conn_post = await get_db()
+    try:
+        post_ai_en = (await get_setting(conn_post, "ai_guard_enabled", "true") or "true").strip().lower() == "true"
+        post_lang = (await get_setting(conn_post, "language", "en") or "en").strip().lower()
+    finally:
+        await conn_post.close()
+    ai_camera_guard.set_enabled(post_ai_en, post_lang)
 
     await hub.reload_active_printer_meta()
     await hub.refresh_prefs()
@@ -3044,7 +3093,11 @@ def _serialize_saved_bookmark(row: Any) -> dict[str, Any]:
 
 
 @app.get("/api/mobile/bundle")
-async def get_mobile_standalone_bundle(lang: str = ""):
+async def get_mobile_standalone_bundle(request: Request, lang: str = ""):
+    return await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang)
+
+
+async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
     """Export complete state so the Android APK works 100% standalone when PC is powered OFF."""
     conn = await get_db()
     try:
@@ -3107,7 +3160,7 @@ async def get_mobile_standalone_bundle(lang: str = ""):
             "version": "8.0.0",
             "app_name": "SpoolPilot",
             "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "lan_base_url": f"http://{get_local_lan_ip()}:8090",
+            "lan_base_url": f"http://{get_local_lan_ip()}:{port}",
             "has_configured_printer": pr is not None,
             "printer": active_printer_cfg,
             "active_print_filament": active_print_filament,
@@ -3260,7 +3313,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -3330,7 +3383,7 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, saved_tok)
-    bundle = await get_mobile_standalone_bundle(lang=lang)
+    bundle = await _build_mobile_standalone_bundle(port=port, lang=lang)
     bundle["lan_base_url"] = urls["lan_url"]
     if urls["tailscale_url"]:
         bundle["remote_base_url"] = urls["tailscale_url"]
@@ -3345,10 +3398,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -3382,24 +3435,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.1.0.apk",
+        filename="SpoolPilot-v8.1.1.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.1.0.exe",
+        filename="SpoolPilot_Setup_v8.1.1.exe",
         media_type="application/octet-stream",
     )
 
@@ -3494,6 +3547,44 @@ async def get_hardware_presets():
     return {"items": PRINTER_PRESETS, "presets": PRINTER_PRESETS, "drivers": _hardware_catalog_dict()["drivers"]}
 
 
+class PrinterDiscoverPayload(BaseModel):
+    timeout_sec: float = 2.6
+    custom_targets: list[dict[str, Any]] | None = None
+
+
+@app.post("/api/printers/discover")
+async def discover_local_printers(payload: PrinterDiscoverPayload | None = None):
+    """Read-only LAN auto-discovery for Bambu Lab, Klipper/Moonraker, PrusaLink & OctoPrint."""
+    t_sec = max(0.5, min(6.0, float(payload.timeout_sec))) if payload else 2.6
+    c_targets = payload.custom_targets if payload else None
+    return await discover_lan_printers(timeout_sec=t_sec, custom_targets=c_targets)
+
+
+def _build_actionable_conn_hint(drv_type: str, err_msg: str, ip: str, port: int) -> str:
+    low = (err_msg or "").lower()
+    if drv_type == "bambu":
+        if "access code" in low or "auth" in low or "rc=4" in low or "rc=5" in low or "bad" in low or "not authorized" in low:
+            return "Check the 8-character LAN Access Code on your Bambu printer screen (Settings → WLAN / LAN Only Mode) — it is case-sensitive."
+        if not ip:
+            return "Enter your printer's local Wi-Fi IP from Settings → WLAN, or click 'Auto-Scan Local Wi-Fi' / 'Bambu Cloud'."
+        return "Ensure your PC and Bambu printer are on the same Wi-Fi subnet, LAN access is enabled, and firewall allows TCP port 8883."
+    if drv_type == "moonraker":
+        if "401" in low or "403" in low or "auth" in low or "key" in low:
+            return "Moonraker rejected authentication — paste your Moonraker API Key or add your PC's IP to [authorization] trusted_clients in moonraker.conf."
+        return f"Port {port or 7125} did not respond on {ip or 'host'}. Verify Klipper/Moonraker is running (port 7125; on Creality K1/K2 enable Fluidd/Moonraker via Helper Script) and check Windows Firewall / Wi-Fi subnet."
+    if drv_type == "prusalink":
+        if "401" in low or "403" in low or "auth" in low:
+            return "PrusaLink rejected credentials — copy the exact API Key or Digest Password from the printer LCD (Settings → Network → PrusaLink)."
+        return f"Could not reach PrusaLink on {ip or 'host'}:{port or 80}. Verify PrusaLink is enabled on the printer LCD and both devices share the same Wi-Fi."
+    if drv_type == "octoprint":
+        if "401" in low or "403" in low or "key" in low or "auth" in low:
+            return "OctoPrint rejected the API Key — copy the Global or Application Key from OctoPrint Settings → API."
+        if "409" in low or "serial" in low:
+            return "OctoPrint server is online, but the USB serial connection to the printer is closed — click 'Connect' inside OctoPrint."
+        return f"Could not reach OctoPrint on {ip or 'host'}:{port or 80}. Try port 5000 (direct OctoPrint) or port 80 (OctoPi HAProxy) and verify the IP."
+    return "Verify the printer IP, port, and API key, and ensure both devices are on the same local network."
+
+
 @app.post("/api/printers/test-connection")
 async def test_printer_connection_endpoint(payload: PrinterTestConnectionPayload):
     drv_type = normalize_driver_type(payload.driver_type)
@@ -3534,7 +3625,14 @@ async def test_printer_connection_endpoint(payload: PrinterTestConnectionPayload
         model_code=model,
         timeout_sec=4.0,
     )
-    return await driver.test_connection()
+    res = await driver.test_connection()
+    if not res.get("ok"):
+        raw_err = str(res.get("error") or res.get("message") or "Connection failed")
+        hint = _build_actionable_conn_hint(drv_type, raw_err, ip, port or driver.default_port)
+        res["hint"] = hint
+        if hint not in str(res.get("message") or ""):
+            res["message"] = f"{raw_err} — 💡 {hint}"
+    return res
 
 
 async def _set_printer_mounted_spool(printer_id: int | None, spool_id: int | None) -> dict[str, Any]:
@@ -3776,7 +3874,7 @@ async def create_or_upsert_printer(payload: PrinterCreatePayload):
         await hub.reload_active_printer_meta()
         await hub.force_reconnect()
     await hub.broadcast("refresh")
-    return {"ok": True, "created": is_new, "printer": serialized}
+    return {"ok": True, "id": printer_id, "created": is_new, "printer": serialized}
 
 
 @app.post("/api/printers/{printer_id}/activate")
@@ -4204,21 +4302,37 @@ async def patch_settings(payload: dict[str, Any]):
         "thingiverse_api_token",
     }
     studio_keys_touched = False
+    ai_guard_toggled: bool | None = None
+    ui_lang = "en"
     conn = await get_db()
     try:
+        if payload.get("clear_gemini_api_key") is True:
+            await set_setting(conn, "gemini_api_key", "")
         for k, v in payload.items():
             if k in allowed and v is not None:
-                if k in secret_non_empty_keys and v == "":
+                if k in secret_non_empty_keys and str(v).strip() == "":
                     continue
                 if isinstance(v, bool):
                     await set_setting(conn, k, "true" if v else "false")
+                    if k == "ai_guard_enabled":
+                        ai_guard_toggled = v
                 else:
-                    await set_setting(conn, k, str(v))
+                    val_str = str(v).strip() if k == "gemini_api_key" else str(v)
+                    await set_setting(conn, k, val_str)
+                    if k == "ai_guard_enabled":
+                        ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
                 if k in ("studio_auto_sync_spools", "studio_weight_in_preset_name"):
                     studio_keys_touched = True
+        ui_lang = (await get_setting(conn, "language", "en") or "en").strip().lower()
         await conn.commit()
     finally:
         await conn.close()
+    if ai_guard_toggled is not None:
+        ai_res = ai_camera_guard.set_enabled(ai_guard_toggled, ui_lang)
+        try:
+            await hub.broadcast_raw({"type": "ai_guard_update", "ai_guard": ai_res})
+        except Exception:
+            pass
     await hub.refresh_prefs()
     await smart_plug_manager.poll_status()
     if studio_keys_touched:
@@ -4235,6 +4349,22 @@ async def trigger_bambuddy_import():
 
 
 # --- v3.0: AI Guard, Smart Plug, QR/NFC Labels, Pricing Quote, 3D Model Hub & Print Queue ---
+
+
+class GeminiKeyTestPayload(BaseModel):
+    api_key: str | None = None
+
+
+@app.post("/api/ai-guard/test-key")
+async def test_gemini_vision_key(payload: GeminiKeyTestPayload | None = None):
+    raw_key = (payload.api_key or "").strip() if payload and payload.api_key else ""
+    if not raw_key:
+        conn = await get_db()
+        try:
+            raw_key = (await get_setting(conn, "gemini_api_key", "") or "").strip()
+        finally:
+            await conn.close()
+    return await ai_camera_guard.test_gemini_api_key(raw_key)
 
 
 @app.post("/api/ai-guard/check-now")
@@ -4327,15 +4457,21 @@ async def get_streamdeck_status(request: Request):
             }
         )
 
+    ai_enabled_now = _bool_set(settings, "ai_guard_enabled", True)
     ai_raw = ai_camera_guard.last_result or {}
-    anom = round(
-        max(
-            float(ai_raw.get("anomaly_score") or 0.0),
-            float(ai_raw.get("spaghetti_score") or 0.0),
-            float(ai_raw.get("blob_score") or 0.0),
-        ),
-        1,
-    )
+    if not ai_enabled_now:
+        ai_status_sd = "disabled"
+        anom = 0.0
+    else:
+        ai_status_sd = str(ai_raw.get("status") or "idle").lower()
+        anom = round(
+            max(
+                float(ai_raw.get("anomaly_score") or 0.0),
+                float(ai_raw.get("spaghetti_score") or 0.0),
+                float(ai_raw.get("blob_score") or 0.0),
+            ),
+            1,
+        )
     base_url = str(request.base_url).rstrip("/")
     return {
         "ok": True,
@@ -4367,14 +4503,15 @@ async def get_streamdeck_status(request: Request):
         },
         "ams_slots": ams_slots_out,
         "ai_guard": {
-            "status": str(ai_raw.get("status") or "idle").lower(),
+            "enabled": ai_enabled_now,
+            "status": ai_status_sd,
             "anomaly_score": anom,
-            "spaghetti_score": round(float(ai_raw.get("spaghetti_score") or 0.0), 1),
-            "blob_score": round(float(ai_raw.get("blob_score") or 0.0), 1),
-            "confidence": round(float(ai_raw.get("confidence") or 0.0), 1),
-            "engine": str(ai_raw.get("engine") or "cv_v2"),
-            "checked_at": ai_raw.get("checked_at"),
-            "summary": ai_raw.get("summary") or ai_raw.get("summary_pl") or "",
+            "spaghetti_score": round(float(ai_raw.get("spaghetti_score") or 0.0), 1) if ai_enabled_now else 0.0,
+            "blob_score": round(float(ai_raw.get("blob_score") or 0.0), 1) if ai_enabled_now else 0.0,
+            "confidence": round(float(ai_raw.get("confidence") or 0.0), 1) if ai_enabled_now else 0.0,
+            "engine": str(ai_raw.get("engine") or "cv_v2") if ai_enabled_now else "off",
+            "checked_at": ai_raw.get("checked_at") if ai_enabled_now else None,
+            "summary": (ai_raw.get("summary") or ai_raw.get("summary_pl") or "") if ai_enabled_now else "AI Spaghetti Guard is OFF.",
         },
     }
 
@@ -4647,7 +4784,12 @@ async def api_search_3d_models(
 
 @app.get("/api/models/thangs/{model_id}")
 async def api_inspect_thangs(model_id: str):
-    return await inspect_thangs_model(model_id)
+    try:
+        return await inspect_thangs_model(model_id)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=404 if exc.response.status_code in (400, 404) else 502, detail=f"Thangs model unavailable: {exc.response.status_code}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Thangs lookup error: {exc}")
 
 
 class ModelBookmarkPayload(BaseModel):
@@ -4792,7 +4934,12 @@ async def api_inspect_makerworld(design_id: str):
         spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
     finally:
         await conn.close()
-    return await inspect_makerworld_design(design_id, token, spools, default_cost_kg, energy_rate, avg_watts)
+    try:
+        return await inspect_makerworld_design(design_id, token, spools, default_cost_kg, energy_rate, avg_watts)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=404 if exc.response.status_code in (400, 404) else 502, detail=f"MakerWorld design unavailable: {exc.response.status_code}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"MakerWorld lookup error: {exc}")
 
 
 async def _load_serialized_spools(conn) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
@@ -4875,7 +5022,12 @@ async def api_open_printables_in_studio(payload: PrintablesOpenPayload):
 
 @app.get("/api/models/github/{owner}/{repo}")
 async def api_inspect_github_repo(owner: str, repo: str):
-    return await inspect_github_3d_repo(f"{owner}/{repo}")
+    try:
+        return await inspect_github_3d_repo(f"{owner}/{repo}")
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=404 if exc.response.status_code in (400, 404) else 502, detail=f"GitHub repo unavailable: {exc.response.status_code}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"GitHub lookup error: {exc}")
 
 
 class DirectDownloadOpenPayload(BaseModel):
@@ -5637,11 +5789,18 @@ async def create_client_order(payload: ClientOrderCreatePayload):
 
 @app.patch("/api/orders/{order_id}")
 async def update_client_order_status(order_id: int, payload: ClientOrderPatchPayload):
-    if payload.status not in ("wycenione", "w_druku", "gotowe", "rozliczone"):
-        raise HTTPException(status_code=400, detail="Nieprawidłowy status zlecenia")
+    status_aliases = {
+        "quoted": "wycenione",
+        "printing": "w_druku",
+        "ready": "gotowe",
+        "paid": "rozliczone",
+    }
+    norm_status = status_aliases.get((payload.status or "").strip().lower(), payload.status)
+    if norm_status not in ("wycenione", "w_druku", "gotowe", "rozliczone"):
+        raise HTTPException(status_code=400, detail="Invalid order status")
     conn = await get_db()
     try:
-        await conn.execute("UPDATE client_orders SET status = ? WHERE id = ?", (payload.status, order_id))
+        await conn.execute("UPDATE client_orders SET status = ? WHERE id = ?", (norm_status, order_id))
         await conn.commit()
     finally:
         await conn.close()

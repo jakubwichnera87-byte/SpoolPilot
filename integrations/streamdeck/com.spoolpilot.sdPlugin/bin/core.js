@@ -25,8 +25,8 @@ const {
   renderAiGuardKeySvg,
 } = require("./svg_renderer");
 
-const DEFAULT_SERVER_URL = "http://127.0.0.1:8765";
-const LOCAL_FALLBACK_URL = "http://127.0.0.1:8090";
+const DEFAULT_SERVER_URL = "http://127.0.0.1:8090";
+const LOCAL_FALLBACK_URL = "http://127.0.0.1:8765";
 const DEFAULT_HOLD_MS = 1200;
 
 const ACTION_UUIDS = {
@@ -511,7 +511,7 @@ class SpoolPilotStreamDeckPlugin {
     const candidates = [configured];
     if (
       !this._disablePortFallback &&
-      (configured === "http://127.0.0.1:8765" || configured === "http://localhost:8765") &&
+      (configured === "http://127.0.0.1:8090" || configured === "http://localhost:8090") &&
       !candidates.includes(LOCAL_FALLBACK_URL)
     ) {
       candidates.push(LOCAL_FALLBACK_URL);

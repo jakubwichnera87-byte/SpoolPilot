@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# SpoolPilot v8.1.0 — Safe GitHub Release & Repository Publisher
+# SpoolPilot v8.1.1 — Safe GitHub Release & Repository Publisher
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -93,7 +93,7 @@ print("CLEAN_APK_OK")
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
-Write-Host " 🟢 SpoolPilot v8.1.0 — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
+Write-Host " 🟢 SpoolPilot v8.1.1 — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Green
 
 if (-not $GitExe) {
@@ -155,20 +155,20 @@ if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v8.1.0 (.exe + .apk + .streamDeckPlugin)
+# 4. Opcjonalna publikacja wydania Release v8.1.1 (.exe + .apk + .streamDeckPlugin)
 $sdBuilder = Join-Path $RepoRoot "integrations\streamdeck\build_plugin.py"
-$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin"
+$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin"
 if ((-not (Test-Path $sdPluginFile)) -and (Test-Path $sdBuilder) -and $PyExe) {
     & $PyExe $sdBuilder
 }
 
-$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.1.0.exe"
+$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.1.1.exe"
 if (-not (Test-Path $setupFile)) {
-    $setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.0.0.exe"
+    $setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.1.0.exe"
 }
-$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.1.0.apk"
+$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.1.1.apk"
 if (-not (Test-Path $apkFile)) {
-    $apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.0.0.apk"
+    $apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.1.0.apk"
 }
 
 $releaseAssets = @()
@@ -180,13 +180,13 @@ if ($releaseAssets.Count -gt 0) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
     Write-Host "Wykryte paczki do załączenia:" -ForegroundColor Gray
     $releaseAssets | ForEach-Object { Write-Host "  • $(Split-Path -Leaf $_)" -ForegroundColor Gray }
-    $relAns = Read-Host "Czy utworzyć wydanie v8.1.0 na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
+    $relAns = Read-Host "Czy utworzyć wydanie v8.1.1 na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
     if ($relAns -match '^[tTyY]') {
         if (Test-Path $apkFile) {
             Assert-CleanApkForRelease -ApkPath $apkFile
         }
-        & $GhExe release create "v8.1.0" @releaseAssets --title "SpoolPilot v8.1.0 — Elgato Stream Deck Plugin & Universal Multi-Vendor Command Center" --notes "SpoolPilot v8.1.0 adds the Official Elgato Stream Deck & Stream Deck+ Plugin (SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin) supporting Mini, MK.2, XL, Neo, Plus Encoders/Touch Strip, Mobile & Pedal with 6 live WebSocket actions (Progress & ETA, Nozzle/Bed Temps, Filament Spool/AMS Hex Monitor, Chamber LED, Safe Long-Press Pause/Resume, and 1-Tap AI Spaghetti Guard), alongside Universal Multi-Vendor Printer Drivers (Bambu Lab, Moonraker/Klipper, PrusaLink, OctoPrint)."
-        Write-Host "✅ Utworzono wydanie Release v8.1.0 wraz z paczką .streamDeckPlugin!" -ForegroundColor Green
+        & $GhExe release create "v8.1.1" @releaseAssets --title "SpoolPilot v8.1.1 — Auto-Discovery, Reliable AI Guard Toggle, Full Backup Import/Export & QR Pairing" --notes "SpoolPilot v8.1.1 delivers 30-second LAN Auto-Discovery, built-in 6-language setup micro-guides, instant & restart-persistent AI Spaghetti Guard ON/OFF + Gemini API key tester, full .db/.zip/.json import/export (PC <-> Android), 1-scan PC-to-Android QR pairing, stale server takeover, and unified port 8090."
+        Write-Host "✅ Utworzono wydanie Release v8.1.1!" -ForegroundColor Green
     }
 }
 

@@ -31,14 +31,69 @@ import uvicorn
 import webview
 from PIL import Image, ImageDraw, ImageFont
 
-APP_VERSION = "8.1.0"
+APP_VERSION = "8.1.1"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
+
+
+def _db_has_user_records(db_path: Path) -> bool:
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return False
+    import sqlite3
+
+    try:
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            sp = int(conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0) if "spools" in tables else 0
+            pr = int(conn.execute("SELECT COUNT(*) FROM printers").fetchone()[0] or 0) if "printers" in tables else 0
+            return sp > 0 or pr > 0
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def _maybe_migrate_legacy_appdata(legacy_home: Path, target_home: Path) -> None:
+    """Safely migrates legacy BambuSpoolData DB into SpoolPilotData if target is empty & legacy is populated."""
+    legacy_db = legacy_home / "data" / "bambuspool.db"
+    target_db = target_home / "data" / "bambuspool.db"
+    if not _db_has_user_records(legacy_db):
+        return
+    if _db_has_user_records(target_db):
+        return
+    import shutil
+    import sqlite3
+
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(str(legacy_db), timeout=10.0)
+    dst = sqlite3.connect(str(target_db), timeout=10.0)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    for sub in ("photos", "thumbnails"):
+        src_sub = legacy_home / "data" / sub
+        dst_sub = target_home / "data" / sub
+        if src_sub.is_dir() and not dst_sub.exists():
+            try:
+                shutil.copytree(src_sub, dst_sub)
+            except Exception:
+                pass
+
 
 if getattr(sys, "frozen", False):
     BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     _local_app = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
     _legacy_home = _local_app / "BambuSpoolData"
-    APP_HOME = _legacy_home if (_legacy_home / "data" / "bambuspool.db").is_file() else (_local_app / "SpoolPilotData")
+    _new_home = _local_app / "SpoolPilotData"
+    try:
+        _maybe_migrate_legacy_appdata(_legacy_home, _new_home)
+    except Exception:
+        pass
+    APP_HOME = _new_home if _db_has_user_records(_new_home / "data" / "bambuspool.db") else (
+        _legacy_home if _db_has_user_records(_legacy_home / "data" / "bambuspool.db") else _new_home
+    )
     _exe_dir = Path(sys.executable).resolve().parent
     _portable_candidates = [_exe_dir / "data", _exe_dir.parent / "data", _exe_dir.parent.parent / "data"]
 else:
@@ -245,6 +300,71 @@ class DesktopJsApi:
         return APP_VERSION
 
 
+def inspect_running_backend(port: int) -> tuple[str | None, str | None]:
+    """Queries /openapi.json on localhost:port and returns (title, version) if reachable."""
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/openapi.json", timeout=1.5)
+        if r.status_code == 200:
+            info = (r.json() or {}).get("info") or {}
+            return str(info.get("title") or ""), str(info.get("version") or "")
+    except Exception:
+        pass
+    return None, None
+
+
+def _terminate_stale_server_on_port(port: int) -> bool:
+    """Finds and terminates a stale SpoolPilot/BambuSpool/python listener holding localhost:port."""
+    if sys.platform != "win32":
+        return False
+    my_pid = os.getpid()
+    pids: set[int] = set()
+    try:
+        out = subprocess.check_output(
+            ["netstat", "-ano", "-p", "TCP"],
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=4.0,
+        )
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{port}"):
+                try:
+                    pid = int(parts[4])
+                    if pid > 4 and pid != my_pid:
+                        pids.add(pid)
+                except ValueError:
+                    pass
+    except Exception:
+        return False
+
+    killed_any = False
+    for pid in pids:
+        try:
+            proc_info = subprocess.check_output(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=3.0,
+            ).lower()
+            if any(k in proc_info for k in ("spoolpilot", "bambuspool", "python")):
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    timeout=5.0,
+                )
+                killed_any = True
+        except Exception:
+            continue
+    if killed_any:
+        for _ in range(25):
+            if not is_port_open(port):
+                return True
+            time.sleep(0.15)
+    return killed_any and not is_port_open(port)
+
+
 class DesktopController:
     def __init__(self, start_minimized: bool = False) -> None:
         self.start_minimized = start_minimized
@@ -261,12 +381,26 @@ class DesktopController:
 
     def ensure_backend_running(self) -> None:
         if is_port_open(PORT):
-            logging.info("Existing BambuSpool backend detected on port %d — attaching desktop UI.", PORT)
-            return
+            run_title, run_ver = inspect_running_backend(PORT)
+            if run_title == "SpoolPilot" and run_ver == APP_VERSION:
+                logging.info("Matching SpoolPilot v%s backend already running on port %d — attaching UI.", APP_VERSION, PORT)
+                return
+            logging.warning(
+                "Stale backend detected on port %d (title=%r, version=%r != %r) — replacing with fresh v%s server.",
+                PORT,
+                run_title,
+                run_ver,
+                APP_VERSION,
+                APP_VERSION,
+            )
+            _terminate_stale_server_on_port(PORT)
+            if is_port_open(PORT):
+                logging.warning("Port %d still busy after takeover attempt; attaching to existing listener.", PORT)
+                return
         self.owns_server = True
         cfg = uvicorn.Config(fastapi_app, host="0.0.0.0", port=PORT, log_config=None, access_log=False)
         self.uvicorn_server = uvicorn.Server(cfg)
-        t = threading.Thread(target=self.uvicorn_server.run, name="bambuspool-uvicorn", daemon=True)
+        t = threading.Thread(target=self.uvicorn_server.run, name="spoolpilot-uvicorn", daemon=True)
         t.start()
         for _ in range(40):
             if is_port_open(PORT):

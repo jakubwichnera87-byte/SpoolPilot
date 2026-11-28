@@ -1,8 +1,19 @@
-# 🟢 SpoolPilot v8.1 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
+# 🟢 SpoolPilot v8.1.1 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
 
 > 🌐 **Języki:** 🇬🇧 **[English README (Default)](README.md)** | 🇵🇱 **Polski Przewodnik** | 📖 **[Pełna Dokumentacja Techniczna (docs/DOKUMENTACJA_PL.md)](docs/DOKUMENTACJA_PL.md)**
 
-**SpoolPilot v8.1** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Wydanie **v8.1** dodaje oficjalną wtyczkę **Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`)** oraz zachowuje **100% kompatybilności wstecznej** z istniejącą bazą `data/bambuspool.db`:
+**SpoolPilot v8.1.1** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Zawiera **30-sekundowe auto-skanowanie Wi-Fi LAN**, wbudowane mikro-poradniki konfiguracji (6 języków), natychmiastowy przełącznik **AI Spaghetti Guard ON/OFF + tester klucza Gemini API**, pełny **import/eksport kopii `.db`/`.zip`/`.json` (PC ↔ Android)**, **parowanie telefonu 1 skanem QR** oraz oficjalną wtyczkę **Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`)** na zunifikowanym porcie `8090`:
+
+## ⚡ 30-Sekundowy Przewodnik Podłączenia Drukarki
+
+Otwórz **Ustawienia → + Dodaj drukarkę** i kliknij **🔍 Auto-Skanuj lokalne Wi-Fi** (2–3 sekundowy skan *tylko do odczytu* automatycznie wykrywa drukarki w sieci domowej — kliknij **Użyj tej drukarki**, aby uzupełnić IP, port i model):
+
+1. **Bambu Lab (`A1 Mini / A1 / P1P / P1S / X1C / X1E / H2D`):** Na ekranie drukarki otwórz **Ustawienia → WLAN** (spisz IP i 8-znakowy Access Code) lub kliknij **☁️ Bambu Cloud**, następnie **🔌 Testuj połączenie**.
+2. **Klipper / Moonraker (`Creality K1/K1C/K2 Plus/Ender-3 V3 KE`, `Voron`, `Elegoo Neptune 4`, `QIDI`, `Sovol SV08`):** Kliknij **🔍 Auto-Skanuj Wi-Fi** lub wpisz IP z Mainsail/Fluidd + port **`7125`** (w Creality K1/K2 włącz Moonraker przez Helper Script).
+3. **PrusaLink (`Prusa MK4/MK4S/CORE One/XL/MINI+`):** Na ekranie Prusa otwórz **Ustawienia → Sieć → PrusaLink** i przepisz IP (port **`80`**) oraz Klucz API lub hasło Digest.
+4. **OctoPrint (`Ender-3 / CR-10 / Anycubic / Marlin`):** W OctoPrint otwórz **Settings → API**, skopiuj **Application Key**, wpisz IP i port **`5000`** (lub **`80`** na OctoPi).
+
+---
 
 - **🎛️ Oficjalna Wtyczka Elgato Stream Deck (`com.spoolpilot.sdPlugin`):**
   - Obsługuje **wszystkie modele Stream Deck** na Windows i macOS: **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (pokrętła Encoder + ekran dotykowy Touch Strip)**, **Mobile** oraz **Pedal**.
