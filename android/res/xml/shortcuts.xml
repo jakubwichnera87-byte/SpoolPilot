@@ -10,7 +10,7 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.bambuspool"
             android:targetClass="app.bambuspool.MainActivity"
-            android:data="bambuspool://tab/live" />
+            android:data="spoolpilot://tab/live" />
     </shortcut>
     <shortcut
         android:shortcutId="sc_search"
@@ -22,7 +22,7 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.bambuspool"
             android:targetClass="app.bambuspool.MainActivity"
-            android:data="bambuspool://tab/search" />
+            android:data="spoolpilot://tab/search" />
     </shortcut>
     <shortcut
         android:shortcutId="sc_quote"
@@ -34,7 +34,7 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.bambuspool"
             android:targetClass="app.bambuspool.MainActivity"
-            android:data="bambuspool://tab/quote" />
+            android:data="spoolpilot://tab/quote" />
     </shortcut>
     <shortcut
         android:shortcutId="sc_spools"
@@ -46,6 +46,6 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.bambuspool"
             android:targetClass="app.bambuspool.MainActivity"
-            android:data="bambuspool://tab/spools" />
+            android:data="spoolpilot://tab/spools" />
     </shortcut>
 </shortcuts>

@@ -1731,11 +1731,12 @@ function renderDashboard(data) {
   $("#nav-spools-count").textContent = data.spools.length;
   $("#nav-prints-count").textContent = data.stats.total_prints;
   if (data.lan_base_url) {
-    $("#apk-lan-url").textContent = `${data.lan_base_url}/download/apk`;
+    $("#apk-lan-url").textContent = data.lan_base_url;
     if ($("#apk-qr-img") && !$("#apk-qr-img").dataset.loaded) {
       api("/api/downloads/info").then((dl) => {
-        if (dl.apk_qr_data_uri && $("#apk-qr-img")) {
-          $("#apk-qr-img").src = dl.apk_qr_data_uri;
+        const qrSrc = dl.pair_qr_data_uri || dl.apk_qr_data_uri;
+        if (qrSrc && $("#apk-qr-img")) {
+          $("#apk-qr-img").src = qrSrc;
           $("#apk-qr-img").dataset.loaded = "1";
         }
       }).catch(() => {});
@@ -4960,15 +4961,73 @@ async function recalculateQuoteLive() {
   } catch (_) {}
 }
 
-/* QR / NFC Modal */
+/* QR / NFC Modal & Android QR Pairing Modal */
 window.openQrModal = async (spoolId) => {
+  const pl = isPlLang();
   const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
   const res = await api(`/api/spools/${spoolId}/qr`);
-  $("#qr-modal-title").textContent = sp ? `🏷️ ${sp.material} ${sp.color_name}` : `🏷️ Szpula #${spoolId}`;
+  $("#qr-modal-title").textContent = sp ? `🏷️ ${sp.material} ${sp.color_name}` : `🏷️ ${pl ? "Szpula" : "Spool"} #${spoolId}`;
   $("#qr-modal-img").src = res.qr_data_uri;
   $("#qr-modal-url").value = res.quick_url;
+  if ($("#qr-modal-deep")) {
+    $("#qr-modal-deep").value = res.nfc_deep_link || `spoolpilot://spool/${spoolId}`;
+  }
   $("#qr-open-quick-link").href = `/s/${spoolId}`;
   openModal("modal-qr");
+};
+
+let _lastPairInfo = null;
+let _pairModalMode = "pair";
+
+function _renderPairModalView() {
+  if (!_lastPairInfo) return;
+  const pl = isPlLang();
+  const isApk = _pairModalMode === "apk";
+  $("#pair-modal-title").textContent = pl ? "📱 Połącz SpoolPilot Android przez Kod QR" : "📱 Pair SpoolPilot Android via QR";
+  $("#btn-pair-mode-link").className = `btn ${!isApk ? "btn-primary" : "btn-secondary"} btn-sm`;
+  $("#btn-pair-mode-link").textContent = pl ? "🔗 1. Paruj aplikację z PC" : "🔗 1. Pair App with PC";
+  $("#btn-pair-mode-apk").className = `btn ${isApk ? "btn-primary" : "btn-secondary"} btn-sm`;
+  $("#btn-pair-mode-apk").textContent = pl ? "📥 2. Pobierz APK" : "📥 2. Download APK";
+  $("#btn-copy-pair-url").textContent = pl ? "📋 Kopiuj link" : "📋 Copy Link";
+  $("#btn-rotate-pair-token").textContent = pl ? "🔄 Nowy kod QR" : "🔄 Reset QR Token";
+  $("#btn-rotate-pair-token").classList.toggle("hidden", isApk);
+
+  if (isApk) {
+    $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
+    $("#pair-modal-desc").innerHTML = pl
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v8.1.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v8.1.0.apk</strong> directly from this PC over Wi-Fi:";
+    $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
+  } else {
+    $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
+    $("#pair-modal-desc").innerHTML = pl
+      ? "Otwórz <strong>SpoolPilot</strong> na telefonie i kliknij <strong>📷 Skanuj QR</strong> (lub zeskanuj zwykłym aparatem telefonu) — Wi-Fi LAN, Tailscale, drukarki i szpule zsynchronizują się automatycznie!"
+      : "Open <strong>SpoolPilot</strong> on your phone and tap <strong>📷 Scan QR</strong> (or scan with your phone camera) — Wi-Fi LAN, Tailscale, printers &amp; spools configure automatically!";
+    const tsRow = _lastPairInfo.tailscale_url
+      ? `<div style="margin-top:4px;color:#c4b5fd">🛡️ Tailscale VPN: <strong>${esc(_lastPairInfo.tailscale_url)}</strong></div>`
+      : `<div style="margin-top:4px;opacity:0.75">🛡️ Tailscale VPN: ${pl ? "opcjonalnie (brak aktywnego 100.x.y.z)" : "optional (not detected)"}</div>`;
+    $("#pair-modal-urls").innerHTML = `
+      <div>🏠 Wi-Fi LAN: <strong>${esc(_lastPairInfo.lan_url)}</strong></div>
+      ${tsRow}
+      <div style="margin-top:4px;color:#86efac">🖨️ ${esc(_lastPairInfo.printer_name || "SpoolPilot")} • 🧵 ${Number(_lastPairInfo.spools_count || 0)} ${pl ? "szpul" : "spools"}</div>
+    `;
+  }
+}
+
+window.switchPairModalMode = (mode) => {
+  _pairModalMode = mode === "apk" ? "apk" : "pair";
+  _renderPairModalView();
+};
+
+window.openPairPhoneModal = async (defaultMode = "pair") => {
+  _pairModalMode = defaultMode === "apk" ? "apk" : "pair";
+  try {
+    _lastPairInfo = await api("/api/mobile/pair-info");
+    _renderPairModalView();
+    openModal("modal-pair-phone");
+  } catch (err) {
+    toast(err.message || "QR Pairing error", "error");
+  }
 };
 
 /* Prints History */
@@ -5864,8 +5923,29 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   $("#btn-copy-nfc-url").addEventListener("click", async () => {
-    await navigator.clipboard.writeText($("#qr-modal-url").value);
-    toast(isPlLang() ? "📋 Skopiowano link NFC! Wklej go jako rekord URI w NFC Tools." : "📋 Copied NFC URI! Paste it as a URI record in NFC Tools.");
+    const val = ($("#qr-modal-deep")?.value || $("#qr-modal-url").value || "").trim();
+    await navigator.clipboard.writeText(val);
+    toast(isPlLang() ? "📋 Skopiowano link SpoolPilot! Wklej go jako rekord URI w NFC Tools." : "📋 Copied SpoolPilot URI! Paste it as a URI record in NFC Tools.");
+  });
+
+  $("#btn-copy-pair-url")?.addEventListener("click", async () => {
+    if (!_lastPairInfo) return;
+    const target = _pairModalMode === "apk" ? _lastPairInfo.apk_url : _lastPairInfo.pair_url;
+    await navigator.clipboard.writeText(target || "");
+    toast(isPlLang() ? "📋 Skopiowano link parowania!" : "📋 Copied pairing link!");
+  });
+
+  $("#btn-rotate-pair-token")?.addEventListener("click", async () => {
+    try {
+      _lastPairInfo = await api("/api/mobile/pair-rotate", { method: "POST" });
+      if ($("#apk-qr-img") && _lastPairInfo.qr_data_uri) {
+        $("#apk-qr-img").src = _lastPairInfo.qr_data_uri;
+      }
+      _renderPairModalView();
+      toast(isPlLang() ? "🔄 Wygenerowano nowy bezpieczny kod QR parowania!" : "🔄 Generated a new secure pairing QR token!");
+    } catch (err) {
+      toast(err.message, "error");
+    }
   });
 
 window.reopenPrintInStudio = async (printId) => {

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.bambuspool"
-    android:versionCode="80"
-    android:versionName="8.0.0">
+    android:versionCode="81"
+    android:versionName="8.1.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -13,10 +13,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- Android 11+ (API 30+) package visibility for 1-tap launch of official Bambu Handy -->
     <queries>
@@ -62,7 +65,7 @@
                 <data android:scheme="bambuspool" />
             </intent-filter>
 
-            <!-- QR / NFC HTTP quick-spool URL: http://<ip>:8090/s/<id> -->
+            <!-- QR / NFC HTTP quick-spool & PC Pairing URLs: http://<ip>:8090/s/<id> and /pair -->
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <action android:name="android.intent.action.VIEW" />
@@ -70,6 +73,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" android:host="*" android:pathPrefix="/s/" />
                 <data android:scheme="https" android:host="*" android:pathPrefix="/s/" />
+                <data android:scheme="http" android:host="*" android:pathPrefix="/pair" />
+                <data android:scheme="https" android:host="*" android:pathPrefix="/pair" />
             </intent-filter>
         </activity>
 

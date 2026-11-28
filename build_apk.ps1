@@ -182,7 +182,7 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "Step 7a failed: keytool exited with code $LASTEXITCODE" }
 }
 
-$outApk = "$appDir\dist\SpoolPilot-v8.0.0.apk"
+$outApk = "$appDir\dist\SpoolPilot-v8.1.0.apk"
 & "$bt\apksigner.bat" sign `
     --ks "$keystore" `
     --ks-pass "pass:bambuspool123" `
@@ -190,6 +190,7 @@ $outApk = "$appDir\dist\SpoolPilot-v8.0.0.apk"
     --out "$outApk" `
     "$work\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7b failed: apksigner sign exited with code $LASTEXITCODE" }
+Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.0.0.apk" -Force
 Copy-Item -Path "$outApk" -Destination "$appDir\dist\BambuSpool-Android.apk" -Force
 
 $verifyLines = & "$bt\apksigner.bat" verify --verbose "$outApk"
@@ -201,7 +202,7 @@ $verifyLines | Select-Object -First 8
 import json, os, zipfile
 from pathlib import Path
 app_dir = Path(os.environ["PYTHONPATH"]).resolve()
-apk_path = app_dir / "dist" / "SpoolPilot-v8.0.0.apk"
+apk_path = app_dir / "dist" / "SpoolPilot-v8.1.0.apk"
 embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
 with zipfile.ZipFile(apk_path, "r") as zf:
     names = set(zf.namelist())

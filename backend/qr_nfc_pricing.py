@@ -18,9 +18,34 @@ def get_local_lan_ip() -> str:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127.") and not ip.startswith("100."):
+                return ip
     except Exception:
-        return "127.0.0.1"
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            cand = str(info[4][0])
+            if cand.startswith(("192.168.", "10.", "172.")):
+                return cand
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
+def get_tailscale_ip() -> str:
+    """Detects an active Tailscale VPN IPv4 address (100.64.0.0/10) on the host if present."""
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            cand = str(info[4][0])
+            parts = cand.split(".")
+            if len(parts) == 4 and parts[0] == "100":
+                second = int(parts[1])
+                if 64 <= second <= 127:
+                    return cand
+    except Exception:
+        pass
+    return ""
 
 
 def _safe_hex_color(raw: Any, fallback: str = "#00AE42") -> str:
@@ -153,48 +178,70 @@ def calculate_print_quote(
     }
 
 
-def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str) -> str:
+def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str, lang: str = "en") -> str:
+    is_pl = str(lang or "en").strip().lower() == "pl"
     cards_html = []
     safe_host = host_url.rstrip("/")
     for sp in spools:
         sid = int(sp["id"])
         quick_url = f"{safe_host}/s/{sid}"
+        deep_uri = f"spoolpilot://spool/{sid}"
         qr_uri = make_qr_data_uri(quick_url)
         dr = sp.get("drying") or {}
-        esc_brand = html.escape(str(sp.get("brand") or "Bambu Lab"), quote=True)
+        esc_brand = html.escape(str(sp.get("brand") or "SpoolPilot"), quote=True)
         esc_mat = html.escape(str(sp.get("material") or "PLA"), quote=True)
         esc_sub = html.escape(str(sp.get("subtype") or ""), quote=True)
         esc_col = html.escape(str(sp.get("color_name") or ""), quote=True)
         esc_url = html.escape(quick_url, quote=True)
+        esc_deep = html.escape(deep_uri, quote=True)
         safe_hex = _safe_hex_color(sp.get("hex"))
         core_w = float(sp.get("core_weight") or 250.0)
         rec_c = int(dr.get("recommended_temp_c") or 55)
         rec_h = float(dr.get("recommended_hours") or 6.0)
+        tare_lbl = "Tara pustej rolki" if is_pl else "Empty spool tare"
+        dry_lbl = "Suszenie" if is_pl else "Drying"
 
         cards_html.append(
             f"""
             <div class="label-card">
               <img class="qr" src="{qr_uri}" alt="QR" />
               <div class="info">
-                <div class="brand">{esc_brand} • #{sid}</div>
+                <div class="brand">🟢 SpoolPilot • {esc_brand} • #{sid}</div>
                 <div class="mat">
                   <span class="swatch" style="background:{safe_hex}"></span>
                   {esc_mat} {esc_sub}
                 </div>
                 <div class="col">{esc_col}</div>
-                <div class="meta">Tara pustej rolki: <strong>{core_w:.0f} g</strong></div>
-                <div class="meta">Suszenie: <strong>{rec_c}°C / {rec_h:.0f}h</strong></div>
-                <div class="nfc-hint">NFC URI: <code>{esc_url}</code></div>
+                <div class="meta">{tare_lbl}: <strong>{core_w:.0f} g</strong></div>
+                <div class="meta">{dry_lbl}: <strong>{rec_c}°C / {rec_h:.0f}h</strong></div>
+                <div class="nfc-hint">QR: <code>{esc_url}</code><br>NFC: <code>{esc_deep}</code></div>
               </div>
             </div>
             """
         )
 
+    page_title = (
+        "SpoolPilot — Etykiety QR i NFC na szpule i worki"
+        if is_pl
+        else "SpoolPilot — Printable Spool QR & NFC Labels"
+    )
+    hdr_title = (
+        "🏷️ SpoolPilot — Arkusz naklejek QR + adresy do tagów NFC (NTAG213 / NTAG215)"
+        if is_pl
+        else "🏷️ SpoolPilot — Printable Spool QR Stickers & NFC Tag URIs (NTAG213 / NTAG215)"
+    )
+    hdr_sub = (
+        "Naklej na szpulę lub worek próżniowy • Zeskanuj w aplikacji SpoolPilot Android (lub aparatem telefonu / NFC)"
+        if is_pl
+        else "Stick onto spools or vacuum bags • Scan in the SpoolPilot Android app, phone camera, or NFC tag"
+    )
+    print_btn = "🖨️ Drukuj etykiety" if is_pl else "🖨️ Print Labels"
+
     return f"""<!DOCTYPE html>
-<html lang="pl">
+<html lang="{'pl' if is_pl else 'en'}">
 <head>
 <meta charset="UTF-8">
-<title>BambuSpool — Etykiety QR i NFC na szpule i worki</title>
+<title>{page_title}</title>
 <style>
   body {{ font-family: Segoe UI, Arial, sans-serif; margin: 18px; color: #111; background: #f8fafc; }}
   .toolbar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding: 12px 16px; background: #0f172a; color: #fff; border-radius: 10px; }}
@@ -207,7 +254,7 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str)
   .swatch {{ width: 14px; height: 14px; border-radius: 50%; border: 1px solid #333; display: inline-block; }}
   .col {{ font-size: 13px; font-weight: 600; margin-bottom: 4px; }}
   .meta {{ font-size: 11px; color: #334155; }}
-  .nfc-hint {{ font-size: 9.5px; color: #64748b; margin-top: 3px; word-break: break-all; }}
+  .nfc-hint {{ font-size: 9.5px; color: #64748b; margin-top: 3px; word-break: break-all; line-height: 1.35; }}
   @media print {{
     body {{ background: #fff; margin: 0; }}
     .toolbar {{ display: none; }}
@@ -217,30 +264,34 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str)
 <body>
   <div class="toolbar">
     <div>
-      <strong>🏷️ Arkusz naklejek QR + adresy do tagów NFC (NTAG213 / NTAG215)</strong>
-      <div style="font-size:12px;opacity:0.8">Naklej na szpulę lub worek próżniowy • Zeskanuj telefonem lub zapisz link w aplikacji NFC Tools / BambuSpool APK</div>
+      <strong>{hdr_title}</strong>
+      <div style="font-size:12px;opacity:0.8">{hdr_sub}</div>
     </div>
-    <button class="btn" onclick="window.print()">🖨️ Drukuj etykiety</button>
+    <button class="btn" onclick="window.print()">{print_btn}</button>
   </div>
   <div class="grid">{''.join(cards_html)}</div>
 </body>
 </html>"""
 
 
-def render_quick_spool_nfc_page(spool: dict[str, Any], slots: list[dict[str, Any]] | None = None) -> str:
+def render_quick_spool_nfc_page(
+    spool: dict[str, Any], slots: list[dict[str, Any]] | None = None, lang: str = "en"
+) -> str:
+    is_pl = str(lang or "en").strip().lower() == "pl"
     dr = spool.get("drying") or {}
     sid = int(spool["id"])
-    esc_brand = html.escape(str(spool.get("brand") or "Bambu Lab"), quote=True)
+    esc_brand = html.escape(str(spool.get("brand") or "SpoolPilot"), quote=True)
     esc_mat = html.escape(str(spool.get("material") or "PLA"), quote=True)
     esc_sub = html.escape(str(spool.get("subtype") or ""), quote=True)
     esc_col = html.escape(str(spool.get("color_name") or ""), quote=True)
-    esc_dry_lbl = html.escape(str(dr.get("label_pl") or ""), quote=True)
+    esc_dry_lbl = html.escape(str((dr.get("label_pl") if is_pl else dr.get("label")) or dr.get("label_pl") or ""), quote=True)
     safe_hex = _safe_hex_color(spool.get("hex"))
     rem_g = float(spool.get("remaining_g") or 0.0)
     core_w = float(spool.get("core_weight") or 250.0)
     gross_est = round(float(spool.get("gross_estimate_g") or (rem_g + core_w)))
     rec_h = float(dr.get("recommended_hours") or 8.0)
     rec_c = int(dr.get("recommended_temp_c") or 65)
+    app_deep_link = f"spoolpilot://spool/{sid}"
 
     slot_buttons_html: list[str] = []
     if slots:
@@ -256,20 +307,43 @@ def render_quick_spool_nfc_page(spool: dict[str, Any], slots: list[dict[str, Any
                 f'<button class="btn"{span_style} onclick="assignTo({ams_id}, {slot_id}, {js_lbl})">{esc_lbl}</button>'
             )
     else:
+        ext_txt = "Zamontowana / Zewnętrzna" if is_pl else "Mounted / External Spool"
         slot_buttons_html = [
             '<button class="btn" onclick="assignTo(0, 0, \'AMS A1\')">AMS A1</button>',
             '<button class="btn" onclick="assignTo(0, 1, \'AMS A2\')">AMS A2</button>',
             '<button class="btn" onclick="assignTo(0, 2, \'AMS A3\')">AMS A3</button>',
             '<button class="btn" onclick="assignTo(0, 3, \'AMS A4\')">AMS A4</button>',
-            '<button class="btn" style="grid-column: span 2" onclick="assignTo(255, 0, \'Zewnętrzna\')">Szpula Zewnętrzna</button>',
+            f'<button class="btn" style="grid-column: span 2" onclick="assignTo(255, 0, \'{ext_txt}\')">{ext_txt}</button>',
         ]
 
+    txt_open_app = "📲 Otwórz w aplikacji SpoolPilot Android" if is_pl else "📲 Open in SpoolPilot Android App"
+    txt_dried = (
+        f"🔥 Właśnie wyjąłem z suszarki ({rec_h:.0f}h / {rec_c}°C)"
+        if is_pl
+        else f"🔥 Just Dried ({rec_h:.0f}h / {rec_c}°C)"
+    )
+    txt_weigh = (
+        f"⚖️ Zważ teraz na wadze (tara {core_w:.0f} g)"
+        if is_pl
+        else f"⚖️ Weigh on Kitchen Scale (tare {core_w:.0f} g)"
+    )
+    txt_assign_hdr = "🎯 Załaduj jednym dotknięciem do slotu:" if is_pl else "🎯 1-Tap Assign to Slot / Printer:"
+    txt_back = "← Otwórz pełny panel SpoolPilot" if is_pl else "← Open Full SpoolPilot Dashboard"
+    txt_weigh_prompt = (
+        f"Wpisz wagę CAŁEJ szpuli na wadze (brutto z rolką {core_w:.0f}g):"
+        if is_pl
+        else f"Enter GROSS spool weight on scale (including {core_w:.0f}g empty reel):"
+    )
+    txt_dried_ok = "✅ Zapisano świeże suszenie!" if is_pl else "✅ Fresh drying recorded!"
+    txt_weigh_ok = "✅ Zaktualizowano stan:" if is_pl else "✅ Net weight updated:"
+    txt_assign_ok = "🎯 Przypisano szpulę do:" if is_pl else "🎯 Assigned spool to:"
+
     return f"""<!DOCTYPE html>
-<html lang="pl">
+<html lang="{'pl' if is_pl else 'en'}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{esc_mat} {esc_col} — Szybka Akcja NFC/QR</title>
+<title>SpoolPilot • {esc_mat} {esc_col} (#{sid})</title>
 <style>
   body {{ font-family: -apple-system, Segoe UI, sans-serif; background: #0a0e13; color: #eef2f7; padding: 18px; max-width: 460px; margin: 0 auto; }}
   .card {{ background: #131a24; border: 1px solid #243144; border-radius: 18px; padding: 20px; text-align: center; }}
@@ -277,8 +351,9 @@ def render_quick_spool_nfc_page(spool: dict[str, Any], slots: list[dict[str, Any
   h1 {{ font-size: 1.25rem; margin: 0 0 4px; }}
   .rem {{ font-size: 2rem; font-weight: 800; color: #4ade80; margin: 10px 0 4px; }}
   .muted {{ color: #8b9bb0; font-size: 0.85rem; }}
-  .btn {{ display: block; width: 100%; padding: 14px; margin-top: 10px; border-radius: 12px; border: 1px solid #2a3a50; background: #1a2332; color: #fff; font-size: 0.96rem; font-weight: 700; cursor: pointer; }}
+  .btn {{ display: block; width: 100%; box-sizing: border-box; text-decoration: none; padding: 14px; margin-top: 10px; border-radius: 12px; border: 1px solid #2a3a50; background: #1a2332; color: #fff; font-size: 0.96rem; font-weight: 700; cursor: pointer; }}
   .btn-primary {{ background: #00ae42; border-color: #00ae42; }}
+  .btn-app {{ background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.55); color: #7dd3fc; }}
   .slots {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }}
   .slots button {{ padding: 11px 6px; font-size: 0.82rem; margin: 0; }}
   .msg {{ margin-top: 12px; color: #4ade80; font-weight: 700; min-height: 22px; }}
@@ -287,25 +362,27 @@ def render_quick_spool_nfc_page(spool: dict[str, Any], slots: list[dict[str, Any
 <body>
   <div class="card">
     <div class="ring"></div>
-    <div class="muted">🏷️ Szpula #{sid} • {esc_brand}</div>
+    <div class="muted">🟢 SpoolPilot • #{sid} • {esc_brand}</div>
     <h1>{esc_mat} {esc_sub} — {esc_col}</h1>
     <div class="rem" id="rem-val">{rem_g:.0f} g</div>
     <div class="muted" id="dry-lbl">{esc_dry_lbl}</div>
 
+    <a class="btn btn-app" href="{app_deep_link}">{txt_open_app}</a>
+
     <button class="btn btn-primary" onclick="justDried()">
-      🔥 Właśnie wyjąłem z suszarki ({rec_h:.0f}h / {rec_c}°C)
+      {txt_dried}
     </button>
     <button class="btn" onclick="weighNow()">
-      ⚖️ Zważ teraz na wadze (tara {core_w:.0f} g)
+      {txt_weigh}
     </button>
 
-    <div class="muted" style="margin-top:16px;font-weight:700">🎯 Załaduj jednym dotknięciem do slotu:</div>
+    <div class="muted" style="margin-top:16px;font-weight:700">{txt_assign_hdr}</div>
     <div class="slots">
       {''.join(slot_buttons_html)}
     </div>
 
     <div id="msg" class="msg"></div>
-    <a href="/" style="display:inline-block;margin-top:14px;color:#38bdf8;text-decoration:none;font-size:0.85rem">← Otwórz pełny panel BambuSpool</a>
+    <a href="/" style="display:inline-block;margin-top:14px;color:#38bdf8;text-decoration:none;font-size:0.85rem">{txt_back}</a>
   </div>
 <script>
 const sid = {sid};
@@ -316,21 +393,21 @@ const coreW = {core_w};
 async function justDried() {{
   const r = await fetch(`/api/spools/${{sid}}/dry`, {{
     method: 'POST', headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{ duration_hours: recH, temp_c: recC, notes: 'Szybki zapis z tagu NFC/QR' }})
+    body: JSON.stringify({{ duration_hours: recH, temp_c: recC, notes: 'QR/NFC Quick Action' }})
   }}).then(x => x.json());
-  document.getElementById('dry-lbl').textContent = r.drying.label_pl;
-  document.getElementById('msg').textContent = '✅ Zapisano świeże suszenie!';
+  document.getElementById('dry-lbl').textContent = (r.drying && (r.drying.label || r.drying.label_pl)) || '';
+  document.getElementById('msg').textContent = {json.dumps(txt_dried_ok)};
 }}
 
 async function weighNow() {{
-  const g = prompt(`Wpisz wagę CAŁEJ szpuli na wadze (brutto z rolką ${{coreW}}g):`, '{gross_est}');
+  const g = prompt({json.dumps(txt_weigh_prompt)}, '{gross_est}');
   if (!g) return;
   const r = await fetch(`/api/spools/${{sid}}/weigh`, {{
     method: 'POST', headers: {{'Content-Type': 'application/json'}},
     body: JSON.stringify({{ gross_weight_g: Number(g), core_weight_g: coreW }})
   }}).then(x => x.json());
   document.getElementById('rem-val').textContent = Math.round(r.remaining_g) + ' g';
-  document.getElementById('msg').textContent = `✅ Zaktualizowano stan: ${{r.remaining_g.toFixed(1)}} g netto!`;
+  document.getElementById('msg').textContent = {json.dumps(txt_weigh_ok)} + ' ' + r.remaining_g.toFixed(1) + ' g!';
 }}
 
 async function assignTo(amsId, slotId, label) {{
@@ -338,8 +415,92 @@ async function assignTo(amsId, slotId, label) {{
     method: 'POST', headers: {{'Content-Type': 'application/json'}},
     body: JSON.stringify({{ ams_id: amsId, slot_id: slotId, spool_id: sid, manual_lock: {'false' if spool.get('is_rfid') else 'true'} }})
   }});
-  document.getElementById('msg').textContent = `🎯 Przypisano szpulę do: ${{label}}!`;
+  document.getElementById('msg').textContent = {json.dumps(txt_assign_ok)} + ' ' + label + '!';
 }}
+</script>
+</body>
+</html>"""
+
+
+def render_mobile_pair_landing_page(
+    lan_url: str,
+    tailscale_url: str,
+    pair_token: str,
+    printer_name: str = "3D Printer",
+    spools_count: int = 0,
+    lang: str = "en",
+) -> str:
+    """Renders the 1-tap Mobile QR Pairing landing page when scanned with Android's system camera."""
+    from urllib.parse import urlencode
+
+    is_pl = str(lang or "en").strip().lower() == "pl"
+    qs = urlencode({"lan": lan_url, "ts": tailscale_url or "", "t": pair_token})
+    deep_link = f"spoolpilot://pair?{qs}"
+    intent_link = f"intent://pair?{qs}#Intent;scheme=spoolpilot;package=app.bambuspool;end"
+
+    esc_pr = html.escape(printer_name or "SpoolPilot PC", quote=True)
+    esc_lan = html.escape(lan_url, quote=True)
+    esc_ts = html.escape(tailscale_url, quote=True) if tailscale_url else ""
+
+    hdr = "📱 Parowanie SpoolPilot Android z PC" if is_pl else "📱 Pair SpoolPilot Android with PC"
+    sub = (
+        f"Wykryto serwer PC: <strong>{esc_pr}</strong> • Szpule w magazynie: <strong>{spools_count}</strong>"
+        if is_pl
+        else f"PC Server detected: <strong>{esc_pr}</strong> • Spools in inventory: <strong>{spools_count}</strong>"
+    )
+    btn_pair = "⚡ Połącz automatycznie w aplikacji SpoolPilot" if is_pl else "⚡ Connect Automatically in SpoolPilot App"
+    btn_apk = (
+        "📥 Nie masz jeszcze aplikacji? Pobierz SpoolPilot APK"
+        if is_pl
+        else "📥 Need the app? Download SpoolPilot APK"
+    )
+    hint = (
+        "Jeśli aplikacja SpoolPilot jest już zainstalowana na telefonie, otworzy się automatycznie i pobierze pełną konfigurację drukarek, szpul oraz sieci."
+        if is_pl
+        else "If SpoolPilot is installed on your phone, it will open automatically and import your printers, spools, and network settings."
+    )
+
+    ts_line = f"<div style='margin-top:4px;color:#c4b5fd'>🛡️ Tailscale VPN: <code>{esc_ts}</code></div>" if esc_ts else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="{'pl' if is_pl else 'en'}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SpoolPilot — QR Pairing</title>
+<style>
+  body {{ font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: #090d14; color: #f8fafc; padding: 20px; max-width: 460px; margin: 0 auto; }}
+  .card {{ background: #131b26; border: 1.5px solid rgba(0,174,66,0.55); border-radius: 20px; padding: 22px; text-align: center; box-shadow: 0 18px 40px rgba(0,0,0,0.45); }}
+  .logo {{ width: 64px; height: 64px; border-radius: 18px; background: rgba(0,174,66,0.18); border: 2px solid #00ae42; display: flex; align-items: center; justify-content: center; font-size: 30px; margin: 0 auto 12px; }}
+  h1 {{ font-size: 1.2rem; margin: 0 0 8px; }}
+  .muted {{ color: #94a3b8; font-size: 0.86rem; line-height: 1.45; }}
+  .net-box {{ background: #0c1118; border: 1px solid #1e293b; border-radius: 12px; padding: 10px 12px; margin: 14px 0; font-size: 0.8rem; color: #86efac; word-break: break-all; }}
+  .btn {{ display: block; width: 100%; box-sizing: border-box; text-decoration: none; padding: 14px 16px; margin-top: 10px; border-radius: 12px; font-weight: 800; font-size: 0.95rem; cursor: pointer; border: 1px solid #2a3a50; background: #1a2433; color: #f8fafc; }}
+  .btn-p {{ background: #00ae42; border-color: #00c84d; color: #05130a; }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">🟢</div>
+    <h1>{hdr}</h1>
+    <div class="muted">{sub}</div>
+    <div class="net-box">
+      🏠 Wi-Fi LAN: <code>{esc_lan}</code>
+      {ts_line}
+    </div>
+    <a id="btn-deep" class="btn btn-p" href="{html.escape(deep_link, quote=True)}">{btn_pair}</a>
+    <a class="btn" href="/download/apk">{btn_apk}</a>
+    <p class="muted" style="margin-top:14px;font-size:0.78rem">{hint}</p>
+  </div>
+<script>
+  setTimeout(function() {{
+    window.location.href = {json.dumps(deep_link)};
+  }}, 250);
+  document.getElementById('btn-deep').addEventListener('click', function() {{
+    setTimeout(function() {{
+      window.location.href = {json.dumps(intent_link)};
+    }}, 600);
+  }});
 </script>
 </body>
 </html>"""
@@ -386,7 +547,7 @@ def render_printable_quote_sheet_html(
   </div>
   <div class="top">
     <div>
-      <div class="brand">🟢 BambuSpool Pro — Specyfikacja i Wycena Druku 3D</div>
+      <div class="brand">🟢 SpoolPilot — Specyfikacja i Wycena Druku 3D</div>
       <div style="color:#64748b;font-size:0.9rem;margin-top:4px">Drukarka: {pname} (FDM) • Przygotowano dla: <strong>{cname}</strong></div>
     </div>
   </div>

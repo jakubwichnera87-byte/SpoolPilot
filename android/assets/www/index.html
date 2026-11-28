@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v8.0 — Universal Mobile Companion</title>
+  <title>SpoolPilot v8.1 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #131a24; --elev: #1a2332; --border: #263548;
@@ -122,7 +122,7 @@
   <div class="hdr">
     <div style="min-width:0;flex:1">
       <div class="title">
-        🟢 SpoolPilot <span class="badge">v8.0</span>
+        🟢 SpoolPilot <span class="badge">v8.1</span>
         <span class="badge info" id="net-pill">🏠 Wi-Fi LAN</span>
       </div>
       <div class="muted" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
@@ -136,6 +136,7 @@
         <option value="fr">🇫🇷 FR</option>
         <option value="cs">🇨🇿 CS</option>
       </select>
+      <button class="btn btn-sm btn-c" id="btn-top-qr" onclick="openQrScannerModal()" title="Scan QR to Pair PC or Open Spool">📷</button>
       <button class="btn btn-sm" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇</button>
       <button class="btn btn-sm btn-c" onclick="openSettingsModal()" title="Settings &amp; Backups">⚙️</button>
       <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)">☁️ <span data-i18n="btn_sync">Sync</span></button>
@@ -151,12 +152,13 @@
     <!-- CLEAN-START FIRST-RUN ONBOARDING GUIDE FOR NEW GITHUB USERS -->
     <div id="mob-onboarding-card" class="onboard-mob-card hidden">
       <div class="row">
-        <strong style="font-size:0.88rem;color:#bbf7d0" id="mob-onb-title">🚀 Welcome to SpoolPilot v8.0! 2-Step Quick Start</strong>
+        <strong style="font-size:0.88rem;color:#bbf7d0" id="mob-onb-title">🚀 Welcome to SpoolPilot v8.1! 2-Step Quick Start</strong>
         <span class="badge info" id="mob-onb-badge">New Workshop</span>
       </div>
       <div class="muted" style="margin-top:4px;color:#cbd5e1" id="mob-onb-sub">
-        Connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint via PC Server (Wi-Fi LAN / Tailscale VPN) or Standalone 4G/5G LTE.
+        Connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint via 1-Scan PC QR Pairing, Wi-Fi LAN, Tailscale VPN, or 4G/5G LTE.
       </div>
+      <button class="btn btn-p btn-lg" style="width:100%;margin-top:8px" onclick="openQrScannerModal()" id="mob-onb-qr-btn">📷 Pair with PC via QR Code (1 Second!)</button>
       <div class="onboard-step-row">
         <div style="min-width:0;flex:1">
           <strong style="font-size:0.79rem" id="mob-onb-s1">1️⃣ Connect Printer or PC Server</strong>
@@ -676,10 +678,13 @@
     <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
     <div class="card" style="border-color:rgba(168,85,247,0.5)">
       <div class="row">
-        <strong data-i18n="hdr_nfc_tags">🏷️ Magazyn Szpul + Tagi NFC / QR</strong>
-        <span class="badge purp" id="nfc-badge">NFC</span>
+        <strong data-i18n="hdr_nfc_tags">🏷️ Spool Inventory + NFC / QR Tags</strong>
+        <div style="display:flex;gap:5px;align-items:center">
+          <button class="btn btn-sm btn-c" onclick="openQrScannerModal()" id="btn-spools-scan-qr">📷 Scan QR</button>
+          <span class="badge purp" id="nfc-badge">NFC</span>
+        </div>
       </div>
-      <p class="muted" style="margin-top:4px" data-i18n="nfc_hint">Dotknij naklejki NFC — zważ szpulę (brutto − tara), zapisz suszenie lub przypisz slot AMS!</p>
+      <p class="muted" style="margin-top:4px" data-i18n="nfc_hint">Tap phone to an NFC sticker or scan a Spool QR label — weigh spool, log drying or assign slot!</p>
     </div>
 
     <div class="card">
@@ -995,7 +1000,7 @@
   <div id="settings-modal" class="modal-bg hidden" onclick="if(event.target===this)closeSettingsModal()">
     <div class="modal-sheet">
       <div class="row" style="margin-bottom:8px">
-        <strong>⚙️ Ustawienia Pro &amp; Kopia Zapasowa (v7.1 MAX)</strong>
+        <strong id="st-modal-hdr">⚙️ Pro Settings, Multi-Vendor Fleet &amp; Backups (v8.1)</strong>
         <button class="btn btn-sm" onclick="closeSettingsModal()">✖</button>
       </div>
 
@@ -1080,7 +1085,17 @@
         </label>
         <label class="chk-row" style="background:var(--card);border-color:rgba(245,158,11,0.45)"><span>🏆 Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)</span><input type="checkbox" id="st-gamif-on" checked /></label>
         <label class="chk-row" style="background:var(--card)"><span>📳 Wibracje haptyczne przy akcjach i skanowaniu NFC</span><input type="checkbox" id="st-haptic" /></label>
-        <label class="chk-row" style="background:var(--card)"><span>🎨 Auto-Sync szpul AMS do Bambu Studio na PC</span><input type="checkbox" id="st-studio-sync" /></label>
+        <label class="chk-row" style="background:var(--card)"><span>🎨 Auto-Sync spools to Desktop Slicers on PC</span><input type="checkbox" id="st-studio-sync" /></label>
+        <div class="row" style="margin:6px 0 4px;gap:6px">
+          <select id="st-pref-slicer" class="inp" style="margin:0;flex:1">
+            <option value="auto">📐 Slicer: Auto-detect</option>
+            <option value="bambu_studio">Bambu Studio</option>
+            <option value="orcaslicer">OrcaSlicer</option>
+            <option value="prusaslicer">PrusaSlicer</option>
+            <option value="creality_print">Creality Print</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-c" onclick="exportAllSlicersFromMobile()" id="btn-mob-slicer-export">🎨 Export Spools</button>
+        </div>
 
         <details class="adv-details">
           <summary>⚙️ Zaawansowane: AI Spaghetti Guard, Smart-Gniazdko i Dni Suszenia</summary>
@@ -1107,109 +1122,206 @@
         </details>
       </div>
 
-      <div class="sec-hdr" id="sec-fleet">🖨️ 4. Flota Drukarek i 3 Tryby Połączenia (Wi-Fi / Tailscale / LTE)</div>
+      <div class="sec-hdr" id="sec-fleet">🖨️ 4. Universal Printer Fleet, QR Pairing &amp; 3 Network Modes</div>
       <div class="card" style="background:var(--elev);border-color:rgba(0,174,66,0.5)">
+        <button type="button" class="btn btn-p btn-lg" style="width:100%;margin-bottom:9px" onclick="closeSettingsModal();openQrScannerModal()" id="btn-cfg-scan-qr">📷 Scan QR Code on PC Screen (1-Scan Auto-Pair!)</button>
         <div class="row" style="margin-bottom:7px">
-          <strong data-i18n="hdr_fleet_hw">🖨️ Flota drukarek Bambu Lab i moduły AMS</strong>
-          <button class="btn btn-sm btn-p" onclick="openAddPrinterModal()">➕ <span data-i18n="btn_add_printer">Drukarka</span></button>
+          <strong id="hdr-cfg-fleet">🖨️ Multi-Vendor 3D Printer Fleet</strong>
+          <button class="btn btn-sm btn-p" onclick="openAddPrinterModal()">➕ <span data-i18n="btn_add_printer">Printer</span></button>
         </div>
         <div id="cfg-fleet-list" class="chips" style="margin-bottom:9px"></div>
+
         <div class="grid2">
-          <label class="muted"><span data-i18n="lbl_pr_name">Nazwa drukarki</span>
-            <input id="cfg-name" class="inp" placeholder="Bambu Lab P1S" />
+          <label class="muted"><span id="lbl-cfg-drv">Ecosystem / Driver</span>
+            <select id="cfg-driver" class="inp" onchange="onCfgDriverChange(this.value)">
+              <option value="bambu">🟢 Bambu Lab (LAN MQTT :8883)</option>
+              <option value="moonraker">⚡ Klipper / Moonraker (:7125)</option>
+              <option value="prusalink">🟠 PrusaLink REST (:80)</option>
+              <option value="octoprint">🐙 OctoPrint REST (:80 / :5000)</option>
+            </select>
           </label>
-          <label class="muted"><span data-i18n="lbl_pr_model">Model Bambu Lab</span>
+          <label class="muted"><span id="lbl-cfg-preset">Quick Model Preset</span>
             <select id="cfg-model" class="inp" onchange="onCfgModelChange(this.value)">
-              <option value="A1 Mini">A1 Mini (180³)</option>
-              <option value="A1">A1 (256³)</option>
-              <option value="P1P">P1P (256³)</option>
-              <option value="P1S">P1S (256³ • Komora)</option>
-              <option value="X1">X1 (256³ • Komora)</option>
-              <option value="X1C">X1C (256³ • Komora)</option>
-              <option value="X1E">X1E (256³ • Komora 60°C)</option>
-              <option value="H2D">H2D (350×320×325 • 2 Dysze)</option>
-              <option value="H2D Laser">H2D Laser (350×320×325 • 2 Dysze)</option>
-            </select>
-          </label>
-        </div>
-        <div class="grid3">
-          <label class="muted"><span data-i18n="lbl_ams_type">Typ AMS</span>
-            <select id="cfg-ams-type" class="inp">
-              <option value="ams_lite">AMS Lite</option>
-              <option value="ams_std">AMS Standard</option>
-              <option value="ams_2_pro">AMS 2 Pro (65°C)</option>
-              <option value="ams_ht">AMS HT (85°C)</option>
-              <option value="none">Zewnętrzna</option>
-            </select>
-          </label>
-          <label class="muted"><span data-i18n="lbl_ams_cnt">Moduły AMS</span>
-            <select id="cfg-ams-count" class="inp">
-              <option value="0">0×</option><option value="1" selected>1× (4)</option>
-              <option value="2">2× (8)</option><option value="3">3× (12)</option><option value="4">4× (16)</option>
-            </select>
-          </label>
-          <label class="muted"><span data-i18n="lbl_ht_cnt">Moduły HT</span>
-            <select id="cfg-ht-count" class="inp">
-              <option value="0" selected>0×</option><option value="1">1× HT</option>
-              <option value="2">2× HT</option><option value="3">3× HT</option><option value="4">4× HT</option>
+              <optgroup label="🟢 Bambu Lab">
+                <option value="A1 Mini">A1 Mini (180³)</option>
+                <option value="A1">A1 (256³)</option>
+                <option value="P1P">P1P (256³)</option>
+                <option value="P1S">P1S (256³ • Enclosed)</option>
+                <option value="X1">X1 (256³ • Enclosed)</option>
+                <option value="X1C">X1C (256³ • Enclosed)</option>
+                <option value="X1E">X1E (256³ • Heated 60°C)</option>
+                <option value="H2D">H2D (350×320×325 • Dual)</option>
+                <option value="H2D Laser">H2D Laser (350×320×325)</option>
+              </optgroup>
+              <optgroup label="⚡ Klipper / Moonraker (Creality • Voron • Elegoo • QIDI)">
+                <option value="Creality K1C">Creality K1C (220×220×250)</option>
+                <option value="Creality K1 Max">Creality K1 Max (300³)</option>
+                <option value="Creality K2 Plus">Creality K2 Plus (350³)</option>
+                <option value="Ender-3 V3 KE">Creality Ender-3 V3 KE (220×220×240)</option>
+                <option value="Voron 2.4 350">Voron 2.4 R2 350 (350×350×330)</option>
+                <option value="Voron Trident 300">Voron Trident 300 (300×300×250)</option>
+                <option value="Voron V0.2">Voron V0.2 (120³)</option>
+                <option value="Elegoo Neptune 4 Pro">Elegoo Neptune 4 Pro (225×225×265)</option>
+                <option value="Elegoo Centauri Carbon">Elegoo Centauri Carbon (256³)</option>
+                <option value="QIDI Plus4">QIDI Plus4 (305×305×280)</option>
+                <option value="QIDI Q1 Pro">QIDI Q1 Pro (245×245×240)</option>
+                <option value="Anycubic Kobra S1">Anycubic Kobra S1 (250³)</option>
+                <option value="Sovol SV08">Sovol SV08 (350×350×345)</option>
+                <option value="RatRig V-Core 4">RatRig V-Core 4 (400³)</option>
+              </optgroup>
+              <optgroup label="🟠 Prusa Research (PrusaLink)">
+                <option value="Prusa MK4S">Prusa MK4S (250×210×220)</option>
+                <option value="Prusa Core One">Prusa CORE One (250×220×270)</option>
+                <option value="Prusa XL">Prusa XL (360³)</option>
+                <option value="Prusa MINI+">Prusa MINI+ (180³)</option>
+              </optgroup>
+              <optgroup label="🐙 OctoPrint / Marlin">
+                <option value="Creality Ender-3 V2">Creality Ender-3 V2 / S1 (220×220×250)</option>
+                <option value="Prusa i3 MK3S+">Prusa i3 MK3S+ OctoPrint (250×210×210)</option>
+                <option value="Anycubic Vyper">Anycubic Kobra / Vyper (245×245×260)</option>
+              </optgroup>
             </select>
           </label>
         </div>
 
-        <label class="muted"><span data-i18n="lbl_lan_url">🏠 Tryb 1 — Adres domowego serwera PC (Wi-Fi LAN)</span>
-          <input id="cfg-pc-url" class="inp" value="" placeholder="np. http://192.168.1.100:8090" />
-        </label>
-        <label class="muted"><span data-i18n="lbl_rem_url">🛡️ Tryb 2 — Zdalny adres PC spoza domu (Opcjonalny Tailscale VPN)</span>
-          <input id="cfg-remote-url" class="inp" placeholder="np. http://100.x.y.z:8090" />
-        </label>
-        <div class="muted" style="margin:-3px 0 9px;font-size:0.7rem;color:#93c5fd">
-          💡 Podpowiedź Tailscale: zainstaluj darmowy Tailscale na PC i telefonie, a tutaj wpisz adres IP Tailscale swojego komputera (np. <code>http://100.x.y.z:8090</code>) — zyskasz pełny dostęp do Kolejki Bambu Studio i AI Spaghetti Guard również na 4G/5G! Bez PC aplikacja automatycznie przełącza się w <strong>🌍 Tryb 3 (Samodzielny 4G/5G LTE)</strong>.
+        <div class="grid2">
+          <label class="muted"><span data-i18n="lbl_pr_name">Printer Name</span>
+            <input id="cfg-name" class="inp" placeholder="Voron 2.4 / Bambu P1S" />
+          </label>
+          <label class="muted"><span data-i18n="lbl_pr_ip">Printer IP (LAN)</span>
+            <input id="cfg-ip" class="inp" placeholder="e.g. 192.168.1.50" />
+          </label>
         </div>
 
-        <div class="grid2">
-          <label class="muted"><span data-i18n="lbl_pr_ip">IP drukarki (LAN)</span><input id="cfg-ip" class="inp" placeholder="np. 192.168.1.50" /></label>
-          <label class="muted">Serial Number (SN)<input id="cfg-sn" class="inp" placeholder="np. 01P00A..." /></label>
-        </div>
-        <div class="grid2">
-          <label class="muted">Access Code (LAN)<input id="cfg-code" class="inp" placeholder="8 znaków z ekranu" /></label>
-          <label class="muted">Bambu Cloud UID<input id="cfg-uid" class="inp" placeholder="Opcjonalnie dla 4G/5G" /></label>
-        </div>
-        <details class="adv-details" style="margin-bottom:6px">
-          <summary>⚙️ Zaawansowane: Token Bambu Cloud (dla samodzielnego trybu 4G/5G LTE)</summary>
-          <div class="adv-details-body">
-            <label class="muted">Bambu Cloud Token<input id="cfg-token" type="password" class="inp" placeholder="Synchronizuje się też automatycznie z PC" /></label>
+        <!-- BAMBU-SPECIFIC AMS & ACCESS CODE -->
+        <div id="cfg-bambu-fields">
+          <div class="grid3">
+            <label class="muted"><span data-i18n="lbl_ams_type">AMS Type</span>
+              <select id="cfg-ams-type" class="inp">
+                <option value="ams_lite">AMS Lite</option>
+                <option value="ams_std">AMS Standard</option>
+                <option value="ams_2_pro">AMS 2 Pro (65°C)</option>
+                <option value="ams_ht">AMS HT (85°C)</option>
+                <option value="none">External</option>
+              </select>
+            </label>
+            <label class="muted"><span data-i18n="lbl_ams_cnt">AMS Units</span>
+              <select id="cfg-ams-count" class="inp">
+                <option value="0">0×</option><option value="1" selected>1× (4)</option>
+                <option value="2">2× (8)</option><option value="3">3× (12)</option><option value="4">4× (16)</option>
+              </select>
+            </label>
+            <label class="muted"><span data-i18n="lbl_ht_cnt">HT Units</span>
+              <select id="cfg-ht-count" class="inp">
+                <option value="0" selected>0×</option><option value="1">1× HT</option>
+                <option value="2">2× HT</option><option value="3">3× HT</option><option value="4">4× HT</option>
+              </select>
+            </label>
           </div>
-        </details>
+          <div class="grid2">
+            <label class="muted">Serial Number (SN)<input id="cfg-sn" class="inp" placeholder="e.g. 01P00A..." /></label>
+            <label class="muted">Access Code (LAN)<input id="cfg-code" class="inp" placeholder="8 chars on printer" /></label>
+          </div>
+        </div>
+
+        <!-- REST DRIVER FIELDS (MOONRAKER / PRUSALINK / OCTOPRINT) -->
+        <div id="cfg-rest-fields" class="hidden">
+          <div class="grid2">
+            <label class="muted">Port<input id="cfg-port" type="number" class="inp" value="7125" /></label>
+            <label class="muted">API Key / Password<input id="cfg-apikey" type="password" class="inp" placeholder="Optional for Moonraker" /></label>
+          </div>
+          <div class="grid3">
+            <label class="muted">Bed X (mm)<input id="cfg-bed-x" type="number" class="inp" value="220" /></label>
+            <label class="muted">Bed Y (mm)<input id="cfg-bed-y" type="number" class="inp" value="220" /></label>
+            <label class="muted">Bed Z (mm)<input id="cfg-bed-z" type="number" class="inp" value="250" /></label>
+          </div>
+          <label class="muted">Snapshot Camera URL (for AI Spaghetti Guard)
+            <input id="cfg-cam-url" class="inp" placeholder="e.g. http://192.168.1.50/webcam/?action=snapshot" />
+          </label>
+        </div>
+
+        <button type="button" class="btn btn-c" style="width:100%;margin-bottom:8px" onclick="testMobilePrinterConnection('cfg')" id="btn-cfg-test-conn">🔌 Test Printer Connection</button>
+
+        <label class="muted"><span data-i18n="lbl_lan_url">🏠 Mode 1 — Home PC Server URL (Wi-Fi LAN)</span>
+          <input id="cfg-pc-url" class="inp" value="" placeholder="e.g. http://192.168.1.100:8090" />
+        </label>
+        <label class="muted"><span data-i18n="lbl_rem_url">🛡️ Mode 2 — Remote PC URL (Optional Tailscale VPN)</span>
+          <input id="cfg-remote-url" class="inp" placeholder="e.g. http://100.x.y.z:8090" />
+        </label>
+        <div class="muted" style="margin:-3px 0 9px;font-size:0.7rem;color:#93c5fd" id="cfg-tailscale-hint">
+          💡 Tip: Scan the QR code on your PC (<code>📱 Pair Phone QR</code>) to fill Wi-Fi LAN &amp; Tailscale automatically! Without PC, SpoolPilot switches to <strong>🌍 Mode 3 (Standalone 4G/5G LTE / Direct LAN)</strong>.
+        </div>
+
+        <div class="grid2">
+          <label class="muted">Bambu Cloud UID<input id="cfg-uid" class="inp" placeholder="Optional for 4G/5G" /></label>
+          <label class="muted">Bambu Cloud Token<input id="cfg-token" type="password" class="inp" placeholder="Auto-synced via PC QR" /></label>
+        </div>
       </div>
 
-      <button class="btn btn-p btn-lg" style="width:100%" onclick="saveAllProSettingsAndReconnect()">💾 Zapisz wszystkie ustawienia i połącz MQTT</button>
+      <button class="btn btn-p btn-lg" style="width:100%" onclick="saveAllProSettingsAndReconnect()" id="btn-save-all-cfg">💾 Save All Settings &amp; Connect</button>
     </div>
   </div>
 
-  <!-- 5. ADD NEW PRINTER MODAL (ZERO PROMPT!) -->
+  <!-- 5. ADD NEW MULTI-VENDOR PRINTER MODAL (60-SECOND WIZARD!) -->
   <div id="printer-add-modal" class="modal-bg hidden" onclick="if(event.target===this)document.getElementById('printer-add-modal').classList.add('hidden')">
     <div class="modal-sheet">
       <div class="row" style="margin-bottom:8px">
-        <strong>🖨️ Dodaj drukarkę Bambu Lab do floty</strong>
+        <strong id="addp-hdr">🖨️ Add 3D Printer (Multi-Vendor Wizard)</strong>
         <button class="btn btn-sm" onclick="document.getElementById('printer-add-modal').classList.add('hidden')">✖</button>
       </div>
       <div class="grid2">
-        <label class="muted">Model
-          <select id="addp-model" class="inp" onchange="onAddPrinterModelPick(this.value)">
-            <option value="P1S">P1S (256³)</option><option value="A1 Mini">A1 Mini (180³)</option>
-            <option value="A1">A1 (256³)</option><option value="P1P">P1P (256³)</option>
-            <option value="X1C">X1C (256³)</option><option value="X1E">X1E (256³)</option>
-            <option value="H2D">H2D (2 Dysze)</option><option value="H2D Laser">H2D Laser</option>
+        <label class="muted">Driver / Protocol
+          <select id="addp-driver" class="inp" onchange="onAddPrinterDriverPick(this.value)">
+            <option value="bambu">🟢 Bambu Lab</option>
+            <option value="moonraker">⚡ Klipper / Moonraker</option>
+            <option value="prusalink">🟠 PrusaLink</option>
+            <option value="octoprint">🐙 OctoPrint</option>
           </select>
         </label>
-        <label class="muted">Nazwa drukarki<input id="addp-name" class="inp" value="Bambu Lab P1S" /></label>
+        <label class="muted">Model Preset
+          <select id="addp-model" class="inp" onchange="onAddPrinterModelPick(this.value)">
+            <option value="P1S">Bambu P1S (256³)</option>
+            <option value="A1 Mini">Bambu A1 Mini (180³)</option>
+            <option value="A1">Bambu A1 (256³)</option>
+            <option value="X1C">Bambu X1C (256³)</option>
+            <option value="H2D">Bambu H2D (Dual)</option>
+            <option value="Creality K1C">Creality K1C (Moonraker)</option>
+            <option value="Creality K2 Plus">Creality K2 Plus (350³)</option>
+            <option value="Ender-3 V3 KE">Ender-3 V3 KE (Moonraker)</option>
+            <option value="Voron 2.4 350">Voron 2.4 350 (Moonraker)</option>
+            <option value="Voron Trident 300">Voron Trident 300</option>
+            <option value="Elegoo Neptune 4 Pro">Elegoo Neptune 4 Pro</option>
+            <option value="Elegoo Centauri Carbon">Elegoo Centauri Carbon</option>
+            <option value="QIDI Plus4">QIDI Plus4 (Moonraker)</option>
+            <option value="Prusa MK4S">Prusa MK4S (PrusaLink)</option>
+            <option value="Prusa Core One">Prusa CORE One (PrusaLink)</option>
+            <option value="Creality Ender-3 V2">Ender-3 V2 / S1 (OctoPrint)</option>
+          </select>
+        </label>
       </div>
-      <label class="muted">Serial Number (SN)<input id="addp-sn" class="inp" placeholder="np. 01P00A..." /></label>
       <div class="grid2">
-        <label class="muted">IP (LAN)<input id="addp-ip" class="inp" placeholder="192.168.0.x" /></label>
-        <label class="muted">Access Code<input id="addp-code" class="inp" placeholder="8 znaków" /></label>
+        <label class="muted">Printer Name<input id="addp-name" class="inp" value="Bambu Lab P1S" /></label>
+        <label class="muted">IP (LAN)<input id="addp-ip" class="inp" placeholder="192.168.1.x" /></label>
       </div>
-      <button class="btn btn-p btn-lg" style="width:100%" onclick="submitAddPrinterModal()">➕ Dodaj i aktywuj drukarkę</button>
+      <div id="addp-bambu-box" class="grid2">
+        <label class="muted">Serial Number (SN)<input id="addp-sn" class="inp" placeholder="01P00A..." /></label>
+        <label class="muted">Access Code<input id="addp-code" class="inp" placeholder="8 chars" /></label>
+      </div>
+      <div id="addp-rest-box" class="hidden">
+        <div class="grid2">
+          <label class="muted">Port<input id="addp-port" type="number" class="inp" value="7125" /></label>
+          <label class="muted">API Key<input id="addp-apikey" type="password" class="inp" placeholder="Optional / X-Api-Key" /></label>
+        </div>
+        <div class="grid3">
+          <label class="muted">Bed X<input id="addp-bed-x" type="number" class="inp" value="220" /></label>
+          <label class="muted">Bed Y<input id="addp-bed-y" type="number" class="inp" value="220" /></label>
+          <label class="muted">Bed Z<input id="addp-bed-z" type="number" class="inp" value="250" /></label>
+        </div>
+      </div>
+      <div class="grid2" style="margin-top:4px">
+        <button type="button" class="btn btn-c" onclick="testMobilePrinterConnection('addp')">🔌 Test Connection</button>
+        <button type="button" class="btn btn-p" onclick="submitAddPrinterModal()">➕ Add &amp; Activate</button>
+      </div>
     </div>
   </div>
 
@@ -1236,6 +1348,35 @@
     </div>
   </div>
 
+  <!-- 8. LIVE CAMERA QR SCANNER & PC PAIRING MODAL -->
+  <div id="qr-scan-modal" class="modal-bg hidden" onclick="if(event.target===this)closeQrScannerModal()">
+    <div class="modal-sheet">
+      <div class="row" style="margin-bottom:8px">
+        <strong id="qrm-title">📷 Scan QR Code (Pair PC or Open Spool)</strong>
+        <button class="btn btn-sm" onclick="closeQrScannerModal()">✖</button>
+      </div>
+      <div class="muted" id="qrm-sub" style="margin-bottom:8px">
+        Point camera at <strong>📱 Pair Phone QR</strong> on SpoolPilot PC, or at any <strong>SpoolPilot QR Sticker</strong>:
+      </div>
+      <div style="position:relative;background:#05080c;border:1.5px solid rgba(0,174,66,0.6);border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:260px;margin:0 auto">
+        <video id="qr-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;display:block"></video>
+        <div style="position:absolute;inset:18%;border:2.5px solid #4ade80;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,0.32);pointer-events:none"></div>
+      </div>
+      <div id="qr-scan-status" class="muted" style="text-align:center;margin-top:7px;color:#86efac">Starting camera…</div>
+
+      <input type="file" id="qr-photo-inp" accept="image/*" capture="environment" class="hidden" onchange="handleQrPhotoFallback(this)" />
+      <button type="button" class="btn btn-c" style="width:100%;margin-top:8px" onclick="document.getElementById('qr-photo-inp').click()" id="btn-qr-photo-fb">📸 Or Snap QR Photo with Camera</button>
+
+      <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:9px">
+        <div class="muted" id="qrm-manual-lbl">Or paste PC Pairing Link / LAN IP (e.g. <code>http://192.168.1.50:8090</code>):</div>
+        <div class="row" style="margin-top:4px">
+          <input id="qr-manual-inp" class="inp" style="margin:0;flex:1" placeholder="http://192.168.1.x:8090 or spoolpilot://pair?..." />
+          <button type="button" class="btn btn-p" onclick="submitManualQrInput()" id="btn-qr-manual-go">⚡ Connect</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- BOTTOM NAVIGATION -->
   <nav class="bnav">
     <button class="act" id="nav-live" onclick="mobTab('live', this)"><span class="ico">📡</span><span data-i18n="nav_live">Na żywo</span></button>
@@ -1252,7 +1393,18 @@
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { localStorage.setItem("bs_mob", s); return true; },
       getNetworkMode: () => "wifi",
-      httpRequest: () => '{"ok":false,"error":"No NativeBridge"}',
+      httpRequest: (method, urlStr, bodyJson, bearerToken) => {
+        try {
+          const xhr = new XMLHttpRequest();
+          xhr.open(method || "GET", urlStr, false);
+          if (bearerToken) xhr.setRequestHeader("Authorization", "Bearer " + bearerToken);
+          if (bodyJson) xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
+          xhr.send(bodyJson || null);
+          return JSON.stringify({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, body: xhr.responseText || "" });
+        } catch (e) {
+          return JSON.stringify({ ok: false, status: 0, error: String(e) });
+        }
+      },
       httpRequestAsync: function(cbId, method, urlStr, bodyJson, bearerToken) {
         setTimeout(() => {
           let raw = '{"ok":false,"error":"No NativeBridge"}';
@@ -2571,8 +2723,65 @@
       Bridge.notifyUser("🖨️ SpoolPilot", tM("switched_msg", { name: getActivePrinterShortName() }));
     }
 
-    // Auto-updates printer name if it was empty or a default Bambu model name!
+    // --- Multi-Vendor Presets, QR Pairing & Fleet Helpers (Windows v8.1 Parity!) ---
+    const MOB_MULTIVENDOR_PRESETS = {
+      "Creality K1C":           { brand: "Creality",       driver: "moonraker", port: 7125, bed: [220, 220, 250] },
+      "Creality K1 Max":        { brand: "Creality",       driver: "moonraker", port: 7125, bed: [300, 300, 300] },
+      "Creality K2 Plus":       { brand: "Creality",       driver: "moonraker", port: 7125, bed: [350, 350, 350] },
+      "Ender-3 V3 KE":          { brand: "Creality",       driver: "moonraker", port: 7125, bed: [220, 220, 240] },
+      "Voron 2.4 350":          { brand: "Voron Design",   driver: "moonraker", port: 7125, bed: [350, 350, 330] },
+      "Voron Trident 300":      { brand: "Voron Design",   driver: "moonraker", port: 7125, bed: [300, 300, 250] },
+      "Voron V0.2":             { brand: "Voron Design",   driver: "moonraker", port: 7125, bed: [120, 120, 120] },
+      "Elegoo Neptune 4 Pro":   { brand: "Elegoo",         driver: "moonraker", port: 7125, bed: [225, 225, 265] },
+      "Elegoo Centauri Carbon": { brand: "Elegoo",         driver: "moonraker", port: 7125, bed: [256, 256, 256] },
+      "QIDI Plus4":             { brand: "QIDI Tech",      driver: "moonraker", port: 7125, bed: [305, 305, 280] },
+      "QIDI Q1 Pro":            { brand: "QIDI Tech",      driver: "moonraker", port: 7125, bed: [245, 245, 240] },
+      "Anycubic Kobra S1":      { brand: "Anycubic",       driver: "moonraker", port: 7125, bed: [250, 250, 250] },
+      "Sovol SV08":             { brand: "Sovol",          driver: "moonraker", port: 7125, bed: [350, 350, 345] },
+      "RatRig V-Core 4":        { brand: "RatRig",         driver: "moonraker", port: 7125, bed: [400, 400, 400] },
+      "Prusa MK4S":             { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [250, 210, 220] },
+      "Prusa Core One":         { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [250, 220, 270] },
+      "Prusa XL":               { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [360, 360, 360] },
+      "Prusa MINI+":            { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [180, 180, 180] },
+      "Creality Ender-3 V2":    { brand: "Creality",       driver: "octoprint", port: 80,   bed: [220, 220, 250] },
+      "Prusa i3 MK3S+":         { brand: "Prusa Research", driver: "octoprint", port: 80,   bed: [250, 210, 210] },
+      "Anycubic Vyper":         { brand: "Anycubic",       driver: "octoprint", port: 80,   bed: [245, 245, 260] }
+    };
+
+    function syncCfgDriverVisibility(drvRaw) {
+      const drv = String(drvRaw || "bambu").toLowerCase();
+      document.getElementById("cfg-bambu-fields")?.classList.toggle("hidden", drv !== "bambu");
+      document.getElementById("cfg-rest-fields")?.classList.toggle("hidden", drv === "bambu");
+    }
+
+    function onCfgDriverChange(drvVal) {
+      const drv = String(drvVal || "bambu").toLowerCase();
+      syncCfgDriverVisibility(drv);
+      const portEl = document.getElementById("cfg-port");
+      if (portEl) {
+        portEl.value = drv === "moonraker" ? "7125" : "80";
+      }
+    }
+
     function onCfgModelChange(modelVal) {
+      const mv = MOB_MULTIVENDOR_PRESETS[modelVal];
+      if (mv) {
+        const drvSel = document.getElementById("cfg-driver");
+        if (drvSel) drvSel.value = mv.driver;
+        syncCfgDriverVisibility(mv.driver);
+        document.getElementById("cfg-port").value = String(mv.port);
+        document.getElementById("cfg-bed-x").value = String(mv.bed[0]);
+        document.getElementById("cfg-bed-y").value = String(mv.bed[1]);
+        document.getElementById("cfg-bed-z").value = String(mv.bed[2]);
+        const nameInp = document.getElementById("cfg-name");
+        if (nameInp && (!nameInp.value.trim() || isDefaultPrinterName(nameInp.value) || Object.keys(MOB_MULTIVENDOR_PRESETS).includes(nameInp.value.trim()))) {
+          nameInp.value = modelVal;
+        }
+        return;
+      }
+      const drvSel = document.getElementById("cfg-driver");
+      if (drvSel) drvSel.value = "bambu";
+      syncCfgDriverVisibility("bambu");
       const spec = MOB_PRINTER_SPECS[normalizePrinterModel(modelVal)] || MOB_PRINTER_SPECS["A1 Mini"];
       const nameInp = document.getElementById("cfg-name");
       if (nameInp && isDefaultPrinterName(nameInp.value)) {
@@ -2592,28 +2801,97 @@
       }
     }
 
+    function onAddPrinterDriverPick(drvVal) {
+      const drv = String(drvVal || "bambu").toLowerCase();
+      document.getElementById("addp-bambu-box")?.classList.toggle("hidden", drv !== "bambu");
+      document.getElementById("addp-rest-box")?.classList.toggle("hidden", drv === "bambu");
+      const portEl = document.getElementById("addp-port");
+      if (portEl) portEl.value = drv === "moonraker" ? "7125" : "80";
+    }
+
     function openAddPrinterModal() {
+      document.getElementById("addp-driver").value = "bambu";
+      onAddPrinterDriverPick("bambu");
       document.getElementById("addp-model").value = "P1S";
       document.getElementById("addp-name").value = "Bambu Lab P1S";
       document.getElementById("addp-sn").value = "";
       document.getElementById("addp-ip").value = "";
       document.getElementById("addp-code").value = "";
+      document.getElementById("addp-apikey").value = "";
       document.getElementById("printer-add-modal").classList.remove("hidden");
     }
 
     function onAddPrinterModelPick(val) {
+      const mv = MOB_MULTIVENDOR_PRESETS[val];
+      if (mv) {
+        document.getElementById("addp-driver").value = mv.driver;
+        onAddPrinterDriverPick(mv.driver);
+        document.getElementById("addp-port").value = String(mv.port);
+        document.getElementById("addp-bed-x").value = String(mv.bed[0]);
+        document.getElementById("addp-bed-y").value = String(mv.bed[1]);
+        document.getElementById("addp-bed-z").value = String(mv.bed[2]);
+        document.getElementById("addp-name").value = val;
+        return;
+      }
+      document.getElementById("addp-driver").value = "bambu";
+      onAddPrinterDriverPick("bambu");
       const spec = MOB_PRINTER_SPECS[normalizePrinterModel(val)] || MOB_PRINTER_SPECS["P1S"];
       const nameEl = document.getElementById("addp-name");
-      if (isDefaultPrinterName(nameEl.value)) nameEl.value = spec.label;
+      if (isDefaultPrinterName(nameEl.value) || Object.keys(MOB_MULTIVENDOR_PRESETS).includes(nameEl.value.trim())) {
+        nameEl.value = spec.label;
+      }
+    }
+
+    function testMobilePrinterConnection(prefix) {
+      const pl = isMobPl();
+      const drv = String(document.getElementById(prefix === "addp" ? "addp-driver" : "cfg-driver")?.value || "bambu").toLowerCase();
+      const ip = String(document.getElementById(prefix === "addp" ? "addp-ip" : "cfg-ip")?.value || "").trim();
+      const port = Number(document.getElementById(prefix === "addp" ? "addp-port" : "cfg-port")?.value || (drv === "moonraker" ? 7125 : 80));
+      const apiKey = String(document.getElementById(prefix === "addp" ? "addp-apikey" : "cfg-apikey")?.value || "").trim();
+      const code = String(document.getElementById(prefix === "addp" ? "addp-code" : "cfg-code")?.value || "").trim();
+      const sn = String(document.getElementById(prefix === "addp" ? "addp-sn" : "cfg-sn")?.value || "").trim();
+      if (!ip) {
+        alert(pl ? "Podaj najpierw adres IP drukarki w sieci LAN." : "Please enter the printer's LAN IP address first.");
+        return;
+      }
+      const pcTest = callPcIfReachable("POST", "/api/printers/test-connection", {
+        driver_type: drv, ip_address: ip, port, api_key: apiKey, access_code: code, serial_number: sn
+      });
+      if (pcTest.ok) {
+        try {
+          const d = JSON.parse(pcTest.body || "{}");
+          alert((d.ok ? "✅ " : "⚠️ ") + (d.message || d.detail || "OK"));
+          return;
+        } catch (_) {}
+      }
+      if (drv === "moonraker") {
+        const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/printer/info`, "", "") || "{}");
+        alert(r.ok ? `✅ Moonraker OK (${ip}:${port})` : `⚠️ Moonraker unreachable at ${ip}:${port}`);
+      } else if (drv === "prusalink" || drv === "octoprint") {
+        const path = drv === "prusalink" ? "/api/v1/info" : "/api/version";
+        const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}${path}`, "", apiKey) || "{}");
+        alert(r.ok ? `✅ ${drv.toUpperCase()} OK (${ip}:${port})` : `⚠️ ${drv} unreachable (${r.error || r.status || "check IP / API key"})`);
+      } else {
+        alert(pl ? "ℹ️ Test Bambu TLS MQTT uruchomi się po zapisaniu ustawień." : "ℹ️ Bambu TLS MQTT test runs upon saving settings.");
+      }
     }
 
     function submitAddPrinterModal() {
-      const model = normalizePrinterModel(document.getElementById("addp-model").value);
-      const spec = MOB_PRINTER_SPECS[model];
-      const name = document.getElementById("addp-name").value.trim() || spec.label;
-      const sn = document.getElementById("addp-sn").value.trim();
+      const drv = String(document.getElementById("addp-driver")?.value || "bambu").toLowerCase();
+      const rawModel = document.getElementById("addp-model").value;
+      const isBambu = drv === "bambu";
+      const model = isBambu ? normalizePrinterModel(rawModel) : rawModel;
+      const mv = MOB_MULTIVENDOR_PRESETS[rawModel];
+      const spec = isBambu ? MOB_PRINTER_SPECS[model] : null;
+      const name = document.getElementById("addp-name").value.trim() || (spec ? spec.label : rawModel);
+      const sn = isBambu ? document.getElementById("addp-sn").value.trim() : `${drv.toUpperCase()}-${Date.now() % 100000}`;
       const ip = document.getElementById("addp-ip").value.trim();
-      const code = document.getElementById("addp-code").value.trim();
+      const code = isBambu ? document.getElementById("addp-code").value.trim() : "";
+      const port = isBambu ? 8883 : Number(document.getElementById("addp-port")?.value || (drv === "moonraker" ? 7125 : 80));
+      const apiKey = isBambu ? "" : String(document.getElementById("addp-apikey")?.value || "").trim();
+      const bedX = isBambu ? spec.bed[0] : Number(document.getElementById("addp-bed-x")?.value || mv?.bed?.[0] || 220);
+      const bedY = isBambu ? spec.bed[1] : Number(document.getElementById("addp-bed-y")?.value || mv?.bed?.[1] || 220);
+      const bedZ = isBambu ? spec.bed[2] : Number(document.getElementById("addp-bed-z")?.value || mv?.bed?.[2] || 250);
 
       ensurePrintersList();
       const curIdx = store.printers_list.findIndex(x => String(x.id) === String(store.printer.id));
@@ -2621,8 +2899,12 @@
 
       const newPr = {
         id: Date.now() % 1000000,
-        name, model, serial_number: sn, ip_address: ip, access_code: code,
-        ams_type: spec.def_ams, ams_count: 1, ht_count: 0, motogodziny: 0, is_active: true
+        name, model, brand: isBambu ? "Bambu Lab" : (mv?.brand || drv),
+        driver_type: drv, support_badge: isBambu ? "Verified" : "Beta",
+        serial_number: sn, ip_address: ip, port, api_key: apiKey, access_code: code,
+        bed_x: bedX, bed_y: bedY, bed_z: bedZ,
+        ams_type: isBambu ? spec.def_ams : "none", ams_count: isBambu ? 1 : 0, ht_count: 0,
+        motogodziny: 0, is_active: true
       };
       const pcCreate = callPcIfReachable("POST", "/api/printers", newPr);
       if (pcCreate.ok) {
@@ -2636,12 +2918,14 @@
       store.printers_list.push(newPr);
       store.printer = { ...newPr };
       store.slots = newPr.slots;
+      store.has_configured_printer = true;
       persist();
       document.getElementById("printer-add-modal").classList.add("hidden");
       populateSettingsModalFields();
       renderAll();
       renderLive();
-      if (sn) connectMqttAuto();
+      if (isBambu && sn) connectMqttAuto();
+      else pollDirectMultiVendorLan();
       vibrateIfEnabled();
     }
 
@@ -2714,6 +2998,18 @@
 
     function openBambuHandyMobile() {
       vibrateIfEnabled();
+      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      if (drv !== "bambu") {
+        const ip = String(store.printer?.ip_address || "").trim();
+        if (ip) {
+          const port = Number(store.printer?.port || 80);
+          const url = (drv === "moonraker" || port === 7125 || port === 80) ? `http://${ip}` : `http://${ip}:${port}`;
+          Bridge.openExternalUrl(url);
+        } else {
+          openSettingsModal("fleet");
+        }
+        return;
+      }
       if (Bridge.openBambuHandy) {
         Bridge.openBambuHandy();
       } else {
@@ -3917,7 +4213,7 @@
       const box = document.getElementById("sm-qr-box");
       if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
       box.classList.remove("hidden");
-      const uriText = `bambuspool://spool/${sp.id}`;
+      const uriText = `spoolpilot://spool/${sp.id}`;
       document.getElementById("sm-qr-caption").textContent = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} (${uriText})`;
 
       // Draw 100% genuine, camera-scannable QR Code Version 2-L (25x25 + 4-module quiet zone) on canvas!
@@ -4504,16 +4800,32 @@
       document.getElementById("st-plug-type").value = st.smart_plug_type || "shelly";
       document.getElementById("st-plug-ip").value = st.smart_plug_ip || "";
 
+      const prefSlEl = document.getElementById("st-pref-slicer");
+      if (prefSlEl) prefSlEl.value = st.preferred_slicer || "auto";
       document.getElementById("cfg-pc-url").value = sanitizeConfiguredBaseUrl(store.lan_base_url);
       document.getElementById("cfg-remote-url").value = sanitizeConfiguredBaseUrl(store.remote_base_url);
+      const curDrv = String(store.printer.driver_type || "bambu").toLowerCase();
+      const drvSel = document.getElementById("cfg-driver");
+      if (drvSel) drvSel.value = curDrv;
+      syncCfgDriverVisibility(curDrv);
       document.getElementById("cfg-name").value = store.printer.name || spec.label;
-      document.getElementById("cfg-model").value = spec.model;
+      const modSel = document.getElementById("cfg-model");
+      if (modSel) {
+        if (Array.from(modSel.options).some(o => o.value === store.printer.model)) modSel.value = store.printer.model;
+        else if (Array.from(modSel.options).some(o => o.value === spec.model)) modSel.value = spec.model;
+      }
       document.getElementById("cfg-ams-type").value = normMobAmsType(store.printer.ams_type, spec.def_ams);
       document.getElementById("cfg-ams-count").value = String(store.printer.ams_count ?? 1);
       document.getElementById("cfg-ht-count").value = String(store.printer.ht_count ?? 0);
       document.getElementById("cfg-ip").value = store.printer.ip_address || "";
       document.getElementById("cfg-sn").value = store.printer.serial_number || "";
       document.getElementById("cfg-code").value = store.printer.access_code || "";
+      if (document.getElementById("cfg-port")) document.getElementById("cfg-port").value = String(store.printer.port || (curDrv === "moonraker" ? 7125 : 80));
+      if (document.getElementById("cfg-apikey")) document.getElementById("cfg-apikey").value = store.printer.api_key || "";
+      if (document.getElementById("cfg-cam-url")) document.getElementById("cfg-cam-url").value = store.printer.camera_url || "";
+      if (document.getElementById("cfg-bed-x")) document.getElementById("cfg-bed-x").value = String(store.printer.bed_x || spec.dims?.[0] || spec.bed?.[0] || 220);
+      if (document.getElementById("cfg-bed-y")) document.getElementById("cfg-bed-y").value = String(store.printer.bed_y || spec.dims?.[1] || spec.bed?.[1] || 220);
+      if (document.getElementById("cfg-bed-z")) document.getElementById("cfg-bed-z").value = String(store.printer.bed_z || spec.dims?.[2] || spec.bed?.[2] || 250);
       document.getElementById("cfg-uid").value = store.cloud?.uid || "";
       document.getElementById("cfg-token").value = store.cloud?.token || "";
       renderFleetBars();
@@ -4744,14 +5056,15 @@
       if (onboardEl) {
         onboardEl.classList.toggle("hidden", hasConfiguredMobileWorkshop());
         const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-        setTxt("mob-onb-title", pl ? "🚀 Witaj w SpoolPilot v8.0! Szybki start w 2 krokach" : "🚀 Welcome to SpoolPilot v8.0! 2-Step Quick Start");
+        setTxt("mob-onb-title", pl ? "🚀 Witaj w SpoolPilot v8.1! Szybki start" : "🚀 Welcome to SpoolPilot v8.1! Quick Start");
         setTxt("mob-onb-badge", pl ? "Nowy warsztat" : "New Workshop");
-        setTxt("mob-onb-sub", pl ? "Połącz drukarkę Bambu Lab, Klipper/Moonraker, PrusaLink lub OctoPrint przez serwer PC (Wi-Fi / Tailscale) lub 4G/5G LTE." : "Connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint via PC Server (Wi-Fi LAN / Tailscale VPN) or Standalone 4G/5G LTE.");
-        setTxt("mob-onb-s1", pl ? "1️⃣ Połącz drukarkę lub serwer PC" : "1️⃣ Connect Printer or PC Server");
-        setTxt("mob-onb-s1-sub", pl ? "Domowe Wi-Fi LAN, Tailscale VPN lub Bambu Cloud" : "Home Wi-Fi LAN, optional Tailscale VPN, or Bambu Cloud");
+        setTxt("mob-onb-sub", pl ? "Zeskanuj kod QR z ekranu PC (📱 Telefon QR) lub połącz Bambu Lab, Klipper/Moonraker, PrusaLink albo OctoPrint bezpośrednio." : "Scan the QR code on your PC screen (📱 Pair Phone QR) or connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint directly.");
+        setTxt("mob-onb-qr-btn", pl ? "📷 Połącz z PC przez Kod QR (1 sekunda!)" : "📷 Pair with PC via QR Code (1 Second!)");
+        setTxt("mob-onb-s1", pl ? "1️⃣ Połącz drukarkę lub serwer PC ręcznie" : "1️⃣ Connect Printer or PC Manually");
+        setTxt("mob-onb-s1-sub", pl ? "Wi-Fi LAN, Tailscale VPN, Moonraker, PrusaLink, OctoPrint lub Cloud" : "Wi-Fi LAN, Tailscale VPN, Moonraker, PrusaLink, OctoPrint or Cloud");
         setTxt("mob-onb-btn1", pl ? "⚙️ Połącz" : "⚙️ Connect");
         setTxt("mob-onb-s2", pl ? "2️⃣ Dodaj pierwszą szpulę filamentu" : "2️⃣ Add Your First Filament Spool");
-        setTxt("mob-onb-s2-sub", pl ? "Baza tary rolek, kolory, NFC i kody QR" : "Empty spool tare database, colors, NFC & QR labels");
+        setTxt("mob-onb-s2-sub", pl ? "Baza tary rolek, kolory, NFC i kody QR SpoolPilot" : "Empty spool tare database, colors, NFC & SpoolPilot QR labels");
         setTxt("mob-onb-btn2", pl ? "➕ Szpula" : "➕ Spool");
       }
 
@@ -4762,9 +5075,14 @@
         else if (drv === "octoprint") { drvBadgeEl.textContent = "🐙 OctoPrint • Beta"; drvBadgeEl.className = "badge info"; }
         else { drvBadgeEl.textContent = pl ? "✓ Bambu • Zweryf." : "✓ Bambu • Verified"; drvBadgeEl.className = "badge"; }
       }
-      document.getElementById("btn-bambu-handy-hero")?.classList.toggle("hidden", !isBambu);
+      const hasNonBambuIp = !isBambu && Boolean((store.printer?.ip_address || "").trim());
+      document.getElementById("btn-bambu-handy-hero")?.classList.toggle("hidden", !isBambu && !hasNonBambuIp);
       const lblHandy = document.getElementById("lbl-bambu-handy-btn");
-      if (lblHandy) lblHandy.textContent = pl ? "↗ Steruj / Kamera w Bambu Handy" : "↗ Control / Camera in Bambu Handy";
+      if (lblHandy) {
+        lblHandy.textContent = isBambu
+          ? (pl ? "↗ Steruj / Kamera w Bambu Handy" : "↗ Control / Camera in Bambu Handy")
+          : (pl ? `↗ Otwórz panel drukarki (${drv === "moonraker" ? "Mainsail / Fluidd" : (drv === "prusalink" ? "PrusaLink" : "OctoPrint")})` : `↗ Open Printer Web UI (${drv === "moonraker" ? "Mainsail / Fluidd" : (drv === "prusalink" ? "PrusaLink" : "OctoPrint")})`);
+      }
       const openFy = document.getElementById("btn-open-foryou-hero");
       if (openFy) openFy.textContent = pl ? "🌊 Zobacz 250+ propozycji (1-tap do Kolejki PC) →" : "🌊 Browse 250+ Ideas (1-tap to PC Queue) →";
       const shufBtn = document.getElementById("btn-live-hero-refresh");
@@ -7856,17 +8174,326 @@
       if (manualClick) { vibrateIfEnabled(); Bridge.notifyUser("☁️ Bambu Cloud", "Zsynchronizowano historię i zużycie szpul!"); }
     }
 
+    function exportAllSlicersFromMobile() {
+      const pl = isMobPl();
+      const pref = document.getElementById("st-pref-slicer")?.value || store.settings?.preferred_slicer || "auto";
+      if (store.settings) store.settings.preferred_slicer = pref;
+      callPcIfReachable("PATCH", "/api/settings", { preferred_slicer: pref });
+      const r = callPcIfReachable("POST", "/api/slicers/export-spools", { include_grams: true });
+      if (r.ok) {
+        vibrateIfEnabled();
+        alert(pl ? "✅ Wyeksportowano szpule do Slicerów na PC (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!" : "✅ Exported active spools to PC Slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!");
+      } else {
+        alert(pl ? "Eksport do Slicerów wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Slicer preset export requires connection to your home PC (Wi-Fi or Tailscale).");
+      }
+    }
+
+    // --- Live Camera QR Scanner & 1-Scan PC Pairing + Spool Sticker Reader ---
+    let qrVideoStream = null;
+    let qrScanTimer = null;
+
+    function openQrScannerModal() {
+      const pl = isMobPl();
+      const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+      setTxt("qrm-title", pl ? "📷 Skanuj Kod QR (Paruj z PC lub Otwórz Szpulę)" : "📷 Scan QR Code (Pair PC or Open Spool)");
+      const subEl = document.getElementById("qrm-sub");
+      if (subEl) {
+        subEl.innerHTML = pl
+          ? "Skieruj aparat na kod <strong>📱 Telefon QR</strong> na komputerze PC lub na dowolną <strong>etykietę QR szpuli SpoolPilot</strong>:"
+          : "Point camera at <strong>📱 Pair Phone QR</strong> on SpoolPilot PC, or at any <strong>SpoolPilot QR Sticker</strong>:";
+      }
+      setTxt("btn-qr-photo-fb", pl ? "📸 Lub zrób zdjęcie kodu QR aparatem" : "📸 Or Snap QR Photo with Camera");
+      setTxt("btn-qr-manual-go", pl ? "⚡ Połącz" : "⚡ Connect");
+      document.getElementById("qr-manual-inp").value = "";
+      document.getElementById("qr-scan-modal").classList.remove("hidden");
+      startLiveQrCamera();
+    }
+
+    function closeQrScannerModal() {
+      stopLiveQrCamera();
+      document.getElementById("qr-scan-modal")?.classList.add("hidden");
+    }
+
+    function stopLiveQrCamera() {
+      if (qrScanTimer) { clearInterval(qrScanTimer); qrScanTimer = null; }
+      if (qrVideoStream) {
+        try { qrVideoStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        qrVideoStream = null;
+      }
+      const vid = document.getElementById("qr-video");
+      if (vid) vid.srcObject = null;
+    }
+
+    async function startLiveQrCamera() {
+      stopLiveQrCamera();
+      const pl = isMobPl();
+      const statusEl = document.getElementById("qr-scan-status");
+      const vid = document.getElementById("qr-video");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (statusEl) statusEl.textContent = pl ? "Użyj przycisku zdjęcia poniżej lub wklej adres IP PC." : "Use the photo button below or paste PC IP.";
+        return;
+      }
+      try {
+        qrVideoStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        vid.srcObject = qrVideoStream;
+        await vid.play().catch(() => {});
+        const hasDetector = typeof window.BarcodeDetector === "function";
+        if (statusEl) {
+          statusEl.textContent = hasDetector
+            ? (pl ? "🟢 Skieruj ramkę na kod QR — wykrywanie na żywo aktywne…" : "🟢 Point frame at QR code — live scanning active…")
+            : (pl ? "Kliknij „📸 Zrób zdjęcie kodu QR” lub wpisz IP poniżej." : "Tap '📸 Snap QR Photo' or enter PC IP below.");
+        }
+        if (hasDetector) {
+          const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+          qrScanTimer = setInterval(async () => {
+            if (!vid || vid.readyState < 2) return;
+            try {
+              const codes = await detector.detect(vid);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                const rawVal = String(codes[0].rawValue).trim();
+                if (rawVal) {
+                  closeQrScannerModal();
+                  handleScannedQrPayload(rawVal);
+                }
+              }
+            } catch (_) {}
+          }, 180);
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = pl ? "Brak dostępu do kamery — użyj przycisku zdjęcia lub wpisz IP PC poniżej." : "Camera permission unavailable — use Snap Photo or enter PC IP below.";
+      }
+    }
+
+    async function handleQrPhotoFallback(inp) {
+      const f = inp?.files?.[0];
+      if (!f) return;
+      const pl = isMobPl();
+      try {
+        if (typeof window.BarcodeDetector === "function") {
+          const bmp = await createImageBitmap(f);
+          const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+          const codes = await detector.detect(bmp);
+          if (codes && codes.length > 0 && codes[0].rawValue) {
+            closeQrScannerModal();
+            handleScannedQrPayload(String(codes[0].rawValue).trim());
+            return;
+          }
+        }
+        alert(pl ? "Nie wykryto kodu QR na zdjęciu — przybliż aparat lub wpisz adres IP PC poniżej." : "No QR code detected in photo — move closer or enter PC IP below.");
+      } catch (_) {}
+    }
+
+    function submitManualQrInput() {
+      const val = (document.getElementById("qr-manual-inp")?.value || "").trim();
+      if (!val) return;
+      closeQrScannerModal();
+      handleScannedQrPayload(val);
+    }
+
+    window.onNativeQrScanned = function(rawUri) {
+      handleScannedQrPayload(rawUri);
+    };
+
+    function handleScannedQrPayload(rawText) {
+      const pl = isMobPl();
+      const s = String(rawText || "").trim();
+      if (!s) return false;
+
+      // 1. Spool QR / NFC URI (`spoolpilot://spool/12`, `bambuspool://spool/12`, `http://.../s/12`)
+      const mSpool = s.match(/(?:spoolpilot|bambuspool):\/\/spool\/(\d+)/i) || s.match(/\/s\/(\d+)(?:[/?#]|$)/i);
+      if (mSpool) {
+        const sid = Number(mSpool[1]);
+        const mHost = s.match(/^(https?:\/\/[^/]+)\/s\/\d+/i);
+        if (mHost && !store.lan_base_url) {
+          store.lan_base_url = mHost[1];
+          persist();
+          pullSilentBundleFromPc();
+        }
+        vibrateIfEnabled();
+        mobTab("spools");
+        openSpoolSheet(sid);
+        return true;
+      }
+
+      // 2. PC Pairing QR (`spoolpilot://pair?lan=...&ts=...&t=...` or `http://.../pair?lan=...`)
+      if (/^(?:spoolpilot|bambuspool):\/\/pair/i.test(s) || /\/pair(?:\?|$)/i.test(s)) {
+        let lanParam = "", tsParam = "", tokParam = "";
+        try {
+          const normUrl = s.replace(/^(?:spoolpilot|bambuspool):\/\//i, "http://spoolpilot.local/");
+          const u = new URL(normUrl);
+          lanParam = (u.searchParams.get("lan") || "").trim().replace(/\/$/, "");
+          tsParam = (u.searchParams.get("ts") || "").trim().replace(/\/$/, "");
+          tokParam = (u.searchParams.get("t") || "").trim();
+          if (!lanParam && /^https?:\/\//i.test(s) && u.host !== "spoolpilot.local") {
+            lanParam = `${u.protocol}//${u.host}`;
+          }
+        } catch (_) {}
+
+        if (lanParam) {
+          store.lan_base_url = lanParam;
+          const pcInp = document.getElementById("cfg-pc-url");
+          if (pcInp) pcInp.value = lanParam;
+        }
+        if (tsParam) {
+          store.remote_base_url = tsParam;
+          const remInp = document.getElementById("cfg-remote-url");
+          if (remInp) remInp.value = tsParam;
+        }
+        persist();
+
+        const claimPath = tokParam
+          ? `/api/mobile/pair-claim?t=${encodeURIComponent(tokParam)}&lang=${encodeURIComponent(getMobLang())}`
+          : `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`;
+        const r = callPcIfReachable("GET", claimPath, null);
+        if (r.ok) {
+          try {
+            const parsed = JSON.parse(r.body || "{}");
+            const bundleObj = parsed.bundle || parsed;
+            if (parsed.lan_base_url) store.lan_base_url = parsed.lan_base_url;
+            if (parsed.remote_base_url) store.remote_base_url = parsed.remote_base_url;
+            mergeBundleIntoStore(bundleObj, { fromPc: true });
+            store.has_configured_printer = true;
+            persist();
+            populateSettingsModalFields();
+            applyMobLang(getMobLang());
+            connectMqttAuto();
+            pollDirectMultiVendorLan();
+            pollPcExtras();
+            vibrateIfEnabled();
+            alert(pl ? `✅ Połączono z komputerem PC (${store.lan_base_url})!\nZaimportowano drukarki i szpule.` : `✅ Paired with SpoolPilot PC (${store.lan_base_url})!\nPrinters & spools synced.`);
+            return true;
+          } catch (_) {}
+        }
+        // Fallback to standard bundle pull if token rotated
+        pullBundleFromPc();
+        return true;
+      }
+
+      // 3. Bare IP or HTTP URL (`192.168.1.50` or `http://192.168.1.50:8090`)
+      let cleanUrl = s;
+      if (/^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(cleanUrl)) {
+        if (!cleanUrl.includes(":")) cleanUrl += ":8090";
+        cleanUrl = "http://" + cleanUrl;
+      }
+      if (/^https?:\/\//i.test(cleanUrl)) {
+        cleanUrl = cleanUrl.replace(/\/$/, "");
+        if (/^https?:\/\/100\./i.test(cleanUrl)) {
+          store.remote_base_url = cleanUrl;
+          const remInp = document.getElementById("cfg-remote-url");
+          if (remInp) remInp.value = cleanUrl;
+        } else {
+          store.lan_base_url = cleanUrl;
+          const pcInp = document.getElementById("cfg-pc-url");
+          if (pcInp) pcInp.value = cleanUrl;
+        }
+        persist();
+        pullBundleFromPc();
+        return true;
+      }
+
+      alert(pl ? `Nierozpoznany kod QR: ${s}` : `Unrecognized QR code: ${s}`);
+      return false;
+    }
+
+    // Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint Printers!
+    function pollDirectMultiVendorLan() {
+      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      // First check if PC has live multi-vendor telemetry ready
+      const pcSt = callPcIfReachable("GET", "/api/streamdeck/status", null);
+      if (pcSt.ok) {
+        try {
+          const d = JSON.parse(pcSt.body || "{}");
+          if (d.printer) {
+            live.state = String(d.printer.gcode_state || "IDLE").toUpperCase();
+            live.pct = Number(d.printer.progress_pct || 0);
+            live.eta = Number(d.printer.remaining_minutes || 0);
+            live.layer = Number(d.printer.current_layer || 0);
+            live.totLayers = Number(d.printer.total_layers || 0);
+            live.job = d.printer.job_name || live.job || "";
+            live.noz = Number(d.printer.nozzle_temp || 0);
+            live.nozTarget = Number(d.printer.nozzle_target || 0);
+            live.bed = Number(d.printer.bed_temp || 0);
+            live.bedTarget = Number(d.printer.bed_target || 0);
+            live.mode = `PC • ${drv.toUpperCase()}`;
+            renderLive();
+            return;
+          }
+        } catch (_) {}
+      }
+      if (drv === "bambu" || isOnMobileData()) return;
+      const ip = String(store.printer?.ip_address || "").trim();
+      if (!ip) return;
+      const port = Number(store.printer?.port || (drv === "moonraker" ? 7125 : 80));
+      const apiKey = String(store.printer?.api_key || "").trim();
+
+      try {
+        if (drv === "moonraker") {
+          const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status`, "", "") || "{}");
+          if (r.ok) {
+            const st = (JSON.parse(r.body || "{}").result || {}).status || {};
+            const pst = String(st.print_stats?.state || "standby").toLowerCase();
+            live.state = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
+            live.pct = Math.round(Number(st.virtual_sdcard?.progress ?? st.display_status?.progress ?? 0) * 100);
+            live.noz = Number(st.extruder?.temperature || 0);
+            live.nozTarget = Number(st.extruder?.target || 0);
+            live.bed = Number(st.heater_bed?.temperature || 0);
+            live.bedTarget = Number(st.heater_bed?.target || 0);
+            live.job = st.print_stats?.filename || "";
+            live.layer = Number(st.print_stats?.info?.current_layer || 0);
+            live.totLayers = Number(st.print_stats?.info?.total_layer || 0);
+            live.mode = `LAN • MOONRAKER`;
+            renderLive();
+          }
+        } else if (drv === "prusalink") {
+          const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/api/v1/status`, "", apiKey) || "{}");
+          if (r.ok) {
+            const d = JSON.parse(r.body || "{}");
+            const pst = String(d.printer?.state || "IDLE").toUpperCase();
+            live.state = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
+            live.pct = Math.round(Number(d.job?.progress || 0));
+            live.eta = Math.round(Number(d.job?.time_remaining || 0) / 60);
+            live.noz = Number(d.printer?.temp_nozzle || 0);
+            live.nozTarget = Number(d.printer?.target_nozzle || 0);
+            live.bed = Number(d.printer?.temp_bed || 0);
+            live.bedTarget = Number(d.printer?.target_bed || 0);
+            live.mode = `LAN • PRUSALINK`;
+            renderLive();
+          }
+        } else if (drv === "octoprint") {
+          const r1 = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/api/printer`, "", apiKey) || "{}");
+          const r2 = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/api/job`, "", apiKey) || "{}");
+          if (r1.ok && r2.ok) {
+            const p = JSON.parse(r1.body || "{}");
+            const j = JSON.parse(r2.body || "{}");
+            const fl = p.state?.flags || {};
+            live.state = fl.printing ? "RUNNING" : (fl.paused ? "PAUSE" : "IDLE");
+            live.pct = Math.round(Number(j.progress?.completion || 0));
+            live.eta = Math.round(Number(j.progress?.printTimeLeft || 0) / 60);
+            live.job = j.job?.file?.name || "";
+            live.noz = Number(p.temperature?.tool0?.actual || 0);
+            live.nozTarget = Number(p.temperature?.tool0?.target || 0);
+            live.bed = Number(p.temperature?.bed?.actual || 0);
+            live.bedTarget = Number(p.temperature?.bed?.target || 0);
+            live.mode = `LAN • OCTOPRINT`;
+            renderLive();
+          }
+        }
+      } catch (_) {}
+    }
+
     function pullBundleFromPc() {
       const pcInp = document.getElementById("cfg-pc-url");
       const remInp = document.getElementById("cfg-remote-url");
       if (pcInp?.value) store.lan_base_url = pcInp.value.trim().replace(/\/$/, "");
       if (remInp) store.remote_base_url = remInp.value.trim().replace(/\/$/, "");
 
-      // First push all pending mobile ops; only clear ops that actually succeeded!
       const allFlushed = flushPendingOpsToPc();
-      const res = callPcIfReachable("GET", "/api/mobile/bundle", null);
+      const res = callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null);
       if (!res.ok) {
-        alert("Poza zasięgiem domowego PC — synchronizuję bezpośrednio z Bambu Cloud (4G/5G LTE)!");
+        alert(isMobPl() ? "Poza zasięgiem domowego PC — synchronizuję bezpośrednio z Bambu Cloud (4G/5G LTE)!" : "Home PC unreachable — syncing directly via Bambu Cloud (4G/5G LTE)!");
         syncBambuCloudNow(false, true);
         return;
       }
@@ -7875,29 +8502,38 @@
       persist();
       applyMobLang(getMobLang());
       connectMqttAuto();
+      pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      alert("✅ SpoolPilot v8.0 — Synchronizacja z PC ukończona!");
+      alert(isMobPl() ? "✅ SpoolPilot v8.1 — Synchronizacja z PC ukończona!" : "✅ SpoolPilot v8.1 — Synced with PC!");
     }
 
     function saveCfgAndReconnect(silentAlert = false) {
       store.lan_base_url = document.getElementById("cfg-pc-url").value.trim().replace(/\/$/, "");
       store.remote_base_url = document.getElementById("cfg-remote-url").value.trim().replace(/\/$/, "");
 
-      const newModel = normalizePrinterModel(document.getElementById("cfg-model").value);
-      const spec = MOB_PRINTER_SPECS[newModel];
-      const newName = document.getElementById("cfg-name").value.trim() || spec.label;
-      const newAmsType = document.getElementById("cfg-ams-type").value;
-      const newAmsCnt = Number(document.getElementById("cfg-ams-count").value || 0);
-      const newHtCnt = Number(document.getElementById("cfg-ht-count").value || 0);
+      const newDrv = String(document.getElementById("cfg-driver")?.value || "bambu").toLowerCase();
+      const isBambu = newDrv === "bambu";
+      const rawModel = document.getElementById("cfg-model").value;
+      const newModel = isBambu ? normalizePrinterModel(rawModel) : rawModel;
+      const mv = MOB_MULTIVENDOR_PRESETS[rawModel];
+      const spec = isBambu ? MOB_PRINTER_SPECS[newModel] : null;
+      const newName = document.getElementById("cfg-name").value.trim() || (spec ? spec.label : rawModel);
+      const newAmsType = isBambu ? document.getElementById("cfg-ams-type").value : "none";
+      const newAmsCnt = isBambu ? Number(document.getElementById("cfg-ams-count").value || 0) : 0;
+      const newHtCnt = isBambu ? Number(document.getElementById("cfg-ht-count").value || 0) : 0;
 
       const hwChanged = (
+        store.printer.driver_type !== newDrv ||
         store.printer.model !== newModel ||
         store.printer.ams_type !== newAmsType ||
         Number(store.printer.ams_count ?? 1) !== newAmsCnt ||
         Number(store.printer.ht_count ?? 0) !== newHtCnt
       );
 
+      store.printer.driver_type = newDrv;
+      store.printer.support_badge = isBambu ? "Verified" : "Beta";
+      store.printer.brand = isBambu ? "Bambu Lab" : (mv?.brand || newDrv);
       store.printer.name = newName;
       store.printer.model = newModel;
       store.printer.ams_type = newAmsType;
@@ -7906,9 +8542,22 @@
       store.printer.ip_address = document.getElementById("cfg-ip").value.trim();
       store.printer.serial_number = document.getElementById("cfg-sn").value.trim();
       store.printer.access_code = document.getElementById("cfg-code").value.trim();
+      if (!isBambu) {
+        store.printer.port = Number(document.getElementById("cfg-port")?.value || (newDrv === "moonraker" ? 7125 : 80));
+        store.printer.api_key = String(document.getElementById("cfg-apikey")?.value || "").trim();
+        store.printer.camera_url = String(document.getElementById("cfg-cam-url")?.value || "").trim();
+        store.printer.bed_x = Number(document.getElementById("cfg-bed-x")?.value || mv?.bed?.[0] || 220);
+        store.printer.bed_y = Number(document.getElementById("cfg-bed-y")?.value || mv?.bed?.[1] || 220);
+        store.printer.bed_z = Number(document.getElementById("cfg-bed-z")?.value || mv?.bed?.[2] || 250);
+      } else {
+        store.printer.port = 8883;
+      }
       if (!store.cloud) store.cloud = {};
       store.cloud.uid = document.getElementById("cfg-uid").value.trim();
       store.cloud.token = document.getElementById("cfg-token").value.trim();
+      if (store.printer.ip_address || store.printer.serial_number || store.lan_base_url) {
+        store.has_configured_printer = true;
+      }
 
       if (hwChanged || !Array.isArray(store.slots) || !store.slots.length) {
         store.slots = buildSlotsForPrinterConfig(store.printer, store.slots);
@@ -7921,8 +8570,16 @@
       if (store.printer.id) {
         callPcIfReachable("PATCH", `/api/printers/${encodeURIComponent(store.printer.id)}`, {
           name: store.printer.name,
+          brand: store.printer.brand,
+          driver_type: store.printer.driver_type,
           model: store.printer.model,
           ip_address: store.printer.ip_address,
+          port: store.printer.port,
+          api_key: store.printer.api_key,
+          camera_url: store.printer.camera_url,
+          bed_x: store.printer.bed_x,
+          bed_y: store.printer.bed_y,
+          bed_z: store.printer.bed_z,
           serial_number: store.printer.serial_number,
           access_code: store.printer.access_code,
           ams_type: store.printer.ams_type,
@@ -7934,9 +8591,10 @@
       persist();
       renderAll();
       renderLive();
-      connectMqttAuto();
+      if (isBambu) connectMqttAuto();
+      else pollDirectMultiVendorLan();
       vibrateIfEnabled();
-      alert(tM("cfg_saved"));
+      if (!silentAlert) alert(tM("cfg_saved"));
     }
 
     // --- Boot & Startup Sequence (Protects localStorage user state against sanitized seed_bundle.json!) ---
@@ -7987,9 +8645,13 @@
     setTimeout(() => {
       runAutoDailyBackupIfEnabled();
       if (!isOnMobileData()) pullSilentBundleFromPc();
+      pollDirectMultiVendorLan();
       pollPcExtras();
       if (store.cloud?.token) syncBambuCloudNow(false, false);
     }, 1500);
+    setInterval(() => {
+      pollDirectMultiVendorLan();
+    }, 8000);
     setInterval(() => {
       if (store.cloud?.token) syncBambuCloudNow(false, false);
       if (store.pending_ops?.length) flushPendingOpsToPc();

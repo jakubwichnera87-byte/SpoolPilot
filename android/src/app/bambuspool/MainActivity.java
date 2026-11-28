@@ -1,5 +1,6 @@
 package app.bambuspool;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -32,6 +33,7 @@ import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -68,13 +70,16 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private static final String BAMBU_HANDY_ALT_PKG = "com.bambulab.bambuhandy";
     private static final int REQ_SAF_CREATE_DOC = 201;
     private static final int REQ_SAF_OPEN_BACKUP = 202;
+    private static final int REQ_CAMERA_PERM = 203;
 
     private WebView webView;
     private volatile boolean pageLoaded = false;
     private volatile int pendingSpoolDeepLinkId = -1;
+    private volatile String pendingPairUri = null;
     private volatile String pendingTabShortcut = null;
     private volatile String pendingSharedUrl = null;
     private volatile int pendingNfcWriteSpoolId = -1;
+    private volatile PermissionRequest pendingWebCameraReq = null;
     private volatile String pendingSafWriteContent = null;
     private volatile String pendingSafWriteFileName = null;
     private NfcAdapter nfcAdapter;
@@ -219,7 +224,29 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 flushPendingDeepLinks();
             }
         });
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                if (request == null) return;
+                boolean wantsVideo = false;
+                for (String res : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                        wantsVideo = true;
+                        break;
+                    }
+                }
+                if (!wantsVideo) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else {
+                    pendingWebCameraReq = request;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+                }
+            }
+        });
         webView.addJavascriptInterface(new NativeBridge(), "NativeBridge");
 
         setContentView(webView);
@@ -421,7 +448,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentResolver resolver = getContentResolver();
-                String relPath = Environment.DIRECTORY_DOWNLOADS + "/BambuSpool/";
+                String relPath = Environment.DIRECTORY_DOWNLOADS + "/SpoolPilot/";
                 try {
                     resolver.delete(
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -438,11 +465,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
                 Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
                 if (uri == null) {
-                    return new SavedFileResult(false, publicDisplayPath, null, "MediaStore odmówił utworzenia pliku w Pobrane/BambuSpool");
+                    return new SavedFileResult(false, publicDisplayPath, null, "MediaStore could not create file in Downloads/SpoolPilot");
                 }
                 OutputStream os = resolver.openOutputStream(uri);
                 if (os == null) {
-                    return new SavedFileResult(false, publicDisplayPath, null, "Nie udało się otworzyć strumienia zapisu");
+                    return new SavedFileResult(false, publicDisplayPath, null, "Failed to open output stream");
                 }
                 os.write(dataBytes);
                 os.flush();
@@ -456,9 +483,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 if (checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 102);
                 }
-                File baseDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "BambuSpool");
+                File baseDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
                 if (!baseDir.exists() && !baseDir.mkdirs()) {
-                    baseDir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "BambuSpool");
+                    baseDir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
                     baseDir.mkdirs();
                 }
                 File dst = new File(baseDir, cleanName);
@@ -553,7 +580,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     private boolean writeSpoolNdefToTag(Tag tag, int spoolId) {
         try {
-            NdefRecord uriRec = NdefRecord.createUri("bambuspool://spool/" + spoolId);
+            NdefRecord uriRec = NdefRecord.createUri("spoolpilot://spool/" + spoolId);
             NdefRecord aarRec = NdefRecord.createApplicationRecord(getPackageName());
             NdefMessage msg = new NdefMessage(new NdefRecord[]{uriRec, aarRec});
 
@@ -595,6 +622,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         Uri data = intent.getData();
         if (data != null) {
             String full = data.toString();
+            if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?")) {
+                pendingPairUri = full;
+                return;
+            }
             if (full.startsWith("spoolpilot://tab/")) {
                 pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[^a-z]", "");
                 return;
@@ -656,8 +687,29 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         return -1;
     }
 
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA_PERM) {
+            final PermissionRequest req = pendingWebCameraReq;
+            pendingWebCameraReq = null;
+            if (req != null) {
+                if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else {
+                    req.deny();
+                }
+            }
+        }
+    }
+
     private void flushPendingDeepLinks() {
         if (!pageLoaded) return;
+        final String pairUri = pendingPairUri;
+        if (pairUri != null && !pairUri.isEmpty()) {
+            pendingPairUri = null;
+            sendToJs("window.onNativeQrScanned && window.onNativeQrScanned(" + jsQuote(pairUri) + ")");
+        }
         final int sid = pendingSpoolDeepLinkId;
         if (sid > 0) {
             pendingSpoolDeepLinkId = -1;
@@ -689,10 +741,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "BambuSpool — Pilne alerty drukarki",
+                "SpoolPilot — Printer Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             );
-            ch.setDescription("Powiadomienia o końcu wydruku, wystygnięciu stołu i suszeniu filamentu");
+            ch.setDescription("Print completion, bed cool-down, and filament drying alerts");
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
         }
@@ -803,7 +855,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
                 conn.setReadTimeout(isLan ? 6000 : 16000);
-                conn.setRequestProperty("User-Agent", "BambuSpool-Android/7.1");
+                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.1");
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
@@ -835,7 +887,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         boolean ok = rescued.status >= 200 && rescued.status < 300;
                         return "{\"ok\":" + ok + ",\"status\":" + rescued.status + ",\"doh_rescued\":true,\"body\":" + jsQuote(rescued.body.trim()) + "}";
                     } catch (Exception dohErr) {
-                        return "{\"ok\":false,\"status\":0,\"dns_offline\":true,\"error\":" + jsQuote("Brak dostępu do internetu w telefonie (sprawdź Wi-Fi / dane komórkowe lub uprawnienia sieciowe aplikacji BambuSpool).") + "}";
+                        return "{\"ok\":false,\"status\":0,\"dns_offline\":true,\"error\":" + jsQuote("No internet access on phone (check Wi-Fi / mobile data or SpoolPilot network permissions).") + "}";
                     }
                 }
                 return "{\"ok\":false,\"status\":0,\"error\":" + jsQuote(primaryErr.getMessage()) + "}";
@@ -864,13 +916,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String uriStr = res.uri != null ? res.uri.toString() : "";
                 return "{\"ok\":true,\"path\":" + jsQuote(res.displayPath) + ",\"uri\":" + jsQuote(uriStr) + "}";
             }
-            return "{\"ok\":false,\"error\":" + jsQuote(res.error != null ? res.error : "Błąd zapisu do Pobrane/BambuSpool") + "}";
+            return "{\"ok\":false,\"error\":" + jsQuote(res.error != null ? res.error : "Failed to save to Downloads/SpoolPilot") + "}";
         }
 
         @JavascriptInterface
         public String shareExportFile(String fileName, String mimeType, String utf8Content) {
             byte[] data = (utf8Content != null ? utf8Content : "").getBytes(StandardCharsets.UTF_8);
-            String cleanName = sanitizeFileName(fileName, "bambuspool_export.json");
+            String cleanName = sanitizeFileName(fileName, "spoolpilot_export.json");
             SavedFileResult res = writeBytesToPublicDownloads(cleanName, mimeType, data);
             if (res.ok && res.uri != null) {
                 triggerShortVibration();
@@ -940,7 +992,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         conn.setRequestMethod("GET");
                         conn.setConnectTimeout(isLan ? 3000 : 10000);
                         conn.setReadTimeout(isLan ? 30000 : 45000);
-                        conn.setRequestProperty("User-Agent", "BambuSpool-Android/7.0");
+                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.1");
 
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
@@ -959,11 +1011,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         }
                         is.close();
 
-                        String cleanName = sanitizeFileName(fileName, "bambuspool_download.bin");
+                        String cleanName = sanitizeFileName(fileName, "spoolpilot_download.bin");
                         SavedFileResult res = writeBytesToPublicDownloads(cleanName, mimeType, bos.toByteArray());
                         if (res.ok) {
                             triggerShortVibration();
-                            postLocalNotification("📥 Zapisano w Pobrane/BambuSpool", res.displayPath);
+                            postLocalNotification("📥 Zapisano w Pobrane/SpoolPilot", res.displayPath);
                             sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(res.displayPath) + ")");
                             if (shareAfter && res.uri != null) {
                                 openSystemShareChooser(res.uri, cleanName, mimeType);

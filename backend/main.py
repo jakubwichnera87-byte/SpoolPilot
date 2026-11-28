@@ -139,8 +139,10 @@ from .printer_presets import (
 from .qr_nfc_pricing import (
     calculate_print_quote,
     get_local_lan_ip,
+    get_tailscale_ip,
     make_qr_data_uri,
     make_qr_png_bytes,
+    render_mobile_pair_landing_page,
     render_printable_qr_labels_html,
     render_printable_quote_sheet_html,
     render_quick_spool_nfc_page,
@@ -3205,18 +3207,170 @@ def _resolve_dist_artifact(*filenames: str) -> Path:
     return candidates[0]
 
 
-@app.get("/api/downloads/info")
-async def get_downloads_info():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
-    exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    apk_url = f"http://{get_local_lan_ip()}:8090/download/apk"
+async def _ensure_mobile_pair_token(conn: Any, rotate: bool = False) -> str:
+    import secrets
+
+    existing = (await get_setting(conn, "mobile_pair_token", "") or "").strip()
+    if existing and not rotate:
+        return existing
+    fresh = secrets.token_urlsafe(18)
+    await set_setting(conn, "mobile_pair_token", fresh)
+    await conn.commit()
+    return fresh
+
+
+def _resolve_server_port(request: Request | None = None) -> int:
+    import os
+
+    if request is not None and request.url.port:
+        return int(request.url.port)
+    return int(os.environ.get("SPOOLPILOT_PORT") or os.environ.get("BAMBUSPOOL_PORT") or 8090)
+
+
+def _build_mobile_pair_urls(port: int, pair_token: str) -> dict[str, str]:
+    from urllib.parse import urlencode
+
+    lan_ip = get_local_lan_ip()
+    ts_ip = get_tailscale_ip()
+    lan_base = f"http://{lan_ip}:{port}"
+    ts_base = f"http://{ts_ip}:{port}" if ts_ip else ""
+    qs = urlencode({"lan": lan_base, "ts": ts_base, "t": pair_token})
+    pair_http_url = f"{lan_base}/pair?{qs}"
+    pair_deep_link = f"spoolpilot://pair?{qs}"
     return {
-        "version": "8.0.0",
+        "lan_url": lan_base,
+        "tailscale_url": ts_base,
+        "pair_url": pair_http_url,
+        "pair_deep_link": pair_deep_link,
+    }
+
+
+@app.get("/api/mobile/pair-info")
+async def get_mobile_pair_info(request: Request):
+    """Generates a 1-scan QR Pairing payload connecting Android (Wi-Fi LAN + optional Tailscale) to this PC."""
+    conn = await get_db()
+    try:
+        token = await _ensure_mobile_pair_token(conn, rotate=False)
+        cur_p = await conn.execute("SELECT name, model FROM printers WHERE is_active = 1 LIMIT 1")
+        pr = await cur_p.fetchone()
+        cur_s = await conn.execute("SELECT COUNT(*) AS cnt FROM spools WHERE archived = 0")
+        sp_cnt = int((await cur_s.fetchone())["cnt"] or 0)
+    finally:
+        await conn.close()
+
+    port = _resolve_server_port(request)
+    urls = _build_mobile_pair_urls(port, token)
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_url = f"{urls['lan_url']}/download/apk"
+    p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
+    return {
+        "ok": True,
+        "version": app.version,
+        "printer_name": p_name,
+        "spools_count": sp_cnt,
+        **urls,
+        "qr_data_uri": make_qr_data_uri(urls["pair_url"]),
+        "apk_ready": apk_path.is_file(),
+        "apk_url": apk_url,
+        "apk_qr_data_uri": make_qr_data_uri(apk_url),
+    }
+
+
+@app.post("/api/mobile/pair-rotate")
+async def rotate_mobile_pair_token(request: Request):
+    conn = await get_db()
+    try:
+        await _ensure_mobile_pair_token(conn, rotate=True)
+    finally:
+        await conn.close()
+    return await get_mobile_pair_info(request)
+
+
+@app.get("/pair", response_class=HTMLResponse)
+async def mobile_pair_qr_landing_page(request: Request, lan: str = "", ts: str = "", t: str = ""):
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        saved_tok = await _ensure_mobile_pair_token(conn, rotate=False)
+        cur_p = await conn.execute("SELECT name, model FROM printers WHERE is_active = 1 LIMIT 1")
+        pr = await cur_p.fetchone()
+        cur_s = await conn.execute("SELECT COUNT(*) AS cnt FROM spools WHERE archived = 0")
+        sp_cnt = int((await cur_s.fetchone())["cnt"] or 0)
+    finally:
+        await conn.close()
+
+    port = _resolve_server_port(request)
+    urls = _build_mobile_pair_urls(port, t or saved_tok)
+    eff_lan = lan.strip() or urls["lan_url"]
+    eff_ts = ts.strip() or urls["tailscale_url"]
+    p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
+    ui_lang = (settings.get("language") or "en").strip()
+    return HTMLResponse(
+        render_mobile_pair_landing_page(
+            lan_url=eff_lan,
+            tailscale_url=eff_ts,
+            pair_token=t or saved_tok,
+            printer_name=p_name,
+            spools_count=sp_cnt,
+            lang=ui_lang,
+        )
+    )
+
+
+@app.get("/api/mobile/pair-claim")
+async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = ""):
+    conn = await get_db()
+    try:
+        saved_tok = await _ensure_mobile_pair_token(conn, rotate=False)
+    finally:
+        await conn.close()
+
+    if not t or t.strip() != saved_tok:
+        raise HTTPException(status_code=403, detail="Invalid or expired QR pairing token. Generate a fresh QR code on PC.")
+
+    port = _resolve_server_port(request)
+    urls = _build_mobile_pair_urls(port, saved_tok)
+    bundle = await get_mobile_standalone_bundle(lang=lang)
+    bundle["lan_base_url"] = urls["lan_url"]
+    if urls["tailscale_url"]:
+        bundle["remote_base_url"] = urls["tailscale_url"]
+    return {
+        "ok": True,
+        "paired": True,
+        "lan_base_url": urls["lan_url"],
+        "remote_base_url": urls["tailscale_url"],
+        "bundle": bundle,
+    }
+
+
+@app.get("/api/downloads/info")
+async def get_downloads_info(request: Request):
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+
+    conn = await get_db()
+    try:
+        pair_token = await _ensure_mobile_pair_token(conn, rotate=False)
+    finally:
+        await conn.close()
+
+    port = _resolve_server_port(request)
+    pair_urls = _build_mobile_pair_urls(port, pair_token)
+    apk_url = f"{pair_urls['lan_url']}/download/apk"
+    return {
+        "version": app.version,
         "apk_ready": apk_path.is_file(),
         "apk_size_mb": round(apk_path.stat().st_size / (1024 * 1024), 2) if apk_path.is_file() else 0,
         "apk_url": apk_url,
         "apk_qr_data_uri": make_qr_data_uri(apk_url),
+        "pair_url": pair_urls["pair_url"],
+        "pair_deep_link": pair_urls["pair_deep_link"],
+        "pair_qr_data_uri": make_qr_data_uri(pair_urls["pair_url"]),
+        "lan_url": pair_urls["lan_url"],
+        "tailscale_url": pair_urls["tailscale_url"],
+        "streamdeck_ready": sd_path.is_file(),
         "setup_ready": setup_path.is_file(),
         "setup_size_mb": round(setup_path.stat().st_size / (1024 * 1024), 2) if setup_path.is_file() else 0,
         "exe_ready": exe_path.is_file(),
@@ -3228,24 +3382,24 @@ async def get_downloads_info():
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.0.0.apk",
+        filename="SpoolPilot-v8.1.0.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.0.0.exe",
+        filename="SpoolPilot_Setup_v8.1.0.exe",
         media_type="application/octet-stream",
     )
 
@@ -4266,21 +4420,23 @@ async def set_smart_plug_auto_off(payload: SmartPlugAutoOffPayload):
 
 
 @app.get("/spools/labels", response_class=HTMLResponse)
-async def printable_qr_labels_page():
+async def printable_qr_labels_page(request: Request, lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
         default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         cur = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         spools = [_serialize_spool(r, default_cost_kg, None, settings) for r in await cur.fetchall()]
+        ui_lang = (lang or settings.get("language") or "en").strip()
     finally:
         await conn.close()
-    host_url = f"http://{get_local_lan_ip()}:8090"
-    return HTMLResponse(render_printable_qr_labels_html(spools, host_url))
+    port = _resolve_server_port(request)
+    host_url = f"http://{get_local_lan_ip()}:{port}"
+    return HTMLResponse(render_printable_qr_labels_html(spools, host_url, lang=ui_lang))
 
 
 @app.get("/s/{spool_id}", response_class=HTMLResponse)
-async def quick_spool_nfc_qr_page(spool_id: int):
+async def quick_spool_nfc_qr_page(spool_id: int, lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -4288,30 +4444,33 @@ async def quick_spool_nfc_qr_page(spool_id: int):
         cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono szpuli")
+            raise HTTPException(status_code=404, detail="Spool not found")
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         pr = await cur_p.fetchone()
         slots, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
         spool = _serialize_spool(row, default_cost_kg, assignments_by_spool, settings)
+        ui_lang = (lang or settings.get("language") or "en").strip()
     finally:
         await conn.close()
-    return HTMLResponse(render_quick_spool_nfc_page(spool, slots=slots))
+    return HTMLResponse(render_quick_spool_nfc_page(spool, slots=slots, lang=ui_lang))
 
 
 @app.get("/api/spools/{spool_id}/qr")
-async def get_spool_qr_info(spool_id: int):
-    lan_url = f"http://{get_local_lan_ip()}:8090/s/{spool_id}"
+async def get_spool_qr_info(spool_id: int, request: Request):
+    port = _resolve_server_port(request)
+    lan_url = f"http://{get_local_lan_ip()}:{port}/s/{spool_id}"
     return {
         "spool_id": spool_id,
         "quick_url": lan_url,
-        "nfc_deep_link": f"bambuspool://spool/{spool_id}",
+        "nfc_deep_link": f"spoolpilot://spool/{spool_id}",
         "qr_data_uri": make_qr_data_uri(lan_url),
     }
 
 
 @app.get("/api/spools/{spool_id}/qr.png")
-async def get_spool_qr_png(spool_id: int):
-    lan_url = f"http://{get_local_lan_ip()}:8090/s/{spool_id}"
+async def get_spool_qr_png(spool_id: int, request: Request):
+    port = _resolve_server_port(request)
+    lan_url = f"http://{get_local_lan_ip()}:{port}/s/{spool_id}"
     return Response(
         content=make_qr_png_bytes(lan_url),
         media_type="image/png",
@@ -5124,7 +5283,7 @@ async def api_browser_bookmarklet_catch(url: str = "", title: str = "Model z prz
     finally:
         await conn.close()
 
-    msg = "Dodano link do Kolejki BambuSpool!"
+    msg = "Dodano link do Kolejki SpoolPilot!"
     try:
         res = await import_from_any_3d_url(url, token, all_spools, open_studio=True, inject_spools=True)
         if res.get("ok"):
