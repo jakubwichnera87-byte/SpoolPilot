@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# SpoolPilot v8.0.0 — Safe GitHub Release & Repository Publisher
+# SpoolPilot v8.1.0 — Safe GitHub Release & Repository Publisher
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -93,7 +93,7 @@ print("CLEAN_APK_OK")
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
-Write-Host " 🟢 BambuSpool Ultimate v7.1 MAX — Kreator Publikacji na GitHub" -ForegroundColor Green
+Write-Host " 🟢 SpoolPilot v8.1.0 — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Green
 
 if (-not $GitExe) {
@@ -155,16 +155,38 @@ if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v8.0.0 (.exe + .apk)
-$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.0.0.exe"
-$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.0.0.apk"
-if ((Test-Path $setupFile) -and (Test-Path $apkFile)) {
+# 4. Opcjonalna publikacja wydania Release v8.1.0 (.exe + .apk + .streamDeckPlugin)
+$sdBuilder = Join-Path $RepoRoot "integrations\streamdeck\build_plugin.py"
+$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin"
+if ((-not (Test-Path $sdPluginFile)) -and (Test-Path $sdBuilder) -and $PyExe) {
+    & $PyExe $sdBuilder
+}
+
+$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.1.0.exe"
+if (-not (Test-Path $setupFile)) {
+    $setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.0.0.exe"
+}
+$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.1.0.apk"
+if (-not (Test-Path $apkFile)) {
+    $apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.0.0.apk"
+}
+
+$releaseAssets = @()
+if (Test-Path $setupFile) { $releaseAssets += $setupFile }
+if (Test-Path $apkFile) { $releaseAssets += $apkFile }
+if (Test-Path $sdPluginFile) { $releaseAssets += $sdPluginFile }
+
+if ($releaseAssets.Count -gt 0) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
-    $relAns = Read-Host "Czy dołączyć instalator Windows (SpoolPilot_Setup_v8.0.0.exe) i Android APK (SpoolPilot-v8.0.0.apk) do wydania v8.0.0 na GitHubie? [t/N]"
+    Write-Host "Wykryte paczki do załączenia:" -ForegroundColor Gray
+    $releaseAssets | ForEach-Object { Write-Host "  • $(Split-Path -Leaf $_)" -ForegroundColor Gray }
+    $relAns = Read-Host "Czy utworzyć wydanie v8.1.0 na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
     if ($relAns -match '^[tTyY]') {
-        Assert-CleanApkForRelease -ApkPath $apkFile
-        & $GhExe release create "v8.0.0" $setupFile $apkFile --title "SpoolPilot v8.0.0 — Universal Multi-Vendor 3D Printing & Filament Command Center" --notes "SpoolPilot v8.0.0: Universal Multi-Vendor Drivers (Bambu Lab Verified + Klipper/Moonraker, PrusaLink & OctoPrint), 43+ Printer Presets, 1-Click Mounted Spool with exact mm-to-grams density deduction on finish & cancel, Universal Slicer Bridge (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print), Universal AI Spaghetti Guard, and English-first 6-language UI."
-        Write-Host "✅ Utworzono wydanie Release v8.0.0 z instalatorami!" -ForegroundColor Green
+        if (Test-Path $apkFile) {
+            Assert-CleanApkForRelease -ApkPath $apkFile
+        }
+        & $GhExe release create "v8.1.0" @releaseAssets --title "SpoolPilot v8.1.0 — Elgato Stream Deck Plugin & Universal Multi-Vendor Command Center" --notes "SpoolPilot v8.1.0 adds the Official Elgato Stream Deck & Stream Deck+ Plugin (SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin) supporting Mini, MK.2, XL, Neo, Plus Encoders/Touch Strip, Mobile & Pedal with 6 live WebSocket actions (Progress & ETA, Nozzle/Bed Temps, Filament Spool/AMS Hex Monitor, Chamber LED, Safe Long-Press Pause/Resume, and 1-Tap AI Spaghetti Guard), alongside Universal Multi-Vendor Printer Drivers (Bambu Lab, Moonraker/Klipper, PrusaLink, OctoPrint)."
+        Write-Host "✅ Utworzono wydanie Release v8.1.0 wraz z paczką .streamDeckPlugin!" -ForegroundColor Green
     }
 }
 

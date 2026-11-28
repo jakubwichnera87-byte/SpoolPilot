@@ -62,6 +62,7 @@ class AICameraGuard:
             "checked_at": None,
             "status": "idle",
             "engine": "cv_v2",
+            "anomaly_score": 0.0,
             "spaghetti_score": 0.0,
             "blob_score": 0.0,
             "diagonal_chaos_pct": 0.0,
@@ -458,11 +459,20 @@ class AICameraGuard:
             await conn2.close()
 
         photo_url = f"/photos/{photo_filename}" if photo_filename else None
+        anomaly_val = round(
+            max(
+                float(result.get("anomaly_score") or 0.0),
+                float(result.get("spaghetti_score") or 0.0),
+                float(result.get("blob_score") or 0.0),
+            ),
+            1,
+        )
         self.last_result = {
             "ok": True,
             "checked_at": now_iso,
             "status": result["status"],
             "engine": result["engine"],
+            "anomaly_score": anomaly_val,
             "spaghetti_score": result["spaghetti_score"],
             "blob_score": result["blob_score"],
             "diagonal_chaos_pct": result.get("diagonal_chaos_pct", 0.0),
@@ -472,6 +482,10 @@ class AICameraGuard:
             "photo_url": photo_url,
             "gemini_error": self._last_gemini_error,
         }
+        try:
+            await hub.broadcast_raw({"type": "ai_guard_update", "ai_guard": self.last_result})
+        except Exception:
+            pass
 
         if result["status"] == "alert" and is_printing:
             auto_pause = (settings.get("ai_guard_auto_pause") or "false").lower() == "true"

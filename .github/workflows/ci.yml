@@ -33,12 +33,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
-      - name: Backend syntax, SQLite init, English default & v8.0.0 smoke check
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Backend syntax, SQLite init, English default & v8.1.0 smoke check
         env:
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_ci_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_ci_data
         run: |
-          python -m py_compile run_server.py backend/*.py backend/drivers/*.py
+          python -m py_compile run_server.py backend/*.py backend/drivers/*.py integrations/streamdeck/build_plugin.py
+          python integrations/streamdeck/build_plugin.py
           python - << 'EOF'
           import asyncio
           from backend.db import init_db, get_db, get_all_settings
@@ -49,7 +55,7 @@ jobs:
           async def main():
               await init_db()
               assert app.title == "SpoolPilot", f"Unexpected title: {app.title}"
-              assert app.version == "8.0.0", f"Unexpected version: {app.version}"
+              assert app.version == "8.1.0", f"Unexpected version: {app.version}"
               conn = await get_db()
               try:
                   st = await get_all_settings(conn)
@@ -60,27 +66,26 @@ jobs:
               assert len(EXPANDED_BLUEPRINTS) >= 85
               snap = build_offline_curated_recommendations(spools=[], prints=[], orders=[], motogodziny=12.5, lang="en")
               assert snap["gamification"]["level"] >= 1
-              print("CI v8.0.0 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
+              print("CI v8.1.0 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
 
           asyncio.run(main())
           EOF
 
-      - name: Run Multi-Vendor Mock Driver & Core Pytest Suite
+      - name: Run Multi-Vendor Mock Driver & Stream Deck SDK v2 Pytest Suite
         env:
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_pytest_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_pytest_data
         run: |
           pytest tests/ -v
 
-      - name: Set up Node.js 20 & Check PC + Android JavaScript syntax
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Validate JS bundles (PC Frontend + Android WebView)
+      - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
           python - << 'EOF'
           import re, subprocess, tempfile
           from pathlib import Path

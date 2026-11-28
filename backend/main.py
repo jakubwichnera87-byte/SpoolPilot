@@ -1,4 +1,4 @@
-"""FastAPI backend & WebSocket server for SpoolPilot v8.0.0 — Universal 3D Printer & Filament Command Center."""
+"""FastAPI backend & WebSocket server for SpoolPilot v8.1.0 — Universal 3D Printer & Filament Command Center."""
 
 from __future__ import annotations
 
@@ -523,7 +523,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.0.0", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1291,7 +1291,12 @@ async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
     hub.register_ws(ws)
     try:
-        await ws.send_text(json.dumps({"type": "state", "printer": hub.state}, ensure_ascii=False))
+        await ws.send_text(
+            json.dumps(
+                {"type": "state", "printer": hub.state, "ai_guard": ai_camera_guard.last_result},
+                ensure_ascii=False,
+            )
+        )
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
@@ -4077,8 +4082,145 @@ async def trigger_bambuddy_import():
 
 
 @app.post("/api/ai-guard/check-now")
+@app.post("/api/ai-guard/inspect")
 async def trigger_ai_guard_check():
     return await ai_camera_guard.inspect_now(hub, manual_trigger=True)
+
+
+@app.get("/api/streamdeck/status")
+async def get_streamdeck_status(request: Request):
+    """Lightweight live snapshot for Elgato Stream Deck (Keypad + Stream Deck+ Encoders)."""
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        low_thr = float(settings.get("low_spool_threshold_g") or 100.0)
+        ui_lang = (settings.get("language") or "en").strip()
+
+        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        printer_row = await cur_p.fetchone()
+        slots, assignments_by_spool = await _build_slots_view(conn, printer_row, default_cost_kg, settings)
+
+        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
+        spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
+    finally:
+        await conn.close()
+
+    spools_by_id = {int(s["id"]): s for s in spools}
+    for sl in slots:
+        if sl.get("spool") and int(sl["spool"]["id"]) in spools_by_id:
+            sl["spool"] = spools_by_id[int(sl["spool"]["id"])]
+
+    active_fil = _compute_active_print_filament(hub.state, slots, spools, None, lang=ui_lang)
+
+    def _pack_spool(sp: dict[str, Any] | None, label_fallback: str = "Empty") -> dict[str, Any] | None:
+        if not sp:
+            return None
+        rem_g = round(float(sp.get("remaining_g") or 0.0), 1)
+        lbl_w = max(1.0, float(sp.get("label_weight") or 1000.0))
+        return {
+            "id": int(sp["id"]),
+            "brand": sp.get("brand") or "",
+            "material": sp.get("material") or "PLA",
+            "subtype": sp.get("subtype") or "",
+            "color_name": sp.get("color_name") or label_fallback,
+            "hex": sp.get("hex") or "#00AE42",
+            "remaining_g": rem_g,
+            "label_weight": round(lbl_w, 1),
+            "pct_remaining": max(0, min(100, int(round((rem_g / lbl_w) * 100.0)))),
+            "low_spool": rem_g < low_thr,
+        }
+
+    mounted_id = hub.state.get("mounted_spool_id") or (printer_row["mounted_spool_id"] if (printer_row and "mounted_spool_id" in printer_row.keys()) else None)
+    active_sp_dict = spools_by_id.get(int(mounted_id)) if mounted_id else None
+    if active_sp_dict is None and active_fil and active_fil.get("spool_id"):
+        active_sp_dict = spools_by_id.get(int(active_fil["spool_id"]))
+    if active_sp_dict is None:
+        ext_sl = next((sl for sl in slots if sl.get("spool")), None)
+        if ext_sl:
+            active_sp_dict = ext_sl["spool"]
+
+    ams_slots_out: list[dict[str, Any]] = []
+    non_ext_slots = [sl for sl in slots if not sl.get("is_external")]
+    for idx in range(4):
+        sl = non_ext_slots[idx] if idx < len(non_ext_slots) else None
+        hw = (sl or {}).get("hardware") or {}
+        sp_packed = _pack_spool(sl.get("spool") if sl else None, f"AMS {idx + 1}")
+        if sp_packed is None and hw.get("tray_type"):
+            rem_pct = int(hw.get("remain_pct") if hw.get("remain_pct") is not None and int(hw.get("remain_pct")) >= 0 else 50)
+            est_rem_g = round((rem_pct / 100.0) * 1000.0, 0)
+            sp_packed = {
+                "id": None,
+                "brand": "AMS RFID",
+                "material": str(hw.get("tray_type") or "PLA"),
+                "subtype": "",
+                "color_name": f"Slot {idx + 1}",
+                "hex": str(hw.get("hex") or "#38BDF8"),
+                "remaining_g": est_rem_g,
+                "label_weight": 1000.0,
+                "pct_remaining": max(0, min(100, rem_pct)),
+                "low_spool": est_rem_g < low_thr,
+            }
+        ams_slots_out.append(
+            {
+                "index": idx + 1,
+                "slot_key": f"ams_{idx + 1}",
+                "title": (sl.get("title") if sl else None) or f"AMS {idx + 1}",
+                "is_active": bool(sl.get("is_active_extruder")) if sl else False,
+                "spool": sp_packed,
+            }
+        )
+
+    ai_raw = ai_camera_guard.last_result or {}
+    anom = round(
+        max(
+            float(ai_raw.get("anomaly_score") or 0.0),
+            float(ai_raw.get("spaghetti_score") or 0.0),
+            float(ai_raw.get("blob_score") or 0.0),
+        ),
+        1,
+    )
+    base_url = str(request.base_url).rstrip("/")
+    return {
+        "ok": True,
+        "version": app.version,
+        "dashboard_url": base_url,
+        "low_spool_threshold_g": low_thr,
+        "printer": {
+            "name": hub.state.get("name") or (printer_row["name"] if printer_row else "SpoolPilot"),
+            "model": hub.state.get("model") or (printer_row["model"] if printer_row else "3D Printer"),
+            "driver_type": hub.state.get("driver_type") or "bambu",
+            "online": bool(hub.state.get("lan_connected")),
+            "gcode_state": str(hub.state.get("gcode_state") or "OFFLINE").upper(),
+            "progress_pct": int(hub.state.get("progress_pct") or 0),
+            "remaining_minutes": int(hub.state.get("remaining_minutes") or 0),
+            "current_layer": int(hub.state.get("current_layer") or 0),
+            "total_layers": int(hub.state.get("total_layers") or 0),
+            "job_name": hub.state.get("subtask_name") or hub.state.get("gcode_file") or "",
+            "nozzle_temp": round(float(hub.state.get("nozzle_temp") or 0.0), 1),
+            "nozzle_target": round(float(hub.state.get("nozzle_target") or 0.0), 1),
+            "bed_temp": round(float(hub.state.get("bed_temp") or 0.0), 1),
+            "bed_target": round(float(hub.state.get("bed_target") or 0.0), 1),
+            "chamber_light": bool(hub.state.get("chamber_light")),
+            "filament_used_g": round(float(hub.state.get("filament_used_g") or 0.0), 1),
+        },
+        "active_spool": {
+            "slot_key": "active",
+            "title": (active_fil.get("slot_label") if active_fil else None) or "Active Spool",
+            "spool": _pack_spool(active_sp_dict, "Mounted"),
+        },
+        "ams_slots": ams_slots_out,
+        "ai_guard": {
+            "status": str(ai_raw.get("status") or "idle").lower(),
+            "anomaly_score": anom,
+            "spaghetti_score": round(float(ai_raw.get("spaghetti_score") or 0.0), 1),
+            "blob_score": round(float(ai_raw.get("blob_score") or 0.0), 1),
+            "confidence": round(float(ai_raw.get("confidence") or 0.0), 1),
+            "engine": str(ai_raw.get("engine") or "cv_v2"),
+            "checked_at": ai_raw.get("checked_at"),
+            "summary": ai_raw.get("summary") or ai_raw.get("summary_pl") or "",
+        },
+    }
 
 
 @app.get("/api/ai-guard/logs")

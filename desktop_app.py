@@ -31,7 +31,7 @@ import uvicorn
 import webview
 from PIL import Image, ImageDraw, ImageFont
 
-APP_VERSION = "8.0.0"
+APP_VERSION = "8.1.0"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 if getattr(sys, "frozen", False):
@@ -58,7 +58,7 @@ from backend.db import LOGS_DIR, ensure_dirs, get_data_dir, get_db_path  # noqa:
 from backend.main import app as fastapi_app  # noqa: E402
 from backend.slicer_bridge import open_in_slicer  # noqa: E402
 
-PORT = int(os.environ.get("BAMBUSPOOL_PORT", "8090"))
+PORT = int(os.environ.get("SPOOLPILOT_PORT") or os.environ.get("BAMBUSPOOL_PORT") or "8090")
 APP_URL = f"http://127.0.0.1:{PORT}"
 MINI_HUD_URL = f"http://127.0.0.1:{PORT}/mini-hud"
 

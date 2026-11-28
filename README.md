@@ -1,13 +1,13 @@
-# 🟢 SpoolPilot v8.0 — Universal Multi-Vendor 3D Printer & Filament Command Center
+# 🟢 SpoolPilot v8.1 — Universal Multi-Vendor 3D Printer & Filament Command Center
 
 > 🌐 **Languages:** **English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📖 **[Pełna Dokumentacja Techniczna PL](docs/DOKUMENTACJA_PL.md)**
 
-[![Version](https://img.shields.io/badge/version-8.0.0-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
-[![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20Companion%20%7C%20Web-0ea5e9?style=for-the-badge)](#3-seamless-android-companion-modes)
+[![Version](https://img.shields.io/badge/version-8.1.0-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20%7C%20Stream%20Deck%20%7C%20Web-0ea5e9?style=for-the-badge)](#elgato-stream-deck-plugin)
 [![Drivers](https://img.shields.io/badge/Drivers-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
 
-**SpoolPilot v8.0** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, and Android. It unifies **multi-vendor printer telemetry**, **automatic filament gram deduction** (via AMS/RFID or exact `1.75 mm × material density` physics), **30-day Burn-Rate & Smart Reorder forecasting**, **free AI Spaghetti Guard** (Gemini 3 Flash Vision + local CV v2), **Universal Slicer preset export** (`Bambu Studio`, `OrcaSlicer`, `PrusaSlicer`, `Creality Print`), **Print Cost / Client Quote PDF / Printer ROI tracking**, and **Mega-Search 3.0** across 6 live 3D model repositories.
+**SpoolPilot v8.1** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, Android, and **Elgato Stream Deck**. It unifies **multi-vendor printer telemetry**, **automatic filament gram deduction** (via AMS/RFID or exact `1.75 mm × material density` physics), **30-day Burn-Rate & Smart Reorder forecasting**, **free AI Spaghetti Guard** (Gemini 3 Flash Vision + local CV v2), **Universal Slicer preset export** (`Bambu Studio`, `OrcaSlicer`, `PrusaSlicer`, `Creality Print`), **Print Cost / Client Quote PDF / Printer ROI tracking**, and **Mega-Search 3.0** across 6 live 3D model repositories.
 
 <p align="center">
   <img src="docs/screenshots/01_pc_dashboard.png" alt="SpoolPilot v8.0 — Universal PC Command Center (Live Multi-Vendor Telemetry, Active Spool & AI Spaghetti Guard)" width="100%" />
@@ -66,6 +66,28 @@ SpoolPilot v8.0 ships with **43+ built-in printer presets** in a **60-Second Add
 
 ---
 
+## 🎛️ Elgato Stream Deck Plugin
+
+SpoolPilot v8.1 includes an official, zero-bloat **Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`)** supporting **Windows & macOS** and **all Elgato Stream Deck hardware**:
+- **Supported Models:** Stream Deck **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (Rotary Encoders & LCD Touch Strip)**, **Stream Deck Mobile**, and **Stream Deck Pedal**.
+- **1-Second Double-Click Installation:** Download `SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin` from GitHub Releases (or build it locally via `python integrations/streamdeck/build_plugin.py`) and **double-click** the file to install it directly into the Elgato Stream Deck app.
+- **Live WebSocket + LAN Support:** Connects to `http://127.0.0.1:8765` by default (with automatic localhost discovery on `:8090` and user-configurable LAN URLs in the dark-themed Property Inspector).
+
+<p align="center">
+  <img src="docs/screenshots/05_streamdeck_showcase.png" alt="SpoolPilot v8.1 — Official Elgato Stream Deck & Stream Deck+ Plugin (Live 144x144 SVG Keys, Touch Strip & Property Inspector)" width="100%" />
+</p>
+
+| Action | Controllers | Keypad Behavior (`144×144` Dynamic SVG) | Stream Deck+ Encoder & Touch Strip |
+| :--- | :---: | :--- | :--- |
+| **1. Print Progress & ETA** (`com.spoolpilot.progress`) | `Keypad` + `Encoder` | Circular progress ring, `%`, remaining ETA, layer (`L 142/210`), and **flashing red `🚨 AI ALERT`** if Spaghetti Guard triggers. Press opens SpoolPilot Dashboard. | Wide `$B1` progress bar with job name, `%`, and ETA; **tap Touch Strip** for an instant AI Spaghetti Guard check; **push dial** opens Dashboard. |
+| **2. Nozzle & Bed Temps** (`com.spoolpilot.temps`) | `Keypad` + `Encoder` | Live Nozzle & Bed actual/target `°C` with thermal state colors (gray idle, amber heating, green printing, blue cooling). | Dual `200×100` LCD thermal card + LED pill; **dial press** toggles Chamber LED ON/OFF. |
+| **3. Spool / AMS Slot** (`com.spoolpilot.spool`) | `Keypad` + `Encoder` | Tints ring & header with the **exact filament hex color**, material (`PLA`, `PETG`, `ASA`), remaining grams, and **`⚠️ LOW <100g`** alert badge. | **Rotate dial** to cycle smoothly through `AMS Slot 1 → 2 → 3 → 4 → Active Spool` live on the Touch Strip! |
+| **4. Chamber LED** (`com.spoolpilot.led`) | `Keypad` | 1-click ON/OFF toggle with live lit/unlit bulb SVG indicator. | — |
+| **5. Safe Pause / Resume** (`com.spoolpilot.pause`) | `Keypad` | Accidental-press protection: **hold `≥ 1.2 s`** (configurable `0.6–3.0 s` in Property Inspector) with a live visual confirmation ring before Pause/Resume is sent. | — |
+| **6. AI Spaghetti Guard** (`com.spoolpilot.aiguard`) | `Keypad` | Shows latest Gemini 3 Vision / CV status (`OK`, `WARN`, `ALERT`) & anomaly `%`. 1-click triggers `POST /api/ai-guard/inspect`. | — |
+
+---
+
 ## 📱 3 Seamless Android Companion Modes
 
 `SpoolPilot-v8.0.0.apk` switches automatically between three network modes:
@@ -93,16 +115,19 @@ python -m venv .venv
 
 ---
 
-## 📦 Building Release Binaries (`APK` + `Portable EXE` + `Windows Setup`)
+## 📦 Building Release Binaries (`Stream Deck` + `APK` + `Portable EXE` + `Windows Setup`)
 
 ```powershell
-# 1. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.0.0.apk
+# 1. Build & validate Elgato Stream Deck Plugin -> dist\SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin
+.\.venv\Scripts\python.exe .\integrations\streamdeck\build_plugin.py
+
+# 2. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.0.0.apk
 .\build_apk.ps1
 
-# 2. Build Windows 11 Portable App -> dist\SpoolPilot\SpoolPilot.exe
+# 3. Build Windows 11 Portable App -> dist\SpoolPilot\SpoolPilot.exe
 .\.venv\Scripts\pyinstaller.exe --noconfirm .\build\SpoolPilot.spec
 
-# 3. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.0.0.exe
+# 4. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.1.0.exe
 iscc .\installer.iss
 ```
 

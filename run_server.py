@@ -33,9 +33,9 @@ def configure_logging() -> None:
 
 def main() -> None:
     configure_logging()
-    host = os.environ.get("BAMBUSPOOL_HOST", "0.0.0.0")
-    port = int(os.environ.get("BAMBUSPOOL_PORT", "8090"))
-    logging.getLogger(__name__).info("Starting BambuSpool on http://%s:%d ...", host, port)
+    host = os.environ.get("SPOOLPILOT_HOST") or os.environ.get("BAMBUSPOOL_HOST") or "0.0.0.0"
+    port = int(os.environ.get("SPOOLPILOT_PORT") or os.environ.get("BAMBUSPOOL_PORT") or "8090")
+    logging.getLogger(__name__).info("Starting SpoolPilot on http://%s:%d ...", host, port)
     uvicorn.run(
         "backend.main:app",
         host=host,

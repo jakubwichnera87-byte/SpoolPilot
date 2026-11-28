@@ -1,9 +1,19 @@
-# 🟢 SpoolPilot v8.0 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D i Magazynem Szpul
+# 🟢 SpoolPilot v8.1 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
 
 > 🌐 **Języki:** 🇬🇧 **[English README (Default)](README.md)** | 🇵🇱 **Polski Przewodnik** | 📖 **[Pełna Dokumentacja Techniczna (docs/DOKUMENTACJA_PL.md)](docs/DOKUMENTACJA_PL.md)**
 
-**SpoolPilot v8.0** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web** oraz aplikacji mobilnej **Android (`SpoolPilot-v8.0.0.apk`)**. Wydanie **v8.0** rozszerza wszystkie funkcje z `BambuSpool v7.1 MAX` na **cały ekosystem drukarek 3D** przy zachowaniu **100% kompatybilności wstecznej** z istniejącą bazą `data/bambuspool.db`:
+**SpoolPilot v8.1** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Wydanie **v8.1** dodaje oficjalną wtyczkę **Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`)** oraz zachowuje **100% kompatybilności wstecznej** z istniejącą bazą `data/bambuspool.db`:
 
+- **🎛️ Oficjalna Wtyczka Elgato Stream Deck (`com.spoolpilot.sdPlugin`):**
+  - Obsługuje **wszystkie modele Stream Deck** na Windows i macOS: **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (pokrętła Encoder + ekran dotykowy Touch Strip)**, **Mobile** oraz **Pedal**.
+  - **Instalacja 2-klikiem:** Pobierz lub zbuduj plik `dist/SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin` (`python integrations/streamdeck/build_plugin.py`) i kliknij go dwukrotnie, aby zainstalować w aplikacji Elgato Stream Deck.
+  - **6 żywych akcji WebSocket (`144×144` dynamiczne SVG + pasek dotykowy Stream Deck+):**
+    1. **Postęp i ETA (`com.spoolpilot.progress`):** Pierścień postępu `%`, czas do końca, warstwa oraz migający czerwony alarm `🚨 AI ALERT` przy wykryciu spaghetti (dotknięcie paska w Stream Deck+ uruchamia natychmiastowy skan AI Guard!).
+    2. **Temperatury Dyszy i Stołu (`com.spoolpilot.temps`):** Żywy odczyt `°C` z kodowaniem kolorystycznym stanu grzania/chłodzenia; wciśnięcie pokrętła przełącza oświetlenie LED komory.
+    3. **Monitor Szpuli / Slotu AMS (`com.spoolpilot.spool`):** Barwi klawisz i pasek dokładnym kolorem HEX załadowanego filamentu, pokazuje materiał, pozostałe gramy i ostrzeżenie `<100g`; **obrót pokrętła w Stream Deck+** płynnie przełącza `AMS Slot 1 → 2 → 3 → 4 → Aktywna Szpula`!
+    4. **Oświetlenie Komory LED (`com.spoolpilot.led`):** Przełącznik 1-klik ON/OFF z grafiką żarówki.
+    5. **Bezpieczna Pauza / Wznowienie (`com.spoolpilot.pause`):** Ochrona przed przypadkowym wciśnięciem — wymaga **przytrzymania ≥ 1.2 s** z animowanym pierścieniem potwierdzenia.
+    6. **AI Spaghetti Guard (`com.spoolpilot.aiguard`):** Pokazuje status Gemini 3 Vision / CV (`OK`, `WARN`, `ALERT`) i wynik anomalii `%` oraz wyzwala natychmiastową inspekcję klatki (`POST /api/ai-guard/inspect`).
 - **4 natywne sterowniki sprzętowe (`backend/drivers/`):**
   - **Bambu Lab (`✓ Zweryfikowany`):** `A1 Mini`, `A1`, `P1P`, `P1S`, `X1`, `X1C`, `X1E`, `H2D`, `H2D Laser` + `AMS Lite / Standard / 2 Pro / HT` + dwukierunkowy sync z Chmurą Filament Managera Bambu Studio 2.09.
   - **Klipper / Moonraker (`⚡ Beta`):** Creality `K1 / K1C / K1 Max / K2 Plus / Ender-3 V3 KE/Hi`, Voron `2.4 / Trident / V0.2`, Elegoo `Neptune 4 / Centauri Carbon`, QIDI `Plus4 / Q1 Pro`, Anycubic `Kobra 3 / Kobra S1`, Sovol `SV08`, RatRig `V-Core 4`.

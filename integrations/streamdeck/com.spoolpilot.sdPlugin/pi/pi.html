@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpoolPilot — Stream Deck Property Inspector</title>
+  <link rel="stylesheet" href="pi.css" />
+</head>
+<body>
+  <div class="sdpi-card">
+    <div class="sdpi-hdr">
+      <span>🟢 SpoolPilot Server</span>
+      <span id="conn-status-pill" class="status-pill off">○ Connecting</span>
+    </div>
+
+    <label class="field">
+      <span class="lbl">SpoolPilot Backend URL (Local or LAN)</span>
+      <div class="row-inline">
+        <input id="inp-server-url" type="text" value="http://127.0.0.1:8765" placeholder="http://127.0.0.1:8765 or http://192.168.1.50:8090" />
+        <button id="btn-save-url" type="button" class="btn">Test &amp; Save</button>
+      </div>
+    </label>
+    <div id="conn-detail-txt" class="hint">Auto-connects via WebSocket (/ws) with HTTP polling fallback (8765 / 8090).</div>
+  </div>
+
+  <div id="sec-spool" class="sdpi-card hidden">
+    <div class="sdpi-hdr">
+      <span>🧵 Spool / AMS Slot Target</span>
+    </div>
+    <label class="field">
+      <span class="lbl">Monitored Filament Source</span>
+      <select id="sel-slot-mode">
+        <option value="active">⚡ Active / Mounted Spool</option>
+        <option value="ams_1">AMS Slot 1 (A1)</option>
+        <option value="ams_2">AMS Slot 2 (A2)</option>
+        <option value="ams_3">AMS Slot 3 (A3)</option>
+        <option value="ams_4">AMS Slot 4 (A4)</option>
+      </select>
+    </label>
+    <label class="field" style="margin-bottom:0">
+      <span class="lbl">Low-Spool Warning Threshold (grams)</span>
+      <input id="inp-low-grams" type="number" min="20" max="500" step="10" value="100" />
+    </label>
+    <div class="hint">Tip: On Stream Deck+, rotate the dial to cycle AMS Slots 1–4 &amp; Active Spool live on the Touch Strip.</div>
+  </div>
+
+  <div id="sec-pause" class="sdpi-card hidden">
+    <div class="sdpi-hdr">
+      <span>🛡️ Safe Pause / Resume Protection</span>
+    </div>
+    <label class="field" style="margin-bottom:0">
+      <span class="lbl">Required Long-Press Hold Duration</span>
+      <div class="range-wrap">
+        <input id="rng-hold-ms" type="range" min="600" max="3000" step="100" value="1200" />
+        <span id="lbl-hold-sec" class="range-val">1.2 s</span>
+      </div>
+    </label>
+    <div class="hint">Prevents accidental mid-print pauses — release before the ring completes to cancel safely.</div>
+  </div>
+
+  <div class="sdpi-card" style="margin-bottom:0">
+    <div class="sdpi-hdr">
+      <span>🎛️ Action Behavior</span>
+    </div>
+    <div id="action-summary-txt" class="hint" style="margin-top:0">
+      Live WebSocket telemetry for Keypad &amp; Stream Deck+ Encoders.
+    </div>
+  </div>
+
+  <script src="pi.js"></script>
+</body>
+</html>

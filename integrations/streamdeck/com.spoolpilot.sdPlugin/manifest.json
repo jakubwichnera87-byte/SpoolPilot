@@ -1,0 +1,161 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.spoolpilot",
+  "Name": "SpoolPilot",
+  "Version": "8.1.0.0",
+  "Author": "SpoolPilot Open-Source",
+  "URL": "https://github.com",
+  "Description": "Universal 3D Printer & Filament Command Center for Stream Deck: live print progress, temperatures, filament spool/AMS monitor, chamber LED, safe long-press pause/resume, and 1-tap AI Spaghetti Guard across Bambu Lab, Klipper/Moonraker, PrusaLink, and OctoPrint.",
+  "Category": "SpoolPilot 3D Printing",
+  "CategoryIcon": "imgs/category_icon",
+  "Icon": "imgs/plugin_icon",
+  "CodePath": "bin/plugin.js",
+  "PropertyInspectorPath": "pi/pi.html",
+  "SDKVersion": 2,
+  "Nodejs": {
+    "Version": "20",
+    "Debug": "enabled"
+  },
+  "Software": {
+    "MinimumVersion": "6.4"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "12"
+    }
+  ],
+  "Actions": [
+    {
+      "Name": "Print Progress & ETA",
+      "UUID": "com.spoolpilot.progress",
+      "Icon": "imgs/actions/progress",
+      "Tooltip": "Live 3D print percentage, remaining ETA, layer count, and flashing red AI Spaghetti Alert. Press to open SpoolPilot; tap Stream Deck+ strip to run AI Guard check.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/progress_key",
+          "ShowTitle": false
+        }
+      ],
+      "Encoder": {
+        "Icon": "imgs/actions/progress",
+        "layout": "$B1",
+        "StackColor": "#00AE42",
+        "TriggerDescription": {
+          "Push": "Open SpoolPilot Dashboard",
+          "Touch": "Run AI Spaghetti Check"
+        }
+      }
+    },
+    {
+      "Name": "Nozzle & Bed Temps",
+      "UUID": "com.spoolpilot.temps",
+      "Icon": "imgs/actions/temps",
+      "Tooltip": "Live Nozzle & Bed actual/target temperatures with thermal state color coding. Dial press on Stream Deck+ toggles Chamber LED.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/temps_key",
+          "ShowTitle": false
+        }
+      ],
+      "Encoder": {
+        "Icon": "imgs/actions/temps",
+        "layout": "layouts/temps.json",
+        "StackColor": "#F59E0B",
+        "TriggerDescription": {
+          "Push": "Toggle Chamber LED",
+          "Touch": "Toggle Chamber LED"
+        }
+      }
+    },
+    {
+      "Name": "Spool / AMS Slot",
+      "UUID": "com.spoolpilot.spool",
+      "Icon": "imgs/actions/spool",
+      "Tooltip": "Live filament material, exact hex color tint, remaining grams, and <100g low-spool alert. Rotate Stream Deck+ dial to cycle AMS Slots 1–4 & Active Spool.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/spool_key",
+          "ShowTitle": false
+        }
+      ],
+      "Encoder": {
+        "Icon": "imgs/actions/spool",
+        "layout": "$B1",
+        "StackColor": "#38BDF8",
+        "TriggerDescription": {
+          "Rotate": "Cycle AMS Slots 1–4 / Active",
+          "Push": "Open Spool Inventory",
+          "Touch": "Next AMS Slot"
+        }
+      }
+    },
+    {
+      "Name": "Chamber LED",
+      "UUID": "com.spoolpilot.led",
+      "Icon": "imgs/actions/led",
+      "Tooltip": "1-click Chamber LED ON/OFF toggle with live illuminated bulb indicator.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/led_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Safe Pause / Resume",
+      "UUID": "com.spoolpilot.pause",
+      "Icon": "imgs/actions/pause",
+      "Tooltip": "Hold >= 1.2s (configurable) to safely Pause or Resume an active 3D print with live visual confirmation ring.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/pause_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "AI Spaghetti Guard",
+      "UUID": "com.spoolpilot.aiguard",
+      "Icon": "imgs/actions/aiguard",
+      "Tooltip": "Shows Gemini Vision / CV status (OK, WARN, ALERT) and anomaly %. Press for an instant camera inspection.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/aiguard_key",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}
