@@ -22,6 +22,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -36,9 +37,12 @@ import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from PIL import Image, ImageDraw
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from integrations.streamdeck.build_plugin import OUTPUT_ARCHIVE, build_streamdeck_plugin, validate_manifest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "integrations" / "streamdeck" / "com.spoolpilot.sdPlugin"
 
 

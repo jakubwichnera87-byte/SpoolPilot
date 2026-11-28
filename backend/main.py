@@ -532,6 +532,8 @@ app.add_middleware(
 )
 
 ensure_dirs()
+THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
+PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/thumbnails", StaticFiles(directory=str(THUMBNAILS_DIR)), name="thumbnails")
 app.mount("/photos", StaticFiles(directory=str(PHOTOS_DIR)), name="photos")
 if FRONTEND_DIR.is_dir():

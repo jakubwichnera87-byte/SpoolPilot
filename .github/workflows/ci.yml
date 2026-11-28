@@ -73,10 +73,11 @@ jobs:
 
       - name: Run Multi-Vendor Mock Driver & Stream Deck SDK v2 Pytest Suite
         env:
+          PYTHONPATH: .
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_pytest_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_pytest_data
         run: |
-          pytest tests/ -v
+          python -m pytest tests/ -v
 
       - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
         run: |
