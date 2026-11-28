@@ -723,9 +723,15 @@ async def sync_cloud_tasks(
                 if existing is None and start_str:
                     dt_cloud = _parse_iso(start_str)
                     if dt_cloud is not None:
-                        cur = await conn.execute(
-                            "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL"
-                        )
+                        if task_printer_id is not None:
+                            cur = await conn.execute(
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND (printer_id = ? OR printer_id IS NULL)",
+                                (task_printer_id,),
+                            )
+                        else:
+                            cur = await conn.execute(
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL"
+                            )
                         cand_rows = await cur.fetchall()
                         wanted_norm = _norm_title(title)
                         for r in cand_rows:

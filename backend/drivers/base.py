@@ -192,18 +192,26 @@ class BasePrinterDriver(ABC):
                 continue
             try:
                 async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True, verify=False) as client:
-                    resp = await client.get(url, headers=headers or {}, auth=auth)
-                    if resp.status_code == 200 and resp.content:
+                    async with client.stream("GET", url, headers=headers or {}, auth=auth) as resp:
+                        if resp.status_code != 200:
+                            continue
                         ct = (resp.headers.get("content-type") or "").lower()
                         if "multipart/x-mixed-replace" in ct:
-                            # Extract first JPEG frame if user pointed URL to an MJPEG stream
-                            start = resp.content.find(b"\xff\xd8")
-                            end = resp.content.find(b"\xff\xd9", start + 2) if start >= 0 else -1
-                            if start >= 0 and end > start:
-                                return resp.content[start : end + 2]
-                        jpg = ensure_jpeg_bytes(resp.content)
-                        if jpg:
-                            return jpg
+                            buf = bytearray()
+                            async for chunk in resp.aiter_bytes(chunk_size=16384):
+                                buf.extend(chunk)
+                                start = buf.find(b"\xff\xd8")
+                                if start >= 0:
+                                    end = buf.find(b"\xff\xd9", start + 2)
+                                    if end > start:
+                                        return bytes(buf[start : end + 2])
+                                if len(buf) > 2 * 1024 * 1024:
+                                    break
+                        else:
+                            raw = await resp.aread()
+                            jpg = ensure_jpeg_bytes(raw)
+                            if jpg:
+                                return jpg
             except Exception:
                 continue
         return None

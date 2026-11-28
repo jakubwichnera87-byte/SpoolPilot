@@ -85,7 +85,7 @@ class OctoPrintDriver(BasePrinterDriver):
             elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
                 mapped_state = "FAILED"
                 self._was_printing = False
-            elif flags.get("finishing") or pct >= 100 or (self._was_printing and pct >= 99):
+            elif flags.get("finishing") or (self._was_printing and pct >= 99):
                 mapped_state = "FINISH"
                 pct = 100
                 self._was_printing = False

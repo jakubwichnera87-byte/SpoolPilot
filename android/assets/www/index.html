@@ -2591,20 +2591,22 @@
 
     // --- Android Hardware Back Gesture Handler ---
     window.handleAndroidBack = function() {
-      const modalIds = [
-        "printer-add-modal",
-        "settings-modal",
-        "spool-edit-modal",
-        "spool-modal",
-        "print-detail-modal",
-        "mw-modal",
-        "mob-3d-modal"
+      const modalClosers = [
+        ["qr-scan-modal", () => closeQrScannerModal()],
+        ["mob-more-modal", () => closeMoreDrawer()],
+        ["conn-mode-modal", (el) => el.classList.add("hidden")],
+        ["printer-add-modal", (el) => el.classList.add("hidden")],
+        ["settings-modal", () => closeSettingsModal()],
+        ["spool-edit-modal", () => closeSpoolEditorModal()],
+        ["spool-modal", () => closeSpoolSheet()],
+        ["print-detail-modal", () => closePrintDetailSheet()],
+        ["mw-modal", (el) => el.classList.add("hidden")],
+        ["mob-3d-modal", (el) => el.classList.add("hidden")]
       ];
-      for (const id of modalIds) {
+      for (const [id, closeFn] of modalClosers) {
         const el = document.getElementById(id);
         if (el && !el.classList.contains("hidden")) {
-          if (id === "spool-modal") closeSpoolSheet();
-          else el.classList.add("hidden");
+          closeFn(el);
           return true;
         }
       }
@@ -3591,7 +3593,7 @@
       const target = document.getElementById("p-" + cleanName);
       if (target) target.classList.add("act");
       document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
-      if (btn) btn.classList.add("act");
+      if (btn && btn.classList) btn.classList.add("act");
       else if (["live", "spools", "search"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
       else document.getElementById("nav-more")?.classList.add("act");
 

@@ -783,6 +783,16 @@ class SpoolWeighRequest(BaseModel):
     remaining_filament_g: float | None = None
     core_weight_g: float | None = None
 
+    @field_validator("gross_weight_g", "remaining_filament_g")
+    @classmethod
+    def _val_weigh_grams(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 50000.0, "weight_g")
+
+    @field_validator("core_weight_g")
+    @classmethod
+    def _val_core_weight(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 10000.0, "core_weight_g")
+
 
 class SpoolDryRequest(BaseModel):
     duration_hours: float
@@ -3238,6 +3248,16 @@ class QuickDeductPrintRequest(BaseModel):
     grams: float | None = None
     spool_id: int | None = None
 
+    @field_validator("percent")
+    @classmethod
+    def _val_percent(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100.0, "percent")
+
+    @field_validator("grams")
+    @classmethod
+    def _val_grams(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100000.0, "grams")
+
 
 @app.post("/api/prints/{print_id}/quick-deduct")
 async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintRequest):
@@ -3273,6 +3293,17 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
             target_total_g = round(planned_g * (pct / 100.0), 2)
         else:
             raise HTTPException(status_code=400, detail="Provide either 'percent' (0-100) or 'grams'.")
+
+        if target_total_g <= 0.0:
+            raise HTTPException(
+                status_code=400,
+                detail="Deducted amount must be greater than 0g (specify custom grams if planned grams is unknown).",
+            )
+
+        if payload.spool_id is not None:
+            cur_chk_sp = await conn.execute("SELECT id FROM spools WHERE id = ?", (int(payload.spool_id),))
+            if await cur_chk_sp.fetchone() is None:
+                raise HTTPException(status_code=404, detail="Selected spool not found.")
 
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         cur_claim = await conn.execute(
@@ -4806,7 +4837,7 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate):
                 driver_type = COALESCE(NULLIF(?, ''), driver_type),
                 ip_address = COALESCE(?, ip_address),
                 port = COALESCE(?, port),
-                api_key = COALESCE(NULLIF(?, ''), api_key),
+                api_key = COALESCE(?, api_key),
                 camera_url = COALESCE(?, camera_url),
                 access_code = COALESCE(NULLIF(?, ''), access_code),
                 serial_number = COALESCE(NULLIF(?, ''), serial_number),
@@ -7301,7 +7332,8 @@ async def api_import_spoolman(
         if file is not None:
             content = await file.read()
             fname = (file.filename or "").lower()
-            if fname.endswith(".csv") or (content[:1] not in (b"[", b"{")):
+            stripped = content.lstrip(b"\xef\xbb\xbf \t\r\n")
+            if fname.endswith(".csv") or (not fname.endswith(".json") and stripped[:1] not in (b"[", b"{")):
                 raw_items = parse_spoolman_csv_bytes(content)
             else:
                 raw_items = parse_spoolman_json_bytes(content)

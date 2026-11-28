@@ -2443,7 +2443,8 @@ class PrinterHub:
 
                 mat_type = str(spool["material"] or "PLA") if spool else "PLA"
                 col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
-                g_used = mm_to_grams(used_mm, mat_type) if used_mm > 0.0 else round(fallback_g, 2)
+                diam_mm = float(spool["diameter_mm"] or 1.75) if (spool is not None and "diameter_mm" in spool.keys() and spool["diameter_mm"]) else 1.75
+                g_used = mm_to_grams(used_mm, mat_type, diameter_mm=diam_mm) if used_mm > 0.0 else round(fallback_g, 2)
 
                 if g_used > 0.0:
                     cost_kg = (

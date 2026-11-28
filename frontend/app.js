@@ -5116,19 +5116,25 @@ window.openQuoteModal = async (title = "", grams = 50, durationSec = 3600) => {
 
 async function recalculateQuoteLive() {
   try {
+    const numOr = (sel, fallback, minVal = 0) => {
+      const raw = ($(sel)?.value ?? "").trim();
+      if (raw === "") return fallback;
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.max(minVal, n) : fallback;
+    };
     const res = await api("/api/pricing/calculate", {
       method: "POST",
       body: JSON.stringify({
         title: $("#qt-title").value,
-        grams: Number($("#qt-grams").value || 10),
-        print_seconds: Number($("#qt-minutes").value || 30) * 60,
-        filament_cost_per_kg: Number($("#qt-fil-rate").value || 60),
-        waste_pct: Number($("#qt-waste").value || 8),
-        prep_minutes: Number($("#qt-prep").value || 10),
-        failure_risk_pct: Number($("#qt-risk").value || 10),
-        client_markup_pct: Number($("#qt-margin").value || 120),
-        quantity: Number($("#qt-qty").value || 1),
-        vat_pct: Number($("#qt-vat").value || 0),
+        grams: numOr("#qt-grams", 10, 0.5),
+        print_seconds: numOr("#qt-minutes", 30, 1) * 60,
+        filament_cost_per_kg: numOr("#qt-fil-rate", 60, 0),
+        waste_pct: numOr("#qt-waste", 8, 0),
+        prep_minutes: numOr("#qt-prep", 10, 0),
+        failure_risk_pct: numOr("#qt-risk", 10, 0),
+        client_markup_pct: numOr("#qt-margin", 120, 0),
+        quantity: Math.round(numOr("#qt-qty", 1, 1)),
+        vat_pct: numOr("#qt-vat", 0, 0),
       }),
     });
     state.lastQuoteResult = res;
@@ -7114,20 +7120,24 @@ window.reopenPrintInStudio = async (printId) => {
   $$("[data-dry-hrs]").forEach((btn) => btn.addEventListener("click", () => { $("#dry-hours").value = btn.dataset.dryHrs; }));
   $("#form-dry").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const intRaw = $("#dry-interval-days").value.trim();
-    await api(`/api/spools/${$("#dry-spool-id").value}/dry`, {
-      method: "POST",
-      body: JSON.stringify({
-        dried_at: $("#dry-when").value,
-        duration_hours: Number($("#dry-hours").value),
-        temp_c: Number($("#dry-temp").value),
-        dry_interval_days: intRaw !== "" ? Number(intRaw) : null,
-        notes: $("#dry-notes").value,
-      }),
-    });
-    closeModal("modal-dry");
-    toast(isPlLang() ? "🔥 Zapisano suszenie!" : "🔥 Drying session saved!");
-    loadDashboard();
+    try {
+      const intRaw = $("#dry-interval-days").value.trim();
+      await api(`/api/spools/${$("#dry-spool-id").value}/dry`, {
+        method: "POST",
+        body: JSON.stringify({
+          dried_at: $("#dry-when").value,
+          duration_hours: Number($("#dry-hours").value),
+          temp_c: Number($("#dry-temp").value),
+          dry_interval_days: intRaw !== "" ? Number(intRaw) : null,
+          notes: $("#dry-notes").value,
+        }),
+      });
+      closeModal("modal-dry");
+      toast(isPlLang() ? "🔥 Zapisano suszenie!" : "🔥 Drying session saved!");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Drying save error"), "error");
+    }
   });
 
   $("#btn-snooze-drying-modal").addEventListener("click", async () => {
@@ -7283,6 +7293,8 @@ window.reopenPrintInStudio = async (printId) => {
       else await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
       closeModal("modal-spool");
       loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Spool save error"), "error");
     } finally {
       state._spoolSaving = false;
       if (submitBtn) submitBtn.disabled = false;
@@ -7291,39 +7303,55 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-weigh").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await api(`/api/spools/${$("#weigh-spool-id").value}/weigh`, {
-      method: "POST",
-      body: JSON.stringify({ gross_weight_g: Number($("#weigh-gross").value), core_weight_g: Number($("#weigh-core").value) }),
-    });
-    closeModal("modal-weigh");
-    loadDashboard();
+    try {
+      await api(`/api/spools/${$("#weigh-spool-id").value}/weigh`, {
+        method: "POST",
+        body: JSON.stringify({ gross_weight_g: Number($("#weigh-gross").value), core_weight_g: Number($("#weigh-core").value) }),
+      });
+      closeModal("modal-weigh");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Weigh update error"), "error");
+    }
   });
 
   $("#form-assign").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await api("/api/slots/assign", {
-      method: "POST",
-      body: JSON.stringify({
-        ams_id: Number($("#assign-ams-id").value),
-        slot_id: Number($("#assign-slot-id").value),
-        spool_id: Number($("#assign-spool-select").value),
-        manual_lock: $("#assign-manual-lock").checked,
-      }),
-    });
-    closeModal("modal-assign");
-    loadDashboard();
+    try {
+      await api("/api/slots/assign", {
+        method: "POST",
+        body: JSON.stringify({
+          ams_id: Number($("#assign-ams-id").value),
+          slot_id: Number($("#assign-slot-id").value),
+          spool_id: Number($("#assign-spool-select").value),
+          manual_lock: $("#assign-manual-lock").checked,
+        }),
+      });
+      closeModal("modal-assign");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Slot assign error"), "error");
+    }
   });
 
   $("#btn-unassign-slot").addEventListener("click", async () => {
-    await api("/api/slots/unassign", { method: "POST", body: JSON.stringify({ ams_id: Number($("#assign-ams-id").value), slot_id: Number($("#assign-slot-id").value) }) });
-    closeModal("modal-assign");
-    loadDashboard();
+    try {
+      await api("/api/slots/unassign", { method: "POST", body: JSON.stringify({ ams_id: Number($("#assign-ams-id").value), slot_id: Number($("#assign-slot-id").value) }) });
+      closeModal("modal-assign");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Slot unassign error"), "error");
+    }
   });
 
   const runSync = async () => {
-    const res = await api("/api/cloud/sync", { method: "POST" });
-    toast(res.ok ? (isPlLang() ? `Cloud zsynchronizowany (nowe: ${res.imported || 0}).` : `Cloud synced (new: ${res.imported || 0}).`) : res.error);
-    loadDashboard();
+    try {
+      const res = await api("/api/cloud/sync", { method: "POST" });
+      toast(res.ok ? (isPlLang() ? `Cloud zsynchronizowany (nowe: ${res.imported || 0}).` : `Cloud synced (new: ${res.imported || 0}).`) : esc(res.error || "Sync failed"), res.ok ? "info" : "error");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Cloud sync error"), "error");
+    }
   };
   $("#btn-quick-sync").addEventListener("click", runSync);
   $("#btn-cloud-sync-now").addEventListener("click", runSync);
@@ -7669,54 +7697,71 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-settings").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await api("/api/settings", {
-      method: "PATCH",
-      body: JSON.stringify({
-        default_cost_per_kg: Number($("#inp-default-cost").value),
-        energy_cost_per_kwh: Number($("#inp-energy-cost").value),
-        energy_night_rate_kwh: Number($("#inp-energy-night-cost")?.value ?? 0.75),
-        energy_night_tariff_enabled: Number($("#inp-energy-night-cost")?.value ?? 0) > 0,
-        printer_avg_watts: Number($("#inp-avg-watts").value),
-        machine_depreciation_pln_h: Number($("#inp-depr-rate").value),
-        labor_rate_pln_h: Number($("#inp-labor-rate").value),
-        low_spool_threshold_g: Math.max(10, Number($("#inp-low-spool-threshold")?.value || 120)),
-        currency: $("#sel-currency")?.value || "PLN",
-        csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
-        auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
-        auto_finish_photo: $("#chk-finish-photo").checked,
-        watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
-        auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
-        studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,
-        cloud_sync_interval_sec: Number($("#inp-sync-interval").value),
-        cloud_sync_enabled: $("#chk-cloud-sync").checked,
-        auto_create_rfid_spools: $("#chk-auto-rfid").checked,
-      }),
-    });
-    toast(isPlLang() ? "✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!" : "✅ Saved pricing rates, currency, thresholds & automation!");
-    loadDashboard();
+    try {
+      await api("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          default_cost_per_kg: Number($("#inp-default-cost").value),
+          energy_cost_per_kwh: Number($("#inp-energy-cost").value),
+          energy_night_rate_kwh: Number($("#inp-energy-night-cost")?.value ?? 0.75),
+          energy_night_tariff_enabled: Number($("#inp-energy-night-cost")?.value ?? 0) > 0,
+          printer_avg_watts: Number($("#inp-avg-watts").value),
+          machine_depreciation_pln_h: Number($("#inp-depr-rate").value),
+          labor_rate_pln_h: Number($("#inp-labor-rate").value),
+          low_spool_threshold_g: Math.max(10, Number($("#inp-low-spool-threshold")?.value || 120)),
+          currency: $("#sel-currency")?.value || "PLN",
+          csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
+          auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
+          auto_finish_photo: $("#chk-finish-photo").checked,
+          watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
+          auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
+          studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,
+          cloud_sync_interval_sec: Number($("#inp-sync-interval").value),
+          cloud_sync_enabled: $("#chk-cloud-sync").checked,
+          auto_create_rfid_spools: $("#chk-auto-rfid").checked,
+        }),
+      });
+      toast(isPlLang() ? "✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!" : "✅ Saved pricing rates, currency, thresholds & automation!");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Settings save error"), "error");
+    }
   });
 
   $("#btn-open-cloud-login").addEventListener("click", () => openModal("modal-cloud"));
   $("#form-cloud-login").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const res = await api("/api/cloud/login", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, password: $("#cloud-password").value }) });
-    if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
-    else if (res.status === "verify_code" || res.status === "tfa") {
-      state.cloudVerifyMode = res.status === "tfa" ? "tfa" : "email";
-      state.cloudTfaKey = res.tfa_key || "";
-      $("#form-cloud-verify").classList.remove("hidden");
-    } else toast(res.message, "error");
+    try {
+      const res = await api("/api/cloud/login", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, password: $("#cloud-password").value }) });
+      if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
+      else if (res.status === "verify_code" || res.status === "tfa") {
+        state.cloudVerifyMode = res.status === "tfa" ? "tfa" : "email";
+        state.cloudTfaKey = res.tfa_key || "";
+        $("#form-cloud-verify").classList.remove("hidden");
+      } else toast(esc(res.message || "Cloud login failed"), "error");
+    } catch (err) {
+      toast(esc(err.message || "Cloud login error"), "error");
+    }
   });
   $("#form-cloud-verify").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const res = await api("/api/cloud/verify", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, code: $("#cloud-verify-code").value, mode: state.cloudVerifyMode, tfa_key: state.cloudTfaKey }) });
-    if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
+    try {
+      const res = await api("/api/cloud/verify", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, code: $("#cloud-verify-code").value, mode: state.cloudVerifyMode, tfa_key: state.cloudTfaKey }) });
+      if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
+      else toast(esc(res.message || "Verification failed"), "error");
+    } catch (err) {
+      toast(esc(err.message || "Cloud verification error"), "error");
+    }
   });
   $("#form-cloud-token").addEventListener("submit", async (e) => {
     e.preventDefault();
-    await api("/api/cloud/token", { method: "POST", body: JSON.stringify({ token: $("#cloud-raw-token").value, email: $("#cloud-email").value }) });
-    closeModal("modal-cloud");
-    loadDashboard();
+    try {
+      await api("/api/cloud/token", { method: "POST", body: JSON.stringify({ token: $("#cloud-raw-token").value, email: $("#cloud-email").value }) });
+      closeModal("modal-cloud");
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message || "Cloud token error"), "error");
+    }
   });
 
   // --- v8.2.0: Quick-Deduct, GitHub Auto-Updater, AI Spool Label Scanner, .3mf Pre-Flight & Spoolman Importer ---

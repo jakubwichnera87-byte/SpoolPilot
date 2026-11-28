@@ -494,36 +494,42 @@ public final class MqttHelper {
         return sc.getSocketFactory();
     }
 
+    private static final Object STORE_LOCK = new Object();
+
     public static String loadStoreRaw(Context ctx) {
-        try {
-            File f = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
-            if (f.exists() && f.length() > 10) {
-                FileInputStream fis = new FileInputStream(f);
-                byte[] data = new byte[(int) f.length()];
-                int read = fis.read(data);
-                fis.close();
-                if (read > 0) {
-                    return new String(data, 0, read, StandardCharsets.UTF_8);
+        synchronized (STORE_LOCK) {
+            try {
+                File f = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
+                if (f.exists() && f.length() > 10) {
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        String content = readStreamUtf8(fis);
+                        if (!content.isEmpty()) {
+                            return content;
+                        }
+                    }
                 }
+                try (InputStream is = ctx.getAssets().open("www/seed_bundle.json")) {
+                    return readStreamUtf8(is);
+                }
+            } catch (Exception e) {
+                return "{}";
             }
-            InputStream is = ctx.getAssets().open("www/seed_bundle.json");
-            return readStreamUtf8(is);
-        } catch (Exception e) {
-            return "{}";
         }
     }
 
     public static boolean saveStoreRaw(Context ctx, String json) {
-        try {
-            File tmp = new File(ctx.getFilesDir(), "bambuspool_mobile_store.tmp");
-            File dst = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
-            FileOutputStream fos = new FileOutputStream(tmp);
-            fos.write(json.getBytes(StandardCharsets.UTF_8));
-            fos.flush();
-            fos.close();
-            return tmp.renameTo(dst);
-        } catch (Exception e) {
-            return false;
+        synchronized (STORE_LOCK) {
+            try {
+                File tmp = new File(ctx.getFilesDir(), "bambuspool_mobile_store.tmp");
+                File dst = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(json.getBytes(StandardCharsets.UTF_8));
+                    fos.flush();
+                }
+                return tmp.renameTo(dst);
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 

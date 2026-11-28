@@ -120,14 +120,20 @@ def _read_stl_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
         for _ in range(n_tri):
             vals = unpack(data, offset)
             offset += 50
-            tris.append(((vals[3], vals[4], vals[5]), (vals[6], vals[7], vals[8]), (vals[9], vals[10], vals[11])))
+            if all(math.isfinite(vals[j]) for j in range(3, 12)):
+                tris.append(((vals[3], vals[4], vals[5]), (vals[6], vals[7], vals[8]), (vals[9], vals[10], vals[11])))
         return tris
 
     # Fallback: ASCII STL
     text = data.decode("utf-8", errors="ignore")
     verts: list[tuple[float, float, float]] = []
     for m in re.finditer(r"vertex\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text):
-        verts.append((float(m.group(1)), float(m.group(2)), float(m.group(3))))
+        try:
+            vx, vy, vz = float(m.group(1)), float(m.group(2)), float(m.group(3))
+            if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
+                verts.append((vx, vy, vz))
+        except ValueError:
+            continue
     return [(verts[i], verts[i + 1], verts[i + 2]) for i in range(0, len(verts) - 2, 3)]
 
 
@@ -140,12 +146,23 @@ def _read_obj_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
             if s.startswith("v "):
                 parts = s.split()
                 if len(parts) >= 4:
-                    verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+                    try:
+                        vx, vy, vz = float(parts[1]), float(parts[2]), float(parts[3])
+                        if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
+                            verts.append((vx, vy, vz))
+                    except ValueError:
+                        continue
             elif s.startswith("f "):
                 parts = s.split()[1:]
                 idxs = []
                 for p in parts:
-                    vi = int(p.split("/")[0])
+                    tok = p.split("/")[0].strip()
+                    if not tok:
+                        continue
+                    try:
+                        vi = int(tok)
+                    except ValueError:
+                        continue
                     idxs.append(vi - 1 if vi > 0 else len(verts) + vi)
                 for k in range(1, len(idxs) - 1):
                     i0, i1, i2 = idxs[0], idxs[k], idxs[k + 1]

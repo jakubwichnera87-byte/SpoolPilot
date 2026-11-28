@@ -1449,7 +1449,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                                     }
                                 }
                             })
-                            .setNegativeButton(pl ? "Anuluj" : "Cancel", null)
+                            .setNegativeButton(pl ? "Anuluj" : "Cancel", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'cancelled')");
+                                }
+                            })
+                            .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                                @Override
+                                public void onCancel(DialogInterface dialog) {
+                                    sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'cancelled')");
+                                }
+                            })
                             .show();
                     } catch (Exception e) {
                         launchNativeLabelGallery();

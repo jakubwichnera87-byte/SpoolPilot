@@ -1404,10 +1404,21 @@ label {
   .apps-download-grid,
   .form-row.two-col,
   .form-row.three-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card,
+  .card-header,
+  .form-row,
+  .checkbox-row {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .print-row-card {
-    grid-template-columns: 52px 1fr;
+    grid-template-columns: 52px minmax(0, 1fr);
   }
   .print-row-metrics {
     grid-column: 2;
@@ -1803,6 +1814,8 @@ select.status-pill option {
 .filter-inline-lbl {
   display: inline-flex;
   flex-direction: row;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   font-size: 0.77rem;
