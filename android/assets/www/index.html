@@ -2786,11 +2786,17 @@
 
     function hasExistingUserStoreData(stObj) {
       if (!stObj || typeof stObj !== "object") return false;
+      const lan = String(stObj.lan_base_url || "").trim();
+      const hasRealLan = Boolean(lan && lan !== "http://192.168.1.100:8090");
       return Boolean(
+        hasRealLan ||
+        String(stObj.remote_base_url || "").trim() ||
+        String(stObj.paired_gemini_api_key || "").trim() ||
         stObj.cloud?.token ||
         stObj.printer?.ip_address ||
         stObj.printer?.serial_number ||
         stObj.printer?.access_code ||
+        (Array.isArray(stObj.spools) && stObj.spools.length > 0) ||
         (Array.isArray(stObj.prints) && stObj.prints.length > 0) ||
         (Array.isArray(stObj.orders) && stObj.orders.length > 0) ||
         (Array.isArray(stObj.saved_models) && stObj.saved_models.length > 0)
@@ -2799,6 +2805,8 @@
 
     function isSanitizedSeedBundle(bundle) {
       if (!bundle || typeof bundle !== "object") return false;
+      // If real user data (incl. paired LAN/Tailscale URL or spools) is present, it is NEVER a sanitized seed!
+      if (hasExistingUserStoreData(bundle)) return false;
       if (bundle.sanitized_seed) return true;
       const noToken = !bundle.cloud?.token;
       const noPrSecret = !bundle.printer?.ip_address && !bundle.printer?.access_code && !bundle.printer?.serial_number;
@@ -2847,7 +2855,8 @@
         low_spool_grams: store.settings?.low_spool_grams ?? 150,
         auto_daily_backup: store.settings?.auto_daily_backup ?? true,
         haptic_enabled: store.settings?.haptic_enabled ?? true,
-        quiet_hours_enabled: store.settings?.quiet_hours_enabled ?? false
+        quiet_hours_enabled: store.settings?.quiet_hours_enabled ?? false,
+        preferred_conn_mode: store.settings?.preferred_conn_mode || "auto"
       };
 
       // HIGH #8: Synchronize PC bookmarks (`bundle.bookmarks || bundle.saved_models`) mapping external_id -> id!
@@ -2880,12 +2889,16 @@
 
       const prevDeletedCloudIds = Array.isArray(store.deleted_cloud_spool_ids) ? store.deleted_cloud_spool_ids : [];
       const prevPairedGemini = String(store.paired_gemini_api_key || "").trim();
-      const cleanIncomingLan = (bundle.sanitized_seed || bundle.lan_base_url === "http://192.168.1.100:8090") ? "" : (bundle.lan_base_url || "");
+      const incomingIsPureSeed = isSanitizedSeedBundle(bundle);
+      const cleanIncomingLan = (incomingIsPureSeed || bundle.lan_base_url === "http://192.168.1.100:8090") ? "" : (bundle.lan_base_url || "");
+      const finalLan = cleanIncomingLan || prevLan || "";
+      const finalRem = bundle.remote_base_url || prevRem || "";
       store = {
         ...store,
         ...bundle,
-        lan_base_url: cleanIncomingLan || prevLan || "",
-        remote_base_url: bundle.remote_base_url || prevRem || "",
+        sanitized_seed: Boolean(incomingIsPureSeed && !opts.fromPc && !opts.fromRestore && !finalLan && !finalRem && !hasExistingUserStoreData(store)),
+        lan_base_url: finalLan,
+        remote_base_url: finalRem,
         tts_on: bundle.tts_on !== undefined ? bundle.tts_on : prevTts,
         cloud: mergedCloud,
         printer: mergedPrinter,
@@ -2950,7 +2963,8 @@
         fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, mode: tM("connecting"), amsUnits: {}
       };
       plateClearedByUser = false;
-      persist();
+      store.sanitized_seed = false;
+      persist(true);
       renderAll();
       renderLive();
       connectMqttAuto();
@@ -8721,7 +8735,8 @@
           completed_at: h.endTime || h.startTime || new Date().toISOString()
         });
       });
-      persist();
+      store.sanitized_seed = false;
+      persist(true);
       renderAll();
       // Autonomous Filament Manager v2 Sync when PC is unreachable!
       if (deductedSpoolsMap.size > 0 && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
@@ -8890,16 +8905,18 @@
 
         if (lanParam) {
           store.lan_base_url = lanParam;
+          store.sanitized_seed = false;
           const pcInp = document.getElementById("cfg-pc-url");
           if (pcInp) pcInp.value = lanParam;
         }
         if (tsParam) {
           store.remote_base_url = tsParam;
+          store.sanitized_seed = false;
           const remInp = document.getElementById("cfg-remote-url");
           if (remInp) remInp.value = tsParam;
         }
         resetPcReachableBackoff();
-        persist();
+        persist(true);
 
         const claimPath = tokParam
           ? `/api/mobile/pair-claim?t=${encodeURIComponent(tokParam)}&lang=${encodeURIComponent(getMobLang())}`
@@ -8945,11 +8962,12 @@
           if (remInp) remInp.value = cleanUrl;
         } else {
           store.lan_base_url = cleanUrl;
+          store.sanitized_seed = false;
           const pcInp = document.getElementById("cfg-pc-url");
           if (pcInp) pcInp.value = cleanUrl;
         }
         resetPcReachableBackoff();
-        persist();
+        persist(true);
         await pullBundleFromPc();
         return true;
       }
@@ -9381,7 +9399,8 @@
         });
       }
 
-      persist();
+      store.sanitized_seed = false;
+      persist(true);
       renderAll();
       renderLive();
       if (isBambu) connectMqttAuto();
