@@ -26,10 +26,18 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import pystray
 import uvicorn
-import webview
 from PIL import Image, ImageDraw, ImageFont
+
+try:
+    import pystray
+except Exception:  # pragma: no cover - headless Linux CI without X11
+    pystray = None  # type: ignore[assignment]
+
+try:
+    import webview
+except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
+    webview = None  # type: ignore[assignment]
 
 APP_VERSION = "8.1.1"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
