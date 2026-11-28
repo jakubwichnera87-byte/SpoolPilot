@@ -4553,6 +4553,7 @@ function renderLibraryGrid(items) {
           </div>
           <div class="btn-row wrap">
             ${m.triangles > 0 ? `<button class="btn btn-secondary btn-sm" onclick="open3DViewer(${m.id})">🧊 3D</button>` : ""}
+            ${String(m.file_ext || "").toLowerCase().includes("3mf") ? `<button class="btn btn-secondary btn-sm" onclick="runPreflightLibraryModel(${m.id})">${esc(_t("preflight.btn_short", "✈️ Pre-Flight"))}</button>` : ""}
             <button class="btn btn-primary btn-sm" onclick="openLibraryModelsInStudio([${m.id}])">🚀 Studio</button>
             <button class="btn ${inBasket ? "btn-primary" : "btn-secondary"} btn-sm" onclick="togglePlateBasket(${m.id})">${esc(inBasket ? _t("studio.on_plate") : _t("studio.add_plate"))}</button>
             <button class="btn btn-secondary btn-sm" onclick='addModelToQueue(${jsArg(m.title)}, ${jsArg(m.platform)}, ${jsArg(m.source_url || "")}, ${jsArg(m.thumbnail_url || "")}, ${Number(m.estimated_grams || 0)}, ${Number(m.estimated_seconds || 0)}, ${Number(m.id)}, ${jsArg(m.file_path)})'>📋</button>
@@ -5099,6 +5100,14 @@ async function loadPrints() {
             </div>
             <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
             ${bdHtml ? `<div class="breakdown-chips">${bdHtml}</div>` : ""}
+            ${(p.status === "cancelled" || p.status === "failed") && !p.grams_deducted ? `
+              <div class="quick-deduct-pill">
+                <span>⚖️ ${esc(_t("prints.quick_deduct_q", "How much printed?"))} ${p.planned_grams > 0 ? `(${Number(p.planned_grams).toFixed(0)} g)` : ""}</span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 25, false)">25%</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 50, false)">50%</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 75, false)">75%</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="quickDeductPrint(${p.id}, null, true)">${esc(_t("prints.quick_deduct_custom", "Custom g"))}</button>
+              </div>` : ""}
           </div>
           <div class="print-row-metrics">
             <div class="print-row-grams">${p.filament_grams.toFixed(2)} g</div>
@@ -7197,11 +7206,395 @@ window.reopenPrintInStudio = async (printId) => {
     loadDashboard();
   });
 
+  // --- v8.2.0: Quick-Deduct, GitHub Auto-Updater, AI Spool Label Scanner, .3mf Pre-Flight & Spoolman Importer ---
+  let latestUpdaterInfo = null;
+  let updaterPollTimer = null;
+
+  window.quickDeductPrint = async (printId, pct, askCustom) => {
+    let body = {};
+    if (askCustom) {
+      const raw = prompt(isPlLang() ? "Podaj zużytą wagę filamentu (g):" : "Enter filament grams actually used (g):", "15");
+      if (raw === null) return;
+      const gVal = Number(String(raw).replace(",", "."));
+      if (!Number.isFinite(gVal) || gVal < 0) {
+        toast(isPlLang() ? "Podaj prawidłową liczbę gramów." : "Enter a valid number of grams.", "error");
+        return;
+      }
+      body = { grams: gVal };
+    } else {
+      body = { percent: Number(pct) };
+    }
+    try {
+      const res = await api(`/api/prints/${printId}/quick-deduct`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (res.already_deducted) {
+        toast(isPlLang() ? "Ten wydruk został już odliczony." : "This print was already deducted.");
+      } else {
+        toast(isPlLang() ? `✅ Odliczono ${res.deducted_grams} g ze szpuli!` : `✅ Deducted ${res.deducted_grams} g from spool!`);
+      }
+      loadPrints();
+      loadDashboard();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  };
+
+  function renderUpdaterUi(info) {
+    latestUpdaterInfo = info;
+    const banner = $("#updater-top-banner");
+    const bannerTxt = $("#updater-banner-text");
+    const statusEl = $("#updater-settings-status");
+    const setInstallBtn = $("#btn-updater-install-set");
+    const chkAuto = $("#chk-auto-check-updates");
+    if (chkAuto && typeof info?.auto_check_updates === "boolean") {
+      chkAuto.checked = info.auto_check_updates;
+    }
+    const curVer = info?.current_version || "8.2.0";
+    if (!info || !info.ok) {
+      if (statusEl) {
+        statusEl.textContent = isPlLang()
+          ? `Obecna wersja: v${curVer} • Sprawdzanie aktualizacji niedostępne (${info?.error || "offline"}).`
+          : `Current version: v${curVer} • Update check unavailable (${info?.error || "offline"}).`;
+      }
+      return;
+    }
+    if (info.update_available) {
+      const verLbl = `v${info.latest_version}`;
+      if (statusEl) {
+        statusEl.innerHTML = isPlLang()
+          ? `✨ Dostępna nowa wersja <strong>${esc(verLbl)}</strong> (obecnie v${esc(curVer)})!`
+          : `✨ New version <strong>${esc(verLbl)}</strong> is available (installed: v${esc(curVer)})!`;
+      }
+      if (setInstallBtn) setInstallBtn.classList.remove("hidden");
+      const dismissedVer = sessionStorage.getItem("sp_dismissed_update_ver");
+      if (banner && dismissedVer !== info.latest_version) {
+        if (bannerTxt) {
+          bannerTxt.textContent = isPlLang()
+            ? `✨ Dostępna aktualizacja SpoolPilot ${verLbl}!`
+            : `✨ SpoolPilot ${verLbl} is available!`;
+        }
+        banner.classList.remove("hidden");
+      }
+    } else {
+      if (statusEl) {
+        statusEl.textContent = isPlLang()
+          ? `✅ Masz najnowszą wersję SpoolPilot v${curVer}.`
+          : `✅ You are up to date (SpoolPilot v${curVer}).`;
+      }
+      if (setInstallBtn) setInstallBtn.classList.add("hidden");
+      if (banner) banner.classList.add("hidden");
+    }
+  }
+
+  async function checkAppUpdates(force = false) {
+    try {
+      const res = await api(`/api/updater/check?force=${force ? "true" : "false"}`);
+      renderUpdaterUi(res);
+      if (force) {
+        if (res.update_available) {
+          toast(`✨ SpoolPilot v${res.latest_version} available!`);
+        } else if (res.ok) {
+          toast(isPlLang() ? `✅ Masz najnowszą wersję (v${res.current_version})` : `✅ Already on latest version (v${res.current_version})`);
+        } else {
+          toast(esc(res.error || "Update check failed"), "error");
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function pollUpdaterProgress() {
+    try {
+      const st = await api("/api/updater/status");
+      const pct = Math.max(0, Math.min(100, Number(st.progress_pct || 0)));
+      ["#updater-banner-prog-wrap", "#updater-set-prog-wrap"].forEach((sel) => {
+        const el = $(sel);
+        if (el) el.classList.toggle("hidden", st.status !== "downloading" && st.status !== "backing_up");
+      });
+      ["#updater-banner-prog-fill", "#updater-set-prog-fill"].forEach((sel) => {
+        const el = $(sel);
+        if (el) el.style.width = `${pct}%`;
+      });
+      const statusEl = $("#updater-settings-status");
+      if (statusEl && st.message) {
+        const extra = st.total_mb > 0 ? ` (${st.downloaded_mb}/${st.total_mb} MB • ${pct}%)` : "";
+        statusEl.textContent = `${st.message}${extra}`;
+      }
+      if (st.status === "ready" || st.status === "installing" || st.status === "error" || st.status === "idle") {
+        if (updaterPollTimer) { clearInterval(updaterPollTimer); updaterPollTimer = null; }
+      }
+    } catch (_) {}
+  }
+
+  async function triggerWindowsUpdateInstall() {
+    if (!confirm(isPlLang() ? "Utworzyć kopię bezpieczeństwa bazy (.zip) i zainstalować najnowszą wersję SpoolPilot?" : "Create a verified .zip DB backup and install the latest SpoolPilot release now?")) return;
+    if (!updaterPollTimer) updaterPollTimer = setInterval(pollUpdaterProgress, 600);
+    try {
+      const res = await api("/api/updater/install-windows", { method: "POST", body: JSON.stringify({}) });
+      toast(isPlLang() ? `🚀 Uruchomiono instalator (${res.target_version || "nowa wersja"})! Backup zapisany.` : `🚀 Update installer launched (${res.target_version || "latest"})! Safety backup created.`);
+      pollUpdaterProgress();
+    } catch (err) {
+      if (updaterPollTimer) { clearInterval(updaterPollTimer); updaterPollTimer = null; }
+      toast(esc(err.message), "error");
+    }
+  }
+
+  $("#btn-updater-check-now")?.addEventListener("click", () => checkAppUpdates(true));
+  $("#btn-updater-install-banner")?.addEventListener("click", triggerWindowsUpdateInstall);
+  $("#btn-updater-install-set")?.addEventListener("click", triggerWindowsUpdateInstall);
+  $("#btn-updater-install-modal")?.addEventListener("click", triggerWindowsUpdateInstall);
+  $("#btn-updater-dismiss")?.addEventListener("click", () => {
+    if (latestUpdaterInfo?.latest_version) sessionStorage.setItem("sp_dismissed_update_ver", latestUpdaterInfo.latest_version);
+    $("#updater-top-banner")?.classList.add("hidden");
+  });
+  $("#btn-updater-whats-new")?.addEventListener("click", () => {
+    if (!latestUpdaterInfo) return;
+    const tEl = $("#updater-notes-title");
+    const bEl = $("#updater-notes-body");
+    const lEl = $("#updater-notes-gh-link");
+    if (tEl) tEl.textContent = `✨ ${latestUpdaterInfo.release_name || "SpoolPilot v" + latestUpdaterInfo.latest_version}`;
+    if (bEl) bEl.textContent = latestUpdaterInfo.release_notes || "See GitHub Releases for full changelog.";
+    if (lEl && latestUpdaterInfo.html_url) lEl.href = latestUpdaterInfo.html_url;
+    openModal("modal-updater-notes");
+  });
+  $("#btn-updater-streamdeck")?.addEventListener("click", async () => {
+    toast(isPlLang() ? "📥 Pobieranie wtyczki Stream Deck z GitHub…" : "📥 Downloading Stream Deck plugin from GitHub…");
+    try {
+      const res = await api("/api/updater/download-streamdeck", { method: "POST", body: JSON.stringify({}) });
+      toast(`✅ ${res.asset_name}`);
+      if (res.download_url) window.open(res.download_url, "_blank");
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+  $("#chk-auto-check-updates")?.addEventListener("change", async (e) => {
+    try {
+      await api("/api/settings", { method: "PATCH", body: JSON.stringify({ auto_check_updates: Boolean(e.target.checked) }) });
+      toast(isPlLang() ? "✅ Zapisano ustawienie aktualizacji" : "✅ Update preference saved");
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+
+  // --- AI Spool Label & Barcode Scanner (PC) ---
+  async function handleSpoolLabelScanFile(file) {
+    if (!file) return;
+    const st = $("#spool-scan-status");
+    if (st) st.textContent = isPlLang() ? "🤖 Analizuję etykietę przez Gemini 3 Flash…" : "🤖 Scanning spool label with Gemini 3 Flash…";
+    toast(isPlLang() ? "📷 Skanuję etykietę szpuli (AI)…" : "📷 Scanning spool label with AI…");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const resp = await fetch("/api/spools/scan-label", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        const msg = data.error || data.detail || "Scan failed";
+        if (st) st.textContent = `⚠️ ${msg}`;
+        toast(`⚠️ ${msg}`, "error");
+        return;
+      }
+      const sp = data.spool || {};
+      // Open New Spool modal if currently hidden
+      if ($("#modal-spool")?.classList.contains("hidden")) {
+        $("#btn-add-spool")?.click();
+      }
+      if ($("#spool-brand") && sp.brand) $("#spool-brand").value = sp.brand;
+      if ($("#spool-material") && sp.material) {
+        const matSel = $("#spool-material");
+        const optExists = Array.from(matSel.options).some((o) => o.value.toUpperCase() === String(sp.material).toUpperCase());
+        matSel.value = optExists ? String(sp.material).toUpperCase() : "Other";
+      }
+      if ($("#spool-subtype")) $("#spool-subtype").value = sp.subtype || "";
+      if ($("#spool-color-name") && sp.color_name) $("#spool-color-name").value = sp.color_name;
+      if ($("#spool-color-hex") && sp.color_hex) $("#spool-color-hex").value = sp.color_hex;
+      if ($("#spool-label-weight") && sp.initial_grams) $("#spool-label-weight").value = sp.initial_grams;
+      if ($("#spool-remaining") && sp.initial_grams) $("#spool-remaining").value = sp.initial_grams;
+      if ($("#spool-core-weight") && sp.spool_tare_grams) $("#spool-core-weight").value = sp.spool_tare_grams;
+      const noteBits = [];
+      if (sp.nozzle_temp_min && sp.nozzle_temp_max) noteBits.push(`Nozzle ${sp.nozzle_temp_min}-${sp.nozzle_temp_max}°C`);
+      if (sp.bed_temp) noteBits.push(`Bed ${sp.bed_temp}°C`);
+      if (sp.ean_barcode) noteBits.push(`EAN: ${sp.ean_barcode}`);
+      if ($("#spool-notes") && noteBits.length) $("#spool-notes").value = noteBits.join(" • ");
+      if (st) st.textContent = `✅ ${sp.brand} ${sp.material} ${sp.color_name} (${Math.round((sp.confidence || 0.9) * 100)}% • ${data.model})`;
+      toast(`✅ AI Label Scan: ${sp.brand} ${sp.material} ${sp.color_name}`);
+    } catch (err) {
+      if (st) st.textContent = `⚠️ ${err.message}`;
+      toast(esc(err.message), "error");
+    }
+  }
+
+  $("#btn-scan-spool-label")?.addEventListener("click", () => {
+    const inp = $("#inp-spool-label-file");
+    if (inp) { inp.value = ""; inp.click(); }
+  });
+  $("#btn-modal-scan-label")?.addEventListener("click", () => {
+    const inp = $("#inp-spool-label-file");
+    if (inp) { inp.value = ""; inp.click(); }
+  });
+  $("#inp-spool-label-file")?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if (f) handleSpoolLabelScanFile(f);
+  });
+  const scanDrop = $("#spool-scan-dropzone");
+  if (scanDrop) {
+    scanDrop.addEventListener("dragover", (e) => { e.preventDefault(); scanDrop.classList.add("dragover"); });
+    scanDrop.addEventListener("dragleave", () => scanDrop.classList.remove("dragover"));
+    scanDrop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      scanDrop.classList.remove("dragover");
+      const f = e.dataTransfer?.files?.[0];
+      if (f) handleSpoolLabelScanFile(f);
+    });
+  }
+
+  // --- Multi-Color .3mf Pre-Flight Spool Check ---
+  function renderPreflightResult(data) {
+    const box = $("#preflight-result-box");
+    if (!box) return;
+    const pl = isPlLang();
+    const badge = data.ready
+      ? `<span class="state-badge running">✅ ${pl ? "GOTOWE DO DRUKU" : "READY TO PRINT"}</span>`
+      : data.can_print_after_swap
+      ? `<span class="state-badge idle">🔄 ${pl ? "WYMAGA ZMIANY SZPULI Z PÓŁKI" : "SWAP NEEDED FROM SHELF"}</span>`
+      : `<span class="state-badge failed">⚠️ ${pl ? "BRAK FILAMENTU" : "FILAMENT SHORTAGE"}</span>`;
+
+    const rowsHtml = (data.filaments || []).map((f) => {
+      const icon = f.status === "ok" ? "✅" : f.status === "swap_needed" ? "🔄" : "❌";
+      const loadedTxt = f.loaded_spool
+        ? `${pl ? "Załadowano" : "Loaded"}: <strong>${esc(f.loaded_spool.label)}</strong> (${f.loaded_spool.remaining_g} g)`
+        : (pl ? "Brak załadowanej pasującej szpuli" : "No matching spool loaded");
+      const replTxt = f.suggested_replacement && f.status !== "ok"
+        ? `<div class="muted-line" style="color:#38bdf8">💡 ${pl ? "Sugerowany zamiennik z półki" : "Closest shelf replacement"}: <strong>${esc(f.suggested_replacement.label)}</strong> (${f.suggested_replacement.remaining_g} g • Δ${f.suggested_replacement.color_delta})</div>`
+        : "";
+      const shortTxt = f.status === "shortage"
+        ? `<div style="color:#f87171;font-weight:700">⚠️ ${pl ? "Brakuje" : "Shortage"}: ${f.shortage_grams} g</div>`
+        : "";
+      return `
+        <div class="preflight-row ${esc(f.status)}">
+          <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:220px">
+            <span class="bd-dot" style="width:18px;height:18px;background:${esc(f.color_hex)}"></span>
+            <div>
+              <div><strong>${icon} Slot #${f.slot_id} • ${esc(f.material)}</strong> — ${pl ? "Wymagane" : "Required"}: <strong>${f.required_grams} g</strong></div>
+              <div class="muted-line">${loadedTxt}</div>
+              ${replTxt}${shortTxt}
+            </div>
+          </div>
+        </div>`;
+    }).join("");
+
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 0">
+        <div><strong>🧊 ${esc(data.title || data.filename)}</strong> • ${data.total_required_grams} g • ${fmtDuration(data.estimated_time_sec || 0)}</div>
+        ${badge}
+      </div>
+      ${rowsHtml}`;
+  }
+
+  async function runPreflightUploadFile(file) {
+    if (!file) return;
+    const lbl = $("#preflight-file-label");
+    const box = $("#preflight-result-box");
+    if (lbl) lbl.textContent = `⏳ ${file.name}…`;
+    if (box) box.innerHTML = `<div class="muted-line">${isPlLang() ? "Analizuję plik .3mf…" : "Analyzing .3mf filament slots…"}</div>`;
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const resp = await fetch("/api/preflight/check-3mf", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Pre-flight check failed");
+      if (lbl) lbl.textContent = `📄 ${file.name}`;
+      renderPreflightResult(data);
+    } catch (err) {
+      if (box) box.innerHTML = `<div style="color:#f87171">⚠️ ${esc(err.message)}</div>`;
+    }
+  }
+
+  window.runPreflightLibraryModel = async (modelId) => {
+    openModal("modal-preflight");
+    const box = $("#preflight-result-box");
+    if (box) box.innerHTML = `<div class="muted-line">${isPlLang() ? "Sprawdzam szpule dla modelu…" : "Running pre-flight check…"}</div>`;
+    try {
+      const fd = new FormData();
+      fd.append("library_model_id", String(modelId));
+      const resp = await fetch("/api/preflight/check-3mf", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Pre-flight check failed");
+      renderPreflightResult(data);
+    } catch (err) {
+      if (box) box.innerHTML = `<div style="color:#f87171">⚠️ ${esc(err.message)}</div>`;
+    }
+  };
+
+  $("#btn-open-preflight")?.addEventListener("click", () => {
+    if ($("#preflight-result-box")) $("#preflight-result-box").innerHTML = "";
+    openModal("modal-preflight");
+  });
+  $("#btn-preflight-pick")?.addEventListener("click", () => {
+    const inp = $("#inp-preflight-3mf");
+    if (inp) { inp.value = ""; inp.click(); }
+  });
+  $("#inp-preflight-3mf")?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if (f) runPreflightUploadFile(f);
+  });
+  const pfDrop = $("#preflight-dropzone");
+  if (pfDrop) {
+    pfDrop.addEventListener("dragover", (e) => { e.preventDefault(); pfDrop.classList.add("dragover"); });
+    pfDrop.addEventListener("dragleave", () => pfDrop.classList.remove("dragover"));
+    pfDrop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      pfDrop.classList.remove("dragover");
+      const f = e.dataTransfer?.files?.[0];
+      if (f) runPreflightUploadFile(f);
+    });
+  }
+
+  // --- 1-Click Spoolman Importer ---
+  function openSpoolmanModal() {
+    const resBox = $("#spoolman-import-result");
+    if (resBox) { resBox.classList.add("hidden"); resBox.textContent = ""; }
+    openModal("modal-spoolman-import");
+  }
+  $("#btn-open-spoolman-import")?.addEventListener("click", openSpoolmanModal);
+  $("#btn-open-spoolman-set")?.addEventListener("click", openSpoolmanModal);
+  $("#form-spoolman-import")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const urlVal = ($("#inp-spoolman-url")?.value || "").trim();
+    const fileObj = $("#inp-spoolman-file")?.files?.[0];
+    const resBox = $("#spoolman-import-result");
+    if (!urlVal && !fileObj) {
+      toast(isPlLang() ? "Podaj adres serwera Spoolman lub wybierz plik .json/.csv." : "Enter a Spoolman URL or pick a .json/.csv file.", "error");
+      return;
+    }
+    try {
+      const fd = new FormData();
+      if (fileObj) fd.append("file", fileObj);
+      if (urlVal) fd.append("spoolman_url", urlVal);
+      const resp = await fetch("/api/spools/import-spoolman", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Spoolman import failed");
+      if (resBox) {
+        resBox.classList.remove("hidden");
+        resBox.innerHTML = `✅ <strong>${esc(data.message || `Imported ${data.imported}, skipped ${data.skipped_duplicates} duplicates`)}</strong>`;
+      }
+      toast(`✅ ${data.message}`);
+      loadDashboard();
+    } catch (err) {
+      if (resBox) {
+        resBox.classList.remove("hidden");
+        resBox.innerHTML = `<span style="color:#f87171">⚠️ ${esc(err.message)}</span>`;
+      }
+      toast(esc(err.message), "error");
+    }
+  });
+
   async function init() {
     await loadModelBookmarks(false);
     await loadDashboard();
     connectWebSocket();
     setInterval(loadDashboard, 30000);
+    setTimeout(() => checkAppUpdates(false), 1800);
   }
   init();
 });

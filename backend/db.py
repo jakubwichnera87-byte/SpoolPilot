@@ -115,6 +115,13 @@ CREATE TABLE IF NOT EXISTS spools (
     archived INTEGER DEFAULT 0,
     bambuddy_spool_id INTEGER,
     cloud_spool_id INTEGER,
+    spoolman_id INTEGER,
+    client_uuid TEXT,
+    ean_barcode TEXT,
+    nozzle_temp_min INTEGER,
+    nozzle_temp_max INTEGER,
+    bed_temp INTEGER,
+    diameter_mm REAL DEFAULT 1.75,
     last_used_at TEXT,
     last_dried_at TEXT,
     last_dried_temp INTEGER,
@@ -148,6 +155,7 @@ CREATE TABLE IF NOT EXISTS prints (
     bambuddy_archive_id INTEGER UNIQUE,
     plate_index INTEGER,
     filament_grams REAL DEFAULT 0.0,
+    planned_grams REAL DEFAULT 0.0,
     filament_type TEXT,
     filament_color TEXT,
     cost_pln REAL,
@@ -378,6 +386,16 @@ CREATE TABLE IF NOT EXISTS dismissed_recommendations (
     reason TEXT DEFAULT 'dismissed',
     created_at TEXT DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS processed_sync_ops (
+    op_id TEXT PRIMARY KEY,
+    processed_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS deleted_cloud_spools (
+    cloud_spool_id INTEGER PRIMARY KEY,
+    deleted_at TEXT DEFAULT (datetime('now'))
+);
 """
 
 TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
@@ -406,6 +424,13 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
         ("is_rfid", "INTEGER DEFAULT 0"),
         ("cloud_spool_id", "INTEGER"),
+        ("spoolman_id", "INTEGER"),
+        ("client_uuid", "TEXT"),
+        ("ean_barcode", "TEXT"),
+        ("nozzle_temp_min", "INTEGER"),
+        ("nozzle_temp_max", "INTEGER"),
+        ("bed_temp", "INTEGER"),
+        ("diameter_mm", "REAL DEFAULT 1.75"),
         ("last_dried_at", "TEXT"),
         ("last_dried_temp", "INTEGER"),
         ("last_dried_hours", "REAL"),
@@ -413,6 +438,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("drying_snoozed_until", "TEXT"),
     ],
     "prints": [
+        ("planned_grams", "REAL DEFAULT 0.0"),
         ("photo_file", "TEXT"),
         ("archive_3mf_path", "TEXT"),
         ("is_favorite", "INTEGER DEFAULT 0"),
@@ -436,6 +462,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "language": "en",
+    "auto_check_updates": "true",
     "preferred_slicer": "auto",
     "export_all_slicers": "true",
     "default_cost_per_kg": "60.0",
@@ -627,6 +654,8 @@ async def init_db() -> None:
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_tray_uuid ON spools(tray_uuid)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_tag_uid ON spools(tag_uid)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_cloud_id ON spools(cloud_spool_id)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_spoolman_id ON spools(spoolman_id)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_client_uuid ON spools(client_uuid)")
 
         for k, v in DEFAULT_SETTINGS.items():
             await conn.execute(

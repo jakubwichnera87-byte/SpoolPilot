@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_mini_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg"
+    android:padding="10dp"
+    android:gravity="center_vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/wm_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="SpoolPilot"
+            android:textColor="#CBD5E1"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/wm_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🔄"
+            android:textSize="12sp"
+            android:paddingStart="4dp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/wm_pct"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="READY"
+        android:textColor="#4ADE80"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:singleLine="true" />
+
+    <ProgressBar
+        android:id="@+id/wm_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="7dp"
+        android:layout_marginTop="5dp"
+        android:layout_marginBottom="5dp"
+        android:max="100"
+        android:progress="0"
+        android:progressTint="#00AE42"
+        android:progressBackgroundTint="#243144" />
+
+    <TextView
+        android:id="@+id/wm_eta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="ETA — · 12:00"
+        android:textColor="#8B9BB0"
+        android:textSize="10sp"
+        android:singleLine="true" />
+
+    <TextView
+        android:id="@+id/wm_temps"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="🔥0° 🛏️0°"
+        android:textColor="#EEF2F7"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:singleLine="true" />
+
+    <TextView
+        android:id="@+id/wm_spool"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="● PLA 1000g"
+        android:textColor="#4ADE80"
+        android:textSize="10sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+</LinearLayout>

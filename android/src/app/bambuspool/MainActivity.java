@@ -53,6 +53,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -77,6 +79,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private volatile int pendingSpoolDeepLinkId = -1;
     private volatile String pendingPairUri = null;
     private volatile String pendingTabShortcut = null;
+    private volatile String pendingActionShortcut = null;
     private volatile String pendingSharedUrl = null;
     private volatile int pendingNfcWriteSpoolId = -1;
     private volatile PermissionRequest pendingWebCameraReq = null;
@@ -86,6 +89,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
     private int notifCounter = 100;
+    private final ExecutorService httpPool = Executors.newFixedThreadPool(6);
+    private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
 
     private static final class SavedFileResult {
         final boolean ok;
@@ -332,6 +337,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     protected void onDestroy() {
         PrintProgressService.setUiListener(null);
+        try { httpPool.shutdownNow(); } catch (Exception ignored) {}
+        try { ioPool.shutdown(); } catch (Exception ignored) {}
         if (tts != null) {
             try { tts.shutdown(); } catch (Exception ignored) {}
             tts = null;
@@ -626,6 +633,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 pendingPairUri = full;
                 return;
             }
+            if (full.startsWith("spoolpilot://scan") || full.startsWith("bambuspool://scan")) {
+                pendingActionShortcut = "scan_label";
+                return;
+            }
             if (full.startsWith("spoolpilot://tab/")) {
                 pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[^a-z]", "");
                 return;
@@ -719,6 +730,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (tab != null && !tab.isEmpty()) {
             pendingTabShortcut = null;
             sendToJs("window.mobTab && window.mobTab(" + jsQuote(tab) + ")");
+        }
+        final String act = pendingActionShortcut;
+        if (act != null && !act.isEmpty()) {
+            pendingActionShortcut = null;
+            if ("scan_label".equals(act)) {
+                sendToJs("window.openMobileLabelScanner && window.openMobileLabelScanner()");
+            }
         }
         final String shared = pendingSharedUrl;
         if (shared != null && !shared.isEmpty()) {
@@ -826,8 +844,25 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         @JavascriptInterface
         public boolean saveState(String json) {
             boolean ok = MqttHelper.saveStoreRaw(MainActivity.this, json);
-            PrinterAppWidget.updateAllWidgets(MainActivity.this);
+            ioPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    PrinterAppWidget.updateAllWidgets(MainActivity.this);
+                }
+            });
             return ok;
+        }
+
+        @JavascriptInterface
+        public void saveStateAsync(final String json) {
+            if (json == null) return;
+            ioPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    MqttHelper.saveStoreRaw(MainActivity.this, json);
+                    PrinterAppWidget.updateAllWidgets(MainActivity.this);
+                }
+            });
         }
 
         @JavascriptInterface
@@ -898,13 +933,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public void httpRequestAsync(final String cbId, final String method, final String urlStr, final String bodyJson, final String bearerToken) {
-            new Thread(new Runnable() {
+            httpPool.execute(new Runnable() {
                 @Override
                 public void run() {
                     String res = httpRequest(method, urlStr, bodyJson, bearerToken);
                     sendToJs("window.__onNativeHttpAsync && window.__onNativeHttpAsync(" + jsQuote(cbId) + "," + jsQuote(res) + ");");
                 }
-            }, "bs-http-async").start();
+            });
         }
 
         @JavascriptInterface

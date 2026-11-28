@@ -18,7 +18,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="🟢 Bambu Lab A1 Mini"
+            android:text="🟢 SpoolPilot 3D"
             android:textColor="#EEF2F7"
             android:textSize="13sp"
             android:textStyle="bold"
@@ -29,11 +29,20 @@
             android:id="@+id/w_state"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="GOTOWA"
+            android:text="READY"
             android:textColor="#4ADE80"
             android:textSize="11sp"
             android:textStyle="bold"
-            android:layout_marginEnd="8dp" />
+            android:layout_marginEnd="6dp" />
+
+        <TextView
+            android:id="@+id/w_scan_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="📷"
+            android:textSize="14sp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp" />
 
         <TextView
             android:id="@+id/w_refresh"
@@ -50,8 +59,8 @@
         android:id="@+id/w_job"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Oczekiwanie na wydruk (działa bez PC)"
+        android:layout_marginTop="3dp"
+        android:text="Ready to print (Wi-Fi / Tailscale / LTE)"
         android:textColor="#B8C5D6"
         android:textSize="12sp"
         android:singleLine="true"
@@ -62,8 +71,8 @@
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
         android:layout_height="8dp"
-        android:layout_marginTop="7dp"
-        android:layout_marginBottom="7dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="6dp"
         android:max="100"
         android:progress="0"
         android:progressTint="#00AE42"
@@ -80,18 +89,92 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Warstwa 0/0 • ETA —"
+            android:text="No active print"
             android:textColor="#8B9BB0"
             android:textSize="11sp"
-            android:singleLine="true" />
+            android:singleLine="true"
+            android:ellipsize="end" />
 
         <TextView
             android:id="@+id/w_temps"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="🔥 0°C  🛏️ 0°C"
+            android:text="🔥 0°  🛏️ 0°"
             android:textColor="#EEF2F7"
             android:textSize="11sp"
             android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/w_ams_dot1"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="●"
+            android:textColor="#00AE42"
+            android:textSize="12sp"
+            android:paddingEnd="3dp" />
+
+        <TextView
+            android:id="@+id/w_ams_dot2"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="●"
+            android:textColor="#38BDF8"
+            android:textSize="12sp"
+            android:paddingEnd="3dp" />
+
+        <TextView
+            android:id="@+id/w_ams_dot3"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="●"
+            android:textColor="#F59E0B"
+            android:textSize="12sp"
+            android:paddingEnd="3dp" />
+
+        <TextView
+            android:id="@+id/w_ams_dot4"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="○"
+            android:textColor="#475569"
+            android:textSize="12sp"
+            android:paddingEnd="6dp" />
+
+        <TextView
+            android:id="@+id/w_active_spool"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="PLA 1000g"
+            android:textColor="#CBD5E1"
+            android:textSize="10sp"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/w_ai_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🛡️ OK"
+            android:textColor="#4ADE80"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:paddingEnd="6dp" />
+
+        <TextView
+            android:id="@+id/w_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="12:00"
+            android:textColor="#64748B"
+            android:textSize="10sp" />
     </LinearLayout>
 </LinearLayout>

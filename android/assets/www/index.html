@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v8.1 — Universal Mobile Companion</title>
+  <title>SpoolPilot v8.2 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #131a24; --elev: #1a2332; --border: #263548;
@@ -46,10 +46,16 @@
     .btn-d { background: rgba(239,68,68,0.22); border-color: rgba(239,68,68,0.5); color: #fecaca; }
     .spool { display: flex; gap: 10px; align-items: center; padding: 10px; background: var(--elev); border-radius: 12px; border: 1px solid var(--border); margin-bottom: 7px; }
     .ring { width: 35px; height: 35px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,0.28); flex-shrink: 0; }
-    .bnav { position: fixed; bottom: 0; left: 0; right: 0; background: #0d131c; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(6, 1fr); padding: 5px 2px 9px; z-index: 50; }
-    .bnav button { background: none; border: none; color: var(--muted); font-size: 0.61rem; font-weight: 700; min-height: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; }
-    .bnav button span.ico { font-size: 1.05rem; }
-    .bnav button.act { color: #4ade80; }
+    .bnav { position: fixed; bottom: 0; left: 0; right: 0; background: rgba(13,19,28,0.97); backdrop-filter: blur(10px); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); padding: 4px 4px max(8px, env(safe-area-inset-bottom)); z-index: 50; }
+    .bnav button { background: none; border: none; color: var(--muted); font-size: 0.65rem; font-weight: 700; min-height: 52px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; transition: background .15s, color .15s; }
+    .bnav button span.ico { font-size: 1.15rem; line-height: 1.1; }
+    .bnav button.act { color: #4ade80; background: rgba(0,174,66,0.16); }
+    .mob-fab { position: fixed; right: 16px; bottom: 72px; width: 54px; height: 54px; border-radius: 50%; border: 1.5px solid rgba(74,222,128,0.75); background: linear-gradient(135deg, #00ae42, #0284c7); color: #fff; font-size: 1.35rem; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 20px rgba(0,0,0,0.45); z-index: 48; cursor: pointer; }
+    .mob-fab:active { transform: scale(0.94); }
+    .mob-upd-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 9px 11px; margin-bottom: 9px; border-radius: 12px; background: linear-gradient(90deg, rgba(0,174,66,0.22), rgba(56,189,248,0.16)); border: 1px solid rgba(74,222,128,0.55); font-size: 0.78rem; font-weight: 700; }
+    .mob-ptr-ind { text-align: center; font-size: 0.74rem; color: #7dd3fc; padding: 0; max-height: 0; overflow: hidden; transition: max-height .18s ease, padding .18s ease; }
+    .mob-ptr-ind.show { max-height: 36px; padding: 6px 0; }
+    .mob-qdeduct { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; padding: 6px 8px; border-radius: 9px; background: rgba(245,158,11,0.13); border: 1px solid rgba(245,158,11,0.42); font-size: 0.71rem; }
     .pane { display: none; } .pane.act { display: block; }
     .inp { width: 100%; min-height: 38px; background: #090d12; border: 1px solid var(--border); color: var(--text); padding: 8px 10px; border-radius: 9px; font-size: 0.84rem; margin-top: 3px; margin-bottom: 7px; }
     .hidden { display: none !important; }
@@ -118,11 +124,12 @@
   </style>
 </head>
 <body>
+  <div id="mob-ptr-indicator" class="mob-ptr-ind">🔄 Release to refresh…</div>
   <!-- TOP HEADER WITH 3-MODE BADGE, PRO SETTINGS & SYNC -->
   <div class="hdr">
     <div style="min-width:0;flex:1">
       <div class="title">
-        🟢 SpoolPilot <span class="badge">v8.1</span>
+        🟢 SpoolPilot <span class="badge">v8.2</span>
         <span class="badge info" id="net-pill">🏠 Wi-Fi LAN</span>
       </div>
       <div class="muted" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
@@ -140,6 +147,14 @@
       <button class="btn btn-sm" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇</button>
       <button class="btn btn-sm btn-c" onclick="openSettingsModal()" title="Settings &amp; Backups">⚙️</button>
       <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)">☁️ <span data-i18n="btn_sync">Sync</span></button>
+    </div>
+  </div>
+  <!-- v8.2.0 IN-APP APK AUTO-UPDATER BANNER -->
+  <div id="mob-update-banner" class="mob-upd-banner hidden">
+    <span id="mob-update-text">✨ Update available!</span>
+    <div style="display:flex;gap:6px;align-items:center">
+      <button type="button" class="btn btn-sm btn-p" id="btn-mob-update-dl" onclick="downloadLatestMobileApk()">⬇️ Download &amp; Install APK</button>
+      <button type="button" class="btn btn-sm" onclick="dismissMobileUpdateBanner()">✕</button>
     </div>
   </div>
 
@@ -688,9 +703,12 @@
     </div>
 
     <div class="card">
-      <div class="row" style="margin-bottom:8px">
-        <strong><span data-i18n="hdr_spool_inv">Magazyn szpul</span> (<span id="spools-cnt">0</span>)</strong>
-        <button class="btn btn-p" onclick="openSpoolEditorModal(null)">➕ <span data-i18n="btn_add_spool">Nowa szpula</span></button>
+      <div class="row" style="margin-bottom:8px;flex-wrap:wrap">
+        <strong><span data-i18n="hdr_spool_inv">Spool Inventory</span> (<span id="spools-cnt">0</span>)</strong>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm btn-c" onclick="openMobileLabelScanner()" id="btn-spools-ai-scan">📷 AI Label</button>
+          <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">➕ <span data-i18n="btn_add_spool">New Spool</span></button>
+        </div>
       </div>
       <input id="spool-search-inp" class="inp" placeholder="🔍 Search brand, material, color, #ID…" oninput="renderSpoolsInventory()" />
       <div class="chips-scroll" id="spool-filter-chips" style="margin-bottom:9px">
@@ -1377,40 +1395,67 @@
     </div>
   </div>
 
-  <!-- BOTTOM NAVIGATION -->
+  <!-- 9. MORE DRAWER SHEET (ONE-HANDED 5-ICON NAV — ZERO FEATURES REMOVED!) -->
+  <div id="mob-more-modal" class="modal-bg hidden" onclick="if(event.target===this)closeMoreDrawer()">
+    <div class="modal-sheet">
+      <div class="row" style="margin-bottom:10px">
+        <strong id="more-drawer-title">☰ More Tools &amp; Modules</strong>
+        <button class="btn btn-sm" onclick="closeMoreDrawer()">✖</button>
+      </div>
+      <div class="grid2" style="gap:8px">
+        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('lib')">🧊 <span data-i18n="nav_lib">Library</span></button>
+        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
+        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('cfg')">📜 <span data-i18n="nav_cfg">History</span></button>
+        <button class="btn btn-lg btn-c" onclick="closeMoreDrawer();openQrScannerModal()">📷 <span id="more-qr-lbl">Pair PC QR</span></button>
+        <button class="btn btn-lg btn-p" onclick="closeMoreDrawer();openMobileLabelScanner()">🤖 <span id="more-ai-scan-lbl">AI Label Scan</span></button>
+        <button class="btn btn-lg" onclick="closeMoreDrawer();openSettingsModal()">⚙️ <span id="more-settings-lbl">Settings</span></button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn btn-c" style="width:100%" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check for SpoolPilot Updates (GitHub)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HIDDEN CAMERA INPUT FOR AI SPOOL LABEL SCANNER (PC + 4G/5G STANDALONE) -->
+  <input type="file" id="mob-label-scan-inp" accept="image/*" capture="environment" class="hidden" onchange="handleMobileLabelPhoto(this)" />
+
+  <!-- FLOATING ONE-HANDED AI SPOOL SCANNER FAB (Dashboard & Spools) -->
+  <button type="button" id="mob-scan-fab" class="mob-fab" onclick="openMobileLabelScanner()" title="AI Spool Label Scanner">📷</button>
+
+  <!-- FIXED 5-ICON ONE-HANDED BOTTOM NAVIGATION (>=48dp TOUCH TARGETS) -->
   <nav class="bnav">
-    <button class="act" id="nav-live" onclick="mobTab('live', this)"><span class="ico">📡</span><span data-i18n="nav_live">Na żywo</span></button>
-    <button id="nav-search" onclick="mobTab('search', this)"><span class="ico">🔥</span><span data-i18n="nav_trends">Trendy 3D</span></button>
-    <button id="nav-lib" onclick="mobTab('lib', this)"><span class="ico">🧊</span><span data-i18n="nav_lib">Biblioteka</span></button>
-    <button id="nav-spools" onclick="mobTab('spools', this)"><span class="ico">🧵</span><span data-i18n="nav_spools">Szpule</span></button>
-    <button id="nav-quote" onclick="mobTab('quote', this)"><span class="ico">💰</span><span data-i18n="nav_quote">Wycena</span></button>
-    <button id="nav-cfg" onclick="mobTab('cfg', this)"><span class="ico">📜</span><span data-i18n="nav_cfg">Historia</span></button>
+    <button class="act" id="nav-live" onclick="mobTab('live', this)"><span class="ico">📡</span><span id="bnav-lbl-live">Dashboard</span></button>
+    <button id="nav-spools" onclick="mobTab('spools', this)"><span class="ico">🧵</span><span id="bnav-lbl-spools">Spools</span></button>
+    <button id="nav-search" onclick="mobTab('search', this)"><span class="ico">🎯</span><span id="bnav-lbl-search">3D Picks</span></button>
+    <button id="nav-ai" onclick="openAiCamTabMobile(this)"><span class="ico">🛡️</span><span id="bnav-lbl-ai">AI / Cam</span></button>
+    <button id="nav-more" onclick="openMoreDrawer()"><span class="ico">☰</span><span id="bnav-lbl-more">More</span></button>
   </nav>
 
   <script>
-    // --- Native Bridge with Full Web/Desktop Test Fallbacks ---
+    // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
       loadState: () => localStorage.getItem("bs_mob") || "{}",
-      saveState: (s) => { localStorage.setItem("bs_mob", s); return true; },
+      saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
+      saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
       getNetworkMode: () => "wifi",
-      httpRequest: (method, urlStr, bodyJson, bearerToken) => {
-        try {
-          const xhr = new XMLHttpRequest();
-          xhr.open(method || "GET", urlStr, false);
-          if (bearerToken) xhr.setRequestHeader("Authorization", "Bearer " + bearerToken);
-          if (bodyJson) xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
-          xhr.send(bodyJson || null);
-          return JSON.stringify({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, body: xhr.responseText || "" });
-        } catch (e) {
-          return JSON.stringify({ ok: false, status: 0, error: String(e) });
-        }
-      },
       httpRequestAsync: function(cbId, method, urlStr, bodyJson, bearerToken) {
-        setTimeout(() => {
-          let raw = '{"ok":false,"error":"No NativeBridge"}';
-          try { raw = this.httpRequest(method, urlStr, bodyJson, bearerToken); } catch (e) { raw = JSON.stringify({ ok: false, error: String(e) }); }
-          if (window.__onNativeHttpAsync) window.__onNativeHttpAsync(cbId, raw);
-        }, 0);
+        const headers = { "Accept": "application/json" };
+        if (bearerToken) headers["Authorization"] = "Bearer " + bearerToken;
+        if (bodyJson) headers["Content-Type"] = "application/json; charset=utf-8";
+        fetch(urlStr, {
+          method: method || "GET",
+          headers,
+          body: (bodyJson && method !== "GET" && method !== "HEAD") ? bodyJson : undefined
+        }).then(async resp => {
+          const text = await resp.text();
+          if (window.__onNativeHttpAsync) {
+            window.__onNativeHttpAsync(cbId, JSON.stringify({ ok: resp.ok, status: resp.status, body: text }));
+          }
+        }).catch(err => {
+          if (window.__onNativeHttpAsync) {
+            window.__onNativeHttpAsync(cbId, JSON.stringify({ ok: false, status: 0, error: String(err) }));
+          }
+        });
       },
       saveExportToDownloads: (fn, mime, content) => {
         try {
@@ -1593,7 +1638,7 @@
 
     function httpAsync(method, urlStr, bodyStr = "", bearerToken = "") {
       return new Promise(resolve => {
-        const cbId = " req_" + (++__httpAsyncSeq) + "_" + Date.now();
+        const cbId = "req_" + (++__httpAsyncSeq) + "_" + Date.now();
         __httpAsyncPending.set(cbId, resolve);
         setTimeout(() => {
           if (__httpAsyncPending.has(cbId)) {
@@ -1605,11 +1650,8 @@
           if (typeof Bridge.httpRequestAsync === "function") {
             Bridge.httpRequestAsync(cbId, method, urlStr, bodyStr || "", bearerToken || "");
           } else {
-            setTimeout(() => {
-              let raw = '{"ok":false}';
-              try { raw = Bridge.httpRequest(method, urlStr, bodyStr || "", bearerToken || ""); } catch (_) {}
-              window.__onNativeHttpAsync(cbId, raw);
-            }, 0);
+            __httpAsyncPending.delete(cbId);
+            resolve({ ok: false, status: 0, error: "async_bridge_unavailable" });
           }
         } catch (err) {
           __httpAsyncPending.delete(cbId);
@@ -1653,36 +1695,91 @@
       return __cloudFilamentsCache.inflight;
     }
 
+    // v8.2.0 Hard-ID-Only Cloud Spool Matching (Multi-Roll Safe! NEVER merges two distinct physical rolls of same color!)
     function matchSpoolInCloudHits(sp, hits) {
       if (!sp || !Array.isArray(hits) || !hits.length) return null;
+      // 1) cloud_spool_id
       if (sp.cloud_spool_id) {
         const byId = hits.find(h => Number(h.id) === Number(sp.cloud_spool_id));
         if (byId) return byId;
       }
+      // 2) rfid_uid / tray_uuid
       const rawRfid = String(sp.tag_uid || sp.tray_uuid || "").trim().toUpperCase();
-      if (rawRfid && !/^0+$/.test(rawRfid)) {
+      if (rawRfid && rawRfid.length >= 8 && !/^0+$/.test(rawRfid)) {
         const byRfid = hits.find(h => String(h.RFID || "").trim().toUpperCase() === rawRfid);
         if (byRfid) return byRfid;
       }
-      const spVendor = String(sp.brand || "Bambu Lab").trim().toLowerCase();
-      const spType = String(sp.material || "PLA").trim().toUpperCase();
-      const spSub = String(sp.subtype || "").trim().toLowerCase();
-      const spHex = sp.color_hex || sp.hex || "";
-      let best = null, bestScore = -1;
-      for (const h of hits) {
-        const hType = String(h.filamentType || "").trim().toUpperCase();
-        if (hType !== spType) continue;
-        const hVendor = String(h.filamentVendor || "").trim().toLowerCase();
-        const vendorOk = (hVendor === spVendor) || (hVendor.includes("bambu") && spVendor.includes("bambu"));
-        if (!vendorOk) continue;
-        const dist = rgbColorDist(spHex, h.color || "");
-        if (dist > 52) continue;
-        let sc = 100 - dist;
-        const hName = String(h.filamentName || "").toLowerCase();
-        if (spSub && hName.includes(spSub)) sc += 25;
-        if (sc > bestScore) { bestScore = sc; best = h; }
+      // 3) spoolman_id note tag
+      if (sp.spoolman_id) {
+        const smRx = new RegExp(`\\bSpoolman\\s*#${Number(sp.spoolman_id)}\\b`, "i");
+        const bySm = hits.find(h => smRx.test(String(h.note || "")));
+        if (bySm) return bySm;
       }
-      return best;
+      // 4) client_uuid note tag
+      if (sp.client_uuid) {
+        const cu = String(sp.client_uuid).trim();
+        if (cu) {
+          const byUuid = hits.find(h => String(h.note || "").includes(cu));
+          if (byUuid) return byUuid;
+        }
+      }
+      // 5) Explicit "SpoolPilot #<id>" / "BambuSpool #<id>" note tag
+      if (sp.id) {
+        const noteRx = new RegExp(`\\b(?:SpoolPilot|BambuSpool)\\s*#${Number(sp.id)}\\b`, "i");
+        const byNote = hits.find(h => noteRx.test(String(h.note || "")));
+        if (byNote) return byNote;
+      }
+      return null;
+    }
+
+    // Bidirectional Bambu Handy Spool Import on Android LTE (NEVER overwrites weight of already-tracked spools!)
+    async function importNewCloudSpoolsOnMobile(baseHost, token) {
+      const hits = await fetchCloudFilamentInventoryHits(baseHost, token);
+      if (!Array.isArray(hits) || !hits.length) return 0;
+      if (!Array.isArray(store.spools)) store.spools = [];
+      const deletedSet = new Set((store.deleted_cloud_spool_ids || []).map(x => Number(x)));
+      let imported = 0;
+      for (const h of hits) {
+        const cid = Number(h.id || 0);
+        if (!cid || deletedSet.has(cid)) continue;
+        const hRfid = String(h.RFID || "").trim().toUpperCase();
+        const validRfid = hRfid.length >= 8 && !/^0+$/.test(hRfid) ? hRfid : "";
+        const already = store.spools.some(s =>
+          Number(s.cloud_spool_id || 0) === cid ||
+          (validRfid && (String(s.tray_uuid || "").toUpperCase() === validRfid || String(s.tag_uid || "").toUpperCase() === validRfid))
+        );
+        if (already) continue; // CRITICAL: NEVER overwrite remaining_g of already-tracked local spool!
+        const totW = Math.max(50, Number(h.totalNetWeight || 1000));
+        const netW = Math.max(0, Math.min(totW, Number(h.netWeight ?? totW)));
+        const usedW = Number(Math.max(0, totW - netW).toFixed(2));
+        const vendor = String(h.filamentVendor || "Bambu Lab").trim() || "Bambu Lab";
+        const mat = String(h.filamentType || "PLA").trim() || "PLA";
+        const hex = "#" + String(h.color || "FFFFFF").replace(/^#/, "").slice(0, 6).toUpperCase();
+        const nextId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
+        store.spools.push({
+          id: nextId,
+          cloud_spool_id: cid,
+          brand: vendor,
+          material: mat,
+          subtype: String(h.filamentName || "").replace(new RegExp("^" + mat + "\\s*", "i"), "").trim(),
+          color_name: String(h.colorName || hex),
+          hex,
+          color_hex: hex,
+          rgba: hex.slice(1) + "FF",
+          label_weight: totW,
+          core_weight: vendor.toLowerCase().includes("bambu") ? 250 : 195,
+          weight_used: usedW,
+          remaining_g: Number(netW.toFixed(1)),
+          remaining_grams: Number(netW.toFixed(1)),
+          tray_uuid: validRfid || null,
+          tag_uid: validRfid || null,
+          is_rfid: Boolean(validRfid),
+          notes: String(h.note || "Imported from Bambu Handy Cloud"),
+          archived: false
+        });
+        imported++;
+      }
+      return imported;
     }
 
     async function pushSpoolWeightToBambuCloud(sp, opts = {}) {
@@ -2434,12 +2531,43 @@
       return parts.length ? parts.join(" + ") : tM("ext_spool");
     }
 
-    // --- Persistence & Reliable Pending Ops Queue (Zero Data Loss!) ---
-    function persist() {
-      const serialized = JSON.stringify(store);
-      try { Bridge.saveState(serialized); } catch (_) {}
-      try { localStorage.setItem("bs_mob", serialized); } catch (_) {}
+    // --- v8.2.0 Debounced 350ms Async State Persistence & Non-Blocking PC Reachability Backoff ---
+    let __persistTimer = null;
+    let __persistDirty = false;
+    function flushPersistNow() {
+      if (__persistTimer) { clearTimeout(__persistTimer); __persistTimer = null; }
+      if (!__persistDirty) return;
+      __persistDirty = false;
+      try {
+        const serialized = JSON.stringify(store);
+        if (typeof Bridge.saveState === "function") Bridge.saveState(serialized);
+        try { localStorage.setItem("bs_mob", serialized); } catch (_) {}
+      } catch (_) {}
     }
+    function persist(immediate = false) {
+      __persistDirty = true;
+      if (immediate) { flushPersistNow(); return; }
+      if (__persistTimer) clearTimeout(__persistTimer);
+      __persistTimer = setTimeout(() => {
+        __persistTimer = null;
+        if (!__persistDirty) return;
+        __persistDirty = false;
+        try {
+          const serialized = JSON.stringify(store);
+          if (typeof Bridge.saveStateAsync === "function") Bridge.saveStateAsync(serialized);
+          else if (typeof Bridge.saveState === "function") Bridge.saveState(serialized);
+          try { localStorage.setItem("bs_mob", serialized); } catch (_) {}
+        } catch (_) {}
+      }, 350);
+    }
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersistNow(); });
+    window.addEventListener("pagehide", () => { flushPersistNow(); });
+
+    function makeMobOpId() {
+      if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+      return "op_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+    }
+
     function isOnMobileData() { return (Bridge.getNetworkMode ? Bridge.getNetworkMode() : "wifi") === "cellular"; }
 
     function sanitizeConfiguredBaseUrl(raw) {
@@ -2457,14 +2585,31 @@
       return lan || rem || "";
     }
 
-    function callPcIfReachable(method, path, bodyObj) {
+    let __pcFailStreak = 0;
+    let __pcBackoffUntilMs = 0;
+    function resetPcReachableBackoff() {
+      __pcFailStreak = 0;
+      __pcBackoffUntilMs = 0;
+    }
+
+    async function callPcIfReachable(method, path, bodyObj, opts = {}) {
+      const forceTry = Boolean(opts && opts.force);
       const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
       const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
+      if (!lan && !rem) {
+        lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
+        updateNetworkBadge();
+        return { ok: false, away: true };
+      }
+      if (!forceTry && __pcBackoffUntilMs > Date.now()) {
+        return { ok: false, away: true, backoff: true };
+      }
       const bodyStr = bodyObj ? JSON.stringify(bodyObj) : "";
       if (lan && !isOnMobileData()) {
         try {
-          const r1 = JSON.parse(Bridge.httpRequest(method, lan + path, bodyStr, ""));
-          if (r1.ok) {
+          const r1 = await httpAsync(method, lan + path, bodyStr, "");
+          if (r1 && r1.ok) {
+            resetPcReachableBackoff();
             lastActiveConnMode = "wifi_lan";
             updateNetworkBadge();
             return r1;
@@ -2473,38 +2618,49 @@
       }
       if (rem) {
         try {
-          const r2 = JSON.parse(Bridge.httpRequest(method, rem + path, bodyStr, ""));
-          if (r2.ok) {
+          const r2 = await httpAsync(method, rem + path, bodyStr, "");
+          if (r2 && r2.ok) {
+            resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
             updateNetworkBadge();
             return r2;
           }
         } catch (_) {}
       }
+      __pcFailStreak = Math.min(5, __pcFailStreak + 1);
+      const waitMs = Math.min(60000, 12000 * Math.pow(2, __pcFailStreak - 1));
+      __pcBackoffUntilMs = Date.now() + waitMs;
       lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
       updateNetworkBadge();
       return { ok: false, away: true };
     }
 
-    function queueOrPushOp(op, method, path, payload) {
-      const r = callPcIfReachable(method, path, payload);
-      if (!r.ok) {
+    async function queueOrPushOp(op, method, path, payload) {
+      const opWithId = { op_id: makeMobOpId(), ts: new Date().toISOString(), ...op };
+      const r = await callPcIfReachable(method, path, payload, { force: true });
+      if (!r || !r.ok) {
         if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-        store.pending_ops.push({ ...op, _method: method, _path: path, _payload: payload, _ts: Date.now() });
+        store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
         persist();
         return { ok: false, queued: true };
       }
       return r;
     }
 
-    // Replays ALL queued offline operations to PC and ONLY removes ops whose HTTP requests actually succeeded!
-    function flushPendingOpsToPc() {
+    // Replays ALL queued offline operations idempotently (`op_id` + `client_temp_id` remapping + `ts` stale guard)!
+    async function flushPendingOpsToPc(force = false) {
       if (!Array.isArray(store.pending_ops) || !store.pending_ops.length) return true;
+      const batchKinds = new Set([
+        "dry", "dry_snooze", "weigh", "slot", "maint_done", "spool_delete",
+        "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct"
+      ]);
       const batchOps = [];
       const customOps = [];
       store.pending_ops.forEach(op => {
+        if (!op.op_id) op.op_id = makeMobOpId();
+        if (!op.ts && op._ts) op.ts = new Date(op._ts).toISOString();
         if (
-          ["dry", "dry_snooze", "weigh", "slot", "maint_done", "spool_delete", "bookmark_add", "bookmark_del"].includes(op.kind)
+          batchKinds.has(op.kind)
           || ((op.kind === "spool_create" || op.kind === "spool_update") && op.spool_data && typeof op.spool_data === "object")
         ) {
           batchOps.push(op);
@@ -2515,15 +2671,30 @@
 
       const failedOps = [];
       if (batchOps.length) {
-        const rb = callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps });
-        if (!rb.ok) failedOps.push(...batchOps);
+        const rb = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps }, { force });
+        if (!rb || !rb.ok) {
+          failedOps.push(...batchOps);
+        } else {
+          try {
+            const parsed = JSON.parse(rb.body || "{}");
+            const idMap = parsed.id_map || {};
+            Object.keys(idMap).forEach(tmpK => {
+              const realId = Number(idMap[tmpK]);
+              const tmpId = Number(tmpK);
+              if (realId > 0 && tmpId !== realId) {
+                (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
+                (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
+              }
+            });
+          } catch (_) {}
+        }
       }
       for (const cop of customOps) {
         const m = cop._method || "POST";
         const p = cop._path || "";
         if (!p) continue;
-        const rc = callPcIfReachable(m, p, cop._payload || null);
-        if (!rc.ok && rc.status !== 404) {
+        const rc = await callPcIfReachable(m, p, cop._payload || null, { force });
+        if (!rc || (!rc.ok && rc.status !== 404)) {
           failedOps.push(cop);
         }
       }
@@ -2647,6 +2818,8 @@
       if (!mergedPrinter.serial_number && prevPrinter.serial_number) mergedPrinter.serial_number = prevPrinter.serial_number;
       if (!mergedPrinter.access_code && prevPrinter.access_code) mergedPrinter.access_code = prevPrinter.access_code;
 
+      const prevDeletedCloudIds = Array.isArray(store.deleted_cloud_spool_ids) ? store.deleted_cloud_spool_ids : [];
+      const prevPairedGemini = String(store.paired_gemini_api_key || "").trim();
       const cleanIncomingLan = (bundle.sanitized_seed || bundle.lan_base_url === "http://192.168.1.100:8090") ? "" : (bundle.lan_base_url || "");
       store = {
         ...store,
@@ -2656,6 +2829,8 @@
         tts_on: bundle.tts_on !== undefined ? bundle.tts_on : prevTts,
         cloud: mergedCloud,
         printer: mergedPrinter,
+        paired_gemini_api_key: String(bundle.paired_gemini_api_key || prevPairedGemini || "").trim(),
+        deleted_cloud_spool_ids: Array.from(new Set([...prevDeletedCloudIds, ...(Array.isArray(bundle.deleted_cloud_spool_ids) ? bundle.deleted_cloud_spool_ids : [])].map(Number).filter(Boolean))),
         spools: (Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length)) ? bundle.spools : prevSpools,
         prints: (Array.isArray(bundle.prints) && (opts.fromPc || opts.fromRestore || bundle.prints.length)) ? bundle.prints : prevPrints,
         orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
@@ -2687,14 +2862,14 @@
     }
 
     // --- Fleet Switching & Adding Printers (Native Bottom-Sheet Modals) ---
-    function switchMobilePrinter(id) {
+    async function switchMobilePrinter(id) {
       ensurePrintersList();
       const curIdx = store.printers_list.findIndex(x => String(x.id) === String(store.printer.id));
       if (curIdx >= 0) store.printers_list[curIdx].slots = store.slots;
 
-      const pcRes = callPcIfReachable("POST", `/api/printers/${encodeURIComponent(id)}/activate`, {});
+      const pcRes = await callPcIfReachable("POST", `/api/printers/${encodeURIComponent(id)}/activate`, {}, { force: true });
       if (pcRes.ok) {
-        const bRes = callPcIfReachable("GET", "/api/mobile/bundle", null);
+        const bRes = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: true });
         if (bRes.ok) {
           try { mergeBundleIntoStore(JSON.parse(bRes.body || "{}"), { fromPc: true }); } catch (_) {}
         }
@@ -2842,7 +3017,7 @@
       }
     }
 
-    function testMobilePrinterConnection(prefix) {
+    async function testMobilePrinterConnection(prefix) {
       const pl = isMobPl();
       const drv = String(document.getElementById(prefix === "addp" ? "addp-driver" : "cfg-driver")?.value || "bambu").toLowerCase();
       const ip = String(document.getElementById(prefix === "addp" ? "addp-ip" : "cfg-ip")?.value || "").trim();
@@ -2854,9 +3029,9 @@
         alert(pl ? "Podaj najpierw adres IP drukarki w sieci LAN." : "Please enter the printer's LAN IP address first.");
         return;
       }
-      const pcTest = callPcIfReachable("POST", "/api/printers/test-connection", {
+      const pcTest = await callPcIfReachable("POST", "/api/printers/test-connection", {
         driver_type: drv, ip_address: ip, port, api_key: apiKey, access_code: code, serial_number: sn
-      });
+      }, { force: true });
       if (pcTest.ok) {
         try {
           const d = JSON.parse(pcTest.body || "{}");
@@ -2865,18 +3040,18 @@
         } catch (_) {}
       }
       if (drv === "moonraker") {
-        const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/printer/info`, "", "") || "{}");
+        const r = await httpAsync("GET", `http://${ip}:${port}/printer/info`, "", "");
         alert(r.ok ? `✅ Moonraker OK (${ip}:${port})` : `⚠️ Moonraker unreachable at ${ip}:${port}`);
       } else if (drv === "prusalink" || drv === "octoprint") {
         const path = drv === "prusalink" ? "/api/v1/info" : "/api/version";
-        const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}${path}`, "", apiKey) || "{}");
+        const r = await httpAsync("GET", `http://${ip}:${port}${path}`, "", apiKey);
         alert(r.ok ? `✅ ${drv.toUpperCase()} OK (${ip}:${port})` : `⚠️ ${drv} unreachable (${r.error || r.status || "check IP / API key"})`);
       } else {
         alert(pl ? "ℹ️ Test Bambu TLS MQTT uruchomi się po zapisaniu ustawień." : "ℹ️ Bambu TLS MQTT test runs upon saving settings.");
       }
     }
 
-    function submitAddPrinterModal() {
+    async function submitAddPrinterModal() {
       const drv = String(document.getElementById("addp-driver")?.value || "bambu").toLowerCase();
       const rawModel = document.getElementById("addp-model").value;
       const isBambu = drv === "bambu";
@@ -2906,7 +3081,7 @@
         ams_type: isBambu ? spec.def_ams : "none", ams_count: isBambu ? 1 : 0, ht_count: 0,
         motogodziny: 0, is_active: true
       };
-      const pcCreate = callPcIfReachable("POST", "/api/printers", newPr);
+      const pcCreate = await callPcIfReachable("POST", "/api/printers", newPr, { force: true });
       if (pcCreate.ok) {
         try {
           const parsed = JSON.parse(pcCreate.body || "{}");
@@ -2961,6 +3136,30 @@
       else sendAnyUrlToPcStudio();
     };
 
+    const __dirtyTabs = { live: true, search: true, lib: true, spools: true, quote: true, cfg: true };
+
+    function openMoreDrawer() {
+      const pl = isMobPl();
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setT("more-drawer-title", pl ? "☰ Więcej narzędzi i modułów" : "☰ More Tools & Modules");
+      setT("more-qr-lbl", pl ? "Paruj PC QR" : "Pair PC QR");
+      setT("more-ai-scan-lbl", pl ? "Skanuj etykietę AI" : "AI Label Scan");
+      setT("more-settings-lbl", pl ? "Ustawienia" : "Settings");
+      setT("more-check-upd-btn", pl ? "🚀 Sprawdź aktualizacje SpoolPilot (GitHub)" : "🚀 Check for SpoolPilot Updates (GitHub)");
+      document.getElementById("mob-more-modal")?.classList.remove("hidden");
+    }
+    function closeMoreDrawer() {
+      document.getElementById("mob-more-modal")?.classList.add("hidden");
+    }
+    function openAiCamTabMobile(btn) {
+      mobTab("live", btn);
+      document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
+      document.getElementById("nav-ai")?.classList.add("act");
+      const aiCard = document.getElementById("mob-ai-guard-card");
+      if (aiCard) aiCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      pollPcExtras();
+    }
+
     window.mobTab = function(name, btn) {
       const cleanName = (name === "hist" || name === "history") ? "cfg" : name;
       currentMobTab = cleanName;
@@ -2969,11 +3168,21 @@
       if (target) target.classList.add("act");
       document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
       if (btn) btn.classList.add("act");
-      else document.getElementById("nav-" + cleanName)?.classList.add("act");
-      if (cleanName === "quote") calcQuoteMobile();
-      if (cleanName === "lib") renderMobileLibrary();
-      if (cleanName === "search") initMobileDiscoverOnce();
-      if (cleanName === "cfg") renderPrintsHistoryList();
+      else if (["live", "spools", "search"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
+      else document.getElementById("nav-more")?.classList.add("act");
+
+      // Show floating AI Scanner FAB on Dashboard & Spools tabs only
+      const fab = document.getElementById("mob-scan-fab");
+      if (fab) fab.classList.toggle("hidden", !(cleanName === "live" || cleanName === "spools"));
+
+      // Lazy Tab Rendering: flush ONLY dirty tab on switch for locked 120 FPS!
+      if (__dirtyTabs[cleanName]) {
+        __dirtyTabs[cleanName] = false;
+        renderTabContent(cleanName);
+      } else {
+        if (cleanName === "quote") calcQuoteMobile();
+        if (cleanName === "search") initMobileDiscoverOnce();
+      }
       updateNetworkBadge();
     };
 
@@ -3035,18 +3244,18 @@
     }
 
     let lastSdFilesCache = [];
-    function loadSdTimelapseMobile() {
+    async function loadSdTimelapseMobile() {
       const box = document.getElementById("mob-sd-box");
       box.classList.remove("hidden");
       box.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
-      const r = callPcIfReachable("GET", "/api/sdcard/files?folder=timelapse", null);
-      if (!r.ok) { box.innerHTML = `<div class="muted">Karta SD (FTPS) wymaga domowego Wi-Fi lub Tailscale.</div>`; return; }
+      const r = await callPcIfReachable("GET", "/api/sdcard/files?folder=timelapse", null, { force: true });
+      if (!r.ok) { box.innerHTML = `<div class="muted">${isMobPl() ? "Karta SD (FTPS) wymaga domowego Wi-Fi lub Tailscale." : "SD Card (FTPS) requires home Wi-Fi or Tailscale."}</div>`; return; }
       lastSdFilesCache = (JSON.parse(r.body || "{}").files) || [];
       box.innerHTML = lastSdFilesCache.length
         ? lastSdFilesCache.slice(0, 6).map((f, idx) => `
           <div class="row" style="margin-top:6px">
             <span class="muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🎬 ${escM(f.name)} (${escM(f.size_mb)} MB)</span>
-            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">📥 Pobrane</button>
+            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">📥 ${isMobPl() ? "Pobrane" : "Save"}</button>
             <button class="btn btn-sm btn-c" onclick="downloadSdFileIdx(${idx}, true)">☁️ Drive</button>
           </div>`).join("")
         : `<div class="muted">— /timelapse (0) —</div>`;
@@ -3071,8 +3280,8 @@
       if (sub === "sd" && !lastSdFilesCache.length) browseSdFolderMobile("timelapse");
     }
 
-    function refreshLibraryMobile() {
-      const r = callPcIfReachable("GET", "/api/library", null);
+    async function refreshLibraryMobile() {
+      const r = await callPcIfReachable("GET", "/api/library", null, { force: true });
       if (r.ok) {
         store.library = (JSON.parse(r.body || "{}").items) || [];
         persist();
@@ -3138,8 +3347,8 @@
       setMobLibSub("queue");
     }
 
-    function refreshQueueMobile() {
-      const r = callPcIfReachable("GET", "/api/queue", null);
+    async function refreshQueueMobile() {
+      const r = await callPcIfReachable("GET", "/api/queue", null, { force: true });
       if (r.ok) {
         store.queue = (JSON.parse(r.body || "{}").items) || [];
         persist();
@@ -3200,17 +3409,17 @@
       }).join("");
     }
 
-    function launchQueueItemMobile(idx) {
+    async function launchQueueItemMobile(idx) {
       const q = (store.queue || [])[idx];
       if (!q) return;
-      const r = callPcIfReachable("POST", `/api/queue/${encodeURIComponent(q.id)}/launch`, {});
+      const r = await callPcIfReachable("POST", `/api/queue/${encodeURIComponent(q.id)}/launch`, {}, { force: true });
       if (r.ok) {
         q.status = "done";
         persist();
         renderMobileQueue();
-        alert(`🚀 Otwarto w Bambu Studio: ${q.title}`);
+        alert(`🚀 ${isMobPl() ? "Otwarto w Studio" : "Opened in Slicer"}: ${q.title}`);
       } else {
-        alert("Uruchomienie Bambu Studio wymaga połączenia z domowym PC (Wi-Fi lub Tailscale).");
+        alert(isMobPl() ? "Uruchomienie Slicera wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Launching Slicer requires connection to your home PC (Wi-Fi or Tailscale).");
       }
     }
 
@@ -3219,16 +3428,16 @@
       if (!q) return;
       store.queue.splice(idx, 1);
       persist();
-      queueOrPushOp({ kind: "queue_del" }, "DELETE", `/api/queue/${encodeURIComponent(q.id)}`, null);
+      queueOrPushOp({ kind: "queue_del", queue_id: Number(q.id) }, "DELETE", `/api/queue/${encodeURIComponent(q.id)}`, null);
       renderMobileQueue();
     }
 
-    function browseSdFolderMobile(folder) {
+    async function browseSdFolderMobile(folder) {
       const box = document.getElementById("mob-sd-full-list");
-      box.innerHTML = `<div class="muted">Łączenie z kartą microSD drukarki (/${escM(folder)})…</div>`;
-      const r = callPcIfReachable("GET", `/api/sdcard/files?folder=${encodeURIComponent(folder)}`, null);
+      box.innerHTML = `<div class="muted">${isMobPl() ? "Łączenie z kartą microSD" : "Connecting to microSD"} (/${escM(folder)})…</div>`;
+      const r = await callPcIfReachable("GET", `/api/sdcard/files?folder=${encodeURIComponent(folder)}`, null, { force: true });
       if (!r.ok) {
-        box.innerHTML = `<div class="muted">Odczyt FTPS z karty SD wymaga domowego Wi-Fi lub Tailscale.</div>`;
+        box.innerHTML = `<div class="muted">${isMobPl() ? "Odczyt FTPS z karty SD wymaga domowego Wi-Fi lub Tailscale." : "SD Card FTPS requires home Wi-Fi or Tailscale."}</div>`;
         return;
       }
       lastSdFilesCache = (JSON.parse(r.body || "{}").files) || [];
@@ -3239,10 +3448,10 @@
               <strong style="font-size:0.82rem;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(f.name)}</strong>
               <div class="muted">${escM(f.size_mb)} MB • /${escM(folder)}</div>
             </div>
-            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">📥 Pobrane</button>
+            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">📥 ${isMobPl() ? "Pobrane" : "Save"}</button>
             <button class="btn btn-sm btn-c" onclick="downloadSdFileIdx(${idx}, true)">☁️ Drive</button>
           </div>`).join("")
-        : `<div class="muted">Brak plików w folderze /${escM(folder)}.</div>`;
+        : `<div class="muted">0 files in /${escM(folder)}.</div>`;
     }
 
     function toggleMobBasket(id) {
@@ -3253,21 +3462,21 @@
       renderMobileLibrary();
     }
 
-    function openSingleLibOnPc(id) {
-      const r = callPcIfReachable("POST", "/api/library/open-plate", { model_ids: [id], inject_spools: store.settings?.studio_inject_ams_spools !== false });
-      alert(r.ok ? `🚀 Bambu Studio (${getActivePrinterSpec().model})!` : "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale).");
+    async function openSingleLibOnPc(id) {
+      const r = await callPcIfReachable("POST", "/api/library/open-plate", { model_ids: [id], inject_spools: store.settings?.studio_inject_ams_spools !== false }, { force: true });
+      alert(r.ok ? `🚀 Slicer (${getActivePrinterSpec().model})!` : (isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires connection to home PC (Wi-Fi or Tailscale)."));
     }
 
-    function launchMobilePlateOnPc() {
+    async function launchMobilePlateOnPc() {
       const ids = mobPlateBasket.map(x => x.id);
-      const r = callPcIfReachable("POST", "/api/library/open-plate", { model_ids: ids, inject_spools: store.settings?.studio_inject_ams_spools !== false });
-      if (r.ok) { alert(`🚀 Bambu Studio (${ids.length})!`); mobPlateBasket = []; renderMobileLibrary(); }
-      else alert("Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale).");
+      const r = await callPcIfReachable("POST", "/api/library/open-plate", { model_ids: ids, inject_spools: store.settings?.studio_inject_ams_spools !== false }, { force: true });
+      if (r.ok) { alert(`🚀 Slicer (${ids.length})!`); mobPlateBasket = []; renderMobileLibrary(); }
+      else alert(isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires connection to home PC (Wi-Fi or Tailscale).");
     }
 
-    function openMobile3DViewer(id) {
-      const r = callPcIfReachable("GET", `/api/library/${encodeURIComponent(id)}/mesh`, null);
-      if (!r.ok) { alert("Podgląd siatki 3D wymaga domowego Wi-Fi lub Tailscale."); return; }
+    async function openMobile3DViewer(id) {
+      const r = await callPcIfReachable("GET", `/api/library/${encodeURIComponent(id)}/mesh`, null, { force: true });
+      if (!r.ok) { alert(isMobPl() ? "Podgląd siatki 3D wymaga domowego Wi-Fi lub Tailscale." : "3D mesh preview requires home Wi-Fi or Tailscale."); return; }
       const d = JSON.parse(r.body || "{}");
       if (!d.ok || !d.triangles?.length) { alert("Brak siatki trójkątów w tym pliku."); return; }
       m3d.tris = d.triangles;
@@ -3834,7 +4043,7 @@
       };
     }
 
-    function saveSpoolFromEditor() {
+    async function saveSpoolFromEditor() {
       const editId = document.getElementById("se-id").value;
       const data = collectSpoolEditorPayload();
       if (!Array.isArray(store.spools)) store.spools = [];
@@ -3844,10 +4053,12 @@
         if (idx >= 0) {
           store.spools[idx] = { ...store.spools[idx], ...data };
         }
-        const pcUpd = callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, data);
+        const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, data, { force: true });
         if (!pcUpd.ok) {
           if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
           store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
             kind: "spool_update",
             spool_id: Number(editId),
             spool_data: data,
@@ -3861,8 +4072,10 @@
         persist();
       } else {
         const localId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
-        const newSpool = { id: localId, archived: false, ...data };
-        const pcRes = callPcIfReachable("POST", "/api/spools", data);
+        const clientUuid = makeMobOpId();
+        const createPayload = { ...data, client_uuid: clientUuid };
+        const newSpool = { id: localId, archived: false, client_uuid: clientUuid, ...data };
+        const pcRes = await callPcIfReachable("POST", "/api/spools", createPayload, { force: true });
         if (pcRes.ok) {
           try {
             const parsed = JSON.parse(pcRes.body || "{}");
@@ -3871,11 +4084,16 @@
         } else {
           if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
           store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
             kind: "spool_create",
-            spool_data: data,
+            spool_id: localId,
+            client_temp_id: localId,
+            client_uuid: clientUuid,
+            spool_data: createPayload,
             _method: "POST",
             _path: "/api/spools",
-            _payload: data,
+            _payload: createPayload,
             _ts: Date.now()
           });
         }
@@ -3896,11 +4114,17 @@
     function deleteSpoolFromEditor() {
       const editId = document.getElementById("se-id").value;
       if (!editId) return;
-      if (!confirm(`Usunąć / zarchiwizować szpulę #${editId}?`)) return;
+      if (!confirm(isMobPl() ? `Usunąć / zarchiwizować szpulę #${editId}?` : `Delete / archive spool #${editId}?`)) return;
+      const targetSp = (store.spools || []).find(s => String(s.id) === String(editId));
+      const deletedCloudId = targetSp?.cloud_spool_id ? Number(targetSp.cloud_spool_id) : null;
+      if (deletedCloudId) {
+        if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
+        if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
+      }
       store.spools = (store.spools || []).filter(s => String(s.id) !== String(editId));
       (store.slots || []).forEach(sl => { if (String(sl.spool_id) === String(editId)) sl.spool_id = null; });
       persist();
-      queueOrPushOp({ kind: "spool_delete", spool_id: Number(editId) }, "DELETE", `/api/spools/${encodeURIComponent(editId)}`, null);
+      queueOrPushOp({ kind: "spool_delete", spool_id: Number(editId), cloud_spool_id: deletedCloudId }, "DELETE", `/api/spools/${encodeURIComponent(editId)}`, null);
       vibrateIfEnabled();
       closeSpoolEditorModal();
       renderAll();
@@ -4329,7 +4553,65 @@
     }
 
     let lastFilteredPrints = [];
+    let mobPrintsRenderLimit = 25;
+    function loadMoreMobPrints() {
+      mobPrintsRenderLimit += 25;
+      renderPrintsHistoryList();
+    }
+
+    async function quickDeductPrintMobile(printIdx, pct, askCustom) {
+      const p = lastFilteredPrints[printIdx];
+      if (!p || p.grams_deducted) return;
+      const pl = isMobPl();
+      let targetG = 0;
+      const planned = Number(p.planned_grams || 0);
+      if (askCustom) {
+        const raw = prompt(pl ? "Ile gramów filamentu poszło na ten przerwany wydruk?" : "How many grams of filament were used?", "15");
+        if (raw === null) return;
+        targetG = Number(String(raw).replace(",", "."));
+        if (!Number.isFinite(targetG) || targetG < 0) return;
+      } else {
+        targetG = Number((planned * (Number(pct) / 100)).toFixed(2));
+      }
+      targetG = Number(Math.max(0, targetG).toFixed(2));
+      p.filament_grams = targetG;
+      p.grams_deducted = true;
+      // Deduct from matched spool locally
+      let targetSpool = null;
+      const firstSlotSpId = Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]?.spool_id ? Number(p.slot_breakdown[0].spool_id) : null;
+      if (firstSlotSpId) targetSpool = (store.spools || []).find(s => Number(s.id) === firstSlotSpId);
+      if (!targetSpool && store.printer?.mounted_spool_id) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(store.printer.mounted_spool_id));
+      if (!targetSpool) {
+        const firstAssigned = (store.slots || []).find(sl => sl.spool_id);
+        if (firstAssigned) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(firstAssigned.spool_id));
+      }
+      if (targetSpool && targetG > 0) {
+        targetSpool.weight_used = Number((Number(targetSpool.weight_used || 0) + targetG).toFixed(2));
+        const lw = Math.max(50, Number(targetSpool.label_weight || 1000));
+        targetSpool.remaining_g = Number(Math.max(0, lw - targetSpool.weight_used).toFixed(1));
+        targetSpool.remaining_grams = targetSpool.remaining_g;
+        pushSpoolWeightToBambuCloud(targetSpool);
+      }
+      persist();
+      renderPrintsHistoryList();
+      vibrateIfEnabled();
+      queueOrPushOp(
+        {
+          kind: "print_quick_deduct",
+          print_id: Number(p.id) || null,
+          cloud_task_id: p.cloud_task_id ? String(p.cloud_task_id) : null,
+          deduct_percent: askCustom ? null : Number(pct),
+          deduct_grams: askCustom ? targetG : null,
+          spool_id: targetSpool ? Number(targetSpool.id) : 0
+        },
+        "POST",
+        `/api/prints/${encodeURIComponent(p.id)}/quick-deduct`,
+        askCustom ? { grams: targetG, spool_id: targetSpool ? Number(targetSpool.id) : null } : { percent: Number(pct), spool_id: targetSpool ? Number(targetSpool.id) : null }
+      );
+    }
+
     function renderPrintsHistoryList() {
+      const pl = isMobPl();
       const all = store.prints || [];
       document.getElementById("mob-prints-cnt").textContent = all.length;
       render14DayChartAndKpis();
@@ -4352,30 +4634,51 @@
       if (!box) return;
       if (!lastFilteredPrints.length) {
         box.innerHTML = all.length === 0
-          ? `<div class="empty-mob-box"><div style="font-size:1.35rem">📜</div><strong>Brak historii wydruków</strong><div class="muted" style="margin:4px 0 9px">Połącz z domowym PC (Wi-Fi / Tailscale) lub zaloguj token Bambu Cloud, aby pobrać historię i statystyki.</div><button class="btn btn-sm btn-c" onclick="openSettingsModal('fleet')">⚙️ Skonfiguruj połączenie</button></div>`
-          : `<div class="muted">Brak wydruków dla wybranego filtra.</div>`;
+          ? `<div class="empty-mob-box"><div style="font-size:1.35rem">📜</div><strong>${pl ? "Brak historii wydruków" : "No print history yet"}</strong><div class="muted" style="margin:4px 0 9px">${pl ? "Połącz z domowym PC (Wi-Fi / Tailscale) lub zaloguj token Bambu Cloud, aby pobrać historię i statystyki." : "Pair with your PC (Wi-Fi / Tailscale) or connect Bambu Cloud to sync your print history."}</div><button class="btn btn-sm btn-c" onclick="openSettingsModal('fleet')">⚙️ ${pl ? "Skonfiguruj połączenie" : "Configure Connection"}</button></div>`
+          : `<div class="muted">${pl ? "Brak wydruków dla wybranego filtra." : "No prints match the current filter."}</div>`;
         return;
       }
 
-      box.innerHTML = lastFilteredPrints.slice(0, 80).map((p, idx) => {
+      const visibleSlice = lastFilteredPrints.slice(0, mobPrintsRenderLimit);
+      let html = visibleSlice.map((p, idx) => {
         const ok = p.status === "completed";
-        const stBadge = ok ? `<span class="badge">✅ Udany</span>` : `<span class="badge off">❌ Błąd</span>`;
+        const stBadge = ok
+          ? `<span class="badge">✅ ${pl ? "Udany" : "Done"}</span>`
+          : `<span class="badge off">❌ ${pl ? "Anulowano" : "Cancelled"}</span>`;
         const favIcon = p.is_favorite ? "⭐ " : "";
         const mins = Math.round(Number(p.duration_seconds || 0) / 60);
         const durStr = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
         const costVal = Number(p.total_cost_pln ?? p.cost_pln ?? 0).toFixed(2);
         const th = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : (base ? base + p.thumbnail_url : "")) : "";
-        return `<div class="spool" style="cursor:pointer" onclick="openPrintDetailSheet(${idx})">
-          ${th ? `<img class="mthumb" style="width:46px;height:46px" src="${escM(th)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="ring" style="${spoolRingStyle(p.filament_color || '#00ae42')}"></div>`}
-          <div style="flex:1;min-width:0">
-            <div class="row">
-              <strong style="font-size:0.83rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${favIcon}${escM(p.title)}</strong>
-              ${stBadge}
+        const needsQuickDeduct = !ok && !p.grams_deducted;
+        const qdHtml = needsQuickDeduct ? `
+          <div class="mob-qdeduct" onclick="event.stopPropagation()">
+            <span>⚖️ ${pl ? "Ile wydrukowano?" : "How much printed?"}</span>
+            <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},25,false)">25%</button>
+            <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},50,false)">50%</button>
+            <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},75,false)">75%</button>
+            <button type="button" class="btn btn-sm btn-p" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},null,true)">${pl ? "Własne g" : "Custom g"}</button>
+          </div>` : "";
+        return `<div class="spool" style="cursor:pointer;flex-direction:column;align-items:stretch" onclick="openPrintDetailSheet(${idx})">
+          <div style="display:flex;gap:10px;align-items:center">
+            ${th ? `<img class="mthumb" style="width:46px;height:46px" loading="lazy" src="${escM(th)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="ring" style="${spoolRingStyle(p.filament_color || '#00ae42')}"></div>`}
+            <div style="flex:1;min-width:0">
+              <div class="row">
+                <strong style="font-size:0.83rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${favIcon}${escM(p.title)}</strong>
+                ${stBadge}
+              </div>
+              <div class="muted">${escM(String(p.completed_at || "").slice(0, 16))} • ⏱️ ${durStr} • <strong>${Number(p.filament_grams || 0).toFixed(1)} g</strong> • ${costVal} ${escM(cur)}</div>
             </div>
-            <div class="muted">${escM(String(p.completed_at || "").slice(0, 16))} • ⏱️ ${durStr} • <strong>${Number(p.filament_grams || 0).toFixed(1)} g</strong> • ${costVal} ${escM(cur)}</div>
           </div>
+          ${qdHtml}
         </div>`;
       }).join("");
+
+      if (lastFilteredPrints.length > visibleSlice.length) {
+        const rem = lastFilteredPrints.length - visibleSlice.length;
+        html += `<button type="button" class="btn btn-c" style="width:100%;margin-top:6px" onclick="loadMoreMobPrints()">➕ ${pl ? `Załaduj więcej (${rem} pozostało)` : `Load More (${rem} remaining)`}</button>`;
+      }
+      box.innerHTML = html;
     }
 
     function openPrintDetailSheet(filteredIdx) {
@@ -4543,16 +4846,12 @@
 
       if (!Array.isArray(store.orders)) store.orders = [];
       let newId = Date.now() % 1000000;
-      const pcRes = callPcIfReachable("POST", "/api/orders", payload);
-      if (!pcRes.ok) {
-        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-        store.pending_ops.push({ kind: "order_create", _method: "POST", _path: "/api/orders", _payload: payload, _ts: Date.now() });
-      }
       store.orders.unshift({ id: newId, ...payload, profit_pln: profit, status: "wycenione", created_at: new Date().toISOString() });
       persist();
+      queueOrPushOp({ kind: "order_create" }, "POST", "/api/orders", payload);
       vibrateIfEnabled();
       renderAll();
-      Bridge.notifyUser("💼 Zapisano zlecenie", `${title} (+${profit.toFixed(2)} ${getCurrencySuffix()} zysku)`);
+      Bridge.notifyUser(isMobPl() ? "💼 Zapisano zlecenie" : "💼 Order Saved", `${title} (+${profit.toFixed(2)} ${getCurrencySuffix()})`);
     }
 
     const ORDER_STATES = [
@@ -4935,72 +5234,109 @@
       }
     }
 
-    // --- Main Render Orchestrator ---
+    // --- 120 Hz Lazy Tab Render Orchestrator (Renders ONLY Active Visible Tab!) ---
+    function renderTabContent(tabName) {
+      const spec = getActivePrinterSpec();
+      const cur = getCurrencyCode();
+      const pl = isMobPl();
+
+      if (tabName === "live") {
+        const dueSpools = (store.spools || []).filter(s => !s.archived && evalDrying(s).due);
+        const alertBox = document.getElementById("mob-dry-alert");
+        if (alertBox) {
+          if (dueSpools.length) {
+            alertBox.classList.remove("hidden");
+            alertBox.innerHTML = `<div class="row"><strong>${escM(tM("dry_alert_hdr", { n: dueSpools.length }))}</strong><button class="btn btn-sm" onclick="mobTab('spools');setSpoolFilter('dry')">🧵 ${pl ? "Pokaż" : "Show"}</button></div><div class="muted" style="margin-top:3px">` +
+              dueSpools.map(s => `#${Number(s.id)} ${escM(s.material)} ${escM(s.color_name)}`).join(", ") + `</div>`;
+          } else alertBox.classList.add("hidden");
+        }
+        renderAmsSlotsSection();
+        renderMobileDiscoverLocal();
+      } else if (tabName === "spools") {
+        const nfcEl = document.getElementById("nfc-badge");
+        if (nfcEl) nfcEl.textContent = Bridge.isNfcSupported() ? tM("nfc_active") : tM("nfc_qr");
+        renderSpoolsInventory();
+      } else if (tabName === "search") {
+        const savedBadge = document.getElementById("m-saved-cnt-badge");
+        if (savedBadge) savedBadge.textContent = `⭐ ${(store.saved_models || []).length}`;
+        renderMobileDiscoverLocal();
+        initMobileDiscoverOnce();
+      } else if (tabName === "lib") {
+        renderMobileLibrary();
+      } else if (tabName === "quote") {
+        const pCost = Math.max(1, Number(store.settings.printer_purchase_price_pln || 899));
+        const profitSum = (store.orders || []).reduce((a, o) => a + Number(o.profit_pln || 0), 0);
+        const roiPct = Math.min(100, Math.max(0, (profitSum / pCost) * 100));
+        const rHdr = document.getElementById("mob-roi-hdr");
+        if (rHdr) rHdr.textContent = tM("roi_hdr_dyn", { printer: spec.model });
+        const rLine = document.getElementById("mob-roi-line");
+        if (rLine) rLine.textContent = tM("roi_line_dyn", { profit: profitSum.toFixed(2), cost: pCost.toFixed(0), pct: roiPct.toFixed(1), cur });
+        const rBar = document.getElementById("mob-roi-bar");
+        if (rBar) rBar.style.width = roiPct + "%";
+        const qPre = document.getElementById("q-preset");
+        if (qPre) {
+          qPre.innerHTML = `<option value="">${escM(tM("pick_print_opt"))}</option>` +
+            (store.prints || []).slice(0, 40).map((p, i) => `<option value="${i}">${escM(p.title)} (${Number(p.filament_grams || 0).toFixed(0)}g)</option>`).join("");
+        }
+        renderClientOrdersList();
+        calcQuoteMobile();
+      } else if (tabName === "cfg") {
+        const mHdr = document.getElementById("mob-maint-hdr");
+        if (mHdr) mHdr.textContent = tM("maint_hdr_dyn", { printer: spec.model });
+        const mHrs = document.getElementById("mob-hours-pill");
+        if (mHrs) mHrs.textContent = Number(store.printer.motogodziny || store.printer.total_motogodziny || 0).toFixed(1) + " h";
+        const mList = document.getElementById("mob-maint-list");
+        if (mList) {
+          mList.innerHTML = (store.maintenance || []).length
+            ? (store.maintenance || []).map(it => {
+                const idNum = Number(it.id) || 0;
+                return `<div class="spool">
+                  <div style="flex:1">
+                    <strong>${escM(it.icon || "🔧")} ${escM(it.name)}</strong>
+                    <div class="muted">${Number(it.hours_since || 0).toFixed(1)}h / ${escM(it.interval_hours)}h (${Number(it.pct_worn || 0).toFixed(0)}%)</div>
+                  </div>
+                  <button class="btn btn-sm ${it.status === 'due' ? 'btn-p' : ''}" onclick="markMaintMobile(${idNum})">${escM(tM("btn_done"))}</button>
+                </div>`;
+              }).join("")
+            : `<div class="muted">${escM(tM("maint_empty"))}</div>`;
+        }
+        renderPrintsHistoryList();
+      }
+    }
+
     function renderAll() {
       applyMobGamifVisibility();
       ensurePrintersList();
       updateNetworkBadge();
       renderFleetBars();
 
+      const pl = isMobPl();
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setT("bnav-lbl-live", pl ? "Pulpit" : "Dashboard");
+      setT("bnav-lbl-spools", pl ? "Szpule" : "Spools");
+      setT("bnav-lbl-search", pl ? "Modele 3D" : "3D Picks");
+      setT("bnav-lbl-ai", pl ? "AI / Kam." : "AI / Cam");
+      setT("bnav-lbl-more", pl ? "Więcej" : "More");
+
       const spec = getActivePrinterSpec();
-      const cur = getCurrencyCode();
-      document.getElementById("btn-mob-tts").textContent = store.tts_on ? "🔊" : "🔇";
-      document.getElementById("pr-name").textContent = getActivePrinterShortName();
-      document.getElementById("pr-spec-badge").textContent = `${spec.model} • ${spec.dimShort}`;
-      document.getElementById("nfc-badge").textContent = Bridge.isNfcSupported() ? tM("nfc_active") : tM("nfc_qr");
-      document.getElementById("mob-maint-hdr").textContent = tM("maint_hdr_dyn", { printer: spec.model });
-      document.getElementById("mob-hours-pill").textContent = Number(store.printer.motogodziny || store.printer.total_motogodziny || 0).toFixed(1) + " h";
-
-      // ROI Tracker
-      const pCost = Math.max(1, Number(store.settings.printer_purchase_price_pln || 899));
-      const profitSum = (store.orders || []).reduce((a, o) => a + Number(o.profit_pln || 0), 0);
-      const roiPct = Math.min(100, Math.max(0, (profitSum / pCost) * 100));
-      document.getElementById("mob-roi-hdr").textContent = tM("roi_hdr_dyn", { printer: spec.model });
-      document.getElementById("mob-roi-line").textContent = tM("roi_line_dyn", {
-        profit: profitSum.toFixed(2), cost: pCost.toFixed(0), pct: roiPct.toFixed(1), cur
-      });
-      document.getElementById("mob-roi-bar").style.width = roiPct + "%";
-
-      // Maintenance List
-      document.getElementById("mob-maint-list").innerHTML = (store.maintenance || []).length
-        ? (store.maintenance || []).map(it => {
-            const idNum = Number(it.id) || 0;
-            return `<div class="spool">
-              <div style="flex:1">
-                <strong>${escM(it.icon || "🔧")} ${escM(it.name)}</strong>
-                <div class="muted">${Number(it.hours_since || 0).toFixed(1)}h / ${escM(it.interval_hours)}h (${Number(it.pct_worn || 0).toFixed(0)}%)</div>
-              </div>
-              <button class="btn btn-sm ${it.status === 'due' ? 'btn-p' : ''}" onclick="markMaintMobile(${idNum})">${escM(tM("btn_done"))}</button>
-            </div>`;
-          }).join("")
-        : `<div class="muted">${escM(tM("maint_empty"))}</div>`;
+      setT("btn-mob-tts", store.tts_on ? "🔊" : "🔇");
+      setT("pr-name", getActivePrinterShortName());
+      setT("pr-spec-badge", `${spec.model} • ${spec.dimShort}`);
 
       const pBanner = document.getElementById("pending-ops-banner");
-      if (store.pending_ops && store.pending_ops.length) {
-        pBanner.classList.remove("hidden");
-        pBanner.textContent = `⏳ Operacje oczekujące na synchronizację z PC (${store.pending_ops.length})`;
-      } else pBanner.classList.add("hidden");
+      if (pBanner) {
+        if (store.pending_ops && store.pending_ops.length) {
+          pBanner.classList.remove("hidden");
+          pBanner.textContent = pl
+            ? `⏳ Operacje oczekujące na synchronizację z PC (${store.pending_ops.length})`
+            : `⏳ Pending operations queued for PC sync (${store.pending_ops.length})`;
+        } else pBanner.classList.add("hidden");
+      }
 
-      const dueSpools = (store.spools || []).filter(s => !s.archived && evalDrying(s).due);
-      const alertBox = document.getElementById("mob-dry-alert");
-      if (dueSpools.length) {
-        alertBox.classList.remove("hidden");
-        alertBox.innerHTML = `<div class="row"><strong>${escM(tM("dry_alert_hdr", { n: dueSpools.length }))}</strong><button class="btn btn-sm" onclick="mobTab('spools');setSpoolFilter('dry')">🧵 Pokaż</button></div><div class="muted" style="margin-top:3px">` +
-          dueSpools.map(s => `#${Number(s.id)} ${escM(s.material)} ${escM(s.color_name)}`).join(", ") + `</div>`;
-      } else alertBox.classList.add("hidden");
-
-      renderAmsSlotsSection();
-      renderSpoolsInventory();
-      renderPrintsHistoryList();
-      renderClientOrdersList();
-
-      document.getElementById("q-preset").innerHTML = `<option value="">${escM(tM("pick_print_opt"))}</option>` +
-        (store.prints || []).slice(0, 40).map((p, i) => `<option value="${i}">${escM(p.title)} (${Number(p.filament_grams || 0).toFixed(0)}g)</option>`).join("");
-
-      const savedBadge = document.getElementById("m-saved-cnt-badge");
-      if (savedBadge) savedBadge.textContent = `⭐ ${(store.saved_models || []).length}`;
-
-      renderMobileDiscoverLocal();
+      // Mark inactive tabs dirty; render ONLY the currently visible active tab!
+      const activeTab = currentMobTab || "live";
+      Object.keys(__dirtyTabs).forEach(k => { __dirtyTabs[k] = (k !== activeTab); });
+      renderTabContent(activeTab);
     }
 
     function markMaintMobile(maintId) {
@@ -6531,11 +6867,13 @@
       const platBadgeCls = p => p === "makerworld" ? "" : (p === "printables" ? "warn" : (p === "thangs" || p === "smithsonian" ? "purp" : "info"));
 
       if (!lastRenderedRecItems.length) {
-        box.innerHTML = `<div class="card muted">Brak propozycji w tym torze — kliknij „🔄 Losuj świeże 150+ propozycji!” lub przełącz tor na „🌊 Wszystkie”.</div>`;
+        box.innerHTML = `<div class="card muted">${pl ? "Brak propozycji w tym torze — kliknij „🔄 Losuj świeże 150+ propozycji!” lub przełącz tor na „🌊 Wszystkie”." : "No ideas in this lane yet — tap Shuffle or switch lane to All."}</div>`;
         return;
       }
 
-      box.innerHTML = lastRenderedRecItems.map((it, idx) => {
+      const recLimit = window.__mobRecRenderLimit || 25;
+      const visibleRecs = lastRenderedRecItems.slice(0, recLimit);
+      let recHtml = visibleRecs.map((it, idx) => {
         const saved = isModelBookmarked(it);
         const g = getModelGrams(it);
         const m = getModelMinutes(it);
@@ -6548,7 +6886,7 @@
         if (it.likes || it.downloads) metricsParts.push(`❤️ ${Number(it.likes || 0)} • ⬇️ ${Number(it.downloads || 0)}`);
 
         return `<div class="mcard">
-          ${it.thumbnail_url ? `<img class="mthumb" src="${escM(it.thumbnail_url)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="mthumb" style="display:flex;align-items:center;justify-content:center;font-size:1.3rem">🧊</div>`}
+          ${it.thumbnail_url ? `<img class="mthumb" loading="lazy" src="${escM(it.thumbnail_url)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="mthumb" style="display:flex;align-items:center;justify-content:center;font-size:1.3rem">🧊</div>`}
           <div style="flex:1;min-width:0">
             <div class="row" style="flex-wrap:wrap;gap:4px">
               <span class="badge ${platBadgeCls(it.platform)}">${escM(it.platform_label || it.platform)}</span>
@@ -6568,6 +6906,11 @@
           </div>
         </div>`;
       }).join("");
+      if (lastRenderedRecItems.length > visibleRecs.length) {
+        const remR = lastRenderedRecItems.length - visibleRecs.length;
+        recHtml += `<button type="button" class="btn btn-c" style="width:100%;margin-top:6px" onclick="window.__mobRecRenderLimit=(window.__mobRecRenderLimit||25)+25;renderRecommendationsFeed()">➕ ${pl ? `Pokaż więcej (${remR} pozostało)` : `Load More (${remR} remaining)`}</button>`;
+      }
+      box.innerHTML = recHtml;
     }
 
     function openRecWebIdx(idx) {
@@ -6748,7 +7091,7 @@
       for (let sIdx = 0; sIdx < streams.length; sIdx++) {
         if (mySeq !== recLoadSeq) return null;
         const st = streams[sIdx];
-        const rawHits = fetchModelsFromEnginesDirect(st.q, "all", apiPage + (sIdx % 2), 14, true);
+        const rawHits = await fetchModelsFromEnginesDirect(st.q, "all", apiPage + (sIdx % 2), 14, true);
         rawHits.forEach(it => {
           const plat = String(it.platform || "web");
           const eid = String(it.id || "");
@@ -6837,7 +7180,7 @@
 
       const dismissedSet = buildDismissedLookupSet();
       const qs = `/api/recommendations?purpose=${encodeURIComponent(purpose)}&time_mode=${encodeURIComponent(timeMode)}&spool_id=${spoolId}&only_3mf=${recOnly3mf ? "true" : "false"}&page=${recPage}&seed=${recSeed}&lang=${encodeURIComponent(getMobLang())}`;
-      const pcRes = callPcIfReachable("GET", qs, null);
+      const pcRes = await callPcIfReachable("GET", qs, null);
 
       if (pcRes.ok) {
         try {
@@ -7326,7 +7669,7 @@
       }).join("") : `<div class="card muted">Brak wyników dla podanych filtrów — spróbuj innej frazy lub wyczyść Filtry PRO.</div>`;
     }
 
-    function openMobSimilarModels(idx, fromRecs = false) {
+    async function openMobSimilarModels(idx, fromRecs = false) {
       const it = fromRecs ? lastRenderedRecItems[idx] : lastRenderedSearchItems[idx];
       if (!it) return;
       vibrateIfEnabled();
@@ -7334,7 +7677,7 @@
       const author = String(it.author || "").trim();
       const plat = String(it.platform || "makerworld").trim();
       const eid = String(it.external_id || it.id || "").trim();
-      const pcSim = callPcIfReachable("GET", `/api/recommendations/similar?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}&platform=${encodeURIComponent(plat)}&external_id=${encodeURIComponent(eid)}`, null);
+      const pcSim = await callPcIfReachable("GET", `/api/recommendations/similar?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}&platform=${encodeURIComponent(plat)}&external_id=${encodeURIComponent(eid)}`, null, { force: true });
       if (pcSim.ok) {
         try {
           const d = JSON.parse(pcSim.body || "{}");
@@ -7369,8 +7712,8 @@
       if (it && it.web_url) Bridge.openExternalUrl(it.web_url);
     }
 
-    // Standalone DoH-Protected 6-Engine Fetcher (Works on 4G/5G LTE without 401s & with valid Smithsonian links!)
-    function fetchModelsFromEnginesDirect(enQuery, targetEng, pageNum, customPerEngine = 14, fastRecMode = false) {
+    // 100% Non-Blocking Parallel Async 6-Engine Fetcher (Zero UI Thread Blocks!)
+    async function fetchModelsFromEnginesDirect(enQuery, targetEng, pageNum, customPerEngine = 14, fastRecMode = false) {
       const out = [];
       const limit = Math.max(6, Number(customPerEngine || 14));
       const offset = (Math.max(1, pageNum) - 1) * limit;
@@ -7378,155 +7721,164 @@
       const enc = encodeURIComponent(isGlobalTop ? "" : enQuery);
       const selSet = new Set(String(targetEng || "all").split(",").map(s => s.trim()).filter(Boolean));
       const want = e => selSet.has("all") || selSet.size === 0 || selSet.has(e);
+      const tasks = [];
 
-      // 1. MakerWorld (Supports empty keyword="" Global All-Time TOP via orderBy=downloadCount!)
       if (want("makerworld")) {
-        try {
-          const mw = JSON.parse(Bridge.httpRequest("GET", `https://api.bambulab.com/v1/search-service/select/design2?keyword=${enc}&limit=${limit}&offset=${offset}&orderBy=downloadCount`, "", store.cloud?.token || ""));
-          if (mw.ok) {
-            ((JSON.parse(mw.body || "{}")).hits || []).forEach(h => {
-              const wg = Number(h.weight || 0) || 0;
-              const dsec = Number(h.prediction || h.printTime || 0) || 0;
-              out.push({
-                platform: "makerworld", platform_label: "MakerWorld", id: String(h.id), external_id: String(h.id),
-                title: h.title || ("Model #" + h.id), author: h.designCreator?.name || h.creatorName || "MakerWorld",
-                thumbnail_url: h.cover || "", likes: h.likeCount || 0, downloads: h.downloadCount || 0,
-                weight_g: wg, grams: wg || null, duration_sec: dsec, minutes: dsec > 0 ? Math.round(dsec / 60) : null,
-                has_3mf: true, web_url: `https://makerworld.com/en/models/${h.id}`
+        tasks.push((async () => {
+          try {
+            const mw = await httpAsync("GET", `https://api.bambulab.com/v1/search-service/select/design2?keyword=${enc}&limit=${limit}&offset=${offset}&orderBy=downloadCount`, "", store.cloud?.token || "");
+            if (mw && mw.ok) {
+              ((JSON.parse(mw.body || "{}")).hits || []).forEach(h => {
+                const wg = Number(h.weight || 0) || 0;
+                const dsec = Number(h.prediction || h.printTime || 0) || 0;
+                out.push({
+                  platform: "makerworld", platform_label: "MakerWorld", id: String(h.id), external_id: String(h.id),
+                  title: h.title || ("Model #" + h.id), author: h.designCreator?.name || h.creatorName || "MakerWorld",
+                  thumbnail_url: h.cover || "", likes: h.likeCount || 0, downloads: h.downloadCount || 0,
+                  weight_g: wg, grams: wg || null, duration_sec: dsec, minutes: dsec > 0 ? Math.round(dsec / 60) : null,
+                  has_3mf: true, web_url: `https://makerworld.com/en/models/${h.id}`
+                });
               });
-            });
-          }
-        } catch (_) {}
+            }
+          } catch (_) {}
+        })());
       }
 
-      // 2. Printables GraphQL (Global All-Time TOP via morePrints when empty, else searchPrints2!)
       if (want("printables")) {
-        try {
-          const gql = isGlobalTop
-            ? JSON.stringify({
-                query: "query TopAll($limit: Int!, $offset: Int!) { morePrints(limit: $limit, offset: $offset, ordering: \"-download_count\") { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
-                variables: { limit, offset }
-              })
-            : JSON.stringify({
-                query: "query Search($q: String!, $limit: Int!, $offset: Int!) { searchPrints2(query: $q, limit: $limit, offset: $offset) { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
-                variables: { q: enQuery, limit, offset }
-              });
-          const pr = JSON.parse(Bridge.httpRequest("POST", "https://api.printables.com/graphql/", gql, ""));
-          if (pr.ok) {
-            const dataRoot = (JSON.parse(pr.body || "{}").data || {});
-            const items = ((isGlobalTop ? dataRoot.morePrints : dataRoot.searchPrints2) || {}).items || [];
-            items.forEach(it => out.push({
-              platform: "printables", platform_label: "Printables", id: String(it.id), external_id: String(it.id),
-              title: it.name, author: it.user?.publicUsername || "Printables",
-              thumbnail_url: it.image?.filePath ? ("https://media.printables.com/" + it.image.filePath.replace(/^\//, "")) : "",
-              likes: it.likesCount || 0, downloads: it.downloadCount || 0,
-              web_url: `https://www.printables.com/model/${it.id}-${it.slug || 'model'}`
-            }));
-          }
-        } catch (_) {}
+        tasks.push((async () => {
+          try {
+            const gql = isGlobalTop
+              ? JSON.stringify({
+                  query: "query TopAll($limit: Int!, $offset: Int!) { morePrints(limit: $limit, offset: $offset, ordering: \"-download_count\") { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
+                  variables: { limit, offset }
+                })
+              : JSON.stringify({
+                  query: "query Search($q: String!, $limit: Int!, $offset: Int!) { searchPrints2(query: $q, limit: $limit, offset: $offset) { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
+                  variables: { q: enQuery, limit, offset }
+                });
+            const pr = await httpAsync("POST", "https://api.printables.com/graphql/", gql, "");
+            if (pr && pr.ok) {
+              const dataRoot = (JSON.parse(pr.body || "{}").data || {});
+              const items = ((isGlobalTop ? dataRoot.morePrints : dataRoot.searchPrints2) || {}).items || [];
+              items.forEach(it => out.push({
+                platform: "printables", platform_label: "Printables", id: String(it.id), external_id: String(it.id),
+                title: it.name, author: it.user?.publicUsername || "Printables",
+                thumbnail_url: it.image?.filePath ? ("https://media.printables.com/" + it.image.filePath.replace(/^\//, "")) : "",
+                likes: it.likesCount || 0, downloads: it.downloadCount || 0,
+                web_url: `https://www.printables.com/model/${it.id}-${it.slug || 'model'}`
+              }));
+            }
+          } catch (_) {}
+        })());
       }
 
-      // 3. Thangs v3 Meta-Search API
       if (want("thangs")) {
-        try {
-          const thTerm = encodeURIComponent(isGlobalTop ? "3d print" : enQuery);
-          const th = JSON.parse(Bridge.httpRequest("GET", `https://thangs.com/api/models/v3/search-by-text?searchTerm=${thTerm}&page=${Math.max(0, pageNum - 1)}&pageSize=${Math.min(18, limit)}`, "", ""));
-          if (th.ok) {
-            const bodyObj = JSON.parse(th.body || "{}");
-            const arr = bodyObj.results || bodyObj.items || [];
-            arr.forEach(t => {
-              const mid = String(t.modelId || t.id || "");
-              if (!mid) return;
-              const rawTh = String(t.thumbnailUrl || (t.thumbnails && t.thumbnails[0]) || "");
-              const safeTh = rawTh.includes("storage.googleapis.com/thangs-thumbnails/") ? "" : rawTh;
-              out.push({
-                platform: "thangs", platform_label: "Thangs 3D", id: mid, external_id: mid,
-                title: t.name || t.title || ("Thangs #" + mid),
-                author: t.ownerUsername || t.attributionUsername || "Thangs",
-                thumbnail_url: safeTh,
-                likes: Number(t.likesCount || 0), downloads: Number(t.downloadCount || 0),
-                web_url: t.modelPageUrl || `https://thangs.com/m/${mid}`
+        tasks.push((async () => {
+          try {
+            const thTerm = encodeURIComponent(isGlobalTop ? "3d print" : enQuery);
+            const th = await httpAsync("GET", `https://thangs.com/api/models/v3/search-by-text?searchTerm=${thTerm}&page=${Math.max(0, pageNum - 1)}&pageSize=${Math.min(18, limit)}`, "", "");
+            if (th && th.ok) {
+              const bodyObj = JSON.parse(th.body || "{}");
+              const arr = bodyObj.results || bodyObj.items || [];
+              arr.forEach(t => {
+                const mid = String(t.modelId || t.id || "");
+                if (!mid) return;
+                const rawTh = String(t.thumbnailUrl || (t.thumbnails && t.thumbnails[0]) || "");
+                const safeTh = rawTh.includes("storage.googleapis.com/thangs-thumbnails/") ? "" : rawTh;
+                out.push({
+                  platform: "thangs", platform_label: "Thangs 3D", id: mid, external_id: mid,
+                  title: t.name || t.title || ("Thangs #" + mid),
+                  author: t.ownerUsername || t.attributionUsername || "Thangs",
+                  thumbnail_url: safeTh,
+                  likes: Number(t.likesCount || 0), downloads: Number(t.downloadCount || 0),
+                  web_url: t.modelPageUrl || `https://thangs.com/m/${mid}`
+                });
               });
-            });
-          }
-        } catch (_) {}
+            }
+          } catch (_) {}
+        })());
       }
 
-      // 4. GitHub 3D / NASA Open-Source 3D Repositories
       if (want("github") && (!fastRecMode || pageNum % 2 === 1)) {
-        try {
-          const ghQ = encodeURIComponent(isGlobalTop ? "topic:3d-printing stars:>50" : `${enQuery} (stl OR 3mf OR 3d-printing)`);
-          const gh = JSON.parse(Bridge.httpRequest("GET", `https://api.github.com/search/repositories?q=${ghQ}&sort=stars&per_page=8&page=${pageNum}`, "", ""));
-          if (gh.ok) {
-            ((JSON.parse(gh.body || "{}")).items || []).forEach(it => out.push({
-              platform: "github", platform_label: "GitHub / NASA 3D", id: String(it.full_name), external_id: String(it.full_name),
-              title: `${it.name}${it.description ? " — " + String(it.description).slice(0, 55) : ""}`,
-              author: it.owner?.login || "GitHub",
-              thumbnail_url: it.owner?.avatar_url || "",
-              likes: it.stargazers_count || 0, downloads: it.forks_count || 0,
-              web_url: it.html_url
-            }));
-          }
-        } catch (_) {}
+        tasks.push((async () => {
+          try {
+            const ghQ = encodeURIComponent(isGlobalTop ? "topic:3d-printing stars:>50" : `${enQuery} (stl OR 3mf OR 3d-printing)`);
+            const gh = await httpAsync("GET", `https://api.github.com/search/repositories?q=${ghQ}&sort=stars&per_page=8&page=${pageNum}`, "", "");
+            if (gh && gh.ok) {
+              ((JSON.parse(gh.body || "{}")).items || []).forEach(it => out.push({
+                platform: "github", platform_label: "GitHub / NASA 3D", id: String(it.full_name), external_id: String(it.full_name),
+                title: `${it.name}${it.description ? " — " + String(it.description).slice(0, 55) : ""}`,
+                author: it.owner?.login || "GitHub",
+                thumbnail_url: it.owner?.avatar_url || "",
+                likes: it.stargazers_count || 0, downloads: it.forks_count || 0,
+                web_url: it.html_url
+              }));
+            }
+          } catch (_) {}
+        })());
       }
 
-      // 5. MyMiniFactory Public Free Search Endpoint
       if (want("myminifactory") && !fastRecMode) {
-        try {
-          const mmfQ = encodeURIComponent(isGlobalTop ? "3d print" : enQuery);
-          const mmf = JSON.parse(Bridge.httpRequest("GET", `https://www.myminifactory.com/search/fetch_search?query=${mmfQ}&page=${pageNum}&only_free=1&price=free&sort=popularity`, "", ""));
-          if (mmf.ok) {
-            const mData = JSON.parse(mmf.body || "{}");
-            const mArr = mData.objectResults || mData.items || [];
-            mArr.slice(0, 10).forEach(it => {
-              const oid = String(it.id || "");
-              if (!oid) return;
-              const absU = String(it.absolute_url || "");
-              out.push({
-                platform: "myminifactory", platform_label: "MyMiniFactory", id: oid, external_id: oid,
-                title: it.name || "MyMiniFactory 3D",
-                author: it.designer?.username || it.user?.username || "MyMiniFactory",
-                thumbnail_url: it.images?.[0]?.thumbnail?.url || it.thumbnail_url || "",
-                likes: Number(it.likes || 0), downloads: Number(it.views || 0),
-                web_url: absU.startsWith("http") ? absU : (absU.startsWith("/") ? ("https://www.myminifactory.com" + absU) : `https://www.myminifactory.com/object/3d-print-${oid}`)
+        tasks.push((async () => {
+          try {
+            const mmfQ = encodeURIComponent(isGlobalTop ? "3d print" : enQuery);
+            const mmf = await httpAsync("GET", `https://www.myminifactory.com/search/fetch_search?query=${mmfQ}&page=${pageNum}&only_free=1&price=free&sort=popularity`, "", "");
+            if (mmf && mmf.ok) {
+              const mData = JSON.parse(mmf.body || "{}");
+              const mArr = mData.objectResults || mData.items || [];
+              mArr.slice(0, 10).forEach(it => {
+                const oid = String(it.id || "");
+                if (!oid) return;
+                const absU = String(it.absolute_url || "");
+                out.push({
+                  platform: "myminifactory", platform_label: "MyMiniFactory", id: oid, external_id: oid,
+                  title: it.name || "MyMiniFactory 3D",
+                  author: it.designer?.username || it.user?.username || "MyMiniFactory",
+                  thumbnail_url: it.images?.[0]?.thumbnail?.url || it.thumbnail_url || "",
+                  likes: Number(it.likes || 0), downloads: Number(it.views || 0),
+                  web_url: absU.startsWith("http") ? absU : (absU.startsWith("/") ? ("https://www.myminifactory.com" + absU) : `https://www.myminifactory.com/object/3d-print-${oid}`)
+                });
               });
-            });
-          }
-        } catch (_) {}
+            }
+          } catch (_) {}
+        })());
       }
 
-      // 6. Smithsonian Open Access 3D API
       if (want("smithsonian") && !fastRecMode) {
-        let siAdded = 0;
-        try {
-          const siQ = encodeURIComponent(isGlobalTop ? "apollo" : enQuery);
-          const siRes = JSON.parse(Bridge.httpRequest("GET", `https://3d-api.si.edu/api/v1.0/content/file/search?q=${siQ}&model_type=stl&rows=8&start=${Math.max(0, (pageNum - 1) * 8)}`, "", ""));
-          if (siRes.ok) {
-            ((JSON.parse(siRes.body || "{}")).rows || []).forEach((r, idx) => {
-              const title = String(r?.title || "").trim();
-              if (!title) return;
-              const pkg = String(r?.content?.model_url || "");
-              const uuid = pkg.includes(":") ? pkg.split(":")[1] : `si_${pageNum}_${idx}`;
-              out.push({
-                platform: "smithsonian", platform_label: "Smithsonian 3D", id: uuid, external_id: uuid,
-                title, author: "Smithsonian Institution",
-                thumbnail_url: pkg.startsWith("3d_package:") ? `https://3d-api.si.edu/content/document/${pkg}/resources/${uuid}-image-thumb.jpg` : "",
-                likes: 400, downloads: 1200,
-                web_url: `https://3d.si.edu/explore?edan_q=${encodeURIComponent(title)}`
+        tasks.push((async () => {
+          let siAdded = 0;
+          try {
+            const siQ = encodeURIComponent(isGlobalTop ? "apollo" : enQuery);
+            const siRes = await httpAsync("GET", `https://3d-api.si.edu/api/v1.0/content/file/search?q=${siQ}&model_type=stl&rows=8&start=${Math.max(0, (pageNum - 1) * 8)}`, "", "");
+            if (siRes && siRes.ok) {
+              ((JSON.parse(siRes.body || "{}")).rows || []).forEach((r, idx) => {
+                const title = String(r?.title || "").trim();
+                if (!title) return;
+                const pkg = String(r?.content?.model_url || "");
+                const uuid = pkg.includes(":") ? pkg.split(":")[1] : `si_${pageNum}_${idx}`;
+                out.push({
+                  platform: "smithsonian", platform_label: "Smithsonian 3D", id: uuid, external_id: uuid,
+                  title, author: "Smithsonian Institution",
+                  thumbnail_url: pkg.startsWith("3d_package:") ? `https://3d-api.si.edu/content/document/${pkg}/resources/${uuid}-image-thumb.jpg` : "",
+                  likes: 400, downloads: 1200,
+                  web_url: `https://3d.si.edu/explore?edan_q=${encodeURIComponent(title)}`
+                });
+                siAdded++;
               });
-              siAdded++;
-            });
+            }
+          } catch (_) {}
+          if (siAdded === 0 && pageNum === 1 && targetEng === "smithsonian") {
+            [
+              { id: "apollo11", title: "NASA / Smithsonian: Apollo 11 Command Module Columbia (3D Scan)", likes: 920, downloads: 2400, web_url: "https://3d.si.edu/explore?edan_q=Apollo+11+Command+Module" },
+              { id: "trex", title: "Smithsonian CC0: Tyrannosaurus Rex Skeleton (Museum 3D STL)", likes: 1350, downloads: 4100, web_url: "https://3d.si.edu/explore?edan_q=Tyrannosaurus+rex" },
+              { id: "wright", title: "Smithsonian CC0: 1903 Wright Flyer Historic Aircraft 3D", likes: 640, downloads: 1520, web_url: "https://3d.si.edu/explore?edan_q=1903+Wright+Flyer" },
+              { id: "mammoth", title: "Smithsonian CC0: Woolly Mammoth Fossil (High-Detail 3D)", likes: 580, downloads: 1290, web_url: `https://3d.si.edu/explore?edan_q=${enc}` }
+            ].forEach(x => out.push({ platform: "smithsonian", platform_label: "Smithsonian 3D", author: "Smithsonian Institution", thumbnail_url: "", ...x }));
           }
-        } catch (_) {}
-        if (siAdded === 0 && pageNum === 1 && targetEng === "smithsonian") {
-          [
-            { id: "apollo11", title: "NASA / Smithsonian: Apollo 11 Command Module Columbia (3D Scan)", likes: 920, downloads: 2400, web_url: "https://3d.si.edu/explore?edan_q=Apollo+11+Command+Module" },
-            { id: "trex", title: "Smithsonian CC0: Tyrannosaurus Rex Skeleton (Museum 3D STL)", likes: 1350, downloads: 4100, web_url: "https://3d.si.edu/explore?edan_q=Tyrannosaurus+rex" },
-            { id: "wright", title: "Smithsonian CC0: 1903 Wright Flyer Historic Aircraft 3D", likes: 640, downloads: 1520, web_url: "https://3d.si.edu/explore?edan_q=1903+Wright+Flyer" },
-            { id: "mammoth", title: "Smithsonian CC0: Woolly Mammoth Fossil (High-Detail 3D)", likes: 580, downloads: 1290, web_url: `https://3d.si.edu/explore?edan_q=${enc}` }
-          ].forEach(x => out.push({ platform: "smithsonian", platform_label: "Smithsonian 3D", author: "Smithsonian Institution", thumbnail_url: "", ...x }));
-        }
+        })());
       }
+
+      await Promise.allSettled(tasks);
       return out;
     }
 
@@ -7544,7 +7896,7 @@
     }
 
     // Mega-Search 3.0: Supports empty query `q=""` Global All-Time TOP + 24 PRO Filters + 28 Sorts on PC & 4G/5G LTE!
-    function searchModelsMobile(resetPage = true) {
+    async function searchModelsMobile(resetPage = true) {
       if (mobSearchEngine === "bookmarks") {
         mobSearchRawItems = (store.saved_models || []).map(normalizeBookmarkEntry).filter(Boolean);
         document.getElementById("btn-load-more-models").classList.add("hidden");
@@ -7619,13 +7971,13 @@
         if (mobProFilters.minDl > 0) qsParts.push(`min_downloads=${mobProFilters.minDl}`);
         if (mobProFilters.minLk > 0) qsParts.push(`min_likes=${mobProFilters.minLk}`);
 
-        const pcRes = callPcIfReachable("GET", `/api/models/search?${qsParts.join("&")}`, null);
+        const pcRes = await callPcIfReachable("GET", `/api/models/search?${qsParts.join("&")}`, null, { force: true });
         if (pcRes.ok) {
           newBatch = (JSON.parse(pcRes.body || "{}").items) || [];
         }
       }
       if (!newBatch.length) {
-        const directBatch = fetchModelsFromEnginesDirect(finalQ, mobSearchEngine, mobSearchPage);
+        const directBatch = await fetchModelsFromEnginesDirect(finalQ, mobSearchEngine, mobSearchPage);
         newBatch = mergeUniqueModels(newBatch, directBatch);
       }
 
@@ -7634,7 +7986,7 @@
 
       const moreBtn = document.getElementById("btn-load-more-models");
       if (mobSearchRawItems.length > 0) {
-        moreBtn.textContent = `➕ Załaduj więcej modeli (Strona ${mobSearchPage + 1})`;
+        moreBtn.textContent = isMobPl() ? `➕ Załaduj więcej modeli (Strona ${mobSearchPage + 1})` : `➕ Load More Models (Page ${mobSearchPage + 1})`;
         moreBtn.classList.remove("hidden");
       } else {
         moreBtn.classList.add("hidden");
@@ -7647,7 +7999,7 @@
       searchModelsMobile(false);
     }
 
-    function loadMobileTrendingCat(catId) {
+    async function loadMobileTrendingCat(catId) {
       mobActiveCat = catId;
       renderMobCategoriesBar();
       const cats = getEffectiveMobCategories();
@@ -7657,25 +8009,25 @@
       box.innerHTML = `<div class="card muted">🔥 ${escM(cat.label)}…</div>`;
 
       mobSearchPage = 1;
-      const pcDisc = callPcIfReachable("GET", `/api/discover?category=${encodeURIComponent(catId)}`, null);
+      const pcDisc = await callPcIfReachable("GET", `/api/discover?category=${encodeURIComponent(catId)}`, null, { force: true });
       if (pcDisc.ok) {
         const d = JSON.parse(pcDisc.body || "{}");
         mobSearchRawItems = d.trending_models || [];
       } else {
-        mobSearchRawItems = fetchModelsFromEnginesDirect(cat.mw_q, "all", 1);
+        mobSearchRawItems = await fetchModelsFromEnginesDirect(cat.mw_q, "all", 1);
       }
       document.getElementById("m-query").value = catId === "hot" ? "" : cat.mw_q;
       applySearchSortAndFilters();
       const moreBtn = document.getElementById("btn-load-more-models");
       if (mobSearchRawItems.length) {
-        moreBtn.textContent = "➕ Załaduj więcej modeli (Strona 2)";
+        moreBtn.textContent = isMobPl() ? "➕ Załaduj więcej modeli (Strona 2)" : "➕ Load More Models (Page 2)";
         moreBtn.classList.remove("hidden");
       }
     }
 
     let lastInspectedPrintables = null;
-    function inspectPrintablesMobile(modelId, webUrl) {
-      const pcRes = callPcIfReachable("GET", `/api/models/printables/${encodeURIComponent(modelId)}`, null);
+    async function inspectPrintablesMobile(modelId, webUrl) {
+      const pcRes = await callPcIfReachable("GET", `/api/models/printables/${encodeURIComponent(modelId)}`, null, { force: true });
       if (!pcRes.ok) {
         document.getElementById("m-any-url").value = webUrl;
         Bridge.openExternalUrl(webUrl);
@@ -7692,25 +8044,25 @@
           <strong>🧊 ${escM(f.name)}</strong>
           <div class="muted">${escM(f.size_mb || 0)} MB</div>
           <div class="chips" style="margin-top:7px">
-            <button class="btn btn-p" onclick="openPrintablesFileIdx(${idx})">🚀 Bambu Studio (PC)</button>
+            <button class="btn btn-p" onclick="openPrintablesFileIdx(${idx})">🚀 Slicer (PC)</button>
           </div>
         </div>`).join("") : `<div class="muted">— 0 STL/3MF —</div>`;
     }
 
-    function openPrintablesFileIdx(idx) {
+    async function openPrintablesFileIdx(idx) {
       const d = lastInspectedPrintables, f = d?.files?.[idx];
       if (!d || !f) return;
-      const r = callPcIfReachable("POST", "/api/models/printables/open", { model_id: String(d.id), file_id: String(f.file_id), filename: String(f.name || "model.stl"), open_studio: true });
-      alert(r.ok ? `🚀 Bambu Studio: ${f.name}` : "Wymaga połączenia z domowym PC.");
+      const r = await callPcIfReachable("POST", "/api/models/printables/open", { model_id: String(d.id), file_id: String(f.file_id), filename: String(f.name || "model.stl"), open_studio: true }, { force: true });
+      alert(r.ok ? `🚀 Slicer: ${f.name}` : (isMobPl() ? "Wymaga połączenia z domowym PC." : "Requires home PC connection."));
     }
 
     let lastInspectedMw = null;
-    function inspectMakerWorldLte(designId) {
+    async function inspectMakerWorldLte(designId) {
       const m = document.getElementById("mw-modal"), body = document.getElementById("mwm-body");
       m.classList.remove("hidden");
       body.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
-      const r = JSON.parse(Bridge.httpRequest("GET", `https://api.bambulab.com/v1/design-service/design/${encodeURIComponent(designId)}`, "", store.cloud.token || ""));
-      if (!r.ok) { body.innerHTML = `<div class="muted">HTTP ${escM(r.status)}</div>`; return; }
+      const r = await httpAsync("GET", `https://api.bambulab.com/v1/design-service/design/${encodeURIComponent(designId)}`, "", store.cloud.token || "");
+      if (!r || !r.ok) { body.innerHTML = `<div class="muted">HTTP ${escM(r?.status || 0)}</div>`; return; }
       const d = JSON.parse(r.body || "{}");
       lastInspectedMw = d;
       document.getElementById("mwm-title").textContent = "🟢 " + (d.title || "MakerWorld");
@@ -7722,7 +8074,7 @@
           <div class="muted">⚖️ ${escM(wg)} g • ⏱️ ${(sec / 3600).toFixed(1)} h</div>
           <div class="chips" style="margin-top:7px">
             <button class="btn btn-p" onclick="quoteMwInstIdx(${idx})">💰 ${escM(tM("nav_quote"))}</button>
-            <button class="btn" onclick="openMwInstOnPcIdx(${idx})">📐 PC Studio</button>
+            <button class="btn" onclick="openMwInstOnPcIdx(${idx})">📐 PC Slicer</button>
           </div>
         </div>`;
       }).join("") : `<div class="muted">— 0 .3mf —</div>`;
@@ -7733,22 +8085,22 @@
       if (d && inst) openQuoteCustom(d.title || "Model", Number(inst.weight || 25), Number(inst.prediction || 3600));
     }
 
-    function openMwInstOnPcIdx(idx) {
+    async function openMwInstOnPcIdx(idx) {
       const d = lastInspectedMw, inst = d?.instances?.[idx];
       if (!d || !inst) return;
-      const r = callPcIfReachable("POST", "/api/models/makerworld/open", { instance_id: inst.id, open_studio: true, title: d.title || "Model" });
-      alert(r.ok ? `🚀 Bambu Studio: ${d.title || "Model"}` : "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale).");
+      const r = await callPcIfReachable("POST", "/api/models/makerworld/open", { instance_id: inst.id, open_studio: true, title: d.title || "Model" }, { force: true });
+      alert(r.ok ? `🚀 Slicer: ${d.title || "Model"}` : (isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires home PC connection (Wi-Fi or Tailscale)."));
     }
 
-    function sendAnyUrlToPcStudio() {
+    async function sendAnyUrlToPcStudio() {
       const u = (document.getElementById("m-any-url").value || "").trim();
       if (!u) return;
-      const r = callPcIfReachable("POST", "/api/library/import-url", { url: u, open_studio: true });
+      const r = await callPcIfReachable("POST", "/api/library/import-url", { url: u, open_studio: true }, { force: true });
       if (r.ok) {
         const d = JSON.parse(r.body || "{}");
-        alert(`🚀 Bambu Studio: ${d.filename || "model"}`);
+        alert(`🚀 Slicer: ${d.filename || "model"}`);
         document.getElementById("m-any-url").value = "";
-      } else alert("Brak połączenia z domowym PC — dodaj link do Kolejki lub połącz z Wi-Fi / Tailscale.");
+      } else alert(isMobPl() ? "Brak połączenia z domowym PC — dodaj link do Kolejki lub połącz z Wi-Fi / Tailscale." : "Home PC unreachable — add link to Queue or connect via Wi-Fi / Tailscale.");
     }
 
     // --- Upgraded AI Guard & Smart Plug Controls (Real Auto-Off Toggle + Snapshot + Power ON/OFF) ---
@@ -7759,9 +8111,9 @@
       btn.className = pcExtrasState.autoOffArmed ? "btn btn-p" : "btn";
     }
 
-    function pollPcExtras() {
+    async function pollPcExtras() {
       const pl = isMobPl();
-      const r = callPcIfReachable("GET", `/api/dashboard?lang=${encodeURIComponent(getMobLang())}`, null);
+      const r = await callPcIfReachable("GET", `/api/dashboard?lang=${encodeURIComponent(getMobLang())}`, null);
       const el = document.getElementById("pc-extras-status");
       const pill = document.getElementById("mob-ai-pill");
       if (!r.ok) {
@@ -7776,6 +8128,7 @@
       const d = JSON.parse(r.body || "{}");
       if (d.has_configured_printer !== undefined) store.has_configured_printer = Boolean(d.has_configured_printer);
       if (d.active_print_filament !== undefined) store.active_print_filament = d.active_print_filament;
+      if (d.ai_guard && typeof d.ai_guard === "object") store.ai_guard = d.ai_guard;
       if (d.printer_config && typeof d.printer_config === "object") {
         store.printer = { ...store.printer, ...d.printer_config };
       }
@@ -7804,11 +8157,12 @@
       pcExtrasState.powerWatts = Number(sp.power_watts || sp.power_w || 0);
       pcExtrasState.aiConf = Math.round(Number(ai.spaghetti_score ?? ai.confidence ?? 0));
       pcExtrasState.aiStatus = ai.status || "ok";
-      pcExtrasState.aiSummary = ai.summary_pl || (pl ? "Obraz czysty — brak nitek spaghetti" : "Frame clean — print looks healthy");
+      pcExtrasState.aiSummary = ai.summary || ai.summary_pl || (pl ? "Obraz czysty — brak nitek spaghetti" : "Frame clean — print looks healthy");
       updateAutoOffToggleUi();
 
       if (pill) {
-        if (ai.status === "alert") { pill.textContent = "🚨 SPAGHETTI!"; pill.className = "badge off"; }
+        if (ai.status === "disabled" || ai.enabled === false) { pill.textContent = "🛡️ OFF"; pill.className = "badge info"; }
+        else if (ai.status === "alert") { pill.textContent = "🚨 SPAGHETTI!"; pill.className = "badge off"; }
         else if (ai.status === "warning") { pill.textContent = pl ? "⚠️ Obserwuję" : "⚠️ Watching"; pill.className = "badge warn"; }
         else { pill.textContent = pl ? "✅ Obraz czysty" : "✅ Clean"; pill.className = "badge"; }
       }
@@ -7830,24 +8184,22 @@
         const plugHint = sp.enabled ? ` • 🔌 ${pl ? "Pobór" : "Power"}: <strong>${pcExtrasState.powerWatts.toFixed(0)} W</strong>` : "";
         el.innerHTML = `${escM(pcExtrasState.aiSummary)}${plugHint}`;
       }
-      renderAll();
       renderLive();
     }
 
-    function triggerPcAiCheck() {
-      const r = callPcIfReachable("POST", "/api/ai-guard/check-now", {});
-      if (!r.ok) { alert("Skan AI wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)."); return; }
+    async function triggerPcAiCheck() {
+      const r = await callPcIfReachable("POST", "/api/ai-guard/check-now", {}, { force: true });
+      if (!r.ok) { alert(isMobPl() ? "Skan AI wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "AI scan requires home PC connection (Wi-Fi or Tailscale)."); return; }
       const d = JSON.parse(r.body || "{}");
       vibrateIfEnabled();
       pollPcExtras();
-      alert(`🤖 Wynik skanu AI: ${d.summary_pl || d.status || "OK"}`);
+      alert(`🤖 AI: ${d.summary || d.summary_pl || d.status || "OK"}`);
     }
 
-    // FIXED: Real ON <-> OFF toggle instead of hardcoded armed:true!
-    function togglePcNightAutoOff() {
+    async function togglePcNightAutoOff() {
       const nextArmed = !pcExtrasState.autoOffArmed;
-      const r = callPcIfReachable("POST", "/api/smart-plug/auto-off", { armed: nextArmed });
-      if (!r.ok) { alert("Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)."); return; }
+      const r = await callPcIfReachable("POST", "/api/smart-plug/auto-off", { armed: nextArmed }, { force: true });
+      if (!r.ok) { alert(isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires home PC connection (Wi-Fi or Tailscale)."); return; }
       try {
         const d = JSON.parse(r.body || "{}");
         pcExtrasState.autoOffArmed = d.auto_off_armed !== undefined ? Boolean(d.auto_off_armed) : nextArmed;
@@ -7858,9 +8210,9 @@
       updateAutoOffToggleUi();
       const el = document.getElementById("pc-extras-status");
       if (el) {
-        el.innerHTML = `🤖 AI: <strong>${pcExtrasState.aiStatus === 'alert' ? '🚨 ALERT!' : '✅ OK'}</strong> (${escM(pcExtrasState.aiSummary || 'OK')})<br>🔌 Gniazdko: <strong>${pcExtrasState.plugOn ? 'WŁ.' : 'WYŁ.'}</strong> • Pobór: <strong>${pcExtrasState.powerWatts.toFixed(1)} W</strong> • Auto-Off: <strong>${pcExtrasState.autoOffArmed ? 'ON' : 'OFF'}</strong>`;
+        el.innerHTML = `🤖 AI: <strong>${pcExtrasState.aiStatus === 'alert' ? '🚨 ALERT!' : '✅ OK'}</strong> (${escM(pcExtrasState.aiSummary || 'OK')})<br>🔌 Smart Plug: <strong>${pcExtrasState.plugOn ? 'ON' : 'OFF'}</strong> • ${pcExtrasState.powerWatts.toFixed(1)} W • Auto-Off: <strong>${pcExtrasState.autoOffArmed ? 'ON' : 'OFF'}</strong>`;
       }
-      Bridge.notifyUser("🔌 Smart-Gniazdko", pcExtrasState.autoOffArmed ? "🌙 Auto-Off po ostygnięciu stołu: WŁĄCZONE" : "🌙 Auto-Off: WYŁĄCZONE");
+      Bridge.notifyUser("🔌 Smart Plug", pcExtrasState.autoOffArmed ? "🌙 Auto-Off armed" : "🌙 Auto-Off disabled");
     }
 
     // --- Extended Bambu Lab MQTT Telemetry Parser (Stages, Targets, Wi-Fi, HMS, Finish Sync) ---
@@ -7897,10 +8249,10 @@
       });
     }
 
-    function pullSilentBundleFromPc() {
-      flushPendingOpsToPc();
-      const res = callPcIfReachable("GET", "/api/mobile/bundle", null);
-      if (res.ok) {
+    async function pullSilentBundleFromPc() {
+      await flushPendingOpsToPc();
+      const res = await callPcIfReachable("GET", "/api/mobile/bundle", null);
+      if (res && res.ok) {
         try {
           mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
           persist();
@@ -8101,35 +8453,42 @@
       return slots.find(x => Number(x.ams_id) === amsId && Number(x.slot_id) === slotId) || null;
     }
 
-    function syncBambuCloudNow(full = false, manualClick = false) {
+    async function syncBambuCloudNow(full = false, manualClick = false) {
+      const pl = isMobPl();
       if (!store.cloud?.token) {
-        const pcOnly = callPcIfReachable("GET", "/api/mobile/bundle", null);
-        if (pcOnly.ok) {
-          flushPendingOpsToPc();
+        const pcOnly = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: manualClick });
+        if (pcOnly && pcOnly.ok) {
+          await flushPendingOpsToPc(true);
           mergeBundleIntoStore(JSON.parse(pcOnly.body || "{}"), { fromPc: true });
           persist();
           applyMobLang(getMobLang());
-          if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", "Zsynchronizowano z domowym serwerem PC.");
+          if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", pl ? "Zsynchronizowano z domowym serwerem PC." : "Synced with home PC server.");
           return;
         }
         if (manualClick) openSettingsModal();
         return;
       }
+      const region = String(store.cloud?.region || "global").trim().toLowerCase();
+      const baseHost = region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
       const limit = full ? 100 : 30;
-      const raw = JSON.parse(Bridge.httpRequest("GET", `https://api.bambulab.com/v1/user-service/my/tasks?limit=${limit}&offset=0`, "", store.cloud.token));
-      if (!raw.ok) {
-        flushPendingOpsToPc();
-        const pcRelay = callPcIfReachable("GET", "/api/mobile/bundle", null);
-        if (pcRelay.ok) {
+      const raw = await httpAsync("GET", `${baseHost}/v1/user-service/my/tasks?limit=${limit}&offset=0`, "", store.cloud.token);
+      if (!raw || !raw.ok) {
+        await flushPendingOpsToPc(manualClick);
+        const pcRelay = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: manualClick });
+        if (pcRelay && pcRelay.ok) {
           mergeBundleIntoStore(JSON.parse(pcRelay.body || "{}"), { fromPc: true });
           persist();
           applyMobLang(getMobLang());
-          if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", "Zsynchronizowano z PC po Wi-Fi.");
+          if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", pl ? "Zsynchronizowano z PC po Wi-Fi." : "Synced with PC over Wi-Fi.");
           return;
         }
-        if (manualClick) alert("📴 " + (raw.error || "Tryb offline"));
+        if (manualClick) alert("📴 " + (raw?.error || (pl ? "Tryb offline" : "Offline mode")));
         return;
       }
+
+      // Bidirectional Cloud Filament Manager import (NEW Bambu Handy spools ONLY — never overwrites tracked spool weights!)
+      await importNewCloudSpoolsOnMobile(baseHost, store.cloud.token);
+
       const rawHits = (JSON.parse(raw.body || "{}")).hits || [];
       if (rawHits[0]?.cover) { live.cover = rawHits[0].cover; renderLive(); }
       let baseline = Number(store.cloud.baseline_task_id || 0);
@@ -8142,28 +8501,55 @@
         if (!full && tid <= baseline) return;
         if ((store.prints || []).some(p => String(p.cloud_task_id) === String(tid) || String(p.subtask_id) === String(tid))) return;
         const details = h.amsDetailMapping || [];
-        const grams = h.status === 3 ? 0 : (details.reduce((a, b) => a + Number(b.weight || 0), 0) || Number(h.weight || 0));
+        const plannedG = Number((details.reduce((a, b) => a + Number(b.weight || 0), 0) || Number(h.weight || 0)).toFixed(2));
+        const isCancelled = h.status === 3;
+        const grams = isCancelled ? 0 : plannedG;
         const breakdown = [];
-        if (tid > baseline && h.status !== 3) {
-          details.forEach(d => {
-            const w = Number(d.weight || 0);
-            if (w <= 0) return;
-            const sl = resolveCloudAmsSlot(d, effSlots);
-            const sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
-            if (sp) {
-              sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
-              const lw = Math.max(50, Number(sp.label_weight || 1000));
-              sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
-              sp.remaining_grams = sp.remaining_g;
-              deductedSpoolsMap.set(Number(sp.id), sp);
+        if (tid > baseline && !isCancelled) {
+          if (details.length > 0) {
+            details.forEach(d => {
+              const w = Number(d.weight || 0);
+              if (w <= 0) return;
+              const sl = resolveCloudAmsSlot(d, effSlots);
+              const sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
+              if (sp) {
+                sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
+                const lw = Math.max(50, Number(sp.label_weight || 1000));
+                sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
+                sp.remaining_grams = sp.remaining_g;
+                deductedSpoolsMap.set(Number(sp.id), sp);
+                breakdown.push({
+                  ams_id: sl.ams_id, slot_id: sl.slot_id, slot_label: formatSlotDisplayTitle(sl),
+                  grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)), filament_type: sp.material, color: sp.hex,
+                  spool_id: sp.id, spool_name: `${sp.brand} ${sp.material} ${sp.color_name}`,
+                  cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
+                });
+              }
+            });
+          } else if (grams > 0) {
+            // External Non-AMS Fallback: deduct from active mounted_spool_id (or external slot 255/0)!
+            let extSp = null;
+            if (store.printer?.mounted_spool_id) {
+              extSp = (store.spools || []).find(x => Number(x.id) === Number(store.printer.mounted_spool_id) && !x.archived);
+            }
+            if (!extSp) {
+              const extSl = effSlots.find(sl => Number(sl.ams_id) === 255 && sl.spool_id) || effSlots.find(sl => sl.spool_id);
+              if (extSl) extSp = (store.spools || []).find(x => Number(x.id) === Number(extSl.spool_id) && !x.archived);
+            }
+            if (extSp) {
+              extSp.weight_used = Number((Number(extSp.weight_used || 0) + grams).toFixed(2));
+              const lw = Math.max(50, Number(extSp.label_weight || 1000));
+              extSp.remaining_g = Number(Math.max(0, lw - extSp.weight_used).toFixed(1));
+              extSp.remaining_grams = extSp.remaining_g;
+              deductedSpoolsMap.set(Number(extSp.id), extSp);
               breakdown.push({
-                ams_id: sl.ams_id, slot_id: sl.slot_id, slot_label: formatSlotDisplayTitle(sl),
-                grams: Number(w.toFixed(1)), filament_type: sp.material, color: sp.hex,
-                spool_id: sp.id, spool_name: `${sp.brand} ${sp.material} ${sp.color_name}`,
-                cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
+                ams_id: 255, slot_id: 0, slot_label: "External / Mounted Spool",
+                grams: grams, planned_grams: plannedG, filament_type: extSp.material, color: extSp.hex,
+                spool_id: extSp.id, spool_name: `${extSp.brand} ${extSp.material} ${extSp.color_name}`,
+                cost_pln: Number(((grams / 1000) * Number(extSp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
               });
             }
-          });
+          }
           baseline = Math.max(baseline, tid);
           store.cloud.baseline_task_id = String(baseline);
         }
@@ -8171,9 +8557,11 @@
           id: Math.floor(Date.now() / 10) + Math.floor(Math.random() * 999),
           cloud_task_id: String(tid),
           title: h.designTitle || h.title || ("#" + tid),
-          status: h.status === 2 ? "completed" : "failed",
+          status: isCancelled ? "cancelled" : "completed",
           source: "cloud",
           filament_grams: Number(grams.toFixed(2)),
+          planned_grams: plannedG,
+          grams_deducted: !isCancelled,
           duration_seconds: Number(h.costTime || 0),
           cost_pln: Number(((grams / 1000) * (store.settings.default_cost_per_kg || 65)).toFixed(2)),
           slot_breakdown: breakdown,
@@ -8186,15 +8574,15 @@
       if (deductedSpoolsMap.size > 0 && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
         deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
       }
-      if (manualClick) { vibrateIfEnabled(); Bridge.notifyUser("☁️ Bambu Cloud", "Zsynchronizowano historię i zużycie szpul!"); }
+      if (manualClick) { vibrateIfEnabled(); Bridge.notifyUser("☁️ Bambu Cloud", pl ? "Zsynchronizowano historię i zużycie szpul!" : "Synced print history & spool usage!"); }
     }
 
-    function exportAllSlicersFromMobile() {
+    async function exportAllSlicersFromMobile() {
       const pl = isMobPl();
       const pref = document.getElementById("st-pref-slicer")?.value || store.settings?.preferred_slicer || "auto";
       if (store.settings) store.settings.preferred_slicer = pref;
-      callPcIfReachable("PATCH", "/api/settings", { preferred_slicer: pref });
-      const r = callPcIfReachable("POST", "/api/slicers/export-spools", { include_grams: true });
+      callPcIfReachable("PATCH", "/api/settings", { preferred_slicer: pref }, { force: true });
+      const r = await callPcIfReachable("POST", "/api/slicers/export-spools", { include_grams: true }, { force: true });
       if (r.ok) {
         vibrateIfEnabled();
         alert(pl ? "✅ Wyeksportowano szpule do Slicerów na PC (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!" : "✅ Exported active spools to PC Slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!");
@@ -8312,7 +8700,7 @@
       handleScannedQrPayload(rawUri);
     };
 
-    function handleScannedQrPayload(rawText) {
+    async function handleScannedQrPayload(rawText) {
       const pl = isMobPl();
       const s = String(rawText || "").trim();
       if (!s) return false;
@@ -8357,21 +8745,25 @@
           const remInp = document.getElementById("cfg-remote-url");
           if (remInp) remInp.value = tsParam;
         }
+        resetPcReachableBackoff();
         persist();
 
         const claimPath = tokParam
           ? `/api/mobile/pair-claim?t=${encodeURIComponent(tokParam)}&lang=${encodeURIComponent(getMobLang())}`
           : `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`;
-        const r = callPcIfReachable("GET", claimPath, null);
-        if (r.ok) {
+        const r = await callPcIfReachable("GET", claimPath, null, { force: true });
+        if (r && r.ok) {
           try {
             const parsed = JSON.parse(r.body || "{}");
             const bundleObj = parsed.bundle || parsed;
             if (parsed.lan_base_url) store.lan_base_url = parsed.lan_base_url;
             if (parsed.remote_base_url) store.remote_base_url = parsed.remote_base_url;
+            // Securely store user's paired Gemini API key locally on device for 4G/5G standalone AI Spool Label Scanning!
+            const pairedGeminiKey = String(parsed.gemini_api_key || bundleObj.paired_gemini_api_key || "").trim();
+            if (pairedGeminiKey) store.paired_gemini_api_key = pairedGeminiKey;
             mergeBundleIntoStore(bundleObj, { fromPc: true });
             store.has_configured_printer = true;
-            persist();
+            persist(true);
             populateSettingsModalFields();
             applyMobLang(getMobLang());
             connectMqttAuto();
@@ -8382,8 +8774,7 @@
             return true;
           } catch (_) {}
         }
-        // Fallback to standard bundle pull if token rotated
-        pullBundleFromPc();
+        await pullBundleFromPc();
         return true;
       }
 
@@ -8404,8 +8795,9 @@
           const pcInp = document.getElementById("cfg-pc-url");
           if (pcInp) pcInp.value = cleanUrl;
         }
+        resetPcReachableBackoff();
         persist();
-        pullBundleFromPc();
+        await pullBundleFromPc();
         return true;
       }
 
@@ -8413,12 +8805,11 @@
       return false;
     }
 
-    // Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint Printers!
-    function pollDirectMultiVendorLan() {
+    // 100% Non-Blocking Async Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint!
+    async function pollDirectMultiVendorLan() {
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
-      // First check if PC has live multi-vendor telemetry ready
-      const pcSt = callPcIfReachable("GET", "/api/streamdeck/status", null);
-      if (pcSt.ok) {
+      const pcSt = await callPcIfReachable("GET", "/api/streamdeck/status", null);
+      if (pcSt && pcSt.ok) {
         try {
           const d = JSON.parse(pcSt.body || "{}");
           if (d.printer) {
@@ -8446,8 +8837,8 @@
 
       try {
         if (drv === "moonraker") {
-          const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status`, "", "") || "{}");
-          if (r.ok) {
+          const r = await httpAsync("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status`, "", "");
+          if (r && r.ok) {
             const st = (JSON.parse(r.body || "{}").result || {}).status || {};
             const pst = String(st.print_stats?.state || "standby").toLowerCase();
             live.state = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
@@ -8463,8 +8854,8 @@
             renderLive();
           }
         } else if (drv === "prusalink") {
-          const r = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/api/v1/status`, "", apiKey) || "{}");
-          if (r.ok) {
+          const r = await httpAsync("GET", `http://${ip}:${port}/api/v1/status`, "", apiKey);
+          if (r && r.ok) {
             const d = JSON.parse(r.body || "{}");
             const pst = String(d.printer?.state || "IDLE").toUpperCase();
             live.state = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
@@ -8478,9 +8869,11 @@
             renderLive();
           }
         } else if (drv === "octoprint") {
-          const r1 = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/api/printer`, "", apiKey) || "{}");
-          const r2 = JSON.parse(Bridge.httpRequest("GET", `http://${ip}:${port}/api/job`, "", apiKey) || "{}");
-          if (r1.ok && r2.ok) {
+          const [r1, r2] = await Promise.all([
+            httpAsync("GET", `http://${ip}:${port}/api/printer`, "", apiKey),
+            httpAsync("GET", `http://${ip}:${port}/api/job`, "", apiKey)
+          ]);
+          if (r1 && r1.ok && r2 && r2.ok) {
             const p = JSON.parse(r1.body || "{}");
             const j = JSON.parse(r2.body || "{}");
             const fl = p.state?.flags || {};
@@ -8499,29 +8892,225 @@
       } catch (_) {}
     }
 
-    function pullBundleFromPc() {
+    async function pullBundleFromPc() {
       const pcInp = document.getElementById("cfg-pc-url");
       const remInp = document.getElementById("cfg-remote-url");
       if (pcInp?.value) store.lan_base_url = pcInp.value.trim().replace(/\/$/, "");
       if (remInp) store.remote_base_url = remInp.value.trim().replace(/\/$/, "");
+      resetPcReachableBackoff();
 
-      const allFlushed = flushPendingOpsToPc();
-      const res = callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null);
-      if (!res.ok) {
+      const allFlushed = await flushPendingOpsToPc(true);
+      const res = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: true });
+      if (!res || !res.ok) {
         alert(isMobPl() ? "Poza zasięgiem domowego PC — synchronizuję bezpośrednio z Bambu Cloud (4G/5G LTE)!" : "Home PC unreachable — syncing directly via Bambu Cloud (4G/5G LTE)!");
-        syncBambuCloudNow(false, true);
+        await syncBambuCloudNow(false, true);
         return;
       }
       mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
       if (allFlushed) store.pending_ops = [];
-      persist();
+      persist(true);
       applyMobLang(getMobLang());
       connectMqttAuto();
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      alert(isMobPl() ? "✅ SpoolPilot v8.1 — Synchronizacja z PC ukończona!" : "✅ SpoolPilot v8.1 — Synced with PC!");
+      alert(isMobPl() ? "✅ SpoolPilot v8.2 — Synchronizacja z PC ukończona!" : "✅ SpoolPilot v8.2 — Synced with PC!");
     }
+
+    // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API) ---
+    const MOB_APP_VERSION = "8.2.0";
+    let mobLatestReleaseInfo = null;
+    function parseMobSemver(v) {
+      const m = String(v || "").trim().replace(/^[vV]/, "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+      return m ? [Number(m[1] || 0), Number(m[2] || 0), Number(m[3] || 0)] : [0, 0, 0];
+    }
+    function isMobVersionNewer(latest, cur) {
+      const a = parseMobSemver(latest), b = parseMobSemver(cur);
+      for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] > b[i]; }
+      return false;
+    }
+    async function checkMobileAppUpdates(manual = false) {
+      const pl = isMobPl();
+      try {
+        let info = null;
+        const pcRes = await callPcIfReachable("GET", `/api/updater/check?force=${manual ? "true" : "false"}`, null, { force: manual });
+        if (pcRes && pcRes.ok) {
+          info = JSON.parse(pcRes.body || "{}");
+        } else {
+          const gh = await httpAsync("GET", "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/latest", "", "");
+          if (gh && gh.ok) {
+            const raw = JSON.parse(gh.body || "{}");
+            const latestVer = String(raw.tag_name || "").replace(/^[vV]/, "");
+            const apkAsset = (raw.assets || []).find(a => String(a.name || "").toLowerCase().endsWith(".apk"));
+            info = {
+              ok: true,
+              latest_version: latestVer,
+              update_available: isMobVersionNewer(latestVer, MOB_APP_VERSION),
+              html_url: raw.html_url || "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest",
+              assets: { android_apk: apkAsset ? { name: apkAsset.name, url: apkAsset.browser_download_url } : null }
+            };
+          }
+        }
+        if (info && info.ok && info.update_available && isMobVersionNewer(info.latest_version, MOB_APP_VERSION)) {
+          mobLatestReleaseInfo = info;
+          const banner = document.getElementById("mob-update-banner");
+          const txt = document.getElementById("mob-update-text");
+          if (txt) txt.textContent = pl ? `✨ Dostępna aktualizacja SpoolPilot v${info.latest_version}!` : `✨ Update Available (v${info.latest_version})`;
+          if (banner) banner.classList.remove("hidden");
+        } else if (manual) {
+          alert(pl ? `✅ Masz najnowszą wersję SpoolPilot v${MOB_APP_VERSION}.` : `✅ You are up to date (SpoolPilot v${MOB_APP_VERSION}).`);
+        }
+      } catch (_) {
+        if (manual) alert(pl ? "Nie udało się sprawdzić aktualizacji." : "Could not check for updates.");
+      }
+    }
+    function downloadLatestMobileApk() {
+      const apkUrl = mobLatestReleaseInfo?.assets?.android_apk?.url || mobLatestReleaseInfo?.html_url || "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest";
+      const apkName = mobLatestReleaseInfo?.assets?.android_apk?.name || "SpoolPilot-latest.apk";
+      if (Bridge.openExternalUrl) Bridge.openExternalUrl(apkUrl);
+      else if (Bridge.downloadBinaryToDownloads) Bridge.downloadBinaryToDownloads(apkUrl, apkName, "application/vnd.android.package-archive", false);
+    }
+    function dismissMobileUpdateBanner() {
+      document.getElementById("mob-update-banner")?.classList.add("hidden");
+    }
+
+    // --- v8.2.0 AI Spool Label & Barcode Scanner (PC + 4G/5G Direct Gemini 3 Flash Standalone!) ---
+    window.openMobileLabelScanner = function() {
+      vibrateIfEnabled();
+      const inp = document.getElementById("mob-label-scan-inp");
+      if (inp) { inp.value = ""; inp.click(); }
+    };
+
+    function compressImageToBase64(file, maxDim = 1024) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("File read failed"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Image decode failed"));
+          img.onload = () => {
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+            resolve(dataUrl.split(",")[1] || "");
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleMobileLabelPhoto(inp) {
+      const file = inp?.files?.[0];
+      if (!file) return;
+      const pl = isMobPl();
+      try {
+        const b64 = await compressImageToBase64(file, 1024);
+        let scanned = null;
+
+        // Path 1: Direct Gemini 3 Flash / 3.1 Flash Lite over 4G/5G OR Wi-Fi using locally paired key!
+        const gemKey = String(store.paired_gemini_api_key || "").trim();
+        const pcBase = getReachablePcBase();
+
+        // Try PC first when reachable via fetch multipart (if WebView can reach PC)
+        if (pcBase && !isOnMobileData()) {
+          try {
+            const fd = new FormData();
+            fd.append("file", file);
+            const resp = await fetch(pcBase + "/api/spools/scan-label", { method: "POST", body: fd });
+            if (resp.ok) {
+              const d = await resp.json();
+              if (d.ok && d.spool) scanned = d.spool;
+            }
+          } catch (_) {}
+        }
+
+        // Path 2: Standalone 4G/5G Direct Gemini 3 Flash (works in a store with PC OFF!)
+        if (!scanned && gemKey) {
+          const promptTxt = "Extract filament spool label specs as strict JSON only: {brand,material,subtype,color_name,color_hex,initial_grams,spool_tare_grams,nozzle_temp_min,nozzle_temp_max,bed_temp,diameter_mm,ean_barcode,confidence}. Convert kg to grams.";
+          const payload = JSON.stringify({
+            contents: [{ parts: [{ text: promptTxt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }],
+            generationConfig: { temperature: 0.1, maxOutputTokens: 512, responseMimeType: "application/json" }
+          });
+          for (const model of ["gemini-3-flash-preview", "gemini-3.1-flash-lite"]) {
+            const res = await httpAsync("POST", `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(gemKey)}`, payload, "");
+            if (res && res.ok) {
+              const parsed = JSON.parse(res.body || "{}");
+              const txt = (parsed.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("").trim();
+              const mObj = txt.match(/\{[\s\S]*\}/);
+              if (mObj) { scanned = JSON.parse(mObj[0]); break; }
+            }
+          }
+        }
+
+        if (!scanned) {
+          alert(pl
+            ? "⚠️ Brak klucza Gemini API lub połączenia z PC.\nSparuj telefon z PC przez Kod QR (z zapisanym kluczem Gemini w Ustawieniach AI Guard), aby skanować szpule nawet w sklepie na 4G/5G!"
+            : "⚠️ Gemini API key not paired and PC unreachable.\nPair with PC via QR Code (with Gemini API key saved in PC AI Guard Settings) to scan spool labels anywhere on 4G/5G!");
+          return;
+        }
+
+        // Pre-fill New Spool Editor modal for 1-glance verification & 1-tap Save!
+        mobTab("spools");
+        openSpoolEditorModal(null);
+        const setV = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
+        setV("se-brand", scanned.brand || "Generic");
+        setV("se-mat", scanned.material || "PLA");
+        setV("se-sub", scanned.subtype || "");
+        setV("se-col-name", scanned.color_name || "");
+        if (scanned.color_hex) setV("se-col-hex", scanned.color_hex);
+        const initG = Number(scanned.initial_grams || 1000) || 1000;
+        setV("se-label-w", initG);
+        setV("se-rem-w", initG);
+        if (scanned.spool_tare_grams) setV("se-core-w", Number(scanned.spool_tare_grams));
+        const noteBits = [];
+        if (scanned.nozzle_temp_min && scanned.nozzle_temp_max) noteBits.push(`Nozzle ${scanned.nozzle_temp_min}-${scanned.nozzle_temp_max}°C`);
+        if (scanned.bed_temp) noteBits.push(`Bed ${scanned.bed_temp}°C`);
+        if (scanned.ean_barcode) noteBits.push(`EAN: ${scanned.ean_barcode}`);
+        if (noteBits.length) setV("se-notes", noteBits.join(" • "));
+        vibrateIfEnabled();
+      } catch (err) {
+        alert("⚠️ AI Scan: " + String(err.message || err));
+      }
+    }
+
+    // --- Smooth Pull-to-Refresh Gesture with Haptic Feedback ---
+    (function initMobPullToRefresh() {
+      let startY = 0, pulling = false;
+      const ind = document.getElementById("mob-ptr-indicator");
+      window.addEventListener("touchstart", e => {
+        if (window.scrollY <= 0 && e.touches.length === 1) {
+          startY = e.touches[0].clientY;
+          pulling = true;
+        }
+      }, { passive: true });
+      window.addEventListener("touchmove", e => {
+        if (!pulling || !e.touches.length) return;
+        const dy = e.touches[0].clientY - startY;
+        if (dy > 68 && window.scrollY <= 0) {
+          if (ind) {
+            ind.textContent = isMobPl() ? "🔄 Puść, aby odświeżyć…" : "🔄 Release to refresh…";
+            ind.classList.add("show");
+          }
+        }
+      }, { passive: true });
+      window.addEventListener("touchend", () => {
+        if (pulling && ind && ind.classList.contains("show")) {
+          ind.classList.remove("show");
+          vibrateIfEnabled();
+          resetPcReachableBackoff();
+          pollDirectMultiVendorLan();
+          pollPcExtras();
+          if (store.cloud?.token) syncBambuCloudNow(false, false);
+        }
+        pulling = false;
+      }, { passive: true });
+    })();
 
     function saveCfgAndReconnect(silentAlert = false) {
       store.lan_base_url = document.getElementById("cfg-pc-url").value.trim().replace(/\/$/, "");
@@ -8663,6 +9252,7 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       if (store.cloud?.token) syncBambuCloudNow(false, false);
+      checkMobileAppUpdates(false);
     }, 1500);
     setInterval(() => {
       pollDirectMultiVendorLan();

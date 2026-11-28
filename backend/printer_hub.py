@@ -2344,12 +2344,14 @@ class PrinterHub:
                     )
 
                 final_title = parsed.title or sess.subtask_name or ("Wydruk" if is_pl else "Print job")
-                await conn.execute(
+                planned_3mf_g = round(sum(float(s.used_g or 0.0) for s in parsed.slots), 2)
+                cur_claim = await conn.execute(
                     """
                     UPDATE prints
                     SET title = ?,
                         status = ?,
                         filament_grams = ?,
+                        planned_grams = ?,
                         filament_type = ?,
                         filament_color = ?,
                         cost_pln = ?,
@@ -2362,12 +2364,13 @@ class PrinterHub:
                         grams_deducted = 1,
                         slot_breakdown_json = ?,
                         completed_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND grams_deducted = 0
                     """,
                     (
                         final_title,
                         outcome,
                         total_g,
+                        planned_3mf_g,
                         primary_type,
                         primary_col,
                         total_cost,
@@ -2383,41 +2386,42 @@ class PrinterHub:
                     ),
                 )
 
-                for entry in breakdown:
-                    sp_id = entry.get("spool_id")
-                    g_used = float(entry.get("grams") or 0.0)
-                    if sp_id and g_used > 0:
-                        await conn.execute(
-                            """
-                            UPDATE spools
-                            SET weight_used = ROUND(weight_used + ?, 2),
-                                last_used_at = ?,
-                                updated_at = datetime('now')
-                            WHERE id = ?
-                            """,
-                            (g_used, now_iso, sp_id),
-                        )
-                        await conn.execute(
-                            """
-                            INSERT INTO spool_usage_logs (
-                                spool_id, print_id, printer_id, print_title,
-                                grams_used, cost_pln, status, source, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'lan', ?)
-                            """,
-                            (sp_id, sess.print_db_id, printer_id, final_title, g_used, entry["cost_pln"], outcome, now_iso),
-                        )
-                        if low_thresh_g > 0:
-                            cur_sp = await conn.execute(
-                                "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
-                                (sp_id,),
+                if cur_claim.rowcount > 0:
+                    for entry in breakdown:
+                        sp_id = entry.get("spool_id")
+                        g_used = float(entry.get("grams") or 0.0)
+                        if sp_id and g_used > 0:
+                            await conn.execute(
+                                """
+                                UPDATE spools
+                                SET weight_used = ROUND(weight_used + ?, 2),
+                                    last_used_at = ?,
+                                    updated_at = datetime('now')
+                                WHERE id = ?
+                                """,
+                                (g_used, now_iso, sp_id),
                             )
-                            sp_after = await cur_sp.fetchone()
-                            if sp_after:
-                                rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
-                                if rem_after <= low_thresh_g:
-                                    low_spool_warnings.append(
-                                        f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
-                                    )
+                            await conn.execute(
+                                """
+                                INSERT INTO spool_usage_logs (
+                                    spool_id, print_id, printer_id, print_title,
+                                    grams_used, cost_pln, status, source, created_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'lan', ?)
+                                """,
+                                (sp_id, sess.print_db_id, printer_id, final_title, g_used, entry["cost_pln"], outcome, now_iso),
+                            )
+                            if low_thresh_g > 0:
+                                cur_sp = await conn.execute(
+                                    "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
+                                    (sp_id,),
+                                )
+                                sp_after = await cur_sp.fetchone()
+                                if sp_after:
+                                    rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
+                                    if rem_after <= low_thresh_g:
+                                        low_spool_warnings.append(
+                                            f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
+                                        )
                 logger.info("Finalized LAN/FTPS print '%s' (%s): %.2fg, %.2f", final_title, outcome, total_g, total_cost)
             else:
                 # Single-spool / Non-AMS / Moonraker / PrusaLink / OctoPrint exact mm->g deduction on finish OR cancel!
@@ -2465,12 +2469,13 @@ class PrinterHub:
                             "cost_pln": total_cost,
                         }
                     ]
-                    await conn.execute(
+                    cur_claim_single = await conn.execute(
                         """
                         UPDATE prints
                         SET title = ?,
                             status = ?,
                             filament_grams = ?,
+                            planned_grams = CASE WHEN COALESCE(planned_grams, 0) > 0 THEN planned_grams ELSE ? END,
                             filament_type = ?,
                             filament_color = ?,
                             cost_pln = ?,
@@ -2481,11 +2486,12 @@ class PrinterHub:
                             grams_deducted = 1,
                             slot_breakdown_json = ?,
                             completed_at = ?
-                        WHERE id = ?
+                        WHERE id = ? AND grams_deducted = 0
                         """,
                         (
                             final_title,
                             outcome,
+                            total_g,
                             total_g,
                             mat_type,
                             col_hex,
@@ -2499,7 +2505,7 @@ class PrinterHub:
                             sess.print_db_id,
                         ),
                     )
-                    if spool is not None:
+                    if spool is not None and cur_claim_single.rowcount > 0:
                         sp_id = int(spool["id"])
                         await conn.execute(
                             """

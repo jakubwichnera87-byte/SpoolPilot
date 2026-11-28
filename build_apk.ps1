@@ -61,6 +61,10 @@ async def export_seed():
         bundle["sanitized_seed"] = True
         bundle["has_configured_printer"] = False
         bundle["active_print_filament"] = None
+        bundle.pop("paired_gemini_api_key", None)
+        bundle.pop("gemini_api_key", None)
+        if isinstance(bundle.get("settings"), dict):
+            bundle["settings"].pop("gemini_api_key", None)
         bundle["cloud"] = {
             "token": "",
             "email": "",
@@ -182,7 +186,7 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "Step 7a failed: keytool exited with code $LASTEXITCODE" }
 }
 
-$outApk = "$appDir\dist\SpoolPilot-v8.1.1.apk"
+$outApk = "$appDir\dist\SpoolPilot-v8.2.0.apk"
 & "$bt\apksigner.bat" sign `
     --ks "$keystore" `
     --ks-pass "pass:bambuspool123" `
@@ -190,20 +194,19 @@ $outApk = "$appDir\dist\SpoolPilot-v8.1.1.apk"
     --out "$outApk" `
     "$work\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7b failed: apksigner sign exited with code $LASTEXITCODE" }
-Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.1.0.apk" -Force
-Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.0.0.apk" -Force
+Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.1.1.apk" -Force
 Copy-Item -Path "$outApk" -Destination "$appDir\dist\BambuSpool-Android.apk" -Force
 
 $verifyLines = & "$bt\apksigner.bat" verify --verbose "$outApk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7c failed: apksigner verify failed with code $LASTEXITCODE" }
 $verifyLines | Select-Object -First 8
 
-# 8. Final structural & privacy assertion on signed APK (classes.dex + sanitized seed_bundle.json)
+# 8. Final structural & privacy assertion on signed APK (classes.dex + sanitized seed_bundle.json + ZERO gemini_api_key!)
 @'
 import json, os, zipfile
 from pathlib import Path
 app_dir = Path(os.environ["PYTHONPATH"]).resolve()
-apk_path = app_dir / "dist" / "SpoolPilot-v8.1.1.apk"
+apk_path = app_dir / "dist" / "SpoolPilot-v8.2.0.apk"
 embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
 with zipfile.ZipFile(apk_path, "r") as zf:
     names = set(zf.namelist())
@@ -213,11 +216,15 @@ with zipfile.ZipFile(apk_path, "r") as zf:
     assert "assets/www/index.html" in names, "assets/www/index.html missing!"
     assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
     if not embed_creds:
-        seed = json.loads(zf.read("assets/www/seed_bundle.json").decode("utf-8"))
+        raw_seed = zf.read("assets/www/seed_bundle.json").decode("utf-8")
+        seed = json.loads(raw_seed)
         assert (seed.get("settings") or {}).get("language") == "en", "Expected default language 'en' in dist APK!"
         assert not (seed.get("cloud") or {}).get("token"), "LEAK: cloud.token present in dist APK!"
         assert not (seed.get("printer") or {}).get("access_code"), "LEAK: printer.access_code present in dist APK!"
         assert not (seed.get("printer") or {}).get("ip_address"), "LEAK: printer.ip_address present in dist APK!"
+        assert not seed.get("paired_gemini_api_key") and not seed.get("gemini_api_key"), "LEAK: gemini_api_key present in dist APK!"
+        assert not (seed.get("settings") or {}).get("gemini_api_key"), "LEAK: settings.gemini_api_key present in dist APK!"
+        assert "AIza" not in raw_seed, "LEAK: Google API key pattern (AIza...) detected in dist APK seed_bundle.json!"
 print(f"APK_INTEGRITY_VERIFIED: classes.dex={zf.getinfo('classes.dex').file_size}B, entries={len(names)}")
 '@ | & "$appDir\.venv\Scripts\python.exe" -
 if ($LASTEXITCODE -ne 0) { throw "Step 8 failed: final APK integrity/privacy assertion failed!" }

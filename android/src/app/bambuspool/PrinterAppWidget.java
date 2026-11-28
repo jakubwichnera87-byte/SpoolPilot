@@ -7,19 +7,264 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.widget.RemoteViews;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * Home Screen Widget ("BambuSpool — Drukarka 3D") showing read-only live progress %, layer, ETA, and Nozzle/Bed °C.
+ * SpoolPilot v8.2.0 Home Screen Widget 1/4: Command Center Pro (4x2)
+ * Displays large %, progress bar, job name, layer & ETA, Nozzle/Bed °C,
+ * 4 colored AMS dots (or Active Mounted Spool), AI Spaghetti Guard badge, HH:MM timestamp,
+ * plus 1-tap refresh and quick-open AI Spool Label Scanner.
  */
 public class PrinterAppWidget extends AppWidgetProvider {
 
     public static final String ACTION_WIDGET_REFRESH = "app.bambuspool.WIDGET_REFRESH";
+
+    static final class SpoolSlotSnap {
+        final String label;
+        final String material;
+        final String colorHex;
+        final int colorInt;
+        final int remainingGrams;
+        final boolean low;
+
+        SpoolSlotSnap(String label, String material, String colorHex, int colorInt, int remainingGrams, boolean low) {
+            this.label = label;
+            this.material = material;
+            this.colorHex = colorHex;
+            this.colorInt = colorInt;
+            this.remainingGrams = remainingGrams;
+            this.low = low;
+        }
+    }
+
+    static final class WidgetData {
+        boolean pl;
+        String printerName;
+        String state;
+        String stateLabel;
+        int stateColor;
+        String jobLabel;
+        String meta;
+        String etaShort;
+        int pct;
+        int barProgress;
+        double noz;
+        double bed;
+        String aiBadge;
+        int aiColor;
+        String timeHHMM;
+        List<SpoolSlotSnap> rackSpools = new ArrayList<>();
+        SpoolSlotSnap activeSpool;
+    }
+
+    static int safeParseColor(String rawHex, int fallback) {
+        if (rawHex == null || rawHex.trim().isEmpty()) return fallback;
+        String s = rawHex.trim();
+        if (!s.startsWith("#")) s = "#" + s;
+        if (s.length() > 7) s = s.substring(0, 7);
+        try {
+            return Color.parseColor(s);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    static WidgetData loadWidgetData(Context context) {
+        WidgetData d = new WidgetData();
+        JSONObject snap = MqttHelper.loadLiveSnapshot(context);
+        JSONObject store = new JSONObject();
+        try {
+            store = new JSONObject(MqttHelper.loadStoreRaw(context));
+        } catch (Exception ignored) {}
+
+        JSONObject st = store.optJSONObject("settings");
+        d.pl = st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl");
+
+        JSONObject prObj = store.optJSONObject("printer");
+        String fallbackName = (prObj != null && !prObj.optString("name", "").isEmpty())
+            ? prObj.optString("name", "SpoolPilot 3D")
+            : "SpoolPilot 3D";
+        d.printerName = snap.optString("printerName", fallbackName);
+        if (d.printerName == null || d.printerName.trim().isEmpty()) d.printerName = fallbackName;
+
+        d.state = snap.optString("state", "IDLE").toUpperCase(Locale.ROOT);
+        String job = snap.optString("job", "");
+        d.pct = Math.max(0, Math.min(100, snap.optInt("pct", 0)));
+        int layer = snap.optInt("layer", 0);
+        int totLayers = snap.optInt("totLayers", 0);
+        int eta = snap.optInt("eta", 0);
+        d.noz = snap.optDouble("noz", 0.0);
+        d.bed = snap.optDouble("bed", 0.0);
+        double coolTargetC = snap.optDouble("bedTargetCooldownC", 38.0);
+        if (coolTargetC <= 0.0) coolTargetC = 38.0;
+
+        d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+
+        if ("RUNNING".equals(d.state) || "PREPARE".equals(d.state)) {
+            d.stateLabel = ("PREPARE".equals(d.state) ? (d.pl ? "PRZYGOT." : "PREP") : (d.pl ? "DRUK" : "PRINT")) + " " + d.pct + "%";
+            d.stateColor = Color.parseColor("#4ADE80");
+            d.barProgress = d.pct;
+            d.jobLabel = job.isEmpty() ? (d.pl ? "Trwa drukowanie…" : "Printing in progress…") : job;
+            d.etaShort = eta > 0 ? (eta + "m") : "…";
+            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort;
+        } else if ("PAUSE".equals(d.state)) {
+            d.stateLabel = (d.pl ? "PAUZA " : "PAUSED ") + d.pct + "%";
+            d.stateColor = Color.parseColor("#FCD34D");
+            d.barProgress = d.pct;
+            d.jobLabel = job.isEmpty() ? (d.pl ? "Wydruk wstrzymany" : "Print paused") : job;
+            d.etaShort = eta > 0 ? (eta + "m") : "—";
+            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort;
+        } else if ("FAILED".equals(d.state)) {
+            d.stateLabel = d.pl ? "BŁĄD" : "ERROR";
+            d.stateColor = Color.parseColor("#FCA5A5");
+            d.barProgress = d.pct;
+            d.jobLabel = job.isEmpty() ? (d.pl ? "Wydruk zatrzymany" : "Print stopped / failed") : job;
+            d.etaShort = "—";
+            d.meta = (d.pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
+        } else if ("FINISH".equals(d.state)) {
+            d.etaShort = "0m";
+            if (d.bed > coolTargetC) {
+                d.stateLabel = d.pl ? "STUDZENIE" : "COOLING";
+                d.stateColor = Color.parseColor("#38BDF8");
+                d.barProgress = 100;
+                d.jobLabel = job.isEmpty() ? (d.pl ? "Ukończono — studzenie" : "Done — cooling bed") : ("✅ " + job);
+                d.meta = String.format(Locale.US, "❄️ %.0f°C → ≤%.0f°C", d.bed, coolTargetC);
+            } else {
+                d.stateLabel = d.pl ? "UKOŃCZONO ✓" : "DONE ✓";
+                d.stateColor = Color.parseColor("#4ADE80");
+                d.barProgress = 100;
+                d.jobLabel = job.isEmpty() ? (d.pl ? "Gotowa do druku" : "Ready to print") : ("✅ " + job);
+                d.meta = d.pl ? "Stół zimny • Gotowa" : "Bed cooled • Ready";
+            }
+        } else {
+            d.etaShort = "—";
+            d.stateLabel = d.pl ? "GOTOWA" : "READY";
+            d.stateColor = Color.parseColor("#4ADE80");
+            d.barProgress = 0;
+            d.jobLabel = job.isEmpty() ? (d.pl ? "Gotowa do pracy" : "Ready to print") : job;
+            d.meta = d.pl ? "Brak aktywnego druku" : "No active print";
+        }
+
+        // AI Spaghetti Guard status from synced PC store
+        JSONObject aiObj = store.optJSONObject("ai_guard");
+        String aiStatus = aiObj != null ? aiObj.optString("status", "ok").toLowerCase(Locale.ROOT) : "ok";
+        boolean aiEnabled = aiObj == null || aiObj.optBoolean("enabled", true);
+        if (!aiEnabled || "disabled".equals(aiStatus)) {
+            d.aiBadge = "🛡️ OFF";
+            d.aiColor = Color.parseColor("#8B9BB0");
+        } else if ("alert".equals(aiStatus)) {
+            d.aiBadge = "🚨 AI ALERT";
+            d.aiColor = Color.parseColor("#F87171");
+        } else if ("warning".equals(aiStatus)) {
+            d.aiBadge = "⚠️ AI WARN";
+            d.aiColor = Color.parseColor("#FBBF24");
+        } else {
+            d.aiBadge = "🛡️ OK";
+            d.aiColor = Color.parseColor("#4ADE80");
+        }
+
+        // Build 4 AMS slots or Top 4 active spools
+        JSONArray spoolsArr = store.optJSONArray("spools");
+        JSONArray slotsArr = store.optJSONArray("slots");
+        List<JSONObject> activeSpools = new ArrayList<>();
+        if (spoolsArr != null) {
+            for (int i = 0; i < spoolsArr.length(); i++) {
+                JSONObject sp = spoolsArr.optJSONObject(i);
+                if (sp != null && !sp.optBoolean("archived", false)) {
+                    activeSpools.add(sp);
+                }
+            }
+        }
+
+        int lowThresh = st != null ? st.optInt("low_spool_threshold_g", 100) : 100;
+        if (lowThresh <= 0) lowThresh = 100;
+
+        if (slotsArr != null && slotsArr.length() > 0) {
+            for (int i = 0; i < slotsArr.length() && d.rackSpools.size() < 4; i++) {
+                JSONObject sl = slotsArr.optJSONObject(i);
+                if (sl == null) continue;
+                int spId = sl.optInt("spool_id", 0);
+                if (spId <= 0) continue;
+                JSONObject sp = findSpoolById(activeSpools, spId);
+                if (sp != null) {
+                    String lbl = sl.optString("title", "S" + (d.rackSpools.size() + 1));
+                    d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
+                }
+            }
+        }
+        if (d.rackSpools.isEmpty()) {
+            for (int i = 0; i < activeSpools.size() && d.rackSpools.size() < 4; i++) {
+                JSONObject sp = activeSpools.get(i);
+                d.rackSpools.add(buildSlotSnap("#" + sp.optInt("id", i + 1), sp, lowThresh));
+            }
+        }
+
+        int mountedId = prObj != null ? prObj.optInt("mounted_spool_id", 0) : 0;
+        if (mountedId > 0) {
+            JSONObject ms = findSpoolById(activeSpools, mountedId);
+            if (ms != null) {
+                d.activeSpool = buildSlotSnap(d.pl ? "Aktywna" : "Active", ms, lowThresh);
+            }
+        }
+        if (d.activeSpool == null && !d.rackSpools.isEmpty()) {
+            d.activeSpool = d.rackSpools.get(0);
+        }
+
+        return d;
+    }
+
+    private static JSONObject findSpoolById(List<JSONObject> spools, int id) {
+        for (JSONObject sp : spools) {
+            if (sp.optInt("id", -1) == id) return sp;
+        }
+        return null;
+    }
+
+    private static SpoolSlotSnap buildSlotSnap(String label, JSONObject sp, int lowThresh) {
+        String mat = sp.optString("material", "PLA");
+        String hex = sp.optString("hex", sp.optString("color_hex", "#00AE42"));
+        double labelW = sp.optDouble("label_weight", 1000.0);
+        double usedW = sp.optDouble("weight_used", 0.0);
+        int remG = sp.has("remaining_g")
+            ? (int) Math.round(sp.optDouble("remaining_g", Math.max(0, labelW - usedW)))
+            : (int) Math.round(Math.max(0.0, labelW - usedW));
+        return new SpoolSlotSnap(
+            label,
+            mat,
+            hex,
+            safeParseColor(hex, Color.parseColor("#00AE42")),
+            Math.max(0, remG),
+            remG <= lowThresh
+        );
+    }
+
+    static PendingIntent makeOpenAppPendingIntent(Context ctx, int reqCode, String deepLinkUri) {
+        Intent i;
+        if (deepLinkUri != null && !deepLinkUri.isEmpty()) {
+            i = new Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri), ctx, MainActivity.class);
+        } else {
+            i = new Intent(ctx, MainActivity.class);
+        }
+        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(ctx, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static PendingIntent makeRefreshPendingIntent(Context ctx, int reqCode) {
+        Intent refreshIntent = new Intent(ctx, PrinterAppWidget.class);
+        refreshIntent.setAction(ACTION_WIDGET_REFRESH);
+        return PendingIntent.getBroadcast(ctx, reqCode, refreshIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -30,134 +275,80 @@ public class PrinterAppWidget extends AppWidgetProvider {
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         if (intent != null && ACTION_WIDGET_REFRESH.equals(intent.getAction())) {
-            if (!PrintProgressService.requestPushAllStatic()) {
-                try {
-                    Intent svc = new Intent(context, PrintProgressService.class);
-                    svc.setAction(PrintProgressService.ACTION_PUSHALL);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(svc);
-                    } else {
-                        context.startService(svc);
-                    }
-                } catch (Exception ignored) {}
-            }
-            updateAllWidgets(context);
+            triggerWidgetRefresh(context);
         }
+    }
+
+    public static void triggerWidgetRefresh(Context context) {
+        if (!PrintProgressService.requestPushAllStatic()) {
+            try {
+                Intent svc = new Intent(context, PrintProgressService.class);
+                svc.setAction(PrintProgressService.ACTION_PUSHALL);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(svc);
+                } else {
+                    context.startService(svc);
+                }
+            } catch (Exception ignored) {}
+        }
+        updateAllWidgets(context);
     }
 
     public static void updateAllWidgets(Context context) {
         try {
-            AppWidgetManager mgr = AppWidgetManager.getInstance(context);
-            if (mgr == null) return;
-            ComponentName cn = new ComponentName(context, PrinterAppWidget.class);
-            int[] ids = mgr.getAppWidgetIds(cn);
-            if (ids == null || ids.length == 0) return;
-
-            JSONObject snap = MqttHelper.loadLiveSnapshot(context);
-            boolean pl = false;
-            try {
-                JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(context));
-                JSONObject st = root.optJSONObject("settings");
-                if (st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl")) {
-                    pl = true;
-                }
-            } catch (Exception ignored) {}
-
-            String printerName = snap.optString("printerName", "SpoolPilot 3D");
-            String state = snap.optString("state", "IDLE").toUpperCase(Locale.ROOT);
-            String job = snap.optString("job", "");
-            int pct = snap.optInt("pct", 0);
-            int layer = snap.optInt("layer", 0);
-            int totLayers = snap.optInt("totLayers", 0);
-            int eta = snap.optInt("eta", 0);
-            double noz = snap.optDouble("noz", 0.0);
-            double bed = snap.optDouble("bed", 0.0);
-            double coolTargetC = snap.optDouble("bedTargetCooldownC", 38.0);
-            if (coolTargetC <= 0.0) coolTargetC = 38.0;
-
-            String stateLabel;
-            int stateColor = Color.parseColor("#4ADE80");
-            int barProgress;
-            String jobLabel;
-            String meta;
-
-            if ("RUNNING".equals(state) || "PREPARE".equals(state)) {
-                stateLabel = ("PREPARE".equals(state) ? (pl ? "PRZYGOT. " : "PREP ") : (pl ? "DRUK " : "PRINT ")) + pct + "%";
-                stateColor = Color.parseColor("#4ADE80");
-                barProgress = Math.max(0, Math.min(100, pct));
-                jobLabel = job.isEmpty() ? (pl ? "Trwa drukowanie…" : "Printing in progress…") : job;
-                String etaStr = eta > 0 ? ("~" + eta + " min") : (pl ? "liczę…" : "calc…");
-                meta = (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers + " • ETA " + etaStr;
-            } else if ("PAUSE".equals(state)) {
-                stateLabel = (pl ? "PAUZA " : "PAUSED ") + pct + "%";
-                stateColor = Color.parseColor("#FCD34D");
-                barProgress = Math.max(0, Math.min(100, pct));
-                jobLabel = job.isEmpty() ? (pl ? "Wydruk wstrzymany" : "Print paused") : job;
-                String etaStr = eta > 0 ? ("~" + eta + " min") : "—";
-                meta = (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers + " • ETA " + etaStr;
-            } else if ("FAILED".equals(state)) {
-                stateLabel = pl ? "BŁĄD" : "ERROR";
-                stateColor = Color.parseColor("#FCA5A5");
-                barProgress = Math.max(0, Math.min(100, pct));
-                jobLabel = job.isEmpty() ? (pl ? "Wydruk zatrzymany / błąd" : "Print stopped / failed") : job;
-                meta = (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
-            } else if ("FINISH".equals(state)) {
-                if (bed > 38.0) {
-                    stateLabel = pl ? "UKOŃCZONO ✓" : "DONE ✓";
-                    stateColor = Color.parseColor("#38BDF8");
-                    barProgress = 100;
-                    jobLabel = job.isEmpty() ? (pl ? "Wydruk ukończony — studzenie stołu" : "Print finished — cooling bed") : ("✅ " + job);
-                    meta = String.format(Locale.US, pl ? "❄️ Studzenie: %.0f°C → ≤%.0f°C" : "❄️ Cooling: %.0f°C → ≤%.0f°C", bed, coolTargetC);
-                } else {
-                    stateLabel = job.isEmpty() ? (pl ? "GOTOWA" : "READY") : (pl ? "UKOŃCZONO ✓" : "DONE ✓");
-                    stateColor = Color.parseColor("#4ADE80");
-                    barProgress = job.isEmpty() ? 0 : 100;
-                    jobLabel = job.isEmpty() ? (pl ? "Gotowa do pracy" : "Ready to print") : ("✅ " + job);
-                    meta = pl ? "Stół zimny — gotowa na kolejny druk" : "Bed cooled — ready for next print";
-                }
-            } else {
-                if (bed > 38.0) {
-                    stateLabel = String.format(Locale.US, pl ? "STUDZENIE %.0f°C" : "COOLING %.0f°C", bed);
-                    stateColor = Color.parseColor("#38BDF8");
-                    barProgress = 0;
-                    jobLabel = job.isEmpty() ? (pl ? "Studzenie stołu" : "Cooling build plate") : job;
-                    meta = pl ? "Czekam aż stół ostygnie ≤38°C" : "Waiting for bed ≤ 38°C";
-                } else {
-                    stateLabel = pl ? "GOTOWA" : "READY";
-                    stateColor = Color.parseColor("#4ADE80");
-                    barProgress = 0;
-                    jobLabel = job.isEmpty() ? (pl ? "Pilot warsztatowy (Wi-Fi / Tailscale / LTE)" : "SpoolPilot Companion (Wi-Fi / Tailscale / LTE)") : job;
-                    meta = pl ? "Stół gotowy • Brak aktywnego wydruku" : "Plate ready • No active print";
-                }
-            }
-
-            String temps = String.format(Locale.US, "🔥 %.0f°C  🛏️ %.0f°C", noz, bed);
-
-            Intent openApp = new Intent(context, MainActivity.class);
-            openApp.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent openPi = PendingIntent.getActivity(
-                context, 10, openApp, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
-
-            Intent refreshIntent = new Intent(context, PrinterAppWidget.class);
-            refreshIntent.setAction(ACTION_WIDGET_REFRESH);
-            PendingIntent refreshPi = PendingIntent.getBroadcast(
-                context, 11, refreshIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
-
-            for (int id : ids) {
-                RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_printer);
-                rv.setTextViewText(R.id.w_title, "🟢 " + printerName);
-                rv.setTextViewText(R.id.w_state, stateLabel);
-                rv.setTextColor(R.id.w_state, stateColor);
-                rv.setTextViewText(R.id.w_job, jobLabel);
-                rv.setProgressBar(R.id.w_progress, 100, barProgress, false);
-                rv.setTextViewText(R.id.w_meta, meta);
-                rv.setTextViewText(R.id.w_temps, temps);
-                rv.setOnClickPendingIntent(R.id.widget_root, openPi);
-                rv.setOnClickPendingIntent(R.id.w_refresh, refreshPi);
-                mgr.updateAppWidget(id, rv);
-            }
+            WidgetData d = loadWidgetData(context);
+            updateCommandCenterWidgets(context, d);
+            MiniPrinterWidget.updateWidgets(context, d);
+            SlimStatusWidget.updateWidgets(context, d);
+            SpoolRackWidget.updateWidgets(context, d);
         } catch (Exception ignored) {}
+    }
+
+    private static void updateCommandCenterWidgets(Context context, WidgetData d) {
+        AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+        if (mgr == null) return;
+        int[] ids = mgr.getAppWidgetIds(new ComponentName(context, PrinterAppWidget.class));
+        if (ids == null || ids.length == 0) return;
+
+        PendingIntent openPi = makeOpenAppPendingIntent(context, 10, null);
+        PendingIntent refreshPi = makeRefreshPendingIntent(context, 11);
+        PendingIntent scanPi = makeOpenAppPendingIntent(context, 12, "spoolpilot://scan");
+
+        String temps = String.format(Locale.US, "🔥 %.0f°  🛏️ %.0f°", d.noz, d.bed);
+        String activeSpoolTxt = d.activeSpool != null
+            ? (d.activeSpool.material + " " + d.activeSpool.remainingGrams + "g")
+            : (d.pl ? "Brak szpuli" : "No spool");
+
+        int[] dotIds = new int[]{R.id.w_ams_dot1, R.id.w_ams_dot2, R.id.w_ams_dot3, R.id.w_ams_dot4};
+
+        for (int id : ids) {
+            RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_printer);
+            rv.setTextViewText(R.id.w_title, "🟢 " + d.printerName);
+            rv.setTextViewText(R.id.w_state, d.stateLabel);
+            rv.setTextColor(R.id.w_state, d.stateColor);
+            rv.setTextViewText(R.id.w_job, d.jobLabel);
+            rv.setProgressBar(R.id.w_progress, 100, d.barProgress, false);
+            rv.setTextViewText(R.id.w_meta, d.meta);
+            rv.setTextViewText(R.id.w_temps, temps);
+            rv.setTextViewText(R.id.w_ai_badge, d.aiBadge);
+            rv.setTextColor(R.id.w_ai_badge, d.aiColor);
+            rv.setTextViewText(R.id.w_active_spool, activeSpoolTxt);
+            rv.setTextViewText(R.id.w_time, d.timeHHMM);
+
+            for (int k = 0; k < 4; k++) {
+                if (k < d.rackSpools.size()) {
+                    rv.setTextColor(dotIds[k], d.rackSpools.get(k).colorInt);
+                    rv.setTextViewText(dotIds[k], "●");
+                } else {
+                    rv.setTextColor(dotIds[k], Color.parseColor("#334155"));
+                    rv.setTextViewText(dotIds[k], "○");
+                }
+            }
+
+            rv.setOnClickPendingIntent(R.id.widget_root, openPi);
+            rv.setOnClickPendingIntent(R.id.w_refresh, refreshPi);
+            rv.setOnClickPendingIntent(R.id.w_scan_btn, scanPi);
+            mgr.updateAppWidget(id, rv);
+        }
     }
 }

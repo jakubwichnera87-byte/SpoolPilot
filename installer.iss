@@ -1,9 +1,9 @@
-; Inno Setup Script for SpoolPilot v8.1.1 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
+; Inno Setup Script for SpoolPilot v8.2.0 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
 
 [Setup]
 AppId={{9B4E2D1A-7C83-4F2A-A915-B4D88090A1AA}
 AppName=SpoolPilot
-AppVersion=8.1.1
+AppVersion=8.2.0
 AppPublisher=SpoolPilot Open-Source
 DefaultDirName={localappdata}\Programs\SpoolPilot
 UsePreviousAppDir=no
@@ -11,7 +11,7 @@ DefaultGroupName=SpoolPilot
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=dist
-OutputBaseFilename=SpoolPilot_Setup_v8.1.1
+OutputBaseFilename=SpoolPilot_Setup_v8.2.0
 SetupIconFile=assets\bambuspool.ico
 UninstallDisplayIcon={app}\SpoolPilot.exe
 Compression=lzma2/fast
@@ -33,8 +33,8 @@ english.StartInTray=Start minimized in system tray on &Windows startup
 polish.StartInTray=Uruchamiaj w zasobniku systemowym przy &starcie systemu Windows
 english.AutomationGroup=Automation:
 polish.AutomationGroup=Automatyzacja:
-english.LaunchNow=Launch SpoolPilot v8.1.1 now
-polish.LaunchNow=Uruchom aplikację SpoolPilot v8.1.1 teraz
+english.LaunchNow=Launch SpoolPilot v8.2.0 now
+polish.LaunchNow=Uruchom aplikację SpoolPilot v8.2.0 teraz
 english.UninstallApp=Uninstall SpoolPilot
 polish.UninstallApp=Odinstaluj SpoolPilot
 

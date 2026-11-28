@@ -1,0 +1,440 @@
+"""Multi-Color `.3mf` Pre-Flight Spool Check & 1-Click Spoolman Importer for SpoolPilot v8.2.0."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import re
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .bambu_cloud import color_distance, hex6, normalize_rgba
+from .threemf import FilamentSlotEstimate, Parsed3MF, parse_3mf_file
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> Parsed3MF:
+    """Enhance Parsed3MF with PrusaSlicer / OrcaSlicer / Creality Print G-code headers if slice_info.config is missing."""
+    if parsed.slots:
+        return parsed
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            gcodes = [n for n in zf.namelist() if n.lower().endswith(".gcode")]
+            if not gcodes:
+                return parsed
+            entry = sorted(gcodes)[0]
+            with zf.open(entry) as gf:
+                raw_bytes = gf.read(131072)
+                # Also grab tail of gcode where PrusaSlicer/OrcaSlicer writes filament summary
+                tail_bytes = b""
+                info = zf.getinfo(entry)
+                if info.file_size > 131072 and info.file_size < 50 * 1024 * 1024:
+                    full = zf.read(entry)
+                    tail_bytes = full[-65536:]
+            text = raw_bytes.decode("utf-8", errors="ignore") + "\n" + tail_bytes.decode("utf-8", errors="ignore")
+
+            grams_list: list[float] = []
+            m_fg = re.search(r";\s*filament\s+used\s*\[g\]\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
+            if m_fg:
+                for tok in re.split(r"[,;\s]+", m_fg.group(1).strip()):
+                    try:
+                        v = float(tok)
+                        if v > 0:
+                            grams_list.append(round(v, 2))
+                    except ValueError:
+                        pass
+            if not grams_list:
+                m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([\d.]+)", text, re.IGNORECASE)
+                if m_wt:
+                    grams_list = [round(float(m_wt.group(1)), 2)]
+
+            types_list: list[str] = []
+            m_ft = re.search(r";\s*filament_type\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
+            if m_ft:
+                types_list = [t.strip() for t in re.split(r"[;,]", m_ft.group(1).strip()) if t.strip()]
+
+            colors_list: list[str] = []
+            m_fc = re.search(r";\s*(?:filament_colour|extruder_colour)\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
+            if m_fc:
+                colors_list = [c.strip() for c in re.split(r"[;,]", m_fc.group(1).strip()) if c.strip()]
+
+            if grams_list:
+                slots: list[FilamentSlotEstimate] = []
+                for i, g in enumerate(grams_list):
+                    ft = types_list[i] if i < len(types_list) else (types_list[0] if types_list else "PLA")
+                    fc = colors_list[i] if i < len(colors_list) else ""
+                    slots.append(
+                        FilamentSlotEstimate(
+                            slot_id=i + 1,
+                            used_g=g,
+                            filament_type=ft,
+                            color_hex=hex6(fc) if fc else "",
+                        )
+                    )
+                parsed.slots = slots
+                parsed.total_grams = round(sum(s.used_g for s in slots), 2)
+    except Exception as exc:
+        logger.debug("3MF G-code multifilament fallback error: %s", exc)
+    return parsed
+
+
+def _materials_compatible(req_mat: str, spool_mat: str) -> bool:
+    a = (req_mat or "").strip().upper().split()[0] if (req_mat or "").strip() else ""
+    b = (spool_mat or "").strip().upper().split()[0] if (spool_mat or "").strip() else ""
+    if not a or not b:
+        return True
+    if a == b:
+        return True
+    if a.startswith(b) or b.startswith(a):
+        return True
+    return False
+
+
+def _pick_best_replacement_spool(
+    req_mat: str,
+    req_hex: str,
+    req_grams: float,
+    spools: list[dict[str, Any]],
+    exclude_ids: set[int],
+) -> dict[str, Any] | None:
+    """Suggest the closest matching shelf spool by material compatibility + RGB/ΔE color distance."""
+    best: dict[str, Any] | None = None
+    best_key: tuple[int, int, float, float] | None = None
+    for sp in spools:
+        sid = int(sp["id"])
+        if sid in exclude_ids:
+            continue
+        rem = float(sp.get("remaining_g") or 0.0)
+        mat_ok = 0 if _materials_compatible(req_mat, sp.get("material") or "") else 1
+        enough = 0 if rem >= req_grams else 1
+        dist = color_distance(req_hex, sp.get("hex") or sp.get("rgba")) if req_hex else 50.0
+        sort_key = (mat_ok, enough, dist, -rem)
+        if best_key is None or sort_key < best_key:
+            best_key = sort_key
+            best = {
+                "spool_id": sid,
+                "label": f"#{sid} {sp.get('brand', '')} {sp.get('material', '')} {sp.get('color_name', '')}".strip(),
+                "material": sp.get("material") or "PLA",
+                "color_hex": sp.get("hex") or "#CCCCCC",
+                "remaining_g": round(rem, 1),
+                "has_enough": rem >= req_grams,
+                "color_delta": round(dist, 1),
+                "material_match": mat_ok == 0,
+            }
+    return best
+
+
+def run_preflight_check_3mf(
+    file_path: Path,
+    filename: str,
+    slots_view: list[dict[str, Any]],
+    spools: list[dict[str, Any]],
+    mounted_spool_id: int | None = None,
+    wanted_plate: int | None = None,
+) -> dict[str, Any]:
+    """Compare sliced `.3mf` per-filament gram requirements against loaded AMS/mounted spools & shelf inventory."""
+    parsed = parse_3mf_file(file_path, wanted_plate=wanted_plate)
+    parsed = _parse_gcode_multifilament_fallback(file_path, parsed)
+
+    if not parsed.slots:
+        raise ValueError("No sliced filament usage found in .3mf file (slice the model first in Bambu Studio / OrcaSlicer / PrusaSlicer).")
+
+    spools_by_id = {int(s["id"]): s for s in spools}
+    # Map 1-based slicer slot_id -> loaded spool (from AMS slots or mounted_spool_id)
+    loaded_by_index: dict[int, dict[str, Any]] = {}
+    for idx, sl in enumerate(slots_view):
+        sp = sl.get("spool")
+        if sp and sp.get("id"):
+            loaded_by_index[idx + 1] = sp
+    if not loaded_by_index and mounted_spool_id and int(mounted_spool_id) in spools_by_id:
+        loaded_by_index[1] = spools_by_id[int(mounted_spool_id)]
+
+    results: list[dict[str, Any]] = []
+    shortage_count = 0
+    swap_needed_count = 0
+    ok_count = 0
+
+    for f_slot in parsed.slots:
+        req_g = round(float(f_slot.used_g or 0.0), 2)
+        req_mat = (f_slot.filament_type or "PLA").strip()
+        req_hex = f_slot.color_hex or "#CCCCCC"
+
+        loaded = loaded_by_index.get(f_slot.slot_id)
+        # If loaded slot doesn't match material/color, also check if ANY loaded AMS slot matches cleanly
+        matched_loaded = loaded
+        matched_slot_num = f_slot.slot_id if loaded else None
+        if loaded is None or not _materials_compatible(req_mat, loaded.get("material") or ""):
+            best_loaded = None
+            best_loaded_dist = 999.0
+            best_loaded_num = None
+            for l_idx, l_sp in loaded_by_index.items():
+                if not _materials_compatible(req_mat, l_sp.get("material") or ""):
+                    continue
+                d = color_distance(req_hex, l_sp.get("hex") or l_sp.get("rgba"))
+                if d < best_loaded_dist:
+                    best_loaded_dist = d
+                    best_loaded = l_sp
+                    best_loaded_num = l_idx
+            if best_loaded is not None:
+                matched_loaded = best_loaded
+                matched_slot_num = best_loaded_num
+
+        loaded_info = None
+        exclude_ids: set[int] = set()
+        if matched_loaded is not None:
+            lid = int(matched_loaded["id"])
+            exclude_ids.add(lid)
+            l_rem = float(matched_loaded.get("remaining_g") or 0.0)
+            l_mat_ok = _materials_compatible(req_mat, matched_loaded.get("material") or "")
+            loaded_info = {
+                "spool_id": lid,
+                "slot_number": matched_slot_num,
+                "label": f"#{lid} {matched_loaded.get('brand', '')} {matched_loaded.get('material', '')} {matched_loaded.get('color_name', '')}".strip(),
+                "material": matched_loaded.get("material") or "PLA",
+                "color_hex": matched_loaded.get("hex") or "#CCCCCC",
+                "remaining_g": round(l_rem, 1),
+                "material_match": l_mat_ok,
+                "color_delta": round(color_distance(req_hex, matched_loaded.get("hex") or matched_loaded.get("rgba")), 1),
+            }
+
+        replacement = _pick_best_replacement_spool(req_mat, req_hex, req_g, spools, exclude_ids)
+
+        if loaded_info and loaded_info["material_match"] and loaded_info["remaining_g"] >= req_g:
+            status = "ok"
+            shortage_g = 0.0
+            ok_count += 1
+        elif replacement and replacement["material_match"] and replacement["has_enough"]:
+            status = "swap_needed"
+            shortage_g = round(max(0.0, req_g - (loaded_info["remaining_g"] if loaded_info else 0.0)), 1)
+            swap_needed_count += 1
+        else:
+            status = "shortage"
+            avail = loaded_info["remaining_g"] if (loaded_info and loaded_info["material_match"]) else 0.0
+            shortage_g = round(max(0.0, req_g - avail), 1)
+            shortage_count += 1
+
+        results.append(
+            {
+                "slot_id": f_slot.slot_id,
+                "required_grams": req_g,
+                "material": req_mat,
+                "color_hex": req_hex,
+                "status": status,  # "ok" | "swap_needed" | "shortage"
+                "shortage_grams": shortage_g,
+                "loaded_spool": loaded_info,
+                "suggested_replacement": replacement,
+            }
+        )
+
+    ready = shortage_count == 0 and swap_needed_count == 0
+    return {
+        "ok": True,
+        "ready": ready,
+        "can_print_after_swap": shortage_count == 0,
+        "title": parsed.title or Path(filename).stem,
+        "filename": filename,
+        "plate_index": parsed.plate_index or 1,
+        "total_required_grams": round(parsed.total_grams, 2),
+        "estimated_time_sec": parsed.estimated_time_sec or 0,
+        "total_layers": parsed.total_layers or 0,
+        "ok_count": ok_count,
+        "swap_needed_count": swap_needed_count,
+        "shortage_count": shortage_count,
+        "filaments": results,
+    }
+
+
+def run_preflight_check_3mf_bytes(
+    content: bytes,
+    filename: str,
+    slots_view: list[dict[str, Any]],
+    spools: list[dict[str, Any]],
+    mounted_spool_id: int | None = None,
+    wanted_plate: int | None = None,
+) -> dict[str, Any]:
+    if not content or content[:2] != b"PK":
+        raise ValueError("Invalid .3mf file (must be a valid ZIP/.3mf archive).")
+    with tempfile.NamedTemporaryFile(suffix=".3mf", delete=False) as tf:
+        tf.write(content)
+        tmp_path = Path(tf.name)
+    try:
+        return run_preflight_check_3mf(
+            tmp_path,
+            filename,
+            slots_view=slots_view,
+            spools=spools,
+            mounted_spool_id=mounted_spool_id,
+            wanted_plate=wanted_plate,
+        )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+# --- 1-Click Spoolman Importer (Live API URL + JSON + CSV) ---
+
+
+def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    fil = raw.get("filament") if isinstance(raw.get("filament"), dict) else {}
+    vendor_obj = fil.get("vendor") if isinstance(fil.get("vendor"), dict) else {}
+
+    sm_id_raw = raw.get("id") or raw.get("spool_id") or raw.get("spoolman_id")
+    try:
+        sm_id = int(sm_id_raw) if sm_id_raw not in (None, "") else None
+    except (ValueError, TypeError):
+        sm_id = None
+
+    brand = str(
+        vendor_obj.get("name")
+        or raw.get("filament.vendor.name")
+        or raw.get("vendor")
+        or raw.get("brand")
+        or "Generic"
+    ).strip() or "Generic"
+
+    material = str(
+        fil.get("material")
+        or raw.get("filament.material")
+        or raw.get("material")
+        or "PLA"
+    ).strip() or "PLA"
+
+    fil_name = str(
+        fil.get("name")
+        or raw.get("filament.name")
+        or raw.get("color_name")
+        or raw.get("name")
+        or ""
+    ).strip()
+
+    raw_color = str(
+        fil.get("color_hex")
+        or raw.get("filament.color_hex")
+        or raw.get("color_hex")
+        or raw.get("color")
+        or "#FFFFFF"
+    ).strip()
+    rgba = normalize_rgba(raw_color)
+
+    def _f(v: Any, default: float | None = None) -> float | None:
+        if v is None or v == "":
+            return default
+        try:
+            return float(str(v).replace(",", ".").strip())
+        except (ValueError, TypeError):
+            return default
+
+    initial_w = (
+        _f(raw.get("initial_weight"))
+        or _f(fil.get("weight"))
+        or _f(raw.get("filament.weight"))
+        or 1000.0
+    )
+    if initial_w < 50.0:
+        initial_w = 1000.0
+
+    rem_w = _f(raw.get("remaining_weight"))
+    used_w_direct = _f(raw.get("used_weight"))
+    if rem_w is not None:
+        rem_w = max(0.0, rem_w)
+        if rem_w > initial_w:
+            initial_w = rem_w
+        used_w = round(max(0.0, initial_w - rem_w), 2)
+    elif used_w_direct is not None:
+        used_w = round(max(0.0, used_w_direct), 2)
+    else:
+        used_w = 0.0
+
+    tare_w = (
+        _f(raw.get("spool_weight"))
+        or _f(fil.get("spool_weight"))
+        or _f(raw.get("filament.spool_weight"))
+        or 200.0
+    )
+
+    price_total = _f(raw.get("price"))
+    if price_total is None:
+        price_total = _f(fil.get("price"))
+    if price_total is None:
+        price_total = _f(raw.get("filament.price"))
+    cost_per_kg = round((price_total / (initial_w / 1000.0)), 2) if (price_total is not None and price_total > 0) else None
+
+    archived_raw = raw.get("archived")
+    archived = 1 if str(archived_raw).strip().lower() in ("true", "1", "yes") else 0
+
+    comment = str(raw.get("comment") or raw.get("notes") or "").strip()
+    if sm_id is not None and f"Spoolman #{sm_id}" not in comment:
+        comment = f"{comment} [Spoolman #{sm_id}]".strip() if comment else f"Imported from Spoolman #{sm_id}"
+
+    return {
+        "spoolman_id": sm_id,
+        "brand": brand,
+        "material": material,
+        "subtype": "",
+        "color_name": fil_name or f"#{rgba[:6]}",
+        "rgba": rgba,
+        "label_weight": round(initial_w, 1),
+        "core_weight": round(tare_w, 1),
+        "weight_used": used_w,
+        "cost_per_kg": cost_per_kg,
+        "notes": comment,
+        "archived": archived,
+    }
+
+
+def parse_spoolman_json_bytes(content: bytes) -> list[dict[str, Any]]:
+    data = json.loads(content.decode("utf-8-sig"))
+    items = data if isinstance(data, list) else (data.get("spools") or data.get("items") or [])
+    if not isinstance(items, list):
+        raise ValueError("Expected JSON array of Spoolman spools.")
+    out = []
+    for item in items:
+        parsed = _parse_spoolman_item(item)
+        if parsed is not None:
+            out.append(parsed)
+    return out
+
+
+def parse_spoolman_csv_bytes(content: bytes) -> list[dict[str, Any]]:
+    text = content.decode("utf-8-sig")
+    sample = text[:2048]
+    delim = ";" if sample.count(";") > sample.count(",") else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delim)
+    out = []
+    for row in reader:
+        clean_row = {str(k or "").strip(): (v.strip() if isinstance(v, str) else v) for k, v in row.items()}
+        parsed = _parse_spoolman_item(clean_row)
+        if parsed is not None:
+            out.append(parsed)
+    return out
+
+
+async def fetch_spoolman_live_spools(
+    base_url: str,
+    http_client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    clean_base = (base_url or "").strip().rstrip("/")
+    if not clean_base:
+        raise ValueError("Provide a Spoolman server URL (e.g. http://192.168.1.50:7912).")
+    if not clean_base.startswith(("http://", "https://")):
+        clean_base = f"http://{clean_base}"
+    api_url = clean_base if clean_base.endswith("/api/v1/spool") else f"{clean_base}/api/v1/spool"
+
+    own_client = http_client is None
+    if own_client:
+        http_client = httpx.AsyncClient(timeout=15.0, follow_redirects=True)
+    try:
+        resp = await http_client.get(api_url, headers={"Accept": "application/json"})
+        resp.raise_for_status()
+        return parse_spoolman_json_bytes(resp.content)
+    finally:
+        if own_client and http_client is not None:
+            await http_client.aclose()

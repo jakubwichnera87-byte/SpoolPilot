@@ -3063,3 +3063,81 @@ body.gamification-off [data-lane-id="xp_quests"] {
   background: rgba(239, 68, 68, 0.14);
   color: #fecaca;
 }
+
+/* --- v8.2.0 Auto-Updater Banner, AI Label Scanner, Pre-Flight & Quick-Deduct --- */
+.updater-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(0, 174, 66, 0.18), rgba(56, 189, 248, 0.14));
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.updater-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 220px;
+}
+.updater-progress-track {
+  height: 8px;
+  min-width: 160px;
+  background: rgba(15, 23, 42, 0.8);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.updater-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #00ae42, #38bdf8);
+  transition: width 0.25s ease;
+}
+.scan-label-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px dashed rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.08);
+}
+.scan-label-strip.dragover {
+  border-color: #4ade80;
+  background: rgba(0, 174, 66, 0.15);
+}
+.quick-deduct-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  font-size: 0.78rem;
+}
+.preflight-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(12, 17, 24, 0.75);
+  border: 1px solid var(--border);
+}
+.preflight-row.ok { border-color: rgba(74, 222, 128, 0.45); }
+.preflight-row.swap_needed { border-color: rgba(245, 158, 11, 0.55); }
+.preflight-row.shortage { border-color: rgba(248, 113, 113, 0.6); background: rgba(248, 113, 113, 0.08); }

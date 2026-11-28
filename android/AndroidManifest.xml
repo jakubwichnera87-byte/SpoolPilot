@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.bambuspool"
-    android:versionCode="82"
-    android:versionName="8.1.1">
+    android:versionCode="83"
+    android:versionName="8.2.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -90,7 +90,7 @@
         <receiver
             android:name=".PrinterAppWidget"
             android:exported="true"
-            android:label="SpoolPilot — 3D Printer">
+            android:label="SpoolPilot — Command Center (4×2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="app.bambuspool.WIDGET_REFRESH" />
@@ -98,6 +98,45 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".MiniPrinterWidget"
+            android:exported="true"
+            android:label="SpoolPilot — Mini Print Tile (2×2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.bambuspool.WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_mini" />
+        </receiver>
+
+        <receiver
+            android:name=".SlimStatusWidget"
+            android:exported="true"
+            android:label="SpoolPilot — Slim Status Bar (4×1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.bambuspool.WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_slim" />
+        </receiver>
+
+        <receiver
+            android:name=".SpoolRackWidget"
+            android:exported="true"
+            android:label="SpoolPilot — AMS / Filament Rack (4×2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.bambuspool.WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_spool_rack" />
         </receiver>
     </application>
 </manifest>

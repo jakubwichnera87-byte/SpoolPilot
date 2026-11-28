@@ -42,7 +42,18 @@ logger = logging.getLogger(__name__)
 EXTERNAL_AMS_ID = 255
 EXTERNAL_SLOT_ID = 0
 
-_cloud_sync_lock = asyncio.Lock()
+_cloud_sync_locks: dict[int, asyncio.Lock] = {}
+
+
+def _get_cloud_sync_lock() -> asyncio.Lock:
+    lid = id(asyncio.get_running_loop())
+    lk = _cloud_sync_locks.get(lid)
+    if lk is None:
+        lk = asyncio.Lock()
+        _cloud_sync_locks[lid] = lk
+    return lk
+
+
 _last_sync_info: dict[str, Any] = {
     "last_sync_at": None,
     "last_ok": None,
@@ -588,7 +599,7 @@ async def sync_cloud_tasks(
       deduplicates against Bambuddy/LAN records, and safely imports pre-baseline historical tasks
       WITHOUT subtracting old historical grams from today's active spools!
     """
-    async with _cloud_sync_lock:
+    async with _get_cloud_sync_lock():
         own_conn = False
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         try:
@@ -693,7 +704,8 @@ async def sync_cloud_tasks(
 
                 title, mw_url, auto_notes = _extract_cloud_task_rich_fields(h)
                 status_code = int(h.get("status") or 2)
-                status_str = "completed" if status_code == 2 else "failed"
+                is_cancelled_cloud = status_code == 3
+                status_str = "completed" if status_code == 2 else "cancelled"
                 start_str = h.get("startTime")
                 end_str = h.get("endTime")
                 cost_time = int(float(h.get("costTime") or 0))
@@ -727,7 +739,20 @@ async def sync_cloud_tasks(
                                     existing = r
                                     break
 
-                if existing is not None and int(existing["grams_deducted"] or 0) == 1:
+                # Belt-and-suspenders: also check spool_usage_logs for existing print_id so we NEVER double-deduct!
+                already_deducted = False
+                if existing is not None:
+                    already_deducted = int(existing["grams_deducted"] or 0) == 1
+                    if not already_deducted:
+                        cur_ul = await conn.execute(
+                            "SELECT 1 FROM spool_usage_logs WHERE print_id = ? LIMIT 1",
+                            (existing["id"],),
+                        )
+                        if await cur_ul.fetchone() is not None:
+                            already_deducted = True
+                            await conn.execute("UPDATE prints SET grams_deducted = 1 WHERE id = ?", (existing["id"],))
+
+                if existing is not None and already_deducted:
                     local_dur = int(existing["duration_seconds"] or 0)
                     needs_dur_fix = local_dur < 90 and cost_time > 90
                     if (
@@ -776,6 +801,10 @@ async def sync_cloud_tasks(
                         linked_count += 1
                     continue
 
+                # If this cancelled cloud task was already recorded awaiting user quick-deduct, don't re-process it!
+                if existing is not None and existing["cloud_task_id"] == tid_str and is_cancelled_cloud:
+                    continue
+
                 ams_details = h.get("amsDetailMapping") or []
                 est_total = float(h.get("weight") or 0.0)
                 if ams_details:
@@ -783,19 +812,22 @@ async def sync_cloud_tasks(
                     if detail_sum > 0:
                         est_total = detail_sum
 
-                scale = compute_cloud_failed_scale(
-                    status_code=status_code,
-                    start_time_str=start_str,
-                    end_time_str=end_str,
-                    cost_time_sec=cost_time,
-                    est_total_grams=est_total,
-                )
+                # v8.2.0 Strict Single-Ledger Rule:
+                # When PC was OFF and Bambu Cloud reports status == 3 (Cancelled/Failed), Bambu Cloud lacks exact failure %.
+                # Record as Cancelled with 0g deducted & grams_deducted = 0 so the user can 1-tap [25%][50%][75%][Custom g]!
+                if is_cancelled_cloud:
+                    scale = 0.0
+                    effective_deduct = False
+                else:
+                    scale = 1.0
+                    effective_deduct = should_deduct_spools
 
                 breakdown: list[dict[str, Any]] = []
                 total_deducted_grams = 0.0
                 total_cost_pln = 0.0
                 primary_type = None
                 primary_color = None
+                planned_total_g = round(max(0.0, est_total), 2)
 
                 if ams_details:
                     aggregated: dict[tuple[int, int], dict[str, Any]] = {}
@@ -818,6 +850,7 @@ async def sync_cloud_tasks(
                         aggregated[key]["raw_grams"] += raw_w
 
                     for (ams_id, slot_id), info in aggregated.items():
+                        planned_slot_g = round(info["raw_grams"], 2)
                         grams = round(info["raw_grams"] * scale, 2)
                         ftype = info["filament_type"]
                         fcol = info["rgba"]
@@ -828,7 +861,7 @@ async def sync_cloud_tasks(
 
                         spool = (
                             await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
-                            if should_deduct_spools
+                            if (should_deduct_spools or is_cancelled_cloud)
                             else None
                         )
                         spool_cost_kg = (
@@ -846,6 +879,7 @@ async def sync_cloud_tasks(
                                 "slot_id": slot_id,
                                 "slot_label": format_slot_label(ams_id, slot_id, task_ams_type),
                                 "grams": grams,
+                                "planned_grams": planned_slot_g,
                                 "filament_type": ftype or (spool["material"] if spool else "PLA"),
                                 "color": hex6(fcol),
                                 "spool_id": spool["id"] if spool else None,
@@ -856,12 +890,21 @@ async def sync_cloud_tasks(
                             }
                         )
                 elif est_total > 0:
+                    # External / Non-AMS fallback: check printer.mounted_spool_id FIRST, then External Slot 255/0, then Slot 0/0!
                     grams = round(est_total * scale, 2)
-                    spool = (
-                        await resolve_spool_for_slot(conn, task_printer_id, 0, 0, None, None)
-                        if should_deduct_spools
-                        else None
-                    )
+                    spool = None
+                    if should_deduct_spools or is_cancelled_cloud:
+                        msid = None
+                        if task_printer is not None and "mounted_spool_id" in task_printer.keys() and task_printer["mounted_spool_id"]:
+                            msid = int(task_printer["mounted_spool_id"])
+                        if msid:
+                            cur_ms = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (msid,))
+                            spool = await cur_ms.fetchone()
+                        if spool is None:
+                            spool = await resolve_spool_for_slot(conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None)
+                        if spool is None:
+                            spool = await resolve_spool_for_slot(conn, task_printer_id, 0, 0, None, None)
+
                     spool_cost_kg = (
                         float(spool["cost_per_kg"])
                         if (spool is not None and spool["cost_per_kg"] is not None)
@@ -875,16 +918,17 @@ async def sync_cloud_tasks(
                         primary_color = hex6(spool["rgba"])
                     breakdown.append(
                         {
-                            "ams_id": 0,
-                            "slot_id": 0,
-                            "slot_label": "Chmura",
+                            "ams_id": EXTERNAL_AMS_ID,
+                            "slot_id": EXTERNAL_SLOT_ID,
+                            "slot_label": "External / Mounted Spool",
                             "grams": grams,
+                            "planned_grams": planned_total_g,
                             "filament_type": primary_type or "PLA",
                             "color": primary_color or "#00AE42",
                             "spool_id": spool["id"] if spool else None,
                             "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
                             if spool
-                            else "Archiwum Bambu Cloud",
+                            else "Bambu Cloud Archive",
                             "cost_pln": slot_cost,
                         }
                     )
@@ -897,6 +941,7 @@ async def sync_cloud_tasks(
                 )
                 e_kwh = round((cost_time / 3600.0) * (avg_watts / 1000.0), 3) if cost_time > 0 else 0.0
                 e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
+                mark_deducted_flag = 0 if is_cancelled_cloud else 1
 
                 if existing is not None:
                     print_id = existing["id"]
@@ -917,6 +962,7 @@ async def sync_cloud_tasks(
                             subtask_id = COALESCE(subtask_id, ?),
                             plate_index = COALESCE(plate_index, ?),
                             filament_grams = ?,
+                            planned_grams = ?,
                             filament_type = COALESCE(?, filament_type),
                             filament_color = COALESCE(?, filament_color),
                             cost_pln = ?,
@@ -926,7 +972,7 @@ async def sync_cloud_tasks(
                             thumbnail_file = COALESCE(?, thumbnail_file),
                             makerworld_url = COALESCE(?, makerworld_url),
                             notes = COALESCE(notes, ?),
-                            grams_deducted = 1,
+                            grams_deducted = ?,
                             slot_breakdown_json = ?,
                             started_at = COALESCE(started_at, ?),
                             completed_at = ?
@@ -939,6 +985,7 @@ async def sync_cloud_tasks(
                             tid_str,
                             plate_idx,
                             total_deducted_grams,
+                            planned_total_g,
                             primary_type,
                             primary_color,
                             total_cost_pln,
@@ -948,6 +995,7 @@ async def sync_cloud_tasks(
                             thumb_file,
                             mw_url,
                             auto_notes,
+                            mark_deducted_flag,
                             json.dumps(breakdown, ensure_ascii=False),
                             dt_start_iso,
                             dt_end_iso,
@@ -959,11 +1007,11 @@ async def sync_cloud_tasks(
                         """
                         INSERT INTO prints (
                             printer_id, title, filename, status, source, subtask_id, cloud_task_id,
-                            plate_index, filament_grams, filament_type, filament_color, cost_pln,
+                            plate_index, filament_grams, planned_grams, filament_type, filament_color, cost_pln,
                             energy_kwh, energy_cost_pln, duration_seconds, thumbnail_file,
                             makerworld_url, notes, grams_deducted, slot_breakdown_json,
                             started_at, completed_at
-                        ) VALUES (?, ?, ?, ?, 'cloud', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, 'cloud', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             task_printer_id,
@@ -974,6 +1022,7 @@ async def sync_cloud_tasks(
                             tid_str,
                             plate_idx,
                             total_deducted_grams,
+                            planned_total_g,
                             primary_type,
                             primary_color,
                             total_cost_pln,
@@ -983,6 +1032,7 @@ async def sync_cloud_tasks(
                             thumb_file,
                             mw_url,
                             auto_notes,
+                            mark_deducted_flag,
                             json.dumps(breakdown, ensure_ascii=False),
                             dt_start_iso,
                             dt_end_iso,
@@ -990,8 +1040,8 @@ async def sync_cloud_tasks(
                     )
                     print_id = cur.lastrowid
 
-                # Deduct grams ONLY for prints newer than baseline_id!
-                if should_deduct_spools:
+                # Deduct grams ONLY for completed prints newer than baseline_id!
+                if effective_deduct:
                     for entry in breakdown:
                         sp_id = entry.get("spool_id")
                         g_used = float(entry.get("grams") or 0.0)
@@ -1074,12 +1124,24 @@ async def sync_cloud_tasks(
                 await conn.close()
 
 
-_cloud_filament_lock = asyncio.Lock()
+_cloud_filament_locks: dict[int, asyncio.Lock] = {}
+
+
+def _get_cloud_filament_lock() -> asyncio.Lock:
+    lid = id(asyncio.get_running_loop())
+    lk = _cloud_filament_locks.get(lid)
+    if lk is None:
+        lk = asyncio.Lock()
+        _cloud_filament_locks[lid] = lk
+    return lk
+
+
 _last_filament_manager_sync: dict[str, Any] = {
     "last_sync_at": None,
     "last_ok": None,
     "updated_count": 0,
     "created_count": 0,
+    "imported_count": 0,
     "unchanged_count": 0,
     "total_cloud_spools": 0,
     "error": None,
@@ -1319,13 +1381,19 @@ async def sync_cloud_filament_manager(
     token_override: str | None = None,
     region_override: str | None = None,
 ) -> dict[str, Any]:
-    """Synchronize active BambuSpool spools with official Bambu Studio 2.09 / Bambu Handy Cloud Filament Manager!
+    """Bidirectional Hard-ID-Only sync with official Bambu Studio / Bambu Handy Cloud Filament Manager v2!
 
-    Solves AMS Lite's frozen `1000 g / 1000 g` problem by pushing real remaining grams (`netWeight`)
-    calculated by BambuSpool to `/v1/design-user-service/my/filament/v2` (`PUT` for matched spools,
-    `POST` for shelf/non-RFID spools not yet in Cloud, with strict zero-duplicate 3-pass matching).
+    v8.2.0 Bulletproof Zero-Double-Deduction Guarantees:
+    1. Hard-ID-Only Deduplication (Multi-Roll Safe!): matches spools EXCLUSIVELY by deterministic unique IDs:
+       1) cloud_spool_id -> 2) rfid_uid/tray_uid -> 3) spoolman_id note -> 4) client_uuid note -> 5) explicit "SpoolPilot #<id>" / "BambuSpool #<id>" note tag.
+       Two identical-color physical rolls with different cloud_spool_id/spoolman_id ALWAYS stay 2 separate spools!
+    2. Bidirectional New Spool Import: unknown Cloud spools (not in `deleted_cloud_spools` tombstones) are imported
+       automatically into SpoolPilot so spools scanned in Bambu Handy appear right away!
+    3. CRITICAL Single-Ledger Weight Rule: Cloud Filament Manager import NEVER overwrites `weight_used` / `remaining_grams`
+       of an already-tracked local spool! SpoolPilot's print ledger (`grams_deducted = 1`) is the single source of truth;
+       Cloud is updated (`PUT`) from local remaining grams so Android LTE + PC wakeup NEVER double-deduct!
     """
-    async with _cloud_filament_lock:
+    async with _get_cloud_filament_lock():
         own_conn = False
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         try:
@@ -1333,12 +1401,20 @@ async def sync_cloud_filament_manager(
                 conn = await get_db()
                 own_conn = True
 
-            # Ensure `cloud_spool_id` column exists safely even on pre-migration connections
+            # Ensure required columns & tombstone table exist even on pre-migration connections
             cur_cols = await conn.execute("PRAGMA table_info(spools)")
             spool_cols = {r["name"] for r in await cur_cols.fetchall()}
-            if "cloud_spool_id" not in spool_cols:
-                await conn.execute("ALTER TABLE spools ADD COLUMN cloud_spool_id INTEGER")
-                await conn.commit()
+            for col_name, col_def in (
+                ("cloud_spool_id", "INTEGER"),
+                ("spoolman_id", "INTEGER"),
+                ("client_uuid", "TEXT"),
+            ):
+                if col_name not in spool_cols:
+                    await conn.execute(f"ALTER TABLE spools ADD COLUMN {col_name} {col_def}")
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS deleted_cloud_spools (cloud_spool_id INTEGER PRIMARY KEY, deleted_at TEXT DEFAULT (datetime('now')))"
+            )
+            await conn.commit()
 
             token = (
                 token_override
@@ -1356,8 +1432,18 @@ async def sync_cloud_filament_manager(
 
             cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
             active_spools = await cur_s.fetchall()
-            if not active_spools:
-                return {"ok": True, "updated": 0, "created": 0, "unchanged": 0, "total_cloud_spools": 0}
+
+            # Load deleted tombstones + archived cloud IDs so deleted spools NEVER resurrect from Cloud!
+            cur_del = await conn.execute("SELECT cloud_spool_id FROM deleted_cloud_spools")
+            deleted_cloud_ids: set[int] = {int(r["cloud_spool_id"]) for r in await cur_del.fetchall() if r["cloud_spool_id"]}
+            cur_arch = await conn.execute("SELECT cloud_spool_id, tray_uuid, tag_uid FROM spools WHERE archived = 1")
+            archived_rfids: set[str] = set()
+            for ar in await cur_arch.fetchall():
+                if ar["cloud_spool_id"]:
+                    deleted_cloud_ids.add(int(ar["cloud_spool_id"]))
+                for rf in (_clean_cloud_rfid(ar["tray_uuid"]), _clean_cloud_rfid(ar["tag_uid"])):
+                    if rf:
+                        archived_rfids.add(rf)
 
             url = f"{_api_base(region)}/v1/design-user-service/my/filament/v2"
             async with httpx.AsyncClient(timeout=20.0) as client:
@@ -1366,9 +1452,23 @@ async def sync_cloud_filament_manager(
                 claimed_cloud_ids: set[int] = set()
                 matched_by_local_id: dict[int, dict[str, Any]] = {}
 
-                # Pass 1: Exact RFID match (`tray_uuid` or `tag_uid` == `RFID`, ignoring empty / 0000000000000000)
+                # Pass 1: Deterministic `cloud_spool_id` match
                 for sp in active_spools:
                     sid = int(sp["id"])
+                    saved_cid = int(sp["cloud_spool_id"]) if sp["cloud_spool_id"] is not None else 0
+                    if saved_cid > 0 and saved_cid in hits_by_id and saved_cid not in claimed_cloud_ids:
+                        cand_h = hits_by_id[saved_cid]
+                        local_tray = _clean_cloud_rfid(sp["tray_uuid"])
+                        cand_rfid = _clean_cloud_rfid(cand_h.get("RFID"))
+                        if not (cand_rfid and local_tray and cand_rfid != local_tray):
+                            matched_by_local_id[sid] = cand_h
+                            claimed_cloud_ids.add(saved_cid)
+
+                # Pass 2: Deterministic RFID (`tray_uuid` or `tag_uid` == `RFID`, ignoring empty / 0000000000000000)
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
                     local_rfids = {
                         r
                         for r in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"]))
@@ -1386,21 +1486,47 @@ async def sync_cloud_filament_manager(
                             claimed_cloud_ids.add(cid)
                             break
 
-                # Pass 2: Saved `cloud_spool_id` or `"BambuSpool #<id>"` note tag
+                # Pass 3: Deterministic `spoolman_id` note tag (`Spoolman #<id>`)
                 for sp in active_spools:
                     sid = int(sp["id"])
                     if sid in matched_by_local_id:
                         continue
-                    saved_cid = int(sp["cloud_spool_id"]) if sp["cloud_spool_id"] is not None else 0
-                    local_tray = _clean_cloud_rfid(sp["tray_uuid"])
-                    if saved_cid > 0 and saved_cid in hits_by_id and saved_cid not in claimed_cloud_ids:
-                        cand_h = hits_by_id[saved_cid]
-                        cand_rfid = _clean_cloud_rfid(cand_h.get("RFID"))
-                        if not (cand_rfid and local_tray and cand_rfid != local_tray):
-                            matched_by_local_id[sid] = cand_h
-                            claimed_cloud_ids.add(saved_cid)
+                    sm_id = sp["spoolman_id"] if "spoolman_id" in sp.keys() else None
+                    if sm_id is None:
+                        continue
+                    sm_pat = re.compile(rf"\bSpoolman\s*#{int(sm_id)}\b", re.IGNORECASE)
+                    for h in cloud_hits:
+                        cid = int(h["id"])
+                        if cid in claimed_cloud_ids:
                             continue
-                    note_pat = re.compile(rf"\bBambuSpool\s*#{sid}\b", re.IGNORECASE)
+                        if sm_pat.search(str(h.get("note") or "")):
+                            matched_by_local_id[sid] = h
+                            claimed_cloud_ids.add(cid)
+                            break
+
+                # Pass 4: Deterministic `client_uuid` note tag (`UUID:<uuid>`)
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
+                    c_uuid = str(sp["client_uuid"] or "").strip() if "client_uuid" in sp.keys() else ""
+                    if not c_uuid:
+                        continue
+                    for h in cloud_hits:
+                        cid = int(h["id"])
+                        if cid in claimed_cloud_ids:
+                            continue
+                        if c_uuid in str(h.get("note") or ""):
+                            matched_by_local_id[sid] = h
+                            claimed_cloud_ids.add(cid)
+                            break
+
+                # Pass 5: Explicit `"SpoolPilot #<id>"` or `"BambuSpool #<id>"` note tag
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
+                    note_pat = re.compile(rf"\b(?:SpoolPilot|BambuSpool)\s*#{sid}\b", re.IGNORECASE)
                     for h in cloud_hits:
                         cid = int(h["id"])
                         if cid in claimed_cloud_ids:
@@ -1410,44 +1536,62 @@ async def sync_cloud_filament_manager(
                             claimed_cloud_ids.add(cid)
                             break
 
-                # Pass 3: `(filamentVendor, filamentType, subtype/filamentName, close HEX color)`
-                for sp in active_spools:
-                    sid = int(sp["id"])
-                    if sid in matched_by_local_id:
+                # Bidirectional Import: Import NEW spools added in Bambu Handy / Bambu Studio Cloud
+                # (ONLY unclaimed cloud_spool_id NOT in tombstones; NEVER overwrite already-tracked local spools!)
+                imported_from_cloud = 0
+                for h in cloud_hits:
+                    cid = int(h.get("id") or 0)
+                    if cid <= 0 or cid in claimed_cloud_ids or cid in deleted_cloud_ids:
                         continue
-                    vendor, fil_type, exp_fname, _fil_id, sp_hex = _build_cloud_filament_fields(sp)
-                    sub = str(sp["subtype"] or "").strip().lower()
-                    local_rfids = {
-                        r
-                        for r in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"]))
-                        if r
-                    }
-                    best_h: dict[str, Any] | None = None
-                    best_dist = 999.0
-                    for h in cloud_hits:
-                        cid = int(h["id"])
-                        if cid in claimed_cloud_ids:
-                            continue
-                        h_rfid = _clean_cloud_rfid(h.get("RFID"))
-                        # Never merge two distinct physical RFID spools of the same color!
-                        if h_rfid and local_rfids and h_rfid not in local_rfids:
-                            continue
-                        h_vendor = str(h.get("filamentVendor") or "").strip().lower()
-                        if h_vendor != vendor.lower():
-                            continue
-                        h_type = _normalize_cloud_filament_type(h.get("filamentType"))
-                        if h_type != fil_type:
-                            continue
-                        h_fname = str(h.get("filamentName") or "").strip().lower()
-                        if sub and sub not in h_fname and h_fname != exp_fname.lower():
-                            continue
-                        dist = color_distance(sp_hex, h.get("color"))
-                        if dist <= 28.0 and dist < best_dist:
-                            best_dist = dist
-                            best_h = h
-                    if best_h is not None:
-                        matched_by_local_id[sid] = best_h
-                        claimed_cloud_ids.add(int(best_h["id"]))
+                    h_rfid = _clean_cloud_rfid(h.get("RFID"))
+                    if h_rfid and h_rfid in archived_rfids:
+                        continue
+                    # Do not import an orphaned note tag pointing to a deleted local spool ID if already claimed
+                    h_vendor = str(h.get("filamentVendor") or "Bambu Lab").strip() or "Bambu Lab"
+                    h_type = _normalize_cloud_filament_type(h.get("filamentType") or "PLA")
+                    h_fname = str(h.get("filamentName") or "").strip()
+                    h_sub = h_fname
+                    if h_sub.upper().startswith(h_type.upper()):
+                        h_sub = h_sub[len(h_type):].strip()
+                    h_rgba = normalize_rgba(h.get("color") or "#FFFFFF")
+                    tot_w = float(h.get("totalNetWeight") or 1000.0)
+                    if tot_w < 50.0:
+                        tot_w = 1000.0
+                    net_w = float(h.get("netWeight") if h.get("netWeight") is not None else tot_w)
+                    net_w = max(0.0, min(net_w, tot_w))
+                    used_w = round(max(0.0, tot_w - net_w), 2)
+                    core_w = 250.0 if "bambu" in h_vendor.lower() else 195.0
+                    h_note = str(h.get("note") or "").strip()
+                    col_name = str(h.get("colorName") or "").strip() or f"#{h_rgba[:6]}"
+                    await conn.execute(
+                        """
+                        INSERT INTO spools (
+                            brand, material, subtype, color_name, rgba,
+                            label_weight, core_weight, weight_used,
+                            tag_uid, tray_uuid, is_rfid, cloud_spool_id, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            h_vendor,
+                            h_type,
+                            h_sub,
+                            col_name,
+                            h_rgba,
+                            round(tot_w, 1),
+                            core_w,
+                            used_w,
+                            h_rfid or None,
+                            h_rfid or None,
+                            1 if h_rfid else 0,
+                            cid,
+                            h_note or "Imported from Bambu Cloud Filament Manager",
+                        ),
+                    )
+                    claimed_cloud_ids.add(cid)
+                    imported_from_cloud += 1
+
+                if imported_from_cloud > 0:
+                    await conn.commit()
 
                 updated_count = 0
                 unchanged_count = 0
@@ -1488,7 +1632,14 @@ async def sync_cloud_filament_manager(
                     else:
                         is_sup = ("support" in exp_fname.lower()) or (fil_type == "PVA")
                         orig_brand = str(sp["brand"] or "").strip()
-                        note_txt = f"BambuSpool #{sid}" + (f" ({orig_brand})" if orig_brand and orig_brand.lower() != vendor.lower() else "")
+                        note_parts = [f"SpoolPilot #{sid}"]
+                        if orig_brand and orig_brand.lower() != vendor.lower():
+                            note_parts.append(f"({orig_brand})")
+                        if "spoolman_id" in sp.keys() and sp["spoolman_id"] is not None:
+                            note_parts.append(f"Spoolman #{int(sp['spoolman_id'])}")
+                        if "client_uuid" in sp.keys() and sp["client_uuid"]:
+                            note_parts.append(f"UUID:{str(sp['client_uuid']).strip()}")
+                        note_txt = " ".join(note_parts)
                         post_body: dict[str, Any] = {
                             "createType": "manual",
                             "filamentVendor": vendor,
@@ -1505,7 +1656,6 @@ async def sync_cloud_filament_manager(
                         r_post = await client.post(url, headers=_headers(token), json=post_body)
                         if 200 <= r_post.status_code < 300:
                             created_local_ids.append(sid)
-                            # Check if POST directly returned the new cloud ID
                             try:
                                 p_data = r_post.json() if r_post.content else {}
                                 direct_id = int(p_data.get("id") or (p_data.get("data") or {}).get("id") or 0) if isinstance(p_data, dict) else 0
@@ -1524,7 +1674,7 @@ async def sync_cloud_filament_manager(
                     for sid in created_local_ids:
                         if sid in already_mapped:
                             continue
-                        note_pat = re.compile(rf"\bBambuSpool\s*#{sid}\b", re.IGNORECASE)
+                        note_pat = re.compile(rf"\b(?:SpoolPilot|BambuSpool)\s*#{sid}\b", re.IGNORECASE)
                         for h in refreshed_hits:
                             cid = int(h.get("id") or 0)
                             if cid > 0 and note_pat.search(str(h.get("note") or "")):
@@ -1536,13 +1686,14 @@ async def sync_cloud_filament_manager(
                     await conn.execute("UPDATE spools SET cloud_spool_id = ? WHERE id = ?", (cid, sid))
                 await conn.commit()
 
-            ok = len(errors) == 0 or (updated_count + len(created_local_ids) > 0)
+            ok = len(errors) == 0 or (updated_count + len(created_local_ids) + imported_from_cloud > 0)
             _last_filament_manager_sync.update(
                 {
                     "last_sync_at": now_iso,
                     "last_ok": ok,
                     "updated_count": updated_count,
                     "created_count": len(created_local_ids),
+                    "imported_count": imported_from_cloud,
                     "unchanged_count": unchanged_count,
                     "total_cloud_spools": len(cloud_hits),
                     "error": "; ".join(errors) if errors else None,
@@ -1553,8 +1704,9 @@ async def sync_cloud_filament_manager(
                 "synced_at": now_iso,
                 "updated": updated_count,
                 "created": len(created_local_ids),
+                "imported": imported_from_cloud,
                 "unchanged": unchanged_count,
-                "synced_total": updated_count + len(created_local_ids) + unchanged_count,
+                "synced_total": updated_count + len(created_local_ids) + unchanged_count + imported_from_cloud,
                 "total_cloud_spools": len(cloud_hits),
                 "errors": errors,
             }

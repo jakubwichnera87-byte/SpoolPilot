@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.1.1 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.2.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.1.1 Universal</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.2.0 Universal</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
@@ -74,6 +74,21 @@
     </header>
 
     <main class="main-content">
+      <!-- v8.2.0 Dismissible Auto-Updater Top Banner -->
+      <div id="updater-top-banner" class="updater-banner hidden">
+        <div class="updater-banner-left">
+          <span id="updater-banner-text">✨ SpoolPilot update is available!</span>
+          <div id="updater-banner-prog-wrap" class="updater-progress-track hidden">
+            <div id="updater-banner-prog-fill" class="updater-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-updater-whats-new" class="btn btn-secondary btn-sm" data-i18n="updater.whats_new">📋 What's New</button>
+          <button type="button" id="btn-updater-install-banner" class="btn btn-primary btn-sm" data-i18n="updater.update_now">⬇️ Update Now</button>
+          <button type="button" id="btn-updater-dismiss" class="btn btn-ghost btn-sm" title="Dismiss">✕</button>
+        </div>
+      </div>
+
       <!-- TAB 1: DASHBOARD, READ-ONLY LIVE TELEMETRY, AMS INVENTORY & AI SPAGHETTI GUARD -->
       <section id="tab-dashboard" class="tab-pane active">
         <div id="ai-emergency-banner" class="ai-alert-banner hidden"></div>
@@ -868,10 +883,14 @@
             <p class="muted-line" data-i18n="spools.sub">Wydrukuj naklejki QR lub zapisz linki na tagach NFC (NTAG213/215) — po przyłożeniu telefonu od razu wyskoczy okno danej szpuli!</p>
           </div>
           <div class="btn-row wrap">
-            <button type="button" id="btn-export-spools-csv" class="btn btn-secondary" data-i18n="spools.export_csv">📄 Eksport CSV</button>
-            <a href="/spools/labels" target="_blank" class="btn btn-secondary" style="text-decoration:none" data-i18n="spools.print_labels">🏷️ Drukuj naklejki QR / Lista NFC</a>
-            <button id="btn-add-spool" class="btn btn-primary" data-i18n="spools.add_btn">+ Dodaj nową szpulę</button>
+            <button type="button" id="btn-scan-spool-label" class="btn btn-secondary" data-i18n="spools.scan_label_btn">📷 Scan Spool Label (AI)</button>
+            <button type="button" id="btn-open-preflight" class="btn btn-secondary" data-i18n="preflight.open_btn">✈️ Pre-Flight .3mf</button>
+            <button type="button" id="btn-open-spoolman-import" class="btn btn-secondary" data-i18n="spoolman.import_btn">📥 Import Spoolman</button>
+            <button type="button" id="btn-export-spools-csv" class="btn btn-secondary" data-i18n="spools.export_csv">📄 Export CSV</button>
+            <a href="/spools/labels" target="_blank" class="btn btn-secondary" style="text-decoration:none" data-i18n="spools.print_labels">🏷️ Print QR Labels / NFC</a>
+            <button id="btn-add-spool" class="btn btn-primary" data-i18n="spools.add_btn">+ Add New Spool</button>
           </div>
+          <input type="file" id="inp-spool-label-file" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden" />
         </div>
         <div id="spools-csv-banner" class="csv-saved-banner hidden"></div>
         <div id="spools-shopping-list-card" class="card shopping-list-card hidden"></div>
@@ -1096,31 +1115,56 @@
             </div>
           </div>
 
+          <!-- v8.2.0 Updates & Version Card (1-Click GitHub Auto-Updater + Spoolman Migration) -->
+          <div class="card highlight-card" style="grid-column: 1 / -1">
+            <div class="card-header">
+              <div>
+                <h2 data-i18n="updater.card_title">🚀 Updates &amp; Version (GitHub Auto-Updater)</h2>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.2.0 • Ready to check GitHub Releases.</div>
+              </div>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-updater-check-now" class="btn btn-secondary btn-sm" data-i18n="updater.check_btn">🔄 Check for Updates</button>
+                <button type="button" id="btn-updater-install-set" class="btn btn-primary btn-sm hidden" data-i18n="updater.update_now">⬇️ Update Now</button>
+                <button type="button" id="btn-updater-streamdeck" class="btn btn-secondary btn-sm" data-i18n="updater.sd_btn">🎛️ Update Stream Deck Plugin</button>
+                <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">📥 Import Spoolman</button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+              <label class="checkbox-row">
+                <input type="checkbox" id="chk-auto-check-updates" checked />
+                <span data-i18n="updater.auto_chk">Automatically check GitHub Releases for new SpoolPilot updates (every 6h)</span>
+              </label>
+              <div id="updater-set-prog-wrap" class="updater-progress-track hidden" style="min-width:220px">
+                <div id="updater-set-prog-fill" class="updater-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
+          </div>
+
           <!-- Downloads: EXE, Setup.exe, Standalone APK -->
           <div class="card highlight-card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.dl_title">📱 Download Windows Installer (.exe) &amp; Android Companion v8.0 (.apk)</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.0 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard!</div>
+                <h2 data-i18n="set.dl_title">📱 Download Windows Installer (.exe) &amp; Android Companion v8.2 (.apk)</h2>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.2 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard!</div>
               </div>
             </div>
             <div class="apps-download-grid">
               <div class="app-dl-box">
-                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Live System Tray + Taskbar Progress (v8.0)</h3>
+                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Live System Tray + Taskbar Progress (v8.2)</h3>
                 <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress, Mini-HUD &amp; installer.</p>
                 <div class="btn-row wrap" style="margin-top:10px">
-                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Download SpoolPilot_Setup_v8.1.1.exe</a>
+                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Download SpoolPilot_Setup_v8.2.0.exe</a>
                   <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">💾 Database Backup (.db)</a>
                 </div>
               </div>
               <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
                 <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0;cursor:pointer" onclick="openPairPhoneModal()" alt="QR Pair" title="Click to enlarge QR Pairing &amp; APK modal" />
                 <div>
-                  <h3 data-i18n="set.apk_title">🤖 SpoolPilot Android v8.1 (QR Pairing • Multi-Vendor • Wi-Fi / Tailscale / 4G LTE + NFC)</h3>
+                  <h3 data-i18n="set.apk_title">🤖 SpoolPilot Android v8.2 (120Hz • 4 Widgets • AI Scanner • Wi-Fi / Tailscale / 4G LTE)</h3>
                   <p class="muted-line">LAN / QR: <strong id="apk-lan-url">http://localhost:8090</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
                     <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">📱 Pair Phone via QR</button>
-                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Download SpoolPilot-v8.1.1.apk</a>
+                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Download SpoolPilot-v8.2.0.apk</a>
                   </div>
                 </div>
               </div>
@@ -1703,7 +1747,14 @@
       </div>
       <form id="form-spool" class="form-stack">
         <input type="hidden" id="spool-id" />
-        <label><span data-i18n="modal.sp_catalog">🎨 Szybki wybór z katalogu kolorów (638 kolorów Bambu Lab i innych)</span>
+        <div class="scan-label-strip" id="spool-scan-dropzone">
+          <div>
+            <strong data-i18n="scanner.strip_title">📷 AI Spool Label &amp; Barcode Scanner (Gemini 3 Flash)</strong>
+            <div class="muted-line" id="spool-scan-status" data-i18n="scanner.strip_sub">Upload or drag a photo of any filament box/label to auto-fill brand, material, color, weight &amp; tare!</div>
+          </div>
+          <button type="button" id="btn-modal-scan-label" class="btn btn-primary btn-sm" data-i18n="scanner.pick_photo">📷 Scan Photo</button>
+        </div>
+        <label><span data-i18n="modal.sp_catalog">🎨 Quick pick from color catalog (638 Bambu Lab &amp; other colors)</span>
           <input type="search" id="spool-catalog-color-search" list="datalist-colors" class="input" placeholder="Scarlet Red, Ivory White, Bambu Green…" />
           <datalist id="datalist-colors"></datalist>
         </label>
@@ -1972,6 +2023,70 @@
         <div class="btn-row">
           <button type="button" id="btn-3d-open-studio" class="btn btn-primary btn-sm">🚀 Otwórz w Bambu Studio</button>
           <button type="button" class="btn btn-ghost btn-sm" data-close-modal="modal-3d-viewer" data-i18n="viewer.close">Zamknij</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Multi-Color .3mf Pre-Flight Spool Check (v8.2.0) -->
+  <div id="modal-preflight" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:680px">
+      <div class="modal-header">
+        <h3 data-i18n="preflight.modal_title">✈️ Multi-Color .3mf Pre-Flight Spool Check</h3>
+        <button class="modal-close" data-close-modal="modal-preflight">✕</button>
+      </div>
+      <div class="form-stack">
+        <p class="muted-line" data-i18n="preflight.modal_sub">Drop or choose a sliced .3mf file (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print) to verify every required filament color &amp; gram weight against your loaded AMS/mounted spools and shelf inventory BEFORE printing!</p>
+        <div class="scan-label-strip" id="preflight-dropzone">
+          <div id="preflight-file-label" class="muted-line" data-i18n="preflight.drop_hint">Drop sliced .3mf here or click to browse…</div>
+          <button type="button" id="btn-preflight-pick" class="btn btn-primary btn-sm" data-i18n="preflight.pick_btn">📂 Select .3mf File</button>
+          <input type="file" id="inp-preflight-3mf" accept=".3mf" class="hidden" />
+        </div>
+        <div id="preflight-result-box" class="form-stack"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="modal-preflight" data-i18n="viewer.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: 1-Click Spoolman Importer (v8.2.0) -->
+  <div id="modal-spoolman-import" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:560px">
+      <div class="modal-header">
+        <h3 data-i18n="spoolman.modal_title">📥 1-Click Spoolman Importer</h3>
+        <button class="modal-close" data-close-modal="modal-spoolman-import">✕</button>
+      </div>
+      <form id="form-spoolman-import" class="form-stack">
+        <p class="muted-line" data-i18n="spoolman.modal_sub">Migrate your entire Spoolman inventory via Live Server URL or exported .json / .csv file. Uses strict spoolman_id deduplication — duplicate-free and multi-roll safe!</p>
+        <label><span data-i18n="spoolman.url_lbl">Live Spoolman Server URL (optional)</span>
+          <input type="text" id="inp-spoolman-url" class="input" placeholder="http://192.168.1.50:7912" />
+        </label>
+        <label><span data-i18n="spoolman.file_lbl">Or upload Spoolman export (.json / .csv)</span>
+          <input type="file" id="inp-spoolman-file" accept=".json,.csv,application/json,text/csv" class="input" />
+        </label>
+        <div id="spoolman-import-result" class="conn-test-box hidden"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-spoolman-import" data-i18n="modal.cancel">Cancel</button>
+          <button type="submit" id="btn-spoolman-submit" class="btn btn-primary" data-i18n="spoolman.run_btn">📥 Import Spools</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Release Notes / What's New (v8.2.0) -->
+  <div id="modal-updater-notes" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:620px">
+      <div class="modal-header">
+        <h3 id="updater-notes-title">✨ SpoolPilot Update</h3>
+        <button class="modal-close" data-close-modal="modal-updater-notes">✕</button>
+      </div>
+      <div id="updater-notes-body" class="form-stack" style="max-height:55vh;overflow:auto;white-space:pre-wrap;font-size:0.86rem;line-height:1.5;background:rgba(12,17,24,0.65);padding:12px;border-radius:10px;border:1px solid var(--border)"></div>
+      <div class="modal-footer spread">
+        <a id="updater-notes-gh-link" href="https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🌐 GitHub Release ↗</a>
+        <div class="btn-row">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-updater-notes" data-i18n="viewer.close">Close</button>
+          <button type="button" id="btn-updater-install-modal" class="btn btn-primary" data-i18n="updater.update_now">⬇️ Update Now</button>
         </div>
       </div>
     </div>

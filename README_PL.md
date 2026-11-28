@@ -1,8 +1,14 @@
-# 🟢 SpoolPilot v8.1.1 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
+# 🟢 SpoolPilot v8.2.0 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
 
 > 🌐 **Języki:** 🇬🇧 **[English README (Default)](README.md)** | 🇵🇱 **Polski Przewodnik** | 📖 **[Pełna Dokumentacja Techniczna (docs/DOKUMENTACJA_PL.md)](docs/DOKUMENTACJA_PL.md)**
 
-**SpoolPilot v8.1.1** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Zawiera **30-sekundowe auto-skanowanie Wi-Fi LAN**, wbudowane mikro-poradniki konfiguracji (6 języków), natychmiastowy przełącznik **AI Spaghetti Guard ON/OFF + tester klucza Gemini API**, pełny **import/eksport kopii `.db`/`.zip`/`.json` (PC ↔ Android)**, **parowanie telefonu 1 skanem QR** oraz oficjalną wtyczkę **Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`)** na zunifikowanym porcie `8090`:
+**SpoolPilot v8.2.0** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Nowości w **v8.2.0**:
+- **⚡ Przebudowa Androida pod 120 Hz (Zero Lagów):** 100% asynchroniczne zapytania sieciowe (`ExecutorService` + `httpAsync`, 0 synchronicznych blokad UI), debounced `saveStateAsync`, leniwe renderowanie zakładek, paginacja list (25 + „Załaduj więcej”), 5-ikonowy dolny pasek nawigacji, pływający przycisk `📷` FAB oraz Pull-to-Refresh!
+- **🔒 Kuloodporna 4-Kierunkowa Synchronizacja Szpul (Zero Podwójnego Odliczania):** Jedna księga gramów (`grams_deducted = 1`), dopasowanie wyłącznie po twardych ID (`cloud_spool_id`, `RFID`, `spoolman_id`, `client_uuid`), dwukierunkowy import nowych szpul z **Bambu Handy**, tombstony usuniętych szpul, 1-klik `[25%][50%][75%][Własne g]` dla przerwanych wydruków oraz idempotentna kolejka offline (`op_id` + strażnik znaczników czasu).
+- **🚀 Wbudowany 1-Klik Auto-Updater GitHub (PC + Android + Stream Deck):** Bezpieczna biała lista domen, blokada podczas aktywnego druku, automatyczny backup `.zip` bazy przed aktualizacją oraz cichy instalator Windows.
+- **📷 Skaner Etykiet i Kodów Kreskowych AI (Gemini 3 Flash — PC i 4G/5G bez PC):** Zrób zdjęcie pudełka lub etykiety szpuli (nawet w sklepie na 4G/5G z wyłączonym PC!) — AI uzupełni producenta, materiał, kolor, wagę i tarę z katalogu!
+- **✈️ Kontrola Przed Drukiem `.3mf` (Pre-Flight) i 1-Klik Importer Spoolman:** Sprawdzaj zapas gramów wszystkich kolorów w `.3mf` przed drukiem z podpowiedzią najbliższego zamiennika z półki, oraz migruj całą bazę ze **Spoolman** (URL lub `.json`/`.csv`) bez duplikatów!
+- **📱 Galeria 4 Widżetów Ekranu Głównego Androida:** `4×2` Command Center Pro (kropki AMS + status AI Guard + skrót skanera), `2×2` Mini Print Tile, `4×1` Slim Status Bar oraz `4×2` AMS / Filament Rack!
 
 ## ⚡ 30-Sekundowy Przewodnik Podłączenia Drukarki
 
