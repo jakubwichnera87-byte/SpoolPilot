@@ -233,6 +233,20 @@ def build_streamdeck_plugin(output_path: Path = OUTPUT_ARCHIVE) -> Path:
 
 
 if __name__ == "__main__":
-    built = build_streamdeck_plugin()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build & verify the SpoolPilot Elgato Stream Deck SDK v2 plugin.")
+    parser.add_argument("--output", type=Path, default=None, help="Custom output .streamDeckPlugin path")
+    parser.add_argument("--alpha", action="store_true", help="Build rolling alpha artifact (dist/SpoolPilot-StreamDeck-alpha.streamDeckPlugin)")
+    args = parser.parse_args()
+
+    if args.output is not None:
+        target_out = args.output
+    elif args.alpha:
+        target_out = DIST_DIR / "SpoolPilot-StreamDeck-alpha.streamDeckPlugin"
+    else:
+        target_out = OUTPUT_ARCHIVE
+
+    built = build_streamdeck_plugin(output_path=target_out)
     size_kb = round(built.stat().st_size / 1024.0, 1)
     print(f"Built & verified Elgato Stream Deck package: {built} ({size_kb} KB)")

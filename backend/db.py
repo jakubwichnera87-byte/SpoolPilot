@@ -463,6 +463,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
 DEFAULT_SETTINGS: dict[str, str] = {
     "language": "en",
     "auto_check_updates": "true",
+    "update_channel": "stable",
     "preferred_slicer": "auto",
     "export_all_slicers": "true",
     "default_cost_per_kg": "60.0",

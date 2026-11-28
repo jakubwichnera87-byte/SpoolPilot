@@ -48,7 +48,7 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
 
-            <!-- Android System Share Sheet ("Udostępnij link modelu 3D -> BambuSpool") -->
+            <!-- Android System Share Sheet ("Share 3D model link -> SpoolPilot") -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -12,16 +12,19 @@ Security & Print-Safety Guardrails:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import posixpath
 import re
 import subprocess
+import sys
 import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 
@@ -31,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 GITHUB_REPO = "jakubwichnera87-byte/SpoolPilot"
 GITHUB_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_ALPHA_TAG_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/alpha-latest"
+GITHUB_RELEASES_LIST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
 CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
 
 ALLOWED_URL_PREFIXES = (
@@ -38,9 +43,9 @@ ALLOWED_URL_PREFIXES = (
     "https://objects.githubusercontent.com/",
 )
 
-_release_cache: dict[str, Any] = {
-    "fetched_at": 0.0,
-    "data": None,
+_release_cache: dict[str, dict[str, Any]] = {
+    "stable": {"fetched_at": 0.0, "data": None},
+    "alpha": {"fetched_at": 0.0, "data": None},
 }
 
 _updater_state: dict[str, Any] = {
@@ -58,6 +63,85 @@ _updater_state: dict[str, Any] = {
     "error": None,
     "updated_at": None,
 }
+
+
+def normalize_channel(channel: str | None) -> str:
+    return "alpha" if str(channel or "").strip().lower() == "alpha" else "stable"
+
+
+def clear_release_cache() -> None:
+    for key in ("stable", "alpha"):
+        _release_cache[key] = {"fetched_at": 0.0, "data": None}
+
+
+def get_installed_build_info(current_version: str, base_dir: Path | None = None) -> dict[str, str]:
+    """Read optional build_info.json packaged into alpha/cloud builds, falling back to stable defaults."""
+    candidates: list[Path] = []
+    if base_dir is not None:
+        candidates.append(Path(base_dir) / "build_info.json")
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "build_info.json")
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates.append(repo_root / "build_info.json")
+    candidates.append(Path(__file__).resolve().parent / "build_info.json")
+
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                raw = json.loads(cand.read_text(encoding="utf-8-sig"))
+                if isinstance(raw, dict):
+                    return {
+                        "version": str(raw.get("version") or current_version).strip(),
+                        "channel": normalize_channel(raw.get("channel")),
+                        "commit_sha": str(raw.get("commit_sha") or raw.get("build_sha") or "").strip().lower()[:12],
+                        "built_at": str(raw.get("built_at") or "").strip(),
+                    }
+        except Exception as exc:
+            logger.debug("Ignoring unreadable build_info.json at %s: %s", cand, exc)
+
+    return {
+        "version": str(current_version),
+        "channel": "stable",
+        "commit_sha": "",
+        "built_at": "",
+    }
+
+
+def extract_build_sha(raw_release: dict[str, Any]) -> str:
+    """Extract short commit SHA from release body/name (e.g. `Build SHA: `abc1234`` or `**Build SHA:** `abc1234``)."""
+    body = str(raw_release.get("body") or "")
+    name = str(raw_release.get("name") or "")
+    for text in (body, name):
+        for pat in (
+            r"Build\s+SHA[*:\s`]+([0-9a-fA-F]{7,40})\b",
+            r"commit(?:_sha)?[*:\s=`]+([0-9a-fA-F]{7,40})\b",
+            r"\bsha\s*[:=][*\s`]*([0-9a-fA-F]{7,40})\b",
+        ):
+            m = re.search(pat, text, flags=re.IGNORECASE)
+            if m:
+                return m.group(1).lower()[:12]
+    target = str(raw_release.get("target_commitish") or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{7,40}", target):
+        return target.lower()[:12]
+    return ""
+
+
+def _parse_iso_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
 
 
 def parse_semver(ver: str | None) -> tuple[int, int, int]:
@@ -79,14 +163,68 @@ def is_allowed_download_url(url: str | None) -> bool:
     if not url or not isinstance(url, str):
         return False
     clean = url.strip()
-    if not clean.startswith("https://"):
+    if not clean or not clean.startswith("https://"):
         return False
-    parsed = urlparse(clean)
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch in (" ", "\\") for ch in clean):
+        return False
+
+    try:
+        parsed = urlparse(clean)
+        port = parsed.port
+    except ValueError:
+        return False
+
     if parsed.scheme != "https" or not parsed.netloc:
         return False
-    if any(clean.startswith(pref) for pref in ALLOWED_URL_PREFIXES):
-        return True
-    return False
+    if parsed.username is not None or parsed.password is not None or port is not None:
+        return False
+
+    host = (parsed.hostname or "").lower()
+    if host not in ("github.com", "objects.githubusercontent.com"):
+        return False
+    if parsed.netloc.lower() != host:
+        return False
+
+    raw_path = parsed.path or ""
+    if not raw_path.startswith("/"):
+        return False
+
+    decoded_once = unquote(raw_path)
+    decoded_twice = unquote(decoded_once)
+    for candidate_path in (raw_path, decoded_once, decoded_twice):
+        if "\\" in candidate_path or "//" in candidate_path:
+            return False
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in candidate_path):
+            return False
+        segments = candidate_path.split("/")
+        if any(seg in (".", "..") for seg in segments):
+            return False
+
+    norm_path = posixpath.normpath(decoded_once)
+    if not norm_path.startswith("/") or ".." in norm_path.split("/"):
+        return False
+
+    if host == "github.com":
+        required_prefix = f"/{GITHUB_REPO}/releases/"
+        return norm_path.startswith(required_prefix) and len(norm_path) > len(required_prefix)
+
+    # host == "objects.githubusercontent.com"
+    return len(norm_path) > 1
+
+
+def _resolve_download_target(dl_dir: Path, raw_name: str | None) -> tuple[str, Path]:
+    """Sanitize an update asset filename and guarantee the target stays strictly inside dl_dir."""
+    cleaned = str(raw_name or "").strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
+        raise ValueError(f"Unsafe update asset filename rejected: {raw_name!r}")
+    safe_name = Path(cleaned).name
+    if not safe_name or safe_name in (".", "..") or safe_name != cleaned:
+        raise ValueError(f"Unsafe update asset filename rejected: {raw_name!r}")
+    dl_root = dl_dir.resolve()
+    dest_path = (dl_root / safe_name).resolve()
+    if not dest_path.is_relative_to(dl_root) or dest_path == dl_root:
+        raise ValueError(f"Download target escapes downloads directory: {raw_name!r}")
+    return safe_name, dest_path
 
 
 def get_updater_status() -> dict[str, Any]:
@@ -98,10 +236,60 @@ def _set_status(**kwargs: Any) -> None:
     _updater_state["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _extract_release_assets(raw_release: dict[str, Any], current_version: str) -> dict[str, Any]:
+def _compute_channel_update_flags(
+    *,
+    channel: str,
+    latest_ver: str,
+    current_version: str,
+    build_sha: str,
+    published_at: str,
+    installed_sha: str,
+    installed_built_at: str,
+    installed_channel: str,
+) -> tuple[bool, bool]:
+    norm_ch = normalize_channel(channel)
+    inst_ch = normalize_channel(installed_channel)
+
+    if norm_ch == "stable":
+        if inst_ch == "alpha":
+            return True, True
+        return is_newer_version(latest_ver, current_version), False
+
+    # Alpha channel comparison:
+    if inst_ch != "alpha":
+        return True, False
+    if build_sha and installed_sha:
+        a = build_sha.lower()
+        b = installed_sha.lower()
+        cmp_len = min(len(a), len(b), 12)
+        if cmp_len >= 7:
+            return (a[:cmp_len] != b[:cmp_len]), False
+        return (a != b), False
+    if published_at and installed_built_at:
+        pub_dt = _parse_iso_dt(published_at)
+        inst_dt = _parse_iso_dt(installed_built_at)
+        if pub_dt is not None and inst_dt is not None:
+            return (pub_dt > inst_dt), False
+        return (published_at > installed_built_at), False
+    return bool(build_sha or published_at), False
+
+
+def _extract_release_assets(
+    raw_release: dict[str, Any],
+    current_version: str,
+    *,
+    channel: str = "stable",
+    installed_sha: str = "",
+    installed_built_at: str = "",
+    installed_channel: str = "stable",
+) -> dict[str, Any]:
+    norm_ch = normalize_channel(channel)
+    inst_ch = normalize_channel(installed_channel)
     tag = str(raw_release.get("tag_name") or "").strip()
-    latest_ver = tag.lstrip("vV") or "0.0.0"
-    assets_raw = raw_release.get("assets") or []
+    latest_ver = tag.lstrip("vV") or ("alpha-latest" if norm_ch == "alpha" else "0.0.0")
+    assets_raw = raw_release.get("assets")
+    if not isinstance(assets_raw, list):
+        assets_raw = []
 
     windows_exe: dict[str, Any] | None = None
     android_apk: dict[str, Any] | None = None
@@ -112,8 +300,23 @@ def _extract_release_assets(raw_release: dict[str, Any], current_version: str) -
             continue
         name = str(a.get("name") or "").strip()
         dl_url = str(a.get("browser_download_url") or "").strip()
-        size_b = int(a.get("size") or 0)
-        if not name or not is_allowed_download_url(dl_url):
+        raw_size = a.get("size")
+        if isinstance(raw_size, bool):
+            size_b = 0
+        else:
+            try:
+                size_b = max(0, int(raw_size or 0))
+            except (TypeError, ValueError):
+                size_b = 0
+        if (
+            not name
+            or "/" in name
+            or "\\" in name
+            or "\x00" in name
+            or name in (".", "..")
+            or Path(name).name != name
+            or not is_allowed_download_url(dl_url)
+        ):
             continue
         low = name.lower()
         entry = {
@@ -122,23 +325,50 @@ def _extract_release_assets(raw_release: dict[str, Any], current_version: str) -
             "size_bytes": size_b,
             "size_mb": round(size_b / (1024 * 1024), 2) if size_b > 0 else 0.0,
         }
-        if low.startswith("spoolpilot_setup_v") and low.endswith(".exe"):
+        if low.startswith("spoolpilot_setup_") and low.endswith(".exe"):
             windows_exe = entry
-        elif low.startswith("spoolpilot-v") and low.endswith(".apk"):
+        elif low.startswith("spoolpilot-") and low.endswith(".apk"):
             android_apk = entry
-        elif low.startswith("spoolpilot-streamdeck-v") and low.endswith(".streamdeckplugin"):
+        elif low.startswith("spoolpilot-streamdeck-") and low.endswith(".streamdeckplugin"):
             streamdeck_plugin = entry
+
+    is_prerelease = bool(raw_release.get("prerelease", False))
+    build_sha = extract_build_sha(raw_release)
+    published_at = str(raw_release.get("published_at") or "")
+    update_available, switch_to_stable = _compute_channel_update_flags(
+        channel=norm_ch,
+        latest_ver=latest_ver,
+        current_version=current_version,
+        build_sha=build_sha,
+        published_at=published_at,
+        installed_sha=installed_sha,
+        installed_built_at=installed_built_at,
+        installed_channel=inst_ch,
+    )
+    default_html_url = (
+        f"https://github.com/{GITHUB_REPO}/releases/tag/alpha-latest"
+        if norm_ch == "alpha"
+        else f"https://github.com/{GITHUB_REPO}/releases/latest"
+    )
+    html_url = str(raw_release.get("html_url") or default_html_url)
 
     return {
         "ok": True,
         "current_version": current_version,
         "latest_version": latest_ver,
-        "tag_name": tag or f"v{latest_ver}",
-        "update_available": is_newer_version(latest_ver, current_version),
-        "release_name": str(raw_release.get("name") or f"SpoolPilot v{latest_ver}"),
+        "tag_name": tag or (f"v{latest_ver}" if norm_ch == "stable" else "alpha-latest"),
+        "update_available": update_available,
+        "update_channel": norm_ch,
+        "is_prerelease": is_prerelease,
+        "build_sha": build_sha,
+        "installed_sha": installed_sha,
+        "installed_channel": inst_ch,
+        "switch_to_stable_available": switch_to_stable,
+        "release_name": str(raw_release.get("name") or f"SpoolPilot {tag or latest_ver}"),
         "release_notes": str(raw_release.get("body") or ""),
-        "html_url": str(raw_release.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"),
-        "published_at": str(raw_release.get("published_at") or ""),
+        "html_url": html_url,
+        "release_url": html_url,
+        "published_at": published_at,
         "assets": {
             "windows_exe": windows_exe,
             "android_apk": android_apk,
@@ -151,17 +381,48 @@ def _extract_release_assets(raw_release: dict[str, Any], current_version: str) -
 async def check_for_updates(
     current_version: str,
     force: bool = False,
+    channel: str = "stable",
+    installed_sha: str | None = None,
+    installed_built_at: str | None = None,
+    installed_channel: str | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
+    norm_ch = normalize_channel(channel)
+    if installed_sha is None or installed_built_at is None or installed_channel is None:
+        bi = get_installed_build_info(current_version)
+        if installed_sha is None:
+            installed_sha = bi["commit_sha"]
+        if installed_built_at is None:
+            installed_built_at = bi["built_at"]
+        if installed_channel is None:
+            installed_channel = bi["channel"]
+    inst_ch = normalize_channel(installed_channel)
+    inst_sha = str(installed_sha or "").strip().lower()[:12]
+    inst_built = str(installed_built_at or "").strip()
+
     now_mono = time.monotonic()
+    ch_cache = _release_cache[norm_ch]
     if (
         not force
-        and _release_cache["data"] is not None
-        and (now_mono - float(_release_cache["fetched_at"])) < CACHE_TTL_SECONDS
+        and ch_cache["data"] is not None
+        and (now_mono - float(ch_cache["fetched_at"])) < CACHE_TTL_SECONDS
     ):
-        cached = dict(_release_cache["data"])
+        cached = dict(ch_cache["data"])
         cached["current_version"] = current_version
-        cached["update_available"] = is_newer_version(cached.get("latest_version"), current_version)
+        cached["installed_sha"] = inst_sha
+        cached["installed_channel"] = inst_ch
+        upd_avail, switch_stable = _compute_channel_update_flags(
+            channel=norm_ch,
+            latest_ver=str(cached.get("latest_version") or ""),
+            current_version=current_version,
+            build_sha=str(cached.get("build_sha") or ""),
+            published_at=str(cached.get("published_at") or ""),
+            installed_sha=inst_sha,
+            installed_built_at=inst_built,
+            installed_channel=inst_ch,
+        )
+        cached["update_available"] = upd_avail
+        cached["switch_to_stable_available"] = switch_stable
         cached["cached"] = True
         return cached
 
@@ -173,18 +434,113 @@ async def check_for_updates(
     if own_client:
         http_client = httpx.AsyncClient(timeout=12.0, follow_redirects=True)
     try:
-        resp = await http_client.get(GITHUB_LATEST_API, headers=headers)
-        if resp.status_code != 200:
+        raw_release: dict[str, Any] | None = None
+        if norm_ch == "stable":
+            resp = await http_client.get(GITHUB_LATEST_API, headers=headers)
+            if resp.status_code != 200:
+                return {
+                    "ok": False,
+                    "current_version": current_version,
+                    "update_available": False,
+                    "update_channel": norm_ch,
+                    "is_prerelease": False,
+                    "build_sha": "",
+                    "installed_sha": inst_sha,
+                    "installed_channel": inst_ch,
+                    "switch_to_stable_available": False,
+                    "error": f"GitHub API returned HTTP {resp.status_code}",
+                }
+            candidate = resp.json()
+            if isinstance(candidate, dict) and candidate.get("prerelease") is True:
+                return {
+                    "ok": False,
+                    "current_version": current_version,
+                    "update_available": False,
+                    "update_channel": norm_ch,
+                    "is_prerelease": True,
+                    "build_sha": "",
+                    "installed_sha": inst_sha,
+                    "installed_channel": inst_ch,
+                    "switch_to_stable_available": False,
+                    "error": "Stable channel rejected a pre-release payload.",
+                }
+            raw_release = candidate
+        else:
+            resp = await http_client.get(GITHUB_ALPHA_TAG_API, headers=headers)
+            if resp.status_code == 200:
+                raw_release = resp.json()
+            elif resp.status_code == 404:
+                list_resp = await http_client.get(GITHUB_RELEASES_LIST_API, headers=headers)
+                if list_resp.status_code != 200:
+                    return {
+                        "ok": False,
+                        "current_version": current_version,
+                        "update_available": False,
+                        "update_channel": norm_ch,
+                        "is_prerelease": False,
+                        "build_sha": "",
+                        "installed_sha": inst_sha,
+                        "installed_channel": inst_ch,
+                        "switch_to_stable_available": False,
+                        "error": f"GitHub releases list returned HTTP {list_resp.status_code}",
+                    }
+                releases = list_resp.json()
+                if isinstance(releases, list):
+                    for item in releases:
+                        if isinstance(item, dict) and item.get("prerelease") is True and not item.get("draft"):
+                            raw_release = item
+                            break
+                if raw_release is None:
+                    return {
+                        "ok": False,
+                        "current_version": current_version,
+                        "update_available": False,
+                        "update_channel": norm_ch,
+                        "is_prerelease": False,
+                        "build_sha": "",
+                        "installed_sha": inst_sha,
+                        "installed_channel": inst_ch,
+                        "switch_to_stable_available": False,
+                        "error": "No Alpha pre-release published yet.",
+                    }
+            else:
+                return {
+                    "ok": False,
+                    "current_version": current_version,
+                    "update_available": False,
+                    "update_channel": norm_ch,
+                    "is_prerelease": False,
+                    "build_sha": "",
+                    "installed_sha": inst_sha,
+                    "installed_channel": inst_ch,
+                    "switch_to_stable_available": False,
+                    "error": f"GitHub API returned HTTP {resp.status_code}",
+                }
+
+        if not isinstance(raw_release, dict):
             return {
                 "ok": False,
                 "current_version": current_version,
                 "update_available": False,
-                "error": f"GitHub API returned HTTP {resp.status_code}",
+                "update_channel": norm_ch,
+                "is_prerelease": False,
+                "build_sha": "",
+                "installed_sha": inst_sha,
+                "installed_channel": inst_ch,
+                "switch_to_stable_available": False,
+                "error": "Invalid GitHub release payload.",
             }
-        parsed = _extract_release_assets(resp.json(), current_version)
+
+        parsed = _extract_release_assets(
+            raw_release,
+            current_version,
+            channel=norm_ch,
+            installed_sha=inst_sha,
+            installed_built_at=inst_built,
+            installed_channel=inst_ch,
+        )
         parsed["cached"] = False
-        _release_cache["fetched_at"] = now_mono
-        _release_cache["data"] = parsed
+        _release_cache[norm_ch] = {"fetched_at": now_mono, "data": parsed}
         return parsed
     except Exception as exc:
         logger.debug("GitHub update check failed: %s", exc)
@@ -192,6 +548,12 @@ async def check_for_updates(
             "ok": False,
             "current_version": current_version,
             "update_available": False,
+            "update_channel": norm_ch,
+            "is_prerelease": False,
+            "build_sha": "",
+            "installed_sha": inst_sha,
+            "installed_channel": inst_ch,
+            "switch_to_stable_available": False,
             "error": str(exc),
         }
     finally:
@@ -290,9 +652,11 @@ async def install_windows_update(
     printer_gcode_state: str = "IDLE",
     force_download_url: str | None = None,
     dry_run: bool = False,
+    channel: str = "stable",
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Safely back up DB, download SpoolPilot_Setup_v*.exe from allowlisted GitHub, and launch silent Inno upgrade."""
+    """Safely back up DB, download SpoolPilot_Setup_*.exe from allowlisted GitHub, and launch silent Inno upgrade."""
+    norm_ch = normalize_channel(channel)
     p_state = str(printer_gcode_state or "IDLE").upper()
     if p_state in ("RUNNING", "PREPARE"):
         msg = "Active print in progress! Wait until the print finishes before installing an update."
@@ -305,18 +669,26 @@ async def install_windows_update(
             msg = "Blocked untrusted update URL (strict GitHub allowlist)."
             _set_status(status="error", error=msg, message=msg)
             return {"ok": False, "blocked": True, "error": msg}
-        asset_name = Path(urlparse(dl_url).path).name or "SpoolPilot_Setup_update.exe"
+        asset_name = Path(unquote(urlparse(dl_url).path)).name or "SpoolPilot_Setup_update.exe"
         target_ver = ""
     else:
-        info = await check_for_updates(current_version, force=True, http_client=http_client)
+        info = await check_for_updates(current_version, force=True, channel=norm_ch, http_client=http_client)
         if not info.get("ok"):
             return {"ok": False, "error": info.get("error") or "Update check failed"}
         exe_asset = (info.get("assets") or {}).get("windows_exe")
         if not exe_asset or not exe_asset.get("url"):
-            return {"ok": False, "error": "No Windows Setup .exe found in the latest GitHub release."}
+            return {"ok": False, "error": f"No Windows Setup .exe found in the latest {norm_ch} GitHub release."}
         dl_url = exe_asset["url"]
         asset_name = exe_asset["name"]
         target_ver = info.get("latest_version") or ""
+
+    dl_dir = get_data_dir() / "downloads"
+    try:
+        asset_name, dest_exe = _resolve_download_target(dl_dir, asset_name)
+    except ValueError as exc:
+        msg = str(exc)
+        _set_status(status="error", error=msg, message=msg)
+        return {"ok": False, "blocked": True, "error": msg}
 
     _set_status(
         status="backing_up",
@@ -333,8 +705,6 @@ async def install_windows_update(
             backup_path=str(backup_path),
             message=f"Downloading {asset_name}…",
         )
-        dl_dir = get_data_dir() / "downloads"
-        dest_exe = dl_dir / asset_name
         await _stream_verified_download(dl_url, dest_exe, current_version, http_client=http_client)
 
         launch_cmd = [str(dest_exe), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
@@ -353,6 +723,7 @@ async def install_windows_update(
                 "file_path": str(dest_exe),
                 "backup_path": str(backup_path),
                 "target_version": target_ver,
+                "update_channel": norm_ch,
             }
 
         _set_status(
@@ -368,6 +739,7 @@ async def install_windows_update(
             "file_path": str(dest_exe),
             "backup_path": str(backup_path),
             "target_version": target_ver,
+            "update_channel": norm_ch,
         }
     except Exception as exc:
         _set_status(status="error", error=str(exc), message=str(exc))
@@ -377,28 +749,36 @@ async def install_windows_update(
 async def download_streamdeck_update(
     current_version: str,
     force_download_url: str | None = None,
+    channel: str = "stable",
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
+    norm_ch = normalize_channel(channel)
     if force_download_url:
         dl_url = force_download_url.strip()
         if not is_allowed_download_url(dl_url):
             return {"ok": False, "blocked": True, "error": "Blocked untrusted download URL (strict GitHub allowlist)."}
-        asset_name = Path(urlparse(dl_url).path).name or "SpoolPilot-StreamDeck.streamDeckPlugin"
+        asset_name = Path(unquote(urlparse(dl_url).path)).name or "SpoolPilot-StreamDeck.streamDeckPlugin"
         target_ver = ""
     else:
-        info = await check_for_updates(current_version, force=True, http_client=http_client)
+        info = await check_for_updates(current_version, force=True, channel=norm_ch, http_client=http_client)
         if not info.get("ok"):
             return {"ok": False, "error": info.get("error") or "Update check failed"}
         sd_asset = (info.get("assets") or {}).get("streamdeck_plugin")
         if not sd_asset or not sd_asset.get("url"):
-            return {"ok": False, "error": "No .streamDeckPlugin asset found in the latest GitHub release."}
+            return {"ok": False, "error": f"No .streamDeckPlugin asset found in the latest {norm_ch} GitHub release."}
         dl_url = sd_asset["url"]
         asset_name = sd_asset["name"]
         target_ver = info.get("latest_version") or ""
 
+    dl_dir = get_data_dir() / "downloads"
     try:
-        dl_dir = get_data_dir() / "downloads"
-        dest_file = dl_dir / asset_name
+        asset_name, dest_file = _resolve_download_target(dl_dir, asset_name)
+    except ValueError as exc:
+        msg = str(exc)
+        _set_status(status="error", error=msg, message=msg)
+        return {"ok": False, "blocked": True, "error": msg}
+
+    try:
         await _stream_verified_download(dl_url, dest_file, current_version, http_client=http_client)
         _set_status(
             status="ready",
@@ -414,6 +794,7 @@ async def download_streamdeck_update(
             "file_path": str(dest_file),
             "download_url": f"/api/updater/downloads/{asset_name}",
             "target_version": target_ver,
+            "update_channel": norm_ch,
         }
     except Exception as exc:
         _set_status(status="error", error=str(exc), message=str(exc))

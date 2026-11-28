@@ -249,7 +249,7 @@ public final class MqttHelper {
 
         if ("api.bambulab.com".equalsIgnoreCase(h)) return "104.18.35.41";
         if ("us.mqtt.bambulab.com".equalsIgnoreCase(h)) return "166.117.187.107";
-        throw new UnknownHostException("Brak połączenia z internetem (nie udało się rozwiązać adresu " + h + ")");
+        throw new UnknownHostException("No internet connection (could not resolve host " + h + ")");
     }
 
     public static SSLSocket connectTlsWithSni(Context ctx, String host, int port, int timeoutMs) throws Exception {
@@ -299,7 +299,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: BambuSpool-Android/7.1\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.2.0\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");

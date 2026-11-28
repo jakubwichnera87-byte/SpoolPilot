@@ -32,8 +32,10 @@ from .preflight_and_spoolman import (
 from .updater import (
     check_for_updates,
     download_streamdeck_update,
+    get_installed_build_info,
     get_updater_status,
     install_windows_update,
+    normalize_channel,
 )
 from .backup_sync import (
     detect_cloud_and_local_targets,
@@ -3542,6 +3544,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             },
             "settings": {
                 "language": settings.get("language") or "en",
+                "auto_check_updates": _bool_set(settings, "auto_check_updates", True),
+                "update_channel": normalize_channel(settings.get("update_channel")),
                 "preferred_slicer": settings.get("preferred_slicer") or "auto",
                 "export_all_slicers": _bool_set(settings, "export_all_slicers", True),
                 "default_cost_per_kg": default_cost_kg,
@@ -4577,6 +4581,8 @@ async def reconnect_printer():
 async def patch_settings(payload: dict[str, Any]):
     allowed = {
         "language",
+        "auto_check_updates",
+        "update_channel",
         "preferred_slicer",
         "export_all_slicers",
         "default_cost_per_kg",
@@ -4682,11 +4688,15 @@ async def patch_settings(payload: dict[str, Any]):
                 if k in secret_non_empty_keys and str(v).strip() == "":
                     continue
                 if isinstance(v, bool):
-                    await set_setting(conn, k, "true" if v else "false")
+                    val_str = normalize_channel(str(v)) if k == "update_channel" else ("true" if v else "false")
+                    await set_setting(conn, k, val_str)
                     if k == "ai_guard_enabled":
                         ai_guard_toggled = v
                 else:
-                    val_str = str(v).strip() if k == "gemini_api_key" else str(v)
+                    if k == "update_channel":
+                        val_str = normalize_channel(str(v))
+                    else:
+                        val_str = str(v).strip() if k == "gemini_api_key" else str(v)
                     await set_setting(conn, k, val_str)
                     if k == "ai_guard_enabled":
                         ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
@@ -6500,34 +6510,61 @@ async def api_save_recommendation_preferences(payload: RecommendationPrefsPayloa
 class UpdaterInstallRequest(BaseModel):
     download_url: str | None = None
     dry_run: bool = False
+    channel: str | None = None
 
 
 @app.get("/api/updater/check")
-async def api_updater_check(force: bool = False):
+async def api_updater_check(force: bool = False, channel: str | None = None):
     conn = await get_db()
     try:
         auto_chk = (await get_setting(conn, "auto_check_updates", "true") or "true").lower() == "true"
+        db_channel = await get_setting(conn, "update_channel", "stable")
     finally:
         await conn.close()
+    active_channel = normalize_channel(channel if channel is not None else db_channel)
+    build_info = get_installed_build_info(app.version)
     if not force and not auto_chk:
         return {
             "ok": True,
             "current_version": app.version,
             "latest_version": app.version,
             "update_available": False,
+            "update_channel": active_channel,
+            "is_prerelease": False,
+            "build_sha": "",
+            "installed_sha": build_info["commit_sha"],
+            "installed_channel": build_info["channel"],
+            "switch_to_stable_available": False,
             "auto_check_updates": False,
             "skipped": True,
         }
-    res = await check_for_updates(current_version=app.version, force=force)
+    res = await check_for_updates(
+        current_version=app.version,
+        force=force,
+        channel=active_channel,
+        installed_sha=build_info["commit_sha"],
+        installed_built_at=build_info["built_at"],
+        installed_channel=build_info["channel"],
+    )
     res["auto_check_updates"] = auto_chk
     return res
 
 
 @app.get("/api/updater/status")
 async def api_updater_status():
+    conn = await get_db()
+    try:
+        db_channel = await get_setting(conn, "update_channel", "stable")
+    finally:
+        await conn.close()
+    build_info = get_installed_build_info(app.version)
     return {
         "ok": True,
         "current_version": app.version,
+        "update_channel": normalize_channel(db_channel),
+        "installed_channel": build_info["channel"],
+        "installed_sha": build_info["commit_sha"],
+        "build_info": build_info,
         **get_updater_status(),
     }
 
@@ -6535,12 +6572,21 @@ async def api_updater_status():
 @app.post("/api/updater/install-windows")
 async def api_updater_install_windows(payload: UpdaterInstallRequest | None = None):
     req = payload or UpdaterInstallRequest()
+    if req.channel is not None:
+        active_channel = normalize_channel(req.channel)
+    else:
+        conn = await get_db()
+        try:
+            active_channel = normalize_channel(await get_setting(conn, "update_channel", "stable"))
+        finally:
+            await conn.close()
     p_state = str(hub.state.get("gcode_state") or "IDLE")
     res = await install_windows_update(
         current_version=app.version,
         printer_gcode_state=p_state,
         force_download_url=req.download_url,
         dry_run=req.dry_run,
+        channel=active_channel,
     )
     if not res.get("ok"):
         code = 409 if res.get("printing_active") else (400 if res.get("blocked") else 502)
@@ -6551,9 +6597,18 @@ async def api_updater_install_windows(payload: UpdaterInstallRequest | None = No
 @app.post("/api/updater/download-streamdeck")
 async def api_updater_download_streamdeck(payload: UpdaterInstallRequest | None = None):
     req = payload or UpdaterInstallRequest()
+    if req.channel is not None:
+        active_channel = normalize_channel(req.channel)
+    else:
+        conn = await get_db()
+        try:
+            active_channel = normalize_channel(await get_setting(conn, "update_channel", "stable"))
+        finally:
+            await conn.close()
     res = await download_streamdeck_update(
         current_version=app.version,
         force_download_url=req.download_url,
+        channel=active_channel,
     )
     if not res.get("ok"):
         code = 400 if res.get("blocked") else 502

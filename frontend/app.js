@@ -28,6 +28,7 @@ const state = {
   cloudVerifyMode: "email",
   cloudTfaKey: "",
   langSyncedFromApi: false,
+  _langGen: 0,
   ws: null,
   modelSearchItems: [],
   modelSearchPage: 1,
@@ -796,7 +797,7 @@ function renderPrinterLive(pr) {
 
   if (gstate === "FINISH" && !plateCleared) {
     const isCooled = Boolean(pr.finish_ready_to_clear || bedTemp <= cdTarget);
-    const lastJob = pr.subtask_name || pr.last_finished_title || pr.gcode_file || "Wydruk 3D";
+    const lastJob = pr.subtask_name || pr.last_finished_title || pr.gcode_file || (isPlLang() ? "Wydruk 3D" : "3D Print");
 
     if (!isCooled) {
       // PEI Bed is still cooling down after print
@@ -1650,7 +1651,7 @@ window.activatePrinterById = async (printerId) => {
 };
 
 window.deletePrinterFromFleet = async (printerId) => {
-  if (!printerId || !confirm("🗑️ Usunąć tę nieaktywną drukarkę z floty? / Remove this inactive printer?")) return;
+  if (!printerId || !confirm(isPlLang() ? "Usunąć tę nieaktywną drukarkę z floty?" : "Remove this inactive printer from your fleet?")) return;
   try {
     await api(`/api/printers/${printerId}`, { method: "DELETE" });
     toast(esc(_t("toast.printer_deleted")));
@@ -2860,6 +2861,7 @@ window.jumpToRecHubTheme = (themeId) => {
 async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
   if (state.dashHeroLoading) return;
   state.dashHeroLoading = true;
+  const gen = state._langGen;
   if (incrementSeed) {
     state.dashRecSeed += 1;
     state.recSeed = state.dashRecSeed;
@@ -2874,6 +2876,7 @@ async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
     const res = await api(
       `/api/recommendations?purpose=all&time_mode=auto&spool_id=0&only_3mf=false&lang=${encodeURIComponent(curLang)}&page=1&seed=${state.dashRecSeed}`
     );
+    if (gen !== state._langGen) return;
     state.dashHeroLoadedOnce = true;
     const picks = (res.hero_picks && res.hero_picks.length ? res.hero_picks : (res.all_items || []).slice(0, 12));
     state.dashHeroPicks = picks;
@@ -2914,12 +2917,15 @@ async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
       );
     }
   } catch (err) {
+    if (gen !== state._langGen) return;
     if (incrementSeed) toast(esc(err.message), "error");
   } finally {
-    state.dashHeroLoading = false;
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = _t("dash_rec.shuffle_btn", "🔄 Wymień zestaw propozycji");
+    if (gen === state._langGen) {
+      state.dashHeroLoading = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = _t("dash_rec.shuffle_btn", "🔄 Shuffle Recommendations");
+      }
     }
   }
 }
@@ -3288,7 +3294,7 @@ function populateRecSpoolSelect() {
 }
 
 const REC_LANE_SHORT_LABELS = {
-  for_you: isPlLang() ? "🧬 Twój Styl" : "🧬 Your Taste",
+  for_you: "🧬 Twój Styl",
   recent_inspired: "🚀 Po ostatnich wydrukach",
   xp_quests: "🏆 Misje +XP",
   spool_match: "🧵 Pod Twoje Szpule",
@@ -3309,16 +3315,21 @@ const REC_LANE_SHORT_LABELS_EN = {
   explore_new: "🧭 New Horizons",
 };
 
+function getRecLaneShortLabels() {
+  return isPlLang() ? REC_LANE_SHORT_LABELS : REC_LANE_SHORT_LABELS_EN;
+}
+
 async function loadPersonalizedRecommendations(page = 1, append = false) {
   if (state.recLoading) return;
   state.recLoading = true;
+  const gen = state._langGen;
 
   const purpose = $("#sel-rec-purpose")?.value || "all";
   const timeMode = $("#sel-rec-time")?.value || "auto";
   const spoolId = Number($("#sel-rec-spool")?.value || 0);
   const recSort = $("#sel-rec-sort")?.value || "smart";
   const only3mf = Boolean($("#chk-rec-only-3mf")?.checked);
-  const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
+  const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
 
   const grid = $("#rec-models-grid");
   const loadMoreBtn = $("#btn-rec-load-more");
@@ -3349,6 +3360,7 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
 
   try {
     const res = await api(`/api/recommendations?${qs.toString()}`);
+    if (gen !== state._langGen) return;
     state.recData = res;
     state.recPage = page;
     state.recHasMore = Boolean(res.has_more);
@@ -3407,15 +3419,18 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
 
     renderRecommendationsView();
   } catch (err) {
+    if (gen !== state._langGen) return;
     if (!append && grid) {
-      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Błąd silnika rekomendacji: ${esc(err.message)}</p></div>`;
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${isPlLang() ? "Błąd silnika rekomendacji" : "Recommendation engine error"}: ${esc(err.message)}</p></div>`;
     } else {
       toast(esc(err.message), "error");
     }
   } finally {
-    state.recLoading = false;
-    if (shuffleBtn) shuffleBtn.disabled = false;
-    if (loadMoreBtn) loadMoreBtn.disabled = false;
+    if (gen === state._langGen) {
+      state.recLoading = false;
+      if (shuffleBtn) shuffleBtn.disabled = false;
+      if (loadMoreBtn) loadMoreBtn.disabled = false;
+    }
   }
 }
 
@@ -3660,7 +3675,7 @@ window.undoDismissSingleModel = async (modelKey) => {
       method: "DELETE",
     });
     state.recDismissedCount = Number(res.dismissed_count || 0);
-    toast("♻️ Przywrócono ukryty model!");
+    toast(isPlLang() ? "Przywrócono ukryty model." : "Hidden model restored.");
     await loadPersonalizedRecommendations(state.recPage || 1, false);
   } catch (err) {
     toast(esc(err.message), "error");
@@ -3737,14 +3752,17 @@ function renderDiscoverCuratedIdeas() {
 }
 
 window.showAll85CuratedIdeasNow = async () => {
+  const gen = state._langGen;
   state.showAll85IdeasOverride = true;
   if (!state.recSmartBlueprints.length) {
     try {
-      const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
+      const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
       const hot = await api(`/api/discover?category=hot&lang=${encodeURIComponent(curLang)}`);
+      if (gen !== state._langGen) return;
       if (hot.curated_ideas?.length) state.recSmartBlueprints = hot.curated_ideas;
     } catch (_) {}
   }
+  if (gen !== state._langGen) return;
   state.curatedIdeasExpanded = true;
   renderDiscoverCuratedIdeas();
 };
@@ -3795,16 +3813,18 @@ function renderDiscoverDepartmentsAndCategories() {
 }
 
 async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
+  const gen = state._langGen;
   state.activeDiscoverCat = categoryId;
   state.showAll85IdeasOverride = false;
   const pl = isPlLang();
-  const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
+  const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
   if (showTrendingInGrid) state.hasRunCustomSearch = false;
   if (showTrendingInGrid && $("#models-results-grid")) {
     $("#models-results-grid").innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${pl ? "🔥 Pobieranie ~100 gorących trendów 3D z 6 baz oraz 260 sprawdzonych Blueprintów…" : "🔥 Fetching ~100 live 3D hits across 6 engines & 260 proven Blueprints…"}</p></div>`;
   }
   try {
     const d = await api(`/api/discover?category=${encodeURIComponent(categoryId)}&lang=${encodeURIComponent(curLang)}`);
+    if (gen !== state._langGen) return;
     state.discoverData = d;
     if (d.gamification && isGamificationOn()) {
       renderRpgGamificationCard(d.gamification, d.low_spool_tip || "");
@@ -3830,6 +3850,7 @@ async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
       );
     }
   } catch (err) {
+    if (gen !== state._langGen) return;
     if (showTrendingInGrid) run3DModelSearch(1, false);
   }
 }
@@ -3846,11 +3867,17 @@ window.spinIdeaRoulette = () => {
     ? state.recSmartBlueprints
     : state.discoverData?.curated_ideas?.length
     ? state.discoverData.curated_ideas
-    : [
-        { title: "Koszyk Poop Chute do Bambu Lab", grams: 55, mins: 95, mat: "PLA", xp: 150, query: "bambu poop deflector bin", why: "Koniec z kulkami filamentu za biurkiem!" },
-        { title: "Przegubowy Smok Print-in-Place", grams: 65, mins: 150, mat: "PLA", xp: 180, query: "articulated crystal dragon flexi", why: "Wychodzi ze stołu w pełni ruchomy bez podpór!" },
-        { title: "Manekin DUMMY 13", grams: 42, mins: 110, mat: "PETG", xp: 200, query: "dummy 13 printable jointed figure", why: "Kultowa figurka z pełną artykulacją stawów!" },
-      ];
+    : (isPlLang()
+        ? [
+            { title: "Koszyk Poop Chute do Bambu Lab", grams: 55, mins: 95, mat: "PLA", xp: 150, query: "bambu poop deflector bin", why: "Koniec z kulkami filamentu za biurkiem!" },
+            { title: "Przegubowy Smok Print-in-Place", grams: 65, mins: 150, mat: "PLA", xp: 180, query: "articulated crystal dragon flexi", why: "Wychodzi ze stołu w pełni ruchomy bez podpór!" },
+            { title: "Manekin DUMMY 13", grams: 42, mins: 110, mat: "PETG", xp: 200, query: "dummy 13 printable jointed figure", why: "Kultowa figurka z pełną artykulacją stawów!" },
+          ]
+        : [
+            { title: "Poop Chute Bin for Bambu Lab", grams: 55, mins: 95, mat: "PLA", xp: 150, query: "bambu poop deflector bin", why: "Catch purge filament cleanly behind your printer." },
+            { title: "Articulated Dragon Print-in-Place", grams: 65, mins: 150, mat: "PLA", xp: 180, query: "articulated crystal dragon flexi", why: "Prints fully articulated with zero supports." },
+            { title: "DUMMY 13 Jointed Figure", grams: 42, mins: 110, mat: "PETG", xp: 200, query: "dummy 13 printable jointed figure", why: "Iconic fully articulated printable action figure." },
+          ]);
   const pick = pool[Math.floor(Math.random() * pool.length)];
   const box = $("#disc-roulette-box");
   if (!box) return;
@@ -3859,9 +3886,9 @@ window.spinIdeaRoulette = () => {
   const safeTitle = jsArg(pick.title);
   box.innerHTML = `
     <div style="flex:1;min-width:240px">
-      <div style="font-size:0.75rem;color:#38bdf8;font-weight:800;text-transform:uppercase">${esc(_t("disc.roulette_badge", "🎲 Wylosowany pomysł na dziś"))} ${pick.xp ? `<span class="rec-xp-gold" style="margin-left:6px">+${pick.xp} XP</span>` : ""}</div>
+      <div style="font-size:0.75rem;color:#38bdf8;font-weight:800;text-transform:uppercase">${esc(_t("disc.roulette_badge", "Random Pick"))} ${pick.xp ? `<span class="rec-xp-gold" style="margin-left:6px">+${pick.xp} XP</span>` : ""}</div>
       <h3 style="margin:3px 0">${esc(pick.title)} <span class="slot-tag">${esc(pick.mat)} • ~${pick.grams} g • ~${pick.mins} min</span></h3>
-      <div class="muted-line">${esc(pick.why)} ${pick.ready_spool ? `• <strong style="color:#4ade80">Gotowa szpula: ${esc(pick.ready_spool)}</strong>` : ""}</div>
+      <div class="muted-line">${esc(pick.why)} ${pick.ready_spool ? `• <strong style="color:#4ade80">${isPlLang() ? "Gotowa szpula" : "Ready spool"}: ${esc(pick.ready_spool)}</strong>` : ""}</div>
     </div>
     <div class="btn-row wrap">
       <button type="button" class="btn btn-primary btn-sm" onclick='quickSearchIdea(${safeQ})'>${esc(_t("disc.show_models", "🔍 Pokaż modele 3D do pobrania"))}</button>
@@ -3945,6 +3972,7 @@ function renderSearchTelemetryBar(res, allItems) {
 }
 
 async function run3DModelSearch(page = 1, append = false) {
+  const gen = state._langGen;
   state.hasRunCustomSearch = true;
   const platform = getEffectivePlatformParam();
   const pl = isPlLang();
@@ -4023,6 +4051,7 @@ async function run3DModelSearch(page = 1, append = false) {
 
   try {
     const res = await api(`/api/models/search?${qs.toString()}`);
+    if (gen !== state._langGen) return;
     if ($("#external-portals-strip") && res.external_portals) {
       $("#external-portals-strip").innerHTML =
         `<span class="muted-line">${pl ? "Dodatkowe portale (Auto-Strażnik Pobranych):" : "More portals (Auto-Downloads Catcher):"}</span>` +
@@ -4069,6 +4098,7 @@ async function run3DModelSearch(page = 1, append = false) {
       loadMoreBtn.textContent = _t("disc.load_more", { page: page + 1 });
     }
   } catch (err) {
+    if (gen !== state._langGen) return;
     if (loadMoreBtn) loadMoreBtn.disabled = false;
     if (!append && grid) {
       grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${esc(err.message)}</p></div>`;
@@ -4079,11 +4109,12 @@ async function run3DModelSearch(page = 1, append = false) {
 }
 
 window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
+  const pl = isPlLang();
   openModal("modal-model-inspect");
   const body = $("#inspect-modal-body");
   const spec = resolvePrinterSpec();
-  $("#inspect-modal-title").textContent = "Pobieranie plików 3D i sprawdzanie Twoich szpul…";
-  body.innerHTML = `<p class="muted-line">Łączenie z API (${esc(platform)})…</p>`;
+  $("#inspect-modal-title").textContent = pl ? "Pobieranie plików 3D i sprawdzanie Twoich szpul…" : "Fetching 3D files & checking your spools…";
+  body.innerHTML = `<p class="muted-line">${pl ? "Łączenie z API" : "Connecting to API"} (${esc(platform)})…</p>`;
 
   let fallbackIt = null;
   if (encodedFallback) {
@@ -4093,16 +4124,16 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
   try {
     if (platform === "makerworld") {
       const d = await api(`/api/models/makerworld/${encodeURIComponent(modelId)}`);
-      $("#inspect-modal-title").textContent = `🟢 ${d.title}`;
+      $("#inspect-modal-title").textContent = d.title;
       body.innerHTML = `
         <div style="display:flex;gap:14px;align-items:center">
           ${d.cover_url ? `<img src="${esc(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
           <div>
-            <div class="muted-line">Autor: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
-            <a href="${esc(d.web_url)}" target="_blank" class="mw-link">Otwórz kartę modelu na MakerWorld ↗</a>
+            <div class="muted-line">${pl ? "Autor" : "Author"}: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
+            <a href="${esc(d.web_url)}" target="_blank" class="mw-link">${pl ? "Otwórz kartę modelu na MakerWorld ↗" : "Open model on MakerWorld ↗"}</a>
           </div>
         </div>
-        <h4 style="font-size:0.9rem;margin-top:6px">Wybierz profil (.3mf) — sprawdzono szpule w AMS (${esc(spec.model)}), rezerwacje i wilgotność:</h4>
+        <h4 style="font-size:0.9rem;margin-top:6px">${pl ? `Wybierz profil (.3mf) — sprawdzono szpule w AMS (${esc(spec.model)}), rezerwacje i wilgotność:` : `Select print profile (.3mf) — verified against AMS (${esc(spec.model)}), reservations & humidity:`}</h4>
         <div class="logs-list">
           ${
             d.profiles.length
@@ -4111,7 +4142,7 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                     const filChips = (pr.filaments || [])
                       .map(
                         (f) =>
-                          `<span class="bd-chip"><span class="bd-dot${isDarkHexColor(f.color) ? " dark-spool-ring" : ""}" style="background:${esc(f.color)}"></span>${esc(f.type)}: ${f.grams}g → ${esc(f.matched_spool)} ${f.enough ? "✅" : "⚠️"} ${f.drying_due ? "💧Wysusz!" : ""}</span>`
+                          `<span class="bd-chip"><span class="bd-dot${isDarkHexColor(f.color) ? " dark-spool-ring" : ""}" style="background:${esc(f.color)}"></span>${esc(f.type)}: ${f.grams}g → ${esc(f.matched_spool)} ${f.enough ? "✓" : "⚠️"} ${f.drying_due ? (pl ? "Wysusz!" : "Dry!") : ""}</span>`
                       )
                       .join("");
                     return `
@@ -4119,19 +4150,19 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                           <div>
                             <strong>${esc(pr.title)}</strong>
-                            <div class="muted-line">${pr.weight_grams} g • ${fmtDuration(pr.prediction_sec)} • Koszt własny: <strong style="color:#4ade80">${fmtPln(pr.total_cost_pln)}</strong></div>
+                            <div class="muted-line">${pr.weight_grams} g • ${fmtDuration(pr.prediction_sec)} • ${pl ? "Koszt własny" : "Material cost"}: <strong style="color:#4ade80">${fmtPln(pr.total_cost_pln)}</strong></div>
                           </div>
                           <div class="btn-row wrap">
-                            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(d.title + " — " + pr.title)}, ${Number(pr.weight_grams || 0)}, ${Number(pr.prediction_sec || 0)})'>${isPlLang() ? "💰 Wyceń" : "💰 Quote"}</button>
-                            <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, false, ${jsArg(d.title)})'>📥 Do Biblioteki</button>
-                            <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, true, ${jsArg(d.title)})'>🚀 Otwórz w Studio</button>
+                            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(d.title + " — " + pr.title)}, ${Number(pr.weight_grams || 0)}, ${Number(pr.prediction_sec || 0)})'>${pl ? "Wyceń" : "Quote"}</button>
+                            <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, false, ${jsArg(d.title)})'>${pl ? "Do Biblioteki" : "To Library"}</button>
+                            <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, true, ${jsArg(d.title)})'>${pl ? "Otwórz w Studio" : "Open in Studio"}</button>
                           </div>
                         </div>
                         ${filChips ? `<div class="breakdown-chips" style="margin-top:8px">${filChips}</div>` : ""}
                       </div>`;
                   })
                   .join("")
-              : `<p class="muted-line">Ten model nie posiada gotowych profili .3mf — pobierz surowe STL ze strony MakerWorld (Strażnik Pobranych sam je rozpakuje!).</p>`
+              : `<p class="muted-line">${pl ? "Ten model nie posiada gotowych profili .3mf — pobierz surowe STL ze strony MakerWorld (Strażnik Pobranych sam je rozpakuje!)." : "This model has no pre-sliced .3mf profiles — download raw STL from MakerWorld (Downloads Watcher will auto-import it)."}</p>`
           }
         </div>
       `;
@@ -4141,21 +4172,23 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
       const webUrl = d.web_url || d.url || fallbackIt?.web_url || `https://thangs.com/model/${encodeURIComponent(modelId)}`;
       const cover = d.cover_url || d.thumbnail_url || fallbackIt?.thumbnail_url || "";
       const parts = d.parts || d.files || d.attachments || [];
-      $("#inspect-modal-title").textContent = `🔵 ${title}`;
+      $("#inspect-modal-title").textContent = title;
       body.innerHTML = `
         <div style="display:flex;gap:14px;align-items:center">
           ${cover ? `<img src="${esc(cover)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
           <div>
-            <div class="muted-line">Autor: <strong>${esc(d.author || fallbackIt?.author || "Thangs 3D")}</strong> ${d.likes !== undefined ? `• ❤️ ${d.likes}` : ""} ${d.downloads !== undefined ? `• ⬇️ ${d.downloads}` : ""}</div>
+            <div class="muted-line">${pl ? "Autor" : "Author"}: <strong>${esc(d.author || fallbackIt?.author || "Thangs 3D")}</strong> ${d.likes !== undefined ? `• ❤️ ${d.likes}` : ""} ${d.downloads !== undefined ? `• ⬇️ ${d.downloads}` : ""}</div>
             ${d.description ? `<div class="muted-line" style="margin-top:4px;max-height:64px;overflow:auto">${esc(String(d.description).slice(0, 280))}</div>` : ""}
           </div>
         </div>
         <div class="calc-preview">
-          📥 <strong>Strażnik Pobranych czuwa w tle:</strong> kliknij <em>Download</em> na stronie modelu Thangs, a pobrana paczka <code>.zip / .stl / .step</code> automatycznie trafi do Biblioteki 3D i sprawdzi wymiary stołu ${esc(spec.model)}!
+          ${pl
+            ? `<strong>Strażnik Pobranych czuwa w tle:</strong> kliknij <em>Download</em> na stronie modelu Thangs, a pobrana paczka <code>.zip / .stl / .step</code> automatycznie trafi do Biblioteki 3D i sprawdzi wymiary stołu ${esc(spec.model)}!`
+            : `<strong>Downloads Watcher is active:</strong> click <em>Download</em> on Thangs and the <code>.zip / .stl / .step</code> package will auto-import into your 3D Library and verify ${esc(spec.model)} bed fit.`}
         </div>
         ${
           parts.length
-            ? `<h4 style="font-size:0.9rem;margin-top:4px">Części składowe CAD / 3D wykryte w modelu (${parts.length}):</h4>
+            ? `<h4 style="font-size:0.9rem;margin-top:4px">${pl ? "Części składowe CAD / 3D wykryte w modelu" : "CAD / 3D parts detected in model"} (${parts.length}):</h4>
                <div class="logs-list">
                  ${parts
                    .map((pt) => {
@@ -4165,14 +4198,14 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                      const safeFn = jsArg(pname);
                      return `
                        <div class="log-item">
-                         <div><strong>🧊 ${esc(pname)}</strong> ${pt.size_mb ? `<span class="muted-line">(${pt.size_mb} MB)</span>` : ""}</div>
+                         <div><strong>${esc(pname)}</strong> ${pt.size_mb ? `<span class="muted-line">(${pt.size_mb} MB)</span>` : ""}</div>
                          ${
                            dlUrl
                              ? `<div class="btn-row">
-                                  <button type="button" class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "thangs", false)'>📥 Biblioteka</button>
-                                  <button type="button" class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "thangs", true)'>🚀 Do Studio</button>
+                                  <button type="button" class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "thangs", false)'>${pl ? "Biblioteka" : "Library"}</button>
+                                  <button type="button" class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "thangs", true)'>${pl ? "Do Studio" : "Open Studio"}</button>
                                 </div>`
-                             : `<span class="slot-tag">Część CAD</span>`
+                             : `<span class="slot-tag">${pl ? "Część CAD" : "CAD Part"}</span>`
                          }
                        </div>`;
                    })
@@ -4183,10 +4216,10 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
         <div class="btn-row wrap" style="margin-top:6px">
           ${
             d.download_url
-              ? `<button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${jsArg(d.download_url)}, ${jsArg((title || "thangs_model") + ".stl")}, "thangs", true)'>🚀 Pobierz bezpośrednio do Bambu Studio</button>`
+              ? `<button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${jsArg(d.download_url)}, ${jsArg((title || "thangs_model") + ".stl")}, "thangs", true)'>${pl ? "Pobierz do Bambu Studio" : "Download to Bambu Studio"}</button>`
               : ""
           }
-          ${safeUrl(webUrl) ? `<a href="${safeUrl(webUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none">🌐 Otwórz stronę modelu na Thangs 3D (Pobierz z Auto-Strażnikiem) ↗</a>` : ""}
+          ${safeUrl(webUrl) ? `<a href="${safeUrl(webUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none">${pl ? "Otwórz stronę modelu na Thangs 3D ↗" : "Open model on Thangs 3D ↗"}</a>` : ""}
         </div>
       `;
     } else if (platform === "smithsonian") {
@@ -4196,28 +4229,28 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
       const scanFname = `${String(title).replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48) || "smithsonian_scan"}${ext}`;
       const safeDl = jsArg(dl);
       const safeFn = jsArg(scanFname);
-      $("#inspect-modal-title").textContent = `🏛️ ${title}`;
+      $("#inspect-modal-title").textContent = title;
       body.innerHTML = `
-        <div class="calc-preview">🏛️ Oficjalny skan 3D <strong>Smithsonian Open Access (Domena Publiczna CC0)</strong>.</div>
+        <div class="calc-preview">${pl ? "Oficjalny skan 3D <strong>Smithsonian Open Access (Domena Publiczna CC0)</strong>." : "Official 3D scan from <strong>Smithsonian Open Access (Public Domain CC0)</strong>."}</div>
         <div class="btn-row wrap">
           ${
             dl
-              ? `<button type="button" class="btn btn-secondary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", false)'>📥 Zapisz w Bibliotece 3D</button>
-                 <button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", true)'>🚀 Pobierz i otwórz na stole ${esc(spec.model)} w Bambu Studio</button>`
+              ? `<button type="button" class="btn btn-secondary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", false)'>${pl ? "Zapisz w Bibliotece 3D" : "Save to 3D Library"}</button>
+                 <button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", true)'>${pl ? `Pobierz i otwórz na stole ${esc(spec.model)}` : `Download & open on ${esc(spec.model)}`}</button>`
               : ""
           }
-          ${safeUrl(fallbackIt?.web_url) ? `<a href="${safeUrl(fallbackIt.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none">Otwórz kartę muzeum Smithsonian ↗</a>` : ""}
+          ${safeUrl(fallbackIt?.web_url) ? `<a href="${safeUrl(fallbackIt.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none">${pl ? "Otwórz kartę muzeum Smithsonian ↗" : "Open Smithsonian page ↗"}</a>` : ""}
         </div>
       `;
     } else if (platform === "github" || platform === "nasa") {
       const d = await api(`/api/models/github/${modelId}`);
-      $("#inspect-modal-title").textContent = `🐙 ${d.title}`;
+      $("#inspect-modal-title").textContent = d.title;
       body.innerHTML = `
         <div>
           <div class="muted-line">${esc(d.description || "")} • ⭐ ${d.likes}</div>
-          ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Otwórz repozytorium GitHub ↗</a>` : ""}
+          ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">${pl ? "Otwórz repozytorium GitHub ↗" : "Open GitHub repository ↗"}</a>` : ""}
         </div>
-        <h4 style="font-size:0.9rem;margin-top:6px">Pliki 3D znalezione w repozytorium (.stl / .3mf / .step / .zip) — kliknij, aby pobrać z Twoimi szpulami do Bambu Studio:</h4>
+        <h4 style="font-size:0.9rem;margin-top:6px">${pl ? "Pliki 3D znalezione w repozytorium (.stl / .3mf / .step / .zip):" : "3D files found in repository (.stl / .3mf / .step / .zip):"}</h4>
         <div class="logs-list">
           ${
             d.files.length
@@ -4225,39 +4258,39 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                   .map(
                     (f) => `
                   <div class="log-item">
-                    <div style="min-width:0;flex:1"><strong style="word-break:break-all">🧊 ${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
+                    <div style="min-width:0;flex:1"><strong style="word-break:break-all">${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
                     <div class="btn-row">
-                      <button class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${jsArg(f.download_url)}, ${jsArg(f.filename)}, "github", false)'>📥 Biblioteka</button>
-                      <button class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${jsArg(f.download_url)}, ${jsArg(f.filename)}, "github", true)'>🚀 Do Studio</button>
+                      <button class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${jsArg(f.download_url)}, ${jsArg(f.filename)}, "github", false)'>${pl ? "Biblioteka" : "Library"}</button>
+                      <button class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${jsArg(f.download_url)}, ${jsArg(f.filename)}, "github", true)'>${pl ? "Do Studio" : "Open Studio"}</button>
                     </div>
                   </div>`
                   )
                   .join("")
-              : `<p class="muted-line">Brak bezpośrednich plików .stl/.3mf w głównej gałęzi repozytorium.</p>`
+              : `<p class="muted-line">${pl ? "Brak bezpośrednich plików .stl/.3mf w głównej gałęzi repozytorium." : "No direct .stl/.3mf files found in the default branch."}</p>`
           }
         </div>
       `;
     } else {
       const d = await api(`/api/models/printables/${encodeURIComponent(modelId)}`);
-      $("#inspect-modal-title").textContent = `🟠 ${d.title}`;
+      $("#inspect-modal-title").textContent = d.title;
       body.innerHTML = `
         <div style="display:flex;gap:14px;align-items:center">
           ${safeUrl(d.cover_url) ? `<img src="${safeUrl(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
           <div>
-            <div class="muted-line">Autor: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
-            ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Otwórz na Printables.com ↗</a>` : ""}
+            <div class="muted-line">${pl ? "Autor" : "Author"}: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
+            ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">${pl ? "Otwórz na Printables.com ↗" : "Open on Printables.com ↗"}</a>` : ""}
           </div>
         </div>
-        <h4 style="font-size:0.9rem;margin-top:6px">Pliki modelu (.3mf / .stl / .step) — automatycznie wstrzyknie Twoje szpule AMS i wymiary ${esc(spec.model)}:</h4>
+        <h4 style="font-size:0.9rem;margin-top:6px">${pl ? `Pliki modelu (.3mf / .stl / .step) — wstrzyknie Twoje szpule AMS i wymiary ${esc(spec.model)}:` : `Model files (.3mf / .stl / .step) — auto-injects your AMS spools & ${esc(spec.model)} bed size:`}</h4>
         <div class="logs-list">
           ${d.files
             .map(
               (f) => `
               <div class="log-item">
-                <div><strong>🧊 ${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
+                <div><strong>${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
                 <div class="btn-row">
-                  <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchPrintables(${jsArg(d.id)}, ${jsArg(f.file_id)}, ${jsArg(f.name)}, false)'>📥 Do Biblioteki</button>
-                  <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchPrintables(${jsArg(d.id)}, ${jsArg(f.file_id)}, ${jsArg(f.name)}, true)'>🚀 Otwórz w Studio</button>
+                  <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchPrintables(${jsArg(d.id)}, ${jsArg(f.file_id)}, ${jsArg(f.name)}, false)'>${pl ? "Do Biblioteki" : "To Library"}</button>
+                  <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchPrintables(${jsArg(d.id)}, ${jsArg(f.file_id)}, ${jsArg(f.name)}, true)'>${pl ? "Otwórz w Studio" : "Open in Studio"}</button>
                 </div>
               </div>`
             )
@@ -4268,20 +4301,29 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
   } catch (err) {
     const fbUrl = fallbackIt?.web_url || "";
     body.innerHTML = `
-      <p class="muted-line">Szczegóły API niedostępne (${esc(err.message)}) — możesz pobrać model bezpośrednio ze strony (Strażnik Pobranych automatycznie rozpakuje paczkę!):</p>
-      ${fbUrl ? `<a href="${esc(fbUrl)}" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;align-self:flex-start">🌐 Otwórz stronę modelu ↗</a>` : ""}
+      <p class="muted-line">${pl ? `Szczegóły API niedostępne (${esc(err.message)}) — możesz pobrać model bezpośrednio ze strony:` : `API details unavailable (${esc(err.message)}) — you can download directly from the source page:`}</p>
+      ${fbUrl ? `<a href="${esc(fbUrl)}" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;align-self:flex-start">${pl ? "Otwórz stronę modelu ↗" : "Open model page ↗"}</a>` : ""}
     `;
   }
 };
 
 window.downloadAndLaunchMakerWorld = async (instanceId, openStudio = true, designTitle = "") => {
-  toast(openStudio ? "📥 Pobieranie .3mf z MakerWorld i otwieranie w Bambu Studio…" : "📥 Dodawanie modelu z MakerWorld do Biblioteki 3D…");
+  const pl = isPlLang();
+  toast(
+    openStudio
+      ? (pl ? "Pobieranie .3mf z MakerWorld i otwieranie w Bambu Studio…" : "Downloading .3mf from MakerWorld & opening in Bambu Studio…")
+      : (pl ? "Dodawanie modelu z MakerWorld do Biblioteki 3D…" : "Adding MakerWorld model to 3D Library…")
+  );
   try {
     const res = await api("/api/models/makerworld/open", {
       method: "POST",
       body: JSON.stringify({ instance_id: instanceId, open_studio: openStudio, title: designTitle }),
     });
-    toast(openStudio ? `✅ Otwarto „${esc(res.filename)}” w Bambu Studio!` : `✅ Zapisano „${esc(res.filename)}” w Bibliotece 3D!`);
+    toast(
+      openStudio
+        ? (pl ? `Otwarto „${esc(res.filename)}” w Bambu Studio.` : `Opened "${esc(res.filename)}" in Bambu Studio.`)
+        : (pl ? `Zapisano „${esc(res.filename)}” w Bibliotece 3D.` : `Saved "${esc(res.filename)}" to 3D Library.`)
+    );
     if (openStudio) closeModal("modal-model-inspect");
     if (state.activeTab === "studio") loadBambuStudioTab();
   } catch (err) {
@@ -4290,13 +4332,22 @@ window.downloadAndLaunchMakerWorld = async (instanceId, openStudio = true, desig
 };
 
 window.downloadAndLaunchPrintables = async (modelId, fileId, filename, openStudio = true) => {
-  toast(openStudio ? `📥 Pobieranie „${esc(filename)}” z Twoimi szpulami do Bambu Studio…` : `📥 Dodawanie „${esc(filename)}” do Biblioteki 3D…`);
+  const pl = isPlLang();
+  toast(
+    openStudio
+      ? (pl ? `Pobieranie „${esc(filename)}” z Twoimi szpulami do Bambu Studio…` : `Downloading "${esc(filename)}" with your spools to Bambu Studio…`)
+      : (pl ? `Dodawanie „${esc(filename)}” do Biblioteki 3D…` : `Adding "${esc(filename)}" to 3D Library…`)
+  );
   try {
     const res = await api("/api/models/printables/open", {
       method: "POST",
       body: JSON.stringify({ model_id: modelId, file_id: fileId, filename, open_studio: openStudio }),
     });
-    toast(openStudio ? `✅ Otwarto „${esc(res.filename)}” na stole A1 Mini w Bambu Studio!` : `✅ Zapisano w Bibliotece 3D (możesz dodać na wspólny stół)!`);
+    toast(
+      openStudio
+        ? (pl ? `Otwarto „${esc(res.filename)}” w Bambu Studio.` : `Opened "${esc(res.filename)}" in Bambu Studio.`)
+        : (pl ? "Zapisano w Bibliotece 3D." : "Saved to 3D Library.")
+    );
     if (openStudio) closeModal("modal-model-inspect");
     if (state.activeTab === "studio") loadBambuStudioTab();
   } catch (err) {
@@ -4305,13 +4356,18 @@ window.downloadAndLaunchPrintables = async (modelId, fileId, filename, openStudi
 };
 
 window.downloadDirectToStudio = async (url, filename, platform = "github", openStudio = true) => {
-  toast(`📥 Pobieranie „${esc(filename)}” i analiza geometrii 3D…`);
+  const pl = isPlLang();
+  toast(pl ? `Pobieranie „${esc(filename)}” i analiza geometrii 3D…` : `Downloading "${esc(filename)}" & analyzing 3D geometry…`);
   try {
     const res = await api("/api/models/direct/open", {
       method: "POST",
       body: JSON.stringify({ url, filename, platform, open_studio: openStudio }),
     });
-    toast(openStudio ? `🚀 Otwarto „${esc(res.filename)}” z Twoimi szpulami w Bambu Studio!` : `✅ Dodano do Biblioteki 3D!`);
+    toast(
+      openStudio
+        ? (pl ? `Otwarto „${esc(res.filename)}” z Twoimi szpulami w Bambu Studio.` : `Opened "${esc(res.filename)}" with your spools in Bambu Studio.`)
+        : (pl ? "Dodano do Biblioteki 3D." : "Added to 3D Library.")
+    );
     if (openStudio) closeModal("modal-model-inspect");
     if (state.activeTab === "studio") loadBambuStudioTab();
   } catch (err) {
@@ -4320,8 +4376,9 @@ window.downloadDirectToStudio = async (url, filename, platform = "github", openS
 };
 
 window.addModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0, libId = null, filePath = "") => {
-  const client = prompt("Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:", "") || "";
-  const night = confirm("🌙 Czy to będzie druk nocny (automatycznie uzbroić wyłączenie smart-gniazdka po spadku stołu ≤35°C)?");
+  const pl = isPlLang();
+  const client = prompt(pl ? "Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:" : "Optional: client or recipient name (leave empty for personal print):", "") || "";
+  const night = confirm(pl ? "Czy to będzie druk nocny (automatycznie wyłączyć smart-gniazdko po spadku stołu ≤35°C)?" : "Arm Night Auto-Off (turn off smart plug once bed cools ≤35°C)?");
   await api("/api/queue", {
     method: "POST",
     body: JSON.stringify({
@@ -4337,7 +4394,7 @@ window.addModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0,
       night_auto_off: night,
     }),
   });
-  toast("➕ Dodano do Kolejki z wirtualną rezerwacją na szpuli!");
+  toast(pl ? "Dodano do Kolejki z wirtualną rezerwacją na szpuli." : "Added to Print Queue with virtual spool reservation.");
   loadDashboard();
   if (state.activeTab === "studio") loadBambuStudioTab();
 };
@@ -4580,7 +4637,7 @@ window.openLibraryModelsInStudio = async (ids) => {
 };
 
 window.deleteLibraryModel = async (id) => {
-  if (!confirm("🗑️ Usunąć model z Biblioteki 3D? / Remove this model from 3D Library?")) return;
+  if (!confirm(isPlLang() ? "Usunąć model z Biblioteki 3D?" : "Remove this model from 3D Library?")) return;
   await api(`/api/library/${id}`, { method: "DELETE" });
   state.plateBasket = state.plateBasket.filter((x) => x.id !== id);
   renderPlateBasket();
@@ -4804,6 +4861,7 @@ async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
 }
 
 async function loadBambuStudioTab() {
+  const gen = state._langGen;
   try {
     const qSearch = ($("#inp-library-search")?.value || "").trim();
     const spec = resolvePrinterSpec();
@@ -4812,6 +4870,7 @@ async function loadBambuStudioTab() {
       api("/api/queue"),
       api(`/api/library?search=${encodeURIComponent(qSearch)}`),
     ]);
+    if (gen !== state._langGen) return;
     state.libraryItems = libRes.items || [];
     renderLibraryGrid(state.libraryItems);
     renderPlateBasket();
@@ -5056,12 +5115,14 @@ window.openPairPhoneModal = async (defaultMode = "pair") => {
 
 /* Prints History */
 async function loadPrints() {
+  const gen = state._langGen;
   const search = $("#prints-search").value.trim();
   const status = $("#prints-status-filter").value;
   const source = $("#prints-source-filter").value;
   const favOnly = $("#prints-fav-only").checked;
   const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
   const res = await api(`/api/prints?${qs}`);
+  if (gen !== state._langGen) return;
   const listBox = $("#prints-list");
   if (!res.items.length) {
     listBox.innerHTML = `
@@ -5131,7 +5192,9 @@ window.toggleFavoritePrint = async (printId, fav) => {
 
 /* Client Orders, Printer ROI, Maintenance & Analytics */
 async function loadMaintenanceAndAnalytics() {
+  const gen = state._langGen;
   const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api("/api/analytics"), api("/api/orders")]);
+  if (gen !== state._langGen) return;
   const spec = resolvePrinterSpec();
   const pl = isPlLang();
 
@@ -5145,6 +5208,14 @@ async function loadMaintenanceAndAnalytics() {
     $("#roi-summary-line").innerHTML =
       `💰 <strong>${fmtPln(r.total_revenue_pln)}</strong> • Net: <strong style="color:#4ade80">+${fmtPln(r.total_profit_pln)}</strong> / ${fmtPln(r.printer_price_pln)} → <strong>ROI ${r.roi_pct}% (${esc(spec.model)})</strong>`;
     $("#roi-progress-bar").style.width = `${Math.min(100, r.roi_pct)}%`;
+    const orderStatusLabel = (st) => {
+      const key = String(st || "").trim().toLowerCase();
+      if (key === "rozliczone" || key === "paid") return _t("maint.paid_badge");
+      if (key === "wycenione" || key === "quoted") return _t("maint.order_status_quoted");
+      if (key === "w_druku" || key === "printing") return _t("maint.order_status_printing");
+      if (key === "gotowe" || key === "ready") return _t("maint.order_status_ready");
+      return String(st || "").toUpperCase();
+    };
     $("#client-orders-list").innerHTML = ord.items.length
       ? ord.items
           .map(
@@ -5152,7 +5223,7 @@ async function loadMaintenanceAndAnalytics() {
           <div class="log-item">
             <div>
               <strong>💼 ${esc(o.title)} (${o.quantity}×) — 👤 ${esc(o.client_name)}</strong>
-              <div class="muted-line"><strong>${fmtPln(o.price_charged_pln)}</strong> • <strong style="color:#4ade80">+${fmtPln(o.profit_pln)}</strong> • <strong>${esc(o.status === "rozliczone" ? _t("maint.paid_badge") : o.status.toUpperCase())}</strong></div>
+              <div class="muted-line"><strong>${fmtPln(o.price_charged_pln)}</strong> • <strong style="color:#4ade80">+${fmtPln(o.profit_pln)}</strong> • <strong>${esc(orderStatusLabel(o.status))}</strong></div>
             </div>
             <div class="btn-row">
               ${o.status !== "rozliczone" ? `<button class="btn btn-primary btn-sm" onclick="markOrderPaid(${o.id})">${esc(_t("maint.mark_paid"))}</button>` : `<span class="slot-tag rfid">${esc(_t("maint.paid_badge"))}</span>`}
@@ -5236,10 +5307,11 @@ function trMaintItemDesc(raw) {
 }
 
 window.performMaint = async (itemId) => {
-  const notes = prompt("Notatka do przeglądu (opcjonalnie):", "") ?? null;
+  const pl = isPlLang();
+  const notes = prompt(pl ? "Notatka do przeglądu (opcjonalnie):" : "Maintenance notes (optional):", "") ?? null;
   if (notes === null) return;
   await api(`/api/maintenance/${itemId}/perform`, { method: "POST", body: JSON.stringify({ notes }) });
-  toast("✅ Zapisano wykonanie konserwacji!");
+  toast(pl ? "Zapisano wykonanie konserwacji." : "Maintenance logged.");
   loadMaintenanceAndAnalytics();
   loadDashboard();
 };
@@ -5471,22 +5543,28 @@ function renderBackupsOverviewData(ov) {
 }
 
 async function loadBackupsOverview() {
+  const gen = state._langGen;
   try {
     const ov = await api("/api/backups/overview");
+    if (gen !== state._langGen) return;
     renderBackupsOverviewData(ov);
   } catch (_) {}
 }
 
 window.restoreBackupFromPath = async (backupPath) => {
   if (!backupPath) return;
-  if (!confirm(`⚠️ Przywrócić dane z kopii na dysku?\n\n${backupPath}\n\nObecna baza zostanie automatycznie zabezpieczona przed nadpisaniem.`)) return;
+  const pl = isPlLang();
+  const msg = pl
+    ? `Przywrócić dane z kopii na dysku?\n\n${backupPath}\n\nObecna baza zostanie automatycznie zabezpieczona przed nadpisaniem.`
+    : `Restore data from local backup?\n\n${backupPath}\n\nYour current database will be backed up before overwriting.`;
+  if (!confirm(msg)) return;
   try {
-    toast("♻️ Przywracanie bazy danych i ustawień z kopii…");
+    toast(pl ? "Przywracanie bazy danych i ustawień z kopii…" : "Restoring database & settings from backup…");
     const res = await api("/api/backups/restore", {
       method: "POST",
       body: JSON.stringify({ path: backupPath }),
     });
-    toast(`✅ Przywrócono kopię zapasową! ${esc(res.message || "")}`);
+    toast(pl ? `Przywrócono kopię zapasową. ${esc(res.message || "")}` : `Backup restored. ${esc(res.message || "")}`);
     await loadDashboard();
     await loadBackupsOverview();
   } catch (err) {
@@ -5495,8 +5573,9 @@ window.restoreBackupFromPath = async (backupPath) => {
 };
 
 window.exportCsvToDiskAndReveal = async (kind = "all", bannerId = "backup-action-result-banner") => {
+  const pl = isPlLang();
   const delim = $("#sel-csv-delimiter")?.value || ";";
-  toast("📊 Zapisywanie arkuszy CSV (UTF-8 BOM dla polskiego MS Excel) na dysku…");
+  toast(pl ? "Zapisywanie arkuszy CSV (UTF-8 BOM dla MS Excel) na dysku…" : "Exporting UTF-8 BOM CSV sheets for Excel…");
   try {
     const res = await api("/api/backups/export-csv", {
       method: "POST",
@@ -5506,24 +5585,24 @@ window.exportCsvToDiskAndReveal = async (kind = "all", bannerId = "backup-action
     const bannerEl = document.getElementById(bannerId);
     const extraLinks = [];
     if (kind === "prints" || kind === "all") {
-      extraLinks.push(`<a href="/api/prints/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">⬇️ Pobierz Wydruki.csv (HTTP)</a>`);
+      extraLinks.push(`<a href="/api/prints/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Wydruki.csv" : "Download Prints.csv"}</a>`);
     }
     if (kind === "spools" || kind === "all") {
-      extraLinks.push(`<a href="/api/spools/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">⬇️ Pobierz Szpule.csv (HTTP)</a>`);
+      extraLinks.push(`<a href="/api/spools/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Szpule.csv" : "Download Spools.csv"}</a>`);
     }
     renderSavedPathsBanner(
       bannerEl,
-      `✅ <strong>Zapisano czytelne arkusze CSV dla polskiego Excela na dysku!</strong>`,
+      pl ? `<strong>Zapisano arkusze CSV dla Excela na dysku.</strong>` : `<strong>Saved Excel CSV sheets to disk.</strong>`,
       paths,
       extraLinks.join(" ")
     );
     if (paths[0]) {
       const safeFirst = jsArg(paths[0]);
       toast(
-        `📊 Zapisano CSV: <code style="font-size:0.74rem">${esc(paths[0])}</code> <div style="margin-top:6px"><button type="button" class="btn btn-primary btn-sm" onclick='revealPathOnDisk(${safeFirst})'>📂 Pokaż w Eksploratorze</button></div>`
+        `${pl ? "Zapisano CSV" : "Saved CSV"}: <code style="font-size:0.74rem">${esc(paths[0])}</code> <div style="margin-top:6px"><button type="button" class="btn btn-primary btn-sm" onclick='revealPathOnDisk(${safeFirst})'>${pl ? "Pokaż w Eksploratorze" : "Show in Folder"}</button></div>`
       );
     } else {
-      toast("📊 Wygenerowano arkusze CSV!");
+      toast(pl ? "Wygenerowano arkusze CSV." : "CSV sheets exported.");
     }
   } catch (err) {
     // Fallback to HTTP CSV download if endpoint unavailable
@@ -5628,9 +5707,12 @@ window.removePrint = async (printId) => {
 };
 
 async function loadDashboard() {
+  const gen = state._langGen;
   try {
     const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
-    renderDashboard(await api(`/api/dashboard?lang=${encodeURIComponent(curLang)}`));
+    const data = await api(`/api/dashboard?lang=${encodeURIComponent(curLang)}`);
+    if (gen !== state._langGen) return;
+    renderDashboard(data);
   } catch (_) {}
 }
 
@@ -5954,39 +6036,93 @@ document.addEventListener("DOMContentLoaded", () => {
   populateSort28Selects();
 
   window.addEventListener("bs-lang-changed", () => {
+    // 1. Advance monotonic language generation so ALL in-flight fetches from prior language are discarded
+    state._langGen += 1;
+
+    // 2. Clear any prior-language toasts before the new toast is shown
+    const toastBox = $("#toast-container");
+    if (toastBox) toastBox.innerHTML = "";
+
+    // 3. Invalidate stale language-specific caches & loading locks
+    state.dashHeroLoading = false;
+    state.recLoading = false;
+    state.dashHeroPicks = [];
+    state.recData = null;
+    state.recAllItems = [];
+    state.recLanes = [];
+    state.recSmartBlueprints = [];
+    state.discoverData = null;
+    if (state.dashboard) {
+      state.dashboard.gamification = null;
+      state.dashboard.recommendations_snapshot = null;
+      state.dashboard.taste_profile = null;
+    }
+    const rouletteBox = $("#disc-roulette-box");
+    if (rouletteBox) {
+      rouletteBox.classList.add("hidden");
+      rouletteBox.innerHTML = "";
+    }
+
+    // 4. Synchronous UI re-renders
     populateSort28Selects();
     applyGamificationVisibility(state.gamificationEnabled);
     renderWizardSetupGuide();
     if (window._lastDiscoverContests) renderLiveContestsStrip(window._lastDiscoverContests);
-    if (state.discoverData) {
-      renderDiscoverDepartmentsAndCategories();
-      renderDiscoverCuratedIdeas();
-    }
     if (state.dashboard) renderDashboard(state.dashboard);
+    if (state.backupsOverview) renderBackupsOverviewData(state.backupsOverview);
+    if (state.libraryItems?.length) renderLibraryGrid(state.libraryItems);
+    if (typeof window._rerenderUpdaterUi === "function") window._rerenderUpdaterUi();
+    renderPlateBasket();
+
+    // 5. Re-fetch dashboard, discovery (with trending grid refresh!), and recommendations in the new language
     loadDashboard();
-    state.dashHeroLoading = false;
-    state.recLoading = false;
-    if (state.discoverData || state.activeTab === "models") {
-      loadDiscoverHub(state.activeDiscoverCat || "hot", false);
+    const hadDiscoverDom = Boolean(
+      state.activeTab === "models" ||
+      $("#models-results-grid")?.children.length ||
+      $("#disc-cat-desc")?.textContent?.trim() ||
+      $("#rpg-league-badge")?.textContent?.trim()
+    );
+    if (hadDiscoverDom) {
+      loadDiscoverHub(state.activeDiscoverCat || "hot", !state.hasRunCustomSearch);
     }
-    if (state.recData || state.recAllItems?.length) {
+    const hadRecsDom = Boolean(
+      state.activeTab === "models" ||
+      $("#rec-models-grid")?.children.length
+    );
+    if (hadRecsDom) {
       loadPersonalizedRecommendations(1, false);
-      fetchDashboardLiveHeroPicks(false);
-    } else if (state.dashHeroLoadedOnce) {
+    }
+    if (state.dashHeroLoadedOnce || $("#dash-hero-picks-grid")?.children.length) {
       fetchDashboardLiveHeroPicks(false);
     }
-    if (state.modelSearchItems?.length && $("#sel-model-platform")?.value !== "bookmarks") {
+    if (state.hasRunCustomSearch && state.modelSearchItems?.length && $("#sel-model-platform")?.value !== "bookmarks") {
       renderModelSearchCards(state.modelSearchItems, "—");
     } else if ($("#sel-model-platform")?.value === "bookmarks") {
       loadModelBookmarks(true);
     }
-    if (state.backupsOverview) renderBackupsOverviewData(state.backupsOverview);
-    if (state.libraryItems?.length) renderLibraryGrid(state.libraryItems);
-    renderPlateBasket();
-    if (state.activeTab === "prints") loadPrints();
-    if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
-    if (state.activeTab === "studio") loadBambuStudioTab();
-    if (state.activeTab === "settings") loadBackupsOverview();
+
+    // 6. Re-fetch ANY previously-populated background tabs (NOT only state.activeTab!)
+    if (state.activeTab === "prints" || $("#prints-list")?.children.length) {
+      loadPrints();
+    }
+    if (
+      state.activeTab === "maintenance" ||
+      $("#maint-items-grid")?.children.length ||
+      $("#roi-summary-line")?.textContent?.trim() ||
+      $("#client-orders-list")?.children.length
+    ) {
+      loadMaintenanceAndAnalytics();
+    }
+    if (
+      state.activeTab === "studio" ||
+      $("#studio-projects-grid")?.children.length ||
+      $("#studio-presets-line")?.textContent?.trim()
+    ) {
+      loadBambuStudioTab();
+    }
+    if (state.activeTab === "settings") {
+      loadBackupsOverview();
+    }
   });
 
   $("#sel-lang")?.addEventListener("change", (e) => {
@@ -6036,7 +6172,12 @@ document.addEventListener("DOMContentLoaded", () => {
     if (window.pywebview?.api?.toggle_mini_hud) {
       try {
         const r = await window.pywebview.api.toggle_mini_hud();
-        toast(r?.visible ? "🪟 Otwarto pływający Mini-HUD (Zawsze na wierzchu)!" : "🪟 Ukryto pływający Mini-HUD.");
+        const pl = isPlLang();
+        toast(
+          r?.visible
+            ? (pl ? "Otwarto pływający Mini-HUD (Zawsze na wierzchu)." : "Floating Mini-HUD opened (Always on Top).")
+            : (pl ? "Ukryto pływający Mini-HUD." : "Floating Mini-HUD hidden.")
+        );
         return;
       } catch (_) {}
     }
@@ -6056,7 +6197,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!confirm(`${modelLbl}: ${btn.textContent}?`)) return;
       try {
         const res = await api("/api/printer/workshop", { method: "POST", body: JSON.stringify({ preset: pr }) });
-        toast(`🧰 ${esc(res.message)}`);
+        toast(esc(res.message));
       } catch (err) {
         toast(esc(err.message), "error");
       }
@@ -6064,16 +6205,16 @@ document.addEventListener("DOMContentLoaded", () => {
   );
 
   // Topbar Quote Calculator
-  $("#btn-open-quote-top").addEventListener("click", () => window.openQuoteModal("Wydruk 3D", 45, 3600));
+  $("#btn-open-quote-top").addEventListener("click", () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600));
   $("#form-quote").addEventListener("input", recalculateQuoteLive);
   $("#btn-copy-quote").addEventListener("click", async () => {
     await navigator.clipboard.writeText(state.lastQuoteShareText || "");
-    toast(isPlLang() ? "📋 Skopiowano gotową wycenę do schowka!" : "📋 Copied print quote to clipboard!");
+    toast(isPlLang() ? "Skopiowano gotową wycenę do schowka." : "Copied print quote to clipboard.");
   });
   $("#btn-print-quote-pdf")?.addEventListener("click", () => {
     const qs = new URLSearchParams({
       title: $("#qt-title").value,
-      client: $("#qt-client")?.value || "Klient",
+      client: $("#qt-client")?.value || (isPlLang() ? "Klient" : "Client"),
       grams: $("#qt-grams").value,
       minutes: $("#qt-minutes").value,
       qty: $("#qt-qty").value,
@@ -6086,13 +6227,18 @@ document.addEventListener("DOMContentLoaded", () => {
     await recalculateQuoteLive();
     const r = state.lastQuoteResult;
     if (!r) return;
-    const useCommercial = confirm("Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?");
+    const pl = isPlLang();
+    const useCommercial = confirm(
+      pl
+        ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
+        : "Save at Commercial client price (OK) or Friend price (Cancel)?"
+    );
     const charged = useCommercial ? r.client_total_pln : r.friend_total_pln;
     const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
     await api("/api/orders", {
       method: "POST",
       body: JSON.stringify({
-        client_name: $("#qt-client")?.value || (useCommercial ? "Klient" : "Znajomy"),
+        client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
         title: $("#qt-title").value,
         quantity: Number($("#qt-qty").value || 1),
         grams_total: Number($("#qt-grams").value || 0) * Number($("#qt-qty").value || 1),
@@ -6102,7 +6248,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }),
     });
     closeModal("modal-quote");
-    toast("💼 Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)!");
+    toast(pl ? "Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)." : "Order saved and profit added to printer ROI.");
     window.switchTab("maintenance");
   });
   window.markOrderPaid = async (id) => {
@@ -6117,14 +6263,14 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#btn-copy-nfc-url").addEventListener("click", async () => {
     const val = ($("#qr-modal-deep")?.value || $("#qr-modal-url").value || "").trim();
     await navigator.clipboard.writeText(val);
-    toast(isPlLang() ? "📋 Skopiowano link SpoolPilot! Wklej go jako rekord URI w NFC Tools." : "📋 Copied SpoolPilot URI! Paste it as a URI record in NFC Tools.");
+    toast(isPlLang() ? "Skopiowano link SpoolPilot. Wklej go jako rekord URI w NFC Tools." : "Copied SpoolPilot URI. Paste it as a URI record in NFC Tools.");
   });
 
   $("#btn-copy-pair-url")?.addEventListener("click", async () => {
     if (!_lastPairInfo) return;
     const target = _pairModalMode === "apk" ? _lastPairInfo.apk_url : _lastPairInfo.pair_url;
     await navigator.clipboard.writeText(target || "");
-    toast(isPlLang() ? "📋 Skopiowano link parowania!" : "📋 Copied pairing link!");
+    toast(isPlLang() ? "Skopiowano link parowania." : "Copied pairing link.");
   });
 
   $("#btn-rotate-pair-token")?.addEventListener("click", async () => {
@@ -6134,17 +6280,18 @@ document.addEventListener("DOMContentLoaded", () => {
         $("#apk-qr-img").src = _lastPairInfo.qr_data_uri;
       }
       _renderPairModalView();
-      toast(isPlLang() ? "🔄 Wygenerowano nowy bezpieczny kod QR parowania!" : "🔄 Generated a new secure pairing QR token!");
+      toast(isPlLang() ? "Wygenerowano nowy bezpieczny kod QR parowania." : "Generated a new secure pairing QR token.");
     } catch (err) {
       toast(err.message, "error");
     }
   });
 
 window.reopenPrintInStudio = async (printId) => {
-  toast("📐 Pobieranie projektu i otwieranie w Bambu Studio…");
+  const pl = isPlLang();
+  toast(pl ? "Pobieranie projektu i otwieranie w Bambu Studio…" : "Fetching project & opening in Bambu Studio…");
   try {
     await api(`/api/prints/${printId}/reopen-studio`, { method: "POST" });
-    toast("✅ Otwarto historyczny wydruk w Bambu Studio!");
+    toast(pl ? "Otwarto historyczny wydruk w Bambu Studio." : "Opened historical print in Bambu Studio.");
   } catch (err) {
     toast(err.message, "error");
   }
@@ -6156,7 +6303,7 @@ window.reopenPrintInStudio = async (printId) => {
     $("#bookmarklet-pill").href = `javascript:void(window.open('${bUrl}?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'_blank','width=440,height=260'))`;
     $("#bookmarklet-pill").addEventListener("click", (e) => {
       e.preventDefault();
-      toast("🔖 Przeciągnij ten przycisk myszką na pasek zakładek w przeglądarce Chrome / Edge!");
+      toast(isPlLang() ? "Przeciągnij ten przycisk myszką na pasek zakładek w przeglądarce." : "Drag this button onto your browser bookmarks bar.");
     });
   }
 
@@ -6164,10 +6311,11 @@ window.reopenPrintInStudio = async (printId) => {
     e.preventDefault();
     const u = $("#inp-import-any-url").value.trim();
     if (!u) return;
-    toast("🚀 Pobieranie modelu z linku, analiza siatki 3D i uruchamianie Bambu Studio…");
+    const pl = isPlLang();
+    toast(pl ? "Pobieranie modelu z linku, analiza siatki 3D i uruchamianie Bambu Studio…" : "Downloading model from URL, analyzing 3D mesh & launching Studio…");
     try {
       const res = await api("/api/library/import-url", { method: "POST", body: JSON.stringify({ url: u, open_studio: true }) });
-      toast(`✅ Pobrano „${esc(res.filename)}” do Biblioteki 3D i otwarto na stole A1 Mini w Bambu Studio!`);
+      toast(pl ? `Pobrano „${esc(res.filename)}” do Biblioteki 3D i otwarto w Bambu Studio.` : `Imported "${esc(res.filename)}" to 3D Library & opened in Studio.`);
       $("#inp-import-any-url").value = "";
       loadDashboard();
     } catch (err) {
@@ -6178,12 +6326,13 @@ window.reopenPrintInStudio = async (printId) => {
   $("#inp-upload-library")?.addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
+    const pl = isPlLang();
     const fd = new FormData();
     fd.append("file", f);
-    toast(`📦 Rozpakowywanie i analiza 3D pliku „${esc(f.name)}”…`);
+    toast(pl ? `Rozpakowywanie i analiza 3D pliku „${esc(f.name)}”…` : `Extracting & analyzing 3D file "${esc(f.name)}"…`);
     try {
       const res = await api("/api/library/upload?open_studio=true", { method: "POST", body: fd });
-      toast(`✅ Zaimportowano ${res.items.length} model(i) do Biblioteki 3D i otwarto w Bambu Studio!`);
+      toast(pl ? `Zaimportowano ${res.items.length} model(i) do Biblioteki 3D i otwarto w Bambu Studio.` : `Imported ${res.items.length} model(s) to 3D Library & opened in Studio.`);
       window.switchTab("studio");
     } catch (err) {
       toast(err.message, "error");
@@ -6191,9 +6340,10 @@ window.reopenPrintInStudio = async (printId) => {
   });
 
   const scanDownloadsNow = async () => {
-    toast("📥 Skanowanie folderu Pobrane w poszukiwaniu plików .stl / .3mf / .step / .zip…");
+    const pl = isPlLang();
+    toast(pl ? "Skanowanie folderu Pobrane w poszukiwaniu plików .stl / .3mf / .step / .zip…" : "Scanning Downloads folder for .stl / .3mf / .step / .zip files…");
     const res = await api("/api/library/scan-downloads", { method: "POST" });
-    toast(`✅ Zaimportowano / zaktualizowano ${res.imported} modeli 3D w Twojej Bibliotece!`);
+    toast(pl ? `Zaimportowano / zaktualizowano ${res.imported} modeli 3D w Bibliotece.` : `Imported / updated ${res.imported} 3D model(s) in Library.`);
     window.switchTab("studio");
     loadBambuStudioTab();
   };
@@ -6209,7 +6359,7 @@ window.reopenPrintInStudio = async (printId) => {
     if ($("#sel-preferred-slicer-tab")) $("#sel-preferred-slicer-tab").value = val;
     if ($("#sel-preferred-slicer-set")) $("#sel-preferred-slicer-set").value = val;
     await api("/api/settings", { method: "PATCH", body: JSON.stringify({ preferred_slicer: val }) });
-    toast(isPlLang() ? "📐 Zapisano domyślny Slicer!" : "📐 Saved preferred Slicer!");
+    toast(isPlLang() ? "Zapisano domyślny Slicer." : "Saved preferred Slicer.");
   };
   $("#sel-preferred-slicer-tab")?.addEventListener("change", (e) => syncPrefSlicer(e.target.value));
   $("#sel-preferred-slicer-set")?.addEventListener("change", (e) => syncPrefSlicer(e.target.value));
@@ -6229,7 +6379,8 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-plate-quote")?.addEventListener("click", () => {
     const g = state.plateBasket.reduce((a, b) => a + Number(b.estimated_grams || 0), 0);
     const s = state.plateBasket.reduce((a, b) => a + Number(b.estimated_seconds || 0), 0);
-    window.openQuoteModal(`Wspólny stół (${state.plateBasket.length} modeli)`, g, s);
+    const title = isPlLang() ? `Wspólny stół (${state.plateBasket.length} modeli)` : `Shared Plate (${state.plateBasket.length} models)`;
+    window.openQuoteModal(title, g, s);
   });
   $("#btn-plate-launch")?.addEventListener("click", () => {
     const ids = state.plateBasket.map((x) => x.id);
@@ -6449,10 +6600,13 @@ window.reopenPrintInStudio = async (printId) => {
       const lightest = spools[0];
       const limitG = lightest ? Math.max(5, Math.floor(Number(lightest.free_after_queue_g ?? lightest.remaining_g))) : 85;
       if (maxGInp) maxGInp.value = String(limitG);
+      const pl = isPlLang();
       toast(
         lightest
-          ? `♻️ Ustawiono limit pod najlżejszą szpulę: <strong>&le; ${limitG} g</strong> (${esc(lightest.material)} ${esc(lightest.color_name)})`
-          : `♻️ Ustawiono filtr końcówek szpuli: maks. ${limitG} g`
+          ? (pl
+              ? `Ustawiono limit pod najlżejszą szpulę: <strong>&le; ${limitG} g</strong> (${esc(lightest.material)} ${esc(lightest.color_name)})`
+              : `Filtered to lightest spool: <strong>&le; ${limitG} g</strong> (${esc(lightest.material)} ${esc(lightest.color_name)})`)
+          : (pl ? `Ustawiono filtr końcówek szpuli: maks. ${limitG} g` : `Spool-end filter active: max ${limitG} g`)
       );
     } else if (maxGInp) {
       maxGInp.value = "";
@@ -6574,7 +6728,12 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-toggle-night-off").addEventListener("click", async () => {
     const next = !Boolean(state.dashboard?.smart_plug?.auto_off_armed);
     await api("/api/smart-plug/auto-off", { method: "POST", body: JSON.stringify({ armed: next }) });
-    toast(next ? "🌙 Uzbrojono Auto-Off na noc! Drukarka wyłączy się po ostygnięciu dyszy (<50°C) i stołu (≤35°C)." : "Wyłączono Auto-Off na noc.");
+    const pl = isPlLang();
+    toast(
+      next
+        ? (pl ? "Uzbrojono Auto-Off na noc. Drukarka wyłączy się po ostygnięciu dyszy (<50°C) i stołu (≤35°C)." : "Night Auto-Off armed. Power will cut once nozzle (<50°C) & bed (≤35°C) cool.")
+        : (pl ? "Wyłączono Auto-Off na noc." : "Night Auto-Off disarmed.")
+    );
     loadDashboard();
   });
 
@@ -6592,23 +6751,24 @@ window.reopenPrintInStudio = async (printId) => {
         smart_plug_local_key: $("#inp-plug-key").value,
       }),
     });
-    toast(isPlLang() ? "🔌 Zapisano konfigurację smart-gniazdka Wi-Fi!" : "🔌 Saved smart Wi-Fi plug settings!");
+    toast(isPlLang() ? "Zapisano konfigurację smart-gniazdka Wi-Fi." : "Saved smart Wi-Fi plug settings.");
     loadDashboard();
   });
 
   $("#btn-plug-on").addEventListener("click", async () => {
     try {
       await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: true }) });
-      toast("🔌 Włączono zasilanie gniazdka.");
+      toast(isPlLang() ? "Włączono zasilanie gniazdka." : "Smart plug turned ON.");
       loadDashboard();
     } catch (err) { toast(err.message, "error"); }
   });
 
   $("#btn-plug-off").addEventListener("click", async () => {
-    if (!confirm("Wyłączyć teraz zasilanie smart-gniazdka drukarki?")) return;
+    const pl = isPlLang();
+    if (!confirm(pl ? "Wyłączyć teraz zasilanie smart-gniazdka drukarki?" : "Turn off printer smart plug power now?")) return;
     try {
       await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: false }) });
-      toast("🔌 Wyłączono zasilanie gniazdka.");
+      toast(pl ? "Wyłączono zasilanie gniazdka." : "Smart plug turned OFF.");
       loadDashboard();
     } catch (err) { toast(err.message, "error"); }
   });
@@ -6624,7 +6784,7 @@ window.reopenPrintInStudio = async (printId) => {
     if (!f) return;
     const fd = new FormData();
     fd.append("file", f);
-    toast("Analizowanie pliku .3mf…");
+    toast(isPlLang() ? "Analizowanie pliku .3mf…" : "Analyzing .3mf file…");
     const res = await api("/api/studio/analyze-3mf", { method: "POST", body: fd });
     const box = $("#studio-analyzed-result");
     box.classList.remove("hidden");
@@ -6632,27 +6792,30 @@ window.reopenPrintInStudio = async (printId) => {
   });
 
   $("#btn-load-sdcard").addEventListener("click", async () => {
+    const pl = isPlLang();
     const folder = $("#sdcard-folder-select").value;
     const box = $("#sdcard-files-list");
-    box.innerHTML = `<p class="muted-line">Łączenie z kartą SD drukarki po FTPS…</p>`;
+    box.innerHTML = `<p class="muted-line">${pl ? "Łączenie z kartą SD drukarki po FTPS…" : "Connecting to printer SD card via FTPS…"}</p>`;
     const res = await api(`/api/sdcard/files?folder=${encodeURIComponent(folder)}`);
     box.innerHTML = res.files.length
-      ? res.files.map((f) => `<div class="log-item"><div><strong>${f.kind === "timelapse" ? "🎬" : "🧊"} ${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="/api/sdcard/download?path=${encodeURIComponent(f.remote_path)}" class="btn btn-secondary btn-sm" style="text-decoration:none">📥 Pobierz</a></div>`).join("")
-      : `<p class="muted-line">Brak plików w wybranym folderze.</p>`;
+      ? res.files.map((f) => `<div class="log-item"><div><strong>${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="/api/sdcard/download?path=${encodeURIComponent(f.remote_path)}" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz" : "Download"}</a></div>`).join("")
+      : `<p class="muted-line">${pl ? "Brak plików w wybranym folderze." : "No files in selected folder."}</p>`;
   });
 
   $("#btn-add-maint").addEventListener("click", async () => {
-    const name = prompt("Nazwa zadania serwisowego:");
+    const pl = isPlLang();
+    const name = prompt(pl ? "Nazwa zadania serwisowego:" : "Maintenance task name:");
     if (!name) return;
-    const hrs = Number(prompt("Interwał (godz.):", "100") || 100);
+    const hrs = Number(prompt(pl ? "Interwał (godz.):" : "Interval (hours):", "100") || 100);
     await api("/api/maintenance", { method: "POST", body: JSON.stringify({ name, interval_hours: hrs }) });
     loadMaintenanceAndAnalytics();
   });
 
   const runFullCloudImport = async () => {
-    toast("☁️ Pobieranie pełnej historii z Bambu Cloud…");
+    const pl = isPlLang();
+    toast(pl ? "Pobieranie pełnej historii z Bambu Cloud…" : "Fetching full print history from Bambu Cloud…");
     const res = await api("/api/cloud/import-full-history", { method: "POST" });
-    if (res.ok) toast(`✅ Historia zsynchronizowana (nowe: ${res.imported}, łącznie w chmurze: ${res.total_cloud_tasks}).`);
+    if (res.ok) toast(pl ? `Historia zsynchronizowana (nowe: ${res.imported}, łącznie w chmurze: ${res.total_cloud_tasks}).` : `History synced (new: ${res.imported}, cloud total: ${res.total_cloud_tasks}).`);
     loadDashboard();
     if (state.activeTab === "prints") loadPrints();
   };
@@ -6814,7 +6977,7 @@ window.reopenPrintInStudio = async (printId) => {
 
   const runSync = async () => {
     const res = await api("/api/cloud/sync", { method: "POST" });
-    toast(res.ok ? `Cloud zsynchronizowany (nowe: ${res.imported || 0}).` : res.error);
+    toast(res.ok ? (isPlLang() ? `Cloud zsynchronizowany (nowe: ${res.imported || 0}).` : `Cloud synced (new: ${res.imported || 0}).`) : res.error);
     loadDashboard();
   };
   $("#btn-quick-sync").addEventListener("click", runSync);
@@ -6840,11 +7003,12 @@ window.reopenPrintInStudio = async (printId) => {
   });
 
   $("#btn-backup-run-now")?.addEventListener("click", async () => {
+    const pl = isPlLang();
     const { flags, allTargetChks } = collectBackupSyncFlagsFromDom();
     const selectedIds = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetId).filter(Boolean);
     const selectedPaths = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetPath).filter(Boolean);
     const customDir = sanitizeBackupCustomDir($("#inp-backup-custom-dir")?.value || "");
-    toast("💾 Tworzenie pełnej kopii zapasowej .zip (SQLite + ustawienia + 3 arkusze CSV) na dysku i w folderach chmurowych…");
+    toast(pl ? "Tworzenie pełnej kopii zapasowej .zip (SQLite + ustawienia + 3 arkusze CSV)…" : "Creating full .zip backup (SQLite + settings + 3 CSV sheets)…");
     try {
       // Persist current cloud/local target checkboxes first so backend run_backup_now() syncs exact checked folders!
       if (allTargetChks.length) {
@@ -6868,11 +7032,11 @@ window.reopenPrintInStudio = async (printId) => {
       const remoteNote = res.remote_summary || res.cloud_status || "";
       renderSavedPathsBanner(
         $("#backup-action-result-banner"),
-        `✅ <strong>Utworzono pełną kopię zapasową .zip (baza + ustawienia + 3 arkusze CSV)!</strong> ${remoteNote ? `<span class="muted-line">(${esc(remoteNote)})</span>` : ""}`,
+        `${pl ? "<strong>Utworzono pełną kopię zapasową .zip (baza + ustawienia + 3 arkusze CSV).</strong>" : "<strong>Full .zip backup created (DB + settings + 3 CSV sheets).</strong>"} ${remoteNote ? `<span class="muted-line">(${esc(remoteNote)})</span>` : ""}`,
         paths,
-        `<a href="/api/backup/download" class="btn btn-secondary btn-sm" style="text-decoration:none">⬇️ Pobierz .db</a>`
+        `<a href="/api/backup/download" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz .db" : "Download .db"}</a>`
       );
-      toast(`✅ Zapisano kopię zapasową .zip (${paths.length || 1} lokalizacji)!`);
+      toast(pl ? `Zapisano kopię zapasową .zip (${paths.length || 1} lokalizacji).` : `Saved .zip backup (${paths.length || 1} location(s)).`);
       await loadBackupsOverview();
     } catch (err) {
       toast(esc(err.message), "error");
@@ -6959,7 +7123,11 @@ window.reopenPrintInStudio = async (printId) => {
     }
     try {
       await api("/api/settings", { method: "PATCH", body: JSON.stringify(payload) });
-      toast("💾 Zapisano harmonogram kopii zapasowych i wybrane foldery chmurowe!");
+      toast(
+        isPlLang()
+          ? "💾 Zapisano harmonogram kopii zapasowych i wybrane foldery chmurowe!"
+          : "💾 Saved backup schedule and selected cloud folders!"
+      );
       await loadBackupsOverview();
       await loadDashboard();
     } catch (err) {
@@ -7241,17 +7409,63 @@ window.reopenPrintInStudio = async (printId) => {
     }
   };
 
+  function getSelectedUpdateChannel() {
+    const sel = $("#sel-update-channel");
+    const val = (sel && sel.value) || latestUpdaterInfo?.update_channel || "stable";
+    return val === "alpha" ? "alpha" : "stable";
+  }
+
   function renderUpdaterUi(info) {
     latestUpdaterInfo = info;
     const banner = $("#updater-top-banner");
     const bannerTxt = $("#updater-banner-text");
+    const bannerAlphaBadge = $("#updater-channel-badge");
+    const setAlphaBadge = $("#updater-set-alpha-badge");
+    const topbarAlphaBadge = $("#topbar-alpha-badge");
     const statusEl = $("#updater-settings-status");
+    const metaEl = $("#updater-build-meta");
     const setInstallBtn = $("#btn-updater-install-set");
+    const switchStableBtn = $("#btn-updater-switch-stable");
+    const apkBtn = $("#btn-updater-apk");
+    const selChannel = $("#sel-update-channel");
     const chkAuto = $("#chk-auto-check-updates");
+
     if (chkAuto && typeof info?.auto_check_updates === "boolean") {
       chkAuto.checked = info.auto_check_updates;
     }
+    const activeChannel = (info?.update_channel === "alpha") ? "alpha" : "stable";
+    if (selChannel && info?.update_channel) {
+      selChannel.value = activeChannel;
+    }
+    const isAlpha = activeChannel === "alpha" || Boolean(info?.is_prerelease) || info?.installed_channel === "alpha";
+    if (bannerAlphaBadge) bannerAlphaBadge.classList.toggle("hidden", !isAlpha);
+    if (setAlphaBadge) setAlphaBadge.classList.toggle("hidden", !isAlpha);
+    if (topbarAlphaBadge) topbarAlphaBadge.classList.toggle("hidden", !isAlpha);
+    if (banner) banner.classList.toggle("is-alpha", isAlpha);
+    if (switchStableBtn) switchStableBtn.classList.toggle("hidden", activeChannel !== "alpha" && info?.installed_channel !== "alpha");
+
+    const apkAsset = info?.assets?.android_apk;
+    const apkUrl = apkAsset?.url || apkAsset?.browser_download_url || "";
+    if (apkBtn) {
+      if (apkUrl) {
+        apkBtn.href = apkUrl;
+        apkBtn.classList.remove("hidden");
+      } else {
+        apkBtn.classList.add("hidden");
+      }
+    }
+
     const curVer = info?.current_version || "8.2.0";
+    if (metaEl) {
+      const parts = [];
+      parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
+      if (info?.build_sha) parts.push(`Build SHA: ${info.build_sha}`);
+      else if (info?.installed_sha) parts.push(`Installed SHA: ${info.installed_sha}`);
+      if (info?.published_at) parts.push(`${isPlLang() ? "Opublikowano" : "Published"}: ${String(info.published_at).slice(0, 16).replace("T", " ")} UTC`);
+      metaEl.textContent = parts.join(" • ");
+      metaEl.classList.toggle("hidden", parts.length === 0);
+    }
+
     if (!info || !info.ok) {
       if (statusEl) {
         statusEl.textContent = isPlLang()
@@ -7260,43 +7474,63 @@ window.reopenPrintInStudio = async (printId) => {
       }
       return;
     }
-    if (info.update_available) {
-      const verLbl = `v${info.latest_version}`;
+    const canInstall = Boolean(info.update_available || info.switch_to_stable_available);
+    if (canInstall) {
+      const verLbl = info.is_prerelease || activeChannel === "alpha"
+        ? `alpha-latest${info.build_sha ? " (" + info.build_sha + ")" : ""}`
+        : `v${info.latest_version}`;
       if (statusEl) {
-        statusEl.innerHTML = isPlLang()
-          ? `✨ Dostępna nowa wersja <strong>${esc(verLbl)}</strong> (obecnie v${esc(curVer)})!`
-          : `✨ New version <strong>${esc(verLbl)}</strong> is available (installed: v${esc(curVer)})!`;
+        if (info.switch_to_stable_available) {
+          statusEl.innerHTML = isPlLang()
+            ? `${esc(_t("updater.status_rollback_ready", "Wersja Stable gotowa do instalacji"))}: <strong>${esc(verLbl)}</strong>`
+            : `${esc(_t("updater.status_rollback_ready", "Stable release ready to install"))}: <strong>${esc(verLbl)}</strong>`;
+        } else {
+          statusEl.innerHTML = isPlLang()
+            ? `Dostępna nowa wersja <strong>${esc(verLbl)}</strong> (obecnie v${esc(curVer)}).`
+            : `New version <strong>${esc(verLbl)}</strong> available (installed: v${esc(curVer)}).`;
+        }
       }
       if (setInstallBtn) setInstallBtn.classList.remove("hidden");
+      const dismissKey = `${activeChannel}:${info.build_sha || info.latest_version || ""}`;
       const dismissedVer = sessionStorage.getItem("sp_dismissed_update_ver");
-      if (banner && dismissedVer !== info.latest_version) {
+      if (banner && dismissedVer !== dismissKey) {
         if (bannerTxt) {
           bannerTxt.textContent = isPlLang()
-            ? `✨ Dostępna aktualizacja SpoolPilot ${verLbl}!`
-            : `✨ SpoolPilot ${verLbl} is available!`;
+            ? `Dostępna aktualizacja SpoolPilot ${verLbl}`
+            : `SpoolPilot ${verLbl} is available`;
         }
         banner.classList.remove("hidden");
       }
     } else {
       if (statusEl) {
         statusEl.textContent = isPlLang()
-          ? `✅ Masz najnowszą wersję SpoolPilot v${curVer}.`
-          : `✅ You are up to date (SpoolPilot v${curVer}).`;
+          ? `Masz najnowszą wersję SpoolPilot v${curVer} (${activeChannel === "alpha" ? "Alpha" : "Stable"}).`
+          : `Up to date — SpoolPilot v${curVer} (${activeChannel === "alpha" ? "Alpha" : "Stable"}).`;
       }
       if (setInstallBtn) setInstallBtn.classList.add("hidden");
       if (banner) banner.classList.add("hidden");
     }
   }
 
-  async function checkAppUpdates(force = false) {
+  window._rerenderUpdaterUi = () => {
+    if (latestUpdaterInfo) renderUpdaterUi(latestUpdaterInfo);
+  };
+
+  async function checkAppUpdates(force = false, channelOverride = null) {
+    const gen = state._langGen;
     try {
-      const res = await api(`/api/updater/check?force=${force ? "true" : "false"}`);
+      const ch = channelOverride || (latestUpdaterInfo ? getSelectedUpdateChannel() : null);
+      const q = new URLSearchParams({ force: force ? "true" : "false" });
+      if (ch) q.set("channel", ch);
+      const res = await api(`/api/updater/check?${q.toString()}`);
+      if (gen !== state._langGen) return;
       renderUpdaterUi(res);
       if (force) {
-        if (res.update_available) {
-          toast(`✨ SpoolPilot v${res.latest_version} available!`);
+        if (res.update_available || res.switch_to_stable_available) {
+          const verTag = res.is_prerelease ? `alpha-latest${res.build_sha ? " (" + res.build_sha + ")" : ""}` : `v${res.latest_version}`;
+          toast(isPlLang() ? `Dostępna wersja SpoolPilot ${verTag}` : `SpoolPilot ${verTag} available`);
         } else if (res.ok) {
-          toast(isPlLang() ? `✅ Masz najnowszą wersję (v${res.current_version})` : `✅ Already on latest version (v${res.current_version})`);
+          toast(isPlLang() ? `Masz najnowszą wersję (v${res.current_version})` : `Already on latest version (v${res.current_version})`);
         } else {
           toast(esc(res.error || "Update check failed"), "error");
         }
@@ -7328,11 +7562,15 @@ window.reopenPrintInStudio = async (printId) => {
   }
 
   async function triggerWindowsUpdateInstall() {
-    if (!confirm(isPlLang() ? "Utworzyć kopię bezpieczeństwa bazy (.zip) i zainstalować najnowszą wersję SpoolPilot?" : "Create a verified .zip DB backup and install the latest SpoolPilot release now?")) return;
+    const ch = getSelectedUpdateChannel();
+    const promptMsg = isPlLang()
+      ? `Utworzyć kopię bezpieczeństwa bazy (.zip) i zainstalować wydanie SpoolPilot (${ch === "alpha" ? "Alpha" : "Stable"})?`
+      : `Create a verified .zip DB backup and install the latest SpoolPilot ${ch === "alpha" ? "Alpha" : "Stable"} release now?`;
+    if (!confirm(promptMsg)) return;
     if (!updaterPollTimer) updaterPollTimer = setInterval(pollUpdaterProgress, 600);
     try {
-      const res = await api("/api/updater/install-windows", { method: "POST", body: JSON.stringify({}) });
-      toast(isPlLang() ? `🚀 Uruchomiono instalator (${res.target_version || "nowa wersja"})! Backup zapisany.` : `🚀 Update installer launched (${res.target_version || "latest"})! Safety backup created.`);
+      const res = await api("/api/updater/install-windows", { method: "POST", body: JSON.stringify({ channel: ch }) });
+      toast(isPlLang() ? `Uruchomiono instalator (${res.target_version || ch}). Backup zapisany.` : `Update installer launched (${res.target_version || ch}). Safety backup created.`);
       pollUpdaterProgress();
     } catch (err) {
       if (updaterPollTimer) { clearInterval(updaterPollTimer); updaterPollTimer = null; }
@@ -7345,7 +7583,9 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-updater-install-set")?.addEventListener("click", triggerWindowsUpdateInstall);
   $("#btn-updater-install-modal")?.addEventListener("click", triggerWindowsUpdateInstall);
   $("#btn-updater-dismiss")?.addEventListener("click", () => {
-    if (latestUpdaterInfo?.latest_version) sessionStorage.setItem("sp_dismissed_update_ver", latestUpdaterInfo.latest_version);
+    const ch = getSelectedUpdateChannel();
+    const dismissKey = `${ch}:${latestUpdaterInfo?.build_sha || latestUpdaterInfo?.latest_version || ""}`;
+    sessionStorage.setItem("sp_dismissed_update_ver", dismissKey);
     $("#updater-top-banner")?.classList.add("hidden");
   });
   $("#btn-updater-whats-new")?.addEventListener("click", () => {
@@ -7353,17 +7593,43 @@ window.reopenPrintInStudio = async (printId) => {
     const tEl = $("#updater-notes-title");
     const bEl = $("#updater-notes-body");
     const lEl = $("#updater-notes-gh-link");
-    if (tEl) tEl.textContent = `✨ ${latestUpdaterInfo.release_name || "SpoolPilot v" + latestUpdaterInfo.latest_version}`;
+    const shaSuffix = latestUpdaterInfo.build_sha ? ` (${latestUpdaterInfo.build_sha})` : "";
+    if (tEl) tEl.textContent = `${latestUpdaterInfo.is_prerelease ? "🧪 Alpha — " : ""}${latestUpdaterInfo.release_name || "SpoolPilot v" + latestUpdaterInfo.latest_version}${shaSuffix}`;
     if (bEl) bEl.textContent = latestUpdaterInfo.release_notes || "See GitHub Releases for full changelog.";
-    if (lEl && latestUpdaterInfo.html_url) lEl.href = latestUpdaterInfo.html_url;
+    const ghUrl = latestUpdaterInfo.release_url || latestUpdaterInfo.html_url;
+    if (lEl && ghUrl) lEl.href = ghUrl;
     openModal("modal-updater-notes");
   });
   $("#btn-updater-streamdeck")?.addEventListener("click", async () => {
-    toast(isPlLang() ? "📥 Pobieranie wtyczki Stream Deck z GitHub…" : "📥 Downloading Stream Deck plugin from GitHub…");
+    const ch = getSelectedUpdateChannel();
+    toast(isPlLang() ? "Pobieranie wtyczki Stream Deck z GitHub…" : "Downloading Stream Deck plugin from GitHub…");
     try {
-      const res = await api("/api/updater/download-streamdeck", { method: "POST", body: JSON.stringify({}) });
-      toast(`✅ ${res.asset_name}`);
+      const res = await api("/api/updater/download-streamdeck", { method: "POST", body: JSON.stringify({ channel: ch }) });
+      toast(res.asset_name || "Stream Deck plugin downloaded");
       if (res.download_url) window.open(res.download_url, "_blank");
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+  $("#sel-update-channel")?.addEventListener("change", async (e) => {
+    const ch = e.target.value === "alpha" ? "alpha" : "stable";
+    try {
+      await api("/api/settings", { method: "PATCH", body: JSON.stringify({ update_channel: ch }) });
+      sessionStorage.removeItem("sp_dismissed_update_ver");
+      toast(_t("updater.channel_saved", "Update channel updated."));
+      await checkAppUpdates(true, ch);
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+  $("#btn-updater-switch-stable")?.addEventListener("click", async () => {
+    const sel = $("#sel-update-channel");
+    if (sel) sel.value = "stable";
+    try {
+      await api("/api/settings", { method: "PATCH", body: JSON.stringify({ update_channel: "stable" }) });
+      sessionStorage.removeItem("sp_dismissed_update_ver");
+      toast(_t("updater.switched_stable", "Switched back to Stable channel."));
+      await checkAppUpdates(true, "stable");
     } catch (err) {
       toast(esc(err.message), "error");
     }
@@ -7371,7 +7637,7 @@ window.reopenPrintInStudio = async (printId) => {
   $("#chk-auto-check-updates")?.addEventListener("change", async (e) => {
     try {
       await api("/api/settings", { method: "PATCH", body: JSON.stringify({ auto_check_updates: Boolean(e.target.checked) }) });
-      toast(isPlLang() ? "✅ Zapisano ustawienie aktualizacji" : "✅ Update preference saved");
+      toast(isPlLang() ? "Zapisano ustawienie aktualizacji" : "Update preference saved");
     } catch (err) {
       toast(esc(err.message), "error");
     }

@@ -291,20 +291,20 @@ public class PrintProgressService extends Service {
 
             NotificationChannel prog = new NotificationChannel(
                 CHANNEL_PROGRESS,
-                "BambuSpool — Żywy pasek postępu druku",
+                "SpoolPilot — Live Print Progress",
                 NotificationManager.IMPORTANCE_LOW
             );
-            prog.setDescription("Pasek postępu wydruku i studzenia stołu na ekranie blokady");
+            prog.setDescription("Live print progress and build plate cooldown bar on the lock screen");
             prog.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             prog.setShowBadge(false);
             nm.createNotificationChannel(prog);
 
             NotificationChannel alerts = new NotificationChannel(
                 CHANNEL_ALERTS,
-                "BambuSpool — Pilne alerty drukarki",
+                "SpoolPilot — Urgent Printer Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             );
-            alerts.setDescription("Powiadomienia o końcu wydruku, wystygnięciu stołu i suszeniu");
+            alerts.setDescription("Notifications for print completion, cooled build plate, and filament drying");
             alerts.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alerts);
         }
@@ -388,18 +388,18 @@ public class PrintProgressService extends Service {
                 String region = cl != null ? cl.optString("region", "global") : "global";
 
                 if (serial.isEmpty()) {
-                    notifyUiStatus("disconnected", "Oczekuje na konfigurację drukarki");
+                    notifyUiStatus("disconnected", "Waiting for printer setup");
                     Thread.sleep(10000);
                     continue;
                 }
 
                 boolean connectedOk = false;
                 if (!ip.isEmpty() && !code.isEmpty() && MqttHelper.canAttemptHost(this, ip)) {
-                    connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Domowe Wi-Fi (LAN)", 1800);
+                    connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 1800);
                 }
                 if (!connectedOk && running && !token.isEmpty() && !uid.isEmpty()) {
                     String cloudHost = "china".equalsIgnoreCase(region) ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
-                    String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "Chmura LTE/5G (poza domem)";
+                    String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud (Away)";
                     connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 7000);
                 }
             } catch (Exception ignored) {}

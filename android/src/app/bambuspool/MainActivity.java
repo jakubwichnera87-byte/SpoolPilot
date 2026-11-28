@@ -390,11 +390,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         return;
                     }
                 } catch (Exception e) {
-                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Błąd zapisu SAF: " + e.getMessage()) + ")");
+                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("SAF write error: " + e.getMessage()) + ")");
                     return;
                 }
             }
-            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Anulowano zapis pliku") + ")");
+            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("File save cancelled") + ")");
         } else if (requestCode == REQ_SAF_OPEN_BACKUP) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 Uri uri = data.getData();
@@ -408,7 +408,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         return;
                     }
                 } catch (Exception e) {
-                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Błąd odczytu kopii: " + e.getMessage()) + ")");
+                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Backup read error: " + e.getMessage()) + ")");
                 }
             }
         }
@@ -879,7 +879,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 parsedUrl = new URL(urlStr);
                 String host = parsedUrl.getHost();
                 if (!MqttHelper.canAttemptHost(MainActivity.this, host)) {
-                    return "{\"ok\":false,\"status\":0,\"away_from_lan\":true,\"error\":\"Poza siecią domową Wi-Fi — tryb Chmury LTE/5G\"}";
+                    return "{\"ok\":false,\"status\":0,\"away_from_lan\":true,\"error\":\"Away from home Wi-Fi — LTE/5G Cloud mode\"}";
                 }
                 boolean isLan = MqttHelper.isPrivateLanHost(host);
                 boolean isTailscale = MqttHelper.isTailscaleOrVpnHost(host);
@@ -890,7 +890,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
                 conn.setReadTimeout(isLan ? 6000 : 16000);
-                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.1");
+                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.2.0");
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
@@ -964,7 +964,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 openSystemShareChooser(res.uri, cleanName, mimeType);
                 return "{\"ok\":true,\"path\":" + jsQuote(res.displayPath) + ",\"uri\":" + jsQuote(res.uri.toString()) + "}";
             }
-            return "{\"ok\":false,\"error\":" + jsQuote(res.error != null ? res.error : "Nie udało się udostępnić pliku") + "}";
+            return "{\"ok\":false,\"error\":" + jsQuote(res.error != null ? res.error : "Failed to share file") + "}";
         }
 
         @JavascriptInterface
@@ -983,7 +983,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         intent.putExtra(Intent.EXTRA_TITLE, cleanName);
                         startActivityForResult(intent, REQ_SAF_CREATE_DOC);
                     } catch (Exception e) {
-                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Brak systemowego menedżera plików SAF: " + e.getMessage()) + ")");
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("System file manager (SAF) unavailable: " + e.getMessage()) + ")");
                     }
                 }
             });
@@ -1001,7 +1001,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/json", "text/plain", "application/octet-stream"});
                         startActivityForResult(intent, REQ_SAF_OPEN_BACKUP);
                     } catch (Exception e) {
-                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Nie udało się otworzyć wyboru pliku: " + e.getMessage()) + ")");
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Could not open file picker: " + e.getMessage()) + ")");
                     }
                 }
             });
@@ -1017,7 +1017,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         URL parsedUrl = new URL(urlStr);
                         String host = parsedUrl.getHost();
                         if (!MqttHelper.canAttemptHost(MainActivity.this, host)) {
-                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Brak dostępu do domowego serwera PC w obecnej sieci.") + ")");
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Home PC server unreachable on the current network.") + ")");
                             return;
                         }
                         boolean isLan = MqttHelper.isPrivateLanHost(host);
@@ -1027,12 +1027,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         conn.setRequestMethod("GET");
                         conn.setConnectTimeout(isLan ? 3000 : 10000);
                         conn.setReadTimeout(isLan ? 30000 : 45000);
-                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.1");
+                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.2.0");
 
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
-                            String errMsg = "HTTP " + code + " przy pobieraniu " + fileName;
-                            postLocalNotification("⚠️ Błąd pobierania", errMsg);
+                            String errMsg = "HTTP " + code + " while downloading " + fileName;
+                            postLocalNotification("Download error", errMsg);
                             sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote(errMsg) + ")");
                             return;
                         }
@@ -1050,19 +1050,19 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         SavedFileResult res = writeBytesToPublicDownloads(cleanName, mimeType, bos.toByteArray());
                         if (res.ok) {
                             triggerShortVibration();
-                            postLocalNotification("📥 Zapisano w Pobrane/SpoolPilot", res.displayPath);
+                            postLocalNotification("Saved to Downloads/SpoolPilot", res.displayPath);
                             sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(res.displayPath) + ")");
                             if (shareAfter && res.uri != null) {
                                 openSystemShareChooser(res.uri, cleanName, mimeType);
                             }
                         } else {
-                            String err = res.error != null ? res.error : "Błąd zapisu pliku binarnego";
-                            postLocalNotification("⚠️ Błąd zapisu", err);
+                            String err = res.error != null ? res.error : "Failed to save binary file";
+                            postLocalNotification("Save error", err);
                             sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote(err) + ")");
                         }
                     } catch (Exception e) {
-                        String msg = "Błąd pobierania: " + e.getMessage();
-                        postLocalNotification("⚠️ Błąd pobierania", msg);
+                        String msg = "Download error: " + e.getMessage();
+                        postLocalNotification("Download error", msg);
                         sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote(msg) + ")");
                     } finally {
                         if (conn != null) conn.disconnect();
