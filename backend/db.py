@@ -1,4 +1,4 @@
-"""SQLite database schema, safe migrations, and async helpers for BambuSpool v7.0.0 Ecosystem."""
+"""SQLite database schema, safe migrations, and async helpers for BambuSpool v7.1.0 MAX Ecosystem."""
 
 from __future__ import annotations
 
@@ -462,11 +462,13 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "last_backup_at": "",
     "last_backup_path": "",
     "csv_delimiter": ";",
-    # 6-Engine 3D Meta-Search & v7.0 Personalized Recommendations
+    # 6-Engine 3D Meta-Search & v7.1 Personalized Recommendations + RPG MAX + Burn-Rate
     "search_bilingual_enabled": "true",
     "search_default_sort": "smart",
     "thingiverse_api_token": "",
     "rec_preferred_themes": "",
+    "gamification_enabled": "true",
+    "reorder_lead_days": "5",
     # AI Camera Guard
     "ai_guard_enabled": "true",
     "ai_guard_interval_sec": "150",

@@ -2735,6 +2735,17 @@ select.status-pill option {
   content: "▴ Zwiń";
 }
 
+html[lang="en"] .adv-settings-box summary::after { content: "▾ Expand"; }
+html[lang="en"] .adv-settings-box[open] summary::after { content: "▴ Collapse"; }
+html[lang="de"] .adv-settings-box summary::after { content: "▾ Aufklappen"; }
+html[lang="de"] .adv-settings-box[open] summary::after { content: "▴ Einklappen"; }
+html[lang="es"] .adv-settings-box summary::after { content: "▾ Expandir"; }
+html[lang="es"] .adv-settings-box[open] summary::after { content: "▴ Contraer"; }
+html[lang="fr"] .adv-settings-box summary::after { content: "▾ Développer"; }
+html[lang="fr"] .adv-settings-box[open] summary::after { content: "▴ Réduire"; }
+html[lang="cs"] .adv-settings-box summary::after { content: "▾ Rozbalit"; }
+html[lang="cs"] .adv-settings-box[open] summary::after { content: "▴ Sbalit"; }
+
 /* First-Run Clean Start Onboarding Card & Rich Empty States */
 .onboarding-card {
   border-color: rgba(0, 174, 66, 0.6);
@@ -2798,6 +2809,172 @@ select.status-pill option {
   overflow: hidden;
   min-height: 2.5em;
 }
+
+/* ==========================================================================
+   v7.1.0 MAX: Burn-Rate & Shopping List, RPG MAX, 48 Categories & 24 PRO Filters
+   ========================================================================== */
+
+body.gamification-off #rpg-hero-card,
+body.gamification-off .dash-rpg-row,
+body.gamification-off .rec-xp-gold,
+body.gamification-off [data-lane-id="xp_quests"] {
+  display: none !important;
+}
+
+.spool-forecast-bar {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: rgba(15, 23, 34, 0.85);
+  border: 1px solid var(--border);
+  color: #cbd5e1;
+}
+
+.spool-forecast-bar.order_now {
+  background: rgba(239, 68, 68, 0.13);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fecaca;
+}
+
+.spool-forecast-bar.order_soon {
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #fde68a;
+}
+
+.spool-forecast-bar.ok {
+  border-color: rgba(0, 174, 66, 0.35);
+}
+
+.shopping-list-card {
+  margin-bottom: 16px;
+  border-color: rgba(245, 158, 11, 0.5);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.09) 0%, var(--bg-card) 60%);
+}
+
+.shopping-items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.shopping-item-row {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shopping-item-row.order_now {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.shopping-item-row.order_soon {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.bounty-banner {
+  margin: 10px 0;
+  padding: 11px 14px;
+  border-radius: 11px;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.18), rgba(239, 68, 68, 0.12));
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rpg-subtabs-bar {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.rpg-filter-strip {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.depts-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.cats-scroll-bar {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 6px 2px 10px;
+  scrollbar-width: thin;
+}
+
+.cats-scroll-bar .cat-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pro-filters-details {
+  margin-top: 10px;
+}
+
+.pro-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.pro-checks-wrap {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.eta-clock-tag {
+  background: rgba(56, 189, 248, 0.15) !important;
+  border-color: rgba(56, 189, 248, 0.42) !important;
+  color: #bae6fd !important;
+}
+
+.ams-match-tag {
+  background: rgba(192, 132, 252, 0.16) !important;
+  border-color: rgba(192, 132, 252, 0.45) !important;
+  color: #e9d5ff !important;
+}
+
+.plate-filler-strip {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px dashed rgba(56, 189, 248, 0.42);
+}
+
 
 
 

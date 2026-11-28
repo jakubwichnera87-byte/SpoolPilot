@@ -1,9 +1,9 @@
-; Inno Setup Script for BambuSpool Ultimate v7.0 (Multi-Language Windows Installer)
+; Inno Setup Script for BambuSpool Ultimate v7.1 MAX (Multi-Language Windows Installer)
 
 [Setup]
 AppId={{9B4E2D1A-7C83-4F2A-A915-B4D88090A1AA}
 AppName=BambuSpool Pro
-AppVersion=7.0.0
+AppVersion=7.1.0
 AppPublisher=BambuSpool Hybrid
 DefaultDirName={autopf}\BambuSpool
 DefaultGroupName=BambuSpool Pro
@@ -37,4 +37,4 @@ Name: "{autodesktop}\BambuSpool Pro"; Filename: "{app}\BambuSpool.exe"; IconFile
 Name: "{userstartup}\BambuSpool Pro"; Filename: "{app}\BambuSpool.exe"; Parameters: "--minimized"; Tasks: autostart
 
 [Run]
-Filename: "{app}\BambuSpool.exe"; Description: "Uruchom aplikację BambuSpool Ultimate 7.0 teraz"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\BambuSpool.exe"; Description: "Uruchom aplikację BambuSpool Ultimate 7.1 MAX teraz"; Flags: nowait postinstall skipifsilent

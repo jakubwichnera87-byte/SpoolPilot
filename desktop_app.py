@@ -1,4 +1,4 @@
-"""Native Windows Desktop Application for BambuSpool Ultimate v6.5 (.exe).
+"""Native Windows Desktop Application for BambuSpool Ultimate v7.1 MAX (.exe).
 
 Features:
 - Native Windows 11 desktop window (Edge WebView2 via pywebview — no browser URL bar, ALLOW_DOWNLOADS enabled!)
@@ -31,8 +31,8 @@ import uvicorn
 import webview
 from PIL import Image, ImageDraw, ImageFont
 
-APP_VERSION = "7.0.0"
-WINDOW_TITLE = "BambuSpool Ultimate v7.0 — Bambu Lab Ecosystem 360°"
+APP_VERSION = "7.1.0"
+WINDOW_TITLE = "BambuSpool Ultimate v7.1 MAX — Bambu Lab Ecosystem 360°"
 
 if getattr(sys, "frozen", False):
     BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))

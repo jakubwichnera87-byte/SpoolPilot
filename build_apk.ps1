@@ -103,6 +103,14 @@ async def export_seed():
         bundle["taste_profile"] = clean_off["taste_profile"]
         bundle["curated_ideas"] = clean_off["smart_blueprints"]
         bundle["smart_blueprints"] = clean_off["smart_blueprints"]
+        bundle["filament_shopping_list"] = {
+            "items": [],
+            "order_now_count": 0,
+            "order_soon_count": 0,
+            "total_recommended_rolls": 0,
+            "estimated_total_pln": 0.0,
+            "lead_days": 5,
+        }
     seed_path = app_dir / "android" / "assets" / "www" / "seed_bundle.json"
     seed_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
     mode_lbl = "PERSONAL-CREDS" if embed_creds else "SANITIZED-DIST"

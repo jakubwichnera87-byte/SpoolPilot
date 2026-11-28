@@ -799,7 +799,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
                 conn.setReadTimeout(isLan ? 6000 : 16000);
-                conn.setRequestProperty("User-Agent", "BambuSpool-Android/7.0");
+                conn.setRequestProperty("User-Agent", "BambuSpool-Android/7.1");
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
@@ -838,6 +838,17 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             } finally {
                 if (conn != null) conn.disconnect();
             }
+        }
+
+        @JavascriptInterface
+        public void httpRequestAsync(final String cbId, final String method, final String urlStr, final String bodyJson, final String bearerToken) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String res = httpRequest(method, urlStr, bodyJson, bearerToken);
+                    sendToJs("window.__onNativeHttpAsync && window.__onNativeHttpAsync(" + jsQuote(cbId) + "," + jsQuote(res) + ");");
+                }
+            }, "bs-http-async").start();
         }
 
         @JavascriptInterface

@@ -71,7 +71,13 @@ from .bambu_studio import (
     launch_bambu_studio,
     launch_bambu_studio_smart_plate,
 )
+from .burn_rate import enrich_spools_with_burn_rate
 from .camera_stream import camera_broadcaster
+from .categories_catalog import (
+    get_blueprints_localized,
+    get_categories_48_localized,
+    get_departments_localized,
+)
 from .db import (
     BASE_DIR,
     DB_PATH,
@@ -102,6 +108,7 @@ from .mesh_engine import (
     zip_contains_3d_models,
 )
 from .model_hub import (
+    SORT_MODES_28,
     download_and_open_makerworld_instance,
     download_and_open_printables_file,
     download_direct_3d_url,
@@ -111,6 +118,7 @@ from .model_hub import (
     inspect_printables_model,
     inspect_thangs_model,
     search_all_3d_platforms,
+    search_similar_models,
 )
 from .notifier import (
     check_daily_drying_reminders,
@@ -1099,7 +1107,7 @@ async def websocket_endpoint(ws: WebSocket):
 
 
 @app.get("/api/dashboard")
-async def get_dashboard():
+async def get_dashboard(lang: str = ""):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -1127,7 +1135,9 @@ async def get_dashboard():
             sd["free_after_queue_g"] = round(max(0.0, sd["remaining_g"] - res_g), 1)
             spools.append(sd)
 
-        # Also enrich slot spool dicts with queue reservation
+        filament_shopping_list = await enrich_spools_with_burn_rate(conn, spools, settings)
+
+        # Also enrich slot spool dicts with queue reservation & burn-rate forecast
         spools_by_id = {s["id"]: s for s in spools}
         for sl in slots:
             if sl["spool"] and sl["spool"]["id"] in spools_by_id:
@@ -1182,6 +1192,8 @@ async def get_dashboard():
         dash_orders = [dict(r) for r in await cur_ord_dash.fetchall()]
         cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
         dis_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
+        gamif_on = _bool_set(settings, "gamification_enabled", True)
+        ui_lang = (lang or settings.get("language") or "pl").strip()
         off_rec = build_offline_curated_recommendations(
             spools=spools,
             prints=taste_prints,
@@ -1190,6 +1202,8 @@ async def get_dashboard():
             preferred_themes_csv=settings.get("rec_preferred_themes") or "",
             dismissed_keys=dis_keys,
             default_cost_kg=default_cost_kg,
+            gamification_enabled=gamif_on,
+            lang=ui_lang,
         )
 
         cur_unread = await conn.execute("SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0")
@@ -1219,6 +1233,7 @@ async def get_dashboard():
             "hardware_catalog": _hardware_catalog_dict(),
             "slots": slots,
             "spools": spools,
+            "filament_shopping_list": filament_shopping_list,
             "drying_alerts": drying_alerts,
             "unread_notifications": unread_count,
             "ai_guard": ai_camera_guard.last_result,
@@ -1304,6 +1319,8 @@ async def get_dashboard():
                 "search_bilingual_enabled": _bool_set(settings, "search_bilingual_enabled", True),
                 "search_default_sort": settings.get("search_default_sort") or "smart",
                 "rec_preferred_themes": settings.get("rec_preferred_themes") or "",
+                "gamification_enabled": gamif_on,
+                "reorder_lead_days": int(float(settings.get("reorder_lead_days") or 5)),
                 "thingiverse_token_set": bool((settings.get("thingiverse_api_token") or "").strip()),
                 "ai_guard_enabled": _bool_set(settings, "ai_guard_enabled", True),
                 "ai_guard_interval_sec": int(float(settings.get("ai_guard_interval_sec") or 150)),
@@ -1636,9 +1653,17 @@ async def get_analytics():
         ok_cnt = int(tot["ok_cnt"] or 0)
         success_rate = round((ok_cnt / fin) * 100.0, 1) if fin > 0 else 100.0
 
+        all_spools_an, _, settings_an = await _load_serialized_spools(conn)
+        shopping_list_an = await enrich_spools_with_burn_rate(conn, all_spools_an, settings_an)
+
         return {
             "by_material": by_material,
             "by_spool": by_spool,
+            "spools_forecast": [
+                {"id": s["id"], "brand": s["brand"], "material": s["material"], "color_name": s["color_name"], "hex": s["hex"], "remaining_g": s["remaining_g"], "forecast": s.get("forecast")}
+                for s in all_spools_an
+            ],
+            "filament_shopping_list": shopping_list_an,
             "daily_14d": daily_14d,
             "monthly": monthly,
             "summary": {
@@ -1909,7 +1934,9 @@ async def list_spools(include_archived: bool = False):
             else "SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC"
         )
         cur = await conn.execute(sql)
-        return [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur.fetchall()]
+        out_spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur.fetchall()]
+        await enrich_spools_with_burn_rate(conn, out_spools, settings)
+        return out_spools
     finally:
         await conn.close()
 
@@ -2726,7 +2753,7 @@ def _serialize_saved_bookmark(row: Any) -> dict[str, Any]:
 
 
 @app.get("/api/mobile/bundle")
-async def get_mobile_standalone_bundle():
+async def get_mobile_standalone_bundle(lang: str = ""):
     """Export complete state so the Android APK works 100% standalone when PC is powered OFF."""
     conn = await get_db()
     try:
@@ -2739,6 +2766,7 @@ async def get_mobile_standalone_bundle():
         slots, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
         cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
+        filament_shopping_list = await enrich_spools_with_burn_rate(conn, spools, settings)
         cur_pr = await conn.execute(
             "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC LIMIT 120"
         )
@@ -2770,6 +2798,8 @@ async def get_mobile_standalone_bundle():
         ]
         cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
         dis_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
+        gamif_on = _bool_set(settings, "gamification_enabled", True)
+        ui_lang = (lang or settings.get("language") or "pl").strip()
         off_rec = build_offline_curated_recommendations(
             spools=spools,
             prints=prints,
@@ -2778,10 +2808,12 @@ async def get_mobile_standalone_bundle():
             preferred_themes_csv=settings.get("rec_preferred_themes") or "",
             dismissed_keys=dis_keys,
             default_cost_kg=default_cost_kg,
+            gamification_enabled=gamif_on,
+            lang=ui_lang,
         )
 
         return {
-            "version": "7.0.0",
+            "version": "7.1.0",
             "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             "lan_base_url": f"http://{get_local_lan_ip()}:8090",
             "has_configured_printer": pr is not None,
@@ -2825,6 +2857,8 @@ async def get_mobile_standalone_bundle():
                 "csv_delimiter": settings.get("csv_delimiter") or ";",
                 "search_bilingual_enabled": _bool_set(settings, "search_bilingual_enabled", True),
                 "search_default_sort": settings.get("search_default_sort") or "smart",
+                "gamification_enabled": gamif_on,
+                "reorder_lead_days": int(float(settings.get("reorder_lead_days") or 5)),
                 "bed_cooled_temp_c": float(settings.get("bed_cooled_temp_c") or 35.0),
                 "dry_days_pla": int(float(settings.get("dry_days_pla") or 30)),
                 "dry_days_petg_tpu": int(float(settings.get("dry_days_petg_tpu") or 14)),
@@ -2844,6 +2878,7 @@ async def get_mobile_standalone_bundle():
                 for s in slots
             ],
             "spools": spools,
+            "filament_shopping_list": filament_shopping_list,
             "prints": prints,
             "queue": queue_items,
             "library": lib_enriched,
@@ -2855,7 +2890,9 @@ async def get_mobile_standalone_bundle():
             "taste_profile": off_rec["taste_profile"],
             "curated_ideas": off_rec["smart_blueprints"],
             "smart_blueprints": off_rec["smart_blueprints"],
-            "trending_categories": TRENDING_CATEGORIES,
+            "departments": get_departments_localized(ui_lang),
+            "trending_categories": get_categories_48_localized(ui_lang, include_hot=True),
+            "categories_48": get_categories_48_localized(ui_lang, include_hot=False),
         }
     finally:
         await conn.close()
@@ -3475,6 +3512,8 @@ async def patch_settings(payload: dict[str, Any]):
         "search_bilingual_enabled",
         "search_default_sort",
         "rec_preferred_themes",
+        "gamification_enabled",
+        "reorder_lead_days",
         "thingiverse_api_token",
         "currency",
         "cloud_sync_enabled",
@@ -3707,14 +3746,35 @@ async def api_calculate_quote(payload: QuoteCalcRequest):
 
 @app.get("/api/models/search")
 async def api_search_3d_models(
-    q: str = "a1 mini",
+    q: str = "",
     platform: str = "all",
     page: int = Query(1, ge=1),
     sort: str = "smart",
     only_3mf: bool = False,
     only_my_spools: bool = False,
+    match_ams_palette: bool = False,
+    spool_killer_mode: bool = False,
+    spool_id: int = 0,
+    material: str = "",
+    min_grams: float = 0.0,
     max_grams: float = 0.0,
+    min_minutes: int = 0,
     max_minutes: int = 0,
+    finish_by_hhmm: str = "",
+    max_cost_pln: float = 0.0,
+    no_supports: bool = False,
+    no_hardware: bool = False,
+    multicolor_only: bool = False,
+    single_color_only: bool = False,
+    vase_mode_only: bool = False,
+    fits_active_bed: bool = False,
+    hide_printed: bool = False,
+    only_bookmarked: bool = False,
+    can_inspect_only: bool = False,
+    min_rating: float = 0.0,
+    min_downloads: int = 0,
+    min_likes: int = 0,
+    open_license_only: bool = False,
     bilingual: bool | None = None,
 ):
     conn = await get_db()
@@ -3725,9 +3785,34 @@ async def api_search_3d_models(
         default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
         avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        gamif_on = _bool_set(settings, "gamification_enabled", True)
         use_bilingual = bilingual if bilingual is not None else _bool_set(settings, "search_bilingual_enabled", True)
+
+        cur_p = await conn.execute("SELECT model FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        pr = await cur_p.fetchone()
+        active_spec = get_printer_spec(pr["model"] if pr else "A1 Mini")
+        bed_mm = (
+            int(active_spec.get("bed_x") or 180),
+            int(active_spec.get("bed_y") or 180),
+            int(active_spec.get("bed_z") or 180),
+        )
+
         cur_bm = await conn.execute("SELECT platform, external_id FROM saved_models")
         bm_keys = {(str(r["platform"]), str(r["external_id"])) for r in await cur_bm.fetchall()}
+
+        printed_norms: set[str] = set()
+        dismissed_keys: set[str] = set()
+        taste_kws: list[str] = []
+        if hide_printed or sort == "taste":
+            cur_pr = await conn.execute("SELECT title FROM prints WHERE status = 'completed' ORDER BY id DESC LIMIT 300")
+            for r in await cur_pr.fetchall():
+                t = str(r["title"] or "").lower()
+                nt = sqlite3.paramstyle and " ".join(w for w in t.replace("_", " ").split() if w)
+                if nt:
+                    printed_norms.add(nt)
+                    taste_kws.extend([w for w in nt.split() if len(w) >= 4][:2])
+            cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
+            dismissed_keys = {str(r["model_key"]).lower() for r in await cur_dis.fetchall()}
     finally:
         await conn.close()
     return await search_all_3d_platforms(
@@ -3739,11 +3824,37 @@ async def api_search_3d_models(
         sort=(sort or "smart").strip().lower(),
         only_3mf=only_3mf,
         only_my_spools=only_my_spools,
+        match_ams_palette=match_ams_palette,
+        spool_killer_mode=spool_killer_mode,
+        spool_id=int(spool_id or 0),
+        material=(material or "").strip(),
+        min_grams=max(0.0, float(min_grams or 0.0)),
         max_grams=max(0.0, float(max_grams or 0.0)),
+        min_minutes=max(0, int(min_minutes or 0)),
         max_minutes=max(0, int(max_minutes or 0)),
+        finish_by_hhmm=(finish_by_hhmm or "").strip(),
+        max_cost_pln=max(0.0, float(max_cost_pln or 0.0)),
+        no_supports=no_supports,
+        no_hardware=no_hardware,
+        multicolor_only=multicolor_only,
+        single_color_only=single_color_only,
+        vase_mode_only=vase_mode_only,
+        fits_active_bed=fits_active_bed,
+        hide_printed=hide_printed,
+        only_bookmarked=only_bookmarked,
+        can_inspect_only=can_inspect_only,
+        min_rating=max(0.0, float(min_rating or 0.0)),
+        min_downloads=max(0, int(min_downloads or 0)),
+        min_likes=max(0, int(min_likes or 0)),
+        open_license_only=open_license_only,
         bilingual=use_bilingual,
         spools=all_spools,
         bookmarked_keys=bm_keys,
+        printed_norms=printed_norms,
+        dismissed_keys=dismissed_keys,
+        taste_keywords=taste_kws[:24],
+        printer_bed_mm=bed_mm,
+        gamification_enabled=gamif_on,
         default_cost_kg=default_cost_kg,
         energy_rate_kwh=energy_rate,
         avg_watts=avg_watts,
@@ -3919,6 +4030,7 @@ async def _load_serialized_spools(conn) -> tuple[list[dict[str, Any]], list[dict
         sd["reserved_queue_g"] = round(rg, 1)
         sd["free_after_queue_g"] = round(max(0.0, sd["remaining_g"] - rg), 1)
         all_spools.append(sd)
+    await enrich_spools_with_burn_rate(conn, all_spools, settings)
     ams_spools = [s for s in all_spools if s.get("assigned_slots")] or all_spools[:4]
     return all_spools, ams_spools, settings
 
@@ -4216,6 +4328,88 @@ class OpenPlatePayload(BaseModel):
     file_paths: list[str] = []
     inject_spools: bool = True
     plate_name: str = "BambuSpool_Wspolny_Stol_A1Mini.3mf"
+
+
+class PlateFillerPayload(BaseModel):
+    model_ids: list[int] = []
+    filament_type: str = ""
+    max_grams: float = 15.0
+
+
+@app.post("/api/library/plate-filler-suggestions")
+async def api_library_plate_filler_suggestions(payload: PlateFillerPayload):
+    """🧩 Build-Plate Corner Filler: suggests lightweight (<15g) models of the same filament for free plate space!"""
+    conn = await get_db()
+    try:
+        all_spools, _, settings = await _load_serialized_spools(conn)
+        ui_lang = settings.get("language") or "pl"
+        cur_p = await conn.execute("SELECT model FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        pr = await cur_p.fetchone()
+        active_spec = get_printer_spec(pr["model"] if pr else "A1 Mini")
+        bx = float(active_spec.get("bed_x") or 180.0)
+        by = float(active_spec.get("bed_y") or 180.0)
+        bed_area = bx * by
+
+        selected_rows: list[dict[str, Any]] = []
+        if payload.model_ids:
+            ph = ",".join("?" for _ in payload.model_ids)
+            cur_sel = await conn.execute(f"SELECT * FROM model_library WHERE id IN ({ph})", payload.model_ids)
+            selected_rows = [dict(r) for r in await cur_sel.fetchall()]
+
+        used_area = sum(max(25.0, float(r.get("dim_x_mm") or 45.0)) * max(25.0, float(r.get("dim_y_mm") or 45.0)) * 1.15 for r in selected_rows)
+        free_area_mm2 = round(max(0.0, bed_area - used_area), 0)
+        free_pct = int(round((free_area_mm2 / max(1.0, bed_area)) * 100))
+
+        target_mat = (payload.filament_type or "").strip().upper()
+        if not target_mat and selected_rows:
+            target_mat = str(selected_rows[0].get("filament_type") or "PLA").upper().split()[0]
+        if not target_mat:
+            mounted = [s for s in all_spools if s.get("assigned_slots")]
+            target_mat = str((mounted[0] if mounted else (all_spools[0] if all_spools else {"material": "PLA"}))["material"]).upper().split()[0]
+
+        max_g = max(2.0, float(payload.max_grams or 15.0))
+        cur_cand = await conn.execute("SELECT * FROM model_library ORDER BY id DESC LIMIT 200")
+        excl = set(payload.model_ids or [])
+        local_fillers: list[dict[str, Any]] = []
+        for r in await cur_cand.fetchall():
+            rd = dict(r)
+            if int(rd["id"]) in excl:
+                continue
+            eg = float(rd.get("estimated_grams") or 0.0)
+            dx = float(rd.get("dim_x_mm") or 0.0)
+            dy = float(rd.get("dim_y_mm") or 0.0)
+            is_small = (0 < eg <= max_g) or (eg == 0 and 0 < dx <= 70 and 0 < dy <= 70)
+            if not is_small:
+                continue
+            if free_area_mm2 > 0 and dx > 0 and dy > 0 and (dx * dy) > free_area_mm2:
+                continue
+            enriched = _enrich_library_item(rd, all_spools, settings, printer_spec=active_spec)
+            rmat = str(rd.get("filament_type") or "PLA").upper().split()[0]
+            enriched["same_material"] = rmat == target_mat
+            local_fillers.append(enriched)
+
+        local_fillers.sort(key=lambda x: (1 if x["same_material"] else 0, -float(x.get("estimated_grams") or 5.0)), reverse=True)
+
+        # Also provide curated <15g blueprint ideas of matching material when library has spare space
+        bps = get_blueprints_localized(ui_lang)
+        quick_bps = [
+            bp for bp in bps
+            if bp["grams"] <= max_g and bp["mat"].upper().split()[0] == target_mat
+        ][:8]
+        if len(quick_bps) < 6:
+            quick_bps.extend([bp for bp in bps if bp["grams"] <= max_g and bp not in quick_bps][: 8 - len(quick_bps)])
+    finally:
+        await conn.close()
+
+    return {
+        "ok": True,
+        "filament_type": target_mat,
+        "max_grams": max_g,
+        "bed_dims_mm": [int(bx), int(by)],
+        "free_area_pct": free_pct,
+        "library_fillers": local_fillers[:12],
+        "curated_quick_fillers": quick_bps[:8],
+    }
 
 
 @app.post("/api/library/open-plate")
@@ -4719,13 +4913,31 @@ async def printable_quote_pdf_sheet(
 
 
 
+@app.get("/api/catalogs/categories")
+async def api_get_categories_catalog(lang: str = ""):
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        eff_lang = (lang or settings.get("language") or "pl").strip()
+    finally:
+        await conn.close()
+    return {
+        "departments": get_departments_localized(eff_lang),
+        "categories": get_categories_48_localized(eff_lang, include_hot=True),
+        "categories_48": get_categories_48_localized(eff_lang, include_hot=False),
+        "sort_modes_28": list(SORT_MODES_28),
+    }
+
+
 @app.get("/api/discover")
-async def api_discover_trending_and_challenges(category: str = "hot"):
-    """Live Trending 3D Radar (100+ models) + 85 Curated Ideas + RPG Gamification 2.0!"""
+async def api_discover_trending_and_challenges(category: str = "hot", lang: str = ""):
+    """Live Trending 3D Radar (48 Categories in 8 Departments + 264 Blueprints + RPG MAX)!"""
     conn = await get_db()
     try:
         all_spools, _, settings = await _load_serialized_spools(conn)
         token = settings.get("bambu_cloud_token")
+        gamif_on = _bool_set(settings, "gamification_enabled", True)
+        eff_lang = (lang or settings.get("language") or "pl").strip()
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur_p.fetchone()
         motogodziny = _compute_printer_total_hours(pr)
@@ -4742,6 +4954,8 @@ async def api_discover_trending_and_challenges(category: str = "hot"):
         prints=prints,
         orders=orders,
         motogodziny=motogodziny,
+        gamification_enabled=gamif_on,
+        lang=eff_lang,
     )
 
 
@@ -4757,16 +4971,77 @@ class RecommendationPrefsPayload(BaseModel):
     preferred_themes: list[str] = []
 
 
+@app.get("/api/recommendations/similar")
+async def api_get_similar_recommendations(
+    title: str = "",
+    author: str = "",
+    platform: str = "",
+    exclude_id: str = "",
+):
+    """🔥 'More Like This / More From This Author' across 6 3D platforms!"""
+    if not (title or "").strip() and not (author or "").strip():
+        return {"ok": True, "items": [], "total": 0}
+    conn = await get_db()
+    try:
+        all_spools, _, settings = await _load_serialized_spools(conn)
+        token = settings.get("bambu_cloud_token")
+        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
+        avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+        gamif_on = _bool_set(settings, "gamification_enabled", True)
+        cur_bm = await conn.execute("SELECT platform, external_id FROM saved_models")
+        bm_keys = {(str(r["platform"]), str(r["external_id"])) for r in await cur_bm.fetchall()}
+    finally:
+        await conn.close()
+    return await search_similar_models(
+        title=title,
+        author=author,
+        platform=platform,
+        exclude_id=exclude_id,
+        bambu_token=token,
+        spools=all_spools,
+        bookmarked_keys=bm_keys,
+        default_cost_kg=default_cost_kg,
+        energy_rate_kwh=energy_rate,
+        avg_watts=avg_watts,
+        gamification_enabled=gamif_on,
+    )
+
+
 @app.get("/api/recommendations")
 async def api_get_personalized_recommendations(
     purpose: str = "all",
     time_mode: str = "auto",
     spool_id: int = 0,
     only_3mf: bool = False,
+    sort: str = "smart",
+    only_my_spools: bool = False,
+    match_ams_palette: bool = False,
+    spool_killer_mode: bool = False,
+    material: str = "",
+    min_grams: float = 0.0,
+    max_grams: float = 0.0,
+    min_minutes: int = 0,
+    max_minutes: int = 0,
+    finish_by_hhmm: str = "",
+    max_cost_pln: float = 0.0,
+    no_supports: bool = False,
+    no_hardware: bool = False,
+    multicolor_only: bool = False,
+    single_color_only: bool = False,
+    vase_mode_only: bool = False,
+    fits_active_bed: bool = False,
+    only_bookmarked: bool = False,
+    can_inspect_only: bool = False,
+    min_rating: float = 0.0,
+    min_downloads: int = 0,
+    min_likes: int = 0,
+    open_license_only: bool = False,
+    lang: str = "",
     page: int = Query(1, ge=1),
     seed: int = 0,
 ):
-    """Mega-Scale Personalized Next-Print Recommendation Engine (180–280+ live models per page + 85 Blueprints + RPG 2.0)."""
+    """Mega-Scale Personalized Next-Print Recommendation Engine (200+ live models + 264 Blueprints + RPG MAX)."""
     conn = await get_db()
     try:
         all_spools, _, settings = await _load_serialized_spools(conn)
@@ -4775,11 +5050,19 @@ async def api_get_personalized_recommendations(
         energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
         avg_watts = float(settings.get("printer_avg_watts") or 95.0)
         pref_themes = settings.get("rec_preferred_themes") or ""
+        gamif_on = _bool_set(settings, "gamification_enabled", True)
+        eff_lang = (lang or settings.get("language") or "pl").strip()
 
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur_p.fetchone()
         motogodziny = _compute_printer_total_hours(pr)
         printer_model = str(pr["model"] if pr else "A1 Mini")
+        active_spec = get_printer_spec(printer_model)
+        bed_mm = (
+            int(active_spec.get("bed_x") or 180),
+            int(active_spec.get("bed_y") or 180),
+            int(active_spec.get("bed_z") or 180),
+        )
 
         cur_prints = await conn.execute("SELECT * FROM prints ORDER BY id DESC LIMIT 400")
         prints = [_serialize_print(r) for r in await cur_prints.fetchall()]
@@ -4808,12 +5091,38 @@ async def api_get_personalized_recommendations(
         time_mode=time_mode,
         spool_id=spool_id,
         only_3mf=only_3mf,
+        sort=(sort or "smart").strip().lower(),
+        only_my_spools=only_my_spools,
+        match_ams_palette=match_ams_palette,
+        spool_killer_mode=spool_killer_mode,
+        material=(material or "").strip(),
+        min_grams=max(0.0, float(min_grams or 0.0)),
+        max_grams=max(0.0, float(max_grams or 0.0)),
+        min_minutes=max(0, int(min_minutes or 0)),
+        max_minutes=max(0, int(max_minutes or 0)),
+        finish_by_hhmm=(finish_by_hhmm or "").strip(),
+        max_cost_pln=max(0.0, float(max_cost_pln or 0.0)),
+        no_supports=no_supports,
+        no_hardware=no_hardware,
+        multicolor_only=multicolor_only,
+        single_color_only=single_color_only,
+        vase_mode_only=vase_mode_only,
+        fits_active_bed=fits_active_bed,
+        only_bookmarked=only_bookmarked,
+        can_inspect_only=can_inspect_only,
+        min_rating=max(0.0, float(min_rating or 0.0)),
+        min_downloads=max(0, int(min_downloads or 0)),
+        min_likes=max(0, int(min_likes or 0)),
+        open_license_only=open_license_only,
+        gamification_enabled=gamif_on,
+        lang=eff_lang,
         page=page,
         seed=seed,
         default_cost_kg=default_cost_kg,
         energy_rate_kwh=energy_rate,
         avg_watts=avg_watts,
         printer_model=printer_model,
+        printer_bed_mm=bed_mm,
     )
 
 

@@ -1,4 +1,4 @@
-/* BambuSpool Ultimate v7.0 Frontend — 200-280+ Personalized AI Recommendations, RPG Gamification 2.0, 85 Blueprints, All Bambu Lab Printers & AMS Cascades, 6-Engine 3D Meta-Search, Cloud Backups & 6-Language i18n */
+/* BambuSpool Ultimate v7.1 MAX Frontend — Mega-Search 3.0 (48 Categories, 260 Blueprints, 24 PRO Filters, 28 Sorts), RPG Gamification MAX (50 Ranks, 96 Skills, 60 Challenges + Master Switch), Burn-Rate & Smart Reorder, Plate Filler & 6-Language i18n */
 
 const state = {
   dashboard: null,
@@ -6,6 +6,13 @@ const state = {
   catalogs: null,
   discoverData: null,
   activeDiscoverCat: "hot",
+  activeDiscoverDept: "all",
+  discoverCatSearch: "",
+  rpgSubView: "near",
+  rpgTreeFilter: "all",
+  rpgChCatFilter: "all",
+  rpgChSearch: "",
+  gamificationEnabled: true,
   skillTreesExpanded: false,
   challengesExpanded: false,
   ranksLadderExpanded: false,
@@ -23,13 +30,14 @@ const state = {
   modelSearchPage: 1,
   modelSearchHasMore: false,
   hasRunCustomSearch: false,
+  selectedSearchPlatforms: new Set(["all"]),
   modelBookmarks: [],
   bookmarkedKeys: new Map(),
   spoolEndFilterActive: false,
   backupsOverview: null,
   locallyClearedJobKey: null,
   autoClearTriggeredFor: null,
-  // v7.0 Mega Recommendation Hub & Dashboard Hero Picks
+  // v7.1 Mega Recommendation Hub & Dashboard Hero Picks
   dashRecSeed: 0,
   dashHeroPicks: [],
   dashHeroLoading: false,
@@ -89,6 +97,163 @@ const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 function _t(key, varsOrFallback, maybeFallback) {
   if (typeof window.t === "function") return window.t(key, varsOrFallback, maybeFallback);
   return typeof varsOrFallback === "string" ? varsOrFallback : key;
+}
+
+function isPlLang() {
+  return (typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl") === "pl";
+}
+
+function isGamificationOn() {
+  return state.gamificationEnabled !== false;
+}
+
+function applyGamificationVisibility(enabled) {
+  const on = Boolean(enabled);
+  state.gamificationEnabled = on;
+  document.body?.classList.toggle("gamification-off", !on);
+  const dashHdr = $("#dash-recs-card h2");
+  if (dashHdr) {
+    dashHdr.textContent = on
+      ? _t("dash_rec.title")
+      : isPlLang()
+      ? "🎯 Co Wydrukować Teraz? — Spersonalizowane Propozycje AI"
+      : "🎯 What to Print Next? — Personalized AI Picks";
+  }
+  const dashSub = $("#dash-rec-sub");
+  if (dashSub) {
+    dashSub.textContent = on
+      ? _t("dash_rec.sub")
+      : isPlLang()
+      ? "Analiza Twoich wydruków i aktywnych szpul w AMS — 12 najlepszych propozycji gotowych do druku!"
+      : "Tailored to your print history & mounted AMS spools — 12 top picks ready to print!";
+  }
+}
+
+function trDryingLabel(dr) {
+  if (!dr) return "";
+  if (isPlLang() && dr.label_pl) return dr.label_pl;
+  if (dr.needs_drying || dr.status === "due") {
+    return dr.days_since_dried != null ? `Dry now (${dr.days_since_dried}d ago)` : "Drying recommended";
+  }
+  if (dr.status === "soon") return "Dry soon";
+  if (dr.last_dried_at && dr.days_since_dried != null) return `Dried ${dr.days_since_dried}d ago`;
+  return "Dry / Ready";
+}
+
+function trAiSummary(raw) {
+  const s = String(raw || "");
+  if (isPlLang() || !s) return s || _t("live.ai_guard_idle");
+  if (s.includes("Czuwa") || s.includes("Oczekiwanie") || s.includes("Brak aktywnego")) return _t("live.ai_guard_idle");
+  if (s.includes("czysto") || s.includes("OK") || s.includes("Prawidłowy")) return "Frame clean — print looks healthy";
+  if (s.includes("SPAGHETTI") || s.includes("ALARM")) return "Potential Spaghetti / Blob detected!";
+  return _t("live.ai_guard_idle");
+}
+
+function trPlugStatus(raw) {
+  const s = String(raw || "");
+  if (isPlLang() || !s) return s;
+  if (s.includes("Uzbrojono") || s.includes("uzbrojony")) return "Night Auto-Off armed (waits for cooldown)";
+  return "Auto-Off standby";
+}
+
+function trBackupTargetLabel(raw) {
+  const s = String(raw || "");
+  if (isPlLang() || !s) return s;
+  return s
+    .replace(/Dokumenty \(Lokalne kopie\)/gi, "Documents (Local Backups)")
+    .replace(/Dysk Google \(Google Drive\)/gi, "Google Drive")
+    .replace(/Katalog aplikacji/gi, "App Data Folder")
+    .replace(/Własny folder/gi, "Custom Folder");
+}
+
+function trFitLabel(m) {
+  if (!m) return "";
+  if (isPlLang() && m.fit_label_pl) return m.fit_label_pl;
+  const spec = resolvePrinterSpec();
+  const fit = String(m.fits_a1_mini || "ok");
+  if (fit === "ok") return `✅ Fits ${spec.model} (${spec.volShort})`;
+  if (fit === "rotate45") return `🔄 Fits ${spec.model} rotated 45°`;
+  if (fit.startsWith("scale:")) return `⚠️ Scale to ${fit.split(":")[1]}% (${spec.model})`;
+  return "📐 CAD / 3MF Model";
+}
+
+function trMatchedSpoolLabel(raw) {
+  const s = String(raw || "");
+  if (isPlLang() || !s) return s;
+  if (s === "Brak szpuli") return "No matching spool";
+  return s.replace(/wolne\)/g, "free)");
+}
+
+const SORT_GROUPS_28 = [
+  {
+    pl: "🧠 AI & Moja Drukarka (7)",
+    en: "🧠 AI & My Printer (7)",
+    items: [
+      ["smart", "🧠 AI Smart Score (Najlepsze 6 baz)", "🧠 AI Smart Score (Best across 6 engines)"],
+      ["taste", "🧬 Dopasowanie do Twojego gustu", "🧬 Personal Taste Match"],
+      ["ready_now", "✅ Gotowe do druku z moich szpul", "✅ Ready to Print with My Spools"],
+      ["ams_match", "🎨 Najlepsze dopasowanie palety AMS", "🎨 Best AMS Color Palette Match"],
+      ["spool_killer", "♻️ Spool Killer (idealne pod końcówki)", "♻️ Spool Killer (finish remnants)"],
+      ["xp", "🏆 Najwięcej punktów +XP", "🏆 Highest +XP Reward"],
+      ["next_upgrade", "🟢 Najlepsze ulepszenia mojej drukarki", "🟢 Top Upgrades for Active Printer"],
+    ],
+  },
+  {
+    pl: "⏱️ Czas & Bezpieczeństwo (5)",
+    en: "⏱️ Time & Safety (5)",
+    items: [
+      ["fastest", "⚡ Najszybszy druk (min rosnąco)", "⚡ Fastest Print (min asc)"],
+      ["longest", "🌙 Najdłuższe projekty (maratony)", "🌙 Longest Endurance Builds"],
+      ["time_of_day", "🕒 Idealne na obecną porę dnia", "🕒 Best for Current Time of Day"],
+      ["night_safe", "🛡️ Bezpieczne na noc (bez podpór)", "🛡️ Overnight Safe (support-free)"],
+      ["quick_win", "🎯 Szybki efekt (<60m + wysoka ocena)", "🎯 Quick Win (<60m + top rated)"],
+    ],
+  },
+  {
+    pl: "💰 Koszt, Waga & ROI (6)",
+    en: "💰 Cost, Weight & ROI (6)",
+    items: [
+      ["cheapest", "🪙 Najniższy koszt własny (PLN)", "🪙 Lowest Self-Cost"],
+      ["priciest", "💎 Największe projekty (koszt malejąco)", "💎 Largest Showcase Projects"],
+      ["lightest", "🪶 Najlżejsze w gramach (g ↑)", "🪶 Lightest Weight (g ↑)"],
+      ["heaviest", "🧱 Najcięższe konstrukcje (g ↓)", "🧱 Heaviest Builds (g ↓)"],
+      ["roi", "💼 Najwyższy potencjał zysku ROI", "💼 Highest Sales / ROI Value"],
+      ["zero_waste", "🔥 Zero-Waste (<30 g mikro-hity)", "🔥 Zero-Waste (<30 g micro-hits)"],
+    ],
+  },
+  {
+    pl: "🌍 Społeczność & Odkrywanie (10)",
+    en: "🌍 Community & Discovery (10)",
+    items: [
+      ["downloads", "⬇️ TOP Pobrań Wszech Czasów", "⬇️ All-Time Most Downloads"],
+      ["likes", "❤️ Najwięcej polubień", "❤️ Most Likes"],
+      ["makes", "🖨️ Najwięcej udanych wydruków (Makes)", "🖨️ Most Verified Makes"],
+      ["proven_ratio", "🏅 Najpewniejsze (Makes / Pobrania)", "🏅 Highest Make-to-Download Ratio"],
+      ["viral_ratio", "🚀 Wschodzące hity (Likes / Pobrania)", "🚀 Viral Ratio (Likes / Downloads)"],
+      ["rating", "⭐ Najwyższa ocena użytkowników", "⭐ Highest Community Rating"],
+      ["hidden_gems", "🔮 Ukryte Perełki (<800 pobrań, ocena ≥4.7)", "🔮 Hidden Gems (<800 dl, ≥4.7★)"],
+      ["newest", "🆕 Najnowsze publikacje", "🆕 Newest Releases"],
+      ["small_bed", "📐 Kompaktowe pod mały stół (A1 Mini)", "📐 Compact Bed Friendly (A1 Mini)"],
+      ["random", "🎲 Losowe odkrycia (Tasuj!)", "🎲 Serendipity Shuffle"],
+    ],
+  },
+];
+
+function populateSort28Selects() {
+  const pl = isPlLang();
+  $$(".js-sort-28-select").forEach((sel) => {
+    if (document.activeElement === sel && sel.options.length > 5) return;
+    const prev = sel.value || "smart";
+    sel.innerHTML = SORT_GROUPS_28.map((grp) => {
+      const opts = grp.items
+        .filter(([id]) => isGamificationOn() || id !== "xp")
+        .map(([id, lblPl, lblEn]) => `<option value="${id}">${esc(pl ? lblPl : lblEn)}</option>`)
+        .join("");
+      return `<optgroup label="${esc(pl ? grp.pl : grp.en)}">${opts}</optgroup>`;
+    }).join("");
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    else sel.value = "smart";
+  });
 }
 
 const PRINTER_MODEL_SPECS = {
@@ -324,9 +489,9 @@ function fmtPln(val) {
   const cur = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
   if (cur === "USD") return `$${num.toFixed(2)}`;
   if (cur === "GBP") return `£${num.toFixed(2)}`;
-  if (cur === "EUR") return `${num.toFixed(2).replace(".", ",")} €`;
-  if (cur === "CZK") return `${num.toFixed(2).replace(".", ",")} Kč`;
-  return `${num.toFixed(2).replace(".", ",")} zł`;
+  if (cur === "EUR") return isPlLang() ? `${num.toFixed(2).replace(".", ",")} €` : `€${num.toFixed(2)}`;
+  if (cur === "CZK") return isPlLang() ? `${num.toFixed(2).replace(".", ",")} Kč` : `${num.toFixed(2)} CZK`;
+  return isPlLang() ? `${num.toFixed(2).replace(".", ",")} zł` : `${num.toFixed(2)} PLN`;
 }
 
 function fmtDuration(sec) {
@@ -575,7 +740,7 @@ function renderPrinterLive(pr) {
       if (finBanner) {
         finBanner.className = "finished-plate-banner cooling-mode";
         finBanner.innerHTML = `
-          <div>❄️ <strong>${esc(lastJob)}</strong> — stół stygnie (${bedTemp.toFixed(1)}°C → ${Math.round(cdTarget)}°C, ok. ${estMin} min)</div>
+          <div>❄️ <strong>${esc(lastJob)}</strong> — ${esc(_t("live.finish_cooling", { cur: bedTemp.toFixed(1), target: Math.round(cdTarget), min: estMin }))}</div>
           <button type="button" class="btn btn-secondary btn-sm" onclick="clearPrinterPlate()">${esc(_t("live.clear_plate_early", "🧹 Zdjęto ze stołu"))}</button>
         `;
       }
@@ -717,19 +882,26 @@ function renderPrinterLive(pr) {
   const fil = pr.active_print_filament || state.dashboard?.active_print_filament || null;
   const spoolChip = $("#live-active-spool-chip");
   if (spoolChip) {
+    const pl = isPlLang();
     if (!state.dashboard?.has_configured_printer && (!state.dashboard?.printers_list || !state.dashboard.printers_list.length)) {
-      spoolChip.innerHTML = `🖨️ Nie podłączono jeszcze drukarki — użyj przewodnika powyżej`;
+      spoolChip.innerHTML = pl
+        ? `🖨️ Nie podłączono jeszcze drukarki — użyj przewodnika powyżej`
+        : `🖨️ No printer connected yet — use the quick-start guide above`;
     } else if (fil) {
       const dotCls = isDarkHexColor(fil.hex) ? " dark-spool-ring" : "";
       const dotHtml = `<span class="bd-dot${dotCls}" style="background:${esc(fil.hex || "#00ae42")}"></span>`;
       if (isPrintingOrPaused && Number(fil.estimated_total_g || 0) > 0) {
         const approxPrefix = fil.is_approx_estimate ? "~" : "";
-        spoolChip.innerHTML = `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: zejdzie <strong>${approxPrefix}${Number(fil.estimated_total_g).toFixed(1)} g</strong> (zostanie ~<strong>${Math.round(Number(fil.after_print_g || 0))} g</strong>)</span>`;
+        spoolChip.innerHTML = pl
+          ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: zejdzie <strong>${approxPrefix}${Number(fil.estimated_total_g).toFixed(1)} g</strong> (zostanie ~<strong>${Math.round(Number(fil.after_print_g || 0))} g</strong>)</span>`
+          : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: using <strong>${approxPrefix}${Number(fil.estimated_total_g).toFixed(1)} g</strong> (~<strong>${Math.round(Number(fil.after_print_g || 0))} g</strong> left)</span>`;
       } else {
-        spoolChip.innerHTML = `${dotHtml} <span>Aktywna szpula <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>)</span>`;
+        spoolChip.innerHTML = pl
+          ? `${dotHtml} <span>Aktywna szpula <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>)</span>`
+          : `${dotHtml} <span>Active spool <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>)</span>`;
       }
     } else {
-      spoolChip.textContent = `🧵 Magazyn szpul gotowy`;
+      spoolChip.textContent = pl ? `🧵 Magazyn szpul gotowy` : `🧵 Spool inventory ready`;
     }
   }
 
@@ -798,24 +970,25 @@ function speakPolishTts(text) {
 }
 
 function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
+  const pl = isPlLang();
   if (ai) {
     if ($("#ai-guard-status-txt")) {
-      $("#ai-guard-status-txt").textContent = ai.summary_pl || _t("live.ai_guard_idle");
+      $("#ai-guard-status-txt").textContent = trAiSummary(ai.summary_pl);
     }
     const aiBadge = $("#ai-guard-badge");
     if (aiBadge) {
       const enabled = settings ? Boolean(settings.ai_guard_enabled) : true;
       if (!enabled) {
-        aiBadge.textContent = "Wyłączony";
+        aiBadge.textContent = pl ? "Wyłączony" : "Disabled";
         aiBadge.className = "state-badge idle";
       } else if (ai.status === "alert") {
-        aiBadge.textContent = "🚨 ALARM SPAGHETTI";
+        aiBadge.textContent = pl ? "🚨 ALARM SPAGHETTI" : "🚨 SPAGHETTI ALERT";
         aiBadge.className = "state-badge failed";
       } else if (ai.status === "warning") {
-        aiBadge.textContent = "⚠️ Obserwacja";
+        aiBadge.textContent = pl ? "⚠️ Obserwacja" : "⚠️ Watching";
         aiBadge.className = "state-badge cooling";
       } else {
-        aiBadge.textContent = "🟢 Czuwa w tle";
+        aiBadge.textContent = pl ? "🟢 Czuwa w tle" : "🟢 Monitoring";
         aiBadge.className = "state-badge running";
       }
     }
@@ -824,13 +997,19 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
       const spg = Number(ai.spaghetti_score || 0).toFixed(0);
       const blb = Number(ai.blob_score || 0).toFixed(0);
       const eng = String(ai.engine || "cv_v2").toUpperCase();
-      $("#ai-guard-metrics").textContent = `Silnik: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
+      $("#ai-guard-metrics").textContent = `${pl ? "Silnik" : "Engine"}: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
     }
 
     const apPill = $("#ai-autopause-pill");
     if (apPill && settings) {
       const apOn = Boolean(settings.ai_guard_auto_pause);
-      apPill.textContent = apOn ? "⏸️ Bezpiecznik Auto-Pauzy (≥85%): WŁ." : "⏸️ Bezpiecznik Auto-Pauzy: WYŁ. (ustaw)";
+      apPill.textContent = apOn
+        ? pl
+          ? "⏸️ Bezpiecznik Auto-Pauzy (≥85%): WŁ."
+          : "⏸️ Auto-Pause Fuse (≥85%): ON"
+        : pl
+        ? "⏸️ Bezpiecznik Auto-Pauzy: WYŁ. (ustaw)"
+        : "⏸️ Auto-Pause Fuse: OFF (configure)";
       apPill.className = `slot-tag ${apOn ? "rfid" : "manual"}`;
     }
 
@@ -841,7 +1020,9 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
         frameWrap.classList.remove("hidden");
         frameImg.src = ai.photo_url;
         if ($("#ai-guard-frame-cap")) {
-          $("#ai-guard-frame-cap").textContent = ai.checked_at ? `Ostatnia klatka LAN: ${fmtDate(ai.checked_at)}` : "Pojedyncza klatka inspekcyjna LAN";
+          $("#ai-guard-frame-cap").textContent = ai.checked_at
+            ? `${pl ? "Ostatnia klatka LAN" : "Last LAN frame"}: ${fmtDate(ai.checked_at)}`
+            : _t("live.ai_frame_cap");
         }
       } else {
         frameWrap.classList.add("hidden");
@@ -857,7 +1038,7 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
             ${ai.photo_url ? `<a href="${esc(ai.photo_url)}" target="_blank"><img src="${esc(ai.photo_url)}" class="print-thumb" style="width:82px;height:62px" /></a>` : "🚨"}
             <div>
               <strong style="color:#fca5a5;font-size:1rem">${esc(_t("banner.ai_alarm", { conf: Number(ai.confidence || 0).toFixed(0) }))}</strong>
-              <div>${esc(ai.summary_pl)}</div>
+              <div>${esc(trAiSummary(ai.summary_pl))}</div>
             </div>
           </div>
           <div class="btn-row">
@@ -874,7 +1055,7 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
   const logsBox = $("#ai-guard-logs-list");
   if (logsBox && Array.isArray(aiLogs)) {
     if (!aiLogs.length) {
-      logsBox.innerHTML = `<div class="muted-line" style="font-size:0.76rem">Brak zapisanych klatek — Strażnik AI sprawdza pojedyncze klatki LAN automatycznie od 2. warstwy druku.</div>`;
+      logsBox.innerHTML = `<div class="muted-line" style="font-size:0.76rem">${esc(_t("live.ai_logs_empty"))}</div>`;
     } else {
       logsBox.innerHTML = aiLogs
         .slice(0, 6)
@@ -882,17 +1063,17 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
           const stCls = lg.status === "alert" ? "alert" : lg.status === "warning" ? "warn" : "";
           const ico = lg.status === "alert" ? "🚨" : lg.status === "warning" ? "⚠️" : "✅";
           const thumbHtml = lg.photo_url
-            ? `<a href="${esc(lg.photo_url)}" target="_blank" title="Otwórz pełną klatkę"><img src="${esc(lg.photo_url)}" class="print-thumb" style="width:42px;height:32px;border-radius:6px" onerror="this.style.display='none'" /></a>`
+            ? `<a href="${esc(lg.photo_url)}" target="_blank"><img src="${esc(lg.photo_url)}" class="print-thumb" style="width:42px;height:32px;border-radius:6px" onerror="this.style.display='none'" /></a>`
             : `<span style="font-size:1rem">${ico}</span>`;
           return `
             <div class="ai-log-mini-row ${stCls}">
               ${thumbHtml}
               <div style="min-width:0;flex:1">
                 <div style="display:flex;justify-content:space-between;gap:6px">
-                  <strong>${ico} Warstwa ${Number(lg.layer_num || 0)} (${Math.round(Number(lg.confidence || 0))}%)</strong>
+                  <strong>${ico} ${pl ? "Warstwa" : "Layer"} ${Number(lg.layer_num || 0)} (${Math.round(Number(lg.confidence || 0))}%)</strong>
                   <span class="muted-line" style="font-size:0.69rem">${fmtDate(lg.created_at)}</span>
                 </div>
-                <div class="muted-line" style="font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(lg.summary_pl)}">${esc(lg.summary_pl)}</div>
+                <div class="muted-line" style="font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(trAiSummary(lg.summary_pl))}</div>
               </div>
             </div>`;
         })
@@ -907,9 +1088,9 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
     pb.classList.toggle("armed", Boolean(plug.auto_off_armed));
     if (plug.enabled && plug.reachable) {
       $("#smart-plug-text").innerHTML =
-        `${esc(_t("live.plug_label"))} (${esc(plug.plug_type.toUpperCase())}): <strong>${esc(plug.is_on ? _t("live.plug_on") : _t("live.plug_off"))} • ${plug.power_watts} W</strong> (${plug.today_kwh} kWh) • ${esc(plug.auto_off_status_pl)}`;
+        `${esc(_t("live.plug_label"))} (${esc(plug.plug_type.toUpperCase())}): <strong>${esc(plug.is_on ? _t("live.plug_on") : _t("live.plug_off"))} • ${plug.power_watts} W</strong> (${plug.today_kwh} kWh) • ${esc(trPlugStatus(plug.auto_off_status_pl))}`;
     } else if (plug.auto_off_armed) {
-      $("#smart-plug-text").textContent = plug.auto_off_status_pl;
+      $("#smart-plug-text").textContent = trPlugStatus(plug.auto_off_status_pl);
     } else {
       $("#smart-plug-text").textContent = _t("live.plug_unconfigured");
     }
@@ -941,7 +1122,7 @@ function renderDryingBanner(alerts, dueMaintCount) {
         <div>
           <strong>${esc(_t("banner.dry_filament"))}</strong>
           ${esc(sp.brand)} <strong>${esc(sp.material)} ${esc(sp.subtype)} — ${esc(sp.color_name)}</strong>${esc(slotTxt)}
-          • <span style="color:#fcd34d">${esc(dr.label_pl)}</span>
+          • <span style="color:#fcd34d">${esc(trDryingLabel(dr))}</span>
           <span class="muted-line">${esc(_t("banner.recommended", { temp: dr.recommended_temp_c, hrs: dr.recommended_hours }))}</span>
         </div>
         <div class="btn-row">
@@ -955,9 +1136,30 @@ function renderDryingBanner(alerts, dueMaintCount) {
   banner.innerHTML = rows.join("");
 }
 
+function trSlotTitle(raw) {
+  const s = String(raw || "");
+  if (isPlLang() || !s) return s;
+  return s
+    .replace(/Szpula\s+Zewnętrzna/gi, _t("ams.external", "External Spool"))
+    .replace(/Zewnętrzna/gi, _t("ams.external", "External"))
+    .replace(/Zewn\.\s*L/gi, "Ext. L")
+    .replace(/Zewn\.\s*P/gi, "Ext. R");
+}
+
+function trSlotSubtitle(raw) {
+  const s = String(raw || "");
+  if (isPlLang() || !s) return s;
+  return s
+    .replace(/Uchwyt boczny|Szpula zewnętrzna/gi, "External holder")
+    .replace(/Podajnik AMS/gi, "AMS feeder")
+    .replace(/Moduł wysokotemp\./gi, "High-temp unit");
+}
+
 function renderSingleSlotCard(slot) {
   const sp = slot.spool;
   const hw = slot.hardware;
+  const slotTitleDisp = trSlotTitle(slot.title);
+  const slotSubDisp = trSlotSubtitle(slot.subtitle);
   const activeCls = slot.is_active_extruder ? " active-extruder" : "";
   const dueCls = sp && sp.drying?.needs_drying ? " needs-drying" : "";
   let badgeHtml = `<span class="slot-tag">${esc(_t("slots.empty"))}</span>`;
@@ -969,21 +1171,19 @@ function renderSingleSlotCard(slot) {
     badgeHtml = `<span class="slot-tag">${esc(_t("slots.detected", { type: hw.tray_type }))}</span>`;
   }
 
-  const safeTitleArg = esc(String(slot.title || "")).replace(/'/g, "&#39;");
-
   if (!sp) {
     const hwHex = hw && hw.present && hw.hex ? hw.hex : "#1e293b";
     const hwDarkCls = isDarkHexColor(hwHex) ? " dark-spool-ring" : "";
     const hwHint = hw && hw.present && hw.tray_type ? `${esc(hw.tray_type)} (${esc(hw.hex)})` : esc(_t("slots.no_spool"));
     return `
       <div class="slot-card${activeCls}">
-        <div class="slot-top"><span class="slot-title">${esc(slot.title)}</span>${badgeHtml}</div>
+        <div class="slot-top"><span class="slot-title">${esc(slotTitleDisp)}</span>${badgeHtml}</div>
         <div class="slot-spool-body">
           <div class="spool-ring${hwDarkCls}" style="background:${esc(hwHex)}"></div>
-          <div class="slot-spool-info"><div class="slot-mat">${esc(slot.subtitle)}</div><div class="slot-color-txt">${hwHint}</div></div>
+          <div class="slot-spool-info"><div class="slot-mat">${esc(slotSubDisp)}</div><div class="slot-color-txt">${hwHint}</div></div>
         </div>
         <div class="slot-actions">
-          <button class="btn btn-secondary btn-sm" style="width:100%" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slot.title)}, null)'>${esc(_t("slots.assign"))}</button>
+          <button class="btn btn-secondary btn-sm" style="width:100%" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, null)'>${esc(_t("slots.assign"))}</button>
         </div>
       </div>`;
   }
@@ -993,7 +1193,7 @@ function renderSingleSlotCard(slot) {
   const dr = sp.drying;
   return `
     <div class="slot-card${activeCls}${dueCls}">
-      <div class="slot-top"><span class="slot-title">${esc(slot.title)} ${slot.is_active_extruder ? "⚡" : ""}</span>${badgeHtml}</div>
+      <div class="slot-top"><span class="slot-title">${esc(slotTitleDisp)} ${slot.is_active_extruder ? "⚡" : ""}</span>${badgeHtml}</div>
       <div class="slot-spool-body">
         <div class="spool-ring${ringDarkCls}" style="background:${esc(sp.hex)}"></div>
         <div class="slot-spool-info"><div class="slot-mat">${esc(sp.material)} ${esc(sp.subtype)}</div><div class="slot-color-txt">${esc(sp.color_name || sp.brand)}</div></div>
@@ -1005,9 +1205,9 @@ function renderSingleSlotCard(slot) {
         </div>
         <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
       </div>
-      <div class="dry-pill ${esc(dr.status)}">${dr.needs_drying ? "💧" : "🔥"} ${esc(dr.label_pl)}</div>
+      <div class="dry-pill ${esc(dr.status)}">${dr.needs_drying ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}</div>
       <div class="slot-actions">
-        <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slot.title)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
+        <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
@@ -1141,6 +1341,7 @@ function renderSlots(slots, printerCfg) {
 window.renderSlots = renderSlots;
 
 function renderTopbarAndFleetPrinters(printersList, activeCfg) {
+  const pl = isPlLang();
   const hasRealPrinters = Array.isArray(printersList) && printersList.length > 0;
   const list = hasRealPrinters ? printersList : [];
 
@@ -1148,7 +1349,7 @@ function renderTopbarAndFleetPrinters(printersList, activeCfg) {
   const sel = $("#sel-active-printer");
   if (sel && document.activeElement !== sel) {
     if (!hasRealPrinters) {
-      sel.innerHTML = `<option value="add_new">🖨️ + Podłącz drukarkę…</option>`;
+      sel.innerHTML = `<option value="add_new">${pl ? "🖨️ + Podłącz drukarkę…" : "🖨️ + Connect printer…"}</option>`;
     } else {
       sel.innerHTML = list
         .map((p) => {
@@ -1169,11 +1370,11 @@ function renderTopbarAndFleetPrinters(printersList, activeCfg) {
       fleetBox.innerHTML = `
         <div class="empty-state-box" style="padding:18px">
           <div style="font-size:1.5rem">🖨️</div>
-          <strong>Brak skonfigurowanych drukarek Bambu Lab w bazie</strong>
-          <div class="muted-line">Wpisz poniżej lokalne IP + 8-znakowy Access Code z ekranu drukarki lub zaloguj się do Bambu Cloud, aby wykryć flotę automatycznie.</div>
+          <strong>${pl ? "Brak skonfigurowanych drukarek Bambu Lab w bazie" : "No Bambu Lab printers configured yet"}</strong>
+          <div class="muted-line">${pl ? "Wpisz poniżej lokalne IP + 8-znakowy Access Code z ekranu drukarki lub zaloguj się do Bambu Cloud, aby wykryć flotę automatycznie." : "Enter your printer's local IP + 8-char Access Code below or sign in to Bambu Cloud to detect your fleet automatically."}</div>
           <div class="btn-row wrap" style="margin-top:4px">
-            <button type="button" class="btn btn-primary btn-sm" onclick="openModal('modal-add-printer')">+ Dodaj pierwszą drukarkę</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">☁️ Zaloguj Bambu Cloud</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="openModal('modal-add-printer')">${pl ? "+ Dodaj pierwszą drukarkę" : "+ Add First Printer"}</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">${pl ? "☁️ Zaloguj Bambu Cloud" : "☁️ Sign in to Bambu Cloud"}</button>
           </div>
         </div>`;
       return;
@@ -1243,6 +1444,7 @@ window.deletePrinterFromFleet = async (printerId) => {
 function renderOnboardingWizard(data) {
   const box = $("#onboarding-wizard-card");
   if (!box) return;
+  const pl = isPlLang();
   const hasPrinter = Boolean(data.has_configured_printer || (Array.isArray(data.printers_list) && data.printers_list.length > 0));
   const hasSpools = Array.isArray(data.spools) && data.spools.length > 0;
   const hasCloudOrPrints = Boolean(data.cloud?.authenticated || Number(data.stats?.total_prints || 0) > 0);
@@ -1256,53 +1458,53 @@ function renderOnboardingWizard(data) {
   box.innerHTML = `
     <div class="card-header" style="margin-bottom:4px">
       <div>
-        <h2>🚀 Witaj w BambuSpool Ultimate v7.0 — Szybki Start w 3 Krokach</h2>
-        <div class="muted-line">Skonfiguruj swój warsztat w mniej niż 2 minuty: lokalne połączenie z drukarką Bambu Lab, magazyn szpul z wagą/QR/NFC i synchronizację z Bambu Studio.</div>
+        <h2>${pl ? "🚀 Witaj w BambuSpool Ultimate v7.1 MAX — Szybki Start w 3 Krokach" : "🚀 Welcome to BambuSpool Ultimate v7.1 MAX — 3-Step Quick Start"}</h2>
+        <div class="muted-line">${pl ? "Skonfiguruj swój warsztat w mniej niż 2 minuty: lokalne połączenie z drukarką Bambu Lab, magazyn szpul z wagą/QR/NFC i synchronizację z Bambu Studio." : "Set up your workshop in under 2 minutes: local Bambu Lab LAN connection, spool inventory with scale/QR/NFC, and Bambu Studio Filament Manager sync."}</div>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="state.onboardingDismissed=true;document.getElementById('onboarding-wizard-card').classList.add('hidden')">Ukryj przewodnik ✕</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="state.onboardingDismissed=true;document.getElementById('onboarding-wizard-card').classList.add('hidden')">${pl ? "Ukryj przewodnik ✕" : "Hide guide ✕"}</button>
     </div>
     <div class="onboarding-steps-grid">
       <div class="onboarding-step-box ${hasPrinter ? "done" : ""}">
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span class="slot-tag ${hasPrinter ? "rfid" : "manual"}">${hasPrinter ? "✅ Krok 1 gotowy" : "Krok 1 z 3"}</span>
+            <span class="slot-tag ${hasPrinter ? "rfid" : "manual"}">${hasPrinter ? (pl ? "✅ Krok 1 gotowy" : "✅ Step 1 done") : (pl ? "Krok 1 z 3" : "Step 1 of 3")}</span>
             <span>🖨️</span>
           </div>
-          <strong style="font-size:0.93rem">1. Podłącz drukarkę Bambu Lab</strong>
-          <p class="muted-line" style="margin-top:4px">Odczytaj <strong>Adres IP</strong>, <strong>Serial Number</strong> i 8-znakowy <strong>Access Code</strong> z ekranu drukarki (<em>Ustawienia → Sieć / LAN</em>) lub zaloguj się do Bambu Cloud.</p>
+          <strong style="font-size:0.93rem">${pl ? "1. Podłącz drukarkę Bambu Lab" : "1. Connect Bambu Lab Printer"}</strong>
+          <p class="muted-line" style="margin-top:4px">${pl ? "Odczytaj <strong>Adres IP</strong>, <strong>Serial Number</strong> i 8-znakowy <strong>Access Code</strong> z ekranu drukarki (<em>Ustawienia → Sieć / LAN</em>) lub zaloguj się do Bambu Cloud." : "Read your <strong>IP Address</strong>, <strong>Serial Number</strong> & 8-char <strong>Access Code</strong> from the printer screen (<em>Settings → LAN</em>) or sign in to Bambu Cloud."}</p>
         </div>
         <div class="btn-row wrap">
-          <button type="button" class="btn ${hasPrinter ? "btn-secondary" : "btn-primary"} btn-sm" onclick="openModal('modal-add-printer')">🖨️ Dodaj drukarkę LAN</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">☁️ Konto Cloud</button>
+          <button type="button" class="btn ${hasPrinter ? "btn-secondary" : "btn-primary"} btn-sm" onclick="openModal('modal-add-printer')">${pl ? "🖨️ Dodaj drukarkę LAN" : "🖨️ Add LAN Printer"}</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">${pl ? "☁️ Konto Cloud" : "☁️ Cloud Account"}</button>
         </div>
       </div>
 
       <div class="onboarding-step-box ${hasSpools ? "done" : ""}">
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span class="slot-tag ${hasSpools ? "rfid" : "manual"}">${hasSpools ? "✅ Krok 2 gotowy" : "Krok 2 z 3"}</span>
+            <span class="slot-tag ${hasSpools ? "rfid" : "manual"}">${hasSpools ? (pl ? "✅ Krok 2 gotowy" : "✅ Step 2 done") : (pl ? "Krok 2 z 3" : "Step 2 of 3")}</span>
             <span>🧵</span>
           </div>
-          <strong style="font-size:0.93rem">2. Dodaj pierwszą szpulę i slot AMS</strong>
-          <p class="muted-line" style="margin-top:4px">Wybierz kolor z wbudowanego katalogu Bambu Lab, wpisz wagę lub tarę rolki i przypisz szpulę do slotu AMS — BambuSpool sam odejmie gramy po każdym wydruku!</p>
+          <strong style="font-size:0.93rem">${pl ? "2. Dodaj pierwszą szpulę i slot AMS" : "2. Add Your First Spool & AMS Slot"}</strong>
+          <p class="muted-line" style="margin-top:4px">${pl ? "Wybierz kolor z wbudowanego katalogu Bambu Lab, wpisz wagę lub tarę rolki i przypisz szpulę do slotu AMS — BambuSpool sam odejmie gramy po każdym wydruku!" : "Pick a color from the built-in Bambu Lab catalog, enter weight/tare, and assign to an AMS slot — BambuSpool deducts grams automatically after every print!"}</p>
         </div>
         <div class="btn-row wrap">
-          <button type="button" class="btn ${hasSpools ? "btn-secondary" : "btn-primary"} btn-sm" onclick="document.getElementById('btn-add-spool').click()">+ Dodaj pierwszą szpulę</button>
+          <button type="button" class="btn ${hasSpools ? "btn-secondary" : "btn-primary"} btn-sm" onclick="document.getElementById('btn-add-spool').click()">${pl ? "+ Dodaj pierwszą szpulę" : "+ Add First Spool"}</button>
         </div>
       </div>
 
       <div class="onboarding-step-box ${hasCloudOrPrints ? "done" : ""}">
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span class="slot-tag ${hasCloudOrPrints ? "rfid" : ""}">Krok 3 z 3</span>
+            <span class="slot-tag ${hasCloudOrPrints ? "rfid" : ""}">${pl ? "Krok 3 z 3" : "Step 3 of 3"}</span>
             <span>🎯</span>
           </div>
-          <strong style="font-size:0.93rem">3. Połącz Bambu Studio i odkryj 250+ modeli</strong>
-          <p class="muted-line" style="margin-top:4px">Wyślij szpule z cenami prosto do Filament Managera w Bambu Studio i przeglądaj spersonalizowane propozycje modeli 3D z wyceną i punktami XP.</p>
+          <strong style="font-size:0.93rem">${pl ? "3. Połącz Bambu Studio i odkryj 250+ modeli" : "3. Sync Bambu Studio & Explore 250+ Models"}</strong>
+          <p class="muted-line" style="margin-top:4px">${pl ? "Wyślij szpule z cenami prosto do Filament Managera w Bambu Studio i przeglądaj spersonalizowane propozycje modeli 3D w 48 kategoriach." : "Push your spools & costs straight to Bambu Studio Filament Manager and browse personalized 3D recommendations across 48 categories."}</p>
         </div>
         <div class="btn-row wrap">
           <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('studio')">📐 Bambu Studio</button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">🎯 Propozycje 250+ →</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">${pl ? "🎯 Propozycje 250+ →" : "🎯 250+ Picks →"}</button>
         </div>
       </div>
     </div>
@@ -1379,22 +1581,26 @@ function renderDashboard(data) {
   renderSlots(data.slots, data.printer_config);
 
   // Personalized Next-Print AI & RPG Spotlight on Dashboard (12 Hero Picks + Instant Blueprint Fallback)
+  const gamifOn = data.settings?.gamification_enabled !== false;
+  applyGamificationVisibility(gamifOn);
+  populateSort28Selects();
   populateRecSpoolSelect();
   renderDashboardHeroRecs(data);
-  if (data.gamification) {
+  if (data.gamification && gamifOn) {
     renderRpgGamificationCard(data.gamification, state.discoverData?.low_spool_tip || "");
   }
 
   // Recent Prints
   if (!data.recent_prints || !data.recent_prints.length) {
+    const pl = isPlLang();
     $("#recent-prints-grid").innerHTML = `
       <div class="empty-state-box">
         <div class="empty-state-icon">📜</div>
-        <strong>Brak zapisanych jeszcze wydruków w historii</strong>
-        <div class="muted-line">Po ukończeniu pierwszego wydruku LAN lub synchronizacji konta Bambu Cloud pojawią się tutaj miniatury 3MF, zużyte gramy, koszt prądu i szybka wycena 💰.</div>
+        <strong>${pl ? "Brak zapisanych jeszcze wydruków w historii" : "No prints saved in history yet"}</strong>
+        <div class="muted-line">${pl ? "Po ukończeniu pierwszego wydruku LAN lub synchronizacji konta Bambu Cloud pojawią się tutaj miniatury 3MF, zużyte gramy, koszt prądu i szybka wycena 💰." : "After your first completed LAN print or Bambu Cloud sync, 3MF thumbnails, grams used, power cost, and 1-click pricing 💰 will appear here."}</div>
         <div class="btn-row wrap" style="margin-top:4px">
-          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">🎯 Wybierz pierwszy model z 250+ propozycji</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">☁️ Zaimportuj historię z Bambu Cloud</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">${pl ? "🎯 Wybierz pierwszy model z 250+ propozycji" : "🎯 Pick Your First Model from 250+ Ideas"}</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">${pl ? "☁️ Zaimportuj historię z Bambu Cloud" : "☁️ Import History from Bambu Cloud"}</button>
         </div>
       </div>`;
   } else {
@@ -1417,6 +1623,7 @@ function renderDashboard(data) {
       .join("");
   }
 
+  renderFilamentShoppingListCard(data.filament_shopping_list, "spools-shopping-list-card");
   renderSpoolsInventory(data.spools);
 
   // Settings sync
@@ -1507,20 +1714,124 @@ function renderDashboard(data) {
     $("#inp-ntfy-topic").value = s.ntfy_topic || "";
     $("#inp-discord-webhook").value = s.discord_webhook_url || "";
   }
+  if (document.activeElement?.id !== "inp-reorder-lead-days") {
+    if ($("#chk-gamification-enabled")) $("#chk-gamification-enabled").checked = s.gamification_enabled !== false;
+    if ($("#inp-reorder-lead-days")) $("#inp-reorder-lead-days").value = String(s.reorder_lead_days ?? 5);
+  }
+}
+
+function fmtShortDayMonth(isoDate) {
+  if (!isoDate) return "—";
+  const parts = String(isoDate).slice(0, 10).split("-");
+  if (parts.length === 3) return `${parts[2]}.${parts[1]}`;
+  return String(isoDate).slice(0, 10);
+}
+
+function renderFilamentShoppingListCard(shopData, targetId) {
+  const card = document.getElementById(targetId);
+  if (!card) return;
+  const items = shopData?.items || [];
+  if (!items.length) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+    return;
+  }
+  const pl = isPlLang();
+  const lead = Number(shopData.reorder_lead_days || 5);
+  const totRolls = Number(shopData.total_recommended_rolls || items.length);
+  const totPln = Number(shopData.total_estimated_cost_pln || 0);
+  card.classList.remove("hidden");
+  card.innerHTML = `
+    <div class="card-header" style="margin-bottom:8px">
+      <div>
+        <h3 style="font-size:0.96rem">${esc(_t("spools.shopping_title"))}</h3>
+        <div class="muted-line">${esc(_t("spools.shopping_sub"))} (${pl ? `dostawa ~${lead} dni` : `lead time ~${lead}d`})</div>
+      </div>
+      <div class="btn-row wrap">
+        ${shopData.order_now_count > 0 ? `<span class="dry-pill due">🚨 ${shopData.order_now_count} ${pl ? "pilne" : "urgent"}</span>` : ""}
+        ${shopData.order_soon_count > 0 ? `<span class="dry-pill soon">🛒 ${shopData.order_soon_count} ${pl ? "wkrótce" : "soon"}</span>` : ""}
+        <span class="slot-tag rfid">📦 ${totRolls}× ${pl ? "rolka" : "rolls"} • ~<strong>${fmtPln(totPln)}</strong></span>
+      </div>
+    </div>
+    <div class="shopping-list-grid">
+      ${items
+        .map((it) => {
+          const isNow = it.reorder_status === "order_now";
+          const dotCls = isDarkHexColor(it.hex) ? " dark-spool-ring" : "";
+          const daysStr = it.days_remaining != null ? `⏳ ~${it.days_remaining} ${pl ? "dni" : "d"}` : "";
+          const byStr = it.reorder_by_date ? `${pl ? "Zamów do" : "Order by"} ${fmtShortDayMonth(it.reorder_by_date)}` : "";
+          return `
+            <div class="shopping-item-row ${isNow ? "urgent" : "soon"}">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                <span class="bd-dot${dotCls}" style="background:${esc(it.hex || "#00ae42")};width:14px;height:14px;flex-shrink:0"></span>
+                <div style="min-width:0">
+                  <strong style="font-size:0.82rem">#${it.spool_id} ${esc(it.brand)} ${esc(it.material)} ${esc(it.subtype || "")} — ${esc(it.color_name)}</strong>
+                  <div class="muted-line" style="font-size:0.73rem">
+                    <strong>${Math.round(it.free_after_queue_g ?? it.remaining_g ?? 0)} g</strong> ${pl ? "wolne" : "free"}
+                    ${it.grams_per_day > 0 ? ` • 📉 ~${Number(it.grams_per_day).toFixed(1)} ${pl ? "g/dzień" : "g/day"}` : ""}
+                    ${daysStr ? ` • ${daysStr}` : ""}
+                    ${byStr ? ` • <strong>${esc(byStr)}</strong>` : ""}
+                  </div>
+                </div>
+              </div>
+              <div style="text-align:right;flex-shrink:0">
+                <span class="dry-pill ${isNow ? "due" : "soon"}">${esc(isNow ? _t("spools.order_now") : _t("spools.order_soon"))}</span>
+                <div class="muted-line" style="font-size:0.72rem;margin-top:2px"><strong>${it.recommended_rolls}×</strong> (~${fmtPln(it.estimated_cost_pln)})</div>
+              </div>
+            </div>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function buildSpoolForecastBarHtml(sp) {
+  const fc = sp.forecast;
+  if (!fc) return "";
+  const pl = isPlLang();
+  const st = fc.reorder_status || "idle";
+  const stPill =
+    st === "order_now"
+      ? `<span class="dry-pill due">${esc(_t("spools.order_now"))}</span>`
+      : st === "order_soon"
+      ? `<span class="dry-pill soon">${esc(_t("spools.order_soon"))}</span>`
+      : st === "ok"
+      ? `<span class="slot-tag rfid">${esc(_t("spools.order_ok"))}</span>`
+      : `<span class="slot-tag">${esc(_t("spools.order_idle"))}</span>`;
+
+  const parts = [];
+  if (Number(fc.grams_per_day || 0) > 0) {
+    parts.push(`📉 ~<strong>${Number(fc.grams_per_day).toFixed(1)} ${pl ? "g/dzień" : "g/day"}</strong>`);
+  } else {
+    parts.push(`📉 ${pl ? "0 g / 30 dni" : "0 g / 30d"}`);
+  }
+  if (fc.days_remaining !== null && fc.days_remaining !== undefined) {
+    parts.push(`⏳ ~<strong>${fc.days_remaining} ${pl ? "dni" : "d"}</strong>`);
+  }
+  if (fc.reorder_by_date && (st === "order_now" || st === "order_soon" || fc.days_remaining <= 45)) {
+    parts.push(`🛒 ${pl ? "Zamów do" : "Order by"} <strong>${fmtShortDayMonth(fc.reorder_by_date)}</strong>`);
+  }
+  return `
+    <div class="spool-forecast-bar ${esc(st)}">
+      <span>${parts.join(" • ")}</span>
+      ${stPill}
+    </div>
+  `;
 }
 
 function renderSpoolsInventory(spools) {
   const box = $("#spools-grid");
   if (!box) return;
+  const pl = isPlLang();
   if (!spools || !spools.length) {
     box.innerHTML = `
       <div class="empty-state-box">
         <div class="empty-state-icon">🧵</div>
-        <strong style="font-size:1.05rem">Twój magazyn szpul jest jeszcze pusty</strong>
-        <div class="muted-line" style="max-width:580px">Dodaj pierwszą szpulę filamentu (z wbudowanym katalogiem kolorów Bambu Lab i tarą pustych rolek), wydrukuj etykiety QR lub zapisz tagi NFC NTAG213/215 do błyskawicznego ważenia telefonem!</div>
+        <strong style="font-size:1.05rem">${pl ? "Twój magazyn szpul jest jeszcze pusty" : "Your spool inventory is empty"}</strong>
+        <div class="muted-line" style="max-width:580px">${pl ? "Dodaj pierwszą szpulę filamentu (z wbudowanym katalogiem kolorów Bambu Lab i tarą pustych rolek), wydrukuj etykiety QR lub zapisz tagi NFC NTAG213/215 do błyskawicznego ważenia telefonem!" : "Add your first filament spool (with built-in Bambu Lab colors & spool tare weights), print QR labels, or write NFC NTAG213/215 tags for instant kitchen-scale weighing!"}</div>
         <div class="btn-row wrap" style="margin-top:6px">
-          <button type="button" class="btn btn-primary" onclick="document.getElementById('btn-add-spool').click()">+ Dodaj pierwszą szpulę do magazynu</button>
-          <button type="button" class="btn btn-secondary" onclick="switchTab('dashboard')">🗄️ Zobacz sloty AMS na Pulpicie</button>
+          <button type="button" class="btn btn-primary" onclick="document.getElementById('btn-add-spool').click()">${pl ? "+ Dodaj pierwszą szpulę do magazynu" : "+ Add First Spool"}</button>
+          <button type="button" class="btn btn-secondary" onclick="switchTab('dashboard')">${pl ? "🗄️ Zobacz sloty AMS na Pulpicie" : "🗄️ View AMS Slots on Dashboard"}</button>
         </div>
       </div>`;
     return;
@@ -1532,7 +1843,7 @@ function renderSpoolsInventory(spools) {
       const barCls = sp.pct_left < 10 ? "crit" : sp.pct_left < 22 || isLowGram ? "low" : "";
       const swatchDarkCls = isDarkHexColor(sp.hex) ? " dark-spool-ring" : "";
       const slotPills = (sp.assigned_slots || []).map((a) => `<span class="slot-tag rfid">${esc(_t("spools.in_slot", { slot: a.label }))}</span>`).join("");
-      const lowBadge = isLowGram ? `<span class="dry-pill soon">⚠️ Końcówka (&le;${Math.round(lowThr)}g)</span>` : "";
+      const lowBadge = isLowGram ? `<span class="dry-pill soon">⚠️ ${pl ? "Końcówka" : "Low"} (&le;${Math.round(lowThr)}g)</span>` : "";
       const dr = sp.drying;
       const dryDetails = dr.last_dried_at
         ? `${fmtDate(dr.last_dried_at)} (${dr.last_dried_hours ?? "?"}h${dr.last_dried_temp ? ` @ ${dr.last_dried_temp}°C` : ""})`
@@ -1564,10 +1875,11 @@ function renderSpoolsInventory(spools) {
               <span>${esc(_t("spools.gross"))} <strong>${sp.gross_estimate_g.toFixed(0)} g</strong></span>
               <span>${sp.reserved_queue_g > 0 ? `${esc(_t("spools.in_queue"))} <strong style="color:#fcd34d">-${sp.reserved_queue_g} g (${esc(_t("spools.free"))} ${sp.free_after_queue_g} g)</strong>` : `${esc(_t("spools.tare"))} <strong>${sp.core_weight.toFixed(0)} g</strong>`}</span>
             </div>
+            ${buildSpoolForecastBarHtml(sp)}
           </div>
           <div class="spool-dry-box">
             <div>
-              <div class="dry-pill ${esc(dr.status)}" style="margin-bottom:3px">${dr.needs_drying ? "💧" : "🔥"} ${esc(dr.label_pl)}</div>
+              <div class="dry-pill ${esc(dr.status)}" style="margin-bottom:3px">${dr.needs_drying ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}</div>
               <div class="muted-line" style="font-size:0.73rem">${esc(dryDetails)}</div>
             </div>
             <button class="btn ${dr.needs_drying ? "btn-primary" : "btn-secondary"} btn-sm" onclick="openDryModal(${sp.id})">${esc(_t("spools.dry_btn"))}</button>
@@ -1608,15 +1920,158 @@ function getModelBookmarkKey(it) {
   return `${plat}:${mid}`;
 }
 
-function syncSourcePillsUI(platformVal) {
-  const norm = String(platformVal || "all");
-  if ($("#sel-model-platform") && $("#sel-model-platform").value !== norm) {
-    $("#sel-model-platform").value = norm;
+function syncSourcePillsUI(platformVal, toggleMulti = false) {
+  const ALL_6 = ["makerworld", "printables", "thangs", "myminifactory", "github", "smithsonian"];
+  if (!state.selectedSearchPlatforms) state.selectedSearchPlatforms = new Set(["all"]);
+  const norm = String(platformVal || "all").trim().toLowerCase();
+
+  if (norm === "bookmarks") {
+    state.selectedSearchPlatforms = new Set(["bookmarks"]);
+  } else if (norm === "all" || !norm) {
+    state.selectedSearchPlatforms = new Set(["all"]);
+  } else if (norm.includes(",")) {
+    state.selectedSearchPlatforms = new Set(norm.split(",").map((s) => s.trim()).filter(Boolean));
+  } else if (toggleMulti) {
+    state.selectedSearchPlatforms.delete("all");
+    state.selectedSearchPlatforms.delete("bookmarks");
+    if (state.selectedSearchPlatforms.has(norm)) {
+      state.selectedSearchPlatforms.delete(norm);
+    } else {
+      state.selectedSearchPlatforms.add(norm);
+    }
+    if (!state.selectedSearchPlatforms.size || state.selectedSearchPlatforms.size === ALL_6.length) {
+      state.selectedSearchPlatforms = new Set(["all"]);
+    }
+  } else {
+    state.selectedSearchPlatforms = new Set([norm]);
   }
+
+  const sel = $("#sel-model-platform");
+  if (sel) {
+    if (state.selectedSearchPlatforms.has("bookmarks")) sel.value = "bookmarks";
+    else if (state.selectedSearchPlatforms.has("all") || state.selectedSearchPlatforms.size > 1) sel.value = "all";
+    else sel.value = [...state.selectedSearchPlatforms][0] || "all";
+  }
+
   $$("#model-sources-bar .source-engine-pill").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.srcPlat === norm);
+    const p = btn.dataset.srcPlat;
+    btn.classList.toggle("active", state.selectedSearchPlatforms.has(p));
   });
 }
+
+function getEffectivePlatformParam() {
+  if (!state.selectedSearchPlatforms || state.selectedSearchPlatforms.has("all")) return "all";
+  if (state.selectedSearchPlatforms.has("bookmarks")) return "bookmarks";
+  return [...state.selectedSearchPlatforms].join(",") || "all";
+}
+
+function collectProFiltersState() {
+  return {
+    only_3mf: Boolean($("#chk-filter-only-3mf")?.checked),
+    only_my_spools: Boolean($("#chk-filter-my-spools")?.checked),
+    match_ams_palette: Boolean($("#chk-filter-ams-palette")?.checked),
+    spool_killer_mode: Boolean(state.spoolEndFilterActive),
+    bilingual: Boolean($("#chk-filter-bilingual")?.checked ?? true),
+    finish_by_hhmm: ($("#inp-filter-finish-by")?.value || "").trim(),
+    min_grams: Number($("#inp-filter-min-g")?.value || 0),
+    max_grams: Number($("#inp-filter-max-g")?.value || 0),
+    min_minutes: Number($("#inp-filter-min-min")?.value || 0),
+    max_minutes: Number($("#inp-filter-max-min")?.value || 0),
+    max_cost_pln: Number($("#inp-filter-max-pln")?.value || 0),
+    material: ($("#sel-filter-material")?.value || "").trim(),
+    spool_id: Number($("#sel-filter-spool")?.value || 0),
+    min_rating: Number($("#sel-flt-min-rating")?.value || 0),
+    min_downloads: Number($("#inp-flt-min-downloads")?.value || 0),
+    min_likes: Number($("#inp-flt-min-likes")?.value || 0),
+    no_supports: Boolean($("#chk-flt-no-supports")?.checked),
+    no_hardware: Boolean($("#chk-flt-no-hardware")?.checked),
+    multicolor_only: Boolean($("#chk-flt-multicolor")?.checked),
+    single_color_only: Boolean($("#chk-flt-singlecolor")?.checked),
+    vase_mode_only: Boolean($("#chk-flt-vasemode")?.checked),
+    fits_active_bed: Boolean($("#chk-flt-fits-bed")?.checked),
+    hide_printed: Boolean($("#chk-flt-hide-printed")?.checked),
+    only_bookmarked: Boolean($("#chk-flt-bookmarked")?.checked),
+    can_inspect_only: Boolean($("#chk-flt-can-inspect")?.checked),
+    open_license_only: Boolean($("#chk-flt-open-license")?.checked),
+  };
+}
+
+function updateProFiltersBadge() {
+  const f = collectProFiltersState();
+  let cnt = 0;
+  if (f.only_3mf) cnt++;
+  if (f.only_my_spools) cnt++;
+  if (f.match_ams_palette) cnt++;
+  if (f.spool_killer_mode) cnt++;
+  if (f.finish_by_hhmm) cnt++;
+  if (f.min_grams > 0 || f.max_grams > 0) cnt++;
+  if (f.min_minutes > 0 || f.max_minutes > 0) cnt++;
+  if (f.max_cost_pln > 0) cnt++;
+  if (f.material) cnt++;
+  if (f.spool_id > 0) cnt++;
+  if (f.min_rating > 0) cnt++;
+  if (f.min_downloads > 0) cnt++;
+  if (f.min_likes > 0) cnt++;
+  if (f.no_supports) cnt++;
+  if (f.no_hardware) cnt++;
+  if (f.multicolor_only) cnt++;
+  if (f.single_color_only) cnt++;
+  if (f.vase_mode_only) cnt++;
+  if (f.fits_active_bed) cnt++;
+  if (f.hide_printed) cnt++;
+  if (f.only_bookmarked) cnt++;
+  if (f.can_inspect_only) cnt++;
+  if (f.open_license_only) cnt++;
+
+  const badge = $("#pro-filters-count-badge");
+  if (badge) {
+    badge.classList.toggle("hidden", cnt === 0);
+    badge.textContent = String(cnt);
+  }
+  return f;
+}
+
+window.clearAllProFilters = () => {
+  [
+    "#chk-filter-only-3mf",
+    "#chk-filter-my-spools",
+    "#chk-filter-ams-palette",
+    "#chk-flt-no-supports",
+    "#chk-flt-no-hardware",
+    "#chk-flt-multicolor",
+    "#chk-flt-singlecolor",
+    "#chk-flt-vasemode",
+    "#chk-flt-fits-bed",
+    "#chk-flt-hide-printed",
+    "#chk-flt-bookmarked",
+    "#chk-flt-can-inspect",
+    "#chk-flt-open-license",
+  ].forEach((s) => {
+    const el = $(s);
+    if (el) el.checked = false;
+  });
+  [
+    "#inp-filter-finish-by",
+    "#inp-filter-min-g",
+    "#inp-filter-max-g",
+    "#inp-filter-min-min",
+    "#inp-filter-max-min",
+    "#inp-filter-max-pln",
+    "#inp-flt-min-downloads",
+    "#inp-flt-min-likes",
+  ].forEach((s) => {
+    const el = $(s);
+    if (el) el.value = "";
+  });
+  if ($("#sel-filter-material")) $("#sel-filter-material").value = "";
+  if ($("#sel-filter-spool")) $("#sel-filter-spool").value = "0";
+  if ($("#sel-flt-min-rating")) $("#sel-flt-min-rating").value = "0";
+  state.spoolEndFilterActive = false;
+  $("#btn-filter-spool-end")?.classList.remove("active");
+  $$(".js-finish-preset").forEach((b) => b.classList.remove("active"));
+  updateProFiltersBadge();
+  run3DModelSearch(1, false);
+};
 
 async function loadModelBookmarks(renderIntoGrid = false) {
   try {
@@ -1787,10 +2242,19 @@ function renderSingleModelCardHtml(it, opts = {}) {
   if (has3mf) techBadges.push(`<span class="slot-tag rfid">📦 .3mf</span>`);
   if (grams > 0) techBadges.push(`<span class="slot-tag">⚖️ ~${Math.round(grams)} g</span>`);
   if (mins > 0) techBadges.push(`<span class="slot-tag">⏱️ ~${mins} min</span>`);
+  if (it.finish_eta_hhmm) {
+    techBadges.push(`<span class="eta-clock-tag">🏁 ~${esc(it.finish_eta_hhmm)}</span>`);
+  }
   if (costPln > 0) techBadges.push(`<span class="slot-tag" style="color:#4ade80">💰 ${fmtPln(costPln)}</span>`);
+  if (Number(it.ams_palette_match_pct || 0) >= 60) {
+    techBadges.push(`<span class="ams-match-tag">🎨 ${Math.round(Number(it.ams_palette_match_pct))}% AMS</span>`);
+  }
+  if (it.no_supports) {
+    techBadges.push(`<span class="slot-tag">${isPlLang() ? "🚫 Bez podpór" : "🚫 Support-free"}</span>`);
+  }
   if (matchedSpool) {
     techBadges.push(
-      `<span class="slot-tag ${lowWarn ? "manual" : "rfid"}">${lowWarn ? "⚠️" : "🧵"} ${esc(matchedSpool)}</span>`
+      `<span class="slot-tag ${lowWarn ? "manual" : "rfid"}">${lowWarn ? "⚠️" : "🧵"} ${esc(trMatchedSpoolLabel(matchedSpool))}</span>`
     );
   }
 
@@ -1817,6 +2281,7 @@ function renderSingleModelCardHtml(it, opts = {}) {
   const safePlatJson = jsArg(plat);
   const safeUrlJson = jsArg(it.web_url || "");
   const safeThumbJson = jsArg(it.thumbnail_url || "");
+  const pl = isPlLang();
 
   let primaryBtnHtml = "";
   if (plat === "smithsonian") {
@@ -1828,21 +2293,21 @@ function renderSingleModelCardHtml(it, opts = {}) {
       const safeFnJson = jsArg(fname);
       primaryBtnHtml = `
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "smithsonian", true)'>
-          🚀 Pobierz prosto do Studio
+          ${pl ? "🚀 Pobierz prosto do Studio" : "🚀 Download to Studio"}
         </button>
-        <button type="button" class="btn btn-secondary btn-sm" title="Zapisz w Bibliotece 3D" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "smithsonian", false)'>📥</button>
+        <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Zapisz w Bibliotece 3D" : "Save to 3D Library"}" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "smithsonian", false)'>📥</button>
       `;
     } else {
       primaryBtnHtml = `
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='inspectModelCard("smithsonian", ${jsArg(extId)}, ${jsArg(encItem)})'>
-          🏛️ Pobierz CC0 do Studio
+          ${pl ? "🏛️ Pobierz CC0 do Studio" : "🏛️ Import CC0 to Studio"}
         </button>
       `;
     }
   } else if (plat === "thangs") {
     primaryBtnHtml = `
       <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='inspectModelCard("thangs", ${jsArg(extId)}, ${jsArg(encItem)})'>
-        🔍 Części CAD i Studio
+        ${pl ? "🔍 Części CAD i Studio" : "🔍 CAD Parts & Studio"}
       </button>
     `;
   } else if (plat === "myminifactory" || plat === "mmf") {
@@ -1851,13 +2316,13 @@ function renderSingleModelCardHtml(it, opts = {}) {
       const safeFnJson = jsArg(`${String(it.title || "mmf_model").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 44)}.stl`);
       primaryBtnHtml = `
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "myminifactory", true)'>
-          🚀 Pobierz do Studio
+          ${pl ? "🚀 Pobierz do Studio" : "🚀 Download to Studio"}
         </button>
       `;
     } else {
       primaryBtnHtml = `
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='openMyMiniFactoryWithWatcher(${safeUrlJson}, ${safeTitleJson})'>
-          🟣 Otwórz i Pobierz (Auto-Strażnik)
+          ${pl ? "🟣 Otwórz i Pobierz (Auto-Strażnik)" : "🟣 Open & Download (Auto-Catch)"}
         </button>
       `;
     }
@@ -1869,12 +2334,12 @@ function renderSingleModelCardHtml(it, opts = {}) {
     `;
   }
 
-  const recReason = it.reason_pl || "";
-  const xpReward = Number(it.xp_reward || 0);
+  const rawReason = pl ? (it.reason_pl || it.reason_en || "") : (it.reason_en || "");
+  const xpReward = isGamificationOn() ? Number(it.xp_reward || 0) : 0;
   const recRibbonHtml =
-    recReason || xpReward > 0
+    rawReason || xpReward > 0
       ? `<div class="rec-card-ribbon">
-           <span class="rec-reason-txt">${esc(recReason || it.reason_badge || "🎯 Polecany model")}</span>
+           <span class="rec-reason-txt">${esc(rawReason || it.reason_badge || (pl ? "🎯 Polecany model" : "🎯 Recommended"))}</span>
            ${xpReward > 0 ? `<span class="rec-xp-gold">+${xpReward} XP</span>` : ""}
          </div>`
       : "";
@@ -1894,6 +2359,11 @@ function renderSingleModelCardHtml(it, opts = {}) {
     dismissBtnHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję / Już drukowałem"))}" onclick="dismissRecommendationModel('${encDismiss}', this)">🙈</button>`;
   }
 
+  const similarBtnHtml =
+    opts.context !== "similar"
+      ? `<button type="button" class="btn btn-secondary btn-sm" title="${esc(_t("disc.similar_tip"))}" onclick='openSimilarModelsModal(${jsArg(encItem)})'>🔥</button>`
+      : "";
+
   return `
     <div class="spool-card" data-model-key="${esc(modelKey)}">
       ${recRibbonHtml}
@@ -1904,15 +2374,16 @@ function renderSingleModelCardHtml(it, opts = {}) {
           <span class="muted-line" style="font-size:0.74rem">${statsParts.join(" • ")}</span>
         </div>
         <h3 class="model-card-title-clamp" title="${esc(it.title)}">${esc(it.title)}</h3>
-        <div class="muted-line">${esc(_t("disc.author", { author: it.author || "Twórca 3D" }, `Autor: ${it.author || "Twórca 3D"}`))}${it.license ? ` • ${esc(it.license)}` : ""}</div>
+        <div class="muted-line">${esc(_t("disc.author", { author: it.author || (pl ? "Twórca 3D" : "3D Creator") }))}${it.license ? ` • ${esc(it.license)}` : ""}</div>
         ${techBadges.length ? `<div class="spool-badges" style="margin-top:6px">${techBadges.join("")}</div>` : ""}
       </div>
       <div class="btn-row wrap" style="margin-top:auto">
         ${primaryBtnHtml}
         <button type="button" class="btn btn-secondary btn-sm bookmark-star-btn ${isSaved ? "saved" : ""}" data-bm-key="${esc(bmKey)}" title="${esc(isSaved ? _t("disc.bookmark_saved") : _t("disc.bookmark_save"))}" onclick='toggleModelBookmarkEnc(${jsArg(encItem)}, this)'>${isSaved ? "⭐" : "☆"}</button>
-        <button type="button" class="btn btn-secondary btn-sm" title="Dodaj do kolejki druku" onclick='addModelToQueue(${safeTitleJson}, ${safePlatJson}, ${safeUrlJson}, ${safeThumbJson}, ${grams}, ${queueSec})'>➕</button>
+        <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Dodaj do kolejki druku" : "Add to print queue"}" onclick='addModelToQueue(${safeTitleJson}, ${safePlatJson}, ${safeUrlJson}, ${safeThumbJson}, ${grams}, ${queueSec})'>➕</button>
+        ${similarBtnHtml}
         ${dismissBtnHtml}
-        ${safeUrl(it.web_url) ? `<a href="${safeUrl(it.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" style="text-decoration:none" title="Otwórz stronę źródłową">↗</a>` : ""}
+        ${safeUrl(it.web_url) ? `<a href="${safeUrl(it.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" style="text-decoration:none" title="${pl ? "Otwórz stronę źródłową" : "Open source page"}">↗</a>` : ""}
       </div>
     </div>`;
 }
@@ -1933,12 +2404,17 @@ function renderModelSearchCards(items, emptyMsg) {
 }
 
 function renderBlueprintCardHtml(bp, opts = {}) {
-  const safeQ = jsArg(bp.query || bp.title || "bambu lab");
-  const safeTitle = jsArg(bp.title || "Blueprint 3D");
-  const xpVal = Number(bp.xp || bp.xp_reward || 110);
+  const pl = isPlLang();
+  const titleTxt = pl ? (bp.title || bp.title_pl || "Blueprint 3D") : (bp.title_en || bp.title || "3D Blueprint");
+  const whyTxt = pl ? (bp.why || bp.why_pl || "") : (bp.why_en || bp.why || "");
+  const safeQ = jsArg(bp.query || titleTxt || "bambu lab");
+  const safeTitle = jsArg(titleTxt);
+  const xpVal = isGamificationOn() ? Number(bp.xp || bp.xp_reward || 110) : 0;
   const costPln = Number(bp.estimated_cost_pln || 0);
-  const reasonTxt = bp.reason_pl || (bp.theme_label ? `${bp.theme_icon || "💡"} ${bp.theme_label}` : "");
-  const mKey = `blueprint:${bp.id || bp.title}`;
+  const reasonTxt = pl
+    ? bp.reason_pl || (bp.theme_label ? `${bp.theme_icon || "💡"} ${bp.theme_label}` : "")
+    : bp.reason_en || (bp.theme_label ? `${bp.theme_icon || "💡"} ${bp.theme_label}` : "💡 Proven Blueprint");
+  const mKey = `blueprint:${bp.id || titleTxt}`;
   let dismissHtml = "";
   if (opts.allowDismiss && bp.id) {
     const encDis = encodeURIComponent(
@@ -1946,7 +2422,7 @@ function renderBlueprintCardHtml(bp, opts = {}) {
         model_key: mKey,
         platform: "blueprint",
         external_id: String(bp.id),
-        title: bp.title || "Blueprint",
+        title: titleTxt,
       })
     );
     dismissHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję"))}" onclick="dismissRecommendationModel('${encDis}', this)">🙈</button>`;
@@ -1958,26 +2434,64 @@ function renderBlueprintCardHtml(bp, opts = {}) {
         ${
           reasonTxt || xpVal > 0
             ? `<div class="rec-card-ribbon" style="margin-bottom:8px">
-                 <span class="rec-reason-txt">${esc(reasonTxt || "💡 Sprawdzony Blueprint")}</span>
-                 <span class="rec-xp-gold">+${xpVal} XP</span>
+                 <span class="rec-reason-txt">${esc(reasonTxt || (pl ? "💡 Sprawdzony Blueprint" : "💡 Proven Blueprint"))}</span>
+                 ${xpVal > 0 ? `<span class="rec-xp-gold">+${xpVal} XP</span>` : ""}
                </div>`
             : ""
         }
         <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px">
           <span class="slot-tag">${esc(bp.mat || "PLA")} • ~${bp.grams || 30} g • ~${bp.mins || 45} min${costPln > 0 ? ` • ${fmtPln(costPln)}` : ""}</span>
-          <span class="slot-tag ${bp.ready_spool ? "rfid" : ""}">${bp.ready_spool ? (bp.in_ams_now ? "⚡ W AMS!" : esc(_t("disc.has_spool", "✅ Masz szpulę!"))) : esc(bp.diff || "Projekt")}</span>
+          <span class="slot-tag ${bp.ready_spool ? "rfid" : ""}">${bp.ready_spool ? (bp.in_ams_now ? (pl ? "⚡ W AMS!" : "⚡ In AMS!") : esc(_t("disc.has_spool"))) : esc(bp.diff || (pl ? "Projekt" : "Project"))}</span>
         </div>
-        <strong style="font-size:0.91rem;display:block;margin-bottom:4px">${esc(bp.theme_icon || "💡")} ${esc(bp.title)}</strong>
-        <div class="muted-line" style="font-size:0.78rem">${esc(bp.why || "")}</div>
-        ${bp.ready_spool ? `<div class="muted-line" style="margin-top:5px;color:#4ade80;font-size:0.76rem">🧵 Pasuje: <strong>${esc(bp.ready_spool)}</strong></div>` : ""}
+        <strong style="font-size:0.91rem;display:block;margin-bottom:4px">${esc(bp.theme_icon || "💡")} ${esc(titleTxt)}</strong>
+        <div class="muted-line" style="font-size:0.78rem">${esc(whyTxt)}</div>
+        ${bp.ready_spool ? `<div class="muted-line" style="margin-top:5px;color:#4ade80;font-size:0.76rem">🧵 ${pl ? "Pasuje" : "Match"}: <strong>${esc(trMatchedSpoolLabel(bp.ready_spool))}</strong></div>` : ""}
       </div>
       <div class="btn-row wrap">
-        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='openBlueprintModelsInSearch(${safeQ})'>🔍 Szukaj w 6 bazach</button>
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='openBlueprintModelsInSearch(${safeQ})'>${pl ? "🔍 Szukaj w 6 bazach" : "🔍 Search 6 Engines"}</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick='openQuoteModal(${safeTitle}, ${Number(bp.grams || 30)}, ${Number(bp.mins || 45) * 60})'>💰</button>
         ${dismissHtml}
       </div>
     </div>`;
 }
+
+window.openSimilarModelsModal = async (encodedJson) => {
+  try {
+    const it = JSON.parse(decodeURIComponent(encodedJson));
+    const pl = isPlLang();
+    openModal("modal-similar-models");
+    if ($("#similar-modal-title")) {
+      $("#similar-modal-title").textContent = `${_t("modal.similar_title")} — ${it.title || ""}`.slice(0, 96);
+    }
+    if ($("#similar-modal-sub")) {
+      $("#similar-modal-sub").textContent = pl
+        ? `Przeszukiwanie 6 baz 3D pod kątem podobnej tematyki oraz projektów autora „${it.author || "—"}”…`
+        : `Searching 6 3D engines for similar designs and models by “${it.author || "—"}”…`;
+    }
+    const grid = $("#similar-modal-grid");
+    if (grid) grid.innerHTML = `<div class="muted-line">⏳ …</div>`;
+    const qs = new URLSearchParams({
+      title: String(it.title || ""),
+      author: String(it.author || ""),
+      platform: String(it.platform || ""),
+      exclude_id: String(it.external_id || it.id || ""),
+    });
+    const res = await api(`/api/recommendations/similar?${qs.toString()}`);
+    const items = res.items || [];
+    if ($("#similar-modal-sub")) {
+      $("#similar-modal-sub").textContent = pl
+        ? `Znaleziono ${items.length} pokrewnych modeli 3D (w tym od tego samego twórcy):`
+        : `Found ${items.length} related 3D models (including same creator):`;
+    }
+    if (grid) {
+      grid.innerHTML = items.length
+        ? items.map((m) => renderSingleModelCardHtml(m, { context: "similar" })).join("")
+        : `<p class="muted-line">${pl ? "Brak dodatkowych podobnych modeli." : "No additional similar models found."}</p>`;
+    }
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
 
 window.openBlueprintModelsInSearch = (queryStr) => {
   if (state.activeTab !== "models") {
@@ -2000,35 +2514,41 @@ function renderDashboardHeroRecs(dashData) {
   const strip = $("#dash-rpg-taste-strip");
   if (strip) {
     const lv = g.level || 1;
-    const maxLv = g.max_level || 10;
+    const maxLv = g.max_level || 50;
     const xpPct = Math.min(100, Math.max(4, Number(g.level_progress_pct ?? 20)));
     const streakDays = Number(g.streak_days || 0);
     const topThemes = taste.top_themes || [];
+    const pl = isPlLang();
 
     const themeTagsHtml = topThemes
       .map((t) => {
-        const exHint = Array.isArray(t.examples) && t.examples.length ? `Po wydrukach: ${t.examples.slice(0, 3).join(", ")}` : t.label || t.short;
+        const exHint = Array.isArray(t.examples) && t.examples.length ? `${pl ? "Po wydrukach" : "From prints"}: ${t.examples.slice(0, 3).join(", ")}` : t.label || t.short;
         return `<button type="button" class="taste-tag-mini ${t.pinned ? "pinned" : ""}" title="${esc(exHint)}" onclick='jumpToRecHubTheme(${jsArg(t.id)})'>
           ${esc(t.icon || "🎯")} ${esc(t.short || t.label)}${t.pinned ? " 📌" : ""}
         </button>`;
       })
       .join("");
 
+    const rpgRowHtml = isGamificationOn()
+      ? `<div class="dash-rpg-row">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <strong style="font-size:0.9rem;color:#f8fafc">${esc(_t("rpg.level_fmt", { lv, max: maxLv }))} • ${esc(g.rank_title || (pl ? "🌱 Adept Pierwszej Warstwy I" : "🌱 First Layer Novice I"))}</strong>
+            ${g.league_name ? `<span class="slot-tag rfid">${esc(g.league_icon || "🏅")} ${esc(g.league_name)}</span>` : ""}
+            <span class="dash-rpg-bar-mini"><div style="width:${xpPct}%"></div></span>
+            <span style="font-size:0.78rem;color:#4ade80;font-weight:700">${g.xp || 0} / ${g.next_rank_xp || 80} XP</span>
+            <span class="slot-tag streak-pill">${esc(_t("rpg.streak_fmt", { days: streakDays }))}</span>
+            ${g.weekly_boss ? `<span class="slot-tag" style="border:1px solid rgba(245,158,11,0.45);color:#fde68a">👑 Boss +${g.weekly_boss.xp_bonus || 450} XP</span>` : ""}
+          </div>
+          <span class="muted-line" style="font-size:0.75rem">${esc(g.rank_perk || "")}</span>
+        </div>`
+      : "";
+
     strip.innerHTML = `
-      <div class="dash-rpg-row">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <strong style="font-size:0.9rem;color:#f8fafc">${esc(_t("rpg.level_fmt", { lv, max: maxLv }, `Poziom ${lv}/${maxLv}`))} • ${esc(g.rank_title || "🌱 Adept Pierwszej Warstwy")}</strong>
-          <span class="dash-rpg-bar-mini"><div style="width:${xpPct}%"></div></span>
-          <span style="font-size:0.78rem;color:#4ade80;font-weight:700">${g.xp || 0} / ${g.next_rank_xp || 350} XP</span>
-          <span class="slot-tag streak-pill">${esc(_t("rpg.streak_fmt", { days: streakDays }, `🔥 Seria: ${streakDays} dni`))}</span>
-          ${g.weekly_boss ? `<span class="slot-tag" style="border:1px solid rgba(245,158,11,0.45);color:#fde68a">👑 Boss +${g.weekly_boss.xp_bonus || 350} XP</span>` : ""}
-        </div>
-        <span class="muted-line" style="font-size:0.75rem">${esc(g.rank_perk || "")}</span>
-      </div>
+      ${rpgRowHtml}
       ${
         themeTagsHtml
           ? `<div class="dash-taste-tags">
-               <span class="muted-line" style="font-size:0.76rem;font-weight:700">${esc(_t("dash_rec.taste_detected", "🧬 Twój profil gustu:"))}</span>
+               <span class="muted-line" style="font-size:0.76rem;font-weight:700">${esc(_t("dash_rec.taste_detected"))}</span>
                ${themeTagsHtml}
              </div>`
           : ""
@@ -2089,8 +2609,9 @@ async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
     btn.textContent = "⏳ Losowanie świeżych modeli…";
   }
   try {
+    const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
     const res = await api(
-      `/api/recommendations?purpose=all&time_mode=auto&spool_id=0&only_3mf=false&page=1&seed=${state.dashRecSeed}`
+      `/api/recommendations?purpose=all&time_mode=auto&spool_id=0&only_3mf=false&lang=${encodeURIComponent(curLang)}&page=1&seed=${state.dashRecSeed}`
     );
     state.dashHeroLoadedOnce = true;
     const picks = (res.hero_picks && res.hero_picks.length ? res.hero_picks : (res.all_items || []).slice(0, 12));
@@ -2138,66 +2659,126 @@ async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
   }
 }
 
+window.setRpgSubView = (viewName) => {
+  state.rpgSubView = viewName || "near";
+  const g = state.discoverData?.gamification || state.recData?.gamification || state.dashboard?.gamification;
+  if (g) renderRpgGamificationCard(g, state.discoverData?.low_spool_tip || "");
+};
+
+window.activateZeroWasteBounty = (spoolId, maxGrams, queryStr) => {
+  if (state.activeTab !== "models") window.switchTab("models");
+  state.spoolEndFilterActive = true;
+  $("#btn-filter-spool-end")?.classList.add("active");
+  if ($("#inp-filter-max-g")) $("#inp-filter-max-g").value = String(maxGrams || 90);
+  if ($("#sel-filter-spool") && spoolId) $("#sel-filter-spool").value = String(spoolId);
+  if ($("#sel-model-sort")) $("#sel-model-sort").value = "spool_killer";
+  if ($("#inp-model-query")) $("#inp-model-query").value = queryStr || "";
+  updateProFiltersBadge();
+  run3DModelSearch(1, false);
+  $("#mega-search-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
 function renderRpgGamificationCard(g, lowSpoolTip = "") {
   if (!g) return;
+  if (!isGamificationOn() || g.enabled === false) {
+    applyGamificationVisibility(false);
+    return;
+  }
+  const pl = isPlLang();
   const lv = Number(g.level || 1);
-  const maxLv = Number(g.max_level || 10);
-  const xpPct = Math.min(
-    100,
-    Math.max(4, Number(g.level_progress_pct ?? Math.round(((g.xp || 0) / Math.max(100, g.next_rank_xp || 500)) * 100)))
-  );
+  const maxLv = Number(g.max_level || 50);
+  const xpPct = Math.min(100, Math.max(4, Number(g.level_progress_pct ?? 15)));
   const doneCh = Number(g.completed_challenges || 0);
-  const totCh = Number(g.total_challenges || (g.challenges?.length || 12));
+  const totCh = Number(g.total_challenges || (g.challenges?.length || 60));
   const doneNodes = Number(g.unlocked_skill_nodes || 0);
-  const totNodes = Number(g.total_skill_nodes || 16);
+  const totNodes = Number(g.total_skill_nodes || 96);
 
   if ($("#disc-rank-title")) {
-    $("#disc-rank-title").textContent = `🏆 ${_t("rpg.level_fmt", { lv, max: maxLv }, `Poziom ${lv}/${maxLv}`)} — ${g.rank_title || "🌱 Adept Pierwszej Warstwy"}`;
+    $("#disc-rank-title").textContent = `🏆 ${_t("rpg.level_fmt", { lv, max: maxLv })} — ${g.rank_title || "🌱"}`;
+  }
+  if ($("#rpg-league-badge")) {
+    $("#rpg-league-badge").textContent = `${g.league_icon || "🏅"} ${g.league_name || (pl ? "Liga I: Żelazo" : "League I: Iron")}`;
   }
   if ($("#rpg-level-badge")) {
-    $("#rpg-level-badge").textContent = _t("rpg.level_fmt", { lv, max: maxLv }, `Poziom ${lv}/${maxLv}`);
+    $("#rpg-level-badge").textContent = `Lv. ${lv} / ${maxLv}`;
   }
   if ($("#rpg-streak-badge")) {
-    $("#rpg-streak-badge").textContent = _t("rpg.streak_fmt", { days: g.streak_days ?? 0 }, `🔥 Seria: ${g.streak_days ?? 0} dni`);
+    $("#rpg-streak-badge").textContent = _t("rpg.streak_fmt", { days: g.streak_days ?? 0 });
   }
   if ($("#rpg-week-badge")) {
-    $("#rpg-week-badge").textContent = _t("rpg.week_fmt", { cnt: g.prints_last_7_days ?? 0 }, `📅 7 dni: ${g.prints_last_7_days ?? 0} wydr.`);
+    $("#rpg-week-badge").textContent = _t("rpg.week_fmt", { cnt: g.prints_last_7_days ?? 0 });
   }
   if ($("#rpg-trees-badge")) {
-    $("#rpg-trees-badge").textContent = `🌳 Drzewka: ${doneNodes} / ${totNodes}`;
+    $("#rpg-trees-badge").textContent = `🌳 ${pl ? "Skille" : "Skills"}: ${doneNodes} / ${totNodes}`;
   }
   if ($("#disc-ch-badge")) {
-    $("#disc-ch-badge").textContent = `🏅 ${_t("disc.challenges_badge", { done: doneCh, total: totCh }, `Wyzwania: ${doneCh} / ${totCh}`)}`;
+    $("#disc-ch-badge").textContent = `🏅 ${_t("disc.challenges_badge", { done: doneCh, total: totCh })}`;
   }
   if ($("#disc-kg-badge")) {
-    $("#disc-kg-badge").textContent = `⚖️ ${_t("disc.kg_badge", { kg: Number(g.total_kg_printed || 0).toFixed(2) }, `Przerobiono: ${Number(g.total_kg_printed || 0).toFixed(2)} kg`)}`;
+    $("#disc-kg-badge").textContent = `⚖️ ${_t("disc.kg_badge", { kg: Number(g.total_kg_printed || 0).toFixed(2) })}`;
   }
   if ($("#disc-xp-bar")) $("#disc-xp-bar").style.width = `${xpPct}%`;
   if ($("#disc-xp-text")) {
-    const toNext = g.xp_to_next_rank !== undefined ? ` • brakuje ${g.xp_to_next_rank} XP` : "";
-    $("#disc-xp-text").textContent = `${g.xp || 0} XP / ${g.next_rank_xp || 500} XP${toNext}`;
+    const toNext = g.xp_to_next_rank !== undefined ? ` • ${pl ? "brakuje" : "need"} ${g.xp_to_next_rank} XP` : "";
+    $("#disc-xp-text").textContent = `${g.xp || 0} XP / ${g.next_rank_xp || 80} XP${toNext}`;
   }
 
   if ($("#disc-low-spool-tip")) {
     const parts = [];
-    if (g.rank_perk) parts.push(`✨ <strong>Bonus rangi:</strong> ${esc(g.rank_perk)}`);
+    if (g.rank_perk) parts.push(`✨ <strong>${pl ? "Bonus rangi" : "Rank Perk"}:</strong> ${esc(g.rank_perk)}`);
     if (lowSpoolTip) parts.push(`💡 <strong>Zero-Waste:</strong> ${esc(lowSpoolTip)}`);
     if (parts.length) $("#disc-low-spool-tip").innerHTML = parts.join(" &nbsp;•&nbsp; ");
   }
 
-  if ($("#btn-toggle-skill-trees")) {
-    $("#btn-toggle-skill-trees").textContent = _t("rpg.trees_btn", { done: doneNodes, total: totNodes }, `🌳 4 Drzewka RPG (${doneNodes}/${totNodes})`);
-    $("#btn-toggle-skill-trees").classList.toggle("active", state.skillTreesExpanded);
-  }
-  if ($("#btn-toggle-challenges")) {
-    $("#btn-toggle-challenges").textContent = _t("rpg.challenges_btn_v7", { done: doneCh, total: totCh }, `🏅 12 Wyzwań (${doneCh}/${totCh})`);
-    $("#btn-toggle-challenges").classList.toggle("active", state.challengesExpanded);
-  }
-  if ($("#btn-toggle-ranks-ladder")) {
-    $("#btn-toggle-ranks-ladder").classList.toggle("active", state.ranksLadderExpanded);
+  // Dynamic Zero-Waste Bounty (<120g spool)
+  const bountyBox = $("#rpg-zero-waste-banner");
+  if (bountyBox) {
+    const zb = g.zero_waste_bounty;
+    if (zb && zb.active) {
+      bountyBox.classList.remove("hidden");
+      const dotCls = isDarkHexColor(zb.hex) ? " dark-spool-ring" : "";
+      bountyBox.innerHTML = `
+        <div style="flex:1;min-width:240px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px">
+            <span class="rec-xp-gold">+${zb.xp} XP</span>
+            <span class="bd-dot${dotCls}" style="background:${esc(zb.hex || "#f59e0b")}"></span>
+            <strong style="color:#fde68a">${esc(zb.title)}</strong>
+          </div>
+          <div class="muted-line" style="color:#e2e8f0">${esc(zb.desc)}</div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick='activateZeroWasteBounty(${Number(zb.spool_id || 0)}, ${Number(zb.max_grams || 90)}, ${jsArg(zb.search_query || "")})'>
+          ${esc(_t("rpg.bounty_btn"))}
+        </button>
+      `;
+    } else {
+      bountyBox.classList.add("hidden");
+    }
   }
 
-  // Weekly Boss Print Banner (+350 XP)
+  // Sub-view buttons active state & dynamic counts
+  const sub = state.rpgSubView || "near";
+  if ($("#btn-rpg-tab-near")) {
+    $("#btn-rpg-tab-near").textContent = _t("rpg.tab_near");
+    $("#btn-rpg-tab-near").classList.toggle("active", sub === "near");
+  }
+  if ($("#btn-toggle-skill-trees")) {
+    $("#btn-toggle-skill-trees").textContent = _t("rpg.trees_btn_max", { done: doneNodes, total: totNodes });
+    $("#btn-toggle-skill-trees").classList.toggle("active", sub === "trees");
+  }
+  if ($("#btn-toggle-challenges")) {
+    $("#btn-toggle-challenges").textContent = _t("rpg.challenges_btn_max", { done: doneCh, total: totCh });
+    $("#btn-toggle-challenges").classList.toggle("active", sub === "challenges");
+  }
+  if ($("#btn-toggle-ranks-ladder")) {
+    $("#btn-toggle-ranks-ladder").textContent = _t("rpg.ranks_btn");
+    $("#btn-toggle-ranks-ladder").classList.toggle("active", sub === "ranks");
+  }
+  if ($("#btn-toggle-seasonal-badges")) {
+    $("#btn-toggle-seasonal-badges").textContent = `${_t("rpg.badges_btn")} (${g.unlocked_seasonal_badges || 0}/${g.total_seasonal_badges || 12})`;
+    $("#btn-toggle-seasonal-badges").classList.toggle("active", sub === "badges");
+  }
+
+  // Weekly Boss Print Banner (+440-750 XP)
   const bossEl = $("#rpg-weekly-boss-banner");
   if (bossEl) {
     const boss = g.weekly_boss;
@@ -2207,15 +2788,15 @@ function renderRpgGamificationCard(g, lowSpoolTip = "") {
       bossEl.innerHTML = `
         <div style="flex:1;min-width:250px">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-            <span class="boss-xp-pill">👑 +${boss.xp_bonus || 350} XP</span>
+            <span class="boss-xp-pill">👑 +${boss.xp_bonus || 450} XP</span>
             <strong style="font-size:0.95rem;color:#fef08a">${esc(boss.title)}</strong>
-            ${boss.est_grams ? `<span class="slot-tag">⚖️ ~${boss.est_grams} g • ⏱️ ~${boss.est_mins || 120} min</span>` : ""}
+            ${boss.est_hours ? `<span class="slot-tag">⏱️ ${esc(boss.est_hours)} • ${esc(boss.difficulty || "")}</span>` : ""}
           </div>
           <div class="muted-line" style="color:#e2e8f0">${esc(boss.desc || "")}</div>
         </div>
         <div class="btn-row wrap">
           <button type="button" class="btn btn-primary" onclick='quickSearchIdea(${safeBossQ})'>
-            ${esc(_t("rpg.boss_fight_btn", "⚔️ Podejmij Bossa (Pokaż modele)"))}
+            ${esc(_t("rpg.boss_fight_btn"))}
           </button>
         </div>
       `;
@@ -2224,117 +2805,221 @@ function renderRpgGamificationCard(g, lowSpoolTip = "") {
     }
   }
 
-  // 4 RPG Skill Trees × 4 Tiers (16 Mastery Nodes)
-  const treesGrid = $("#rpg-skill-trees-grid");
-  if (treesGrid) {
-    treesGrid.classList.toggle("hidden", !state.skillTreesExpanded);
-    const trees = g.skill_trees || [];
-    treesGrid.innerHTML = trees
-      .map((tr) => {
-        const nodesHtml = (tr.nodes || [])
-          .map((nd) => {
-            const safeNodeQ = jsArg(nd.query || tr.title || "bambu lab");
-            return `
-              <div class="skill-node-box ${nd.done ? "unlocked" : ""}">
-                <div>
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
-                    <span class="skill-tier-pill">Tier ${nd.tier}</span>
-                    <span class="slot-tag ${nd.done ? "rfid" : "manual"}">${nd.done ? `✅ +${nd.xp} XP` : `+${nd.xp} XP`}</span>
-                  </div>
-                  <strong style="display:block;margin:3px 0 4px;font-size:0.82rem">${esc(nd.title)}</strong>
-                  <div style="display:flex;justify-content:space-between;font-size:0.71rem;color:var(--text-muted);margin-bottom:3px">
-                    <span>${nd.progress} / ${nd.target}</span>
-                    <span>${nd.pct}%</span>
-                  </div>
-                  <div class="mini-bar"><div class="mini-bar-fill" style="width:${nd.pct}%"></div></div>
+  // Sub-view 1: Near 100% Completion
+  const nearGrid = $("#rpg-near-grid");
+  if (nearGrid) {
+    nearGrid.classList.toggle("hidden", sub !== "near");
+    if (sub === "near") {
+      nearGrid.innerHTML = (g.near_completion || [])
+        .slice(0, 8)
+        .map((q) => {
+          const safeQ = jsArg(q.search_query || "bambu lab");
+          return `
+            <div class="challenge-card clickable-challenge" onclick='quickSearchIdea(${safeQ})'>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                <strong>${esc(q.icon)} ${esc(q.title)}</strong>
+                <span class="slot-tag manual">+${q.xp} XP</span>
+              </div>
+              <div class="muted-line" style="font-size:0.77rem">${esc(q.desc)}</div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.75rem;margin-bottom:3px">
+                  <span>${pl ? "Postęp" : "Progress"}: <strong>${q.progress} / ${q.target}</strong></span>
+                  <strong>${q.pct}%</strong>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" style="width:100%;padding:4px 7px;font-size:0.71rem" onclick='quickSearchIdea(${safeNodeQ})'>
-                  ${esc(_t("rpg.pick_models_btn", "🎯 Dobierz modele (+XP)"))}
+                <div class="mini-bar"><div class="mini-bar-fill" style="width:${q.pct}%"></div></div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" onclick='event.stopPropagation(); quickSearchIdea(${safeQ})'>
+                ${esc(_t("rpg.pick_models_btn"))}
+              </button>
+            </div>`;
+        })
+        .join("");
+    }
+  }
+
+  // Sub-view 2: 16 Skill Trees × 6 Tiers = 96 Mastery Nodes
+  const treesWrap = $("#rpg-trees-wrap");
+  if (treesWrap) {
+    treesWrap.classList.toggle("hidden", sub !== "trees");
+    if (sub === "trees") {
+      const trees = g.skill_trees || [];
+      const tFilterBar = $("#rpg-tree-filter-bar");
+      if (tFilterBar) {
+        tFilterBar.innerHTML = [
+          `<button type="button" class="chip-btn ${state.rpgTreeFilter === "all" ? "active" : ""}" onclick="state.rpgTreeFilter='all';setRpgSubView('trees')">${esc(_t("rpg.all_trees"))}</button>`,
+          ...trees.map(
+            (tr) =>
+              `<button type="button" class="chip-btn ${state.rpgTreeFilter === tr.id ? "active" : ""}" onclick='state.rpgTreeFilter=${jsArg(tr.id)};setRpgSubView("trees")'>${esc(tr.icon)} ${esc(tr.title)} (${tr.unlocked_count}/${tr.total_count})</button>`
+          ),
+        ].join("");
+      }
+      const visibleTrees = state.rpgTreeFilter === "all" ? trees : trees.filter((tr) => tr.id === state.rpgTreeFilter);
+      const treesGrid = $("#rpg-skill-trees-grid");
+      if (treesGrid) {
+        treesGrid.innerHTML = visibleTrees
+          .map((tr) => {
+            const nodesHtml = (tr.nodes || [])
+              .map((nd) => {
+                const safeNodeQ = jsArg(nd.query || tr.title || "bambu lab");
+                return `
+                  <div class="skill-node-box ${nd.done ? "unlocked" : ""}">
+                    <div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                        <span class="skill-tier-pill">Tier ${nd.tier}</span>
+                        <span class="slot-tag ${nd.done ? "rfid" : "manual"}">${nd.done ? `✅ +${nd.xp} XP` : `+${nd.xp} XP`}</span>
+                      </div>
+                      <strong style="display:block;margin:3px 0 4px;font-size:0.81rem">${esc(nd.title)}</strong>
+                      <div style="display:flex;justify-content:space-between;font-size:0.71rem;color:var(--text-muted);margin-bottom:3px">
+                        <span>${nd.progress} / ${nd.target}</span>
+                        <span>${nd.pct}%</span>
+                      </div>
+                      <div class="mini-bar"><div class="mini-bar-fill" style="width:${nd.pct}%"></div></div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" style="width:100%;padding:4px 7px;font-size:0.71rem" onclick='quickSearchIdea(${safeNodeQ})'>
+                      ${esc(_t("rpg.pick_models_btn"))}
+                    </button>
+                  </div>`;
+              })
+              .join("");
+            return `
+              <div class="skill-tree-card">
+                <div class="skill-tree-head">
+                  <div>
+                    <strong style="font-size:0.92rem">${esc(tr.icon)} ${esc(tr.title)}</strong>
+                    <div class="muted-line" style="font-size:0.75rem">${esc(tr.subtitle || "")}</div>
+                  </div>
+                  <span class="slot-tag ${tr.unlocked_count === tr.total_count ? "rfid" : ""}">${tr.unlocked_count || 0}/${tr.total_count || 6} (${tr.pct || 0}%)</span>
+                </div>
+                <div class="mini-bar"><div class="mini-bar-fill" style="width:${tr.pct || 0}%"></div></div>
+                <div class="skill-nodes-list">${nodesHtml}</div>
+              </div>`;
+          })
+          .join("");
+      }
+    }
+  }
+
+  // Sub-view 3: 60 Operational Challenges with 5-Category Filter & Search
+  const chWrap = $("#rpg-challenges-wrap");
+  if (chWrap) {
+    chWrap.classList.toggle("hidden", sub !== "challenges");
+    if (sub === "challenges") {
+      const cats = g.challenge_categories || [];
+      const allCh = g.challenges || [];
+      const catsBar = $("#rpg-ch-cats-bar");
+      if (catsBar) {
+        catsBar.innerHTML = [
+          `<button type="button" class="chip-btn ${state.rpgChCatFilter === "all" ? "active" : ""}" onclick="state.rpgChCatFilter='all';setRpgSubView('challenges')">${esc(_t("rpg.all_ch"))}</button>`,
+          ...cats.map((c) => {
+            const cnt = allCh.filter((x) => x.category === c.id).length;
+            return `<button type="button" class="chip-btn ${state.rpgChCatFilter === c.id ? "active" : ""}" onclick='state.rpgChCatFilter=${jsArg(c.id)};setRpgSubView("challenges")'>${esc(c.icon)} ${esc(c.label)} (${cnt})</button>`;
+          }),
+        ].join("");
+      }
+      const qTerm = String(state.rpgChSearch || "").trim().toLowerCase();
+      const filteredCh = allCh.filter((ch) => {
+        if (state.rpgChCatFilter !== "all" && ch.category !== state.rpgChCatFilter) return false;
+        if (qTerm && !`${ch.title} ${ch.desc}`.toLowerCase().includes(qTerm)) return false;
+        return true;
+      });
+      const chGrid = $("#disc-challenges-grid");
+      if (chGrid) {
+        chGrid.innerHTML = filteredCh
+          .map((ch) => {
+            const safeQ = jsArg(ch.search_query || "bambu lab");
+            return `
+              <div class="challenge-card clickable-challenge ${ch.done ? "done" : ""}" onclick='quickSearchIdea(${safeQ})'>
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                  <strong>${esc(ch.icon)} ${esc(ch.title)}</strong>
+                  <span class="slot-tag ${ch.done ? "rfid" : "manual"}">${ch.done ? `✅ +${ch.xp} XP` : `+${ch.xp} XP`}</span>
+                </div>
+                <div class="muted-line" style="font-size:0.78rem">${esc(ch.desc)}</div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;font-size:0.76rem;margin-bottom:4px">
+                    <span>${pl ? "Postęp" : "Progress"}: <strong>${ch.progress} / ${ch.target}</strong></span>
+                    <span>${ch.pct}%</span>
+                  </div>
+                  <div class="mini-bar"><div class="mini-bar-fill" style="width:${ch.pct}%"></div></div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" onclick='event.stopPropagation(); quickSearchIdea(${safeQ})'>
+                  ${esc(_t("disc.find_challenge_models"))}
                 </button>
               </div>`;
           })
           .join("");
-        return `
-          <div class="skill-tree-card">
-            <div class="skill-tree-head">
-              <div>
-                <strong style="font-size:0.92rem">${esc(tr.icon)} ${esc(tr.title)}</strong>
-                <div class="muted-line" style="font-size:0.75rem">${esc(tr.subtitle || "")}</div>
-              </div>
-              <span class="slot-tag ${tr.unlocked_count === tr.total_count ? "rfid" : ""}">${tr.unlocked_count || 0}/${tr.total_count || 4} (${tr.pct || 0}%)</span>
-            </div>
-            <div class="mini-bar"><div class="mini-bar-fill" style="width:${tr.pct || 0}%"></div></div>
-            <div class="skill-nodes-list">${nodesHtml}</div>
-          </div>`;
-      })
-      .join("");
+      }
+    }
   }
 
-  // 12 Print Challenges (clicking anywhere on challenge card loads matching models!)
-  const chGrid = $("#disc-challenges-grid");
-  if (chGrid) {
-    chGrid.classList.toggle("hidden", !state.challengesExpanded);
-    chGrid.innerHTML = (g.challenges || [])
-      .map((ch) => {
-        const safeQ = jsArg(ch.search_query || "bambu lab");
-        return `
-          <div class="challenge-card clickable-challenge ${ch.done ? "done" : ""}" onclick='quickSearchIdea(${safeQ})'>
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-              <strong>${esc(ch.icon)} ${esc(ch.title)}</strong>
-              <span class="slot-tag ${ch.done ? "rfid" : "manual"}">${ch.done ? `✅ +${ch.xp} XP` : `+${ch.xp} XP`}</span>
-            </div>
-            <div class="muted-line" style="font-size:0.78rem">${esc(ch.desc)}</div>
-            <div>
-              <div style="display:flex;justify-content:space-between;font-size:0.76rem;margin-bottom:4px">
-                <span>Postęp: <strong>${ch.progress} / ${ch.target}</strong></span>
-                <span>${ch.pct}%</span>
-              </div>
-              <div class="mini-bar"><div class="mini-bar-fill" style="width:${ch.pct}%"></div></div>
-            </div>
-            <button type="button" class="btn btn-secondary btn-sm" onclick='event.stopPropagation(); quickSearchIdea(${safeQ})'>
-              ${esc(_t("disc.find_challenge_models", "🔍 Znajdź modele do wyzwania"))}
-            </button>
-          </div>`;
-      })
-      .join("");
-  }
-
-  // 10 Ranks Progression Ladder
+  // Sub-view 4: 50 Ranks & 10 Leagues Progression Ladder
   const ranksGrid = $("#rpg-ranks-ladder-grid");
   if (ranksGrid) {
-    ranksGrid.classList.toggle("hidden", !state.ranksLadderExpanded);
-    ranksGrid.innerHTML = (g.ranks_ladder || [])
-      .map((rk) => {
-        const isCurrent = Number(rk.level) === lv;
-        return `
-          <div class="rank-step-card ${rk.unlocked ? "unlocked" : ""} ${isCurrent ? "current-rank" : ""}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-              <strong>Poziom ${rk.level}: ${esc(rk.title)}</strong>
-              <span class="slot-tag ${rk.unlocked ? "rfid" : ""}">${rk.xp_required} XP</span>
-            </div>
-            <div class="muted-line" style="font-size:0.73rem;margin-top:3px">${esc(rk.perk || "")}</div>
-          </div>`;
-      })
-      .join("");
+    ranksGrid.classList.toggle("hidden", sub !== "ranks");
+    if (sub === "ranks") {
+      const leaguesRow = (g.leagues || [])
+        .map(
+          (lg) =>
+            `<span class="slot-tag ${lg.current ? "rfid" : ""}" style="${lg.unlocked ? `border-color:${esc(lg.color)}` : "opacity:0.6"}">${esc(lg.icon)} ${esc(lg.name)} (Lv.${lg.min_lvl}–${lg.max_lvl})</span>`
+        )
+        .join("");
+      const ranksCards = (g.ranks_ladder || [])
+        .map((rk) => {
+          const isCurrent = Number(rk.level) === lv;
+          return `
+            <div class="rank-step-card ${rk.unlocked ? "unlocked" : ""} ${isCurrent ? "current-rank" : ""}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <strong>Lv.${rk.level}: ${esc(rk.title)}</strong>
+                <span class="slot-tag ${rk.unlocked ? "rfid" : ""}">${rk.xp_required} XP</span>
+              </div>
+              <div class="muted-line" style="font-size:0.72rem;margin-top:2px">${esc(rk.league_icon || "")} ${esc(rk.league_name || "")} • ${esc(rk.perk || "")}</div>
+            </div>`;
+        })
+        .join("");
+      ranksGrid.innerHTML = `<div style="grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${leaguesRow}</div>${ranksCards}`;
+    }
+  }
+
+  // Sub-view 5: 12 Seasonal Badges
+  const badgesGrid = $("#rpg-seasonal-badges-grid");
+  if (badgesGrid) {
+    badgesGrid.classList.toggle("hidden", sub !== "badges");
+    if (sub === "badges") {
+      badgesGrid.innerHTML = (g.seasonal_badges || [])
+        .map((sb) => {
+          const safeQ = jsArg(sb.query || "bambu lab");
+          return `
+            <div class="rank-step-card ${sb.unlocked ? "unlocked" : ""}" style="cursor:pointer" onclick='quickSearchIdea(${safeQ})'>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <strong>${esc(sb.icon)} ${esc(sb.title)}</strong>
+                <span class="slot-tag ${sb.unlocked ? "rfid" : "manual"}">${sb.unlocked ? `✅ +${sb.xp} XP` : `+${sb.xp} XP`}</span>
+              </div>
+              <div class="muted-line" style="font-size:0.74rem;margin:4px 0">${sb.progress} / ${sb.target} (${sb.pct}%)</div>
+              <div class="mini-bar"><div class="mini-bar-fill" style="width:${sb.pct}%"></div></div>
+            </div>`;
+        })
+        .join("");
+    }
   }
 }
 
 function populateRecSpoolSelect() {
-  const sel = $("#sel-rec-spool");
-  if (!sel || document.activeElement === sel) return;
-  const curVal = sel.value || "0";
   const spools = state.dashboard?.spools || [];
-  const allOpt = `<option value="0">${esc(_t("rec.spool_all", "Wszystkie szpule z magazynu"))}</option>`;
-  const spoolOpts = spools
-    .map((sp) => {
-      const slotMark = sp.assigned_slots?.length ? "⚡ AMS • " : "";
-      return `<option value="${sp.id}" ${String(sp.id) === String(curVal) ? "selected" : ""}>#${sp.id} ${slotMark}${esc(sp.material)} ${esc(sp.subtype || "")} ${esc(sp.color_name)} (${Math.round(sp.remaining_g)}g)</option>`;
-    })
-    .join("");
-  sel.innerHTML = allOpt + spoolOpts;
-  if ([...sel.options].some((o) => o.value === String(curVal))) {
-    sel.value = String(curVal);
-  }
+  ["#sel-rec-spool", "#sel-filter-spool"].forEach((selId) => {
+    const sel = $(selId);
+    if (!sel || document.activeElement === sel) return;
+    const curVal = sel.value || "0";
+    const allOpt = `<option value="0">${esc(_t("rec.spool_all", "Wszystkie szpule z magazynu"))}</option>`;
+    const spoolOpts = spools
+      .map((sp) => {
+        const slotMark = sp.assigned_slots?.length ? "⚡ AMS • " : "";
+        return `<option value="${sp.id}" ${String(sp.id) === String(curVal) ? "selected" : ""}>#${sp.id} ${slotMark}${esc(sp.material)} ${esc(sp.subtype || "")} ${esc(sp.color_name)} (${Math.round(sp.remaining_g)}g)</option>`;
+      })
+      .join("");
+    sel.innerHTML = allOpt + spoolOpts;
+    if ([...sel.options].some((o) => o.value === String(curVal))) {
+      sel.value = String(curVal);
+    }
+  });
 }
 
 const REC_LANE_SHORT_LABELS = {
@@ -2348,6 +3033,17 @@ const REC_LANE_SHORT_LABELS = {
   explore_new: "🧭 Nowe Horyzonty",
 };
 
+const REC_LANE_SHORT_LABELS_EN = {
+  for_you: "🧬 Your Style",
+  recent_inspired: "🚀 Inspired by Recent",
+  xp_quests: "🏆 +XP Quests",
+  spool_match: "🧵 Match My Spools",
+  time_fit: "⏱️ Fits Right Now",
+  mechanical_pip: "⚙️ Mechanical",
+  high_roi: "💰 High-ROI Hits",
+  explore_new: "🧭 New Horizons",
+};
+
 async function loadPersonalizedRecommendations(page = 1, append = false) {
   if (state.recLoading) return;
   state.recLoading = true;
@@ -2355,7 +3051,9 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
   const purpose = $("#sel-rec-purpose")?.value || "all";
   const timeMode = $("#sel-rec-time")?.value || "auto";
   const spoolId = Number($("#sel-rec-spool")?.value || 0);
+  const recSort = $("#sel-rec-sort")?.value || "smart";
   const only3mf = Boolean($("#chk-rec-only-3mf")?.checked);
+  const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
 
   const grid = $("#rec-models-grid");
   const loadMoreBtn = $("#btn-rec-load-more");
@@ -2363,19 +3061,23 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
 
   if (!append) {
     if (grid && !state.recAllItems.length) {
-      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">🧠 Równoległe generowanie 200+ spersonalizowanych propozycji wydruków z 6 baz 3D pod Twój profil gustu i szpule…</p></div>`;
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${isPlLang() ? "🧠 Równoległe generowanie 200+ spersonalizowanych propozycji wydruków z 6 baz 3D pod Twój profil gustu i szpule…" : "🧠 Streaming 200+ personalized 3D recommendations from 6 engines tailored to your taste & spools…"}</p></div>`;
     }
     if (shuffleBtn) shuffleBtn.disabled = true;
   } else if (loadMoreBtn) {
     loadMoreBtn.disabled = true;
-    loadMoreBtn.textContent = `⏳ Doładowywanie kolejnych ~180+ propozycji (Strona ${page})…`;
+    loadMoreBtn.textContent = isPlLang()
+      ? `⏳ Doładowywanie kolejnych ~180+ propozycji (Strona ${page})…`
+      : `⏳ Loading ~180+ more suggestions (Page ${page})…`;
   }
 
   const qs = new URLSearchParams({
     purpose,
     time_mode: timeMode,
     spool_id: String(spoolId),
+    sort: recSort,
     only_3mf: String(only3mf),
+    lang: curLang,
     page: String(page),
     seed: String(state.recSeed),
   });
@@ -2454,9 +3156,10 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
 
 function updateRecommendationCountersAndPills() {
   const shownCnt = state.recAllItems.length;
-  const bpsCnt = state.recSmartBlueprints.length || 85;
+  const bpsCnt = state.recSmartBlueprints.length || 260;
+  const pl = isPlLang();
   if ($("#rec-shown-counter")) {
-    $("#rec-shown-counter").innerHTML = `<strong>${esc(_t("rec.shown_live_fmt", { shown: shownCnt, bps: bpsCnt }, `Wyświetlono ${shownCnt} spersonalizowanych modeli (+ ${bpsCnt} Blueprintów)`))}</strong>`;
+    $("#rec-shown-counter").innerHTML = `<strong>${esc(_t("rec.shown_live_fmt", { shown: shownCnt, bps: bpsCnt }))}</strong>`;
   }
   const disWrap = $("#rec-dismissed-wrap");
   if (disWrap) {
@@ -2466,27 +3169,34 @@ function updateRecommendationCountersAndPills() {
     }
   }
 
+  if (!isGamificationOn() && state.recActiveLane === "xp_quests") {
+    state.recActiveLane = "all";
+  }
+
   const lanesBar = $("#rec-lanes-bar");
   if (lanesBar) {
     const pills = [];
     pills.push(`
       <button type="button" class="rec-lane-pill ${state.recActiveLane === "all" ? "active" : ""}" onclick="selectRecLane('all')">
-        <span>${esc(_t("rec.lane_all_fmt", { cnt: shownCnt }, `🌊 Wszystkie naraz (Mega-Strumień ${shownCnt})`))}</span>
+        <span>${esc(_t("rec.lane_all_fmt", { cnt: shownCnt }))}</span>
       </button>
     `);
-    (state.recLanes || []).forEach((ln) => {
-      const shortLbl = REC_LANE_SHORT_LABELS[ln.id] || `${ln.icon || "🎯"} ${ln.title}`;
-      const cnt = (ln.items || []).length;
-      pills.push(`
-        <button type="button" class="rec-lane-pill ${state.recActiveLane === ln.id ? "active" : ""}" onclick='selectRecLane(${jsArg(ln.id)})'>
-          <span>${esc(shortLbl)}</span>
-          <span class="rec-lane-cnt">${cnt}</span>
-        </button>
-      `);
-    });
+    (state.recLanes || [])
+      .filter((ln) => isGamificationOn() || ln.id !== "xp_quests")
+      .forEach((ln) => {
+        const lblMap = pl ? REC_LANE_SHORT_LABELS : REC_LANE_SHORT_LABELS_EN;
+        const shortLbl = lblMap[ln.id] || `${ln.icon || "🎯"} ${ln.title}`;
+        const cnt = (ln.items || []).length;
+        pills.push(`
+          <button type="button" class="rec-lane-pill ${state.recActiveLane === ln.id ? "active" : ""}" onclick='selectRecLane(${jsArg(ln.id)})'>
+            <span>${esc(shortLbl)}</span>
+            <span class="rec-lane-cnt">${cnt}</span>
+          </button>
+        `);
+      });
     pills.push(`
       <button type="button" class="rec-lane-pill blueprint-pill ${state.recActiveLane === "blueprints" ? "active" : ""}" onclick="selectRecLane('blueprints')">
-        <span>${esc(_t("rec.lane_blueprints_fmt", { cnt: bpsCnt }, `💡 ${bpsCnt} Sprawdzonych Blueprintów`))}</span>
+        <span>${esc(_t("rec.lane_blueprints_fmt", { cnt: bpsCnt }))}</span>
       </button>
     `);
     lanesBar.innerHTML = pills.join("");
@@ -2494,6 +3204,7 @@ function updateRecommendationCountersAndPills() {
 }
 
 function renderRecommendationsView() {
+  const pl = isPlLang();
   const taste = state.recData?.taste_profile || state.dashboard?.taste_profile || {};
   const allThemes = taste.all_themes || [];
   const analyzedCnt = taste.analyzed_prints_count ?? state.dashboard?.stats?.total_prints ?? 0;
@@ -2501,10 +3212,10 @@ function renderRecommendationsView() {
 
   if ($("#rec-taste-summary")) {
     const anchorHtml = anchors.length
-      ? `<span style="color:#7dd3fc">Ostatnie bazy gustu: <strong>${esc(anchors.join(" • "))}</strong></span>`
+      ? `<span style="color:#7dd3fc">${pl ? "Ostatnie bazy gustu" : "Recent taste anchors"}: <strong>${esc(anchors.join(" • "))}</strong></span>`
       : "";
     $("#rec-taste-summary").innerHTML = `
-      <span>${esc(_t("rec.taste_summary_fmt", { cnt: analyzedCnt }, `🧬 Przeanalizowano ${analyzedCnt} Twoich wydruków • Kliknij dowolny temat, aby przypiąć 📌 priorytety:`))}</span>
+      <span>${esc(_t("rec.taste_summary_fmt", { cnt: analyzedCnt }))}</span>
       ${anchorHtml}
     `;
   }
@@ -2512,14 +3223,16 @@ function renderRecommendationsView() {
   if ($("#rec-themes-pills") && allThemes.length) {
     $("#rec-themes-pills").innerHTML = allThemes
       .map((t) => {
+        const tLabel = pl ? t.label : (t.label_en || t.short_en || t.id.replace(/_/g, " "));
+        const tShort = pl ? (t.short || t.label) : (t.short_en || t.id.replace(/_/g, " "));
         const exTip =
           Array.isArray(t.examples) && t.examples.length
-            ? `${t.label}\nWykryte w historii: ${t.examples.join(", ")}`
-            : t.label;
+            ? `${tLabel}\n${pl ? "Wykryte w historii" : "Detected in history"}: ${t.examples.join(", ")}`
+            : tLabel;
         const cls = t.pinned ? "pinned" : t.affinity_pct > 0 ? "detected" : "";
         return `
           <button type="button" class="theme-pref-pill ${cls}" title="${esc(exTip)}" onclick='togglePinnedTasteTheme(${jsArg(t.id)})'>
-            <span>${esc(t.icon)} ${esc(t.short || t.label)}</span>
+            <span>${esc(t.icon)} ${esc(tShort)}</span>
             ${t.affinity_pct > 0 ? `<span class="theme-pct-mini">${t.affinity_pct}%</span>` : ""}
             ${t.pinned ? `<span>📌</span>` : ""}
           </button>`;
@@ -2547,23 +3260,24 @@ function renderRecommendationsView() {
 
     if (banner) {
       const themeChips = [
-        `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === "all" ? "active" : ""}" onclick="filterRecBlueprintsByTheme('all')">Wszystkie (${bps.length})</button>`,
+        `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === "all" ? "active" : ""}" onclick="filterRecBlueprintsByTheme('all')">${pl ? "Wszystkie" : "All"} (${bps.length})</button>`,
         ...allThemes.map((t) => {
           const c = bps.filter((b) => b.theme === t.id).length;
+          const tShort = pl ? t.short : (t.short_en || t.id.replace(/_/g, " "));
           return c > 0
-            ? `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === t.id ? "active" : ""}" onclick='filterRecBlueprintsByTheme(${jsArg(t.id)})'>${esc(t.icon)} ${esc(t.short)} (${c})</button>`
+            ? `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === t.id ? "active" : ""}" onclick='filterRecBlueprintsByTheme(${jsArg(t.id)})'>${esc(t.icon)} ${esc(tShort)} (${c})</button>`
             : "";
         }),
       ].join("");
       banner.innerHTML = `
-        <div><strong>💡 Baza ${bps.length} Sprawdzonych Blueprintów 3D</strong> — wzbogacona o wycenę PLN, szpule w AMS i punkty +XP:</div>
+        <div><strong>💡 ${pl ? `Baza ${bps.length} Sprawdzonych Blueprintów 3D` : `${bps.length} Curated 3D Blueprints`}</strong>:</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${themeChips}</div>
       `;
     }
 
     grid.innerHTML = filteredBps.length
       ? filteredBps.map((bp) => renderBlueprintCardHtml(bp, { allowDismiss: true })).join("")
-      : `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Brak Blueprintów w wybranym filtrze.</p></div>`;
+      : `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${pl ? "Brak Blueprintów w wybranym filtrze." : "No Blueprints matching this filter."}</p></div>`;
     return;
   }
 
@@ -2572,8 +3286,8 @@ function renderRecommendationsView() {
     itemsToRender = state.recAllItems;
     if (banner) {
       banner.innerHTML = `
-        <div>🌊 <strong>Mega-Strumień Propozycji (${itemsToRender.length} unikalnych modeli na żywo)</strong> — przeplatane z 8 inteligentnych torów i 6 wyszukiwarek 3D bez obcinania wyników!</div>
-        <span class="muted-line">Strona 1–${state.recPage} • Seed #${state.recSeed}</span>
+        <div>🌊 <strong>${pl ? `Mega-Strumień Propozycji (${itemsToRender.length} unikalnych modeli na żywo)` : `Mega-Stream Recommendations (${itemsToRender.length} unique live models)`}</strong></div>
+        <span class="muted-line">${pl ? "Strona" : "Page"} 1–${state.recPage} • Seed #${state.recSeed}</span>
       `;
     }
   } else {
@@ -2582,26 +3296,21 @@ function renderRecommendationsView() {
     if (banner && activeLn) {
       banner.innerHTML = `
         <div><strong>${esc(activeLn.icon)} ${esc(activeLn.title)} (${itemsToRender.length})</strong> — <span class="muted-line">${esc(activeLn.subtitle || "")}</span></div>
-        <button type="button" class="btn btn-ghost btn-sm" onclick="selectRecLane('all')">🌊 Pokaż wszystkie (${state.recAllItems.length})</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="selectRecLane('all')">🌊 ${pl ? "Pokaż wszystkie" : "Show all"} (${state.recAllItems.length})</button>
       `;
     }
   }
 
   if (!itemsToRender.length) {
-    grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Brak propozycji dla bieżących filtrów — poluzuj filtr .3mf/szpuli lub kliknij „🔄 Zaproponuj świeże 200+ modeli!”.</p></div>`;
+    grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${pl ? "Brak propozycji dla bieżących filtrów — poluzuj filtry lub kliknij „🔄 Zaproponuj świeże 200+ modeli!”." : "No suggestions for current filters — relax filters or click “🔄 Suggest Fresh 200+ Models!”."}</p></div>`;
   } else {
-    // Render ALL items without any .slice() truncation!
     grid.innerHTML = itemsToRender.map((it) => renderSingleModelCardHtml(it, { allowDismiss: true })).join("");
   }
 
   if (pagWrap && loadMoreBtn) {
     pagWrap.classList.toggle("hidden", !state.recHasMore || !state.recAllItems.length);
     const nextP = (state.recPage || 1) + 1;
-    loadMoreBtn.textContent = _t(
-      "rec.load_more_fmt",
-      { page: nextP },
-      `➕ Doładuj kolejne ~180+ spersonalizowanych propozycji (Strona ${nextP}…)`
-    );
+    loadMoreBtn.textContent = _t("rec.load_more_fmt", { page: nextP });
   }
 }
 
@@ -2740,20 +3449,21 @@ function renderLiveContestsStrip(contests) {
 function renderDiscoverCuratedIdeas() {
   const grid = $("#disc-ideas-grid");
   if (!grid) return;
+  const pl = isPlLang();
   grid.classList.toggle("hidden", !state.curatedIdeasExpanded);
 
   const d = state.discoverData || {};
-  // Use ALL matching ideas (NEVER slice to 6!) — or all 85 smart_blueprints when user toggles full 85 view
   const rawIdeas =
     state.showAll85IdeasOverride && state.recSmartBlueprints.length
       ? state.recSmartBlueprints
       : d.curated_ideas || state.recSmartBlueprints || [];
 
   if ($("#disc-ideas-count-badge")) {
-    const canExpand85 = d.active_category && d.active_category.id !== "hot" && !state.showAll85IdeasOverride && rawIdeas.length < 80;
-    $("#disc-ideas-count-badge").innerHTML = canExpand85
-      ? `💡 ${rawIdeas.length} w kategorii • <button type="button" class="link-btn" onclick="showAll85CuratedIdeasNow()">Pokaż wszystkie 85</button>`
-      : `💡 ${rawIdeas.length} Sprawdzonych Blueprintów`;
+    const totFull = state.recSmartBlueprints.length || 260;
+    const canExpandAll = d.active_category && d.active_category.id !== "hot" && !state.showAll85IdeasOverride && rawIdeas.length < totFull;
+    $("#disc-ideas-count-badge").innerHTML = canExpandAll
+      ? `💡 ${rawIdeas.length} • <button type="button" class="link-btn" onclick="showAll85CuratedIdeasNow()">${pl ? `Pokaż wszystkie ${totFull}` : `Show all ${totFull}`}</button>`
+      : `💡 ${rawIdeas.length} ${pl ? "Blueprintów" : "Blueprints"}`;
   }
 
   grid.innerHTML = rawIdeas.map((idCard) => renderBlueprintCardHtml(idCard, { allowDismiss: false })).join("");
@@ -2763,7 +3473,8 @@ window.showAll85CuratedIdeasNow = async () => {
   state.showAll85IdeasOverride = true;
   if (!state.recSmartBlueprints.length) {
     try {
-      const hot = await api("/api/discover?category=hot");
+      const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
+      const hot = await api(`/api/discover?category=hot&lang=${encodeURIComponent(curLang)}`);
       if (hot.curated_ideas?.length) state.recSmartBlueprints = hot.curated_ideas;
     } catch (_) {}
   }
@@ -2771,36 +3482,69 @@ window.showAll85CuratedIdeasNow = async () => {
   renderDiscoverCuratedIdeas();
 };
 
+function renderDiscoverDepartmentsAndCategories() {
+  const d = state.discoverData || {};
+  const depts = d.departments || [];
+  const cats = d.categories || [];
+  const pl = isPlLang();
+
+  const deptsBar = $("#disc-depts-bar");
+  if (deptsBar && depts.length) {
+    deptsBar.innerHTML = [
+      `<button type="button" class="dept-pill ${state.activeDiscoverDept === "all" ? "active" : ""}" onclick="state.activeDiscoverDept='all';renderDiscoverDepartmentsAndCategories()">${esc(_t("disc.dept_all"))}</button>`,
+      ...depts.map((dp) => {
+        const lbl = pl ? (dp.label_pl || dp.label) : (dp.label_en || dp.label);
+        return `<button type="button" class="dept-pill ${state.activeDiscoverDept === dp.id ? "active" : ""}" onclick='state.activeDiscoverDept=${jsArg(dp.id)};renderDiscoverDepartmentsAndCategories()'>${esc(dp.icon)} ${esc(lbl)}</button>`;
+      }),
+    ].join("");
+  }
+
+  const catsBar = $("#disc-categories-bar");
+  if (catsBar) {
+    const qFilter = String(state.discoverCatSearch || "").trim().toLowerCase();
+    const visibleCats = cats.filter((c) => {
+      if (c.id === "hot" && state.activeDiscoverDept === "all" && !qFilter) return true;
+      if (state.activeDiscoverDept !== "all" && c.dept_id && c.dept_id !== state.activeDiscoverDept) return false;
+      if (qFilter) {
+        const hay = `${c.label || ""} ${c.label_pl || ""} ${c.label_en || ""} ${c.desc || ""}`.toLowerCase();
+        if (!hay.includes(qFilter)) return false;
+      }
+      return true;
+    });
+    catsBar.innerHTML = visibleCats
+      .map((c) => {
+        const lbl = pl ? (c.label_pl || c.label) : (c.label_en || c.label);
+        return `<button type="button" class="cat-pill ${c.id === d.active_category?.id ? "active" : ""}" onclick='loadDiscoverHub(${jsArg(c.id)}, true)'>${esc(lbl)}</button>`;
+      })
+      .join("");
+  }
+
+  if ($("#disc-cat-desc") && d.active_category) {
+    const act = d.active_category;
+    const actLbl = pl ? (act.label_pl || act.label) : (act.label_en || act.label);
+    const actDesc = pl ? (act.desc_pl || act.desc) : (act.desc_en || act.desc);
+    $("#disc-cat-desc").textContent = `${actLbl} — ${actDesc}`;
+  }
+}
+
 async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
   state.activeDiscoverCat = categoryId;
   state.showAll85IdeasOverride = false;
+  const pl = isPlLang();
+  const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
   if (showTrendingInGrid) state.hasRunCustomSearch = false;
   if (showTrendingInGrid && $("#models-results-grid")) {
-    $("#models-results-grid").innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">🔥 Pobieranie ~100 gorących trendów 3D z MakerWorld + Printables + Thangs oraz 85 sprawdzonych Blueprintów…</p></div>`;
+    $("#models-results-grid").innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${pl ? "🔥 Pobieranie ~100 gorących trendów 3D z 6 baz oraz 260 sprawdzonych Blueprintów…" : "🔥 Fetching ~100 live 3D hits across 6 engines & 260 proven Blueprints…"}</p></div>`;
   }
   try {
-    const d = await api(`/api/discover?category=${encodeURIComponent(categoryId)}`);
+    const d = await api(`/api/discover?category=${encodeURIComponent(categoryId)}&lang=${encodeURIComponent(curLang)}`);
     state.discoverData = d;
-    if (d.gamification) {
+    if (d.gamification && isGamificationOn()) {
       renderRpgGamificationCard(d.gamification, d.low_spool_tip || "");
     }
 
     renderLiveContestsStrip(d.live_contests || d.contests || []);
-
-    // Render Category Pills
-    if ($("#disc-categories-bar")) {
-      $("#disc-categories-bar").innerHTML = (d.categories || [])
-        .map(
-          (c) =>
-            `<button type="button" class="cat-pill ${c.id === d.active_category?.id ? "active" : ""}" onclick='loadDiscoverHub(${jsArg(c.id)}, true)'>${esc(c.label)}</button>`
-        )
-        .join("");
-    }
-    if ($("#disc-cat-desc") && d.active_category) {
-      $("#disc-cat-desc").textContent = `${d.active_category.label} — ${d.active_category.desc}`;
-    }
-
-    // Render ALL Curated Blueprints Matched to User's Spools (NO .slice(0, 6)!)
+    renderDiscoverDepartmentsAndCategories();
     renderDiscoverCuratedIdeas();
 
     if (showTrendingInGrid) {
@@ -2808,11 +3552,14 @@ async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
       $("#models-pagination-wrap")?.classList.add("hidden");
       state.modelSearchItems = d.trending_models || [];
       if ($("#models-results-heading")) {
-        $("#models-results-heading").textContent = `${d.active_category?.label || "🔥 Gorące Trendy"} — ${state.modelSearchItems.length} najpopularniejszych modeli na żywo`;
+        const actLbl = pl
+          ? (d.active_category?.label_pl || d.active_category?.label || "🔥 Gorące Trendy")
+          : (d.active_category?.label_en || d.active_category?.label || "🔥 Trending Hits");
+        $("#models-results-heading").textContent = `${actLbl} (${state.modelSearchItems.length})`;
       }
       renderModelSearchCards(
         state.modelSearchItems,
-        "Brak modeli w tej kategorii — wpisz własne hasło powyżej!"
+        pl ? "Brak modeli w tej kategorii — wpisz własne hasło powyżej!" : "No models in this category — type a custom query above!"
       );
     }
   } catch (err) {
@@ -2905,9 +3652,12 @@ function renderSearchTelemetryBar(res, allItems) {
     res.expanded_query ||
     (Array.isArray(res.queries_used) && res.queries_used.length > 1 ? res.queries_used.slice(1).join(", ") : "");
 
-  const bilingualHtml = expandedEn
-    ? `<div>🌐 Automatycznie rozszerzono zapytanie PL → EN: <strong style="color:#7dd3fc">„${esc(expandedEn)}”</strong></div>`
-    : `<div>🧠 <strong>6-Silnikowa Metawyszukiwarka 3D:</strong> połączono wyniki na żywo (strona ${state.modelSearchPage})</div>`;
+  const pl = isPlLang();
+  const bilingualHtml = res.is_all_time_top
+    ? `<div>🏆 <strong>${pl ? "Globalny Ranking TOP Wszech Czasów (puste zapytanie)" : "Global All-Time TOP Ranking (empty query)"}</strong> • ${pl ? "Strona" : "Page"} ${state.modelSearchPage}</div>`
+    : expandedEn
+    ? `<div>🌐 ${pl ? "Automatycznie rozszerzono zapytanie PL → EN" : "Expanded bilingual query"}: <strong style="color:#7dd3fc">„${esc(expandedEn)}”</strong></div>`
+    : `<div>🧠 <strong>${pl ? "6-Silnikowa Metawyszukiwarka 3D:" : "6-Engine 3D Meta-Search:"}</strong> ${pl ? "strona" : "page"} ${state.modelSearchPage}</div>`;
 
   const engineBadges = [
     ["🟢 MakerWorld", counts.makerworld],
@@ -2929,21 +3679,18 @@ function renderSearchTelemetryBar(res, allItems) {
 
 async function run3DModelSearch(page = 1, append = false) {
   state.hasRunCustomSearch = true;
-  const platform = $("#sel-model-platform")?.value || "all";
-  syncSourcePillsUI(platform);
+  const platform = getEffectivePlatformParam();
+  const pl = isPlLang();
 
   if (platform === "bookmarks") {
     await loadModelBookmarks(true);
     return;
   }
 
-  const q = ($("#inp-model-query")?.value || "").trim() || "bambu lab";
-  const sort = $("#sel-model-sort")?.value || "smart";
-  const only3mf = Boolean($("#chk-filter-only-3mf")?.checked);
-  const onlyMySpools = Boolean($("#chk-filter-my-spools")?.checked);
-  const bilingual = Boolean($("#chk-filter-bilingual")?.checked ?? true);
-  const maxGrams = Number($("#inp-filter-max-g")?.value || 0);
-  const maxMin = Number($("#inp-filter-max-min")?.value || 0);
+  // Empty query q="" = Global All-Time TOP Ranking across all 6 platforms!
+  const q = ($("#inp-model-query")?.value || "").trim();
+  const sort = $("#sel-model-sort")?.value || (q === "" ? "downloads" : "smart");
+  const flt = updateProFiltersBadge();
 
   state.modelSearchPage = page;
   const grid = $("#models-results-grid");
@@ -2951,14 +3698,27 @@ async function run3DModelSearch(page = 1, append = false) {
 
   if (!append) {
     if ($("#models-results-heading")) {
-      $("#models-results-heading").textContent = `🔍 Wyniki z 6 baz 3D dla „${q}”`;
+      $("#models-results-heading").textContent =
+        q === ""
+          ? pl
+            ? "🏆 Globalny TOP Wszech Czasów z 6 Baz 3D"
+            : "🏆 Global All-Time TOP Models Across 6 Engines"
+          : _t("disc.results_for", { q });
     }
     if (grid) {
-      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">🔍 Równoległe przeszukiwanie 6 baz 3D (MakerWorld, Printables, Thangs, MyMiniFactory, GitHub/NASA, Smithsonian) dla „${esc(q)}”…</p></div>`;
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${
+        q === ""
+          ? pl
+            ? "🏆 Pobieranie Globalnego TOP Wszech Czasów z MakerWorld, Printables, Thangs, MyMiniFactory, GitHub i Smithsonian…"
+            : "🏆 Fetching Global All-Time TOP hits from MakerWorld, Printables, Thangs, MyMiniFactory, GitHub & Smithsonian…"
+          : pl
+          ? `🔍 Równoległe przeszukiwanie 6 baz 3D dla „${esc(q)}”…`
+          : `🔍 Searching 6 3D engines in parallel for “${esc(q)}”…`
+      }</p></div>`;
     }
   } else if (loadMoreBtn) {
     loadMoreBtn.disabled = true;
-    loadMoreBtn.textContent = `⏳ Ładowanie strony ${page}…`;
+    loadMoreBtn.textContent = pl ? `⏳ Ładowanie strony ${page}…` : `⏳ Loading page ${page}…`;
   }
 
   const qs = new URLSearchParams({
@@ -2966,24 +3726,45 @@ async function run3DModelSearch(page = 1, append = false) {
     platform,
     sort,
     page: String(page),
-    only_3mf: String(only3mf),
-    only_my_spools: String(onlyMySpools),
-    bilingual: String(bilingual),
+    only_3mf: String(flt.only_3mf),
+    only_my_spools: String(flt.only_my_spools),
+    match_ams_palette: String(flt.match_ams_palette),
+    spool_killer_mode: String(flt.spool_killer_mode),
+    bilingual: String(flt.bilingual),
+    no_supports: String(flt.no_supports),
+    no_hardware: String(flt.no_hardware),
+    multicolor_only: String(flt.multicolor_only),
+    single_color_only: String(flt.single_color_only),
+    vase_mode_only: String(flt.vase_mode_only),
+    fits_active_bed: String(flt.fits_active_bed),
+    hide_printed: String(flt.hide_printed),
+    only_bookmarked: String(flt.only_bookmarked),
+    can_inspect_only: String(flt.can_inspect_only),
+    open_license_only: String(flt.open_license_only),
   });
-  if (maxGrams > 0) qs.set("max_grams", String(maxGrams));
-  if (maxMin > 0) qs.set("max_minutes", String(maxMin));
+  if (flt.finish_by_hhmm) qs.set("finish_by_hhmm", flt.finish_by_hhmm);
+  if (flt.min_grams > 0) qs.set("min_grams", String(flt.min_grams));
+  if (flt.max_grams > 0) qs.set("max_grams", String(flt.max_grams));
+  if (flt.min_minutes > 0) qs.set("min_minutes", String(flt.min_minutes));
+  if (flt.max_minutes > 0) qs.set("max_minutes", String(flt.max_minutes));
+  if (flt.max_cost_pln > 0) qs.set("max_cost_pln", String(flt.max_cost_pln));
+  if (flt.material) qs.set("material", flt.material);
+  if (flt.spool_id > 0) qs.set("spool_id", String(flt.spool_id));
+  if (flt.min_rating > 0) qs.set("min_rating", String(flt.min_rating));
+  if (flt.min_downloads > 0) qs.set("min_downloads", String(flt.min_downloads));
+  if (flt.min_likes > 0) qs.set("min_likes", String(flt.min_likes));
 
   try {
     const res = await api(`/api/models/search?${qs.toString()}`);
     if ($("#external-portals-strip") && res.external_portals) {
       $("#external-portals-strip").innerHTML =
-        `<span class="muted-line">Dodatkowe portale (Strażnik Pobranych sam rozpakuje .ZIP!):</span>` +
+        `<span class="muted-line">${pl ? "Dodatkowe portale (Auto-Strażnik Pobranych):" : "More portals (Auto-Downloads Catcher):"}</span>` +
         (res.external_portals || [])
           .map((p) => `<a href="${esc(p.url)}" target="_blank" title="${esc(p.hint || "")}" class="chip-btn" style="text-decoration:none">${esc(p.badge)} ↗</a>`)
           .join("");
     }
 
-    if (!append && page === 1) {
+    if (!append && page === 1 && q) {
       if (res.direct_makerworld_id) inspectModelCard("makerworld", res.direct_makerworld_id);
       else if (res.direct_printables_id) inspectModelCard("printables", res.direct_printables_id);
       else if (res.direct_github_repo) inspectModelCard("github", res.direct_github_repo);
@@ -3007,7 +3788,9 @@ async function run3DModelSearch(page = 1, append = false) {
     renderSearchTelemetryBar(res, state.modelSearchItems);
     renderModelSearchCards(
       state.modelSearchItems,
-      "Brak bezpośrednich wyników dla wybranych filtrów — poluzuj filtry wagi/.3mf lub zmień frazę wyszukiwania!"
+      pl
+        ? "Brak bezpośrednich wyników dla wybranych filtrów — poluzuj filtry PRO lub kliknij 🧹 Wyczyść filtry!"
+        : "No models match your active PRO filters — relax filters or click 🧹 Clear All Filters!"
     );
 
     const hasMore = res.has_more !== undefined ? Boolean(res.has_more) : incoming.length >= 6;
@@ -3016,12 +3799,12 @@ async function run3DModelSearch(page = 1, append = false) {
     if (pagWrap && loadMoreBtn) {
       pagWrap.classList.toggle("hidden", !hasMore || !state.modelSearchItems.length);
       loadMoreBtn.disabled = false;
-      loadMoreBtn.textContent = _t("disc.load_more", { page: page + 1 }, `➕ Załaduj kolejną stronę wyników (Strona ${page + 1}…)`);
+      loadMoreBtn.textContent = _t("disc.load_more", { page: page + 1 });
     }
   } catch (err) {
     if (loadMoreBtn) loadMoreBtn.disabled = false;
     if (!append && grid) {
-      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Błąd wyszukiwarki: ${esc(err.message)}</p></div>`;
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${esc(err.message)}</p></div>`;
     } else {
       toast(esc(err.message), "error");
     }
@@ -3294,11 +4077,12 @@ window.addModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0,
 
 /* TAB 3: Bambu Studio, Queue & SD Card */
 function renderProjectCard(proj) {
+  const pl = isPlLang();
   const thumb = proj.thumbnail_url ? `<img class="print-thumb" src="${esc(proj.thumbnail_url)}" alt="" />` : `<div class="print-thumb-placeholder">📐</div>`;
   const slotsHtml = (proj.slots || [])
     .map(
       (s) => `
-      <span class="bd-chip" title="${esc(s.matched_spool_name)} (dostępne: ${s.matched_remaining_g}g)">
+      <span class="bd-chip" title="${esc(s.matched_spool_name)} (${pl ? "dostępne" : "avail"}: ${s.matched_remaining_g}g)">
         <span class="bd-dot" style="background:${esc(s.color_hex)}"></span>
         ${esc(s.filament_type)}: <strong>${s.used_g} g</strong> ${s.enough_filament ? "✅" : "⚠️"}
       </span>`
@@ -3306,10 +4090,10 @@ function renderProjectCard(proj) {
     .join("");
   const statusBadge =
     proj.can_print_now === true
-      ? `<span class="slot-tag rfid">✅ Wystarczy na szpulach</span>`
+      ? `<span class="slot-tag rfid">${pl ? "✅ Wystarczy na szpulach" : "✅ Spools ready"}</span>`
       : proj.can_print_now === false
-      ? `<span class="dry-pill due">⚠️ Za mało filamentu!</span>`
-      : `<span class="slot-tag">Projekt 3D (przed cięciem)</span>`;
+      ? `<span class="dry-pill due">${pl ? "⚠️ Za mało filamentu!" : "⚠️ Insufficient filament!"}</span>`
+      : `<span class="slot-tag">${pl ? "Projekt 3D (przed cięciem)" : "3D Project (unsliced)"}</span>`;
 
   return `
     <div class="spool-card">
@@ -3317,7 +4101,7 @@ function renderProjectCard(proj) {
         ${thumb}
         <div style="min-width:0;flex:1">
           <h3 style="font-size:0.92rem;word-break:break-word">${esc(proj.title)}</h3>
-          <div class="muted-line">${proj.size_mb} MB • ${proj.is_sliced ? `${proj.total_grams} g • ${fmtDuration(proj.estimated_time_sec)}` : "Niepocięty .3mf"}</div>
+          <div class="muted-line">${proj.size_mb} MB • ${proj.is_sliced ? `${proj.total_grams} g • ${fmtDuration(proj.estimated_time_sec)}` : pl ? "Niepocięty .3mf" : "Unsliced .3mf"}</div>
           <div style="margin-top:5px">${statusBadge}</div>
         </div>
       </div>
@@ -3325,7 +4109,7 @@ function renderProjectCard(proj) {
         proj.is_sliced
           ? `<div class="spool-stats-box">
               <div style="display:flex;justify-content:space-between;font-size:0.83rem">
-                <span>Koszt własny:</span>
+                <span>${pl ? "Koszt własny:" : "Self-cost:"}</span>
                 <strong style="color:#4ade80">${fmtPln(proj.total_cost_pln)}</strong>
               </div>
               <div class="breakdown-chips" style="margin-top:8px">${slotsHtml}</div>
@@ -3333,8 +4117,8 @@ function renderProjectCard(proj) {
           : ""
       }
       <div class="btn-row wrap">
-        ${proj.path ? `<button class="btn btn-primary btn-sm" style="flex:1" onclick='openProjectInStudio(${jsArg(proj.path)})'>🚀 Otwórz w Bambu Studio</button>` : ""}
-        ${proj.is_sliced ? `<button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(proj.title)}, ${Number(proj.total_grams || 0)}, ${Number(proj.estimated_time_sec || 0)})'>💰 Wyceń</button>` : ""}
+        ${proj.path ? `<button class="btn btn-primary btn-sm" style="flex:1" onclick='openProjectInStudio(${jsArg(proj.path)})'>${pl ? "🚀 Otwórz w Bambu Studio" : "🚀 Open in Bambu Studio"}</button>` : ""}
+        ${proj.is_sliced ? `<button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(proj.title)}, ${Number(proj.total_grams || 0)}, ${Number(proj.estimated_time_sec || 0)})'>${esc(_t("prints.quote_btn"))}</button>` : ""}
       </div>
     </div>`;
 }
@@ -3397,15 +4181,81 @@ window.removeFromPlateBasket = (modelId) => {
   renderLibraryGrid(state.libraryItems);
 };
 
+window.loadPlateFillerSuggestions = async (targetBoxId = "library-filler-standalone-box") => {
+  const box = document.getElementById(targetBoxId);
+  if (!box) return;
+  const pl = isPlLang();
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="muted-line">🧩 ${pl ? "Wyszukiwanie lekkich dopełniaczy stołu (<15 g) pod ten sam filament…" : "Finding lightweight (<15 g) corner-filler models for your active filament…"}</div>`;
+  try {
+    const basketIds = state.plateBasket.map((x) => x.id);
+    const res = await api("/api/library/plate-filler-suggestions", {
+      method: "POST",
+      body: JSON.stringify({ model_ids: basketIds, max_grams: 15.0 }),
+    });
+    const libF = res.library_fillers || [];
+    const curF = res.curated_quick_fillers || [];
+    const mat = res.filament_type || "PLA";
+    const freePct = res.free_area_pct ?? 100;
+
+    const libChips = libF
+      .map((m) => {
+        const allIds = [...new Set([...basketIds, m.id])];
+        return `
+          <div class="shopping-item-row" style="padding:7px 10px">
+            <div style="min-width:0">
+              <strong style="font-size:0.8rem">🧊 ${esc(m.title)}</strong>
+              <div class="muted-line" style="font-size:0.71rem">~${m.estimated_grams} g • ${esc(m.file_ext.toUpperCase())}</div>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="togglePlateBasket(${m.id})">${esc(_t("studio.add_plate"))}</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="openLibraryModelsInStudio([${allIds.join(",")}])">🚀 Studio</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    const bpChips = curF
+      .map((bp) => {
+        const bTitle = pl ? (bp.title || bp.title_pl) : (bp.title_en || bp.title);
+        const safeQ = jsArg(bp.query || bTitle);
+        return `
+          <div class="shopping-item-row" style="padding:7px 10px">
+            <div style="min-width:0">
+              <strong style="font-size:0.8rem">${esc(bp.theme_icon || "💡")} ${esc(bTitle)}</strong>
+              <div class="muted-line" style="font-size:0.71rem">${esc(bp.mat)} • ~${bp.grams} g • ~${bp.mins} min</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick='openBlueprintModelsInSearch(${safeQ})'>🔍</button>
+          </div>`;
+      })
+      .join("");
+
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <div>
+          <strong>🧩 ${pl ? `Dopełniacz Stołu (<15 g • ${mat})` : `Build-Plate Corner Filler (<15 g • ${mat})`}</strong>
+          <span class="muted-line"> • ${pl ? `Wolne miejsce na płycie PEI: ~${freePct}%` : `Free PEI plate area: ~${freePct}%`}</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('${targetBoxId}').classList.add('hidden')">✕</button>
+      </div>
+      ${libChips ? `<div class="muted-line" style="margin-bottom:5px">${pl ? "📦 Z Twojej lokalnej Biblioteki 3D (1-klik otwórz razem w Bambu Studio):" : "📦 From your local 3D Library (1-click open together in Bambu Studio):"}</div><div class="shopping-list-grid" style="margin-bottom:8px">${libChips}</div>` : ""}
+      ${bpChips ? `<div class="muted-line" style="margin-bottom:5px">${pl ? "💡 Szybkie mikro-modele <15 g pod ten sam materiał:" : "💡 Quick <15 g micro-prints for the same filament:"}</div><div class="shopping-list-grid">${bpChips}</div>` : ""}
+    `;
+  } catch (err) {
+    box.innerHTML = `<div class="muted-line">${esc(err.message)}</div>`;
+  }
+};
+
 function renderLibraryGrid(items) {
   const grid = $("#library-models-grid");
   if (!grid) return;
+  const pl = isPlLang();
   if (!items.length) {
     grid.innerHTML = `
       <div class="empty-state-box" style="grid-column:1/-1">
         <div class="empty-state-icon">🧊</div>
-        <strong>Twoja lokalna Biblioteka 3D jest jeszcze pusta</strong>
-        <div class="muted-line">Wklej link z MakerWorld / Printables w zakładce „Odkrywaj Modele 3D”, wgraj plik .3mf/.stl powyżej lub przeskanuj swój folder Pobrane.</div>
+        <strong>${pl ? "Twoja lokalna Biblioteka 3D jest jeszcze pusta" : "Your local 3D Model Vault is empty"}</strong>
+        <div class="muted-line">${esc(_t("studio.lib_empty"))}</div>
       </div>`;
     return;
   }
@@ -3430,8 +4280,8 @@ function renderLibraryGrid(items) {
             </div>
           </div>
           <div class="spool-stats-box" style="font-size:0.78rem">
-            <div>${esc(m.fit_label_pl)}</div>
-            <div class="muted-line" style="margin-top:3px">🧵 <strong>${esc(m.matched_spool_label)}</strong> ${m.enough_filament ? "✅" : "⚠️"}</div>
+            <div>${esc(trFitLabel(m))}</div>
+            <div class="muted-line" style="margin-top:3px">🧵 <strong>${esc(trMatchedSpoolLabel(m.matched_spool_label))}</strong> ${m.enough_filament ? "✅" : "⚠️"}</div>
             <div class="muted-line">🤝 <strong>${fmtPln(m.friend_price_pln)}</strong> • 💼 <strong style="color:#4ade80">${fmtPln(m.client_price_pln)}</strong></div>
           </div>
           <div class="btn-row wrap">
@@ -3636,9 +4486,10 @@ function syncStudioAutoSyncUI(sOverride = null, studioRes = null) {
   if ($("#inp-studio-sync-interval-set")) $("#inp-studio-sync-interval-set").value = String(intervalMin);
   if ($("#chk-studio-weight-name-set")) $("#chk-studio-weight-name-set").checked = weightInName;
 
-  const statusTxt = `Auto-Sync: ${autoOn ? `🟢 Aktywny (co ${intervalMin} min)` : "⚪ Wyłączony"} • Ostatni zapis: ${
-    lastSync ? fmtDate(lastSync) : "—"
-  } • Profile w Bambu Studio: ${profCount}`;
+  const pl = isPlLang();
+  const statusTxt = pl
+    ? `Auto-Sync: ${autoOn ? `🟢 Aktywny (co ${intervalMin} min)` : "⚪ Wyłączony"} • Ostatni zapis: ${lastSync ? fmtDate(lastSync) : "—"} • Profile w Bambu Studio: ${profCount}`
+    : `Auto-Sync: ${autoOn ? `🟢 Active (every ${intervalMin} min)` : "⚪ Disabled"} • Last sync: ${lastSync ? fmtDate(lastSync) : "—"} • Bambu Studio presets: ${profCount}`;
   if ($("#studio-autosync-status-tab")) $("#studio-autosync-status-tab").textContent = statusTxt;
   if ($("#studio-autosync-status-set")) $("#studio-autosync-status-set").textContent = statusTxt;
 }
@@ -3698,17 +4549,19 @@ async function loadBambuStudioTab() {
     renderPlateBasket();
     syncStudioAutoSyncUI(state.dashboard?.settings, res);
 
-    $("#studio-presets-line").textContent =
-      `Maszyna: ${res.machine_preset} • Jakość: ${res.process_preset || "Standard"} • Profile własne w Bambu Studio: ${(res.custom_profiles || []).length}`;
+    const pl = isPlLang();
+    $("#studio-presets-line").textContent = pl
+      ? `Maszyna: ${res.machine_preset} • Jakość: ${res.process_preset || "Standard"} • Profile własne w Bambu Studio: ${(res.custom_profiles || []).length}`
+      : `Machine: ${res.machine_preset} • Process: ${res.process_preset || "Standard"} • Custom Bambu Studio presets: ${(res.custom_profiles || []).length}`;
 
     const calChips = (res.calibrations || []).map(
-      (c) => `<span class="bd-chip">🎯 Kalibracja (${esc(spec.model)}): <strong>${esc(c.filament_name)}</strong> (${c.nozzle_diameter}mm) → Flow Ratio <strong>${c.flow_ratio}</strong></span>`
+      (c) => `<span class="bd-chip">🎯 ${pl ? "Kalibracja" : "Calibration"} (${esc(spec.model)}): <strong>${esc(c.filament_name)}</strong> (${c.nozzle_diameter}mm) → Flow Ratio <strong>${c.flow_ratio}</strong></span>`
     );
     $("#studio-calis-box").innerHTML = calChips.join("");
 
     $("#studio-projects-grid").innerHTML = res.recent_projects.length
       ? res.recent_projects.map(renderProjectCard).join("")
-      : `<p class="muted-line">Brak ostatnich plików .3mf.</p>`;
+      : `<p class="muted-line">${pl ? "Brak ostatnich plików .3mf." : "No recent .3mf projects found."}</p>`;
 
     $("#print-queue-list").innerHTML = qRes.items.length
       ? qRes.items
@@ -3721,23 +4574,23 @@ async function loadBambuStudioTab() {
                 <strong>${esc(q.title)}</strong>
                 ${q.client_name ? `<span class="slot-tag manual">👤 ${esc(q.client_name)}</span>` : ""}
                 ${q.night_auto_off ? `<span class="slot-tag">🌙 Auto-Off</span>` : ""}
-                ${q.spool_drying_due ? `<span class="dry-pill due">💧 Wysusz szpulę!</span>` : ""}
+                ${q.spool_drying_due ? `<span class="dry-pill due">💧 ${esc(_t("banner.dry_filament"))}</span>` : ""}
                 <div class="muted-line">
                   ${q.estimated_grams > 0 ? `~<strong>${q.estimated_grams} g</strong> • ` : ""}
-                  ${q.spool_label ? `Rezerwacja: <strong>${esc(q.spool_label)}</strong> • ` : ""}
-                  Źródło: ${esc(q.platform)}
+                  ${q.spool_label ? `${pl ? "Rezerwacja" : "Reserved"}: <strong>${esc(q.spool_label)}</strong> • ` : ""}
+                  ${pl ? "Źródło" : "Source"}: ${esc(q.platform)}
                   ${q.external_url ? `• <a href="${esc(q.external_url)}" target="_blank" class="mw-link">Link ↗</a>` : ""}
                 </div>
               </div>
             </div>
             <div class="btn-row">
-              ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">🚀 Otwórz w Studio</button>` : `<span class="muted-line">Otwarto ✓</span>`}
-              <button class="btn btn-danger-ghost btn-sm" onclick="removeQueueItem(${q.id})">Usuń</button>
+              ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Otwórz w Studio" : "🚀 Open in Studio"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
+              <button class="btn btn-danger-ghost btn-sm" onclick="removeQueueItem(${q.id})">🗑️</button>
             </div>
           </div>`
           )
           .join("")
-      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">📋</div><strong>Kolejka zleceń druku jest pusta</strong><div class="muted-line">Dodaj modele przyciskiem 📋 z Rekomendacji 3D, Wyszukiwarki lub telefonu z Androidem — gramy zostaną automatycznie zarezerwowane na szpuli.</div></div>`;
+      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">📋</div><strong>${esc(_t("studio.queue_empty"))}</strong></div>`;
   } catch (err) {
     toast(`Bambu Studio: ${err.message}`, "error");
   }
@@ -3797,25 +4650,26 @@ async function recalculateQuoteLive() {
     });
     state.lastQuoteResult = res;
     state.lastQuoteShareText = res.share_text;
+    const pl = isPlLang();
     const b = res.breakdown_unit;
     $("#quote-results-box").innerHTML = `
       <div class="quote-tiers">
         <div class="quote-tier-card">
-          <div class="muted-line">🤝 Cena „po koleżeńsku” (dla znajomego)</div>
+          <div class="muted-line">${pl ? "🤝 Cena „po koleżeńsku” (dla znajomego)" : "🤝 Friend / Maker Price"}</div>
           <div class="quote-price-big">${fmtPln(res.friend_total_pln)}</div>
-          <div class="muted-line">${fmtPln(res.friend_unit_pln)} / szt. (zwrot materiału, prądu, zużycia drukarki + mały bufor)</div>
+          <div class="muted-line">${fmtPln(res.friend_unit_pln)} / ${pl ? "szt. (materiał, prąd, zużycie drukarki + bufor)" : "pc (material, power, wear + buffer)"}</div>
         </div>
         <div class="quote-tier-card highlight">
-          <div class="muted-line">💼 Cena dla klienta / komercyjna</div>
+          <div class="muted-line">${pl ? "💼 Cena dla klienta / komercyjna" : "💼 Client / Commercial Price"}</div>
           <div class="quote-price-big">${fmtPln(res.client_total_pln)}</div>
-          <div class="muted-line">${fmtPln(res.client_unit_gross_pln)} / szt. • Czysty zysk: <strong style="color:#4ade80">+${fmtPln(res.estimated_profit_pln)}</strong></div>
+          <div class="muted-line">${fmtPln(res.client_unit_gross_pln)} / ${pl ? "szt. • Czysty zysk" : "pc • Net profit"}: <strong style="color:#4ade80">+${fmtPln(res.estimated_profit_pln)}</strong></div>
         </div>
       </div>
       <div class="spool-sub-grid" style="font-size:0.78rem">
-        <span>Koszt filamentu (+odpad): <strong>${fmtPln(b.filament_pln)}/szt.</strong></span>
-        <span>Koszt prądu (${b.energy_kwh} kWh): <strong>${fmtPln(b.energy_pln)}/szt.</strong></span>
-        <span>Amortyzacja ${esc(state.printerConfig?.model || state.dashboard?.printer_config?.model || resolvePrinterSpec().model || "drukarki")}: <strong>${fmtPln(b.machine_wear_pln)}/szt.</strong></span>
-        <span>Ryzyko odrzutu + obróbka: <strong>${fmtPln(b.risk_buffer_pln + b.labor_pln)}/szt.</strong></span>
+        <span>${pl ? "Koszt filamentu (+odpad)" : "Filament (+purge)"}: <strong>${fmtPln(b.filament_pln)}</strong></span>
+        <span>${pl ? "Koszt prądu" : "Electricity"} (${b.energy_kwh} kWh): <strong>${fmtPln(b.energy_pln)}</strong></span>
+        <span>${pl ? "Amortyzacja" : "Wear"} (${esc(resolvePrinterSpec().model)}): <strong>${fmtPln(b.machine_wear_pln)}</strong></span>
+        <span>${pl ? "Ryzyko + obróbka" : "Risk + labor"}: <strong>${fmtPln(b.risk_buffer_pln + b.labor_pln)}</strong></span>
       </div>
     `;
   } catch (_) {}
@@ -3845,8 +4699,7 @@ async function loadPrints() {
     listBox.innerHTML = `
       <div class="empty-state-box">
         <div class="empty-state-icon">📜</div>
-        <strong>Brak wydruków spełniających kryteria</strong>
-        <div class="muted-line">Połącz drukarkę Bambu Lab po LAN lub pobierz pełną historię zadań z konta Bambu Cloud jednym kliknięciem powyżej.</div>
+        <strong>${esc(_t("prints.empty"))}</strong>
       </div>`;
     return;
   }
@@ -3904,6 +4757,12 @@ window.toggleFavoritePrint = async (printId, fav) => {
 async function loadMaintenanceAndAnalytics() {
   const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api("/api/analytics"), api("/api/orders")]);
   const spec = resolvePrinterSpec();
+  const pl = isPlLang();
+
+  renderFilamentShoppingListCard(
+    an?.filament_shopping_list || state.dashboard?.filament_shopping_list,
+    "analytics-shopping-list-card"
+  );
 
   if (ord && ord.roi) {
     const r = ord.roi;
@@ -3917,7 +4776,7 @@ async function loadMaintenanceAndAnalytics() {
           <div class="log-item">
             <div>
               <strong>💼 ${esc(o.title)} (${o.quantity}×) — 👤 ${esc(o.client_name)}</strong>
-              <div class="muted-line"><strong>${fmtPln(o.price_charged_pln)}</strong> • <strong style="color:#4ade80">+${fmtPln(o.profit_pln)}</strong> • <strong>${esc(o.status.toUpperCase())}</strong></div>
+              <div class="muted-line"><strong>${fmtPln(o.price_charged_pln)}</strong> • <strong style="color:#4ade80">+${fmtPln(o.profit_pln)}</strong> • <strong>${esc(o.status === "rozliczone" ? _t("maint.paid_badge") : o.status.toUpperCase())}</strong></div>
             </div>
             <div class="btn-row">
               ${o.status !== "rozliczone" ? `<button class="btn btn-primary btn-sm" onclick="markOrderPaid(${o.id})">${esc(_t("maint.mark_paid"))}</button>` : `<span class="slot-tag rfid">${esc(_t("maint.paid_badge"))}</span>`}
@@ -3926,7 +4785,7 @@ async function loadMaintenanceAndAnalytics() {
           </div>`
           )
           .join("")
-      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">💼</div><strong>Brak zapisanych zleceń komercyjnych i koleżeńskich</strong><div class="muted-line">Otwórz „💰 Kalkulator wyceny”, oblicz koszt prądu, materiału i amortyzacji, a następnie zapisz zlecenie, aby śledzić zwrot zakupu drukarki (ROI).</div></div>`;
+      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">💼</div><strong>${esc(_t("maint.orders_empty"))}</strong></div>`;
   }
   $("#maint-total-hours-badge").textContent = _t("maint.hours_badge", { model: spec.model, hours: maint.total_hours.toFixed(1) });
   $("#maint-items-grid").innerHTML = maint.items.length
@@ -3934,10 +4793,12 @@ async function loadMaintenanceAndAnalytics() {
         .map((it) => {
           const barCls = it.status === "due" ? "crit" : it.status === "soon" ? "low" : "";
           const stTxt = it.status === "due" ? _t("maint.due_now", { hrs: Math.abs(it.hours_remaining).toFixed(1) }) : _t("maint.in_hours", { hrs: it.hours_remaining.toFixed(1) });
+          const itemName = pl ? it.name : trMaintItemName(it.name);
+          const itemDesc = pl ? it.description : trMaintItemDesc(it.description);
           return `
             <div class="spool-card ${it.status === "due" ? "spool-due" : ""}">
               <div style="display:flex;justify-content:space-between;gap:8px">
-                <div><h3>${esc(it.icon)} ${esc(it.name)}</h3><div class="muted-line">${esc(it.description)}</div></div>
+                <div><h3>${esc(it.icon)} ${esc(itemName)}</h3><div class="muted-line">${esc(itemDesc)}</div></div>
                 <span class="dry-pill ${esc(it.status)}">${it.pct_worn.toFixed(0)}%</span>
               </div>
               <div>
@@ -3950,14 +4811,16 @@ async function loadMaintenanceAndAnalytics() {
             </div>`;
         })
         .join("")
-    : `<div class="empty-state-box" style="padding:20px"><div class="empty-state-icon">🛠️</div><strong>Harmonogram serwisowy pojawi się po dodaniu drukarki</strong><div class="muted-line">Po skonfigurowaniu modelu (np. A1 Mini, P1S, X1C, H2D) BambuSpool automatycznie utworzy listę przeglądów prowadnic, dyszy i stołu PEI.</div></div>`;
+    : `<div class="empty-state-box" style="padding:20px"><div class="empty-state-icon">🛠️</div><strong>${pl ? "Harmonogram serwisowy pojawi się po dodaniu drukarki" : "Maintenance schedule appears once a printer is configured"}</strong></div>`;
 
   $("#maint-logs-list").innerHTML = maint.logs.slice(0, 12).map(
-    (l) => `<div class="log-item"><div><strong>✅ ${esc(l.item_name)}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
+    (l) => `<div class="log-item"><div><strong>✅ ${esc(pl ? l.item_name : trMaintItemName(l.item_name))}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
   ).join("");
 
   const s = an.summary;
-  $("#analytics-summary-line").textContent = `Skuteczność: ${s.success_rate_pct}% • Średnio: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Energia: ${s.energy_kwh} kWh`;
+  $("#analytics-summary-line").textContent = pl
+    ? `Skuteczność: ${s.success_rate_pct}% • Średnio: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Energia: ${s.energy_kwh} kWh`
+    : `Success: ${s.success_rate_pct}% • Avg: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Power: ${s.energy_kwh} kWh`;
   const maxG = Math.max(10, ...an.daily_14d.map((d) => Number(d.grams || 0)));
   $("#chart-daily-bars").innerHTML = an.daily_14d.map((d) => {
     const hPct = Math.max(4, Math.round((Number(d.grams || 0) / maxG) * 100));
@@ -3965,12 +4828,35 @@ async function loadMaintenanceAndAnalytics() {
   }).join("");
 
   $("#chart-materials-list").innerHTML = an.by_material.map(
-    (m) => `<div class="log-item"><div><strong>🧵 ${esc(m.material)}</strong> (${m.count} wydr.)</div><div><strong>${m.grams} g</strong> • <span style="color:#4ade80">${fmtPln(m.cost_pln)}</span></div></div>`
+    (m) => `<div class="log-item"><div><strong>🧵 ${esc(m.material)}</strong> (${m.count})</div><div><strong>${m.grams} g</strong> • <span style="color:#4ade80">${fmtPln(m.cost_pln)}</span></div></div>`
   ).join("");
 
   $("#chart-monthly-list").innerHTML = an.monthly.map(
-    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count} wydr. • ${m.hours}h)</div><strong>${fmtPln(Number(m.filament_pln) + Number(m.energy_pln))}</strong></div>`
+    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count} • ${m.hours}h)</div><strong>${fmtPln(Number(m.filament_pln) + Number(m.energy_pln))}</strong></div>`
   ).join("");
+}
+
+function trMaintItemName(raw) {
+  const s = String(raw || "");
+  if (s.includes("Smarowanie") && s.includes("Y")) return "Lubricate Y-axis guide rails";
+  if (s.includes("Smarowanie") && s.includes("X")) return "Lubricate X-axis rail / rods";
+  if (s.includes("śruby") || s.includes("Z")) return "Clean & grease Z-axis leadscrews";
+  if (s.includes("PEI") || s.includes("płyty")) return "Wash PEI build plate with dish soap";
+  if (s.includes("dyszy") || s.includes("Hotend") || s.includes("głowicy")) return "Inspect hotend, silicone sock & cutter";
+  if (s.includes("ekstrudera")) return "Clean extruder gears & filament sensor";
+  if (s.includes("PTFE") || s.includes("AMS")) return "Check PTFE tubes & AMS hub";
+  return s;
+}
+
+function trMaintItemDesc(raw) {
+  const s = String(raw || "");
+  if (s.includes("oleju") || s.includes("prowadnic")) return "Wipe dust and apply thin Bambu lubricant oil.";
+  if (s.includes("smaru") || s.includes("trapez")) return "Clean old grease and apply fresh lithium/PTFE grease.";
+  if (s.includes("płynem") || s.includes("tłuszcz")) return "Wash with warm water and dish soap for strong adhesion.";
+  if (s.includes("silikon") || s.includes("nożyka")) return "Check nozzle tip wear, silicone sock, and filament cutter.";
+  if (s.includes("radełek")) return "Brush filament dust from extruder gears.";
+  if (s.includes("rurek")) return "Inspect PTFE tube bends and connector resistance.";
+  return s;
 }
 
 window.performMaint = async (itemId) => {
@@ -4126,6 +5012,7 @@ function collectBackupSyncFlagsFromDom() {
 
 function renderBackupsOverviewData(ov) {
   if (!ov) return;
+  const pl = isPlLang();
   state.backupsOverview = ov;
   const dbPath = ov.db_path || ov.database_path || ov.DB_PATH || "";
   const dbSize = ov.db_size_mb ?? ov.size_mb ?? (ov.db_size_bytes ? (Number(ov.db_size_bytes) / (1024 * 1024)).toFixed(2) : "—");
@@ -4134,7 +5021,7 @@ function renderBackupsOverviewData(ov) {
 
   if ($("#backup-db-path")) $("#backup-db-path").textContent = dbPath || "data/bambuspool.db";
   if ($("#backup-db-size")) $("#backup-db-size").textContent = `${dbSize} MB`;
-  if ($("#backup-last-run")) $("#backup-last-run").textContent = lastRun ? fmtDate(lastRun) : "Brak jeszcze automatycznej kopii";
+  if ($("#backup-last-run")) $("#backup-last-run").textContent = lastRun ? fmtDate(lastRun) : pl ? "Brak jeszcze automatycznej kopii" : "No automatic backup yet";
   if ($("#btn-reveal-db-path")) $("#btn-reveal-db-path").dataset.dbPath = dbPath;
 
   // Render detected Cloud & Local folders with checkboxes (strictly honoring t.enabled === false!)
@@ -4142,7 +5029,7 @@ function renderBackupsOverviewData(ov) {
   const targetsGrid = $("#backup-cloud-targets-grid");
   if (targetsGrid) {
     if (!targets.length) {
-      targetsGrid.innerHTML = `<div class="muted-line">Domyślny katalog kopii lokalnych (Dokumenty / data/backups).</div>`;
+      targetsGrid.innerHTML = `<div class="muted-line">${pl ? "Domyślny katalog kopii lokalnych (Dokumenty / data/backups)." : "Default local backup folder (Documents / data/backups)."}</div>`;
     } else {
       targetsGrid.innerHTML = targets
         .map((t) => {
@@ -4152,13 +5039,13 @@ function renderBackupsOverviewData(ov) {
           const avail = Boolean(t.available ?? t.detected ?? t.exists ?? Boolean(tPath));
           const checked = t.enabled !== undefined ? Boolean(t.enabled) : Boolean(t.selected ?? avail);
           const icon = avail ? "🟢" : "⚪";
-          const label = t.label || t.name || tid;
+          const label = trBackupTargetLabel(t.label || t.name || tid);
           return `
             <label class="checkbox-row box-check" style="${avail ? "border-color:rgba(0,174,66,0.4)" : "opacity:0.55"}">
               <input type="checkbox" class="chk-backup-target" data-target-id="${esc(tid)}" data-setting-key="${esc(sKey)}" data-target-path="${esc(tPath)}" ${checked && avail ? "checked" : ""} ${avail ? "" : "disabled"} />
               <div style="min-width:0;flex:1">
                 <div><strong>${icon} ${esc(label)}</strong></div>
-                <div class="muted-line" style="font-size:0.72rem;word-break:break-all">${tPath ? esc(tPath) : "Nie wykryto na tym komputerze"}</div>
+                <div class="muted-line" style="font-size:0.72rem;word-break:break-all">${tPath ? esc(tPath) : pl ? "Nie wykryto na tym komputerze" : "Not detected on this PC"}</div>
               </div>
             </label>`;
         })
@@ -4198,12 +5085,12 @@ function renderBackupsOverviewData(ov) {
                 </div>
                 <div class="btn-row wrap">
                   ${bPath ? `<button type="button" class="btn btn-secondary btn-sm" onclick='revealPathOnDisk(${safePathJs})'>${esc(_t("backup.reveal_file_btn", "📂 Pokaż w Eksploratorze"))}</button>` : ""}
-                  ${bPath ? `<button type="button" class="btn btn-ghost btn-sm" onclick='restoreBackupFromPath(${safePathJs})'>♻️ Przywróć</button>` : ""}
+                  ${bPath ? `<button type="button" class="btn btn-ghost btn-sm" onclick='restoreBackupFromPath(${safePathJs})'>♻️ ${pl ? "Przywróć" : "Restore"}</button>` : ""}
                 </div>
               </div>`;
           })
           .join("")
-      : `<p class="muted-line">Brak utworzonych jeszcze paczek .zip — kliknij przycisk wyżej, aby zapisać pierwszą pełną kopię!</p>`;
+      : `<p class="muted-line">${pl ? "Brak utworzonych jeszcze paczek .zip — kliknij przycisk wyżej, aby zapisać pierwszą pełną kopię!" : "No .zip backup archives created yet — click Create Full Backup above!"}</p>`;
   }
 }
 
@@ -4366,7 +5253,8 @@ window.removePrint = async (printId) => {
 
 async function loadDashboard() {
   try {
-    renderDashboard(await api("/api/dashboard"));
+    const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "pl";
+    renderDashboard(await api(`/api/dashboard?lang=${encodeURIComponent(curLang)}`));
   } catch (_) {}
 }
 
@@ -4404,12 +5292,22 @@ document.addEventListener("DOMContentLoaded", () => {
     window.applyLanguage(initialLang, false);
   }
 
+  populateSort28Selects();
+
   window.addEventListener("bs-lang-changed", () => {
-    if (state.dashboard) renderDashboard(state.dashboard);
-    if (state.recData || state.recAllItems?.length) renderRecommendationsView();
-    if (state.discoverData) {
-      renderLiveContestsStrip(state.discoverData.live_contests || state.discoverData.contests || []);
-      renderDiscoverCuratedIdeas();
+    populateSort28Selects();
+    applyGamificationVisibility(state.gamificationEnabled);
+    loadDashboard();
+    state.dashHeroLoading = false;
+    state.recLoading = false;
+    if (state.discoverData || state.activeTab === "models") {
+      loadDiscoverHub(state.activeDiscoverCat || "hot", false);
+    }
+    if (state.recData || state.recAllItems?.length) {
+      loadPersonalizedRecommendations(1, false);
+      fetchDashboardLiveHeroPicks(false);
+    } else if (state.dashHeroLoadedOnce) {
+      fetchDashboardLiveHeroPicks(false);
     }
     if (state.modelSearchItems?.length && $("#sel-model-platform")?.value !== "bookmarks") {
       renderModelSearchCards(state.modelSearchItems, "—");
@@ -4667,7 +5565,41 @@ window.reopenPrintInStudio = async (printId) => {
     if (viewer3dState.modelId) window.openLibraryModelsInStudio([viewer3dState.modelId]);
   });
 
-  // Dashboard Hero Recommendations & RPG 2.0 + 200+ Recommendation Hub Bindings
+  $("#btn-plate-suggest-fillers")?.addEventListener("click", () => window.loadPlateFillerSuggestions("plate-filler-box"));
+  $("#btn-open-plate-filler-top")?.addEventListener("click", () => window.loadPlateFillerSuggestions("library-filler-standalone-box"));
+
+  const saveGamifAndReorderSettings = async () => {
+    const gamifOn = Boolean($("#chk-gamification-enabled")?.checked ?? true);
+    const leadDays = Math.max(1, Math.min(30, Number($("#inp-reorder-lead-days")?.value || 5)));
+    applyGamificationVisibility(gamifOn);
+    populateSort28Selects();
+    try {
+      await api("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          gamification_enabled: gamifOn,
+          reorder_lead_days: leadDays,
+        }),
+      });
+      toast(
+        isPlLang()
+          ? gamifOn
+            ? `🏆 Grywalizacja RPG MAX włączona • czas dostawy: ${leadDays} dni`
+            : `🛠️ Wyłączono grywalizację — czysty tryb profesjonalny • czas dostawy: ${leadDays} dni`
+          : gamifOn
+          ? `🏆 RPG Gamification MAX enabled • courier lead time: ${leadDays}d`
+          : `🛠️ Gamification disabled — clean pro mode • courier lead time: ${leadDays}d`
+      );
+      await loadDashboard();
+      if (state.recData) loadPersonalizedRecommendations(1, false);
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  };
+  $("#chk-gamification-enabled")?.addEventListener("change", saveGamifAndReorderSettings);
+  $("#btn-save-gamif-reorder")?.addEventListener("click", saveGamifAndReorderSettings);
+
+  // Dashboard Hero Recommendations & RPG MAX + 200+ Recommendation Hub Bindings
   $("#btn-dash-refresh-recs")?.addEventListener("click", () => fetchDashboardLiveHeroPicks(true));
   $("#btn-dash-open-rec-hub")?.addEventListener("click", () => {
     window.switchTab("models");
@@ -4675,9 +5607,20 @@ window.reopenPrintInStudio = async (printId) => {
   });
 
   $("#btn-spin-idea")?.addEventListener("click", () => window.spinIdeaRoulette());
-  $("#btn-toggle-skill-trees")?.addEventListener("click", () => window.toggleSkillTreesPanel());
-  $("#btn-toggle-challenges")?.addEventListener("click", () => window.toggleChallengesPanel());
-  $("#btn-toggle-ranks-ladder")?.addEventListener("click", () => window.toggleRanksLadderPanel());
+  $("#inp-rpg-ch-search")?.addEventListener(
+    "input",
+    debounce((e) => {
+      state.rpgChSearch = e.target.value || "";
+      window.setRpgSubView("challenges");
+    }, 150)
+  );
+  $("#inp-cat-filter")?.addEventListener(
+    "input",
+    debounce((e) => {
+      state.discoverCatSearch = e.target.value || "";
+      renderDiscoverDepartmentsAndCategories();
+    }, 120)
+  );
   $("#btn-toggle-ideas-collapse")?.addEventListener("click", () => {
     state.curatedIdeasExpanded = !state.curatedIdeasExpanded;
     renderDiscoverCuratedIdeas();
@@ -4686,6 +5629,7 @@ window.reopenPrintInStudio = async (printId) => {
   $("#sel-rec-purpose")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
   $("#sel-rec-time")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
   $("#sel-rec-spool")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
+  $("#sel-rec-sort")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
   $("#chk-rec-only-3mf")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
   $("#btn-rec-shuffle")?.addEventListener("click", () => {
     state.recSeed += 1;
@@ -4697,25 +5641,105 @@ window.reopenPrintInStudio = async (printId) => {
     loadPersonalizedRecommendations((state.recPage || 1) + 1, true);
   });
 
+  $("#btn-search-alltime-top")?.addEventListener("click", () => {
+    if ($("#inp-model-query")) $("#inp-model-query").value = "";
+    syncSourcePillsUI("all", false);
+    if ($("#sel-model-sort")) $("#sel-model-sort").value = "downloads";
+    run3DModelSearch(1, false);
+    $("#models-results-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
   $$("#model-sources-bar .source-engine-pill").forEach((pill) =>
     pill.addEventListener("click", () => {
       const plat = pill.dataset.srcPlat || "all";
-      syncSourcePillsUI(plat);
+      const isMultiToggle = plat !== "all" && plat !== "bookmarks";
+      syncSourcePillsUI(plat, isMultiToggle);
       run3DModelSearch(1, false);
     })
   );
 
   $("#sel-model-platform")?.addEventListener("change", (e) => {
-    syncSourcePillsUI(e.target.value);
+    syncSourcePillsUI(e.target.value, false);
     run3DModelSearch(1, false);
   });
 
   $("#sel-model-sort")?.addEventListener("change", () => run3DModelSearch(1, false));
-  $("#chk-filter-only-3mf")?.addEventListener("change", () => run3DModelSearch(1, false));
-  $("#chk-filter-my-spools")?.addEventListener("change", () => run3DModelSearch(1, false));
-  $("#chk-filter-bilingual")?.addEventListener("change", () => run3DModelSearch(1, false));
-  $("#inp-filter-max-g")?.addEventListener("change", () => run3DModelSearch(1, false));
-  $("#inp-filter-max-min")?.addEventListener("change", () => run3DModelSearch(1, false));
+  [
+    "#chk-filter-only-3mf",
+    "#chk-filter-my-spools",
+    "#chk-filter-ams-palette",
+    "#chk-filter-bilingual",
+    "#inp-filter-finish-by",
+    "#inp-filter-min-g",
+    "#inp-filter-max-g",
+    "#inp-filter-min-min",
+    "#inp-filter-max-min",
+    "#inp-filter-max-pln",
+    "#sel-filter-material",
+    "#sel-filter-spool",
+    "#sel-flt-min-rating",
+    "#inp-flt-min-downloads",
+    "#inp-flt-min-likes",
+    "#chk-flt-no-supports",
+    "#chk-flt-no-hardware",
+    "#chk-flt-multicolor",
+    "#chk-flt-singlecolor",
+    "#chk-flt-vasemode",
+    "#chk-flt-fits-bed",
+    "#chk-flt-hide-printed",
+    "#chk-flt-bookmarked",
+    "#chk-flt-can-inspect",
+    "#chk-flt-open-license",
+  ].forEach((sel) => {
+    $(sel)?.addEventListener("change", () => run3DModelSearch(1, false));
+  });
+
+  $$(".js-finish-preset").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const raw = btn.dataset.finishPreset || "";
+      const inp = $("#inp-filter-finish-by");
+      if (!inp) return;
+      if (raw.startsWith("+")) {
+        const addM = Number(raw.slice(1)) || 60;
+        const dt = new Date(Date.now() + addM * 60000);
+        inp.value = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+      } else {
+        inp.value = raw;
+      }
+      $$(".js-finish-preset").forEach((b) => b.classList.toggle("active", b === btn));
+      run3DModelSearch(1, false);
+    })
+  );
+
+  $$(".js-g-preset").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const minG = Number(btn.dataset.minG || 0);
+      const maxG = Number(btn.dataset.maxG || 0);
+      if ($("#inp-filter-min-g")) $("#inp-filter-min-g").value = minG > 0 ? String(minG) : "";
+      if ($("#inp-filter-max-g")) $("#inp-filter-max-g").value = maxG > 0 ? String(maxG) : "";
+      run3DModelSearch(1, false);
+    })
+  );
+
+  $$(".js-m-preset").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const minM = Number(btn.dataset.minM || 0);
+      const maxM = Number(btn.dataset.maxM || 0);
+      if ($("#inp-filter-min-min")) $("#inp-filter-min-min").value = minM > 0 ? String(minM) : "";
+      if ($("#inp-filter-max-min")) $("#inp-filter-max-min").value = maxM > 0 ? String(maxM) : "";
+      run3DModelSearch(1, false);
+    })
+  );
+
+  $$(".js-pln-preset").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const pln = Number(btn.dataset.pln || 0);
+      if ($("#inp-filter-max-pln")) $("#inp-filter-max-pln").value = pln > 0 ? String(pln) : "";
+      run3DModelSearch(1, false);
+    })
+  );
+
+  $("#btn-clear-pro-filters")?.addEventListener("click", () => window.clearAllProFilters());
 
   $("#btn-filter-spool-end")?.addEventListener("click", () => {
     state.spoolEndFilterActive = !state.spoolEndFilterActive;

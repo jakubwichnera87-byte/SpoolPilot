@@ -10,7 +10,7 @@
    Monitors frame-to-frame delta and high-contrast plastic accumulation in the hotend zone.
 4. 2-Frame Temporal Persistence Confirmation (`_consecutive_elevated`):
    Prevents motion-blur false positives while the A1 Mini Y-bed or X-toolhead moves rapidly across a single frame.
-5. Optional Multimodal Google Gemini Vision (`gemini-2.5-flash`):
+5. Optional Multimodal Google Gemini Vision (`gemini-3-flash-preview` + fallback `gemini-3.1-flash-lite`):
    When `gemini_api_key` is configured, performs semantic 3D-printer vision inspection (spaghetti, blob, warping, layer shift).
 + Auto-LED Night Illumination: briefly turns LED on for 2.2s in dark rooms, captures a clear frame, and restores LED!
 """
@@ -35,11 +35,19 @@ from .notifier import emit_notification
 logger = logging.getLogger(__name__)
 
 
+GEMINI_VISION_MODELS = (
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+)
+
+
 class AICameraGuard:
     def __init__(self) -> None:
         self._baseline_gray: Image.Image | None = None
         self._prev_gray: Image.Image | None = None
         self._consecutive_elevated: int = 0
+        self._last_gemini_error: str | None = None
         self.last_result: dict[str, Any] = {
             "checked_at": None,
             "status": "idle",
@@ -50,6 +58,7 @@ class AICameraGuard:
             "confidence": 0.0,
             "summary_pl": "Strażnik AI v2.0 (5-sygnałowy Sobel + CV + Gemini) gotowy do pracy.",
             "photo_url": None,
+            "gemini_error": None,
         }
 
     def reset_session(self) -> None:
@@ -107,15 +116,16 @@ class AICameraGuard:
         spaghetti_score = round(min(99.0, raw_spag), 1)
 
         # Signal 3: Toolhead / Nozzle "Blob of Death" Mass & Contrast Anomaly
+        # (High thresholds avoid false positives from normal A1 Mini X-toolhead travel between 150s snapshots)
         blob_score = 0.0
         if self._baseline_gray is None and is_printing:
             self._baseline_gray = gray.copy()
-        elif self._prev_gray is not None:
+        elif self._prev_gray is not None and is_printing:
             diff = ImageChops.difference(gray, self._prev_gray)
             nozzle_zone = diff.crop((80, 18, 240, 120))
             nz_stat = ImageStat.Stat(nozzle_zone)
-            if nz_stat.stddev[0] > 42.0 and nz_stat.mean[0] > 34.0:
-                blob_score = round(min(95.0, (nz_stat.stddev[0] - 30.0) * 1.6), 1)
+            if nz_stat.stddev[0] > 62.0 and nz_stat.mean[0] > 52.0:
+                blob_score = round(min(95.0, (nz_stat.stddev[0] - 48.0) * 1.35), 1)
 
         self._prev_gray = gray.copy()
 
@@ -154,7 +164,7 @@ class AICameraGuard:
         }
 
     async def _analyze_gemini_vision(self, jpeg_bytes: bytes, api_key: str, layer_info: str = "") -> dict[str, Any] | None:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key.strip()}"
+        self._last_gemini_error = None
         prompt = (
             "Jesteś ekspertem kontroli jakości druku 3D na drukarce Bambu Lab A1 Mini. "
             f"{layer_info} "
@@ -162,36 +172,69 @@ class AICameraGuard:
             "1) 'spaghetti' (splątane cienkie nitki filamentu w powietrzu), "
             "2) 'blob' (oblepiona gorąca głowica / dysza kulą stopionego plastiku), "
             "3) 'warping' (odklejenie rogów lub przewrócenie wydruku na stole PEI). "
+            "Jeśli wydruk wygląda normalnie albo drukarka nie drukuje, zwróć status 'ok' i niskie wyniki (0-15). "
             "Odpowiedz WYŁĄCZNIE czystym JSON-em bez markdownu: "
             '{"status": "ok"|"warning"|"alert", "spaghetti_score": 0-100, "blob_score": 0-100, '
-            '"confidence": 0-100, "summary_pl": "krótki opis po polsku (1 zdanie)"}'
+            '"anomaly_score": 0-100, "summary_pl": "krótki opis po polsku (1 zdanie)"} '
+            "(gdzie anomaly_score to prawdopodobieństwo AWARII 0-100; przy normalnym wydruku anomaly_score <= 15)."
         )
         b64 = base64.b64encode(jpeg_bytes).decode("ascii")
         payload = {
             "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}],
             "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
         }
-        try:
-            async with httpx.AsyncClient(timeout=18.0) as client:
-                resp = await client.post(url, json=payload)
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            parsed = json.loads(text)
-            return {
-                "dark_frame": False,
-                "status": parsed.get("status") or "ok",
-                "engine": "gemini_vision",
-                "spaghetti_score": float(parsed.get("spaghetti_score") or 0.0),
-                "blob_score": float(parsed.get("blob_score") or 0.0),
-                "diagonal_chaos_pct": 0.0,
-                "confidence": float(parsed.get("confidence") or 0.0),
-                "summary_pl": str(parsed.get("summary_pl") or "Analiza Gemini Vision zakończona."),
-            }
-        except Exception as exc:
-            logger.debug("Gemini Vision fallback to local CV v2: %s", exc)
-            return None
+        last_err = None
+        clean_key = api_key.strip()
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            for model_name in GEMINI_VISION_MODELS:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
+                try:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code != 200:
+                        msg = ""
+                        try:
+                            msg = resp.json().get("error", {}).get("message", "")[:140]
+                        except Exception:
+                            msg = resp.text[:140]
+                        last_err = f"HTTP {resp.status_code} ({model_name}): {msg}"
+                        logger.warning("Gemini Vision %s failed: %s", model_name, last_err)
+                        # Stop retrying other models if key itself is invalid/unauthorized
+                        if resp.status_code in (401, 403):
+                            break
+                        continue
+                    data = resp.json()
+                    text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    if text.startswith("```"):
+                        text = text.strip("`").lstrip("json").strip()
+                    parsed = json.loads(text)
+                    self._last_gemini_error = None
+                    spag = float(parsed.get("spaghetti_score") or 0.0)
+                    blob = float(parsed.get("blob_score") or 0.0)
+                    raw_status = str(parsed.get("status") or "ok").lower()
+                    raw_anom = parsed.get("anomaly_score")
+                    # Always store FAILURE/ANOMALY score (0-100) in confidence, never "98% confident it's OK"!
+                    if raw_anom is not None:
+                        anom_score = float(raw_anom)
+                    elif raw_status == "ok":
+                        anom_score = max(spag, blob)
+                    else:
+                        anom_score = max(spag, blob, float(parsed.get("confidence") or 0.0))
+                    return {
+                        "dark_frame": False,
+                        "status": raw_status if raw_status in ("ok", "warning", "alert") else "ok",
+                        "engine": f"gemini_vision ({model_name})",
+                        "spaghetti_score": spag,
+                        "blob_score": blob,
+                        "diagonal_chaos_pct": 0.0,
+                        "confidence": round(min(100.0, max(0.0, anom_score)), 1),
+                        "summary_pl": str(parsed.get("summary_pl") or "Analiza Gemini Vision zakończona."),
+                    }
+                except Exception as exc:
+                    last_err = f"{model_name}: {exc}"
+                    logger.warning("Gemini Vision %s error: %s", model_name, exc)
+                    continue
+        self._last_gemini_error = last_err or "Gemini Vision unavailable"
+        return None
 
     async def inspect_now(self, hub: Any, manual_trigger: bool = False) -> dict[str, Any]:
         conn = await get_db()
@@ -241,10 +284,14 @@ class AICameraGuard:
             )
             if gem_res is not None:
                 result = gem_res
+            elif self._last_gemini_error:
+                result["summary_pl"] = f"{result['summary_pl']} [Gemini API błąd — fallback CV v2: {self._last_gemini_error[:90]}]"
+        else:
+            self._last_gemini_error = None
 
         threshold = float(settings.get("ai_guard_sensitivity") or 72.0)
         conf = float(result["confidence"])
-        if conf >= threshold and (not is_printing or self._consecutive_elevated >= 2 or result["engine"] == "gemini_vision" or conf >= 87.0):
+        if conf >= threshold and (not is_printing or self._consecutive_elevated >= 2 or str(result["engine"]).startswith("gemini_vision") or conf >= 87.0):
             result["status"] = "alert"
 
         ensure_dirs()
@@ -292,6 +339,7 @@ class AICameraGuard:
             "confidence": conf,
             "summary_pl": result["summary_pl"],
             "photo_url": photo_url,
+            "gemini_error": self._last_gemini_error,
         }
 
         if result["status"] == "alert" and is_printing:

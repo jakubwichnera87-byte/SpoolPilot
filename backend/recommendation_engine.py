@@ -29,17 +29,29 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .categories_catalog import (
+    BLUEPRINTS_264,
+    get_blueprints_localized,
+    get_categories_48_localized,
+    get_departments_localized,
+)
 from .model_hub import (
+    _compute_smart_score,
     _enrich_makerworld_items_meta,
+    compute_finish_by_max_minutes,
+    enrich_model_pro_metadata,
     match_model_against_spools,
+    passes_pro_filters_24,
     search_github_3d_repos,
     search_makerworld,
     search_myminifactory,
     search_printables,
     search_smithsonian_3d,
     search_thangs,
+    sort_models_28,
 )
 from .qr_nfc_pricing import calculate_print_quote
+from .rpg_catalog import RPG_RANKS_50, WEEKLY_BOSS_POOL_16, evaluate_rpg_max
 
 logger = logging.getLogger(__name__)
 
@@ -265,8 +277,9 @@ TASTE_THEMES: list[dict[str, Any]] = [
 
 THEME_BY_ID: dict[str, dict[str, Any]] = {t["id"]: t for t in TASTE_THEMES}
 
-# 85 Curated Proven 3D Printing Blueprints across all 10 domains (Offline-ready + 1-click search in 6 databases!)
-EXPANDED_BLUEPRINTS: list[dict[str, Any]] = [
+# Modular 264+ Curated Blueprints across 8 Departments & 48 Thematic Categories!
+EXPANDED_BLUEPRINTS: list[dict[str, Any]] = BLUEPRINTS_264
+_LEGACY_EXPANDED_BLUEPRINTS: list[dict[str, Any]] = [
     # --- 1. AUTOMOTIVE / BMW / GARAGE (10) ---
     {"id": "bp_bmw_clip", "theme": "automotive", "cat": "home", "title": "Zestaw spinek tapicerki i listew drzwiowych BMW E46 / E39 / E90", "grams": 14, "mins": 32, "mat": "PETG", "diff": "Łatwy", "xp": 95, "query": "bmw e46 trim clip interior", "why": "Odporne termicznie spinki z PETG — idealne uzupełnienie po Twojej roletce i klipsach BMW E46!"},
     {"id": "bp_bmw_cup", "theme": "automotive", "cat": "home", "title": "Podwójny uchwyt na kubek + schowek na monety do tunelu środkowego BMW E46", "grams": 74, "mins": 135, "mat": "PETG", "diff": "Średni", "xp": 150, "query": "bmw e46 cup holder center console", "why": "Klasyczny mod wnętrza E46 — czarny matowy/satynowy PETG pasuje fabrycznie do konsoli!"},
@@ -545,16 +558,31 @@ def analyze_user_taste_profile(
         max_score = 1.0
 
     ranked_themes: list[dict[str, Any]] = []
+    en_theme_map = {
+        "automotive": ("Automotive", "Automotive & Garage (BMW / Clips / Mounts)"),
+        "printer_mods": ("Bambu Upgrades", "Printer & AMS Mods (Bambu Lab)"),
+        "mechanical": ("3D Mechanics", "Mechanics, Gears & Print-in-Place"),
+        "kit_cards_models": ("Kit Cards & Models", "Kit Cards, Aviation, Retro PC & Scale Models"),
+        "workshop_org": ("Workshop & Cables", "Workshop, Rugged Boxes & Gridfinity"),
+        "edc_fidgets": ("EDC & Gaming", "EDC Fidgets, Desk & Gaming"),
+        "home_smart": ("Home & Smart-Home", "Home, Kitchen, Vase Mode & Smart-Home"),
+        "flexi_art": ("Flexi & DUMMY 13", "Articulated Flexi, Figures & DUMMY 13"),
+        "high_roi": ("High-ROI Sales", "High-ROI Bestsellers & WOW Gifts"),
+        "calibration_pro": ("Calibration", "0.1mm Calibration, Tolerances & Swatches"),
+    }
     for t in TASTE_THEMES:
         tid = t["id"]
         raw_sc = theme_scores[tid]
         affinity_pct = int(min(100, round((raw_sc / max_score) * 100))) if raw_sc > 0 else 0
+        en_short, en_lbl = en_theme_map.get(tid, (t["short"], t["label"]))
         ranked_themes.append(
             {
                 "id": tid,
                 "icon": t["icon"],
                 "label": t["label"],
                 "short": t["short"],
+                "label_en": en_lbl,
+                "short_en": en_short,
                 "score": round(raw_sc, 1),
                 "affinity_pct": affinity_pct,
                 "pinned": tid in pinned_ids,
@@ -634,8 +662,31 @@ def evaluate_rpg_gamification(
     motogodziny: float,
     bookmarks_count: int = 0,
     library_count: int = 0,
+    gamification_enabled: bool = True,
+    lang: str = "pl",
 ) -> dict[str, Any]:
-    """Computes full RPG Gamification 2.0: 10 Ranks, 4 Skill Trees (16 nodes), 12 Quests, Streak & Weekly Boss!"""
+    """Delegates to modular RPG MAX (50 Ranks/10 Leagues, 16×6=96 Skills, 60 Challenges, 16 Bosses, 12 Badges, Zero-Waste Bounty)."""
+    return evaluate_rpg_max(
+        prints=prints,
+        spools=spools,
+        orders=orders,
+        motogodziny=motogodziny,
+        bookmarks_count=bookmarks_count,
+        library_count=library_count,
+        gamification_enabled=gamification_enabled,
+        lang=lang,
+    )
+
+
+def _legacy_evaluate_rpg_gamification_unused(
+    prints: list[dict[str, Any]],
+    spools: list[dict[str, Any]],
+    orders: list[dict[str, Any]],
+    motogodziny: float,
+    bookmarks_count: int = 0,
+    library_count: int = 0,
+) -> dict[str, Any]:
+    """Legacy wrapper retained only for reference."""
     completed = [
         p for p in prints
         if p.get("status") == "completed" and not _is_calibration_auto_gcode(str(p.get("title") or ""))
@@ -932,6 +983,8 @@ def _decorate_recommendation_item(
     energy_rate_kwh: float = 1.15,
     avg_watts: float = 95.0,
     bookmarked_keys: set[tuple[str, str]] | None = None,
+    gamification_enabled: bool = True,
+    printer_bed_mm: tuple[int, int, int] = (180, 180, 180),
 ) -> dict[str, Any]:
     out = dict(item)
     match_model_against_spools(
@@ -964,7 +1017,6 @@ def _decorate_recommendation_item(
     out["model_key"] = f"{plat}:{eid}"
     out["is_bookmarked"] = bool(bookmarked_keys and (plat, eid) in bookmarked_keys)
     out["bookmarked"] = out["is_bookmarked"]
-    # Provide unified aliases so BOTH PC and Android cards show full metrics seamlessly
     out["weight_grams"] = round(est_g, 1) if est_g > 0 else 0.0
     out["grams"] = out["weight_grams"]
     out["print_minutes"] = est_min
@@ -973,7 +1025,15 @@ def _decorate_recommendation_item(
     out["rec_lane"] = lane_id
     out["reason_pl"] = reason_pl
     out["reason_badge"] = reason_badge
-    out["xp_reward"] = int(xp_reward)
+    out["xp_reward"] = int(xp_reward) if gamification_enabled else 0
+    out["smart_score"] = _compute_smart_score(out, 0)
+    enrich_model_pro_metadata(
+        out,
+        spools,
+        printer_bed_mm=printer_bed_mm,
+        warmup_minutes=12,
+        gamification_enabled=gamification_enabled,
+    )
     return out
 
 
@@ -985,32 +1045,46 @@ def build_offline_curated_recommendations(
     preferred_themes_csv: str = "",
     dismissed_keys: set[str] | None = None,
     default_cost_kg: float = 60.0,
+    gamification_enabled: bool = True,
+    lang: str = "pl",
 ) -> dict[str, Any]:
-    """Zero-network personalized Blueprint & RPG snapshot (85 Blueprints, embedded in Dashboard & Mobile Seed!)."""
+    """Zero-network personalized Blueprint & RPG MAX snapshot (264 Blueprints, embedded in Dashboard & Mobile Seed!)."""
+    is_pl = (lang or "pl").strip().lower().startswith("pl")
     dismissed = dismissed_keys or set()
     taste = analyze_user_taste_profile(prints, spools, preferred_themes_csv=preferred_themes_csv)
-    rpg = evaluate_rpg_gamification(prints, spools, orders, motogodziny)
+    rpg = evaluate_rpg_gamification(
+        prints, spools, orders, motogodziny, gamification_enabled=gamification_enabled, lang=lang
+    )
+
+    if not is_pl:
+        for lst_k in ("top_themes", "all_themes", "unexplored_themes"):
+            for th_obj in taste.get(lst_k, []):
+                if th_obj.get("short_en"):
+                    th_obj["short"] = th_obj["short_en"]
+                if th_obj.get("label_en"):
+                    th_obj["label"] = th_obj["label_en"]
 
     printed_norms = taste["_already_printed_norms"]
     printed_tokens = taste["_already_printed_tokens"]
     top_theme_ids = {t["id"]: idx for idx, t in enumerate(taste["top_themes"])}
+    localized_bps = get_blueprints_localized(lang)
 
     enriched_bps: list[dict[str, Any]] = []
-    for bp in EXPANDED_BLUEPRINTS:
+    for bp in localized_bps:
         if _already_printed_or_dismissed(bp["title"], "blueprint", bp["id"], printed_norms, printed_tokens, dismissed):
             continue
-        want_mat = bp["mat"].upper()
+        want_mat = bp["mat"].upper().split()[0]
         match_sp = next(
             (
                 s for s in spools
-                if (s.get("material") or "").upper() == want_mat
+                if (s.get("material") or "").upper().split()[0] == want_mat
                 and s.get("assigned_slots")
                 and float(s.get("remaining_g") or 0) >= bp["grams"]
             ),
             next(
                 (
                     s for s in spools
-                    if (s.get("material") or "").upper() == want_mat
+                    if (s.get("material") or "").upper().split()[0] == want_mat
                     and float(s.get("remaining_g") or 0) >= bp["grams"]
                 ),
                 None,
@@ -1021,11 +1095,23 @@ def build_offline_curated_recommendations(
         t_info = THEME_BY_ID.get(bp["theme"], TASTE_THEMES[0])
         ex_list = next((x["examples"] for x in taste["all_themes"] if x["id"] == bp["theme"]), [])
         if ex_list:
-            reason_txt = f"{t_info['icon']} Bo drukowałeś: {ex_list[0][:38]}"
+            reason_txt = (
+                f"{t_info['icon']} Bo drukowałeś: {ex_list[0][:38]}"
+                if is_pl
+                else f"{t_info['icon']} Because you printed: {ex_list[0][:38]}"
+            )
         elif bp["theme"] in taste["pinned_themes"]:
-            reason_txt = f"📌 Twój ulubiony temat: {t_info['short']}"
+            reason_txt = (
+                f"📌 Twój ulubiony temat: {t_info['short']}"
+                if is_pl
+                else f"📌 Pinned theme: {bp.get('category_label') or t_info['id']}"
+            )
         else:
-            reason_txt = f"🧭 Polecany projekt: {t_info['short']}"
+            reason_txt = (
+                f"🧭 Polecany projekt: {t_info['short']}"
+                if is_pl
+                else f"🧭 Recommended: {bp.get('category_label') or t_info['id']}"
+            )
 
         rank_boost = (12 - top_theme_ids[bp["theme"]] * 2) if bp["theme"] in top_theme_ids else 1
         if match_sp and match_sp.get("assigned_slots"):
@@ -1034,7 +1120,8 @@ def build_offline_curated_recommendations(
         enriched_bps.append(
             {
                 **bp,
-                "theme_label": t_info["short"],
+                "xp": int(bp["xp"]) if gamification_enabled else 0,
+                "theme_label": t_info["short"] if is_pl else (bp.get("dept_label") or t_info["id"]),
                 "theme_icon": t_info["icon"],
                 "reason_pl": reason_txt,
                 "estimated_cost_pln": self_pln,
@@ -1056,6 +1143,8 @@ def build_offline_curated_recommendations(
         "gamification": rpg,
         "smart_blueprints": enriched_bps,
         "top_picks_instant": enriched_bps[:16],
+        "departments": get_departments_localized(lang),
+        "categories_48": get_categories_48_localized(lang, include_hot=False),
     }
 
 
@@ -1074,20 +1163,53 @@ async def get_personalized_recommendations(
     time_mode: str = "auto",
     spool_id: int = 0,
     only_3mf: bool = False,
+    sort: str = "smart",
+    only_my_spools: bool = False,
+    match_ams_palette: bool = False,
+    spool_killer_mode: bool = False,
+    material: str = "",
+    min_grams: float = 0.0,
+    max_grams: float = 0.0,
+    min_minutes: int = 0,
+    max_minutes: int = 0,
+    finish_by_hhmm: str = "",
+    max_cost_pln: float = 0.0,
+    no_supports: bool = False,
+    no_hardware: bool = False,
+    multicolor_only: bool = False,
+    single_color_only: bool = False,
+    vase_mode_only: bool = False,
+    fits_active_bed: bool = False,
+    only_bookmarked: bool = False,
+    can_inspect_only: bool = False,
+    min_rating: float = 0.0,
+    min_downloads: int = 0,
+    min_likes: int = 0,
+    open_license_only: bool = False,
+    gamification_enabled: bool = True,
+    lang: str = "pl",
     page: int = 1,
     seed: int = 0,
     default_cost_kg: float = 60.0,
     energy_rate_kwh: float = 1.15,
     avg_watts: float = 95.0,
     printer_model: str = "A1 Mini",
+    printer_bed_mm: tuple[int, int, int] = (180, 180, 180),
 ) -> dict[str, Any]:
-    """Delivers 180–280+ unique live personalized 3D models per page across 8 smart lanes + infinite pagination!"""
+    """Delivers 180–280+ unique live personalized 3D models per page across 8 smart lanes + 24 filters + 28 sorts!"""
+    is_pl = (lang or "pl").strip().lower().startswith("pl")
     bookmarks = bookmarks or []
     library_items = library_items or []
     dismissed = dismissed_keys or set()
     page = max(1, int(page or 1))
     rng_idx = max(0, int(seed)) + (page - 1) * 2
     api_page = ((page - 1) // 2) + 1
+
+    eff_max_minutes = int(max_minutes or 0)
+    if finish_by_hhmm:
+        fb_m = compute_finish_by_max_minutes(finish_by_hhmm, warmup_minutes=12)
+        if fb_m > 0:
+            eff_max_minutes = min(eff_max_minutes, fb_m) if eff_max_minutes > 0 else fb_m
 
     bm_keys = {(str(b.get("platform") or ""), str(b.get("external_id") or b.get("id") or "")) for b in bookmarks}
 
@@ -1105,7 +1227,17 @@ async def get_personalized_recommendations(
         motogodziny=motogodziny,
         bookmarks_count=len(bookmarks),
         library_count=len(library_items),
+        gamification_enabled=gamification_enabled,
+        lang=lang,
     )
+
+    if not is_pl:
+        for lst_k in ("top_themes", "all_themes", "unexplored_themes"):
+            for th_obj in taste.get(lst_k, []):
+                if th_obj.get("short_en"):
+                    th_obj["short"] = th_obj["short_en"]
+                if th_obj.get("label_en"):
+                    th_obj["label"] = th_obj["label_en"]
 
     printed_norms = taste["_already_printed_norms"]
     printed_tokens = taste["_already_printed_tokens"]
@@ -1127,27 +1259,36 @@ async def get_personalized_recommendations(
         else:
             effective_time_mode = "evening_90m"
 
+    is_pl = (lang or "pl").strip().lower().startswith("pl")
+    if not is_pl:
+        for lst_k in ("top_themes", "all_themes", "unexplored_themes"):
+            for th_obj in taste.get(lst_k, []):
+                if th_obj.get("short_en"):
+                    th_obj["short"] = th_obj["short_en"]
+                if th_obj.get("label_en"):
+                    th_obj["label"] = th_obj["label_en"]
+
     time_configs: dict[str, tuple[str, list[str], int, int]] = {
         "sprint_45m": (
-            "⚡ Szybki Sprint (< 45 min)",
+            "⚡ Szybki Sprint (< 45 min)" if is_pl else "⚡ Quick Sprint (< 45 min)",
             ["quick print useful clip holder", "mini gadget keychain tool", "fast print cable organizer"],
             0,
             50,
         ),
         "evening_90m": (
-            "☕ Wieczorny Projekt (45–120 min)",
+            "☕ Wieczorny Projekt (45–120 min)" if is_pl else "☕ Evening Build (45–120 min)",
             ["desk gadget print in place", "phone headphone stand organizer", "clever home tool holder"],
             20,
             145,
         ),
         "afternoon_2h": (
-            "🌤️ Popołudniowy Wydruk (1–3 godz.)",
+            "🌤️ Popołudniowy Wydruk (1–3 godz.)" if is_pl else "🌤️ Afternoon Build (1–3h)",
             ["functional workshop organizer stand", "gridfinity storage bin holder", "modern planter desk lamp"],
             30,
             210,
         ),
         "night_marathon": (
-            "🌙 Nocny Maraton (Drukuj gdy śpisz!)",
+            "🌙 Nocny Maraton (Drukuj gdy śpisz!)" if is_pl else "🌙 Overnight Marathon (Print While You Sleep!)",
             ["rugged box organizer large", "gridfinity tool station drawer", "articulated dragon dummy 13 armor"],
             75,
             960,
@@ -1159,14 +1300,14 @@ async def get_personalized_recommendations(
     q_time = time_queries[rng_idx % len(time_queries)]
 
     purpose_map: dict[str, tuple[str, list[str]]] = {
-        "car_auto": ("🚗 Do Samochodu & Garażu", THEME_BY_ID["automotive"]["queries"]),
-        "printer_upgrade": ("🟢 Ulepszenie Drukarki & AMS", THEME_BY_ID["printer_mods"]["queries"]),
-        "workshop": ("🧰 Warsztat, Pudełka & Gridfinity", THEME_BY_ID["workshop_org"]["queries"]),
-        "mechanical": ("⚙️ Ruchoma Mechanika & Przekładnie", THEME_BY_ID["mechanical"]["queries"]),
-        "kit_cards": ("✈️ Kit Cards & Modele Składane", THEME_BY_ID["kit_cards_models"]["queries"]),
-        "gift": ("🎁 Efektowny Prezent WOW", ["articulated crystal dragon", "labyrinth puzzle gift box", "infinity cube print in place", "low poly animal sculpture"]),
-        "sell_roi": ("💰 Hity Sprzedażowe ROI", THEME_BY_ID["high_roi"]["queries"]),
-        "fun_flexi": ("🎮 Fidgety EDC & DUMMY 13", ["dummy 13 action figure", "fidget slider clicker", "articulated flexi octopus", "gyroscope spinner edc"]),
+        "car_auto": ("🚗 Do Samochodu & Garażu" if is_pl else "🚗 Car & Garage", THEME_BY_ID["automotive"]["queries"]),
+        "printer_upgrade": ("🟢 Ulepszenie Drukarki & AMS" if is_pl else "🟢 Printer & AMS Mods", THEME_BY_ID["printer_mods"]["queries"]),
+        "workshop": ("🧰 Warsztat, Pudełka & Gridfinity" if is_pl else "🧰 Workshop, Boxes & Gridfinity", THEME_BY_ID["workshop_org"]["queries"]),
+        "mechanical": ("⚙️ Ruchoma Mechanika & Przekładnie" if is_pl else "⚙️ Print-in-Place Mechanics & Gears", THEME_BY_ID["mechanical"]["queries"]),
+        "kit_cards": ("✈️ Kit Cards & Modele Składane" if is_pl else "✈️ Kit Cards & Scale Models", THEME_BY_ID["kit_cards_models"]["queries"]),
+        "gift": ("🎁 Efektowny Prezent WOW" if is_pl else "🎁 WOW Gift Ideas", ["articulated crystal dragon", "labyrinth puzzle gift box", "infinity cube print in place", "low poly animal sculpture"]),
+        "sell_roi": ("💰 Hity Sprzedażowe ROI" if is_pl else "💰 High-ROI Bestsellers", THEME_BY_ID["high_roi"]["queries"]),
+        "fun_flexi": ("🎮 Fidgety EDC & DUMMY 13" if is_pl else "🎮 EDC Fidgets & DUMMY 13", ["dummy 13 action figure", "fidget slider clicker", "articulated flexi octopus", "gyroscope spinner edc"]),
     }
 
     top_themes_list = taste["top_themes"]
@@ -1209,23 +1350,35 @@ async def get_personalized_recommendations(
             q_spool = ["functional bracket hook clamp", "car workshop organizer holder"][rng_idx % 2]
         else:
             q_spool = ["kit card stand gadget organizer", "print in place desk accessory"][rng_idx % 2]
-        spool_lane_reason = f"🧵 Pod wybraną szpulę #{selected_spool['id']} {sp_mat} {selected_spool['color_name']} ({sp_rem:.0f}g)"
+        spool_lane_reason = (
+            f"🧵 Pod wybraną szpulę #{selected_spool['id']} {sp_mat} {selected_spool['color_name']} ({sp_rem:.0f}g)"
+            if is_pl
+            else f"🧵 Matched to spool #{selected_spool['id']} {sp_mat} {selected_spool['color_name']} ({sp_rem:.0f}g)"
+        )
     elif low_spool and float(low_spool.get("remaining_g") or 9999) <= 340:
         q_spool = [
             "filament clip cable holder keychain",
             "pocket phone stand edc mini",
             "kit card airplane car mini",
         ][rng_idx % 3]
-        spool_lane_reason = f"🧵 Pod szpulę #{low_spool['id']} {low_spool['material']} {low_spool['color_name']} ({low_spool['remaining_g']:.0f}g)"
+        spool_lane_reason = (
+            f"🧵 Pod szpulę #{low_spool['id']} {low_spool['material']} {low_spool['color_name']} ({low_spool['remaining_g']:.0f}g)"
+            if is_pl
+            else f"🧵 Ideal for spool #{low_spool['id']} {low_spool['material']} {low_spool['color_name']} ({low_spool['remaining_g']:.0f}g)"
+        )
     elif distinct_mounted_colors >= 3:
         q_spool = "multicolor ams coaster sign kit card"
-        spool_lane_reason = f"🎨 Wykorzystuje Twoje {distinct_mounted_colors} kolory w AMS!"
+        spool_lane_reason = (
+            f"🎨 Wykorzystuje Twoje {distinct_mounted_colors} kolory w AMS!"
+            if is_pl
+            else f"🎨 Uses your {distinct_mounted_colors} loaded AMS colors!"
+        )
     elif has_petg_mounted:
         q_spool = "functional workshop clamp car holder"
-        spool_lane_reason = "🛡️ Pod załadowany w AMS wytrzymały PETG"
+        spool_lane_reason = "🛡️ Pod załadowany w AMS wytrzymały PETG" if is_pl else "🛡️ Tailored for your loaded tough PETG"
     else:
         q_spool = "print in place desk gadget"
-        spool_lane_reason = "🧵 Dopasowane do Twoich załadowanych szpul"
+        spool_lane_reason = "🧵 Dopasowane do Twoich załadowanych szpul" if is_pl else "🧵 Matched to your loaded spools"
 
     q_mech = THEME_BY_ID["mechanical"]["queries"][(rng_idx + 2) % len(THEME_BY_ID["mechanical"]["queries"])]
     q_roi = THEME_BY_ID["high_roi"]["queries"][rng_idx % len(THEME_BY_ID["high_roi"]["queries"])]
@@ -1312,110 +1465,189 @@ async def get_personalized_recommendations(
                 energy_rate_kwh=energy_rate_kwh,
                 avg_watts=avg_watts,
                 bookmarked_keys=bm_keys,
+                gamification_enabled=gamification_enabled,
+                printer_bed_mm=printer_bed_mm,
             )
+            if not passes_pro_filters_24(
+                dec,
+                only_3mf=only_3mf,
+                only_my_spools=only_my_spools,
+                match_ams_palette=match_ams_palette,
+                spool_killer_mode=spool_killer_mode,
+                spool_id=spool_id,
+                selected_spool=selected_spool,
+                material=material,
+                min_grams=min_grams,
+                max_grams=max_grams,
+                min_minutes=min_minutes,
+                max_minutes=eff_max_minutes,
+                max_cost_pln=max_cost_pln,
+                no_supports=no_supports,
+                no_hardware=no_hardware,
+                multicolor_only=multicolor_only,
+                single_color_only=single_color_only,
+                vase_mode_only=vase_mode_only,
+                fits_active_bed=fits_active_bed,
+                only_bookmarked=only_bookmarked,
+                can_inspect_only=can_inspect_only,
+                min_rating=min_rating,
+                min_downloads=min_downloads,
+                min_likes=min_likes,
+                open_license_only=open_license_only,
+            ):
+                seen_global.discard(gkey)
+                continue
             out.append(dec)
             if len(out) >= max_items:
                 break
         return out
 
-    t1_ex = top_themes_list[0]["examples"][0][:34] if (top_themes_list and top_themes_list[0]["examples"]) else top_t1["short"]
-    t2_ex = top_themes_list[1]["examples"][0][:34] if (len(top_themes_list) > 1 and top_themes_list[1]["examples"]) else top_t2["short"]
-    t3_ex = top_themes_list[2]["examples"][0][:34] if (len(top_themes_list) > 2 and top_themes_list[2]["examples"]) else top_t3["short"]
-    t4_ex = top_themes_list[3]["examples"][0][:34] if (len(top_themes_list) > 3 and top_themes_list[3]["examples"]) else top_t4["short"]
+    t1_short = top_t1["short"] if is_pl else (top_themes_list[0].get("short") if top_themes_list else "Bambu Mods")
+    t2_short = top_t2["short"] if is_pl else (top_themes_list[1].get("short") if len(top_themes_list) > 1 else "Workshop")
+    t3_short = top_t3["short"] if is_pl else (top_themes_list[2].get("short") if len(top_themes_list) > 2 else "Kit Cards")
+    t4_short = top_t4["short"] if is_pl else (top_themes_list[3].get("short") if len(top_themes_list) > 3 else "Automotive")
+    ux1_lbl = unexp_t1["label"] if is_pl else (taste["unexplored_themes"][0].get("label") if taste["unexplored_themes"] else "Flexi & DUMMY 13")
+    ux2_lbl = unexp_t2["label"] if is_pl else (taste["unexplored_themes"][1].get("label") if len(taste["unexplored_themes"]) > 1 else "High-ROI Sales")
+    ux1_short = unexp_t1["short"] if is_pl else (taste["unexplored_themes"][0].get("short") if taste["unexplored_themes"] else "Flexi")
+    ux2_short = unexp_t2["short"] if is_pl else (taste["unexplored_themes"][1].get("short") if len(taste["unexplored_themes"]) > 1 else "High-ROI")
 
-    fy_reason_1 = f"🎯 Kreator: {purpose_map[purpose][0]}" if purpose in purpose_map else f"{top_t1['icon']} W Twoim stylu (po: {t1_ex})"
-    fy_reason_2 = f"{top_t2['icon']} Pasuje do Twoich wydruków ({t2_ex})"
-    rec_reason_1 = f"{top_t3['icon']} Zainspirowane ostatnim: {t3_ex}"
-    rec_reason_2 = f"{top_t4['icon']} Rozwinięcie serii: {t4_ex}"
+    t1_ex = top_themes_list[0]["examples"][0][:34] if (top_themes_list and top_themes_list[0]["examples"]) else t1_short
+    t2_ex = top_themes_list[1]["examples"][0][:34] if (len(top_themes_list) > 1 and top_themes_list[1]["examples"]) else t2_short
+    t3_ex = top_themes_list[2]["examples"][0][:34] if (len(top_themes_list) > 2 and top_themes_list[2]["examples"]) else t3_short
+    t4_ex = top_themes_list[3]["examples"][0][:34] if (len(top_themes_list) > 3 and top_themes_list[3]["examples"]) else t4_short
 
+    fy_reason_1 = (
+        (f"🎯 Kreator: {purpose_map[purpose][0]}" if is_pl else f"🎯 Goal: {purpose_map[purpose][0]}")
+        if purpose in purpose_map
+        else (f"{top_t1['icon']} W Twoim stylu (po: {t1_ex})" if is_pl else f"{top_t1['icon']} In your style (after: {t1_ex})")
+    )
+    fy_reason_2 = f"{top_t2['icon']} Pasuje do Twoich wydruków ({t2_ex})" if is_pl else f"{top_t2['icon']} Matches your prints ({t2_ex})"
+    rec_reason_1 = f"{top_t3['icon']} Zainspirowane ostatnim: {t3_ex}" if is_pl else f"{top_t3['icon']} Inspired by recent: {t3_ex}"
+    rec_reason_2 = f"{top_t4['icon']} Rozwinięcie serii: {t4_ex}" if is_pl else f"{top_t4['icon']} Continue series: {t4_ex}"
+
+    b_style = "🧬 Twój Styl" if is_pl else "🧬 Your Style"
+    b_recent = "Po Ostatnich" if is_pl else "Recent Series"
     lane_for_you = (
-        _collect_lane(fy1_raw, "for_you", fy_reason_1, "🧬 Twój Styl", 145, max_items=28)
-        + _collect_lane(fy2_raw, "for_you", fy_reason_2, "🧬 Twój Styl", 140, max_items=24)
+        _collect_lane(fy1_raw, "for_you", fy_reason_1, b_style, 145, max_items=28)
+        + _collect_lane(fy2_raw, "for_you", fy_reason_2, b_style, 140, max_items=24)
     )
     lane_recent = (
-        _collect_lane(rec1_raw, "recent_inspired", rec_reason_1, f"{top_t3['icon']} Po Ostatnich", 150, max_items=24)
-        + _collect_lane(rec2_raw, "recent_inspired", rec_reason_2, f"{top_t4['icon']} Po Ostatnich", 150, max_items=24)
+        _collect_lane(rec1_raw, "recent_inspired", rec_reason_1, f"{top_t3['icon']} {b_recent}", 150, max_items=24)
+        + _collect_lane(rec2_raw, "recent_inspired", rec_reason_2, f"{top_t4['icon']} {b_recent}", 150, max_items=24)
     )
     lane_quests = (
-        _collect_lane(q1_raw, "xp_quests", f"🏆 Misja: {top_quest['title']} (+{top_quest['xp']} XP)", f"🏆 +{top_quest['xp']} XP", int(top_quest.get("xp") or 180), max_items=22)
-        + _collect_lane(q2_raw, "xp_quests", f"👑 Wyzwanie: {second_quest.get('title', 'Boss Print')[:42]}", "👑 Boss / Quest", int(second_quest.get("xp") or second_quest.get("xp_bonus") or 250), max_items=18)
+        _collect_lane(
+            q1_raw, "xp_quests",
+            f"🏆 {'Misja' if is_pl else 'Quest'}: {top_quest['title']} (+{top_quest['xp']} XP)",
+            f"🏆 +{top_quest['xp']} XP", int(top_quest.get("xp") or 180), max_items=22
+        )
+        + _collect_lane(
+            q2_raw, "xp_quests",
+            f"👑 {'Wyzwanie' if is_pl else 'Challenge'}: {second_quest.get('title', 'Boss Print')[:42]}",
+            "👑 Boss / Quest", int(second_quest.get("xp") or second_quest.get("xp_bonus") or 250), max_items=18
+        )
     )
     max_g_spool = float(selected_spool["remaining_g"]) if selected_spool else 0.0
     lane_spools = _collect_lane(
-        sp_raw, "spool_match", spool_lane_reason, "🧵 Pod Twoje Szpule", 135, max_items=34, max_grams_cap=max_g_spool
+        sp_raw, "spool_match", spool_lane_reason,
+        "🧵 Pod Twoje Szpule" if is_pl else "🧵 Spool Match", 135, max_items=34, max_grams_cap=max_g_spool
     )
     lane_time = _collect_lane(
-        tm_raw, "time_fit", f"{time_label}", "⏱️ Na Teraz", 130, max_items=34, min_mins=min_mins_pref, max_mins=max_mins_pref
+        tm_raw, "time_fit", f"{time_label}",
+        "⏱️ Na Teraz" if is_pl else "⏱️ Right Now", 130, max_items=34, min_mins=min_mins_pref, max_mins=max_mins_pref
     )
     lane_mech = _collect_lane(
-        mech_raw, "mechanical_pip", "⚙️ Ruchoma Mechanika, Przekładnie & EDC", "⚙️ Print-in-Place", 160, max_items=32
+        mech_raw, "mechanical_pip",
+        "⚙️ Ruchoma Mechanika, Przekładnie & EDC" if is_pl else "⚙️ Moving Mechanics, Gears & EDC",
+        "⚙️ Print-in-Place", 160, max_items=32
     )
     lane_roi = _collect_lane(
-        roi_raw, "high_roi", "💰 Wysoka wartość rynkowa & Efekt WOW", "💰 Hit ROI / Prezent", 175, max_items=30
+        roi_raw, "high_roi",
+        "💰 Wysoka wartość rynkowa & Efekt WOW" if is_pl else "💰 High Market Value & WOW Factor",
+        "💰 Hit ROI / Prezent" if is_pl else "💰 High ROI / Gift", 175, max_items=30
     )
     lane_explore = (
-        _collect_lane(exp1_raw, "explore_new", f"🧭 Odkryj: {unexp_t1['label']}", f"{unexp_t1['icon']} Nowy Horyzont", 170, max_items=22)
-        + _collect_lane(exp2_raw, "explore_new", f"🧭 Spróbuj: {unexp_t2['label']}", f"{unexp_t2['icon']} Nowy Horyzont", 165, max_items=18)
+        _collect_lane(
+            exp1_raw, "explore_new",
+            f"🧭 {'Odkryj' if is_pl else 'Explore'}: {ux1_lbl}",
+            f"{unexp_t1['icon']} {'Nowy Horyzont' if is_pl else 'New Horizon'}", 170, max_items=22
+        )
+        + _collect_lane(
+            exp2_raw, "explore_new",
+            f"🧭 {'Spróbuj' if is_pl else 'Try'}: {ux2_lbl}",
+            f"{unexp_t2['icon']} {'Nowy Horyzont' if is_pl else 'New Horizon'}", 165, max_items=18
+        )
     )
 
     lanes = [
         {
             "id": "for_you",
             "icon": "🧬",
-            "title": "W Twoim Stylu — Główny Profil Gustu",
-            "subtitle": f"Wybrane na podstawie {taste['analyzed_prints_count']} Twoich wydruków (automatycznie odfiltrowano już wydrukowane!)",
+            "title": "W Twoim Stylu — Główny Profil Gustu" if is_pl else "In Your Style — Personal Taste Profile",
+            "subtitle": (
+                f"Wybrane na podstawie {taste['analyzed_prints_count']} Twoich wydruków (automatycznie odfiltrowano już wydrukowane!)"
+                if is_pl
+                else f"Tailored from your {taste['analyzed_prints_count']} prints (already-printed models filtered out automatically!)"
+            ),
             "items": lane_for_you,
         },
         {
             "id": "recent_inspired",
             "icon": "🚀",
-            "title": f"Kontynuuj Swoje Ostatnie Serie ({top_t3['short']} & {top_t4['short']})",
-            "subtitle": f"Na bazie Twoich najnowszych wydruków: {', '.join(taste['recent_anchors'][:3]) or 'Ostatnie projekty'}",
+            "title": f"Kontynuuj Swoje Ostatnie Serie ({t3_short} & {t4_short})" if is_pl else f"Continue Your Recent Series ({t3_short} & {t4_short})",
+            "subtitle": (
+                f"Na bazie Twoich najnowszych wydruków: {', '.join(taste['recent_anchors'][:3]) or 'Ostatnie projekty'}"
+                if is_pl
+                else f"Based on your latest prints: {', '.join(taste['recent_anchors'][:3]) or 'Recent projects'}"
+            ),
             "items": lane_recent,
         },
         {
             "id": "xp_quests",
             "icon": "🏆",
-            "title": f"Misje Szybkiego Awansu & Boss Tygodnia (+{top_quest['xp']}–350 XP)",
-            "subtitle": "Wydrukuj dowolny model z tego toru, aby wbić kolejną odznakę i poziom rangi!",
+            "title": f"Misje Szybkiego Awansu & Boss Tygodnia (+{top_quest['xp']}–550 XP)" if is_pl else f"Fast Rank-Up Quests & Weekly Boss (+{top_quest['xp']}–550 XP)",
+            "subtitle": "Wydrukuj dowolny model z tego toru, aby wbić kolejną odznakę i poziom rangi!" if is_pl else "Print any model in this lane to unlock your next badge and rank!",
             "items": lane_quests,
         },
         {
             "id": "spool_match",
             "icon": "🧵",
-            "title": "Idealne pod Twoje Załadowane Szpule i Końcówki",
+            "title": "Idealne pod Twoje Załadowane Szpule i Końcówki" if is_pl else "Ideal for Your Loaded Spools & Remnants",
             "subtitle": spool_lane_reason,
             "items": lane_spools,
         },
         {
             "id": "time_fit",
             "icon": "⏱️",
-            "title": f"Dopasowane do Czasu: {time_label}",
-            "subtitle": "Modele dobrane do pory dnia i wybranego budżetu czasowego",
+            "title": f"Dopasowane do Czasu: {time_label}" if is_pl else f"Matched to Time Budget: {time_label}",
+            "subtitle": "Modele dobrane do pory dnia i wybranego budżetu czasowego" if is_pl else "Models tailored to the current time of day and print window",
             "items": lane_time,
         },
         {
             "id": "mechanical_pip",
             "icon": "⚙️",
-            "title": "Mechanika Print-in-Place, Przekładnie i Narzędzia 3D",
-            "subtitle": "Złożone ruchome mechanizmy wychodzące w całości ze stołu PEI",
+            "title": "Mechanika Print-in-Place, Przekładnie i Narzędzia 3D" if is_pl else "Print-in-Place Mechanics, Gears & 3D Tools",
+            "subtitle": "Złożone ruchome mechanizmy wychodzące w całości ze stołu PEI" if is_pl else "Articulated mechanisms printing in one piece right off the PEI plate",
             "items": lane_mech,
         },
         {
             "id": "high_roi",
             "icon": "💰",
-            "title": "Hity Sprzedażowe ROI & Prezenty Efektu WOW",
-            "subtitle": "Niskie zużycie filamentu, wysoka wartość rynkowa w PLN",
+            "title": "Hity Sprzedażowe ROI & Prezenty Efektu WOW" if is_pl else "High-ROI Bestsellers & WOW Gift Ideas",
+            "subtitle": "Niskie zużycie filamentu, wysoka wartość rynkowa w PLN" if is_pl else "Low filament usage with high perceived market value",
             "items": lane_roi,
         },
         {
             "id": "explore_new",
             "icon": "🧭",
-            "title": f"Nowe Horyzonty ({unexp_t1['short']} & {unexp_t2['short']})",
-            "subtitle": "Świeże kategorie, których jeszcze mało drukowałeś — rozwiń wszystkie 4 drzewka RPG!",
+            "title": f"Nowe Horyzonty ({ux1_short} & {ux2_short})" if is_pl else f"New Horizons ({ux1_short} & {ux2_short})",
+            "subtitle": "Świeże kategorie, których jeszcze mało drukowałeś — rozwiń wszystkie 16 drzewek RPG!" if is_pl else "Fresh categories you haven't explored yet — master all 16 skill trees!",
             "items": lane_explore,
         },
     ]
+
+    if not gamification_enabled:
+        lanes = [ln for ln in lanes if ln["id"] != "xp_quests"]
 
     # Build interleaved Mega-Stream of ALL unique recommended models (typically 180–280+ models per page!)
     all_items_interleaved: list[dict[str, Any]] = []
@@ -1425,6 +1657,15 @@ async def get_personalized_recommendations(
             if idx < len(ln["items"]):
                 all_items_interleaved.append(ln["items"][idx])
 
+    sort_clean = (sort or "smart").strip().lower()
+    if sort_clean and sort_clean != "smart":
+        taste_kws = []
+        for th_obj in taste.get("top_themes", [])[:3]:
+            t_def = THEME_BY_ID.get(th_obj["id"])
+            if t_def:
+                taste_kws.extend(t_def["keywords"][:8])
+        all_items_interleaved = sort_models_28(all_items_interleaved, sort_clean, taste_keywords=taste_kws, seed=seed)
+
     offline_bundle = build_offline_curated_recommendations(
         spools=spools,
         prints=prints,
@@ -1433,6 +1674,8 @@ async def get_personalized_recommendations(
         preferred_themes_csv=preferred_themes_csv,
         dismissed_keys=dismissed,
         default_cost_kg=default_cost_kg,
+        gamification_enabled=gamification_enabled,
+        lang=lang,
     )
 
     return {
@@ -1440,31 +1683,40 @@ async def get_personalized_recommendations(
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "page": page,
         "seed": seed,
+        "sort": sort_clean,
+        "finish_by_hhmm": finish_by_hhmm,
+        "effective_max_minutes": eff_max_minutes,
         "has_more": len(all_items_interleaved) >= 24,
         "active_filters": {
             "purpose": purpose,
             "time_mode": effective_time_mode,
             "spool_id": spool_id,
             "only_3mf": only_3mf,
+            "sort": sort_clean,
+            "finish_by_hhmm": finish_by_hhmm,
+            "match_ams_palette": match_ams_palette,
+            "spool_killer_mode": spool_killer_mode,
         },
         "total_live_recommendations": len(all_items_interleaved),
         "total_blueprints_count": len(offline_bundle["smart_blueprints"]),
         "dismissed_count": len(dismissed),
         "taste_profile": offline_bundle["taste_profile"],
         "gamification": rpg,
+        "departments": offline_bundle["departments"],
+        "categories_48": offline_bundle["categories_48"],
         "hero_picks": all_items_interleaved[:12],
         "all_items": all_items_interleaved,
         "lanes": lanes,
         "smart_blueprints": offline_bundle["smart_blueprints"],
         "purpose_options": [
-            {"id": "all", "label": "✨ Wszystkie dopasowane (Maksymalna pula 200+)"},
+            {"id": "all", "label": "✨ Wszystkie dopasowane (Maksymalna pula 200+)" if is_pl else "✨ All Personalized Picks (200+ Pool)"},
             *[{"id": k, "label": v[0]} for k, v in purpose_map.items()],
         ],
         "time_options": [
             {"id": "auto", "label": f"🕒 Auto ({time_label})"},
             {"id": "sprint_45m", "label": "⚡ Sprint < 45 min"},
-            {"id": "evening_90m", "label": "☕ Wieczór (45–120 min)"},
-            {"id": "afternoon_2h", "label": "🌤️ Projekt (1–3 godz.)"},
-            {"id": "night_marathon", "label": "🌙 Nocny Maraton (4h+)"},
+            {"id": "evening_90m", "label": "☕ Wieczór (45–120 min)" if is_pl else "☕ Evening (45–120 min)"},
+            {"id": "afternoon_2h", "label": "🌤️ Projekt (1–3 godz.)" if is_pl else "🌤️ Afternoon (1–3h)"},
+            {"id": "night_marathon", "label": "🌙 Nocny Maraton (4h+)" if is_pl else "🌙 Night Marathon (4h+)"},
         ],
     }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>BambuSpool Ultimate Pro 7.0 — Mobile</title>
+  <title>BambuSpool Ultimate Pro 7.1 MAX — Mobile</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #131a24; --elev: #1a2332; --border: #263548;
@@ -108,6 +108,13 @@
     .adv-details[open] summary::after { content: "▴"; }
     .adv-details-body { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); }
     .empty-mob-box { text-align: center; padding: 16px 12px; background: rgba(10,14,19,0.45); border: 1px dashed var(--border); border-radius: 12px; }
+    body.gamif-off .gamif-ui, body.gamif-off .xp-pill { display: none !important; }
+    .forecast-strip { margin-top: 4px; padding: 4px 7px; border-radius: 7px; font-size: 0.69rem; font-weight: 700; display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; background: rgba(15,23,42,0.72); border: 1px solid var(--border); }
+    .forecast-strip.order_now { border-color: rgba(239,68,68,0.65); background: rgba(239,68,68,0.14); color: #fecaca; }
+    .forecast-strip.order_soon { border-color: rgba(245,158,11,0.6); background: rgba(245,158,11,0.13); color: #fde68a; }
+    .forecast-strip.ok { border-color: rgba(0,174,66,0.45); color: #bbf7d0; }
+    .forecast-strip.idle { color: var(--muted); font-weight: 600; }
+    .shop-list-card { background: linear-gradient(135deg, rgba(245,158,11,0.15), rgba(239,68,68,0.09), var(--card)); border: 1.5px solid rgba(245,158,11,0.58); border-radius: 14px; padding: 11px 12px; margin-bottom: 10px; }
   </style>
 </head>
 <body>
@@ -115,7 +122,7 @@
   <div class="hdr">
     <div style="min-width:0;flex:1">
       <div class="title">
-        🟢 BambuSpool <span class="badge">v7.0 Pilot</span>
+        🟢 BambuSpool <span class="badge">v7.1 MAX</span>
         <span class="badge info" id="net-pill">🏠 Wi-Fi LAN</span>
       </div>
       <div class="muted" id="sub-conn" data-i18n="hdr_sub">Pilot warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
@@ -271,22 +278,24 @@
       </div>
     </div>
 
-    <!-- COMPACT PERSONALIZED NEXT-PRINT & RPG 2.0 CARD ON HOME SCREEN -->
+    <!-- COMPACT PERSONALIZED NEXT-PRINT & RPG MAX CARD ON HOME SCREEN -->
     <div class="card" style="background:linear-gradient(135deg,rgba(0,174,66,0.13),rgba(56,189,248,0.08),var(--card));border-color:rgba(0,174,66,0.52)">
       <div class="row">
-        <strong style="font-size:0.86rem">🎯 Co Wydrukować Teraz? (+XP)</strong>
+        <strong style="font-size:0.86rem" id="live-hero-hdr">🎯 Co Wydrukować Teraz? (+XP)</strong>
         <button class="btn btn-sm" onclick="refreshHomeHeroPicks()">🔄 Nowe</button>
       </div>
-      <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:5px">
-        <span style="font-size:0.76rem;font-weight:800;color:#86efac" id="live-rpg-rank">🌱 Poziom 1 • Adept Pierwszej Warstwy</span>
-        <div style="display:flex;align-items:center;gap:5px">
-          <span class="badge warn" id="live-rpg-streak">🔥 0d</span>
-          <span class="muted" id="live-rpg-xp" style="font-size:0.7rem">0 / 350 XP</span>
+      <div id="live-rpg-box" class="gamif-ui">
+        <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:5px">
+          <span style="font-size:0.76rem;font-weight:800;color:#86efac" id="live-rpg-rank">🌱 Poziom 1/50 • Nowicjusz Stołu</span>
+          <div style="display:flex;align-items:center;gap:5px">
+            <span class="badge warn" id="live-rpg-streak">🔥 0d</span>
+            <span class="muted" id="live-rpg-xp" style="font-size:0.7rem">0 / 120 XP</span>
+          </div>
         </div>
+        <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
       </div>
-      <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
       <div id="live-rec-carousel" class="rec-hero-scroll"></div>
-      <button class="btn btn-p btn-lg" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">🌊 Zobacz 200+ propozycji (1-tap do Kolejki PC) →</button>
+      <button class="btn btn-p btn-lg" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">🌊 Zobacz 250+ propozycji (1-tap do Kolejki PC) →</button>
     </div>
 
     <!-- MULTI-AMS SLOTS CARD -->
@@ -299,17 +308,18 @@
     </div>
   </div>
 
-  <!-- TAB 2: DLA CIEBIE (200+ MODELI WI-FI & 4G/5G LTE) + RPG 2.0 (28) + POMYSŁY (85) + 6-ENGINE SEARCH -->
+  <!-- TAB 2: DLA CIEBIE (250+ MODELI WI-FI & 4G/5G LTE) + RPG MAX (156 CELÓW) + POMYSŁY (260) + MEGA-SEARCH 3.0 -->
   <div id="p-search" class="pane">
-    <div class="card" style="background:linear-gradient(135deg,rgba(0,174,66,0.16),rgba(168,85,247,0.1),var(--card));border-color:rgba(0,174,66,0.55)">
+    <div id="mob-rpg-top-card" class="card gamif-ui" style="background:linear-gradient(135deg,rgba(0,174,66,0.16),rgba(168,85,247,0.1),var(--card));border-color:rgba(0,174,66,0.55)">
       <div class="row">
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <strong id="m-rank-title" style="font-size:0.88rem">🌱 Adept Pierwszej Warstwy</strong>
-            <span class="badge purp" id="m-lvl-badge">Poz. 1/10</span>
+            <strong id="m-rank-title" style="font-size:0.88rem">🌱 Nowicjusz Stołu</strong>
+            <span class="badge purp" id="m-lvl-badge">Poz. 1/50</span>
+            <span class="badge info" id="m-league-badge">⚙️ Żelazo</span>
             <span class="badge warn" id="m-streak-badge">🔥 0 dni</span>
           </div>
-          <div class="muted" id="m-xp-sub" style="margin-top:2px">0 / 350 XP • Cele RPG: 0/28</div>
+          <div class="muted" id="m-xp-sub" style="margin-top:2px">0 / 120 XP • Cele RPG MAX: 0/156</div>
         </div>
         <button class="btn btn-p btn-sm" onclick="spinMobileIdea()" data-i18n="btn_spin_idea">🎲 Co drukować?</button>
       </div>
@@ -319,11 +329,11 @@
     </div>
 
     <div class="chips-scroll" style="margin-bottom:9px">
-      <button class="pill-tab foryou act" id="mpill-foryou" onclick="setMobDiscoverSub('foryou')">🎯 Dla Ciebie (200+)</button>
-      <button class="pill-tab" id="mpill-trend" onclick="setMobDiscoverSub('trend')" data-i18n="pill_trend">🔥 Trendy</button>
-      <button class="pill-tab" id="mpill-search" onclick="setMobDiscoverSub('search')" data-i18n="pill_search">🔍 6-Baz 3D</button>
-      <button class="pill-tab" id="mpill-ch" onclick="setMobDiscoverSub('ch')">🏆 RPG &amp; Drzewka (28)</button>
-      <button class="pill-tab" id="mpill-ideas" onclick="setMobDiscoverSub('ideas')">💡 Pomysły (85)</button>
+      <button class="pill-tab foryou act" id="mpill-foryou" onclick="setMobDiscoverSub('foryou')">🎯 Dla Ciebie (250+)</button>
+      <button class="pill-tab" id="mpill-trend" onclick="setMobDiscoverSub('trend')" data-i18n="pill_trend">🔥 48 Kategorii</button>
+      <button class="pill-tab" id="mpill-search" onclick="setMobDiscoverSub('search')" data-i18n="pill_search">🔍 Mega-Baza 3D</button>
+      <button class="pill-tab gamif-ui" id="mpill-ch" onclick="setMobDiscoverSub('ch')">🏆 RPG MAX (156)</button>
+      <button class="pill-tab" id="mpill-ideas" onclick="setMobDiscoverSub('ideas')">💡 Pomysły (260)</button>
     </div>
 
     <!-- SUB-TAB: 🎯 DLA CIEBIE (200+ SPERSONALIZOWANYCH MODELI NA WI-FI ORAZ 4G/5G LTE STANDALONE!) -->
@@ -379,7 +389,7 @@
         <button class="pill-tab act" data-lane="all" onclick="selectRecLane('all')">🌊 Wszystkie (Mega-Pula)</button>
         <button class="pill-tab" data-lane="for_you" onclick="selectRecLane('for_you')">🧬 Twój Styl</button>
         <button class="pill-tab" data-lane="recent_inspired" onclick="selectRecLane('recent_inspired')">🚀 Po ostatnich</button>
-        <button class="pill-tab" data-lane="xp_quests" onclick="selectRecLane('xp_quests')">🏆 Misje +XP</button>
+        <button class="pill-tab gamif-ui" data-lane="xp_quests" onclick="selectRecLane('xp_quests')">🏆 Misje +XP</button>
         <button class="pill-tab" data-lane="spool_match" onclick="selectRecLane('spool_match')">🧵 Pod szpule</button>
         <button class="pill-tab" data-lane="mechanical_pip" onclick="selectRecLane('mechanical_pip')">⚙️ Mechanika</button>
         <button class="pill-tab" data-lane="explore_new" onclick="selectRecLane('explore_new')">🧭 Nowe Horyzonty</button>
@@ -391,43 +401,70 @@
     </div>
 
     <div id="msub-trend" class="card hidden">
-      <strong data-i18n="hdr_hot_trends">🔥 Gorące Trendy 3D (MakerWorld + Printables + Thangs)</strong>
-      <div id="m-cat-chips" class="chips" style="margin-top:7px"></div>
+      <div class="row">
+        <strong data-i18n="hdr_hot_trends">🔥 48 Kategorii Tematycznych w 8 Działach</strong>
+        <span class="badge info" id="m-cat-cnt-pill">48 kat.</span>
+      </div>
+      <input id="m-cat-search-inp" class="inp" style="margin-top:7px;margin-bottom:6px" placeholder="🔍 Filtruj 48 kategorii (np. BMW, Gridfinity, DUMMY 13, drony, kuchnia)…" oninput="renderMobCategoriesBar()" />
+      <div id="m-dept-chips" class="chips-scroll" style="margin-bottom:6px"></div>
+      <div id="m-cat-chips" class="chips-scroll" style="padding-bottom:6px"></div>
     </div>
 
-    <!-- SUB-TAB: 🏆 RPG 2.0 & 4 SKILL TREES (16 NODES) + 12 CHALLENGES = 28 GOALS -->
-    <div id="msub-ch" class="hidden">
+    <!-- SUB-TAB: 🏆 RPG MAX: 50 RANKS / 10 LEAGUES + 16 SKILL TREES (96) + 60 CHALLENGES + 12 SEASONAL BADGES -->
+    <div id="msub-ch" class="hidden gamif-ui">
+      <div id="m-bounty-box"></div>
       <div id="m-boss-box"></div>
-      <div class="sec-hdr">🌳 4 Drzewka Umiejętności (16 Węzłów Mistrzostwa)</div>
-      <div id="m-skill-trees-list"></div>
-      <div class="sec-hdr">🏅 12 Wyzwań Drukarskich (+XP)</div>
-      <div id="m-challenges-list"></div>
-      <div class="sec-hdr">👑 Drabina 10 Rang RPG (Poziomy 1–10)</div>
-      <div id="m-ranks-ladder-list"></div>
+      <div class="chips-scroll" id="m-rpg-sub-pills" style="margin-bottom:9px">
+        <button class="pill-tab act" data-rsub="near" onclick="setMobRpgSub('near')">🔥 Blisko 100%</button>
+        <button class="pill-tab" data-rsub="trees" onclick="setMobRpgSub('trees')">🌳 16 Drzewek (96)</button>
+        <button class="pill-tab" data-rsub="challenges" onclick="setMobRpgSub('challenges')">🏅 60 Wyzwań</button>
+        <button class="pill-tab" data-rsub="ranks" onclick="setMobRpgSub('ranks')">👑 50 Rang &amp; 10 Lig</button>
+        <button class="pill-tab" data-rsub="badges" onclick="setMobRpgSub('badges')">🎖️ 12 Odznak</button>
+      </div>
+      <div id="m-rpg-pane-near"></div>
+      <div id="m-rpg-pane-trees" class="hidden">
+        <div id="m-skill-trees-list"></div>
+      </div>
+      <div id="m-rpg-pane-challenges" class="hidden">
+        <div class="card" style="padding:9px 10px">
+          <input id="m-ch-search-inp" class="inp" style="margin:0 0 6px" placeholder="🔍 Szukaj wyzwania (np. PETG, BMW, nocny, wielokolor)…" oninput="renderMobRpgChallengesOnly()" />
+          <div class="chips-scroll" id="m-ch-cat-pills"></div>
+        </div>
+        <div id="m-challenges-list"></div>
+      </div>
+      <div id="m-rpg-pane-ranks" class="hidden">
+        <div id="m-ranks-ladder-list"></div>
+      </div>
+      <div id="m-rpg-pane-badges" class="hidden">
+        <div id="m-seasonal-badges-list"></div>
+      </div>
     </div>
 
-    <!-- SUB-TAB: 💡 POMYSŁY / BLUEPRINTY (PEŁNE 85 PROJEKTÓW BEZ UCINANIA!) -->
+    <!-- SUB-TAB: 💡 POMYSŁY / BLUEPRINTY (PEŁNE 260 PROJEKTÓW BEZ UCINANIA!) -->
     <div id="msub-ideas" class="hidden">
       <div class="card" style="border-color:rgba(245,158,11,0.45)">
         <div class="row">
-          <strong id="m-ideas-hdr">💡 Katalog Sprawdzonych Pomysłów (85)</strong>
-          <span class="badge warn" id="m-ideas-cnt-badge">85 projektów</span>
+          <strong id="m-ideas-hdr">💡 Katalog Sprawdzonych Pomysłów (260)</strong>
+          <span class="badge warn" id="m-ideas-cnt-badge">260 projektów</span>
         </div>
-        <input id="ideas-search-inp" class="inp" style="margin-top:7px;margin-bottom:6px" placeholder="🔍 Filtruj 85 pomysłów (np. BMW, Gridfinity, DUMMY 13, lampa, PETG)…" oninput="renderMobileIdeas85()" />
+        <input id="ideas-search-inp" class="inp" style="margin-top:7px;margin-bottom:6px" placeholder="🔍 Filtruj 260 pomysłów (np. BMW, Gridfinity, DUMMY 13, lampa, PETG)…" oninput="renderMobileIdeas85()" />
         <div class="chips-scroll" id="ideas-cat-chips"></div>
       </div>
       <div id="m-ideas-list"></div>
     </div>
 
-    <!-- 6-ENGINE PRO 3D MODEL SEARCH -->
+    <!-- MEGA-SEARCH 3.0: 6-ENGINE PRO 3D MODEL SEARCH + GLOBAL TOP + 24 FILTERS + 28 SORTS -->
     <div id="msub-search" class="card hidden">
       <div class="row">
-        <strong data-i18n="hdr_3d_search">🌐 6-Silnikowa Wyszukiwarka 3D (PL→EN)</strong>
-        <span class="badge info" id="m-saved-cnt-badge" onclick="selectSearchEngine('bookmarks')" style="cursor:pointer">⭐ 0</span>
+        <strong data-i18n="hdr_3d_search">🌐 Mega-Wyszukiwarka 3.0 (6 Baz • PL→EN)</strong>
+        <div style="display:flex;gap:5px;align-items:center">
+          <button class="btn btn-sm btn-w" onclick="runMobGlobalTop()" title="Globalny Ranking Wszech Czasów (puste zapytanie)">🏆 TOP Wszech Czasów</button>
+          <span class="badge info" id="m-saved-cnt-badge" onclick="selectSearchEngine('bookmarks')" style="cursor:pointer">⭐ 0</span>
+        </div>
       </div>
-      <p class="muted" style="margin:3px 0 7px" data-i18n="search_share_hint">Wpisz po polsku lub angielsku — działa przez PC oraz na 4G/5G LTE!</p>
+      <p class="muted" style="margin:3px 0 7px" data-i18n="search_share_hint">Wpisz frazę lub zostaw puste dla Globalnego TOP Wszech Czasów (PC &amp; 4G/5G LTE)!</p>
 
-      <!-- ENGINE SELECTOR PILLS -->
+      <!-- MULTI-SELECT ENGINE PILLS -->
       <div class="chips-scroll" id="m-engine-pills" style="margin-bottom:8px">
         <button class="pill-tab act" data-eng="all" onclick="selectSearchEngine('all')">🌐 Wszystkie 6 baz</button>
         <button class="pill-tab" data-eng="makerworld" onclick="selectSearchEngine('makerworld')">🟢 MakerWorld</button>
@@ -436,29 +473,114 @@
         <button class="pill-tab" data-eng="myminifactory" onclick="selectSearchEngine('myminifactory')">🧪 MyMiniFactory</button>
         <button class="pill-tab" data-eng="github" onclick="selectSearchEngine('github')">🐙 GitHub/NASA</button>
         <button class="pill-tab" data-eng="smithsonian" onclick="selectSearchEngine('smithsonian')">🏛️ Smithsonian</button>
-        <button class="pill-tab" data-eng="bookmarks" onclick="selectSearchEngine('bookmarks')">⭐ Zapisane zakładki</button>
+        <button class="pill-tab" data-eng="bookmarks" onclick="selectSearchEngine('bookmarks')">⭐ Zakładki</button>
       </div>
 
       <div class="row">
-        <input id="m-query" class="inp" style="margin:0;flex:1" value="bambu organizer" data-i18n-ph="ph_search" placeholder="np. stojak na słuchawki, smok, gridfinity..." onkeydown="if(event.key==='Enter')searchModelsMobile(true)" />
+        <input id="m-query" class="inp" style="margin:0;flex:1" value="" data-i18n-ph="ph_search" placeholder="Puste = 🏆 Globalny TOP lub wpisz np. gridfinity, uchwyt, BMW…" onkeydown="if(event.key==='Enter')searchModelsMobile(true)" />
         <button class="btn btn-p" onclick="searchModelsMobile(true)" data-i18n="btn_search">🔍 Szukaj</button>
       </div>
       <div id="m-expanded-hint" class="muted hidden" style="margin-top:4px;color:#7dd3fc"></div>
 
-      <!-- SORT + SMART FILTERS -->
+      <!-- 28 SMART SORTS (4 OPTGROUPS) + QUICK PILLS -->
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
-        <select id="m-sort-sel" class="inp" style="margin:0;width:auto;min-width:135px;padding:6px 8px;font-size:0.76rem" onchange="applySearchSortAndFilters()">
-          <option value="smart">🧠 Sort: Smart</option>
-          <option value="downloads">⬇️ Pobrania</option>
-          <option value="likes">❤️ Polubienia</option>
-          <option value="newest">🆕 Najnowsze</option>
-          <option value="lightest">🪶 Najlżejsze (g)</option>
-          <option value="fastest">⚡ Najszybsze</option>
+        <select id="m-sort-sel" class="inp" style="margin:0;flex:1;min-width:175px;padding:6px 8px;font-size:0.75rem" onchange="onMobSortChange()">
+          <optgroup label="🧠 AI &amp; Moja Drukarka (7)">
+            <option value="smart_match">🎯 Najlepsze dopasowanie AI</option>
+            <option value="taste_affinity">🧬 Zgodność z gustem</option>
+            <option value="ams_palette_fit">🎨 Dopasowanie kolorów AMS</option>
+            <option value="zero_waste_fit">♻️ Idealne pod końcówkę szpuli</option>
+            <option value="xp_efficiency">⚡ Maksymalne +XP / godz.</option>
+            <option value="bed_fill_optimal">📐 Optymalne pod stół drukarki</option>
+            <option value="print_success_prob">🛡️ Najpewniejszy druk (bez podpór)</option>
+          </optgroup>
+          <optgroup label="⏱️ Czas &amp; Bezpieczeństwo (5)">
+            <option value="fastest_sprint">⚡ Najszybsze sprinty (min ↑)</option>
+            <option value="longest_marathon">🌙 Długie maratony nocne (min ↓)</option>
+            <option value="finish_before_deadline">🏁 Zdążą przed wybraną godziną</option>
+            <option value="sweet_spot_time">☕ Twój ulubiony czas druku</option>
+            <option value="weekend_project">🏗️ Duże projekty weekendowe</option>
+          </optgroup>
+          <optgroup label="💰 Koszt, Waga &amp; ROI (6)">
+            <option value="lightest_grams">🪶 Najlżejsze w gramach (g ↑)</option>
+            <option value="heaviest_solid">🧱 Najcięższe / solidne (g ↓)</option>
+            <option value="cheapest_pln">🪙 Najtańszy koszt filamentu (PLN ↑)</option>
+            <option value="best_roi_per_hour">💼 Najwyższy zarobek PLN / godz.</option>
+            <option value="best_gift_wow_per_g">🎁 Efekt WOW na gram filamentu</option>
+            <option value="low_purge_ams">🧼 Niski odpad zmian kolorów AMS</option>
+          </optgroup>
+          <optgroup label="🌍 Społeczność &amp; Odkrywanie (10)">
+            <option value="downloads_all_time">🏆 Pobrania Wszech Czasów (↓)</option>
+            <option value="likes_all_time">❤️ Polubienia społeczności (↓)</option>
+            <option value="trending_velocity">🔥 Najszybciej zyskujące popularność</option>
+            <option value="hidden_gems">💎 Ukryte perełki (wysoki % like/dl)</option>
+            <option value="highest_rated">⭐ Najwyższa ocena użytkowników</option>
+            <option value="most_makes">📸 Najwięcej zdjęć wydruków (Makes)</option>
+            <option value="newest_releases">🆕 Najnowsze premiery</option>
+            <option value="makerworld_3mf_first">🟢 Gotowe profile Bambu .3mf</option>
+            <option value="open_remix_friendly">🔓 Otwarta licencja CC / Remix</option>
+            <option value="random_discovery">🎲 Losowe odkrywanie</option>
+          </optgroup>
         </select>
-        <button class="pill-tab" id="mflt-3mf" onclick="toggleSearchFilter('only3mf')">📦 Tylko .3mf</button>
-        <button class="pill-tab" id="mflt-spools" onclick="toggleSearchFilter('haveSpool')">🎯 Mam na szpulach</button>
-        <button class="pill-tab" id="mflt-remnant" onclick="toggleSearchFilter('remnant')">♻️ Końcówka szpuli</button>
+        <button class="pill-tab" id="mflt-3mf" onclick="toggleSearchFilter('only3mf')">📦 .3mf</button>
+        <button class="pill-tab" id="mflt-spools" onclick="toggleSearchFilter('haveSpool')">🎯 Mam szpulę</button>
+        <button class="pill-tab" id="mflt-remnant" onclick="toggleSearchFilter('remnant')">♻️ Końcówka</button>
       </div>
+
+      <!-- COLLAPSIBLE 24 PRO FILTERS PANEL -->
+      <details class="adv-details" id="mob-pro-filters-box">
+        <summary>
+          <span>🎛️ Filtry PRO (24 kryteria: Zegar, AMS, Waga, PLN) <span class="badge info hidden" id="mob-pro-cnt-badge">0</span></span>
+        </summary>
+        <div class="adv-details-body">
+          <div class="grid2">
+            <label class="muted" style="font-size:0.7rem">🏁 Skończ przed godz. (-12m nagrz.)
+              <input id="mpro-finish-by" type="time" class="inp" style="margin:3px 0 5px" onchange="onMobProFilterChange()" />
+            </label>
+            <label class="muted" style="font-size:0.7rem">🧵 Materiał docelowy
+              <select id="mpro-mat" class="inp" style="margin:3px 0 5px" onchange="onMobProFilterChange()">
+                <option value="">Dowolny materiał</option>
+                <option value="PLA">PLA</option><option value="PETG">PETG</option>
+                <option value="TPU">TPU</option><option value="ASA">ASA / ABS</option>
+                <option value="PA">PA / PC / CF</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid4">
+            <label class="muted" style="font-size:0.67rem">Min g<input id="mpro-min-g" type="number" min="0" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="0" onchange="onMobProFilterChange()" /></label>
+            <label class="muted" style="font-size:0.67rem">Max g<input id="mpro-max-g" type="number" min="0" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="∞" onchange="onMobProFilterChange()" /></label>
+            <label class="muted" style="font-size:0.67rem">Max min<input id="mpro-max-m" type="number" min="0" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="∞" onchange="onMobProFilterChange()" /></label>
+            <label class="muted" style="font-size:0.67rem">Max PLN<input id="mpro-max-pln" type="number" min="0" step="1" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="∞" onchange="onMobProFilterChange()" /></label>
+          </div>
+          <div class="grid3">
+            <label class="muted" style="font-size:0.67rem">Min ⭐<input id="mpro-min-rat" type="number" min="0" max="5" step="0.5" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="0" onchange="onMobProFilterChange()" /></label>
+            <label class="muted" style="font-size:0.67rem">Min ⬇️<input id="mpro-min-dl" type="number" min="0" step="50" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="0" onchange="onMobProFilterChange()" /></label>
+            <label class="muted" style="font-size:0.67rem">Min ❤️<input id="mpro-min-lk" type="number" min="0" step="20" class="inp" style="margin:2px 0 5px;padding:5px 6px" placeholder="0" onchange="onMobProFilterChange()" /></label>
+          </div>
+          <label class="muted" style="font-size:0.7rem;display:block">🎯 Konkretna szpula z magazynu
+            <select id="mpro-spool" class="inp" style="margin:3px 0 6px" onchange="onMobProFilterChange()">
+              <option value="0">Dowolna szpula</option>
+            </select>
+          </label>
+          <div class="chips" style="margin-top:4px">
+            <button type="button" class="pill-tab" data-mpf="matchAms" onclick="toggleMobProFlag('matchAms')">🎨 Paleta AMS</button>
+            <button type="button" class="pill-tab" data-mpf="noSupports" onclick="toggleMobProFlag('noSupports')">🚫 Bez podpór</button>
+            <button type="button" class="pill-tab" data-mpf="noHardware" onclick="toggleMobProFlag('noHardware')">🔩 Bez śrub</button>
+            <button type="button" class="pill-tab" data-mpf="multicolor" onclick="toggleMobProFlag('multicolor')">🌈 Wielokolor</button>
+            <button type="button" class="pill-tab" data-mpf="singleColor" onclick="toggleMobProFlag('singleColor')">1️⃣ 1-Kolor</button>
+            <button type="button" class="pill-tab" data-mpf="vaseMode" onclick="toggleMobProFlag('vaseMode')">🏺 Tryb wazy</button>
+            <button type="button" class="pill-tab" data-mpf="fitsBed" onclick="toggleMobProFlag('fitsBed')">📐 Mieści się na stole</button>
+            <button type="button" class="pill-tab" data-mpf="hidePrinted" onclick="toggleMobProFlag('hidePrinted')">🙈 Ukryj wydrukowane</button>
+            <button type="button" class="pill-tab" data-mpf="canInspect" onclick="toggleMobProFlag('canInspect')">🔍 Podgląd plików</button>
+            <button type="button" class="pill-tab" data-mpf="openLicense" onclick="toggleMobProFlag('openLicense')">🔓 Wolna licencja</button>
+            <button type="button" class="pill-tab act" data-mpf="bilingual" onclick="toggleMobProFlag('bilingual')">🌍 PL→EN</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="btn btn-sm" onclick="clearMobProFilters()">🧹 Wyczyść filtry PRO</button>
+            <button type="button" class="btn btn-sm btn-p" onclick="searchModelsMobile(true)">🔍 Zastosuj i szukaj</button>
+          </div>
+        </div>
+      </details>
 
       <div id="m-ext-links" class="chips" style="margin-top:7px"></div>
       <div style="border-top:1px solid var(--border);margin-top:9px;padding-top:8px">
@@ -548,8 +670,9 @@
     </div>
   </div>
 
-  <!-- TAB 4: PEŁNY MOBILNY SPOOLMAN + NFC / QR (ZERO PROMPT!) -->
+  <!-- TAB 4: PEŁNY MOBILNY SPOOLMAN + BURN-RATE & REORDER + NFC / QR (ZERO PROMPT!) -->
   <div id="p-spools" class="pane">
+    <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
     <div class="card" style="border-color:rgba(168,85,247,0.5)">
       <div class="row">
         <strong data-i18n="hdr_nfc_tags">🏷️ Magazyn Szpul + Tagi NFC / QR</strong>
@@ -871,7 +994,7 @@
   <div id="settings-modal" class="modal-bg hidden" onclick="if(event.target===this)closeSettingsModal()">
     <div class="modal-sheet">
       <div class="row" style="margin-bottom:8px">
-        <strong>⚙️ Ustawienia Pro &amp; Kopia Zapasowa (v7.0)</strong>
+        <strong>⚙️ Ustawienia Pro &amp; Kopia Zapasowa (v7.1 MAX)</strong>
         <button class="btn btn-sm" onclick="closeSettingsModal()">✖</button>
       </div>
 
@@ -951,6 +1074,10 @@
           <label class="muted">Próg zimnego stołu PEI (°C)<input id="st-bed-cool" type="number" step="1" class="inp" /></label>
           <label class="muted">Próg końcówki szpuli (g)<input id="st-low-spool" type="number" step="10" class="inp" /></label>
         </div>
+        <label class="muted" style="display:block">🚚 Dni na dostawę szpuli (wyprzedzenie „Zamów do”)
+          <input id="st-reorder-days" type="number" min="1" max="30" step="1" value="5" class="inp" />
+        </label>
+        <label class="chk-row" style="background:var(--card);border-color:rgba(245,158,11,0.45)"><span>🏆 Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)</span><input type="checkbox" id="st-gamif-on" checked /></label>
         <label class="chk-row" style="background:var(--card)"><span>📳 Wibracje haptyczne przy akcjach i skanowaniu NFC</span><input type="checkbox" id="st-haptic" /></label>
         <label class="chk-row" style="background:var(--card)"><span>🎨 Auto-Sync szpul AMS do Bambu Studio na PC</span><input type="checkbox" id="st-studio-sync" /></label>
 
@@ -1125,6 +1252,13 @@
       saveState: (s) => { localStorage.setItem("bs_mob", s); return true; },
       getNetworkMode: () => "wifi",
       httpRequest: () => '{"ok":false,"error":"No NativeBridge"}',
+      httpRequestAsync: function(cbId, method, urlStr, bodyJson, bearerToken) {
+        setTimeout(() => {
+          let raw = '{"ok":false,"error":"No NativeBridge"}';
+          try { raw = this.httpRequest(method, urlStr, bodyJson, bearerToken); } catch (e) { raw = JSON.stringify({ ok: false, error: String(e) }); }
+          if (window.__onNativeHttpAsync) window.__onNativeHttpAsync(cbId, raw);
+        }, 0);
+      },
       saveExportToDownloads: (fn, mime, content) => {
         try {
           const blob = new Blob([content], { type: mime || "application/octet-stream" });
@@ -1278,7 +1412,7 @@
 
     function expandQueryPlToEn(rawQ) {
       let q = String(rawQ || "").trim();
-      if (!q) return { finalQ: "bambu", translated: false };
+      if (!q) return { finalQ: "", translated: false };
       let out = q;
       let changed = false;
       for (const [rx, rep] of PL_EN_3D_DICT) {
@@ -1289,6 +1423,153 @@
       }
       out = out.replace(/\s+/g, " ").trim();
       return { finalQ: out || q, translated: changed && out.toLowerCase() !== q.toLowerCase() };
+    }
+
+    // --- Non-Blocking Async HTTP & Autonomous Cloud Filament Manager v2 Sync (Android Standalone) ---
+    let __httpAsyncSeq = 0;
+    const __httpAsyncPending = new Map();
+    window.__onNativeHttpAsync = function(cbId, rawJson) {
+      const resolve = __httpAsyncPending.get(String(cbId));
+      if (resolve) {
+        __httpAsyncPending.delete(String(cbId));
+        let parsed = { ok: false, status: 0, body: "" };
+        try { parsed = JSON.parse(rawJson || "{}"); } catch (_) {}
+        resolve(parsed);
+      }
+    };
+
+    function httpAsync(method, urlStr, bodyStr = "", bearerToken = "") {
+      return new Promise(resolve => {
+        const cbId = " req_" + (++__httpAsyncSeq) + "_" + Date.now();
+        __httpAsyncPending.set(cbId, resolve);
+        setTimeout(() => {
+          if (__httpAsyncPending.has(cbId)) {
+            __httpAsyncPending.delete(cbId);
+            resolve({ ok: false, status: 0, error: "timeout" });
+          }
+        }, 20000);
+        try {
+          if (typeof Bridge.httpRequestAsync === "function") {
+            Bridge.httpRequestAsync(cbId, method, urlStr, bodyStr || "", bearerToken || "");
+          } else {
+            setTimeout(() => {
+              let raw = '{"ok":false}';
+              try { raw = Bridge.httpRequest(method, urlStr, bodyStr || "", bearerToken || ""); } catch (_) {}
+              window.__onNativeHttpAsync(cbId, raw);
+            }, 0);
+          }
+        } catch (err) {
+          __httpAsyncPending.delete(cbId);
+          resolve({ ok: false, status: 0, error: String(err) });
+        }
+      });
+    }
+
+    let __cloudFilamentsCache = { ts: 0, host: "", hits: null, inflight: null };
+    function parseHexRgb6(rawHex) {
+      const s = String(rawHex || "").trim().replace(/^#/, "").slice(0, 6);
+      if (!/^[0-9a-fA-F]{6}$/.test(s)) return null;
+      return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+    }
+
+    function rgbColorDist(hexA, hexB) {
+      const a = parseHexRgb6(hexA), b = parseHexRgb6(hexB);
+      if (!a || !b) return 999;
+      return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+    }
+
+    async function fetchCloudFilamentInventoryHits(baseHost, token) {
+      const now = Date.now();
+      if (__cloudFilamentsCache.hits && __cloudFilamentsCache.host === baseHost && (now - __cloudFilamentsCache.ts) < 8000) {
+        return __cloudFilamentsCache.hits;
+      }
+      if (__cloudFilamentsCache.inflight) return __cloudFilamentsCache.inflight;
+      __cloudFilamentsCache.inflight = (async () => {
+        const res = await httpAsync("GET", `${baseHost}/v1/design-user-service/my/filament/v2?offset=0&limit=100`, "", token);
+        __cloudFilamentsCache.inflight = null;
+        if (!res || !res.ok) return null;
+        try {
+          const parsed = JSON.parse(res.body || "{}");
+          const hits = Array.isArray(parsed.hits) ? parsed.hits : (Array.isArray(parsed.data?.hits) ? parsed.data.hits : []);
+          __cloudFilamentsCache = { ts: Date.now(), host: baseHost, hits, inflight: null };
+          return hits;
+        } catch (_) {
+          return null;
+        }
+      })();
+      return __cloudFilamentsCache.inflight;
+    }
+
+    function matchSpoolInCloudHits(sp, hits) {
+      if (!sp || !Array.isArray(hits) || !hits.length) return null;
+      if (sp.cloud_spool_id) {
+        const byId = hits.find(h => Number(h.id) === Number(sp.cloud_spool_id));
+        if (byId) return byId;
+      }
+      const rawRfid = String(sp.tag_uid || sp.tray_uuid || "").trim().toUpperCase();
+      if (rawRfid && !/^0+$/.test(rawRfid)) {
+        const byRfid = hits.find(h => String(h.RFID || "").trim().toUpperCase() === rawRfid);
+        if (byRfid) return byRfid;
+      }
+      const spVendor = String(sp.brand || "Bambu Lab").trim().toLowerCase();
+      const spType = String(sp.material || "PLA").trim().toUpperCase();
+      const spSub = String(sp.subtype || "").trim().toLowerCase();
+      const spHex = sp.color_hex || sp.hex || "";
+      let best = null, bestScore = -1;
+      for (const h of hits) {
+        const hType = String(h.filamentType || "").trim().toUpperCase();
+        if (hType !== spType) continue;
+        const hVendor = String(h.filamentVendor || "").trim().toLowerCase();
+        const vendorOk = (hVendor === spVendor) || (hVendor.includes("bambu") && spVendor.includes("bambu"));
+        if (!vendorOk) continue;
+        const dist = rgbColorDist(spHex, h.color || "");
+        if (dist > 52) continue;
+        let sc = 100 - dist;
+        const hName = String(h.filamentName || "").toLowerCase();
+        if (spSub && hName.includes(spSub)) sc += 25;
+        if (sc > bestScore) { bestScore = sc; best = h; }
+      }
+      return best;
+    }
+
+    async function pushSpoolWeightToBambuCloud(sp, opts = {}) {
+      try {
+        const token = String(store.cloud?.token || "").trim();
+        if (!sp || !token) return { ok: false, skipped: "no_token" };
+        const pcOnline = (lastActiveConnMode === "wifi_lan" || lastActiveConnMode === "tailscale");
+        if (pcOnline && !opts.force) return { ok: false, skipped: "pc_online" };
+
+        const region = String(store.cloud?.region || "global").trim().toLowerCase();
+        const baseHost = region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+        const hits = await fetchCloudFilamentInventoryHits(baseHost, token);
+        if (!hits || !hits.length) return { ok: false, skipped: "no_hits" };
+
+        const matched = matchSpoolInCloudHits(sp, hits);
+        if (!matched || !matched.id) return { ok: false, skipped: "no_match" };
+
+        sp.cloud_spool_id = Number(matched.id);
+        persist();
+
+        const labelW = Math.max(50, Math.round(Number(sp.label_weight || matched.totalNetWeight || 1000)));
+        const remRaw = (sp.remaining_g !== undefined && sp.remaining_g !== null)
+          ? Number(sp.remaining_g)
+          : (labelW - Number(sp.weight_used || 0));
+        const netW = Math.max(0, Math.min(labelW, Math.round(remRaw)));
+        const putBody = JSON.stringify({
+          id: Number(matched.id),
+          filamentName: String(matched.filamentName || `${sp.material || "PLA"} ${sp.subtype || "Basic"}`.trim()),
+          netWeight: netW,
+          totalNetWeight: labelW
+        });
+        const putRes = await httpAsync("PUT", `${baseHost}/v1/design-user-service/my/filament/v2`, putBody, token);
+        if (putRes && putRes.ok) {
+          matched.netWeight = netW;
+          matched.totalNetWeight = labelW;
+        }
+        return { ok: Boolean(putRes && putRes.ok), id: Number(matched.id), netWeight: netW };
+      } catch (e) {
+        return { ok: false, error: String(e) };
+      }
     }
 
     function normMobAmsType(val, fallback = "ams_lite") {
@@ -1625,12 +1906,17 @@
       gamification: null,
       curated_ideas: [],
       smart_blueprints: [],
+      departments: [],
+      trending_categories: [],
+      filament_shopping_list: null,
       printer: { id: 1, name: "Bambu Lab A1 Mini", model: "A1 Mini", ams_type: "ams_lite", ams_count: 1, ht_count: 0 },
       printers_list: [],
       cloud: {},
       settings: {
         language: "pl",
         currency: "PLN",
+        gamification_enabled: true,
+        reorder_lead_days: 5,
         default_cost_per_kg: 65,
         energy_cost_per_kwh: 1.15,
         night_energy_cost_per_kwh: 0.72,
@@ -1674,9 +1960,17 @@
     let activeSpoolFilter = "all";
     let activeHistFilter = "all";
     let mobSearchEngine = "all";
+    let mobSelectedPlatforms = new Set();
     let mobSearchPage = 1;
     let mobSearchRawItems = [];
     let mobSearchFilters = { only3mf: false, haveSpool: false, remnant: false };
+    let mobProFilters = {
+      finishBy: "", material: "", minG: 0, maxG: 0, maxM: 0, maxPln: 0,
+      minRat: 0, minDl: 0, minLk: 0, spoolId: 0,
+      matchAms: false, noSupports: false, noHardware: false, multicolor: false,
+      singleColor: false, vaseMode: false, fitsBed: false, hidePrinted: false,
+      canInspect: false, openLicense: false, bilingual: true
+    };
     let finishSyncTimer = null;
 
     function escM(s) {
@@ -2107,11 +2401,12 @@
       // CRITICAL #6: Empty/sanitized seed_bundle.json on APK update MUST NEVER overwrite existing user state in localStorage!
       if (isSeed && hasExistingUserStoreData(store)) {
         if (bundle.hardware_catalog && !store.hardware_catalog) store.hardware_catalog = bundle.hardware_catalog;
-        if (Array.isArray(bundle.smart_blueprints) && bundle.smart_blueprints.length && (!store.smart_blueprints || !store.smart_blueprints.length)) {
+        if (Array.isArray(bundle.smart_blueprints) && bundle.smart_blueprints.length && (!store.smart_blueprints || store.smart_blueprints.length < bundle.smart_blueprints.length)) {
           store.smart_blueprints = bundle.smart_blueprints;
+          store.curated_ideas = bundle.smart_blueprints;
         }
-        if (Array.isArray(bundle.curated_ideas) && bundle.curated_ideas.length && (!store.curated_ideas || !store.curated_ideas.length)) {
-          store.curated_ideas = bundle.curated_ideas;
+        if (Array.isArray(bundle.departments) && bundle.departments.length) {
+          store.departments = bundle.departments;
         }
         if (Array.isArray(bundle.trending_categories) && bundle.trending_categories.length) {
           store.trending_categories = bundle.trending_categories;
@@ -2197,6 +2492,12 @@
         printers_list: Array.isArray(incomingList) ? incomingList : store.printers_list
       };
       store.settings = { ...localCustomSettings, ...(bundle.settings || {}) };
+      if (store.settings.gamification_enabled === undefined || store.settings.gamification_enabled === null) {
+        store.settings.gamification_enabled = true;
+      } else {
+        store.settings.gamification_enabled = String(store.settings.gamification_enabled).toLowerCase() !== "false" && store.settings.gamification_enabled !== false && store.settings.gamification_enabled !== 0;
+      }
+      store.settings.reorder_lead_days = Math.max(1, Math.min(30, Number(store.settings.reorder_lead_days ?? 5) || 5));
       if (!bundle.settings?.language && prevLang) store.settings.language = prevLang;
       ensurePrintersList();
       if (!Array.isArray(store.slots) || !store.slots.length) {
@@ -2860,7 +3161,138 @@
       }
     }
 
-    // --- Tab 4: Mobile Spoolman Inventory + Bottom-Sheet Editor + NFC/QR ---
+    // --- Tab 4: Burn-Rate Forecast + Smart Reorder Shopping List + Mobile Spoolman ---
+    function fmtShortDayMonth(ms) {
+      const d = new Date(ms);
+      return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
+    }
+
+    function computeLocalSpoolForecast(sp) {
+      if (!sp) return { grams_per_day: 0, days_remaining: null, reorder_status: "idle" };
+      const labelW = Math.max(50, Number(sp.label_weight || 1000));
+      const remG = Math.max(0, sp.remaining_g !== undefined && sp.remaining_g !== null ? Number(sp.remaining_g) : (labelW - Number(sp.weight_used || 0)));
+      const freeG = Math.max(0, remG - Number(sp.reserved_queue_g || 0));
+      const leadDays = Math.max(1, Number(store.settings?.reorder_lead_days ?? 5) || 5);
+
+      let gpd = Number(sp.forecast?.grams_per_day || 0);
+      let prints30 = Number(sp.forecast?.prints_30d || 0);
+      let grams30 = Number(sp.forecast?.grams_30d || 0);
+
+      if (!(gpd > 0)) {
+        const cutoffMs = Date.now() - 30 * 86400000;
+        let directG = 0, directCnt = 0, matG = 0, matCnt = 0;
+        const spMat = String(sp.material || "PLA").trim().toUpperCase();
+        (store.prints || []).forEach(p => {
+          if (!p || p.status === "failed") return;
+          const dtRaw = String(p.completed_at || p.started_at || "").replace(" ", "T");
+          const pMs = dtRaw ? new Date(dtRaw).getTime() : Date.now();
+          if (Number.isFinite(pMs) && pMs < cutoffMs) return;
+          let hitDirect = false;
+          if (Array.isArray(p.slot_breakdown)) {
+            p.slot_breakdown.forEach(sb => {
+              if (Number(sb?.spool_id) === Number(sp.id) && Number(sb?.grams) > 0) {
+                directG += Number(sb.grams);
+                hitDirect = true;
+              }
+            });
+          }
+          if (hitDirect) directCnt++;
+          else if (String(p.filament_type || "").toUpperCase().includes(spMat) && Number(p.filament_grams) > 0) {
+            matG += Number(p.filament_grams);
+            matCnt++;
+          }
+        });
+        if (directG > 0) {
+          grams30 = directG;
+          prints30 = directCnt;
+          gpd = directG / 30;
+        } else if (matG > 0) {
+          const sameMatCnt = Math.max(1, (store.spools || []).filter(s => !s.archived && String(s.material || "").toUpperCase() === spMat).length);
+          grams30 = matG / sameMatCnt;
+          prints30 = matCnt;
+          gpd = grams30 / 30;
+        }
+      }
+
+      const daysRem = gpd > 0.05 ? Number((freeG / gpd).toFixed(1)) : null;
+      const runoutMs = daysRem !== null ? (Date.now() + daysRem * 86400000) : null;
+      const reorderMs = daysRem !== null ? (Date.now() + Math.max(0, daysRem - leadDays) * 86400000) : null;
+      let status = "idle";
+      if (freeG < 120 || (daysRem !== null && daysRem <= leadDays)) status = "order_now";
+      else if (daysRem !== null && daysRem <= 14) status = "order_soon";
+      else if (gpd > 0.05) status = "ok";
+
+      return {
+        grams_per_day: Number(gpd.toFixed(1)),
+        grams_per_week: Number((gpd * 7).toFixed(1)),
+        prints_30d: prints30,
+        grams_30d: Number(grams30.toFixed(1)),
+        days_remaining: daysRem,
+        estimated_runout_date: runoutMs ? new Date(runoutMs).toISOString().slice(0, 10) : null,
+        reorder_by_date: reorderMs ? new Date(reorderMs).toISOString().slice(0, 10) : null,
+        reorder_by_short: reorderMs ? fmtShortDayMonth(reorderMs) : null,
+        reorder_status: status
+      };
+    }
+
+    function buildMobSpoolForecastStrip(sp) {
+      const fc = computeLocalSpoolForecast(sp);
+      if (fc.reorder_status === "idle" && !(fc.grams_per_day > 0)) {
+        return `<div class="forecast-strip idle">📉 Tempo 30d: brak zużycia • zapas stabilny</div>`;
+      }
+      const parts = [];
+      if (fc.grams_per_day > 0) parts.push(`📉 ~${fc.grams_per_day} g/dzień`);
+      if (fc.days_remaining !== null) parts.push(`⏳ ~${Math.max(0, Math.round(fc.days_remaining))} dni`);
+      if (fc.reorder_status === "order_now") {
+        parts.push(`🚨 Zamów TERAZ${fc.reorder_by_short ? ` (do ${fc.reorder_by_short})` : "!"}`);
+      } else if (fc.reorder_status === "order_soon") {
+        parts.push(`🛒 Zamów do ${fc.reorder_by_short || "wkrótce"}`);
+      } else if (fc.reorder_by_short) {
+        parts.push(`🛒 Zamów do ${fc.reorder_by_short}`);
+      }
+      return `<div class="forecast-strip ${escM(fc.reorder_status)}">${escM(parts.join(" • "))}</div>`;
+    }
+
+    function renderMobShoppingListCard(activeSpools) {
+      const card = document.getElementById("mob-shopping-list-card");
+      if (!card) return;
+      const cur = getCurrencySuffix();
+      const defKg = Number(store.settings?.default_cost_per_kg || 65);
+      const candidates = (activeSpools || []).map(sp => {
+        const fc = computeLocalSpoolForecast(sp);
+        const labelW = Math.max(50, Number(sp.label_weight || 1000));
+        const remG = Math.max(0, sp.remaining_g !== undefined && sp.remaining_g !== null ? Number(sp.remaining_g) : (labelW - Number(sp.weight_used || 0)));
+        const costKg = Number(sp.cost_per_kg || sp.effective_cost_per_kg || defKg);
+        const rolls = Math.max(1, fc.grams_per_day > 28 ? 2 : 1);
+        return { sp, fc, remG, rolls, estCost: Number((rolls * costKg).toFixed(0)) };
+      }).filter(x => x.fc.reorder_status === "order_now" || x.fc.reorder_status === "order_soon")
+        .sort((a, b) => (a.fc.reorder_status === "order_now" ? 0 : 1) - (b.fc.reorder_status === "order_now" ? 0 : 1) || (a.remG - b.remG));
+
+      if (!candidates.length) {
+        card.classList.add("hidden");
+        card.innerHTML = "";
+        return;
+      }
+      const totRolls = candidates.reduce((s, x) => s + x.rolls, 0);
+      const totCost = candidates.reduce((s, x) => s + x.estCost, 0);
+      card.classList.remove("hidden");
+      card.innerHTML = `
+        <div class="row" style="flex-wrap:wrap;gap:5px">
+          <strong style="font-size:0.85rem;color:#fde68a">🛒 Inteligentna Lista Zakupów Filamentu (${candidates.length})</strong>
+          <span class="badge warn">${totRolls} szt. • ~${totCost} ${escM(cur)}</span>
+        </div>
+        <div class="muted" style="margin:4px 0 6px">Na bazie 30-dniowego tempa zużycia (Burn-Rate) i ${Number(store.settings?.reorder_lead_days ?? 5)} dni na dostawę:</div>
+        ${candidates.slice(0, 5).map(x => `
+          <div class="row" style="padding:5px 7px;margin-top:4px;border-radius:8px;background:rgba(10,14,19,0.55);border:1px solid var(--border);font-size:0.74rem" onclick="openSpoolSheet(${Number(x.sp.id)})">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
+              <span class="ring" style="width:16px;height:16px;${spoolRingStyle(x.sp.color_hex || x.sp.hex)}"></span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>#${Number(x.sp.id)} ${escM(x.sp.brand)} ${escM(x.sp.material)}</strong> ${escM(x.sp.color_name)} (${Math.round(x.remG)}g)</span>
+            </div>
+            <span class="badge ${x.fc.reorder_status === 'order_now' ? 'off' : 'warn'}">${x.fc.reorder_status === 'order_now' ? '🚨 Teraz' : ('do ' + (x.fc.reorder_by_short || ''))} • ${x.rolls}× (~${x.estCost} ${escM(cur)})</span>
+          </div>
+        `).join("")}`;
+    }
+
     function setSpoolFilter(f) {
       activeSpoolFilter = f;
       document.querySelectorAll("#spool-filter-chips .pill-tab").forEach(b => b.classList.toggle("act", b.getAttribute("data-sf") === f));
@@ -2869,6 +3301,7 @@
 
     function renderSpoolsInventory() {
       const all = (store.spools || []).filter(s => !s.archived);
+      renderMobShoppingListCard(all);
       document.getElementById("spools-cnt").textContent = all.length;
       const lowThr = Number(store.settings?.low_spool_grams || 150);
       const lowBtn = document.getElementById("sf-low-btn");
@@ -2922,6 +3355,7 @@
             </div>
             <div class="muted">${escM(sp.color_name)} • <strong style="color:${rem < lowThr ? '#fcd34d' : '#4ade80'}">${rem.toFixed(0)} g</strong> (${pct}% • ~${valLeft} ${escM(cur)})${qInfo}</div>
             <div class="muted">${dr.due ? "💧" : (dr.snoozed ? "" : "🔥")} ${escM(dr.lbl)}${sp.notes ? " • 📝 " + escM(sp.notes) : ""}</div>
+            ${buildMobSpoolForecastStrip(sp)}
           </div>
           <div style="display:flex;flex-direction:column;gap:4px">
             <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolSheet(${idNum})">🏷️ NFC</button>
@@ -3044,6 +3478,7 @@
             _payload: data,
             _ts: Date.now()
           });
+          if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
         }
         persist();
       } else {
@@ -3160,12 +3595,15 @@
       sp.remaining_g = Number(net.toFixed(1));
       sp.remaining_grams = sp.remaining_g;
       persist();
-      queueOrPushOp(
+      const weighRes = queueOrPushOp(
         { kind: "weigh", spool_id: sp.id, measured_gross_g: gross, core_weight_g: tare },
         "POST",
         `/api/spools/${encodeURIComponent(sp.id)}/weigh`,
         { gross_weight_g: gross, core_weight_g: tare }
       );
+      if (!weighRes.ok) {
+        pushSpoolWeightToBambuCloud(sp, { force: true });
+      }
       vibrateIfEnabled();
       closeSpoolSheet();
       renderAll();
@@ -3848,7 +4286,7 @@
     function buildFullBackupJson() {
       const snapshot = {
         ...store,
-        backup_version: "7.0.0",
+        backup_version: "7.1.0",
         exported_at: new Date().toISOString()
       };
       return JSON.stringify(snapshot, null, 2);
@@ -3969,6 +4407,10 @@
 
       document.getElementById("st-bed-cool").value = st.bed_cooled_temp_c ?? 35;
       document.getElementById("st-low-spool").value = st.low_spool_grams ?? 150;
+      const reoInp = document.getElementById("st-reorder-days");
+      if (reoInp) reoInp.value = Math.max(1, Number(st.reorder_lead_days ?? 5) || 5);
+      const gamInp = document.getElementById("st-gamif-on");
+      if (gamInp) gamInp.checked = isMobGamifEnabled();
       document.getElementById("st-dry-petg").value = st.dry_days_petg_tpu ?? 14;
       document.getElementById("st-dry-pla").value = st.dry_days_pla ?? 30;
       document.getElementById("st-haptic").checked = st.haptic_enabled !== false;
@@ -4025,6 +4467,8 @@
       s.printer_purchase_price_pln = Math.max(50, Number(document.getElementById("st-pr-price").value || 899));
       s.bed_cooled_temp_c = Math.max(20, Math.min(60, Number(document.getElementById("st-bed-cool").value || 35)));
       s.low_spool_grams = Math.max(20, Number(document.getElementById("st-low-spool").value || 150));
+      s.reorder_lead_days = Math.max(1, Math.min(30, Number(document.getElementById("st-reorder-days")?.value || 5)));
+      s.gamification_enabled = document.getElementById("st-gamif-on") ? Boolean(document.getElementById("st-gamif-on").checked) : true;
       s.dry_days_petg_tpu = Math.max(0, Number(document.getElementById("st-dry-petg").value || 14));
       s.dry_days_pla = Math.max(0, Number(document.getElementById("st-dry-pla").value || 30));
       s.haptic_enabled = document.getElementById("st-haptic").checked;
@@ -4037,10 +4481,13 @@
       s.smart_plug_enabled = Boolean(s.smart_plug_ip);
 
       document.getElementById("q-kg").value = s.default_cost_per_kg;
+      applyMobGamifVisibility();
 
       queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", {
         default_cost_per_kg: s.default_cost_per_kg,
         currency: s.currency,
+        gamification_enabled: s.gamification_enabled,
+        reorder_lead_days: s.reorder_lead_days,
         energy_cost_per_kwh: s.energy_cost_per_kwh,
         printer_avg_watts: s.printer_avg_watts,
         machine_depreciation_pln_h: s.machine_depreciation_pln_h,
@@ -4061,8 +4508,26 @@
       closeSettingsModal();
     }
 
+    function isMobGamifEnabled() {
+      const v = store.settings?.gamification_enabled;
+      if (v === false || v === 0 || String(v).toLowerCase() === "false") return false;
+      return true;
+    }
+
+    function applyMobGamifVisibility() {
+      const on = isMobGamifEnabled();
+      document.body.classList.toggle("gamif-off", !on);
+      const heroHdr = document.getElementById("live-hero-hdr");
+      if (heroHdr) heroHdr.textContent = on ? "🎯 Co Wydrukować Teraz? (+XP)" : "🎯 Co Wydrukować Teraz?";
+      if (!on) {
+        if (mobDiscoverSub === "ch") setMobDiscoverSub("foryou");
+        if (recActiveLane === "xp_quests") selectRecLane("all");
+      }
+    }
+
     // --- Main Render Orchestrator ---
     function renderAll() {
+      applyMobGamifVisibility();
       ensurePrintersList();
       updateNetworkBadge();
       renderFleetBars();
@@ -4319,18 +4784,71 @@
       else if (!isPrinting) { cov.classList.add("hidden"); }
     }
 
-    // --- Tab 2 (v7.0): 200+ Personalized Recommendations (Wi-Fi + 4G/5G LTE) + RPG 2.0 (28) + 85 Blueprints + 6-Engine Search ---
-    const MOB_CATEGORIES = [
-      { id: "hot", label: "🔥 Hot", mw_q: "gadget", pr_q: "trending gadget" },
-      { id: "bambu", label: "🟢 Bambu Mods", mw_q: "bambu ams upgrade", pr_q: "bambu lab upgrade" },
-      { id: "quick", label: "⚡ <45 min", mw_q: "quick print clip", pr_q: "quick print" },
-      { id: "flexi", label: "🐉 Flexi", mw_q: "articulated flexi", pr_q: "print in place articulated" },
-      { id: "workshop", label: "🧰 Gridfinity", mw_q: "gridfinity organizer", pr_q: "gridfinity" },
-      { id: "fidget", label: "🎮 Fidget", mw_q: "fidget slider edc", pr_q: "fidget toy" },
-      { id: "home", label: "🏠 Home", mw_q: "home clever organizer", pr_q: "kitchen holder" },
-      { id: "profit", label: "💰 ROI Hits", mw_q: "vase lamp planter", pr_q: "modern planter stand" },
-      { id: "calib", label: "🧪 Calibration", mw_q: "tolerance test torture", pr_q: "calibration torture test" }
+    // --- Tab 2 (v7.1 MAX): 8 Departments + 48 Categories + RPG MAX (50 Ranks / 16 Trees / 60 Challenges) + 260 Blueprints ---
+    const MOB_DEPARTMENTS_8 = [
+      { id: "all", icon: "✨", label: "Wszystkie (48)" },
+      { id: "bambu_printer", icon: "🟢", label: "Bambu Lab & AMS" },
+      { id: "workshop_tools", icon: "🧰", label: "Warsztat & Systemy" },
+      { id: "auto_mobility", icon: "🚗", label: "Motoryzacja & Rower" },
+      { id: "home_garden", icon: "🏠", label: "Dom, Kuchnia & Ogród" },
+      { id: "tech_smart", icon: "📡", label: "Elektronika & foto" },
+      { id: "gaming_edc", icon: "🎮", label: "Gaming, Biurko & EDC" },
+      { id: "models_art", icon: "🐉", label: "Makiety, Flexi & Sztuka" },
+      { id: "kids_pro_roi", icon: "💰", label: "Edukacja, Biznes & ROI" }
     ];
+
+    const MOB_CATEGORIES_48 = [
+      { id: "hot", dept: "all", label: "🔥 Gorące Hity", mw_q: "gadget", pr_q: "trending gadget" },
+      { id: "bambu_a1", dept: "bambu_printer", label: "🟢 Mody A1 / A1 Mini", mw_q: "bambu a1 mini upgrade", pr_q: "bambu a1 mini" },
+      { id: "bambu_p1_x1", dept: "bambu_printer", label: "⬛ Mody P1S / X1C", mw_q: "bambu p1s x1c riser mod", pr_q: "bambu p1s upgrade" },
+      { id: "bambu_h2d", dept: "bambu_printer", label: "🚀 Akcesoria H2D", mw_q: "bambu h2d accessory", pr_q: "bambu dual nozzle" },
+      { id: "ams_mods", dept: "bambu_printer", label: "🎨 Tuning AMS & Drybox", mw_q: "ams lite drybox desiccant", pr_q: "bambu ams desiccant" },
+      { id: "poop_chutes", dept: "bambu_printer", label: "🗑️ Zsypy Poop Chute", mw_q: "bambu poop chute bin", pr_q: "poop chute bambu" },
+      { id: "spools_swatches", dept: "bambu_printer", label: "🧵 Przewijarki & Swatche", mw_q: "filament swatch respooler", pr_q: "filament swatch card" },
+      { id: "gridfinity", dept: "workshop_tools", label: "🧱 System Gridfinity", mw_q: "gridfinity bin baseplate", pr_q: "gridfinity organizer" },
+      { id: "multiboard_skadis", dept: "workshop_tools", label: "🪧 Multiboard & Skadis", mw_q: "ikea skadis multiboard hook", pr_q: "skadis pegboard" },
+      { id: "rugged_boxes", dept: "workshop_tools", label: "📦 Skrzynki Rugged Box", mw_q: "rugged box parametric latch", pr_q: "rugged storage box" },
+      { id: "clamps_vises", dept: "workshop_tools", label: "🗜️ Imadła & Ściski", mw_q: "fractal vise spring clamp", pr_q: "print in place vise" },
+      { id: "hand_tools", dept: "workshop_tools", label: "🔧 Klucze & Bity 1/4\"", mw_q: "ratchet bit driver handle", pr_q: "hex bit organizer" },
+      { id: "measuring_jigs", dept: "workshop_tools", label: "📏 Suwmiarki & Przymiary", mw_q: "caliper center finder jig", pr_q: "measuring gauge tool" },
+      { id: "power_tool_mounts", dept: "workshop_tools", label: "🔋 Uchwyty Makita/Parkside", mw_q: "makita dewalt parkside battery holder", pr_q: "battery wall mount" },
+      { id: "bmw_german_auto", dept: "auto_mobility", label: "🚘 BMW & Niemiecka Moto", mw_q: "bmw e46 e39 e90 clip holder", pr_q: "bmw interior accessory" },
+      { id: "car_interior", dept: "auto_mobility", label: "🥤 Uchwyty i Wnętrze Auta", mw_q: "car cup holder vent phone mount", pr_q: "car organizer hook" },
+      { id: "car_detailing", dept: "auto_mobility", label: "🧽 Detailing & Garaż", mw_q: "detailing brush bottle wall holder", pr_q: "car detailing organizer" },
+      { id: "cycling_ebike", dept: "auto_mobility", label: "🚲 Rower, Gravel & E-Bike", mw_q: "bicycle garmin airtag bottle mount", pr_q: "bike mount accessory" },
+      { id: "moto_scooter", dept: "auto_mobility", label: "🛵 Hulajnogi & Motocykle", mw_q: "motorcycle helmet hook scooter", pr_q: "scooter accessory" },
+      { id: "rc_drones_fpv", dept: "auto_mobility", label: "🚁 Drony FPV & Auta RC", mw_q: "fpv drone gopro mount rc car", pr_q: "fpv drone frame" },
+      { id: "kitchen_clever", dept: "home_garden", label: "🍳 Kuchnia & Klipsy", mw_q: "kitchen gadget bag clip coffee", pr_q: "kitchen organizer" },
+      { id: "bathroom_tidy", dept: "home_garden", label: "🪥 Łazienka & Dozowniki", mw_q: "toothpaste squeezer soap holder", pr_q: "bathroom toothbrush" },
+      { id: "vases_spiral", dept: "home_garden", label: "🏺 Wazony Spiral Vase", mw_q: "spiral vase mode modern", pr_q: "vase mode container" },
+      { id: "planters_hydro", dept: "home_garden", label: "🪴 Doniczki Samonawadniające", mw_q: "self watering planter pot", pr_q: "modern planter" },
+      { id: "lamps_led", dept: "home_garden", label: "💡 Lampy LED & Litofany", mw_q: "led lamp shade lithophane", pr_q: "led desk lamp" },
+      { id: "ikea_hacks", dept: "home_garden", label: "🇸🇪 IKEA Hacks & Meble", mw_q: "ikea lack kallax alex adapter", pr_q: "ikea hack mount" },
+      { id: "garden_outdoor", dept: "home_garden", label: "🌻 Ogród, Balkon & Ptaki", mw_q: "bird feeder garden hose plant", pr_q: "garden bird feeder" },
+      { id: "pets_aquarium", dept: "home_garden", label: "🐾 Koty, Psy & Akwarystyka", mw_q: "cat toy pet feeder aquarium", pr_q: "pet bowl toy" },
+      { id: "esp32_ha_iot", dept: "tech_smart", label: "📡 ESP32, Zigbee & SmartHome", mw_q: "esp32 wled zigbee home assistant case", pr_q: "esp32 enclosure" },
+      { id: "rpi_homelab", dept: "tech_smart", label: "🖥️ Raspberry Pi & Rack 10\"", mw_q: "raspberry pi 5 mini rack nas", pr_q: "raspberry pi case" },
+      { id: "cables_chargers", dept: "tech_smart", label: "🔌 Kable, MagSafe & USB", mw_q: "under desk cable magsafe charger stand", pr_q: "cable management" },
+      { id: "soldering_lab", dept: "tech_smart", label: "🔬 Lutowanie, PCB & Pinecil", mw_q: "pinecil soldering helping hands pcb", pr_q: "soldering station" },
+      { id: "photo_gopro", dept: "tech_smart", label: "📷 Fotografia, Statywy & GoPro", mw_q: "camera tripod arca swiss gopro", pr_q: "camera lens mount" },
+      { id: "audio_headphones", dept: "tech_smart", label: "🎧 Stojaki Słuchawkowe & Audio", mw_q: "headphone stand desk clamp", pr_q: "headphone holder" },
+      { id: "fidget_edc", dept: "gaming_edc", label: "🌀 Fidgety, Slidery & EDC", mw_q: "fidget slider clicker infinity edc", pr_q: "fidget toy edc" },
+      { id: "consoles_vr", dept: "gaming_edc", label: "🎮 PS5, Xbox, Switch & Deck", mw_q: "ps5 xbox steam deck controller stand", pr_q: "controller stand" },
+      { id: "boardgames_rpg", dept: "gaming_edc", label: "🎲 Planszówki & Wieże Kości", mw_q: "dice tower board game insert", pr_q: "dice tower organizer" },
+      { id: "desk_ergonomics", dept: "gaming_edc", label: "💻 Ergonomia Biurka & Laptopy", mw_q: "laptop vertical stand monitor shelf", pr_q: "desk organizer" },
+      { id: "keycaps_mech", dept: "gaming_edc", label: "⌨️ Klawiatury Mechaniczne", mw_q: "artisan keycap keyboard stand", pr_q: "mechanical keyboard" },
+      { id: "kit_cards", dept: "models_art", label: "✈️ Kit Cards (Samoloty & Auta)", mw_q: "kit card airplane jet car", pr_q: "kit card model" },
+      { id: "dummy13_mecha", dept: "models_art", label: "🤖 DUMMY 13, Pancerze & Mechy", mw_q: "dummy 13 armor weapon robot", pr_q: "dummy 13 figure" },
+      { id: "flexi_dragons", dept: "models_art", label: "🐉 Smoki i Zwierzęta Flexi", mw_q: "articulated dragon octopus gecko", pr_q: "articulated flexi" },
+      { id: "space_aviation", dept: "models_art", label: "🛰️ Kosmos NASA & Lotnictwo", mw_q: "nasa rocket starship jet engine", pr_q: "spacecraft rocket" },
+      { id: "wall_art_hue", dept: "models_art", label: "🖼️ Sztuka Ścienna & Low-Poly", mw_q: "hueforge wall art low poly sculpture", pr_q: "wall art geometric" },
+      { id: "cosplay_props", dept: "models_art", label: "⚔️ Cosplay, Maski & Rekwizyty", mw_q: "cosplay helmet mask prop", pr_q: "cosplay prop" },
+      { id: "science_mech", dept: "kids_pro_roi", label: "⚙️ Przekładnie & Fizyka STEM", mw_q: "planetary gear compliant mechanism", pr_q: "mechanical gear" },
+      { id: "puzzles_boxes", dept: "kids_pro_roi", label: "🧩 Pudełka Zagadkowe & Szachy", mw_q: "labyrinth puzzle gift box chess", pr_q: "puzzle box" },
+      { id: "high_roi_gifts", dept: "kids_pro_roi", label: "💎 Bestsellery Sprzedażowe ROI", mw_q: "coaster set wine holder book nook", pr_q: "gift bestseller" },
+      { id: "calibration_tests", dept: "kids_pro_roi", label: "🧪 Kalibracja 0.1 mm & Torture", mw_q: "tolerance test torture toaster", pr_q: "calibration benchmark" }
+    ];
+    const MOB_CATEGORIES = MOB_CATEGORIES_48;
 
     const MOB_TASTE_THEMES = [
       { id: "automotive", icon: "🚗", short: "Motoryzacja BMW", label: "Motoryzacja & Auto (BMW / Spinki / Garaż)", pref_mat: "PETG",
@@ -4464,27 +4982,60 @@
       { id: "bp_earring_tree", theme: "high_roi", cat: "profit", title: "Minimalistyczne drzewko / stojak na biżuterię i zegarek", grams: 46, mins: 85, mat: "PLA", xp: 135, query: "jewelry tree organizer stand", why: "Niski koszt materiału (~2.80 zł) i ogromna popularność prezentowa." }
     ];
 
-    const MOB_RPG_RANKS_10 = [
-      [0, "🌱 Adept Pierwszej Warstwy", "Start przygody z drukiem 3D"],
-      [350, "🛏️ Operator Stołu PEI", "Opanowane przygotowanie stołu i szybkie wydruki"],
-      [800, "🧵 Technolog Filamentu", "Świadomy dobór PLA / PETG i kontrola wagi szpul"],
-      [1400, "🎨 Inżynier Wielokoloru AMS", "Wielomateriałowe projekty i automatyzacja slotów"],
-      [2100, "⚙️ Konstruktor Print-in-Place", "Mechanizmy ruchome, przekładnie i części funkcjonalne"],
-      [2900, "🔬 Mistrz Kalibracji 0.1 mm", "Chirurgiczna precyzja pasowań i higiena suszenia"],
-      [3900, "🌙 Nocny Strażnik Produkcji", "Wielogodzinne maratony ze Strażnikiem AI na pokładzie"],
-      [5100, "🏭 Architekt Mikrolinii 3D", "Zorganizowany warsztat, kolejka zadań i powtarzalność"],
-      [6500, "💎 Wirtuoz Polimerów Pro", "Zaawansowane zastosowania techniczne i zlecenia ROI"],
-      [8500, "👑 Legenda Ekosystemu Bambu", "Pełne mistrzostwo sprzętu, slicera i produkcji 3D"]
+    const MOB_LEAGUES_10 = [
+      { id: "iron", icon: "⚙️", name: "Żelazo (Lv. 1–5)" },
+      { id: "bronze", icon: "🥉", name: "Brąz (Lv. 6–10)" },
+      { id: "silver", icon: "🥈", name: "Srebro (Lv. 11–15)" },
+      { id: "gold", icon: "🥇", name: "Złoto (Lv. 16–20)" },
+      { id: "platinum", icon: "💠", name: "Platyna (Lv. 21–25)" },
+      { id: "emerald", icon: "💚", name: "Szmaragd (Lv. 26–30)" },
+      { id: "diamond", icon: "💎", name: "Diament (Lv. 31–35)" },
+      { id: "master", icon: "🔥", name: "Mistrz Warsztatu (Lv. 36–40)" },
+      { id: "grandmaster", icon: "⚡", name: "Arcymistrz Polimerów (Lv. 41–45)" },
+      { id: "titan", icon: "👑", name: "Mityczny Tytan 3D (Lv. 46–50)" }
+    ];
+
+    const MOB_RPG_RANKS_50 = [
+      [0, "🌱 Nowicjusz Stołu", "Pierwsza rozgrzewka dyszy"], [120, "🛏️ Czyściciel Płyty PEI", "Idealna adhezja bez kleju"],
+      [280, "🧵 Nawlekacz PTFE", "Płynne podawanie filamentu"], [480, "📐 Obserwator Pierwszej Warstwy", "Kontrola wysokości Z-offset"],
+      [720, "🔧 Poskramiacz Skrobaka", "Bezpieczne zdejmowanie detali"], [1000, "🥉 Adept Slicera", "Świadomy dobór wypełnienia"],
+      [1350, "⚡ Spryciarz Sprintów", "Szybkie wydruki poniżej 40 min"], [1750, "📦 Składacz Kit Cards", "Modele montażowe z ramki"],
+      [2200, "🌀 Zaklinacz Mostów", "Czyste nawisy bez podpór"], [2700, "🔥 Strażnik Suszarki", "Suchy PETG bez nitek"],
+      [3250, "🥈 Operator Systemu AMS", "Wielokolorowe przejścia"], [3850, "⚖️ Mistrz Wagi Kuchennej", "Kontrola netto co do grama"],
+      [4500, "🧰 Budowniczy Gridfinity", "Modułowy porządek szuflad"], [5200, "🐉 Treser Modeli Flexi", "Przegubowe ruchome wydruki"],
+      [6000, "🛡️ Pogromca PETG", "Wytrzymałe części użytkowe"], [6850, "🥇 Inżynier Pasowań 0.1 mm", "Ruchome zawiasy ze stołu"],
+      [7750, "🚗 Mechanik Garażowy 3D", "Spinki i uchwyty samochodowe"], [8700, "🏺 Wirtuoz Trybu Wazy", "Bezszwowe klosze i wazony"],
+      [9750, "📡 Integrator Smart-Home", "Obudowy ESP32 i czujników"], [10900, "💼 Kalkulator Zleceń", "Pierwsze wyceny z marżą ROI"],
+      [12150, "💠 Architekt Wielokoloru", "Optymalizacja odpadu AMS"], [13500, "⚙️ Konstruktor Przekładni", "Mechanizmy planetarne 3D"],
+      [14950, "🌙 Nocny Nadzorca AI", "Bezpieczne nocne maratony"], [16500, "🧪 Badacz Polimerów TPU", "Elastyczne odbojniki i uszczelki"],
+      [18200, "🏭 Kierownik Kolejki Druku", "Ciągłość pracy warsztatu"], [20000, "💚 Tuner Ekosystemu Bambu", "Ulepszona drukarka i AMS"],
+      [22000, "✈️ Kapitan Eskadry Modeli", "Kolekcja lotnicza i kosmiczna"], [24200, "🤖 Twórca DUMMY 13", "Złożone figurki przegubowe"],
+      [26600, "♻️ Łowca Końcówek Zero-Waste", "Wykorzystanie szpul do końca"], [29200, "📊 Analityk Kosztów kWh", "Pełna kontrola taryf G11/G12"],
+      [32000, "💎 Mistrz Komory Grzanej", "Techniczne wydruki ASA i ABS"], [35000, "🔬 Chirurg Tolerancji", "Mechanizmy zegarowe i zapadki"],
+      [38300, "🎨 Kurator Palety 18 Barw", "Bogaty magazyn szpul"], [41900, "🚀 Operator Wspólnego Stołu", "Seryjne łączenie detali"],
+      [45800, "💰 Rekin Zwrotu ROI", "Drukarka spłaca samą siebie"], [50000, "🔥 Komandor Produkcji 24/7", "Setki godzin bez awarii"],
+      [54600, "🧠 Strateg Filament Managera", "Pełny sync chmury i presetów"], [59600, "🛠️ Konserwator Prowadnic", "Wzorowa książka serwisowa"],
+      [65000, "🌍 Odkrywca 6 Repo 3D", "Biegłość w globalnych bazach"], [71000, "🏆 Pogromca Bossów Tygodnia", "Najtrudniejsze projekty wieloczęściowe"],
+      [77500, "⚡ Arcymistrz Szybkiego Druku", "Perfekcyjny Flow przy wysokim mm³/s"], [84500, "🧬 Kreator Profilu Gustu", "Unikalny styl warsztatu"],
+      [92000, "🦾 Inżynier Kompozytów CF", "Sztywne detale z włóknem węglowym"], [100000, "🏛️ Kustosz Kolekcji 3D", "Rozbudowana biblioteka modeli"],
+      [109000, "🌟 Ambasador Jakości Bambu", "Powtarzalność przemysłowa"], [118500, "👑 Lord Farmy Drukarek", "Wielomaszynowa orkiestracja"],
+      [128500, "🪐 Architekt Przyszłości 3D", "Projekty na granicy możliwości"], [139000, "🔱 Suweren Polimerów Pro", "Mistrzostwo wszystkich materiałów"],
+      [150000, "🌌 Legenda Ekosystemu Bambu", "Prawie maksymalny pułap prestiżu"], [162000, "👑 Mityczny Tytan Druku 3D", "Absolutny szczyt 50. Rangi RPG MAX!"]
     ];
 
     const MOB_WEEKLY_BOSSES = [
-      { id: "boss_dummy13_squad", title: "👑 Boss Tygodnia: Pełny Manekin Akcji DUMMY 13 (PETG + PLA)", desc: "Wydrukuj wieloczęściowego, w pełni ruchomego manekina łącząc wytrzymały PETG na stawy i kontrastowy PLA na pancerz.", xp_bonus: 350, est_grams: 45, est_mins: 115, query: "dummy 13 v1.0 kit card", theme: "flexi_art" },
-      { id: "boss_rugged_organizer", title: "👑 Boss Tygodnia: Skrzynia Warsztatowa Rugged Box Print-in-Place", desc: "Stwórz pancerny pojemnik z zawiasami i klamrami na części zapasowe Bambu Lab lub akcesoria samochodowe.", xp_bonus: 350, est_grams: 95, est_mins: 165, query: "bambu a1 mini rugged accessory box", theme: "workshop_org" },
-      { id: "boss_planetary_clock", title: "👑 Boss Tygodnia: Wielostopniowy Mechanizm Planetarny / Imadło Fraktalne", desc: "Udowodnij idealną kalibrację przepływu drukując złożony mechanizm zębaty pracujący płynnie prosto ze stołu PEI.", xp_bonus: 350, est_grams: 78, est_mins: 145, query: "mechanical planetary gear gadget print in place", theme: "mechanical" },
-      { id: "boss_gridfinity_station", title: "👑 Boss Tygodnia: Stacja Biurkowa / Warsztatowa Gridfinity 3×3", desc: "Zbuduj modułową bazę 3×3 z dedykowanymi uchwytami na suwmiarkę, klucze imbusowe, pęsetę i karty pamięci.", xp_bonus: 350, est_grams: 110, est_mins: 185, query: "gridfinity tool holder station bambu", theme: "workshop_org" }
+      { id: "boss_dummy13_squad", title: "👑 Boss #1: Pełny Manekin DUMMY 13 (PETG + PLA)", desc: "Wydrukuj ruchomego manekina łącząc wytrzymały PETG na szkielet i PLA na pancerz.", xp_bonus: 500, est_grams: 55, est_mins: 125, query: "dummy 13 v1.0 kit card", theme: "flexi_art" },
+      { id: "boss_rugged_organizer", title: "👑 Boss #2: Pancerna Skrzynia Rugged Box z Klamrami", desc: "Zbuduj uszczelnianą skrzynkę narzędziową z zawiasami na części Bambu Lab.", xp_bonus: 520, est_grams: 110, est_mins: 185, query: "bambu rugged accessory box", theme: "workshop_org" },
+      { id: "boss_planetary_clock", title: "👑 Boss #3: Wielostopniowa Przekładnia Planetarna / Imadło", desc: "Udowodnij kalibrację 0.1 mm drukując złożony mechanizm zębaty ze stołu.", xp_bonus: 550, est_grams: 88, est_mins: 155, query: "planetary gear fractal vise", theme: "mechanical" },
+      { id: "boss_gridfinity_station", title: "👑 Boss #4: Stacja Warsztatowa Gridfinity 4×4", desc: "Skompletuj bazę Gridfinity z dedykowanymi modułami na suwmiarkę, klucze i dysze.", xp_bonus: 540, est_grams: 135, est_mins: 210, query: "gridfinity tool station holder", theme: "workshop_org" },
+      { id: "boss_ams_drybox", title: "👑 Boss #5: System Osłon / Drybox z Higrometrem do AMS", desc: "Zabezpiecz szpule przed wilgocią budując osłony z gniazdami na silikagel.", xp_bonus: 620, est_grams: 160, est_mins: 260, query: "ams lite drybox enclosure desiccant", theme: "printer_mods" },
+      { id: "boss_jet_turbofan", title: "👑 Boss #6: Ruchomy Przekrój Silnika Odrzutowego Turbofan", desc: "Złóż wieloczęściowy model lotniczy z obracającym się wirnikiem i dyszą.", xp_bonus: 680, est_grams: 145, est_mins: 240, query: "jet engine turbofan working model", theme: "kit_cards_models" },
+      { id: "boss_book_nook", title: "👑 Boss #7: Podświetlana Diorama „Book Nook” między Książki", desc: "Wydrukuj głęboką scenę architektoniczną z podświetleniem LED o wysokim ROI.", xp_bonus: 650, est_grams: 155, est_mins: 270, query: "book nook shelf insert led", theme: "high_roi" },
+      { id: "boss_bmw_console", title: "👑 Boss #8: Moduł Konsoli Środkowej / Uchwytów Samochodowych PETG", desc: "Odporny termicznie zestaw uchwytów na kubki, monety i telefon z PETG/ASA.", xp_bonus: 560, est_grams: 95, est_mins: 175, query: "bmw center console cup holder organizer", theme: "automotive" }
     ];
 
-    let mobActiveCat = "hot", mobDiscoverInited = false, mobDiscoverSub = "foryou";
+    let mobActiveDept = "all", mobActiveCat = "hot", mobDiscoverInited = false, mobDiscoverSub = "foryou";
+    let mobRpgSub = "near", mobChCat = "all";
     let recSeed = 0, recPage = 1, recOnly3mf = false, recActiveLane = "all", recLoadSeq = 0, recLoadedOnce = false;
     let recAllItems = [], recLanes = [], lastRenderedRecItems = [];
     let homeHeroOffset = 0, activeIdeasTheme = "all", lastRenderedIdeas85 = [];
@@ -4649,13 +5200,13 @@
       };
     }
 
-    // Complete RPG Gamification 2.0 Engine (10 Ranks, Streak, Weekly Boss +350 XP, 4 Skill Trees = 16 Nodes, 12 Challenges = 28 Goals!)
+    // Complete RPG Gamification MAX Engine (50 Ranks in 10 Leagues, 16 Skill Trees × 6 = 96 Nodes, 60 Challenges, 12 Seasonal Badges & Zero-Waste Bounty!)
     function computeMobileRpg2() {
       const completed = (store.prints || []).filter(p => p && p.status === "completed");
       const compCnt = completed.length;
+      const totalKg = completed.reduce((s, p) => s + Number(p.filament_grams || 0), 0) / 1000;
       const motoH = Number(store.printer?.motogodziny || store.printer?.total_motogodziny || 0);
 
-      // Compute activity streak_days
       const daySet = new Set();
       let prints7d = 0;
       const nowMs = Date.now();
@@ -4673,65 +5224,128 @@
       if (!daySet.has(fmtDay(curMs)) && daySet.has(fmtDay(curMs - 86400000))) curMs -= 86400000;
       while (daySet.has(fmtDay(curMs))) { streakDays++; curMs -= 86400000; }
 
-      const sprints = completed.filter(p => Number(p.duration_seconds || 9999) > 0 && Number(p.duration_seconds || 9999) <= 2100).length;
+      const sprints = completed.filter(p => Number(p.duration_seconds || 9999) > 0 && Number(p.duration_seconds || 9999) <= 2400).length;
       const marathons = completed.filter(p => Number(p.duration_seconds || 0) >= 14400).length;
       const multi = completed.filter(p => Array.isArray(p.slot_breakdown) && p.slot_breakdown.length >= 2).length;
       const a1mods = completed.filter(p => /a1|p1|x1|h2d|ams|bambu|poop|scraper|ptfe|spool|lube/i.test(p.title || "")).length;
-      const mech = completed.filter(p => /gear|planetary|ratchet|bearing|hinge|squeezer|clip|mechanism/i.test(p.title || "")).length;
-      const flexi = completed.filter(p => /flexi|articulated|dragon|keychain|dummy|fidget|spinner/i.test(p.title || "")).length;
-      const kits = completed.filter(p => /kit card|mini pc|boeing|737|chernobyl|airplane|jet|rocket/i.test(p.title || "")).length;
-      const grid = completed.filter(p => /gridfinity|organizer|box|holder|stand|tray|cable/i.test(p.title || "")).length;
-      const autoP = completed.filter(p => /bmw|e46|e65|car|auto|posacenere|dash|trim|cupholder/i.test(p.title || "")).length;
-      const vase = completed.filter(p => /vase|spiral|lamp|planter/i.test(p.title || "")).length;
+      const mech = completed.filter(p => /gear|planetary|ratchet|bearing|hinge|squeezer|clip|mechanism|vise|clamp/i.test(p.title || "")).length;
+      const flexi = completed.filter(p => /flexi|articulated|dragon|keychain|dummy|fidget|spinner|octopus/i.test(p.title || "")).length;
+      const kits = completed.filter(p => /kit card|mini pc|boeing|737|chernobyl|airplane|jet|rocket|nasa/i.test(p.title || "")).length;
+      const grid = completed.filter(p => /gridfinity|organizer|box|holder|stand|tray|cable|skadis|multiboard/i.test(p.title || "")).length;
+      const autoP = completed.filter(p => /bmw|e46|e65|car|auto|posacenere|dash|trim|cupholder|bike|garmin/i.test(p.title || "")).length;
+      const vase = completed.filter(p => /vase|spiral|lamp|planter|pot|coaster/i.test(p.title || "")).length;
+      const iot = completed.filter(p => /esp32|zigbee|raspberry|pi|usb|charger|magsafe|camera|headphone/i.test(p.title || "")).length;
       const petgCnt = completed.filter(p => /petg/i.test(p.filament_type || "")).length;
+      const tpuasaCnt = completed.filter(p => /tpu|asa|abs|pa|pc|cf/i.test(p.filament_type || "")).length;
       const dried = (store.spools || []).filter(s => s.last_dried_at || s.drying?.last_dried_at).length;
-      const distinctMats = new Set((store.spools || []).map(s => String(s.material || "PLA").toUpperCase())).size;
+      const activeSpools = (store.spools || []).filter(s => !s.archived);
+      const distinctMats = new Set(activeSpools.map(s => String(s.material || "PLA").toUpperCase())).size;
       const profOrd = (store.orders || []).filter(o => Number(o.profit_pln || 0) > 0).length;
       const libBmCnt = (store.library || []).length + (store.saved_models || []).length;
+      const maintDone = (store.maintenance || []).filter(m => m.last_performed_at || Number(m.performed_count || 0) > 0).length;
 
-      const challenges = [
-        { id: "ch_sprint", icon: "⚡", title: "Sprint Poniżej 35 Minut", desc: "Wydrukuj 5 błyskawicznych drobiazgów w mniej niż 35 minut (<15 g).", xp: 120, progress: Math.min(5, sprints), target: 5, search_query: "quick print cable clip gadget" },
-        { id: "ch_multicolor", icon: "🌈", title: "Mistrz Wielokoloru AMS", desc: "Ukończ min. 5 wielokolorowych wydruków korzystających z ≥2 slotów AMS.", xp: 220, progress: Math.min(5, multi), target: 5, search_query: "multicolor ams coaster sign kit card" },
-        { id: "ch_a1mod", icon: "🟢", title: "Konstruktor Własnej Drukarki", desc: "Wydrukuj 5 modyfikacji sprzętowych do drukarki Bambu Lab lub AMS.", xp: 180, progress: Math.min(5, a1mods), target: 5, search_query: "bambu a1 mini upgrade" },
-        { id: "ch_auto_maker", icon: "🚗", title: "Inżynier Garażowy & Moto", desc: "Wydrukuj 3 funkcjonalne części lub akcesoria samochodowe (np. BMW / spinki).", xp: 200, progress: Math.min(3, autoP), target: 3, search_query: "bmw e46 car interior holder clip" },
-        { id: "ch_kit_collector", icon: "✈️", title: "Modelarz Kit Cards & Makiet", desc: "Zbuduj kolekcję 4 modeli lub kart montażowych Kit Card (samoloty, retro PC, auta).", xp: 190, progress: Math.min(4, kits), target: 4, search_query: "kit card airplane car retro pc" },
-        { id: "ch_flexi", icon: "🐉", title: "Magik Print-in-Place & Flexi", desc: "Wydrukuj 5 modeli przegubowych lub mechanicznych wychodzących w całości ze stołu.", xp: 180, progress: Math.min(5, flexi + mech), target: 5, search_query: "articulated print in place fidget gear" },
-        { id: "ch_marathon", icon: "🌙", title: "Nocny Maratończyk (> 4 godz.)", desc: "Ukończ 3 duże projekty trwające ponad 4 godziny.", xp: 260, progress: Math.min(3, marathons), target: 3, search_query: "rugged box organizer large stand" },
-        { id: "ch_workshop", icon: "🧰", title: "Architekt Warsztatu & Kabli", desc: "Wydrukuj 8 praktycznych pudełek, uchwytów lub modułów Gridfinity.", xp: 180, progress: Math.min(8, grid), target: 8, search_query: "gridfinity desk cable organizer" },
-        { id: "ch_petg_pro", icon: "🛡️", title: "Specjalista Wytrzymałego PETG", desc: "Ukończ 10 technicznych wydruków z wytrzymałego filamentu PETG.", xp: 200, progress: Math.min(10, petgCnt), target: 10, search_query: "functional clamp hook petg" },
-        { id: "ch_dry", icon: "🔥", title: "Strażnik Suchej Nitki", desc: "Zarejestruj suszenie min. 2 szpul filamentu lub wydrukuj pojemnik na silikagel.", xp: 140, progress: Math.min(2, dried), target: 2, search_query: "spool desiccant container" },
-        { id: "ch_poly", icon: "🧪", title: "Alchemik Polimerów (3+ Rodziny)", desc: "Posiadaj w magazynie min. 3 różne rodziny materiałów (PLA, PETG, TPU, ASA).", xp: 170, progress: Math.min(3, distinctMats), target: 3, search_query: "tpu anti vibration feet damper" },
-        { id: "ch_roi", icon: "💰", title: "Drukarka Zarabia na Siebie", desc: "Wyceń w kalkulatorze i zapisz min. 2 zlecenia w rejestrze ROI.", xp: 240, progress: Math.min(2, profOrd), target: 2, search_query: "spiral vase lamp modern planter" }
+      // 16 Skill Trees × 6 Tiers = 96 Mastery Nodes
+      const treeSpecs = [
+        ["t_bambu", "🟢", "Tuner Bambu Lab", "Mody drukarki, zsypy i PTFE", a1mods, [1, 3, 6, 10, 16, 25], "bambu a1 mini upgrade"],
+        ["t_ams", "🎨", "Dyrygent Wielokoloru AMS", "Wydruki z ≥2 slotów AMS", multi, [1, 3, 6, 12, 20, 35], "multicolor ams coaster"],
+        ["t_grid", "🧱", "Architekt Gridfinity", "Organizacja warsztatu i szuflad", grid, [2, 5, 10, 18, 30, 50], "gridfinity bin organizer"],
+        ["t_mech", "⚙️", "Inżynier Mechaniki 3D", "Przekładnie, zaciski i zawiasy", mech, [1, 3, 6, 12, 20, 32], "planetary gear print in place"],
+        ["t_auto", "🚗", "Mechanik Moto & Rower", "Części do BMW, aut i rowerów", autoP, [1, 2, 5, 9, 15, 25], "bmw car interior clip"],
+        ["t_petg", "🛡️", "Mistrz Polimeru PETG", "Wytrzymałe wydruki techniczne", petgCnt, [2, 5, 12, 22, 38, 60], "functional hook clamp petg"],
+        ["t_adv", "🧪", "Alchemik TPU / ASA / CF", "Elastyczne i wysokotemp. tworzywa", tpuasaCnt + Math.max(0, distinctMats - 1), [1, 2, 4, 8, 14, 24], "tpu anti vibration damper"],
+        ["t_dry", "🔥", "Strażnik Suchej Nitki", "Suszenie szpul i higiena magazynu", dried, [1, 2, 4, 7, 12, 20], "spool desiccant drybox"],
+        ["t_sprint", "⚡", "Sprinter Szybkiego Stołu", "Błyskawiczne detale poniżej 40 min", sprints, [2, 5, 12, 25, 45, 75], "quick print cable clip"],
+        ["t_night", "🌙", "Komandor Maratonów 4h+", "Wielogodzinne projekty nocne", marathons, [1, 2, 5, 10, 18, 30], "rugged box organizer"],
+        ["t_kits", "✈️", "Kolekcjoner Kit Cards", "Samoloty, rakiety i makiety", kits, [1, 3, 6, 10, 16, 26], "kit card airplane jet"],
+        ["t_flexi", "🐉", "Animator Flexi & DUMMY 13", "Modele przegubowe i fidgety", flexi, [1, 3, 7, 14, 24, 40], "dummy 13 articulated dragon"],
+        ["t_home", "🏺", "Projektant Wnętrz & LED", "Wazony, doniczki i lampy", vase, [1, 3, 6, 12, 20, 35], "spiral vase lamp planter"],
+        ["t_iot", "📡", "Twórca Elektronik & Audio", "ESP32, ładowarki i słuchawki", iot, [1, 2, 5, 9, 15, 25], "esp32 case headphone stand"],
+        ["t_lib", "🏛️", "Kustosz Biblioteki 3D", "Zapisane zakładki i pliki STL/3MF", libBmCnt, [2, 5, 12, 25, 45, 80], "desk gadget organizer"],
+        ["t_roi", "💰", "Magnat Produkcji & ROI", "Zlecenia klientów i wolumen druku", profOrd * 5 + Math.floor(compCnt / 5), [2, 5, 12, 24, 45, 80], "coaster set gift box"]
       ];
+      const tierLabels = ["I: Inicjacja", "II: Czeladnik", "III: Specjalista", "IV: Ekspert", "V: Mistrz", "VI: Arcymistrz"];
+      const tierXps = [90, 140, 210, 300, 420, 600];
+      const skillTrees = treeSpecs.map(([id, icon, title, subtitle, val, targets, q]) => {
+        const nodes = targets.map((t, idx) => ({
+          id: `${id}_${idx + 1}`, tier: idx + 1, title: `${title} — ${tierLabels[idx]}`,
+          progress: Math.min(t, val), target: t, xp: tierXps[idx], query: q
+        }));
+        return { id, icon, title, subtitle, nodes };
+      });
 
-      const skillTrees = [
-        { id: "tree_engineer", icon: "⚙️", title: "Ścieżka Inżyniera & Mechaniki", subtitle: "Części techniczne, PETG, przekładnie i modyfikacje", nodes: [
-          { id: "sk_eng_1", tier: 1, title: "Pogromca PETG", progress: Math.min(5, petgCnt), target: 5, xp: 100, query: "functional clip holder petg" },
-          { id: "sk_eng_2", tier: 2, title: "Mechanik Przekładni", progress: Math.min(3, mech), target: 3, xp: 150, query: "planetary gear ratchet print in place" },
-          { id: "sk_eng_3", tier: 3, title: "Tuner Bambu Lab", progress: Math.min(6, a1mods), target: 6, xp: 200, query: "bambu a1 mini mod upgrade" },
-          { id: "sk_eng_4", tier: 4, title: "Mistrz Moto-Części", progress: Math.min(4, autoP), target: 4, xp: 260, query: "bmw car interior clip mount" }
-        ] },
-        { id: "tree_creator", icon: "🎨", title: "Ścieżka Kreatora, Makiet & AMS", subtitle: "Wielokolor, Kit Cards, tryb wazy i modele ruchome", nodes: [
-          { id: "sk_cre_1", tier: 1, title: "Mistrz Trybu Wazy", progress: Math.min(2, vase), target: 2, xp: 100, query: "spiral vase mode container lamp" },
-          { id: "sk_cre_2", tier: 2, title: "Kolekcjoner Kit Cards", progress: Math.min(3, kits), target: 3, xp: 150, query: "kit card airplane retro pc" },
-          { id: "sk_cre_3", tier: 3, title: "Animator Flexi & DUMMY 13", progress: Math.min(4, flexi), target: 4, xp: 200, query: "dummy 13 articulated dragon" },
-          { id: "sk_cre_4", tier: 4, title: "Dyrygent Wielokoloru AMS", progress: Math.min(5, multi), target: 5, xp: 280, query: "multicolor ams art coaster" }
-        ] },
-        { id: "tree_architect", icon: "🧰", title: "Ścieżka Architekta Przestrzeni", subtitle: "Gridfinity, organizacja kabli, biurka i szuflad", nodes: [
-          { id: "sk_arc_1", tier: 1, title: "Łowca Końcówek (<35 min)", progress: Math.min(5, sprints), target: 5, xp: 90, query: "filament clip cable holder" },
-          { id: "sk_arc_2", tier: 2, title: "Porządek na Biurku", progress: Math.min(6, grid), target: 6, xp: 150, query: "under desk headphone cable stand" },
-          { id: "sk_arc_3", tier: 3, title: "System Gridfinity", progress: Math.min(12, grid), target: 12, xp: 220, query: "gridfinity baseplate bin" },
-          { id: "sk_arc_4", tier: 4, title: "Bibliotekarz 3D (10+ Modeli)", progress: Math.min(10, libBmCnt), target: 10, xp: 200, query: "rugged box organizer" }
-        ] },
-        { id: "tree_tycoon", icon: "💼", title: "Ścieżka Produkcji & ROI", subtitle: "Niezawodność, długie serie, suszenie i zarabianie", nodes: [
-          { id: "sk_tyc_1", tier: 1, title: "Pięćdziesiątka na Stole", progress: Math.min(50, compCnt), target: 50, xp: 150, query: "pocket phone stand gift" },
-          { id: "sk_tyc_2", tier: 2, title: "Setka Wydruków (100+)", progress: Math.min(100, compCnt), target: 100, xp: 250, query: "trophy award stand" },
-          { id: "sk_tyc_3", tier: 3, title: "200 Wydruków Pro", progress: Math.min(200, compCnt), target: 200, xp: 400, query: "self watering planter modern" },
-          { id: "sk_tyc_4", tier: 4, title: "Zyskowne Studio 3D (3 Zlecenia)", progress: Math.min(3, profOrd), target: 3, xp: 320, query: "vase lamp shade led" }
-        ] }
+      // 60 Operational Challenges across 5 Categories (12 per category)
+      const chDefs = [
+        // 1. quick (12)
+        ["q1","quick","⚡","Pierwsza Iskra","Ukończ pierwszy wydruk w historii.",compCnt,1,80,"benchy calibration"],
+        ["q2","quick","⚡","Piątka Sprintów","Ukończ 5 szybkich wydruków (<40 min).",sprints,5,120,"quick print clip"],
+        ["q3","quick","⚡","Piętnastka Ekspresowa","Ukończ 15 szybkich detali (<40 min).",sprints,15,200,"filament clip keychain"],
+        ["q4","quick","⚡"," trzydziestka Błyskawic","Ukończ 30 szybkich wydruków (<40 min).",sprints,30,320,"mini gadget holder"],
+        ["q5","quick","🔥","Seria 3 Dni","Drukuj przez 3 dni z rzędu.",streakDays,3,150,"desk gadget"],
+        ["q6","quick","🔥","Tydzień w Ogniu (7d)","Utrzymaj 7-dniową serię wydruków.",streakDays,7,320,"useful print"],
+        ["q7","quick","🔥","Dwutygodniowy Rytm (14d)","Utrzymaj 14-dniową serię aktywności.",streakDays,14,550,"organizer holder"],
+        ["q8","quick","📅","Aktywny Tydzień (5+)","Wykonaj min. 5 wydruków w ostatnie 7 dni.",prints7d,5,160,"cable clip stand"],
+        ["q9","quick","📅","Intensywny Tydzień (12+)","Wykonaj 12 wydruków w ciągu 7 dni.",prints7d,12,300,"gridfinity bin"],
+        ["q10","quick","🧵","Pierwsze 3 Szpule","Posiadaj 3 aktywne szpule w magazynie.",activeSpools.length,3,110,"filament swatch"],
+        ["q11","quick","⭐","Pierwsze 5 Zakładek","Zapisz 5 modeli gwiazdką ⭐.",(store.saved_models||[]).length,5,120,"bambu upgrade"],
+        ["q12","quick","📋","Planista Kolejki","Miej zaplanowane zadanie w Kolejce Druku.",(store.queue||[]).length + compCnt,3,110,"phone stand"],
+        // 2. technical (12)
+        ["tc1","technical","🛡️","Debiut w PETG","Wydrukuj 3 wytrzymałe części z PETG.",petgCnt,3,130,"functional hook petg"],
+        ["tc2","technical","🛡️","Weteran PETG (10+)","Ukończ 10 wydruków z filamentu PETG.",petgCnt,10,240,"clamp bracket petg"],
+        ["tc3","technical","🛡️","Przemysłowy PETG (25+)","Ukończ 25 wydruków technicznych z PETG.",petgCnt,25,420,"rugged box petg"],
+        ["tc4","technical","🌈","Pierwszy Wielokolor AMS","Ukończ wydruk z min. 2 slotów AMS.",multi,1,130,"multicolor coaster"],
+        ["tc5","technical","🌈","Artysta AMS (5+)","Ukończ 5 wydruków wielokolorowych.",multi,5,240,"multicolor sign ams"],
+        ["tc6","technical","🌈","Wirtuoz AMS (15+)","Ukończ 15 wydruków wielokolorowych.",multi,15,450,"multicolor figure ams"],
+        ["tc7","technical","🔥","Higiena Suszenia","Zarejestruj suszenie min. 2 szpul.",dried,2,150,"spool desiccant"],
+        ["tc8","technical","🔥","Mistrz Komory Suszącej","Zarejestruj suszenie 6 szpul.",dried,6,300,"drybox hygrometer"],
+        ["tc9","technical","🧪","Trzy Rodziny Polimerów","Miej w magazynie min. 3 materiały (np. PLA/PETG/TPU).",distinctMats,3,190,"tpu feet damper"],
+        ["tc10","technical","🧪","Pięć Polimerów Pro","Posiadaj 5 różnych typów filamentu.",distinctMats,5,380,"asa abs bracket"],
+        ["tc11","technical","⚙️","Mechanik Print-in-Place","Wydrukuj 5 mechanizmów lub zacisków.",mech,5,220,"planetary gear vise"],
+        ["tc12","technical","🛠️","Książka Serwisowa","Odznacz konserwację lub 20h pracy maszyny.",maintDone + Math.floor(motoH/20),1,160,"bambu lube tool"],
+        // 3. thematic (12)
+        ["th1","thematic","🟢","Tuning Bambu (3+)","Wydrukuj 3 akcesoria do drukarki Bambu.",a1mods,3,150,"bambu a1 mini mod"],
+        ["th2","thematic","🟢","Rozbudowa Stacji Bambu (8+)","Wydrukuj 8 modyfikacji drukarki/AMS.",a1mods,8,290,"ams lite upgrade"],
+        ["th3","thematic","🚗","Garaż & BMW (3+)","Wydrukuj 3 akcesoria samochodowe.",autoP,3,200,"bmw e46 clip cupholder"],
+        ["th4","thematic","🚗","Flota Motoryzacyjna (8+)","Wydrukuj 8 części do auta lub roweru.",autoP,8,360,"car organizer mount"],
+        ["th5","thematic","🧱","Porządek Warsztatu (5+)","Wydrukuj 5 organizerów lub pojemników.",grid,5,170,"gridfinity bin"],
+        ["th6","thematic","🧱","Imperium Gridfinity (15+)","Wydrukuj 15 modułów warsztatowych.",grid,15,340,"gridfinity tool holder"],
+        ["th7","thematic","✈️","Eskadra Kit Cards (4+)","Wydrukuj 4 modele składane Kit Card.",kits,4,200,"kit card airplane"],
+        ["th8","thematic","✈️","Muzeum Lotnictwa (10+)","Wydrukuj 10 modeli Kit Card / rakiet.",kits,10,380,"nasa rocket kit card"],
+        ["th9","thematic","🐉","Kolekcja Flexi (5+)","Wydrukuj 5 modeli przegubowych lub fidgetów.",flexi,5,190,"articulated dragon fidget"],
+        ["th10","thematic","🤖","Oddział DUMMY 13 (12+)","Wydrukuj 12 figurek / fidgetów ruchomych.",flexi,12,360,"dummy 13 armor"],
+        ["th11","thematic","🏺","Design Domowy (4+)","Wydrukuj 4 wazony, lampy lub doniczki.",vase,4,190,"spiral vase planter"],
+        ["th12","thematic","📡","Gadżety Tech & Audio (4+)","Wydrukuj 4 uchwyty pod elektronikę/kable.",iot,4,200,"esp32 headphone stand"],
+        // 4. collector (12)
+        ["cl1","collector","📦","10 Wydruków na Koncie","Ukończ 10 wydruków 3D.",compCnt,10,140,"desk organizer"],
+        ["cl2","collector","📦","25 Wydruków 3D","Ukończ 25 wydruków 3D.",compCnt,25,220,"kitchen gadget"],
+        ["cl3","collector","📦","50 Wydruków Warsztatowych","Ukończ 50 wydruków 3D.",compCnt,50,350,"rugged box"],
+        ["cl4","collector","📦","Setka na Liczniku (100+)","Ukończ 100 wydruków 3D.",compCnt,100,550,"trophy stand"],
+        ["cl5","collector","⚖️","Pierwszy Kilogram (1 kg)","Przetop łącznie 1 kg filamentu.",Math.floor(totalKg),1,160,"planter pot"],
+        ["cl6","collector","⚖️","Pięć Kilogramów (5 kg)","Przetop łącznie 5 kg filamentu.",Math.floor(totalKg),5,340,"gridfinity baseplate"],
+        ["cl7","collector","⚖️","Dziesięć Kilogramów (10 kg)","Przetop łącznie 10 kg filamentu.",Math.floor(totalKg),10,580,"large organizer"],
+        ["cl8","collector","🎨","Kolekcjoner 6 Szpul","Zbuduj magazyn 6 aktywnych szpul.",activeSpools.length,6,200,"filament swatch box"],
+        ["cl9","collector","🎨","Ściana Kolorów (12 Szpul)","Posiadaj 12 aktywnych szpul w magazynie.",activeSpools.length,12,380,"spool holder rack"],
+        ["cl10","collector","🧊","Biblioteka 10 Plików","Zgromadź 10 pozycji w Bibliotece/Zakładkach.",libBmCnt,10,190,"print in place"],
+        ["cl11","collector","🧊","Archiwum 30 Modeli","Zgromadź 30 pozycji w Bibliotece/Zakładkach.",libBmCnt,30,360,"kit card"],
+        ["cl12","collector","💼","Pierwsze Zlecenie ROI","Zapisz zlecenie w kalkulatorze wyceny.",profOrd,1,200,"led lamp shade"],
+        // 5. master (12)
+        ["ms1","master","🌙","Nocny Maraton (3× 4h+)","Ukończ 3 wydruki trwające ponad 4 godziny.",marathons,3,280,"book nook diorama"],
+        ["ms2","master","🌙","Władca Długich Druków (10× 4h+)","Ukończ 10 maratonów powyżej 4 godzin.",marathons,10,560,"ams riser enclosure"],
+        ["ms3","master","⏱️","50 Motogodzin Głowicy","Przekrocz 50 godzin pracy drukarki.",Math.floor(motoH),50,240,"bambu scraper"],
+        ["ms4","master","⏱️","200 Motogodzin Maszyny","Przekrocz 200 godzin pracy drukarki.",Math.floor(motoH),200,480,"nozzle box"],
+        ["ms5","master","⏱️","500 Motogodzin Weterana","Przekrocz 500 godzin pracy drukarki.",Math.floor(motoH),500,800,"jet engine model"],
+        ["ms6","master","💰","Trzy Zyskowne Zlecenia","Zrealizuj 3 zlecenia z dodatnim zyskiem PLN.",profOrd,3,360,"coaster set holder"],
+        ["ms7","master","💰","Dziesięć Zleceń Klientów","Zrealizuj 10 zleceń komercyjnych/koleżeńskich.",profOrd,10,700,"wine bottle holder"],
+        ["ms8","master","👑","250 Wydruków Pro","Ukończ 250 wydruków na swojej drukarce.",compCnt,250,850,"chess set spiral"],
+        ["ms9","master","👑","500 Wydruków Legendy","Ukończ 500 wydruków 3D.",compCnt,500,1200,"voronoi sculpture"],
+        ["ms10","master","⚖️","25 kg Przetopionego Polimeru","Zużyj łącznie 25 kg filamentu.",Math.floor(totalKg),25,950,"multiboard wall"],
+        ["ms11","master","🔥","Miesiąc z Drukiem (30d Streak)","Utrzymaj 30-dniową serię wydruków!",streakDays,30,1000,"daily mini print"],
+        ["ms12","master","💎","Wszechstronny Mistrz","Połącz wielokolor, PETG i mechanikę (min. 15 łącznie).",multi + petgCnt + mech,15,520,"dummy 13 petg"]
       ];
+      const challenges = chDefs.map(([id, category, icon, title, desc, val, target, xp, search_query]) => ({
+        id, category, icon, title, desc, progress: Math.min(target, val), target, xp, search_query
+      }));
 
-      let earnedXp = Math.round(compCnt * 12 + motoH * 2.5 + streakDays * 15);
+      let earnedXp = Math.round(compCnt * 18 + motoH * 3.5 + streakDays * 20);
       let doneChallenges = 0;
       challenges.forEach(c => {
         c.done = c.progress >= c.target;
@@ -4753,37 +5367,64 @@
         tr.pct = Math.round((trDone / tr.nodes.length) * 100);
       });
 
-      let level = 1, rankTitle = MOB_RPG_RANKS_10[0][1], rankPerk = MOB_RPG_RANKS_10[0][2];
-      let prevThr = 0, nextXp = MOB_RPG_RANKS_10[1][0];
-      let matchedAll = true;
-      for (let i = 0; i < MOB_RPG_RANKS_10.length; i++) {
-        const [th, rn, pk] = MOB_RPG_RANKS_10[i];
+      let level = 1, rankTitle = MOB_RPG_RANKS_50[0][1], rankPerk = MOB_RPG_RANKS_50[0][2];
+      let prevThr = 0, nextXp = MOB_RPG_RANKS_50[1][0], matchedAll = true;
+      for (let i = 0; i < MOB_RPG_RANKS_50.length; i++) {
+        const [th, rn, pk] = MOB_RPG_RANKS_50[i];
         if (earnedXp >= th) {
           level = i + 1; rankTitle = rn; rankPerk = pk; prevThr = th;
         } else {
           nextXp = th; matchedAll = false; break;
         }
       }
-      if (matchedAll) nextXp = earnedXp + 1500;
+      if (matchedAll) nextXp = earnedXp + 5000;
+      const leagueObj = MOB_LEAGUES_10[Math.min(9, Math.floor((level - 1) / 5))];
       const lvlPct = Math.min(100, Math.max(4, Math.round(((earnedXp - prevThr) / Math.max(1, nextXp - prevThr)) * 100)));
 
       const weekIdx = Math.floor(Date.now() / (7 * 86400000)) % MOB_WEEKLY_BOSSES.length;
       const weeklyBoss = MOB_WEEKLY_BOSSES[weekIdx];
 
-      const activeQuests = [];
-      challenges.forEach(c => { if (!c.done) activeQuests.push({ title: c.title, xp: c.xp, pct: c.pct, search_query: c.search_query }); });
+      // Dynamic Zero-Waste Bounty (<120g spool)
+      const lowSpools = activeSpools.map(s => ({
+        ...s,
+        rem: Math.max(0, s.remaining_g !== undefined ? Number(s.remaining_g) : (Number(s.label_weight || 1000) - Number(s.weight_used || 0)))
+      })).filter(s => s.rem > 3 && s.rem < 120).sort((a, b) => a.rem - b.rem);
+      const zeroWasteBounty = lowSpools.length ? {
+        spool_id: lowSpools[0].id,
+        title: `🔥 Łowca Końcówek: Wykorzystaj szpulę #${lowSpools[0].id} ${lowSpools[0].material} ${lowSpools[0].color_name || ""} (${Math.round(lowSpools[0].rem)} g)`,
+        desc: `Wydrukuj lekki model ≤${Math.max(5, Math.floor(lowSpools[0].rem - 3))} g i zgarnij podwójny bonus Zero-Waste!`,
+        remaining_g: Math.round(lowSpools[0].rem),
+        xp_bonus: 280,
+        query: lowSpools[0].rem < 30 ? "filament clip cable holder keychain" : "small organizer stand clip"
+      } : null;
+
+      // 12 Seasonal Badges
+      const curMonth = new Date().getMonth() + 1;
+      const monthNames = ["Zimowy Styczeń","Lutowy Warsztat","Wiosenny Rozruch","Kwietniowy Konstruktor","Majówka z 3D","Letni Projektor","Lipcowy Gadżet","Sierpniowy Lotnik","Wrześniowy Porządek","Jesienny Dekor","Listopadowy Maraton","Świąteczna Fabryka Prezentów"];
+      const seasonalBadges = monthNames.map((mn, idx) => ({
+        id: `sb_${idx + 1}`, month: idx + 1, icon: idx + 1 === curMonth ? "🌟" : "🎖️",
+        title: `Odznaka #${idx + 1}: ${mn}`,
+        unlocked: compCnt > idx * 2 || (idx + 1 === curMonth && prints7d >= 1),
+        active_month: (idx + 1 === curMonth),
+        xp_bonus: 250
+      }));
+
+      const nearCompletion = [];
+      challenges.forEach(c => { if (!c.done) nearCompletion.push({ kind: "challenge", icon: c.icon, title: c.title, progress: c.progress, target: c.target, pct: c.pct, xp: c.xp, search_query: c.search_query }); });
       skillTrees.forEach(tr => {
         const nextNd = tr.nodes.find(n => !n.done);
-        if (nextNd) activeQuests.push({ title: nextNd.title, xp: nextNd.xp, pct: nextNd.pct, search_query: nextNd.query });
+        if (nextNd) nearCompletion.push({ kind: "skill", icon: tr.icon, title: nextNd.title, progress: nextNd.progress, target: nextNd.target, pct: nextNd.pct, xp: nextNd.xp, search_query: nextNd.query });
       });
-      activeQuests.sort((a, b) => (b.pct - a.pct) || (b.xp - a.xp));
+      nearCompletion.sort((a, b) => (b.pct - a.pct) || (b.xp - a.xp));
 
       return {
+        gamification_enabled: isMobGamifEnabled(),
         xp: earnedXp,
         prev_rank_xp: prevThr,
         next_rank_xp: nextXp,
         level,
-        max_level: 10,
+        max_level: 50,
+        league: leagueObj,
         level_progress_pct: lvlPct,
         rank_title: rankTitle,
         rank_perk: rankPerk,
@@ -4793,19 +5434,29 @@
         total_challenges: challenges.length,
         unlocked_skill_nodes: unlockedNodes,
         total_skill_nodes: totalNodes,
+        zero_waste_bounty: zeroWasteBounty,
         weekly_boss: weeklyBoss,
-        next_best_quests: activeQuests.slice(0, 6),
+        near_completion: nearCompletion.slice(0, 10),
+        next_best_quests: nearCompletion.slice(0, 6),
         skill_trees: skillTrees,
         challenges,
-        ranks_ladder: MOB_RPG_RANKS_10.map((r, i) => ({ level: i + 1, xp_required: r[0], title: r[1], perk: r[2], unlocked: earnedXp >= r[0] }))
+        seasonal_badges: seasonalBadges,
+        ranks_ladder: MOB_RPG_RANKS_50.map((r, i) => ({
+          level: i + 1,
+          league_name: MOB_LEAGUES_10[Math.min(9, Math.floor(i / 5))].name,
+          xp_required: r[0], title: r[1], perk: r[2], unlocked: earnedXp >= r[0]
+        }))
       };
     }
 
     function getEffectiveMobileRpg() {
       const localRpg = computeMobileRpg2();
       const srv = store.gamification;
-      if (srv && Array.isArray(srv.skill_trees) && srv.skill_trees.length === 4 && Number(srv.xp || 0) >= localRpg.xp) {
-        return srv;
+      if (srv && Array.isArray(srv.skill_trees) && srv.skill_trees.length >= 16 && Number(srv.xp || 0) >= localRpg.xp) {
+        return {
+          ...srv,
+          zero_waste_bounty: srv.zero_waste_bounty || localRpg.zero_waste_bounty
+        };
       }
       return localRpg;
     }
@@ -4814,7 +5465,7 @@
       const srvList = (Array.isArray(store.smart_blueprints) && store.smart_blueprints.length >= 20)
         ? store.smart_blueprints
         : ((Array.isArray(store.curated_ideas) && store.curated_ideas.length >= 20) ? store.curated_ideas : []);
-      if (srvList.length >= 85) return srvList;
+      if (srvList.length >= 200) return srvList;
       const byId = new Map();
       srvList.forEach(b => { if (b && b.id) byId.set(b.id, b); });
       MOB_BLUEPRINTS_85.forEach(b => { if (!byId.has(b.id)) byId.set(b.id, b); });
@@ -4901,26 +5552,118 @@
       setMobDiscoverSub("foryou");
     }
 
-    // Renders RPG 2.0 Header, Weekly Boss, 4 Skill Trees (16 Nodes), 12 Challenges & 85 Blueprints!
+    function setMobRpgSub(sub) {
+      mobRpgSub = sub;
+      document.querySelectorAll("#m-rpg-sub-pills .pill-tab").forEach(b => b.classList.toggle("act", b.getAttribute("data-rsub") === sub));
+      ["near", "trees", "challenges", "ranks", "badges"].forEach(k => {
+        document.getElementById("m-rpg-pane-" + k)?.classList.toggle("hidden", k !== sub);
+      });
+    }
+
+    function setMobChCat(cat) {
+      mobChCat = cat;
+      renderMobRpgChallengesOnly();
+    }
+
+    function getEffectiveMobCategories() {
+      if (Array.isArray(store.trending_categories) && store.trending_categories.length >= 30) {
+        return store.trending_categories.map(c => ({
+          id: c.id,
+          dept: c.dept || c.department || "all",
+          label: `${c.icon ? c.icon + " " : ""}${c.label || c.title || c.id}`.trim(),
+          mw_q: c.mw_q || c.query || "bambu",
+          pr_q: c.pr_q || c.mw_q || c.query || "3d print"
+        }));
+      }
+      return MOB_CATEGORIES_48;
+    }
+
+    function renderMobCategoriesBar() {
+      const cats = getEffectiveMobCategories();
+      const deptBox = document.getElementById("m-dept-chips");
+      if (deptBox) {
+        deptBox.innerHTML = MOB_DEPARTMENTS_8.map(d =>
+          `<button class="pill-tab ${d.id === mobActiveDept ? 'act' : ''}" onclick='mobActiveDept=${jsArgM(d.id)};renderMobCategoriesBar()'>${escM(d.icon)} ${escM(d.label)}</button>`
+        ).join("");
+      }
+      const q = (document.getElementById("m-cat-search-inp")?.value || "").trim().toLowerCase();
+      const vis = cats.filter(c => {
+        if (mobActiveDept !== "all" && c.id !== "hot" && c.dept !== mobActiveDept) return false;
+        if (q && !`${c.label} ${c.mw_q} ${c.id}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const cntEl = document.getElementById("m-cat-cnt-pill");
+      if (cntEl) cntEl.textContent = `${vis.length} kat.`;
+      const chipsBox = document.getElementById("m-cat-chips");
+      if (chipsBox) {
+        chipsBox.innerHTML = vis.map(c =>
+          `<button class="pill-tab ${c.id === mobActiveCat ? 'act' : ''}" onclick='loadMobileTrendingCat(${jsArgM(c.id)})'>${escM(c.label)}</button>`
+        ).join("");
+      }
+    }
+
+    function renderMobRpgChallengesOnly() {
+      const g = getEffectiveMobileRpg();
+      const catNames = {
+        all: "✨ Wszystkie",
+        quick: "⚡ Szybkie",
+        technical: "🛡️ Techniczne",
+        thematic: "🎨 Tematyczne",
+        collector: "📦 Kolekcjonerskie",
+        master: "👑 Mistrzowskie"
+      };
+      const catPills = document.getElementById("m-ch-cat-pills");
+      if (catPills) {
+        catPills.innerHTML = Object.keys(catNames).map(k =>
+          `<button class="pill-tab ${k === mobChCat ? 'act' : ''}" onclick='setMobChCat(${jsArgM(k)})'>${escM(catNames[k])}</button>`
+        ).join("");
+      }
+      const q = (document.getElementById("m-ch-search-inp")?.value || "").trim().toLowerCase();
+      const allCh = g.challenges || [];
+      const vis = allCh.map((c, idx) => ({ c, idx })).filter(({ c }) => {
+        if (mobChCat !== "all" && c.category && c.category !== mobChCat) return false;
+        if (q && !`${c.title || ""} ${c.desc || ""} ${c.search_query || ""}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const chBox = document.getElementById("m-challenges-list");
+      if (chBox) {
+        chBox.innerHTML = vis.map(({ c, idx }) => `
+          <div class="ch-card ${c.done ? 'done' : ''}">
+            <div class="row">
+              <strong style="font-size:0.84rem">${escM(c.icon || "🏅")} ${escM(c.title)}</strong>
+              <span class="badge ${c.done ? '' : 'warn'}">${c.done ? '✅ +' + c.xp + ' XP' : '+' + c.xp + ' XP'}</span>
+            </div>
+            <div class="muted" style="margin-top:3px">${escM(c.desc || "")}</div>
+            <div class="row muted" style="margin-top:5px"><span><strong style="color:#fff">${c.progress}/${c.target}</strong></span><span>${c.pct}%</span></div>
+            <div class="bar" style="margin:4px 0 7px"><div style="width:${c.pct}%"></div></div>
+            <button class="btn btn-p btn-sm" style="width:100%" onclick="quickMobSearchChallenge(${idx})">🎯 Znajdź modele (+${c.xp} XP)</button>
+          </div>`).join("") || `<div class="card muted">Brak wyzwań dla podanego filtra.</div>`;
+      }
+    }
+
+    // Renders RPG MAX Header, Zero-Waste Bounty, Weekly Boss, 16 Skill Trees (96 Nodes), 60 Challenges, 50 Ranks & 260 Blueprints!
     function renderMobileDiscoverLocal() {
+      applyMobGamifVisibility();
       const g = getEffectiveMobileRpg();
       renderHomeHeroRecommendations();
 
       const rt = document.getElementById("m-rank-title");
       if (!rt) return;
       const doneGoals = Number(g.completed_challenges || 0) + Number(g.unlocked_skill_nodes || 0);
-      const totGoals = Number(g.total_challenges || 12) + Number(g.total_skill_nodes || 16);
+      const totGoals = Number(g.total_challenges || 60) + Number(g.total_skill_nodes || 96);
 
       rt.textContent = g.rank_title;
       const lvlB = document.getElementById("m-lvl-badge");
-      if (lvlB) lvlB.textContent = `Poz. ${g.level}/${g.max_level || 10}`;
+      if (lvlB) lvlB.textContent = `Poz. ${g.level}/${g.max_level || 50}`;
+      const lgB = document.getElementById("m-league-badge");
+      if (lgB) lgB.textContent = g.league?.name ? `${g.league.icon || "🏆"} ${String(g.league.name).split("(")[0].trim()}` : "🏆 Liga";
       const strB = document.getElementById("m-streak-badge");
       if (strB) strB.textContent = `🔥 ${g.streak_days || 0} dni`;
-      document.getElementById("m-xp-sub").textContent = `${g.xp} / ${g.next_rank_xp} XP • Cele RPG: ${doneGoals}/${totGoals}`;
+      document.getElementById("m-xp-sub").textContent = `${g.xp} / ${g.next_rank_xp} XP • Cele RPG MAX: ${doneGoals}/${totGoals}`;
       document.getElementById("m-xp-bar").style.width = `${g.level_progress_pct || 10}%`;
 
       const pillCh = document.getElementById("mpill-ch");
-      if (pillCh) pillCh.textContent = `🏆 RPG & Drzewka (${doneGoals}/${totGoals})`;
+      if (pillCh) pillCh.textContent = `🏆 RPG MAX (${doneGoals}/${totGoals})`;
       const allBps = getAllBlueprints85();
       const pillId = document.getElementById("mpill-ideas");
       if (pillId) pillId.textContent = `💡 Pomysły (${allBps.length})`;
@@ -4936,7 +5679,7 @@
         document.getElementById("m-low-spool-tip").innerHTML = `💡 <strong>Zero-Waste:</strong> #${Number(low.id)} ${escM(low.material)} ${escM(low.color_name)} (<strong>${low.rem.toFixed(0)} g</strong>) • ${escM(g.rank_perk || "")}`;
       }
 
-      // Populate spool selector in 🎯 Dla Ciebie
+      // Populate spool selectors in 🎯 Dla Ciebie & 🎛️ Filtry PRO
       const recSpSel = document.getElementById("rec-spool-sel");
       if (recSpSel) {
         const prevVal = recSpSel.value || "0";
@@ -4944,34 +5687,66 @@
           availSpools.map(s => `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(s.material)} ${escM(s.color_name)} (${Math.round(s.rem)}g)</option>`).join("");
         if (Array.from(recSpSel.options).some(o => o.value === prevVal)) recSpSel.value = prevVal;
       }
+      const proSpSel = document.getElementById("mpro-spool");
+      if (proSpSel) {
+        const prevP = proSpSel.value || "0";
+        proSpSel.innerHTML = `<option value="0">Dowolna szpula (${availSpools.length})</option>` +
+          availSpools.map(s => `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(s.material)} ${escM(s.color_name)} (${Math.round(s.rem)}g)</option>`).join("");
+        if (Array.from(proSpSel.options).some(o => o.value === prevP)) proSpSel.value = prevP;
+      }
 
-      // Render Taste Profile chips in 🎯 Dla Ciebie
       renderTasteProfileBar();
+      renderMobCategoriesBar();
 
-      // Trending Category Chips
-      document.getElementById("m-cat-chips").innerHTML = MOB_CATEGORIES.map(c =>
-        `<button class="pill-tab ${c.id === mobActiveCat ? 'act' : ''}" onclick='loadMobileTrendingCat(${jsArgM(c.id)})'>${escM(c.label)}</button>`
-      ).join("");
+      // Dynamic Zero-Waste Bounty (<120g)
+      const bountyBox = document.getElementById("m-bounty-box");
+      if (bountyBox) {
+        const zb = g.zero_waste_bounty;
+        bountyBox.innerHTML = zb ? `<div class="card" style="border-color:rgba(74,222,128,0.65);background:linear-gradient(135deg,rgba(0,174,66,0.2),var(--card))">
+          <div class="row"><strong style="font-size:0.84rem;color:#86efac">${escM(zb.title)}</strong><span class="xp-pill">+${Number(zb.xp_bonus || 280)} XP</span></div>
+          <div class="muted" style="margin-top:3px">${escM(zb.desc || "")}</div>
+          <button class="btn btn-sm btn-p" style="width:100%;margin-top:7px" onclick='quickMobSearch(${jsArgM(zb.query || "filament clip")})'>♻️ Pokaż lekkie modele pod końcówkę</button>
+        </div>` : "";
+      }
 
-      // 1. Weekly Boss Print (+350 XP)
+      // 1. Weekly Boss Print
       const boss = g.weekly_boss || MOB_WEEKLY_BOSSES[0];
       const bossBox = document.getElementById("m-boss-box");
       if (bossBox && boss) {
         bossBox.innerHTML = `<div class="boss-card">
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <strong style="font-size:0.86rem;color:#fde68a;flex:1">${escM(boss.title)}</strong>
-            <span class="xp-pill">+${Number(boss.xp_bonus || 350)} XP</span>
+            <span class="xp-pill">+${Number(boss.xp_bonus || 500)} XP</span>
           </div>
           <div class="muted" style="margin-top:4px;color:#e2e8f0">${escM(boss.desc)}</div>
           <div class="row muted" style="margin-top:6px">
             <span>⚖️ ~${Number(boss.est_grams || 60)} g • ⏱️ ~${Number(boss.est_mins || 120)} min</span>
             <span>🔥 Seria: <strong style="color:#fcd34d">${g.streak_days || 0} dni</strong></span>
           </div>
-          <button class="btn btn-p" style="width:100%;margin-top:8px" onclick="searchWeeklyBossMobile()">⚔️ Pokaż modele pod Boss Print (+${Number(boss.xp_bonus || 350)} XP)</button>
+          <button class="btn btn-p" style="width:100%;margin-top:8px" onclick="searchWeeklyBossMobile()">⚔️ Pokaż modele pod Boss Print (+${Number(boss.xp_bonus || 500)} XP)</button>
         </div>`;
       }
 
-      // 2. 4 Skill Trees (16 Mastery Nodes)
+      // Near-Completion Pane (`#m-rpg-pane-near`)
+      const nearBox = document.getElementById("m-rpg-pane-near");
+      if (nearBox) {
+        const nearList = g.near_completion || g.next_best_quests || [];
+        nearBox.innerHTML = nearList.map(nq => `
+          <div class="ch-card">
+            <div class="row">
+              <strong style="font-size:0.83rem">${escM(nq.icon || "🔥")} ${escM(nq.title)}</strong>
+              <span class="xp-pill">+${Number(nq.xp || 150)} XP</span>
+            </div>
+            <div class="row muted" style="margin-top:4px">
+              <span>Postęp: <strong style="color:#fff">${nq.progress !== undefined ? `${nq.progress}/${nq.target}` : `${nq.pct || 0}%`}</strong></span>
+              <button class="btn btn-sm btn-p" style="min-height:28px;padding:3px 9px" onclick='quickMobSearch(${jsArgM(nq.search_query || nq.query || nq.title)})'>🎯 Dokończ</button>
+            </div>
+            <div class="bar" style="height:6px;margin:5px 0 0"><div style="width:${nq.pct || 10}%"></div></div>
+          </div>
+        `).join("") || `<div class="card muted">Wszystkie cele ukończone — gratulacje!</div>`;
+      }
+
+      // 2. 16 Skill Trees (96 Mastery Nodes)
       const treesBox = document.getElementById("m-skill-trees-list");
       if (treesBox) {
         treesBox.innerHTML = (g.skill_trees || []).map((tr, tIdx) => `
@@ -4987,12 +5762,12 @@
             ${(tr.nodes || []).map((nd, nIdx) => `
               <div class="tree-node ${nd.done ? 'done' : ''}">
                 <div class="row">
-                  <strong style="font-size:0.79rem">${nd.done ? '✅' : `Tier ${nd.tier}:`} ${escM(nd.title)}</strong>
+                  <strong style="font-size:0.78rem">${nd.done ? '✅' : `T${nd.tier}:`} ${escM(nd.title)}</strong>
                   <span class="xp-pill">+${nd.xp} XP</span>
                 </div>
                 <div class="row muted" style="margin-top:3px">
-                  <span>Postęp: <strong style="color:#fff">${nd.progress}/${nd.target}</strong> (${nd.pct}%)</span>
-                  <button class="btn btn-sm btn-p" style="min-height:28px;padding:3px 8px;font-size:0.69rem" onclick="searchSkillTreeNodeMobile(${tIdx}, ${nIdx})">🎯 Modele</button>
+                  <span><strong style="color:#fff">${nd.progress}/${nd.target}</strong> (${nd.pct}%)</span>
+                  <button class="btn btn-sm btn-p" style="min-height:27px;padding:3px 8px;font-size:0.68rem" onclick="searchSkillTreeNodeMobile(${tIdx}, ${nIdx})">🎯 Modele</button>
                 </div>
                 <div class="bar" style="height:5px;margin:4px 0 0"><div style="width:${nd.pct}%"></div></div>
               </div>
@@ -5001,34 +5776,38 @@
         `).join("");
       }
 
-      // 3. 12 Operational Challenges
-      document.getElementById("m-challenges-list").innerHTML = (g.challenges || []).map((c, cIdx) => `
-        <div class="ch-card ${c.done ? 'done' : ''}">
-          <div class="row">
-            <strong style="font-size:0.84rem">${escM(c.icon)} ${escM(c.title)}</strong>
-            <span class="badge ${c.done ? '' : 'warn'}">${c.done ? '✅ +' + c.xp + ' XP' : '+' + c.xp + ' XP'}</span>
-          </div>
-          <div class="muted" style="margin-top:3px">${escM(c.desc)}</div>
-          <div class="row muted" style="margin-top:5px"><span><strong style="color:#fff">${c.progress}/${c.target}</strong></span><span>${c.pct}%</span></div>
-          <div class="bar" style="margin:4px 0 7px"><div style="width:${c.pct}%"></div></div>
-          <button class="btn btn-p btn-sm" style="width:100%" onclick="quickMobSearchChallenge(${cIdx})">🎯 Znajdź modele do wyzwania (+${c.xp} XP)</button>
-        </div>`).join("");
+      // 3. 60 Operational Challenges
+      renderMobRpgChallengesOnly();
 
-      // 4. 10 Ranks Ladder
+      // 4. 50 Ranks & 10 Leagues Ladder
       const ladderBox = document.getElementById("m-ranks-ladder-list");
       if (ladderBox && Array.isArray(g.ranks_ladder)) {
         ladderBox.innerHTML = g.ranks_ladder.map(rk => `
           <div class="ch-card ${rk.unlocked ? 'done' : ''}" style="padding:8px 10px;margin-bottom:6px">
             <div class="row">
-              <strong style="font-size:0.8rem">Poz. ${rk.level}: ${escM(rk.title)}</strong>
+              <strong style="font-size:0.79rem">Poz. ${rk.level}: ${escM(rk.title)}</strong>
               <span class="badge ${rk.unlocked ? '' : 'info'}">${rk.unlocked ? '✓ Odblokowano' : `${rk.xp_required} XP`}</span>
             </div>
-            <div class="muted" style="font-size:0.71rem;margin-top:2px">${escM(rk.perk)}</div>
+            <div class="muted" style="font-size:0.7rem;margin-top:2px">${rk.league_name ? `<strong>${escM(rk.league_name)}</strong> • ` : ""}${escM(rk.perk || "")}</div>
           </div>
         `).join("");
       }
 
-      // 5. Render All 85 Blueprints
+      // 5. 12 Seasonal Badges
+      const sbBox = document.getElementById("m-seasonal-badges-list");
+      if (sbBox) {
+        const badges = g.seasonal_badges || [];
+        sbBox.innerHTML = badges.map(sb => `
+          <div class="ch-card ${sb.unlocked ? 'done' : ''}" style="padding:9px 10px;margin-bottom:6px">
+            <div class="row">
+              <strong style="font-size:0.81rem">${escM(sb.icon || "🎖️")} ${escM(sb.title)}</strong>
+              <span class="badge ${sb.unlocked ? '' : (sb.active_month ? 'warn' : 'info')}">${sb.unlocked ? '✅ Zdobyta' : (sb.active_month ? '🔥 Aktywny miesiąc' : `+${sb.xp_bonus || 250} XP`)}</span>
+            </div>
+          </div>
+        `).join("");
+      }
+
+      // 6. Render All 260 Blueprints
       renderMobileIdeas85();
     }
 
@@ -5288,7 +6067,8 @@
               <button class="btn btn-sm btn-p" onclick="openRecCardIdx(${idx})">🚀 Podgląd</button>
               <button class="btn btn-sm ${saved ? 'btn-w' : ''}" onclick="toggleBookmarkRecIdx(${idx})" title="Zapisz zakładkę">${saved ? '⭐' : '☆'}</button>
               <button class="btn btn-sm" onclick="queueRecModelIdx(${idx})">➕ Kolejka</button>
-              <button class="btn btn-sm" onclick="dismissRecModelIdx(${idx})" title="Ukryj ten model">🙈 Ukryj</button>
+              <button class="btn btn-sm" onclick="openMobSimilarModels(${idx}, true)" title="Więcej takich / Od tego autora">🔥 Podobne</button>
+              <button class="btn btn-sm" onclick="dismissRecModelIdx(${idx})" title="Ukryj ten model">🙈</button>
               ${it.web_url ? `<button class="btn btn-sm" onclick="openRecWebIdx(${idx})">🌐</button>` : ""}
             </div>
           </div>
@@ -5663,9 +6443,40 @@
       }
     }
 
+    function runMobGlobalTop() {
+      document.getElementById("m-query").value = "";
+      if (mobSearchEngine === "bookmarks") selectSearchEngine("all", false);
+      const sortEl = document.getElementById("m-sort-sel");
+      if (sortEl) sortEl.value = "downloads_all_time";
+      setMobDiscoverSub("search");
+      searchModelsMobile(true);
+    }
+
     function selectSearchEngine(eng, runNow = true) {
-      mobSearchEngine = eng;
-      document.querySelectorAll("#m-engine-pills .pill-tab").forEach(b => b.classList.toggle("act", b.getAttribute("data-eng") === eng));
+      if (eng === "all") {
+        mobSearchEngine = "all";
+        mobSelectedPlatforms.clear();
+      } else if (eng === "bookmarks") {
+        mobSearchEngine = "bookmarks";
+        mobSelectedPlatforms.clear();
+      } else {
+        if (mobSearchEngine === "bookmarks") mobSearchEngine = "all";
+        if (mobSelectedPlatforms.has(eng)) mobSelectedPlatforms.delete(eng);
+        else mobSelectedPlatforms.add(eng);
+        if (mobSelectedPlatforms.size === 0 || mobSelectedPlatforms.size === 6) {
+          mobSelectedPlatforms.clear();
+          mobSearchEngine = "all";
+        } else {
+          mobSearchEngine = Array.from(mobSelectedPlatforms).join(",");
+        }
+      }
+      document.querySelectorAll("#m-engine-pills .pill-tab").forEach(b => {
+        const be = b.getAttribute("data-eng");
+        const isAct = (mobSearchEngine === "all" && be === "all")
+          || (mobSearchEngine === "bookmarks" && be === "bookmarks")
+          || (mobSelectedPlatforms.size > 0 && mobSelectedPlatforms.has(be));
+        b.classList.toggle("act", isAct);
+      });
       if (eng === "bookmarks") {
         setMobDiscoverSub("search");
         mobSearchRawItems = (store.saved_models || []).map(normalizeBookmarkEntry).filter(Boolean);
@@ -5681,7 +6492,119 @@
       document.getElementById("mflt-3mf").classList.toggle("act", mobSearchFilters.only3mf);
       document.getElementById("mflt-spools").classList.toggle("act", mobSearchFilters.haveSpool);
       document.getElementById("mflt-remnant").classList.toggle("act", mobSearchFilters.remnant);
+      updateMobProFilterBadge();
       applySearchSortAndFilters();
+    }
+
+    function readMobProFiltersFromDom() {
+      mobProFilters.finishBy = String(document.getElementById("mpro-finish-by")?.value || "").trim();
+      mobProFilters.material = String(document.getElementById("mpro-mat")?.value || "").trim();
+      mobProFilters.minG = Math.max(0, Number(document.getElementById("mpro-min-g")?.value || 0));
+      mobProFilters.maxG = Math.max(0, Number(document.getElementById("mpro-max-g")?.value || 0));
+      mobProFilters.maxM = Math.max(0, Number(document.getElementById("mpro-max-m")?.value || 0));
+      mobProFilters.maxPln = Math.max(0, Number(document.getElementById("mpro-max-pln")?.value || 0));
+      mobProFilters.minRat = Math.max(0, Number(document.getElementById("mpro-min-rat")?.value || 0));
+      mobProFilters.minDl = Math.max(0, Number(document.getElementById("mpro-min-dl")?.value || 0));
+      mobProFilters.minLk = Math.max(0, Number(document.getElementById("mpro-min-lk")?.value || 0));
+      mobProFilters.spoolId = Math.max(0, Number(document.getElementById("mpro-spool")?.value || 0));
+    }
+
+    function countActiveMobProFilters() {
+      readMobProFiltersFromDom();
+      let c = 0;
+      if (mobSearchFilters.only3mf) c++;
+      if (mobSearchFilters.haveSpool) c++;
+      if (mobSearchFilters.remnant) c++;
+      if (mobProFilters.finishBy) c++;
+      if (mobProFilters.material) c++;
+      if (mobProFilters.minG > 0) c++;
+      if (mobProFilters.maxG > 0) c++;
+      if (mobProFilters.maxM > 0) c++;
+      if (mobProFilters.maxPln > 0) c++;
+      if (mobProFilters.minRat > 0) c++;
+      if (mobProFilters.minDl > 0) c++;
+      if (mobProFilters.minLk > 0) c++;
+      if (mobProFilters.spoolId > 0) c++;
+      ["matchAms","noSupports","noHardware","multicolor","singleColor","vaseMode","fitsBed","hidePrinted","canInspect","openLicense"].forEach(k => {
+        if (mobProFilters[k]) c++;
+      });
+      return c;
+    }
+
+    function updateMobProFilterBadge() {
+      const cnt = countActiveMobProFilters();
+      const b = document.getElementById("mob-pro-cnt-badge");
+      if (b) {
+        b.textContent = String(cnt);
+        b.classList.toggle("hidden", cnt === 0);
+      }
+    }
+
+    function toggleMobProFlag(key) {
+      mobProFilters[key] = !mobProFilters[key];
+      document.querySelectorAll("#mob-pro-filters-box [data-mpf]").forEach(btn => {
+        const k = btn.getAttribute("data-mpf");
+        btn.classList.toggle("act", Boolean(mobProFilters[k]));
+      });
+      updateMobProFilterBadge();
+      applySearchSortAndFilters();
+    }
+
+    function onMobProFilterChange() {
+      updateMobProFilterBadge();
+      applySearchSortAndFilters();
+    }
+
+    function clearMobProFilters() {
+      mobSearchFilters = { only3mf: false, haveSpool: false, remnant: false };
+      ["mflt-3mf", "mflt-spools", "mflt-remnant"].forEach(id => document.getElementById(id)?.classList.remove("act"));
+      ["mpro-finish-by", "mpro-mat", "mpro-min-g", "mpro-max-g", "mpro-max-m", "mpro-max-pln", "mpro-min-rat", "mpro-min-dl", "mpro-min-lk"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      });
+      const spEl = document.getElementById("mpro-spool");
+      if (spEl) spEl.value = "0";
+      Object.keys(mobProFilters).forEach(k => { mobProFilters[k] = (k === "bilingual"); });
+      document.querySelectorAll("#mob-pro-filters-box [data-mpf]").forEach(btn => {
+        btn.classList.toggle("act", btn.getAttribute("data-mpf") === "bilingual");
+      });
+      updateMobProFilterBadge();
+      applySearchSortAndFilters();
+    }
+
+    function onMobSortChange() {
+      applySearchSortAndFilters();
+    }
+
+    function computeFinishByBudgetMins(hhmm) {
+      const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return null;
+      const now = new Date();
+      const target = new Date(now);
+      target.setHours(Number(m[1]), Number(m[2]), 0, 0);
+      if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
+      const diffMins = Math.floor((target.getTime() - now.getTime()) / 60000) - 12; // 12m warmup
+      return Math.max(5, diffMins);
+    }
+
+    function computeMobFinishClockLabel(printMins) {
+      if (!(printMins > 0)) return "";
+      const fin = new Date(Date.now() + (printMins + 12) * 60000);
+      return `${String(fin.getHours()).padStart(2, "0")}:${String(fin.getMinutes()).padStart(2, "0")}`;
+    }
+
+    function computeMobAmsPaletteScore(it) {
+      if (it.ams_palette_match_pct !== undefined && it.ams_palette_match_pct !== null) return Number(it.ams_palette_match_pct);
+      const loadedSpools = getEffectiveSlots().map(sl => (store.spools || []).find(s => Number(s.id) === Number(sl.spool_id))).filter(Boolean);
+      if (!loadedSpools.length) return 0;
+      const tl = String(it.title || "").toLowerCase();
+      let score = 55;
+      if (loadedSpools.length >= 2 && /multicolor|ams|coaster|kit card|hueforge|two color/i.test(tl)) score += 30;
+      loadedSpools.forEach(sp => {
+        const cn = String(sp.color_name || "").toLowerCase();
+        if (cn && tl.includes(cn.split(" ")[0])) score += 15;
+      });
+      return Math.min(100, score);
     }
 
     function isModelBookmarked(it) {
@@ -5771,9 +6694,21 @@
 
     let lastRenderedSearchItems = [];
     function applySearchSortAndFilters() {
-      const sortMode = document.getElementById("m-sort-sel")?.value || "smart";
+      readMobProFiltersFromDom();
+      const sortMode = document.getElementById("m-sort-sel")?.value || "smart_match";
       const lowLim = Number(store.settings?.low_spool_grams || 150);
-      const maxSpoolG = Math.max(0, ...(store.spools || []).map(s => Number(s.label_weight || 1000) - Number(s.weight_used || 0)));
+      const costKg = Number(store.settings?.default_cost_per_kg || 65);
+      const activeSpools = (store.spools || []).filter(s => !s.archived).map(s => ({
+        ...s,
+        rem: Math.max(0, s.remaining_g !== undefined ? Number(s.remaining_g) : (Number(s.label_weight || 1000) - Number(s.weight_used || 0)))
+      }));
+      const maxSpoolG = activeSpools.length ? Math.max(0, ...activeSpools.map(s => s.rem)) : 0;
+      const pickedSpool = mobProFilters.spoolId > 0 ? activeSpools.find(s => Number(s.id) === mobProFilters.spoolId) : null;
+      const finishBudget = mobProFilters.finishBy ? computeFinishByBudgetMins(mobProFilters.finishBy) : null;
+      const taste = analyzeMobileTasteProfile();
+      const dismissedSet = buildDismissedLookupSet();
+      const spec = getActivePrinterSpec();
+      const isMini = spec.bed[0] <= 185;
 
       let list = (mobSearchRawItems || []).slice();
       if (mobSearchFilters.only3mf) {
@@ -5783,16 +6718,75 @@
         list = list.filter(it => !getModelGrams(it) || getModelGrams(it) <= maxSpoolG);
       }
       if (mobSearchFilters.remnant) {
-        list = list.filter(it => (getModelGrams(it) || 45) <= lowLim || /clip|keychain|mini|small|quick|holder/i.test(it.title || ""));
+        list = list.filter(it => (getModelGrams(it) || 35) <= lowLim || /clip|keychain|mini|small|quick|holder/i.test(it.title || ""));
       }
+      if (pickedSpool) {
+        list = list.filter(it => !getModelGrams(it) || getModelGrams(it) <= pickedSpool.rem);
+      }
+      if (mobProFilters.minG > 0) list = list.filter(it => (getModelGrams(it) || 30) >= mobProFilters.minG);
+      if (mobProFilters.maxG > 0) list = list.filter(it => (getModelGrams(it) || 25) <= mobProFilters.maxG);
+      if (mobProFilters.maxM > 0) list = list.filter(it => (getModelMinutes(it) || 45) <= mobProFilters.maxM);
+      if (finishBudget !== null) list = list.filter(it => (getModelMinutes(it) || 45) <= finishBudget);
+      if (mobProFilters.maxPln > 0) {
+        list = list.filter(it => (((getModelGrams(it) || 30) / 1000) * costKg) <= mobProFilters.maxPln);
+      }
+      if (mobProFilters.material) {
+        const wm = mobProFilters.material.toUpperCase();
+        list = list.filter(it => !it.recommended_material || String(it.recommended_material).toUpperCase().includes(wm) || wm === "PLA" || new RegExp(wm, "i").test(it.title || ""));
+      }
+      if (mobProFilters.minRat > 0) list = list.filter(it => Number(it.rating || 4.5) >= mobProFilters.minRat);
+      if (mobProFilters.minDl > 0) list = list.filter(it => Number(it.downloads || 0) >= mobProFilters.minDl);
+      if (mobProFilters.minLk > 0) list = list.filter(it => Number(it.likes || 0) >= mobProFilters.minLk);
+      if (mobProFilters.matchAms) list = list.filter(it => computeMobAmsPaletteScore(it) >= 50);
+      if (mobProFilters.noSupports) list = list.filter(it => it.no_supports || !/support required|heavy support/i.test(it.title || ""));
+      if (mobProFilters.noHardware) list = list.filter(it => !/\bm3\b|\bm4\b|bearing 608|magnets required/i.test(it.title || ""));
+      if (mobProFilters.multicolor) list = list.filter(it => it.is_multicolor || /multicolor|ams|two color|hueforge|coaster|kit card/i.test(it.title || ""));
+      if (mobProFilters.singleColor) list = list.filter(it => !/multicolor|4 color|hueforge/i.test(it.title || ""));
+      if (mobProFilters.vaseMode) list = list.filter(it => /vase|spiral|lamp|planter/i.test(it.title || ""));
+      if (mobProFilters.fitsBed && isMini) list = list.filter(it => !/256mm|p1s only|x1c only|h2d only|large 250/i.test(it.title || ""));
+      if (mobProFilters.hidePrinted) list = list.filter(it => !isAlreadyPrintedOrDismissedMobile(it.title, it.platform, it.external_id || it.id, taste._printedNorms, taste._printedTokens, dismissedSet));
+      if (mobProFilters.canInspect) list = list.filter(it => it.platform === "makerworld" || it.platform === "printables" || it.can_inspect);
+      if (mobProFilters.openLicense) list = list.filter(it => it.platform !== "myminifactory" || !/paid/i.test(it.license || ""));
 
+      const sweetM = taste.sweet_spot_minutes || 65;
       list.sort((a, b) => {
-        if (sortMode === "downloads") return Number(b.downloads || 0) - Number(a.downloads || 0);
-        if (sortMode === "likes") return Number(b.likes || 0) - Number(a.likes || 0);
-        if (sortMode === "newest") return String(b.id || "").localeCompare(String(a.id || ""));
-        if (sortMode === "lightest") return (getModelGrams(a) || 60) - (getModelGrams(b) || 60);
-        if (sortMode === "fastest") return (getModelMinutes(a) || 90) - (getModelMinutes(b) || 90);
-        return ((Number(b.likes || 0) + Number(b.downloads || 0) * 0.45) - (Number(a.likes || 0) + Number(a.downloads || 0) * 0.45));
+        const gA = getModelGrams(a) || 45, gB = getModelGrams(b) || 45;
+        const mA = getModelMinutes(a) || 75, mB = getModelMinutes(b) || 75;
+        const dlA = Number(a.downloads || 0), dlB = Number(b.downloads || 0);
+        const lkA = Number(a.likes || 0), lkB = Number(b.likes || 0);
+        const popA = lkA + dlA * 0.45, popB = lkB + dlB * 0.45;
+        switch (sortMode) {
+          case "downloads": case "downloads_all_time": return dlB - dlA;
+          case "likes": case "likes_all_time": return lkB - lkA;
+          case "newest": case "newest_releases": return String(b.id || "").localeCompare(String(a.id || ""));
+          case "lightest": case "lightest_grams": return gA - gB;
+          case "heaviest_solid": return gB - gA;
+          case "fastest": case "fastest_sprint": return mA - mB;
+          case "longest_marathon": case "weekend_project": return mB - mA;
+          case "finish_before_deadline": return mA - mB;
+          case "sweet_spot_time": return Math.abs(mA - sweetM) - Math.abs(mB - sweetM);
+          case "cheapest_pln": return gA - gB;
+          case "best_roi_per_hour": return (popB / Math.max(15, mB)) - (popA / Math.max(15, mA));
+          case "best_gift_wow_per_g": return (lkB / Math.max(10, gB)) - (lkA / Math.max(10, gA));
+          case "low_purge_ams": return (/multicolor/i.test(a.title || "") ? 1 : 0) - (/multicolor/i.test(b.title || "") ? 1 : 0) || (gA - gB);
+          case "ams_palette_fit": return computeMobAmsPaletteScore(b) - computeMobAmsPaletteScore(a) || (popB - popA);
+          case "zero_waste_fit": return Math.abs(gA - Math.min(80, lowLim)) - Math.abs(gB - Math.min(80, lowLim));
+          case "xp_efficiency": return (150 / Math.max(15, mB)) - (150 / Math.max(15, mA));
+          case "bed_fill_optimal": return Math.abs(gA - 95) - Math.abs(gB - 95);
+          case "print_success_prob": return (/print in place|no support/i.test(b.title || "") ? 1 : 0) - (/print in place|no support/i.test(a.title || "") ? 1 : 0) || (popB - popA);
+          case "trending_velocity": return (lkB * 2 + dlB * 0.3) - (lkA * 2 + dlA * 0.3);
+          case "hidden_gems": return (lkB / Math.max(25, dlB)) - (lkA / Math.max(25, dlA));
+          case "highest_rated": return Number(b.rating || 4.5) - Number(a.rating || 4.5) || (lkB - lkA);
+          case "most_makes": return Number(b.makes || lkB) - Number(a.makes || lkA);
+          case "makerworld_3mf_first": return (b.platform === "makerworld" ? 1 : 0) - (a.platform === "makerworld" ? 1 : 0) || (popB - popA);
+          case "open_remix_friendly": return (b.platform === "printables" || b.platform === "github" || b.platform === "smithsonian" ? 1 : 0) - (a.platform === "printables" || a.platform === "github" || a.platform === "smithsonian" ? 1 : 0) || (popB - popA);
+          case "random_discovery": return ((String(a.id).charCodeAt(0) || 7) * 31 % 97) - ((String(b.id).charCodeAt(0) || 7) * 31 % 97);
+          case "taste_affinity":
+          case "smart":
+          case "smart_match":
+          default:
+            return (Number(b.smart_score || 0) - Number(a.smart_score || 0)) || (popB - popA);
+        }
       });
 
       renderMobModelCards(list);
@@ -5807,27 +6801,60 @@
         const saved = isModelBookmarked(it);
         const g = getModelGrams(it);
         const m = getModelMinutes(it);
-        const spLbl = it.matched_spool_label || it.matched_spool || "";
+        const spLbl = it.matched_spool_label || it.matched_spool || getModelMatchedSpool(it);
         const durHint = m > 0 ? ` • ⏱️ ${m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'}` : "";
         const weightHint = g > 0 ? ` • ⚖️ ~${Math.round(g)}g` : "";
+        const finLbl = (mobProFilters.finishBy || m > 0) ? (it.finish_clock_label || computeMobFinishClockLabel(m)) : "";
+        const amsPct = (mobProFilters.matchAms || it.ams_palette_match_pct) ? computeMobAmsPaletteScore(it) : 0;
         return `<div class="mcard">
-          ${it.thumbnail_url ? `<img class="mthumb" src="${escM(it.thumbnail_url)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="mthumb"></div>`}
+          ${it.thumbnail_url ? `<img class="mthumb" src="${escM(it.thumbnail_url)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="mthumb" style="display:flex;align-items:center;justify-content:center;font-size:1.3rem">🧊</div>`}
           <div style="flex:1;min-width:0">
-            <div class="row">
-              <span class="badge ${platBadgeCls(it.platform)}">${escM(it.platform_label || it.platform)}</span>
+            <div class="row" style="flex-wrap:wrap;gap:4px">
+              <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                <span class="badge ${platBadgeCls(it.platform)}">${escM(it.platform_label || it.platform)}</span>
+                ${amsPct > 0 ? `<span class="badge purp">🎨 AMS ${Math.round(amsPct)}%</span>` : ""}
+                ${finLbl ? `<span class="badge info">🏁 ~${escM(finLbl)}</span>` : ""}
+              </div>
               <span class="muted">❤️ ${Number(it.likes || 0)} • ⬇️ ${Number(it.downloads || 0)}${escM(weightHint)}${escM(durHint)}</span>
             </div>
             <strong style="display:block;margin-top:4px;font-size:0.85rem">${escM(it.title)}</strong>
             <div class="muted" style="font-size:0.7rem">${it.author ? `👤 ${escM(it.author)}` : ""}${spLbl ? `${it.author ? " • " : ""}<strong style="color:#86efac">🧵 ${escM(spLbl)}</strong>` : ""}</div>
             <div class="chips">
               <button class="btn btn-sm btn-p" onclick="openMobSearchCardIdx(${idx})">🚀 Studio / 💰</button>
-              <button class="btn btn-sm ${saved ? 'btn-w' : ''}" onclick="toggleBookmarkModel(${idx})">${saved ? '⭐ Zapisano' : '☆ Zapisz'}</button>
+              <button class="btn btn-sm ${saved ? 'btn-w' : ''}" onclick="toggleBookmarkModel(${idx})">${saved ? '⭐' : '☆'}</button>
               <button class="btn btn-sm" onclick="queueSearchModelIdx(${idx})">📋</button>
+              <button class="btn btn-sm" onclick="openMobSimilarModels(${idx}, false)" title="Więcej takich / Od tego autora">🔥 Podobne</button>
               <button class="btn btn-sm" onclick="openMobSearchWebIdx(${idx})">🌐</button>
             </div>
           </div>
         </div>`;
-      }).join("") : `<div class="card muted">Brak wyników dla podanych filtrów — spróbuj innej frazy lub wyłącz filtr.</div>`;
+      }).join("") : `<div class="card muted">Brak wyników dla podanych filtrów — spróbuj innej frazy lub wyczyść Filtry PRO.</div>`;
+    }
+
+    function openMobSimilarModels(idx, fromRecs = false) {
+      const it = fromRecs ? lastRenderedRecItems[idx] : lastRenderedSearchItems[idx];
+      if (!it) return;
+      vibrateIfEnabled();
+      const title = String(it.title || "").trim();
+      const author = String(it.author || "").trim();
+      const plat = String(it.platform || "makerworld").trim();
+      const eid = String(it.external_id || it.id || "").trim();
+      const pcSim = callPcIfReachable("GET", `/api/recommendations/similar?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}&platform=${encodeURIComponent(plat)}&external_id=${encodeURIComponent(eid)}`, null);
+      if (pcSim.ok) {
+        try {
+          const d = JSON.parse(pcSim.body || "{}");
+          const items = d.items || [];
+          if (items.length) {
+            mobSearchRawItems = items;
+            setMobDiscoverSub("search");
+            document.getElementById("m-query").value = d.derived_query || title.split(/\s+/).slice(0, 3).join(" ");
+            applySearchSortAndFilters();
+            return;
+          }
+        } catch (_) {}
+      }
+      const cleanWords = title.replace(/[^a-zA-Z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ\s]/g, " ").split(/\s+/).filter(w => w.length >= 3).slice(0, 3).join(" ");
+      quickMobSearch(cleanWords || author || "3d print");
     }
 
     function openMobSearchCardIdx(idx) {
@@ -5852,10 +6879,12 @@
       const out = [];
       const limit = Math.max(6, Number(customPerEngine || 14));
       const offset = (Math.max(1, pageNum) - 1) * limit;
-      const enc = encodeURIComponent(enQuery);
-      const want = e => targetEng === "all" || targetEng === e;
+      const isGlobalTop = !String(enQuery || "").trim();
+      const enc = encodeURIComponent(isGlobalTop ? "" : enQuery);
+      const selSet = new Set(String(targetEng || "all").split(",").map(s => s.trim()).filter(Boolean));
+      const want = e => selSet.has("all") || selSet.size === 0 || selSet.has(e);
 
-      // 1. MakerWorld (Works both with cloud token and anonymously!)
+      // 1. MakerWorld (Supports empty keyword="" Global All-Time TOP via orderBy=downloadCount!)
       if (want("makerworld")) {
         try {
           const mw = JSON.parse(Bridge.httpRequest("GET", `https://api.bambulab.com/v1/search-service/select/design2?keyword=${enc}&limit=${limit}&offset=${offset}&orderBy=downloadCount`, "", store.cloud?.token || ""));
@@ -5875,16 +6904,23 @@
         } catch (_) {}
       }
 
-      // 2. Printables GraphQL (with offset pagination!)
+      // 2. Printables GraphQL (Global All-Time TOP via morePrints when empty, else searchPrints2!)
       if (want("printables")) {
         try {
-          const gql = JSON.stringify({
-            query: "query Search($q: String!, $limit: Int!, $offset: Int!) { searchPrints2(query: $q, limit: $limit, offset: $offset) { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
-            variables: { q: enQuery, limit, offset }
-          });
+          const gql = isGlobalTop
+            ? JSON.stringify({
+                query: "query TopAll($limit: Int!, $offset: Int!) { morePrints(limit: $limit, offset: $offset, ordering: \"-download_count\") { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
+                variables: { limit, offset }
+              })
+            : JSON.stringify({
+                query: "query Search($q: String!, $limit: Int!, $offset: Int!) { searchPrints2(query: $q, limit: $limit, offset: $offset) { items { id name slug likesCount downloadCount user { publicUsername } image { filePath } } } }",
+                variables: { q: enQuery, limit, offset }
+              });
           const pr = JSON.parse(Bridge.httpRequest("POST", "https://api.printables.com/graphql/", gql, ""));
           if (pr.ok) {
-            ((((JSON.parse(pr.body || "{}").data || {}).searchPrints2 || {}).items) || []).forEach(it => out.push({
+            const dataRoot = (JSON.parse(pr.body || "{}").data || {});
+            const items = ((isGlobalTop ? dataRoot.morePrints : dataRoot.searchPrints2) || {}).items || [];
+            items.forEach(it => out.push({
               platform: "printables", platform_label: "Printables", id: String(it.id), external_id: String(it.id),
               title: it.name, author: it.user?.publicUsername || "Printables",
               thumbnail_url: it.image?.filePath ? ("https://media.printables.com/" + it.image.filePath.replace(/^\//, "")) : "",
@@ -5898,7 +6934,8 @@
       // 3. Thangs v3 Meta-Search API
       if (want("thangs")) {
         try {
-          const th = JSON.parse(Bridge.httpRequest("GET", `https://thangs.com/api/models/v3/search-by-text?searchTerm=${enc}&page=${Math.max(0, pageNum - 1)}&pageSize=${Math.min(18, limit)}`, "", ""));
+          const thTerm = encodeURIComponent(isGlobalTop ? "3d print" : enQuery);
+          const th = JSON.parse(Bridge.httpRequest("GET", `https://thangs.com/api/models/v3/search-by-text?searchTerm=${thTerm}&page=${Math.max(0, pageNum - 1)}&pageSize=${Math.min(18, limit)}`, "", ""));
           if (th.ok) {
             const bodyObj = JSON.parse(th.body || "{}");
             const arr = bodyObj.results || bodyObj.items || [];
@@ -5923,7 +6960,7 @@
       // 4. GitHub 3D / NASA Open-Source 3D Repositories
       if (want("github") && (!fastRecMode || pageNum % 2 === 1)) {
         try {
-          const ghQ = encodeURIComponent(`${enQuery} (stl OR 3mf OR 3d-printing)`);
+          const ghQ = encodeURIComponent(isGlobalTop ? "topic:3d-printing stars:>50" : `${enQuery} (stl OR 3mf OR 3d-printing)`);
           const gh = JSON.parse(Bridge.httpRequest("GET", `https://api.github.com/search/repositories?q=${ghQ}&sort=stars&per_page=8&page=${pageNum}`, "", ""));
           if (gh.ok) {
             ((JSON.parse(gh.body || "{}")).items || []).forEach(it => out.push({
@@ -5938,10 +6975,11 @@
         } catch (_) {}
       }
 
-      // 5. MyMiniFactory Public Free Search Endpoint (Zero 401 Unauthorized!)
+      // 5. MyMiniFactory Public Free Search Endpoint
       if (want("myminifactory") && !fastRecMode) {
         try {
-          const mmf = JSON.parse(Bridge.httpRequest("GET", `https://www.myminifactory.com/search/fetch_search?query=${enc}&page=${pageNum}&only_free=1&price=free&sort=popularity`, "", ""));
+          const mmfQ = encodeURIComponent(isGlobalTop ? "3d print" : enQuery);
+          const mmf = JSON.parse(Bridge.httpRequest("GET", `https://www.myminifactory.com/search/fetch_search?query=${mmfQ}&page=${pageNum}&only_free=1&price=free&sort=popularity`, "", ""));
           if (mmf.ok) {
             const mData = JSON.parse(mmf.body || "{}");
             const mArr = mData.objectResults || mData.items || [];
@@ -5962,11 +7000,12 @@
         } catch (_) {}
       }
 
-      // 6. Smithsonian Open Access 3D API + Valid `explore?edan_q=` Links!
+      // 6. Smithsonian Open Access 3D API
       if (want("smithsonian") && !fastRecMode) {
         let siAdded = 0;
         try {
-          const siRes = JSON.parse(Bridge.httpRequest("GET", `https://3d-api.si.edu/api/v1.0/content/file/search?q=${enc}&model_type=stl&rows=8&start=${Math.max(0, (pageNum - 1) * 8)}`, "", ""));
+          const siQ = encodeURIComponent(isGlobalTop ? "apollo" : enQuery);
+          const siRes = JSON.parse(Bridge.httpRequest("GET", `https://3d-api.si.edu/api/v1.0/content/file/search?q=${siQ}&model_type=stl&rows=8&start=${Math.max(0, (pageNum - 1) * 8)}`, "", ""));
           if (siRes.ok) {
             ((JSON.parse(siRes.body || "{}")).rows || []).forEach((r, idx) => {
               const title = String(r?.title || "").trim();
@@ -6009,7 +7048,7 @@
       return combined;
     }
 
-    // HIGH #8: Queries PC `/api/models/search?...&page=${mobSearchPage}` on EVERY page (`mobSearchPage >= 1`)!
+    // Mega-Search 3.0: Supports empty query `q=""` Global All-Time TOP + 24 PRO Filters + 28 Sorts on PC & 4G/5G LTE!
     function searchModelsMobile(resetPage = true) {
       if (mobSearchEngine === "bookmarks") {
         mobSearchRawItems = (store.saved_models || []).map(normalizeBookmarkEntry).filter(Boolean);
@@ -6023,10 +7062,14 @@
         mobSearchRawItems = [];
       }
 
-      const rawQ = (document.getElementById("m-query").value || "bambu").trim();
-      const { finalQ, translated } = expandQueryPlToEn(rawQ);
+      readMobProFiltersFromDom();
+      const rawQ = (document.getElementById("m-query").value || "").trim();
+      const { finalQ, translated } = mobProFilters.bilingual !== false ? expandQueryPlToEn(rawQ) : { finalQ: rawQ, translated: false };
       const expEl = document.getElementById("m-expanded-hint");
-      if (translated) {
+      if (!rawQ) {
+        expEl.textContent = "🏆 Tryb Globalnego Rankingu Wszech Czasów (najpopularniejsze modele ze wszystkich baz)";
+        expEl.classList.remove("hidden");
+      } else if (translated) {
         expEl.textContent = `🌍 Tłumacz 3D PL→EN: „${rawQ}” → „${finalQ}”`;
         expEl.classList.remove("hidden");
       } else {
@@ -6034,21 +7077,54 @@
       }
 
       const enc = encodeURIComponent(finalQ);
+      const linkQ = encodeURIComponent(finalQ || "3d print");
       const ext = [
-        { n: "Thangs", u: `https://thangs.com/search/${enc}?scope=all` },
-        { n: "MyMiniFactory", u: `https://www.myminifactory.com/search#/?{"searchString":"${enc}"}` },
-        { n: "Smithsonian 3D", u: `https://3d.si.edu/explore?edan_q=${enc}` },
-        { n: "Thingiverse", u: `https://www.thingiverse.com/search?q=${enc}&type=things` }
+        { n: "Thangs", u: `https://thangs.com/search/${linkQ}?scope=all` },
+        { n: "MyMiniFactory", u: `https://www.myminifactory.com/search#/?{"searchString":"${linkQ}"}` },
+        { n: "Smithsonian 3D", u: `https://3d.si.edu/explore?edan_q=${linkQ}` },
+        { n: "Thingiverse", u: `https://www.thingiverse.com/search?q=${linkQ}&type=things` }
       ];
       document.getElementById("m-ext-links").innerHTML = ext.map(e => `<button class="btn btn-sm" onclick='Bridge.openExternalUrl(${jsArgM(e.u)})'>↗ ${escM(e.n)}</button>`).join("");
 
       const box = document.getElementById("m-results");
       box.classList.remove("hidden");
-      if (resetPage) box.innerHTML = `<div class="card muted">🔍 Przeszukuję bazy 3D (Strona ${mobSearchPage}): ${escM(finalQ)}…</div>`;
+      if (resetPage) box.innerHTML = `<div class="card muted">🔍 Przeszukuję bazy 3D (Strona ${mobSearchPage}): ${escM(finalQ || "🏆 Globalny TOP Wszech Czasów")}…</div>`;
 
+      const sortVal = document.getElementById("m-sort-sel")?.value || "smart_match";
       let newBatch = [];
       if (mobSearchPage >= 1) {
-        const pcRes = callPcIfReachable("GET", `/api/models/search?q=${enc}&platform=${encodeURIComponent(mobSearchEngine)}&page=${mobSearchPage}`, null);
+        const qsParts = [
+          `q=${enc}`,
+          `platform=${encodeURIComponent(mobSearchEngine)}`,
+          `page=${mobSearchPage}`,
+          `sort=${encodeURIComponent(sortVal)}`,
+          `bilingual=${mobProFilters.bilingual !== false ? "true" : "false"}`
+        ];
+        if (mobSearchFilters.only3mf) qsParts.push("only_3mf=true");
+        if (mobSearchFilters.haveSpool) qsParts.push("only_my_spools=true");
+        if (mobSearchFilters.remnant) qsParts.push("spool_killer_mode=true");
+        if (mobProFilters.finishBy) qsParts.push(`finish_by_hhmm=${encodeURIComponent(mobProFilters.finishBy)}`);
+        if (mobProFilters.material) qsParts.push(`material=${encodeURIComponent(mobProFilters.material)}`);
+        if (mobProFilters.minG > 0) qsParts.push(`min_grams=${mobProFilters.minG}`);
+        if (mobProFilters.maxG > 0) qsParts.push(`max_grams=${mobProFilters.maxG}`);
+        if (mobProFilters.maxM > 0) qsParts.push(`max_minutes=${mobProFilters.maxM}`);
+        if (mobProFilters.maxPln > 0) qsParts.push(`max_cost_pln=${mobProFilters.maxPln}`);
+        if (mobProFilters.spoolId > 0) qsParts.push(`spool_id=${mobProFilters.spoolId}`);
+        if (mobProFilters.matchAms) qsParts.push("match_ams_palette=true");
+        if (mobProFilters.noSupports) qsParts.push("no_supports=true");
+        if (mobProFilters.noHardware) qsParts.push("no_hardware=true");
+        if (mobProFilters.multicolor) qsParts.push("multicolor_only=true");
+        if (mobProFilters.singleColor) qsParts.push("single_color_only=true");
+        if (mobProFilters.vaseMode) qsParts.push("vase_mode_only=true");
+        if (mobProFilters.fitsBed) qsParts.push("fits_active_bed=true");
+        if (mobProFilters.hidePrinted) qsParts.push("hide_printed=true");
+        if (mobProFilters.canInspect) qsParts.push("can_inspect_only=true");
+        if (mobProFilters.openLicense) qsParts.push("open_license_only=true");
+        if (mobProFilters.minRat > 0) qsParts.push(`min_rating=${mobProFilters.minRat}`);
+        if (mobProFilters.minDl > 0) qsParts.push(`min_downloads=${mobProFilters.minDl}`);
+        if (mobProFilters.minLk > 0) qsParts.push(`min_likes=${mobProFilters.minLk}`);
+
+        const pcRes = callPcIfReachable("GET", `/api/models/search?${qsParts.join("&")}`, null);
         if (pcRes.ok) {
           newBatch = (JSON.parse(pcRes.body || "{}").items) || [];
         }
@@ -6078,8 +7154,9 @@
 
     function loadMobileTrendingCat(catId) {
       mobActiveCat = catId;
-      renderMobileDiscoverLocal();
-      const cat = MOB_CATEGORIES.find(c => c.id === catId) || MOB_CATEGORIES[0];
+      renderMobCategoriesBar();
+      const cats = getEffectiveMobCategories();
+      const cat = cats.find(c => c.id === catId) || cats[0];
       const box = document.getElementById("m-results");
       box.classList.remove("hidden");
       box.innerHTML = `<div class="card muted">🔥 ${escM(cat.label)}…</div>`;
@@ -6092,7 +7169,7 @@
       } else {
         mobSearchRawItems = fetchModelsFromEnginesDirect(cat.mw_q, "all", 1);
       }
-      document.getElementById("m-query").value = cat.mw_q;
+      document.getElementById("m-query").value = catId === "hot" ? "" : cat.mw_q;
       applySearchSortAndFilters();
       const moreBtn = document.getElementById("btn-load-more-models");
       if (mobSearchRawItems.length) {
@@ -6538,6 +7615,7 @@
       if (rawHits[0]?.cover) { live.cover = rawHits[0].cover; renderLive(); }
       let baseline = Number(store.cloud.baseline_task_id || 0);
       const effSlots = getEffectiveSlots();
+      const deductedSpoolsMap = new Map();
 
       rawHits.slice().reverse().forEach(h => {
         const tid = Number(h.id || 0);
@@ -6555,6 +7633,10 @@
             const sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
             if (sp) {
               sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
+              const lw = Math.max(50, Number(sp.label_weight || 1000));
+              sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
+              sp.remaining_grams = sp.remaining_g;
+              deductedSpoolsMap.set(Number(sp.id), sp);
               breakdown.push({
                 ams_id: sl.ams_id, slot_id: sl.slot_id, slot_label: formatSlotDisplayTitle(sl),
                 grams: Number(w.toFixed(1)), filament_type: sp.material, color: sp.hex,
@@ -6581,6 +7663,10 @@
       });
       persist();
       renderAll();
+      // Autonomous Filament Manager v2 Sync when PC is unreachable!
+      if (deductedSpoolsMap.size > 0 && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
+        deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
+      }
       if (manualClick) { vibrateIfEnabled(); Bridge.notifyUser("☁️ Bambu Cloud", "Zsynchronizowano historię i zużycie szpul!"); }
     }
 
@@ -6605,7 +7691,7 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      alert("✅ BambuSpool Pro v7.0 — Synchronizacja z PC ukończona!");
+      alert("✅ BambuSpool Pro v7.1 MAX — Synchronizacja z PC ukończona!");
     }
 
     function saveCfgAndReconnect(silentAlert = false) {

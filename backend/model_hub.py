@@ -8,7 +8,9 @@ import asyncio
 import json
 import logging
 import math
+import random
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, unquote, urlparse
@@ -572,7 +574,8 @@ async def search_makerworld(
     if sort in order_map:
         params["orderBy"] = order_map[sort]
     elif query == "":
-        params["orderBy"] = "hotScore"
+        # Empty query = All-Time Global TOP Ranking on MakerWorld!
+        params["orderBy"] = "downloadCount"
     if only_3mf:
         params["isPrintable"] = "true"
 
@@ -615,12 +618,110 @@ async def search_makerworld(
         return []
 
 
+async def _fetch_printables_all_time_top(
+    limit: int = 28,
+    offset: int = 0,
+    sort: str = "downloads",
+) -> list[dict[str, Any]]:
+    """Fetches Printables Global All-Time TOP ranking via `morePrints` when query is empty (`q=""`)."""
+    ord_map = {
+        "likes": "-likes_count",
+        "prints": "-makes_count",
+        "makes": "-makes_count",
+        "newest": "-first_publish",
+        "rating": "-rating_avg",
+        "hot": "-likes_count_7_days",
+    }
+    ordering = ord_map.get(sort, "-download_count")
+    gql = {
+        "query": """
+        query TopModels($limit: Int!, $offset: Int!, $ordering: String!) {
+          result: morePrints(limit: $limit, offset: $offset, ordering: $ordering) {
+            items {
+              id
+              name
+              slug
+              likesCount
+              downloadCount
+              makesCount
+              ratingAvg
+              weight
+              printDuration
+              image { filePath }
+              user { publicUsername }
+            }
+          }
+        }
+        """,
+        "variables": {"limit": int(limit), "offset": max(0, int(offset)), "ordering": ordering},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                "https://api.printables.com/graphql/",
+                json=gql,
+                headers={"User-Agent": _BROWSER_UA},
+            )
+        body = resp.json() if resp.status_code == 200 else {}
+        items = (((body.get("data") or {}).get("result") or {}).get("items")) or []
+        if not items:
+            return await search_printables("3d print", limit=limit, offset=offset, sort="downloads")
+        out: list[dict[str, Any]] = []
+        for it in items:
+            pid = str(it.get("id") or "")
+            if not pid:
+                continue
+            fp = ((it.get("image") or {}).get("filePath") or "").lstrip("/")
+            thumb = f"https://media.printables.com/{fp}" if fp else ""
+            slug = it.get("slug") or "model"
+            try:
+                wg = round(float(it.get("weight") or 0.0), 1)
+            except (ValueError, TypeError):
+                wg = 0.0
+            try:
+                dur_hours = float(it.get("printDuration") or 0.0)
+                dsec = int(round(dur_hours * 3600)) if dur_hours > 0 else 0
+            except (ValueError, TypeError):
+                dsec = 0
+            try:
+                rating = round(float(it.get("ratingAvg") or 0.0), 2)
+            except (ValueError, TypeError):
+                rating = 0.0
+            out.append(
+                {
+                    "platform": "printables",
+                    "platform_label": "Printables 🏆 TOP",
+                    "id": pid,
+                    "title": it.get("name") or f"Printables #{pid}",
+                    "author": (it.get("user") or {}).get("publicUsername") or "Printables",
+                    "thumbnail_url": thumb,
+                    "likes": int(it.get("likesCount") or 0),
+                    "downloads": int(it.get("downloadCount") or 0),
+                    "prints_count": int(it.get("makesCount") or 0),
+                    "makes_count": int(it.get("makesCount") or 0),
+                    "rating": rating,
+                    "weight_g": wg,
+                    "duration_sec": dsec,
+                    "has_3mf": False,
+                    "web_url": f"https://www.printables.com/model/{pid}-{slug}",
+                    "can_inspect": True,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Printables all-time top error: %s", exc)
+        return []
+
+
 async def search_printables(
     query: str,
     limit: int = 28,
     offset: int = 0,
     sort: str = "smart",
 ) -> list[dict[str, Any]]:
+    if not (query or "").strip():
+        return await _fetch_printables_all_time_top(limit=limit, offset=offset, sort=sort)
+
     ordering_map = {
         "smart": "best_match",
         "downloads": "popular",
@@ -743,8 +844,9 @@ async def search_printables(
 async def search_thangs(query: str, page: int = 1, page_size: int = 25) -> list[dict[str, Any]]:
     """Searches Thangs v3 Meta-Index across free 3D models."""
     url = "https://thangs.com/api/models/v3/search-by-text"
+    eff_q = (query or "").strip() or "3d print"
     params = {
-        "searchTerm": query,
+        "searchTerm": eff_q,
         "scope": "all",
         "page": max(0, page - 1),
         "pageSize": min(30, max(5, page_size)),
@@ -855,7 +957,7 @@ async def search_myminifactory(query: str, page: int = 1, sort: str = "smart") -
     mmf_sort = "date" if sort == "newest" else "popularity"
     url = "https://www.myminifactory.com/search/fetch_search"
     params = {
-        "query": query,
+        "query": (query or "").strip() or "3d print",
         "page": max(1, page),
         "only_free": 1,
         "price": "free",
@@ -995,11 +1097,11 @@ async def search_github_3d_repos(
     sort: str = "smart",
 ) -> list[dict[str, Any]]:
     """Searches GitHub open-source 3D printing repositories + official NASA 3D models for aerospace queries."""
-    q_clean = query.strip()
-    gh_q = f"{q_clean} (stl OR 3mf OR 3d-printing)"
+    q_clean = (query or "").strip()
+    gh_q = f"{q_clean} (stl OR 3mf OR 3d-printing)" if q_clean else "topic:3d-printing stars:>25"
     gh_sort = "updated" if sort == "newest" else "stars"
 
-    nasa_task = _search_nasa_3d_resources(q_clean, limit=6) if page == 1 else asyncio.sleep(0, result=[])
+    nasa_task = _search_nasa_3d_resources(q_clean or "apollo", limit=6) if page == 1 else asyncio.sleep(0, result=[])
 
     async def _fetch_repos() -> list[dict[str, Any]]:
         try:
@@ -1053,7 +1155,7 @@ async def search_smithsonian_3d(query: str, page: int = 1, rows: int = 16) -> li
     """Searches Smithsonian Open Access 3D API (`3d-api.si.edu`) for CC0 `.stl` / `.zip` 3D scans!"""
     url = "https://3d-api.si.edu/api/v1.0/content/file/search"
     params = {
-        "q": query.strip(),
+        "q": (query or "").strip() or "apollo",
         "model_type": "stl",
         "rows": rows,
         "start": max(0, (page - 1) * rows),
@@ -1328,6 +1430,564 @@ async def _run_engines_for_single_query(
     return by_plat
 
 
+def compute_finish_by_max_minutes(finish_by_hhmm: str, warmup_minutes: int = 12) -> int:
+    """Computes available print duration in minutes from now until `HH:MM` (minus printer warmup)."""
+    raw = (finish_by_hhmm or "").strip()
+    m = re.match(r"^(\d{1,2}):(\d{2})$", raw)
+    if not m:
+        return 0
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return 0
+    now = datetime.now()
+    target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if target <= now + timedelta(minutes=2):
+        target += timedelta(days=1)
+    diff_min = int((target - now).total_seconds() // 60) - max(0, int(warmup_minutes))
+    return max(5, diff_min)
+
+
+def enrich_model_pro_metadata(
+    item: dict[str, Any],
+    spools: list[dict[str, Any]],
+    printer_bed_mm: tuple[int, int, int] = (180, 180, 180),
+    warmup_minutes: int = 12,
+    gamification_enabled: bool = True,
+) -> None:
+    """Enriches `item` in-place with AMS palette match %, ETA HH:MM, Spool Killer %, and 24-filter flags."""
+    title = str(item.get("title") or "")
+    tl = title.lower()
+    plat = str(item.get("platform") or "").lower()
+    wg = float(item.get("weight_g") or 0.0)
+    dmin = int(item.get("duration_min") or 0)
+    dl = max(0, int(item.get("downloads") or 0))
+    lk = max(0, int(item.get("likes") or 0))
+    fils = item.get("filaments") if isinstance(item.get("filaments"), list) else []
+
+    if dmin > 0:
+        eta_dt = datetime.now() + timedelta(minutes=warmup_minutes + dmin)
+        item["finish_eta_hhmm"] = eta_dt.strftime("%H:%M")
+    else:
+        item["finish_eta_hhmm"] = ""
+
+    fil_colors = {str(f.get("color") or "").upper() for f in fils if f.get("color")}
+    is_mc = bool(
+        item.get("multicolor")
+        or len(fils) >= 2
+        or len(fil_colors) >= 2
+        or any(k in tl for k in ("multicolor", "multi-color", "ams", "hueforge", "4 color", "4-color", "dual color", "wielokolor"))
+    )
+    item["is_multicolor"] = is_mc
+
+    is_vase = bool(
+        item.get("vase_mode")
+        or any(k in tl for k in ("vase mode", "spiral vase", "vase", "spiral", "wazon"))
+    )
+    item["is_vase_mode"] = is_vase
+
+    no_sup = bool(
+        item.get("no_supports")
+        or is_vase
+        or any(
+            k in tl
+            for k in (
+                "no support", "support-free", "support free", "supportless", "zero support",
+                "print in place", "print-in-place", "kit card", "kitcard", "gridfinity",
+                "flexi", "articulated", "coaster", "swatch", "bookmark", "clip", "box", "holder",
+            )
+        )
+    )
+    item["no_supports"] = no_sup
+
+    needs_hw = any(k in tl for k in ("m3x", "m4x", "608zz", "magnet 6x", "heat-set", "threaded insert", "led kit"))
+    no_hw = bool(
+        item.get("no_hardware")
+        or (
+            not needs_hw
+            and any(
+                k in tl
+                for k in (
+                    "no hardware", "hardware-free", "snap fit", "snap-fit", "print in place",
+                    "print-in-place", "compliant", "kit card", "vase", "clip", "one piece", "100% printed",
+                )
+            )
+        )
+    )
+    item["no_hardware"] = no_hw
+
+    is_open = bool(
+        plat in ("smithsonian", "github")
+        or any(k in tl for k in ("cc0", "public domain", "open source", "openscad", "parametric", "mit license"))
+    )
+    item["is_open_license"] = is_open
+
+    bx = int(printer_bed_mm[0] if printer_bed_mm else 180)
+    not_mini = bx <= 185 and (
+        any(k in tl for k in ("not for a1 mini", "p1s/x1c only", "256x256 only", "h2d only"))
+        or wg > 620.0
+    )
+    item["fits_active_bed"] = not not_mini
+
+    raw_rating = float(item.get("rating") or 0.0)
+    if raw_rating > 0:
+        eff_rating = round(raw_rating, 2)
+    elif dl >= 10 or lk >= 5:
+        ratio = lk / max(10.0, float(dl))
+        eff_rating = round(min(4.95, 3.85 + min(1.1, ratio * 4.5 + math.log10(max(1, lk)) * 0.14)), 2)
+    else:
+        eff_rating = 0.0
+    item["effective_rating"] = eff_rating
+    if raw_rating <= 0 and eff_rating > 0:
+        item["rating"] = eff_rating
+
+    ams_spools = [s for s in spools if s.get("assigned_slots") and float(s.get("free_after_queue_g", s.get("remaining_g") or 0)) > 5]
+    pool = ams_spools or [s for s in spools if float(s.get("free_after_queue_g", s.get("remaining_g") or 0)) > 5]
+    ams_pct = 0
+    if pool:
+        if fils:
+            scores = []
+            for f in fils:
+                fg = max(1.0, float(f.get("grams") or 0.0))
+                fmat = str(f.get("type") or "PLA").upper().split()[0]
+                fcol = str(f.get("color") or "")
+                cands = [
+                    sp for sp in pool
+                    if (sp.get("material") or "").upper().split()[0] == fmat
+                    and float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0)) >= fg
+                ]
+                if not cands:
+                    scores.append(0.0)
+                elif not fcol:
+                    scores.append(100.0 if ams_spools else 80.0)
+                else:
+                    best_d = min(color_distance(sp.get("hex") or "#FFFFFF", fcol) for sp in cands)
+                    col_sc = max(35.0, 100.0 - best_d * 0.48)
+                    scores.append(col_sc if ams_spools else col_sc * 0.85)
+            ams_pct = int(round(sum(scores) / max(1, len(scores))))
+        elif wg > 0:
+            has_ams_ready = any(float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0)) >= wg for sp in ams_spools)
+            has_any_ready = any(float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0)) >= wg for sp in pool)
+            ams_pct = 96 if has_ams_ready else (76 if has_any_ready else 0)
+        else:
+            ams_pct = 80 if ams_spools else 55
+    item["ams_palette_match_pct"] = ams_pct
+    item["ams_palette_badge"] = f"🎨 {ams_pct}% AMS" if ams_pct >= 75 else ""
+
+    sk_pct = 0.0
+    if wg > 0 and spools:
+        for sp in spools:
+            avail = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
+            if avail >= wg and 8.0 <= avail <= 300.0:
+                use_ratio = (wg / avail) * 100.0
+                if use_ratio > sk_pct:
+                    sk_pct = round(min(100.0, use_ratio), 1)
+    item["spool_killer_pct"] = sk_pct
+
+    if not gamification_enabled:
+        item["xp_reward"] = 0
+    elif not item.get("xp_reward"):
+        xp_est = 75 + (25 if item.get("has_3mf") else 0) + (25 if is_mc else 0) + min(95, int(wg * 0.35))
+        item["xp_reward"] = int(xp_est)
+
+
+def passes_pro_filters_24(
+    item: dict[str, Any],
+    *,
+    only_3mf: bool = False,
+    only_my_spools: bool = False,
+    match_ams_palette: bool = False,
+    spool_killer_mode: bool = False,
+    spool_id: int = 0,
+    selected_spool: dict[str, Any] | None = None,
+    material: str = "",
+    min_grams: float = 0.0,
+    max_grams: float = 0.0,
+    min_minutes: int = 0,
+    max_minutes: int = 0,
+    max_cost_pln: float = 0.0,
+    no_supports: bool = False,
+    no_hardware: bool = False,
+    multicolor_only: bool = False,
+    single_color_only: bool = False,
+    vase_mode_only: bool = False,
+    fits_active_bed: bool = False,
+    hide_printed: bool = False,
+    printed_norms: set[str] | None = None,
+    dismissed_keys: set[str] | None = None,
+    only_bookmarked: bool = False,
+    can_inspect_only: bool = False,
+    min_rating: float = 0.0,
+    min_downloads: int = 0,
+    min_likes: int = 0,
+    open_license_only: bool = False,
+) -> bool:
+    if only_3mf and not item.get("has_3mf"):
+        return False
+    if only_my_spools and item.get("spool_match_status") not in ("ready", "other_color"):
+        return False
+    if match_ams_palette and int(item.get("ams_palette_match_pct") or 0) < 75:
+        return False
+    if spool_killer_mode and float(item.get("spool_killer_pct") or 0.0) < 20.0:
+        return False
+
+    wg = float(item.get("weight_g") or 0.0)
+    dsec = int(item.get("duration_sec") or 0)
+    dmin = int(round(dsec / 60.0)) if dsec > 0 else int(item.get("duration_min") or 0)
+    cost_pln = float(item.get("estimated_cost_pln") or 0.0)
+    tl = str(item.get("title") or "").lower()
+    fils = item.get("filaments") if isinstance(item.get("filaments"), list) else []
+
+    if spool_id and selected_spool:
+        sp_avail = float(selected_spool.get("free_after_queue_g", selected_spool.get("remaining_g") or 0.0))
+        sp_mat = str(selected_spool.get("material") or "PLA").upper().split()[0]
+        if wg > 0 and wg > sp_avail:
+            return False
+        if fils:
+            f_mats = {str(f.get("type") or "PLA").upper().split()[0] for f in fils}
+            if sp_mat not in f_mats:
+                return False
+
+    if material:
+        m_up = material.strip().upper()
+        fil_str = " ".join(str(f.get("type") or "") for f in fils).upper()
+        combined_mat = f"{fil_str} {tl.upper()}"
+        if m_up in ("ABS/ASA", "ABS", "ASA"):
+            if not any(x in combined_mat for x in ("ABS", "ASA")):
+                return False
+        elif m_up in ("SILK/MATTE", "SILK", "MATTE"):
+            if not any(x in combined_mat for x in ("SILK", "MATTE", "VASE", "DRAGON", "LOW POLY")):
+                return False
+        elif m_up == "CF":
+            if not any(x in combined_mat for x in ("CF", "CARBON", "PAHT", "PET-CF", "PLA-CF", "PETG-CF")):
+                return False
+        elif m_up in ("TPU", "PETG"):
+            if m_up not in combined_mat:
+                return False
+        elif m_up == "PLA":
+            if fils and not any("PLA" in str(f.get("type") or "PLA").upper() for f in fils):
+                return False
+
+    if min_grams > 0 and wg < min_grams:
+        return False
+    if max_grams > 0 and (wg <= 0 or wg > max_grams):
+        return False
+    if min_minutes > 0 and dmin < min_minutes:
+        return False
+    if max_minutes > 0 and (dmin <= 0 or dmin > max_minutes):
+        return False
+    if max_cost_pln > 0 and (cost_pln <= 0 or cost_pln > max_cost_pln):
+        return False
+
+    if no_supports and not item.get("no_supports"):
+        return False
+    if no_hardware and not item.get("no_hardware"):
+        return False
+    if multicolor_only and not item.get("is_multicolor"):
+        return False
+    if single_color_only and item.get("is_multicolor"):
+        return False
+    if vase_mode_only and not item.get("is_vase_mode"):
+        return False
+    if fits_active_bed and not item.get("fits_active_bed", True):
+        return False
+    if only_bookmarked and not item.get("is_bookmarked"):
+        return False
+    if can_inspect_only and not (item.get("can_inspect") or item.get("download_url")):
+        return False
+    if min_rating > 0 and float(item.get("effective_rating") or item.get("rating") or 0.0) < min_rating:
+        return False
+    if min_downloads > 0 and int(item.get("downloads") or 0) < min_downloads:
+        return False
+    if min_likes > 0 and int(item.get("likes") or 0) < min_likes:
+        return False
+    if open_license_only and not item.get("is_open_license"):
+        return False
+
+    if hide_printed:
+        plat = str(item.get("platform") or "").lower()
+        eid = str(item.get("id") or "")
+        mkey = f"{plat}:{eid}"
+        if dismissed_keys and mkey in dismissed_keys:
+            return False
+        if printed_norms:
+            nt = re.sub(r"[^a-z0-9ąćęłńóśźż]+", " ", tl).strip()
+            if nt and nt in printed_norms:
+                return False
+
+    return True
+
+
+SORT_MODES_28: tuple[str, ...] = (
+    "smart", "taste", "ready_now", "ams_match", "spool_killer", "xp", "next_upgrade",
+    "fastest", "longest", "time_of_day", "night_safe", "quick_win",
+    "cheapest", "priciest", "lightest", "heaviest", "roi", "zero_waste",
+    "downloads", "likes", "makes", "proven_ratio", "viral_ratio", "rating", "hidden_gems", "newest", "small_bed", "random",
+)
+
+
+def sort_models_28(
+    items: list[dict[str, Any]],
+    sort_mode: str,
+    taste_keywords: list[str] | None = None,
+    seed: int = 0,
+) -> list[dict[str, Any]]:
+    s = (sort_mode or "smart").strip().lower()
+    if s == "prints":
+        s = "makes"
+    out = list(items)
+    if not out:
+        return out
+
+    tkws = [k.lower() for k in (taste_keywords or []) if k]
+    cur_h = datetime.now().hour
+
+    if s == "smart":
+        out.sort(key=lambda x: float(x.get("smart_score") or 0.0), reverse=True)
+    elif s == "taste":
+        def _taste_sc(x: dict[str, Any]) -> float:
+            tl = str(x.get("title") or "").lower()
+            kw_hits = sum(18.0 for k in tkws if k in tl)
+            lane_b = 25.0 if x.get("rec_lane") in ("for_you", "recent_inspired") else 0.0
+            return kw_hits + lane_b + float(x.get("smart_score") or 0.0)
+        out.sort(key=_taste_sc, reverse=True)
+    elif s == "ready_now":
+        out.sort(
+            key=lambda x: (
+                1 if x.get("spool_match_status") == "ready" else 0,
+                int(x.get("ams_palette_match_pct") or 0),
+                1 if x.get("has_3mf") else 0,
+                float(x.get("smart_score") or 0.0),
+            ),
+            reverse=True,
+        )
+    elif s == "ams_match":
+        out.sort(
+            key=lambda x: (
+                int(x.get("ams_palette_match_pct") or 0),
+                1 if x.get("is_multicolor") else 0,
+                float(x.get("smart_score") or 0.0),
+            ),
+            reverse=True,
+        )
+    elif s == "spool_killer":
+        out.sort(
+            key=lambda x: (
+                float(x.get("spool_killer_pct") or 0.0),
+                1 if 0 < float(x.get("weight_g") or 0.0) <= 95.0 else 0,
+                float(x.get("smart_score") or 0.0),
+            ),
+            reverse=True,
+        )
+    elif s == "xp":
+        out.sort(key=lambda x: (int(x.get("xp_reward") or 0), float(x.get("smart_score") or 0.0)), reverse=True)
+    elif s == "next_upgrade":
+        upg_kws = ("bambu", "a1", "p1s", "x1c", "ams", "poop", "ptfe", "scraper", "desiccant", "nozzle", "gridfinity", "skadis")
+        out.sort(
+            key=lambda x: (
+                sum(25 for k in upg_kws if k in str(x.get("title") or "").lower()),
+                float(x.get("smart_score") or 0.0),
+            ),
+            reverse=True,
+        )
+    elif s == "fastest":
+        out.sort(
+            key=lambda x: (
+                0 if int(x.get("duration_sec") or 0) > 0 else 1,
+                int(x.get("duration_sec") or 9999999) if int(x.get("duration_sec") or 0) > 0 else 9999999,
+            )
+        )
+    elif s == "longest":
+        out.sort(key=lambda x: (int(x.get("duration_sec") or 0), float(x.get("weight_g") or 0.0)), reverse=True)
+    elif s == "time_of_day":
+        ideal_min = 260 if (cur_h >= 22 or cur_h < 6) else (35 if cur_h < 12 else (110 if cur_h < 18 else 75))
+        def _tod_sc(x: dict[str, Any]) -> float:
+            dm = int(x.get("duration_min") or 0)
+            if dm <= 0:
+                return -9999.0 + float(x.get("smart_score") or 0.0) * 0.1
+            dist = abs(dm - ideal_min)
+            return max(0.0, 220.0 - dist) + float(x.get("smart_score") or 0.0) * 0.4
+        out.sort(key=_tod_sc, reverse=True)
+    elif s == "night_safe":
+        def _night_sc(x: dict[str, Any]) -> float:
+            dm = int(x.get("duration_min") or 0)
+            dur_ok = 80.0 if 120 <= dm <= 660 else (30.0 if dm > 660 else 0.0)
+            sup_b = 45.0 if x.get("no_supports") else 0.0
+            sp_b = 25.0 if x.get("spool_match_status") == "ready" else 0.0
+            return dur_ok + sup_b + sp_b + float(x.get("smart_score") or 0.0) * 0.5
+        out.sort(key=_night_sc, reverse=True)
+    elif s == "quick_win":
+        def _qw_sc(x: dict[str, Any]) -> float:
+            dm = int(x.get("duration_min") or 0)
+            wg = float(x.get("weight_g") or 0.0)
+            fast_b = 90.0 if (0 < dm <= 50 or (dm == 0 and 0 < wg <= 25)) else 0.0
+            ready_b = 35.0 if x.get("spool_match_status") == "ready" else 0.0
+            return fast_b + ready_b + float(x.get("smart_score") or 0.0) * 0.6
+        out.sort(key=_qw_sc, reverse=True)
+    elif s == "cheapest":
+        out.sort(
+            key=lambda x: (
+                0 if float(x.get("estimated_cost_pln") or 0.0) > 0 else 1,
+                float(x.get("estimated_cost_pln") or 999999.0) if float(x.get("estimated_cost_pln") or 0.0) > 0 else 999999.0,
+            )
+        )
+    elif s == "priciest":
+        out.sort(key=lambda x: (float(x.get("estimated_cost_pln") or 0.0), float(x.get("weight_g") or 0.0)), reverse=True)
+    elif s == "lightest":
+        out.sort(
+            key=lambda x: (
+                0 if float(x.get("weight_g") or 0.0) > 0 else 1,
+                float(x.get("weight_g") or 999999.0) if float(x.get("weight_g") or 0.0) > 0 else 999999.0,
+            )
+        )
+    elif s == "heaviest":
+        out.sort(key=lambda x: float(x.get("weight_g") or 0.0), reverse=True)
+    elif s == "roi":
+        roi_kws = ("vase", "lamp", "planter", "stand", "coaster", "gift", "dragon", "holder", "hueforge", "jewelry", "rose")
+        def _roi_sc(x: dict[str, Any]) -> float:
+            tl = str(x.get("title") or "").lower()
+            cost = max(0.8, float(x.get("estimated_cost_pln") or 4.5))
+            kw_b = 45.0 if any(k in tl for k in roi_kws) else 0.0
+            pop = math.log1p(int(x.get("likes") or 0)) * 12.0 + math.log1p(int(x.get("downloads") or 0)) * 8.0
+            return (pop + kw_b) / math.sqrt(cost)
+        out.sort(key=_roi_sc, reverse=True)
+    elif s == "zero_waste":
+        out.sort(
+            key=lambda x: (
+                0 if 0 < float(x.get("weight_g") or 0.0) <= 25.0 else (1 if float(x.get("weight_g") or 0.0) > 25.0 else 2),
+                float(x.get("weight_g") or 9999.0) if float(x.get("weight_g") or 0.0) > 0 else 9999.0,
+                -float(x.get("smart_score") or 0.0),
+            )
+        )
+    elif s == "downloads":
+        out.sort(key=lambda x: int(x.get("downloads") or 0), reverse=True)
+    elif s == "likes":
+        out.sort(key=lambda x: int(x.get("likes") or 0), reverse=True)
+    elif s == "makes":
+        out.sort(key=lambda x: int(x.get("prints_count") or x.get("makes_count") or x.get("downloads") or 0), reverse=True)
+    elif s == "proven_ratio":
+        def _prov_sc(x: dict[str, Any]) -> float:
+            pr = int(x.get("prints_count") or x.get("makes_count") or 0)
+            dl = max(15, int(x.get("downloads") or 0))
+            return (pr / dl) * 100.0 + math.log1p(pr) * 6.0
+        out.sort(key=_prov_sc, reverse=True)
+    elif s == "viral_ratio":
+        def _vir_sc(x: dict[str, Any]) -> float:
+            lk = int(x.get("likes") or 0)
+            dl = max(15, int(x.get("downloads") or 0))
+            return (lk / dl) * 100.0 + math.log1p(lk) * 5.0
+        out.sort(key=_vir_sc, reverse=True)
+    elif s == "rating":
+        out.sort(key=lambda x: (float(x.get("effective_rating") or x.get("rating") or 0.0), int(x.get("likes") or 0)), reverse=True)
+    elif s == "hidden_gems":
+        def _gem_sc(x: dict[str, Any]) -> float:
+            dl = int(x.get("downloads") or 0)
+            lk = int(x.get("likes") or 0)
+            sweet = 65.0 if 25 <= dl <= 3500 else (20.0 if dl < 25 else 0.0)
+            ratio = (lk / max(10, dl)) * 120.0
+            return sweet + min(90.0, ratio) + (15.0 if x.get("has_3mf") else 0.0)
+        out.sort(key=_gem_sc, reverse=True)
+    elif s == "newest":
+        pass
+    elif s == "small_bed":
+        out.sort(
+            key=lambda x: (
+                1 if x.get("fits_active_bed", True) else 0,
+                1 if 0 < float(x.get("weight_g") or 0.0) <= 140.0 else 0,
+                float(x.get("smart_score") or 0.0),
+            ),
+            reverse=True,
+        )
+    elif s == "random":
+        rng = random.Random(seed if seed else int(datetime.now().timestamp() // 15))
+        rng.shuffle(out)
+    else:
+        out.sort(key=lambda x: float(x.get("smart_score") or 0.0), reverse=True)
+
+    return out
+
+
+async def search_similar_models(
+    *,
+    title: str,
+    author: str = "",
+    platform: str = "",
+    exclude_id: str = "",
+    bambu_token: str | None = None,
+    spools: list[dict[str, Any]] | None = None,
+    bookmarked_keys: set[tuple[str, str]] | None = None,
+    default_cost_kg: float = 60.0,
+    energy_rate_kwh: float = 1.15,
+    avg_watts: float = 95.0,
+    gamification_enabled: bool = True,
+) -> dict[str, Any]:
+    raw_t = re.sub(r"\b(v\d+(?:\.\d+)*|3mf|stl|model|print|free|for|the|and|with)\b", " ", (title or ""), flags=re.I)
+    words = [w for w in re.split(r"[^A-Za-z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ-]+", raw_t) if len(w) >= 3][:4]
+    core_q = " ".join(words).strip() or (title or "3d gadget")[:36]
+    en_q = await expand_query_pl_en(core_q, bilingual=True)
+    q_final = en_q or core_q
+
+    clean_author = (author or "").strip()
+    generic_authors = {"makerworld", "printables", "thangs", "myminifactory", "github", "smithsonian institution (cc0)", "nasa", ""}
+    has_real_author = clean_author.lower() not in generic_authors and len(clean_author) >= 3
+
+    tasks: list[Any] = [
+        search_makerworld(q_final, bambu_token, limit=18, sort="downloads", enrich_meta=True),
+        search_printables(q_final, limit=16, sort="downloads"),
+        search_thangs(q_final, page=1, page_size=14),
+    ]
+    if has_real_author:
+        tasks.append(search_makerworld(clean_author, bambu_token, limit=10, sort="downloads", enrich_meta=True))
+        tasks.append(search_printables(clean_author, limit=10, sort="downloads"))
+
+    lists = await asyncio.gather(*tasks, return_exceptions=True)
+    spools_list = spools or []
+    bm_set = bookmarked_keys or set()
+    norm_orig = re.sub(r"\W+", "", (title or "").lower())
+
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    ordered_buckets = []
+    if has_real_author and len(lists) >= 5:
+        ordered_buckets.extend([lists[3], lists[4]])
+    ordered_buckets.extend(lists[:3])
+
+    for b in ordered_buckets:
+        if not isinstance(b, list):
+            continue
+        for idx, it in enumerate(b):
+            plat = str(it.get("platform") or "")
+            eid = str(it.get("id") or "")
+            k = f"{plat}:{eid}"
+            if not eid or k in seen:
+                continue
+            if exclude_id and eid == str(exclude_id) and (not platform or plat == platform.lower()):
+                continue
+            if norm_orig and re.sub(r"\W+", "", str(it.get("title") or "").lower()) == norm_orig and plat == platform.lower():
+                continue
+            seen.add(k)
+            cand = dict(it)
+            match_model_against_spools(
+                cand, spools_list, default_cost_kg=default_cost_kg, energy_rate_kwh=energy_rate_kwh, avg_watts=avg_watts
+            )
+            cand["is_bookmarked"] = (plat, eid) in bm_set
+            cand["smart_score"] = _compute_smart_score(cand, idx)
+            enrich_model_pro_metadata(cand, spools_list, gamification_enabled=gamification_enabled)
+            if has_real_author and clean_author.lower() in str(cand.get("author") or "").lower():
+                cand["same_author"] = True
+                cand["smart_score"] = round(float(cand["smart_score"]) + 30.0, 2)
+            merged.append(cand)
+
+    merged.sort(key=lambda x: (1 if x.get("same_author") else 0, float(x.get("smart_score") or 0.0)), reverse=True)
+    return {
+        "ok": True,
+        "source_title": title,
+        "author": clean_author if has_real_author else "",
+        "query_used": q_final,
+        "total": len(merged),
+        "items": merged[:48],
+    }
+
+
 async def search_all_3d_platforms(
     query: str,
     bambu_token: str | None,
@@ -1337,22 +1997,56 @@ async def search_all_3d_platforms(
     sort: str = "smart",
     only_3mf: bool = False,
     only_my_spools: bool = False,
+    match_ams_palette: bool = False,
+    spool_killer_mode: bool = False,
+    spool_id: int = 0,
+    material: str = "",
+    min_grams: float = 0.0,
     max_grams: float = 0.0,
+    min_minutes: int = 0,
     max_minutes: int = 0,
+    finish_by_hhmm: str = "",
+    max_cost_pln: float = 0.0,
+    no_supports: bool = False,
+    no_hardware: bool = False,
+    multicolor_only: bool = False,
+    single_color_only: bool = False,
+    vase_mode_only: bool = False,
+    fits_active_bed: bool = False,
+    hide_printed: bool = False,
+    only_bookmarked: bool = False,
+    can_inspect_only: bool = False,
+    min_rating: float = 0.0,
+    min_downloads: int = 0,
+    min_likes: int = 0,
+    open_license_only: bool = False,
     bilingual: bool = True,
     spools: list[dict[str, Any]] | None = None,
     bookmarked_keys: set[tuple[str, str]] | None = None,
+    printed_norms: set[str] | None = None,
+    dismissed_keys: set[str] | None = None,
+    taste_keywords: list[str] | None = None,
+    printer_bed_mm: tuple[int, int, int] = (180, 180, 180),
+    gamification_enabled: bool = True,
     default_cost_kg: float = 60.0,
     energy_rate_kwh: float = 1.15,
     avg_watts: float = 95.0,
     thingiverse_token: str = "",
 ) -> dict[str, Any]:
-    orig_q = (query or "").strip() or "a1 mini"
+    orig_q = (query or "").strip()
+    is_all_time_top = orig_q == ""
     page = max(1, int(page or 1))
+    sort_clean = (sort or "smart").strip().lower()
 
-    mw_match = re.search(r"makerworld\.com/(?:[a-z-]+/)?models/(\d+)", orig_q, re.IGNORECASE)
-    pr_match = re.search(r"printables\.com/model/(\d+)", orig_q, re.IGNORECASE)
-    gh_match = re.search(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", orig_q, re.IGNORECASE)
+    eff_max_minutes = int(max_minutes or 0)
+    if finish_by_hhmm:
+        fb_mins = compute_finish_by_max_minutes(finish_by_hhmm, warmup_minutes=12)
+        if fb_mins > 0:
+            eff_max_minutes = min(eff_max_minutes, fb_mins) if eff_max_minutes > 0 else fb_mins
+
+    mw_match = re.search(r"makerworld\.com/(?:[a-z-]+/)?models/(\d+)", orig_q, re.IGNORECASE) if orig_q else None
+    pr_match = re.search(r"printables\.com/model/(\d+)", orig_q, re.IGNORECASE) if orig_q else None
+    gh_match = re.search(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", orig_q, re.IGNORECASE) if orig_q else None
 
     all_six = {"makerworld", "printables", "thangs", "myminifactory", "github", "smithsonian"}
     if thingiverse_token:
@@ -1368,17 +2062,18 @@ async def search_all_3d_platforms(
             enabled_platforms = set(all_six)
 
     en_q: str | None = None
-    if bilingual and not (mw_match or pr_match or gh_match):
+    if orig_q and bilingual and not (mw_match or pr_match or gh_match):
         en_q = await expand_query_pl_en(orig_q, bilingual=True)
 
     primary_q = (
-        mw_match.group(1) if mw_match else (pr_match.group(1) if pr_match else (gh_match.group(1) if gh_match else (en_q or orig_q)))
+        mw_match.group(1) if mw_match else (pr_match.group(1) if pr_match else (gh_match.group(1) if gh_match else (en_q if en_q is not None else orig_q)))
     )
+    engine_sort = "downloads" if (is_all_time_top and sort_clean == "smart") else sort_clean
 
-    if en_q and en_q.lower() != orig_q.lower():
+    if orig_q and en_q and en_q.lower() != orig_q.lower():
         # Search in parallel for English expanded query (full budget) + original Polish query (secondary budget)
         en_task = _run_engines_for_single_query(
-            en_q, enabled_platforms, bambu_token, page, per_source, sort, only_3mf, thingiverse_token, enrich_mw=True
+            en_q, enabled_platforms, bambu_token, page, per_source, engine_sort, only_3mf, thingiverse_token, enrich_mw=True
         )
         pl_task = _run_engines_for_single_query(
             orig_q,
@@ -1386,7 +2081,7 @@ async def search_all_3d_platforms(
             bambu_token,
             page,
             max(10, per_source // 2),
-            sort,
+            engine_sort,
             only_3mf,
             thingiverse_token,
             enrich_mw=False,
@@ -1407,10 +2102,11 @@ async def search_all_3d_platforms(
             await _enrich_makerworld_items_meta(by_plat["makerworld"][:12], bambu_token)
     else:
         by_plat = await _run_engines_for_single_query(
-            primary_q, enabled_platforms, bambu_token, page, per_source, sort, only_3mf, thingiverse_token, enrich_mw=True
+            primary_q, enabled_platforms, bambu_token, page, per_source, engine_sort, only_3mf, thingiverse_token, enrich_mw=True
         )
 
     spools_list = spools or []
+    selected_sp = next((s for s in spools_list if int(s["id"]) == int(spool_id)), None) if spool_id else None
     bm_set = bookmarked_keys or set()
     raw_source_counts = {k: len(v) for k, v in by_plat.items()}
     any_full_page = any(
@@ -1432,22 +2128,48 @@ async def search_all_3d_platforms(
             )
             item["is_bookmarked"] = (str(item.get("platform")), str(item.get("id"))) in bm_set
             item["smart_score"] = _compute_smart_score(item, idx)
+            enrich_model_pro_metadata(
+                item,
+                spools_list,
+                printer_bed_mm=printer_bed_mm,
+                warmup_minutes=12,
+                gamification_enabled=gamification_enabled,
+            )
 
-            if only_3mf and not item.get("has_3mf"):
+            if not passes_pro_filters_24(
+                item,
+                only_3mf=only_3mf,
+                only_my_spools=only_my_spools,
+                match_ams_palette=match_ams_palette,
+                spool_killer_mode=spool_killer_mode,
+                spool_id=spool_id,
+                selected_spool=selected_sp,
+                material=material,
+                min_grams=min_grams,
+                max_grams=max_grams,
+                min_minutes=min_minutes,
+                max_minutes=eff_max_minutes,
+                max_cost_pln=max_cost_pln,
+                no_supports=no_supports,
+                no_hardware=no_hardware,
+                multicolor_only=multicolor_only,
+                single_color_only=single_color_only,
+                vase_mode_only=vase_mode_only,
+                fits_active_bed=fits_active_bed,
+                hide_printed=hide_printed,
+                printed_norms=printed_norms,
+                dismissed_keys=dismissed_keys,
+                only_bookmarked=only_bookmarked,
+                can_inspect_only=can_inspect_only,
+                min_rating=min_rating,
+                min_downloads=min_downloads,
+                min_likes=min_likes,
+                open_license_only=open_license_only,
+            ):
                 continue
-            if only_my_spools and item.get("spool_match_status") not in ("ready", "other_color"):
-                continue
-            if max_grams > 0:
-                wg = float(item.get("weight_g") or 0.0)
-                if wg <= 0 or wg > max_grams:
-                    continue
-            if max_minutes > 0:
-                dsec = int(item.get("duration_sec") or 0)
-                if dsec <= 0 or dsec > max_minutes * 60:
-                    continue
             kept.append(item)
 
-        if sort == "smart":
+        if sort_clean == "smart" and not is_all_time_top:
             kept.sort(key=lambda x: float(x.get("smart_score") or 0.0), reverse=True)
         filtered_by_plat[plat] = kept
 
@@ -1457,8 +2179,7 @@ async def search_all_3d_platforms(
     combined: list[dict[str, Any]] = []
     plat_order = ["makerworld", "printables", "thangs", "myminifactory", "github", "smithsonian", "thingiverse"]
 
-    if sort in ("smart", "newest"):
-        # Weighted round-robin interleave so no single platform monopolizes the top!
+    if sort_clean in ("smart", "newest") and not is_all_time_top:
         quotas = {
             "makerworld": 2,
             "printables": 2,
@@ -1484,38 +2205,19 @@ async def search_all_3d_platforms(
     else:
         for p in plat_order:
             combined.extend(filtered_by_plat.get(p) or [])
-        if sort == "downloads":
-            combined.sort(key=lambda x: int(x.get("downloads") or 0), reverse=True)
-        elif sort == "likes":
-            combined.sort(key=lambda x: int(x.get("likes") or 0), reverse=True)
-        elif sort in ("prints", "makes"):
-            combined.sort(
-                key=lambda x: int(x.get("prints_count") or x.get("makes_count") or x.get("downloads") or 0),
-                reverse=True,
-            )
-        elif sort == "rating":
-            combined.sort(key=lambda x: (float(x.get("rating") or 0.0), int(x.get("likes") or 0)), reverse=True)
-        elif sort == "lightest":
-            combined.sort(
-                key=lambda x: (
-                    0 if float(x.get("weight_g") or 0.0) > 0 else 1,
-                    float(x.get("weight_g") or 999999.0) if float(x.get("weight_g") or 0.0) > 0 else 999999.0,
-                )
-            )
-        elif sort == "fastest":
-            combined.sort(
-                key=lambda x: (
-                    0 if int(x.get("duration_sec") or 0) > 0 else 1,
-                    int(x.get("duration_sec") or 9999999) if int(x.get("duration_sec") or 0) > 0 else 9999999,
-                )
-            )
+        eff_sort = "downloads" if (is_all_time_top and sort_clean == "smart") else sort_clean
+        combined = sort_models_28(combined, eff_sort, taste_keywords=taste_keywords)
 
     raw_tot = sum(raw_source_counts.values())
     total_estimated = raw_tot * max(page + (3 if any_full_page else 0), 1) if any_full_page else len(combined)
 
     return {
         "query": orig_q,
+        "is_all_time_top": is_all_time_top,
         "expanded_query": en_q,
+        "sort": sort_clean,
+        "finish_by_hhmm": finish_by_hhmm,
+        "effective_max_minutes": eff_max_minutes,
         "page": page,
         "has_more": bool(any_full_page and len(combined) > 0),
         "total_estimated": total_estimated,
@@ -1525,7 +2227,7 @@ async def search_all_3d_platforms(
         "direct_printables_id": pr_match.group(1) if pr_match else None,
         "direct_github_repo": gh_match.group(1) if gh_match else None,
         "items": combined,
-        "external_portals": build_external_platform_links(en_q or orig_q),
+        "external_portals": build_external_platform_links(en_q or orig_q or "3d print"),
     }
 
 

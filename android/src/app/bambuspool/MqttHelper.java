@@ -37,7 +37,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
 /**
- * BambuSpool v7.0 Network, Tailscale VPN & DoH MQTT Core:
+ * BambuSpool v7.1 Network, Tailscale VPN & DoH MQTT Core:
  * Supports 3 Seamless Mobile Modes:
  * 1. Home Wi-Fi LAN (192.168.x.x / 10.x.x.x / 172.16-31.x.x)
  * 2. Optional Tailscale VPN Overlay (100.64.0.0/10 & *.ts.net routed via OS tun0 over Wi-Fi or 4G/5G)
@@ -299,7 +299,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: BambuSpool-Android/7.0\r\n");
+            req.append("User-Agent: BambuSpool-Android/7.1\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");

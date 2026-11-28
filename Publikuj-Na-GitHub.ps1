@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# BambuSpool Ultimate v7.0.0 — Bezpieczny Kreator Publikacji na GitHub
+# BambuSpool Ultimate v7.1.0 MAX — Bezpieczny Kreator Publikacji na GitHub
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -93,7 +93,7 @@ print("CLEAN_APK_OK")
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
-Write-Host " 🟢 BambuSpool Ultimate v7.0 — Kreator Publikacji na GitHub" -ForegroundColor Green
+Write-Host " 🟢 BambuSpool Ultimate v7.1 MAX — Kreator Publikacji na GitHub" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Green
 
 if (-not $GitExe) {
@@ -149,22 +149,22 @@ $existingOrigin = ""
 try { $existingOrigin = (& $GitExe remote get-url origin 2>$null) } catch {}
 
 if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
-    & $GhExe repo create $repoName $visFlag --source "." --remote "origin" --description "BambuSpool Ultimate v7.0 — 360° Ecosystem for Bambu Lab 3D Printers (Windows PC, Android Pro 4G/5G, AI Spaghetti Guard, 200+ Recommender & Bambu Studio Sync)" --push
+    & $GhExe repo create $repoName $visFlag --source "." --remote "origin" --description "BambuSpool Ultimate v7.1 MAX — 360° Ecosystem for Bambu Lab 3D Printers (Windows PC, Android Pro 4G/5G, Burn-Rate Forecast, Mega-Search 3.0, RPG MAX & Bambu Studio 2.09 Sync)" --push
 } else {
     Write-Host "Wykryto istniejący zdalny adres origin: $existingOrigin — wypycham zmiany..." -ForegroundColor Cyan
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v7.0.0 (.exe + .apk)
+# 4. Opcjonalna publikacja wydania Release v7.1.0 (.exe + .apk)
 $setupFile = Join-Path $RepoRoot "dist\BambuSpool-Setup.exe"
 $apkFile = Join-Path $RepoRoot "dist\BambuSpool-Android.apk"
 if ((Test-Path $setupFile) -and (Test-Path $apkFile)) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
-    $relAns = Read-Host "Czy dołączyć instalator Windows (BambuSpool-Setup.exe) i Android APK do wydania v7.0.0 na GitHubie? [t/N]"
+    $relAns = Read-Host "Czy dołączyć instalator Windows (BambuSpool-Setup.exe) i Android APK do wydania v7.1.0 na GitHubie? [t/N]"
     if ($relAns -match '^[tTyY]') {
         Assert-CleanApkForRelease -ApkPath $apkFile
-        & $GhExe release create "v7.0.0" $setupFile $apkFile --title "BambuSpool Ultimate v7.0.0 (Windows + Android Pilot)" --notes "Wydanie v7.0.0: Ostry podział ról (Bambu Handy = pilot maszyny, BambuSpool = mózg warsztatu, magazynu, finansów i pomysłów), darmowy AI Spaghetti Guard dla A1/A1 Mini/P1S, 3 tryby Androida (Wi-Fi LAN / Tailscale VPN / 4G LTE), Silnik Rekomendacji 250+ modeli i Grywalizacja RPG 2.0."
-        Write-Host "✅ Utworzono wydanie Release v7.0.0 z instalatorami!" -ForegroundColor Green
+        & $GhExe release create "v7.1.0" $setupFile $apkFile --title "BambuSpool Ultimate v7.1.0 MAX (Windows + Android Pilot)" --notes "Wydanie v7.1.0 MAX: Prognoza Burn-Rate i Inteligentna Lista Zakupów Filamentu, Mega-Wyszukiwarka 3.0 (48 kategorii, 260 blueprintów, 24 filtry PRO, 28 sortowań, Globalny TOP), opcjonalna Grywalizacja RPG MAX (50 rang, 16 drzewek, 60 wyzwań + przełącznik ON/OFF), autonomiczny sync Filament Managera na Androidzie oraz 100% lokalizacja EN."
+        Write-Host "✅ Utworzono wydanie Release v7.1.0 z instalatorami!" -ForegroundColor Green
     }
 }
 

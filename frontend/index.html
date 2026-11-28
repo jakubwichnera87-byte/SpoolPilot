@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BambuSpool Ultimate v7.0 — Bambu Lab Ecosystem 360° (A1 • P1 • X1 • H2D • AMS • AI • RPG 2.0)</title>
+  <title>BambuSpool Ultimate v7.1 MAX — Bambu Lab Ecosystem 360° (A1 • P1 • X1 • H2D • AMS • AI • RPG MAX)</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,8 +19,8 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">BambuSpool <span class="version-pill">Ultimate v7.0</span></div>
-          <div class="brand-sub" data-i18n="brand.sub">Ekosystem Bambu Lab 360° • Wszystkie Drukarki i AMS • AI Guard • Propozycje 250+ &amp; RPG 2.0</div>
+          <div class="brand-title">BambuSpool <span class="version-pill">Ultimate v7.1 MAX</span></div>
+          <div class="brand-sub" data-i18n="brand.sub">Ekosystem Bambu Lab 360° • Wszystkie Drukarki i AMS • AI Guard • Mega-Wyszukiwarka 3.0 &amp; RPG MAX</div>
         </div>
       </div>
 
@@ -112,34 +112,34 @@
                 <span id="live-state-badge" class="state-badge idle">Gotowa</span>
                 <span class="muted-line" style="margin:0"><span id="live-printer-ip">—</span> • <span id="live-printer-fw">FW: —</span><span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span></span>
               </div>
-              <div class="role-split-note">
-                🧭 <strong>Podział ról:</strong> BambuSpool to mózg magazynu szpul, finansów, rekomendacji i AI Spaghetti Guard • ręczne sterowanie osią/wideo na żywo w <strong>Bambu Studio / Bambu Handy</strong>
+              <div class="role-split-note" data-i18n="live.role_split_note">
+                🧭 Podział ról: BambuSpool to mózg magazynu szpul, finansów, rekomendacji i AI Spaghetti Guard • ręczne sterowanie osią/wideo na żywo w Bambu Studio / Bambu Handy
               </div>
             </div>
 
             <div class="live-strip-temps">
-              <div id="box-nozzle-1" class="temp-chip" title="Temperatura dyszy (tylko do odczytu)">
+              <div id="box-nozzle-1" class="temp-chip" data-i18n-title="live.nozzle_tip" title="Temperatura dyszy (tylko do odczytu)">
                 <span>🔥</span>
                 <div>
                   <span class="temp-chip-lbl" id="lbl-nozzle-1" data-i18n="live.nozzle">Dysza</span>
                   <strong><span id="live-nozzle-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle-target">0</span>°C</span></strong>
                 </div>
               </div>
-              <div id="box-nozzle-2" class="temp-chip hidden" title="Druga dysza (H2D)">
+              <div id="box-nozzle-2" class="temp-chip hidden" data-i18n-title="live.nozzle2_tip" title="Druga dysza (H2D)">
                 <span>🔥🔥</span>
                 <div>
                   <span class="temp-chip-lbl" id="lbl-nozzle-2" data-i18n="live.nozzle_right">Dysza P</span>
                   <strong><span id="live-nozzle2-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle2-target">0</span>°C</span></strong>
                 </div>
               </div>
-              <div class="temp-chip" title="Temperatura stołu PEI (tylko do odczytu)">
+              <div class="temp-chip" data-i18n-title="live.bed_tip" title="Temperatura stołu PEI (tylko do odczytu)">
                 <span>🛏️</span>
                 <div>
                   <span class="temp-chip-lbl" data-i18n="live.bed">Stół PEI</span>
                   <strong><span id="live-bed-temp">0.0</span>°C <span class="temp-target">/ <span id="live-bed-target">0</span>°C</span></strong>
                 </div>
               </div>
-              <div id="box-chamber-temp" class="temp-chip hidden" title="Temperatura komory">
+              <div id="box-chamber-temp" class="temp-chip hidden" data-i18n-title="live.chamber_tip" title="Temperatura komory">
                 <span>🌡️</span>
                 <div>
                   <span class="temp-chip-lbl" data-i18n="live.chamber">Komora</span>
@@ -218,32 +218,32 @@
                   <h2>🤖 AI Spaghetti Guard</h2>
                   <span id="ai-guard-badge" class="state-badge running">Czuwa w tle</span>
                 </div>
-                <div class="muted-line">Lokalna analiza klatek LAN (CV Sobel + Gemini Vision) — darmowa ochrona także dla <strong>A1 Mini, A1 i P1S</strong> (brak w Bambu Handy!)</div>
+                <div class="muted-line" data-i18n="live.ai_card_sub">Lokalna analiza klatek LAN (CV Sobel + Gemini Vision) — darmowa ochrona także dla A1 Mini, A1 i P1S (brak w Bambu Handy!)</div>
               </div>
-              <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" title="Pobierz pojedynczą klatkę LAN i przeanalizuj pod kątem Spaghetti i Bloba">🔍 Skanuj klatkę</button>
+              <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" data-i18n-title="live.ai_check_tip" title="Pobierz pojedynczą klatkę LAN i przeanalizuj pod kątem Spaghetti i Bloba">🔍 Skanuj klatkę</button>
             </div>
 
             <div id="ai-guard-mini-status" class="ai-mini-bar">
-              🤖 <strong data-i18n="live.ai_guard_label">Status AI:</strong> <span id="ai-guard-status-txt">Czuwa w tle (pojedyncze klatki LAN co 2,5 min podczas druku)</span>
+              🤖 <strong data-i18n="live.ai_guard_label">Status AI:</strong> <span id="ai-guard-status-txt">Czuwa w tle</span>
             </div>
 
             <div class="ai-guard-meta-pills">
               <span id="ai-guard-metrics" class="slot-tag">Sobel Chaos: 0% • Blob: 0%</span>
-              <button type="button" id="ai-autopause-pill" class="slot-tag manual" style="cursor:pointer;border:none" onclick="switchTab('settings')" title="Kliknij, aby zmienić bezpiecznik Auto-Pauzy w ustawieniach">⏸️ Bezpiecznik Auto-Pauzy: WYŁ.</button>
+              <button type="button" id="ai-autopause-pill" class="slot-tag manual" style="cursor:pointer;border:none" onclick="switchTab('settings')">⏸️ Auto-Pause: OFF</button>
             </div>
 
             <div id="ai-guard-frame-wrap" class="ai-frame-preview hidden">
-              <img id="ai-guard-frame-img" alt="Ostatnia klatka AI Guard" />
-              <span id="ai-guard-frame-cap" class="ai-frame-cap">Pojedyncza klatka inspekcyjna LAN</span>
+              <img id="ai-guard-frame-img" alt="AI Guard" />
+              <span id="ai-guard-frame-cap" class="ai-frame-cap" data-i18n="live.ai_frame_cap">Pojedyncza klatka inspekcyjna LAN</span>
             </div>
 
             <div class="ai-logs-section">
               <div class="ai-logs-hdr">
-                <span>📋 Dziennik inspekcji i podejrzanych klatek</span>
-                <button type="button" class="link-btn" onclick="switchTab('settings')">⚙️ Czułość / Auto-Pauza</button>
+                <span data-i18n="live.ai_logs_hdr">📋 Dziennik inspekcji i podejrzanych klatek</span>
+                <button type="button" class="link-btn" onclick="switchTab('settings')" data-i18n="live.ai_sens_link">⚙️ Czułość / Auto-Pauza</button>
               </div>
               <div id="ai-guard-logs-list" class="ai-logs-mini-list">
-                <div class="muted-line" style="font-size:0.76rem">Brak zapisanych alertów — klatki będą analizowane automatycznie od 2. warstwy wydruku.</div>
+                <div class="muted-line" style="font-size:0.76rem" data-i18n="live.ai_logs_empty">Brak zapisanych alertów — klatki będą analizowane automatycznie od 2. warstwy wydruku.</div>
               </div>
             </div>
           </div>
@@ -278,53 +278,79 @@
         </div>
       </section>
 
-      <!-- TAB 2: PERSONALIZED RECOMMENDATIONS (200-280+/PAGE), RPG GAMIFICATION 2.0, 85 BLUEPRINTS & 6-ENGINE 3D SEARCH -->
+      <!-- TAB 2: PERSONALIZED RECOMMENDATIONS (200-280+/PAGE), RPG GAMIFICATION MAX, 48 CATEGORIES, 260 BLUEPRINTS & 6-ENGINE MEGA-SEARCH 3.0 -->
       <section id="tab-models" class="tab-pane">
-        <!-- RPG GAMIFICATION 2.0: LEVEL 1-10, STREAK, WEEKLY BOSS PRINT, 4 SKILL TREES (16 NODES) & 12 PRINT CHALLENGES -->
+        <!-- RPG GAMIFICATION MAX: 50 RANKS / 10 LEAGUES, 16 SKILL TREES (96 NODES), 60 CHALLENGES, 16 BOSSES & 12 SEASONAL BADGES -->
         <div class="card xp-hero-card" id="rpg-hero-card">
           <div class="card-header" style="margin-bottom:8px">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <h2 id="disc-rank-title">🏆 Poziom 1/10 — 🌱 Adept Pierwszej Warstwy</h2>
-                <span class="slot-tag rfid" id="rpg-level-badge">Poziom 1 / 10</span>
+                <h2 id="disc-rank-title">🏆 Poziom 1/50 — 🌱 Adept Pierwszej Warstwy I</h2>
+                <span class="slot-tag rfid" id="rpg-league-badge">🪨 Liga I: Żelazo</span>
+                <span class="slot-tag rfid" id="rpg-level-badge">Lv. 1 / 50</span>
                 <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Seria: 0 dni</span>
-                <span class="slot-tag" id="rpg-week-badge">📅 7 dni: 0 wydr.</span>
-                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Drzewka: 0 / 16</span>
-                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Wyzwania: 0 / 12</span>
-                <span class="slot-tag" id="disc-kg-badge">⚖️ Przerobiono: 0.00 kg</span>
+                <span class="slot-tag" id="rpg-week-badge">📅 7 dni: 0</span>
+                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skille: 0 / 96</span>
+                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Wyzwania: 0 / 60</span>
+                <span class="slot-tag" id="disc-kg-badge">⚖️ 0.00 kg</span>
               </div>
-              <div class="muted-line" id="disc-low-spool-tip">Zdobywaj punkty XP za prawdziwe wydruki Bambu Lab, wielokolor AMS, mechanikę 3D, suszenie szpul i zlecenia ROI!</div>
+              <div class="muted-line" id="disc-low-spool-tip" data-i18n="rpg.hero_sub">Zdobywaj punkty XP za wydruki Bambu Lab, wielokolor AMS, mechanikę 3D, suszenie szpul i zlecenia ROI!</div>
             </div>
             <div class="btn-row wrap">
-              <button type="button" id="btn-spin-idea" class="btn btn-primary" data-i18n="disc.spin_btn">🎲 Co dziś wydrukować? (Losuj z 85!)</button>
-              <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary active">🌳 4 Drzewka RPG (0/16)</button>
-              <button type="button" id="btn-toggle-challenges" class="btn btn-secondary">🏅 12 Wyzwań Drukarskich</button>
-              <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-ghost btn-sm" data-i18n="rpg.ranks_btn">👑 Drabinka 10 Rang</button>
+              <button type="button" id="btn-spin-idea" class="btn btn-primary" data-i18n="disc.spin_btn">🎲 Co dziś wydrukować? (Losuj z 260!)</button>
             </div>
           </div>
 
           <div class="xp-bar-wrap">
             <div class="xp-bar-track"><div class="xp-bar-fill" id="disc-xp-bar" style="width:15%"></div></div>
-            <span class="xp-bar-label" id="disc-xp-text">0 XP / 350 XP</span>
+            <span class="xp-bar-label" id="disc-xp-text">0 XP / 80 XP</span>
           </div>
 
-          <!-- Weekly Boss Print (+350 XP) -->
+          <!-- Dynamic Zero-Waste Bounty Quest (<120g spool) -->
+          <div id="rpg-zero-waste-banner" class="bounty-banner hidden"></div>
+
+          <!-- Weekly Boss Print (+400-750 XP) -->
           <div id="rpg-weekly-boss-banner" class="weekly-boss-banner"></div>
 
           <!-- Random Idea Roulette Spotlight -->
           <div id="disc-roulette-box" class="roulette-spotlight hidden"></div>
 
-          <!-- 4 RPG Skill Trees (16 Mastery Nodes) -->
-          <div id="rpg-skill-trees-grid" class="skill-trees-grid"></div>
+          <!-- Clean RPG Sub-View Switcher -->
+          <div class="rpg-subtabs-bar" id="rpg-subtabs-bar">
+            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">🔥 Blisko 100%</button>
+            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')">🌳 16 Drzewek (0/96)</button>
+            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')">🏅 60 Wyzwań (0/60)</button>
+            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">👑 50 Rang &amp; 10 Lig</button>
+            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">🎖️ 12 Odznak Sezonowych</button>
+            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Zwiń panel</button>
+          </div>
 
-          <!-- 12 Operational Print Challenges -->
-          <div id="disc-challenges-grid" class="challenges-grid hidden"></div>
+          <!-- Sub-view 1: Near 100% Completion -->
+          <div id="rpg-near-grid" class="challenges-grid"></div>
 
-          <!-- 10 RPG Ranks Progression Ladder -->
+          <!-- Sub-view 2: 16 Skill Trees × 6 Tiers = 96 Mastery Nodes -->
+          <div id="rpg-trees-wrap" class="hidden">
+            <div id="rpg-tree-filter-bar" class="rpg-filter-strip"></div>
+            <div id="rpg-skill-trees-grid" class="skill-trees-grid"></div>
+          </div>
+
+          <!-- Sub-view 3: 60 Operational Print Challenges with 5-Category Filter & Search -->
+          <div id="rpg-challenges-wrap" class="hidden">
+            <div class="rpg-filter-strip">
+              <div id="rpg-ch-cats-bar" style="display:flex;gap:6px;flex-wrap:wrap;flex:1"></div>
+              <input type="search" id="inp-rpg-ch-search" class="input select-sm" style="width:220px" data-i18n-placeholder="rpg.ch_search_ph" placeholder="Szukaj wyzwania (z 60)…" />
+            </div>
+            <div id="disc-challenges-grid" class="challenges-grid"></div>
+          </div>
+
+          <!-- Sub-view 4: 50 Ranks & 10 Leagues Progression Ladder -->
           <div id="rpg-ranks-ladder-grid" class="ranks-ladder-grid hidden"></div>
+
+          <!-- Sub-view 5: 12 Seasonal Badges -->
+          <div id="rpg-seasonal-badges-grid" class="ranks-ladder-grid hidden"></div>
         </div>
 
-        <!-- MAIN RECOMMENDATION CENTER: 200-280+ PERSONALIZED LIVE MODELS PER PAGE + INFINITE PAGINATION + 85 BLUEPRINTS -->
+        <!-- MAIN RECOMMENDATION CENTER: 200-280+ PERSONALIZED LIVE MODELS PER PAGE + INFINITE PAGINATION + 260 BLUEPRINTS -->
         <div class="card rec-mega-card" id="rec-hub-card">
           <div class="card-header" style="margin-bottom:10px">
             <div>
@@ -338,7 +364,7 @@
 
           <!-- Taste Profile & 10 Pinnable Interest Domains -->
           <div class="rec-taste-box" id="rec-taste-box">
-            <div class="rec-taste-summary" id="rec-taste-summary">🧬 Analizowanie profilu Twoich wydruków i ulubionych tematów…</div>
+            <div class="rec-taste-summary" id="rec-taste-summary">🧬 …</div>
             <div class="rec-themes-pills" id="rec-themes-pills"></div>
           </div>
 
@@ -372,8 +398,15 @@
 
             <label class="filter-inline-lbl">
               <span data-i18n="rec.spool_lbl">🧵 Pod szpulę:</span>
-              <select id="sel-rec-spool" class="input select-sm" style="max-width:255px">
+              <select id="sel-rec-spool" class="input select-sm" style="max-width:235px">
                 <option value="0" data-i18n="rec.spool_all">Wszystkie szpule z magazynu</option>
+              </select>
+            </label>
+
+            <label class="filter-inline-lbl">
+              <span data-i18n="disc.sort_lbl">Sortuj (28):</span>
+              <select id="sel-rec-sort" class="input select-sm js-sort-28-select" style="max-width:235px">
+                <option value="smart">🧠 AI Smart Score</option>
               </select>
             </label>
 
@@ -383,7 +416,7 @@
             </label>
 
             <div class="rec-counter-inline" id="rec-counter-bar">
-              <span id="rec-shown-counter">Ładowanie propozycji…</span>
+              <span id="rec-shown-counter">…</span>
               <span id="rec-dismissed-wrap" class="hidden">
                 • <span data-i18n="rec.hidden_lbl">Ukryto:</span> <strong id="rec-dismissed-count">0</strong>
                 <button type="button" id="btn-rec-restore-dismissed" class="link-btn" data-i18n="rec.restore_dismissed">Przywróć ukryte</button>
@@ -391,50 +424,55 @@
             </div>
           </div>
 
-          <!-- 8 Smart Lanes + Mega-Stream + 85 Blueprints Switcher Pills -->
+          <!-- 8 Smart Lanes + Mega-Stream + 260 Blueprints Switcher Pills -->
           <div id="rec-lanes-bar" class="rec-lanes-bar"></div>
 
           <!-- Active Lane Description / Blueprint Theme Filter Strip -->
           <div id="rec-active-lane-banner" class="rec-lane-banner"></div>
 
-          <!-- Mega Recommendations Grid (180-280+ models per page, 400+, 600+ on Load More!) -->
+          <!-- Mega Recommendations Grid -->
           <div id="rec-models-grid" class="spools-grid" style="margin-top:12px"></div>
 
           <!-- Infinite Load More Button -->
           <div id="rec-pagination-wrap" class="models-pagination-wrap hidden" style="margin-top:16px">
             <button type="button" id="btn-rec-load-more" class="btn btn-primary btn-lg-wide">
-              ➕ Doładuj kolejne ~180+ spersonalizowanych propozycji (Strona 2…)
+              ➕ …
             </button>
           </div>
         </div>
 
-        <!-- TRENDING CATEGORIES, LIVE CONTESTS & ALL 85 CURATED BLUEPRINTS MATCHED TO YOUR SPOOLS -->
-        <div class="card">
+        <!-- 8 DEPARTMENTS × 6 = 48 THEMATIC CATEGORIES, LIVE CONTESTS & 260+ CURATED BLUEPRINTS -->
+        <div class="card" id="disc-radar-card">
           <div class="card-header" style="margin-bottom:8px">
             <div>
-              <h2 data-i18n="disc.radar_title">🔥 Radar Trendów 3D i Baza 85 Sprawdzonych Pomysłów Blueprint (dopasowana do Twoich szpul!)</h2>
-              <div class="muted-line" id="disc-cat-desc" data-i18n="disc.radar_sub">Wybierz kategorię, aby zobaczyć ~100 gorących hitów z MakerWorld, Printables i Thangs oraz pełną bazę 85 sprawdzonych projektów!</div>
+              <h2 data-i18n="disc.radar_title">🔥 Radar Trendów 3D: 8 Działów • 48 Kategorii • 260 Sprawdzonych Blueprintów</h2>
+              <div class="muted-line" id="disc-cat-desc" data-i18n="disc.radar_sub">Wybierz dział i jedną z 48 kategorii tematycznych, aby pobrać ~100 hitów na żywo oraz przeglądać 260 gotowych pomysłów!</div>
             </div>
             <div class="btn-row wrap">
-              <span class="slot-tag rfid" id="disc-ideas-count-badge">💡 85 Blueprintów</span>
-              <button type="button" id="btn-toggle-ideas-collapse" class="btn btn-secondary btn-sm">🔼 Zwiń / Rozwiń Blueprinty</button>
+              <input type="search" id="inp-cat-filter" class="input select-sm" style="width:190px" data-i18n-placeholder="disc.cat_filter_ph" placeholder="🔎 Filtruj 48 kategorii…" />
+              <span class="slot-tag rfid" id="disc-ideas-count-badge" data-i18n="disc.ideas_count_init">💡 260 Blueprintów</span>
+              <button type="button" id="btn-toggle-ideas-collapse" class="btn btn-secondary btn-sm" data-i18n="disc.toggle_bps_btn">🔼 Zwiń / Rozwiń Blueprinty</button>
             </div>
           </div>
           <div id="disc-contests-strip" class="contests-strip hidden"></div>
-          <div id="disc-categories-bar" class="preset-chips-row"></div>
+          <div id="disc-depts-bar" class="depts-bar"></div>
+          <div id="disc-categories-bar" class="cats-scroll-bar"></div>
           <div id="disc-ideas-grid" class="ideas-grid" style="margin-top:12px"></div>
         </div>
 
-        <!-- 6-ENGINE PRO 3D META-SEARCH BAR + FILTERS + BOOKMARKS -->
-        <div class="card highlight-card">
+        <!-- MEGA-SEARCH 3.0: 6 ENGINES MULTI-SELECT, ALL-TIME TOP (q=""), 24 PRO FILTERS & 28 SMART SORTS -->
+        <div class="card highlight-card" id="mega-search-card">
           <div class="card-header" style="margin-bottom:10px">
             <div>
-              <h2 data-i18n="disc.search_title">🌐 6-Silnikowa Metawyszukiwarka Modeli 3D Pro + Uniwersalny Importer do Bambu Studio</h2>
-              <div class="muted-line" data-i18n="disc.search_sub">Przeszukuj równolegle 6 żywych baz (MakerWorld, Printables, Thangs 3D, MyMiniFactory, GitHub/NASA 3D, Smithsonian CC0), filtruj po wadze i własnych szpulach lub naciśnij Ctrl+K!</div>
+              <h2 data-i18n="disc.search_title">🌐 Mega-Wyszukiwarka 3.0 (6 Baz • 24 Filtry PRO • 28 Sortowań • TOP Wszech Czasów)</h2>
+              <div class="muted-line" data-i18n="disc.search_sub">Zaznacz dowolne bazy jednocześnie, kliknij „🏆 TOP Wszech Czasów” (puste pole = globalny ranking pobrań!) lub użyj 24 filtrów PRO [Ctrl+K].</div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-search-alltime-top" class="btn btn-primary btn-sm" data-i18n="disc.alltime_top_btn">🏆 Globalny TOP Wszech Czasów</button>
             </div>
           </div>
 
-          <!-- 6 Live Engines + Bookmarks Source Pills -->
+          <!-- 6 Live Engines Multi-Select + Bookmarks Source Pills -->
           <div id="model-sources-bar" class="sources-pill-bar">
             <button type="button" class="source-engine-pill active" data-src-plat="all"><span data-i18n="disc.src_all">Wszystkie 6 baz (120+/str.)</span></button>
             <button type="button" class="source-engine-pill" data-src-plat="makerworld">🟢 MakerWorld</button>
@@ -447,77 +485,178 @@
           </div>
 
           <form id="form-model-search" class="search-hero-bar" style="margin-top:10px">
-            <input type="search" id="inp-model-query" class="input input-lg" style="flex:1" data-i18n-placeholder="disc.search_placeholder" placeholder="Szukaj w 6 bazach 3D po polsku lub angielsku (np. stojak na słuchawki, gridfinity, smok, dummy 13) [Ctrl+K]…" value="bambu lab" />
-            <select id="sel-model-platform" class="input" style="width:225px">
+            <input type="search" id="inp-model-query" class="input input-lg" style="flex:1" data-i18n-placeholder="disc.search_placeholder" placeholder="Wpisz hasło PL/EN lub zostaw PUSTE dla Globalnego TOP Wszech Czasów! [Ctrl+K]…" value="" />
+            <select id="sel-model-platform" class="input" style="width:215px">
               <option value="all" data-i18n="disc.plat_all">Wszystkie 6 baz (120+/str.)</option>
               <option value="makerworld" data-i18n="disc.plat_mw">🟢 MakerWorld (profile .3mf)</option>
               <option value="printables" data-i18n="disc.plat_pr">🟠 Printables (.3mf / .stl / .step)</option>
               <option value="thangs">🔵 Thangs 3D (Meta-CAD)</option>
               <option value="myminifactory">🟣 MyMiniFactory</option>
               <option value="github" data-i18n="disc.plat_gh">🐙 GitHub &amp; NASA 3D</option>
-              <option value="smithsonian">🏛️ Smithsonian Open Access CC0</option>
-              <option value="bookmarks">⭐ Zapisane zakładki</option>
+              <option value="smithsonian">🏛️ Smithsonian CC0</option>
+              <option value="bookmarks" data-i18n="disc.src_bookmarks">⭐ Zapisane zakładki</option>
             </select>
-            <button type="submit" class="btn btn-primary" data-i18n="disc.search_btn">🔍 Szukaj modeli 3D</button>
+            <button type="submit" class="btn btn-primary" data-i18n="disc.search_btn">🔍 Szukaj / Pokaż TOP</button>
           </form>
 
-          <!-- Advanced Sorting & Smart Spool Filter Bar -->
+          <!-- Primary Quick Filter & 28-Sort Bar -->
           <div class="search-filters-pro-bar">
             <label class="filter-inline-lbl">
-              <span>Sortuj:</span>
-              <select id="sel-model-sort" class="input select-sm">
-                <option value="smart" data-i18n="disc.sort_smart">🧠 Smart Ranking (Najlepsze ze wszystkich baz)</option>
-                <option value="downloads" data-i18n="disc.sort_downloads">⬇️ Najwięcej pobrań</option>
-                <option value="likes" data-i18n="disc.sort_likes">❤️ Najwięcej polubień</option>
-                <option value="makes" data-i18n="disc.sort_makes">🖨️ Najwięcej wydruków</option>
-                <option value="newest" data-i18n="disc.sort_newest">🆕 Najnowsze</option>
-                <option value="lightest" data-i18n="disc.sort_lightest">🪶 Najlżejsze (g)</option>
-                <option value="fastest" data-i18n="disc.sort_fastest">⚡ Najszybsze (min)</option>
-                <option value="rating" data-i18n="disc.sort_rating">⭐ Najwyżej oceniane</option>
+              <span data-i18n="disc.sort_lbl">Sortuj (28):</span>
+              <select id="sel-model-sort" class="input select-sm js-sort-28-select">
+                <option value="smart" data-i18n="disc.sort_smart">🧠 AI Smart Ranking</option>
               </select>
             </label>
 
             <label class="filter-toggle-pill">
               <input type="checkbox" id="chk-filter-only-3mf" />
-              <span data-i18n="disc.flt_3mf">📦 Tylko z gotowym profilem .3mf</span>
+              <span data-i18n="disc.flt_3mf">📦 Tylko .3mf</span>
             </label>
 
             <label class="filter-toggle-pill">
               <input type="checkbox" id="chk-filter-my-spools" />
-              <span data-i18n="disc.flt_my_spools">🎯 Wydrukuję z moich szpul!</span>
+              <span data-i18n="disc.flt_my_spools">🎯 Z moich szpul</span>
             </label>
 
-            <button type="button" id="btn-filter-spool-end" class="chip-btn" title="Ustawia maksymalną wagę na ilość filamentu na Twojej najlżejszej szpuli!">
-              <span data-i18n="disc.flt_spool_end">♻️ Na końcówkę szpuli</span>
+            <label class="filter-toggle-pill">
+              <input type="checkbox" id="chk-filter-ams-palette" />
+              <span data-i18n="disc.flt_ams_palette">🎨 Paleta AMS</span>
+            </label>
+
+            <button type="button" id="btn-filter-spool-end" class="chip-btn" data-i18n-title="disc.flt_spool_end_tip" title="Spool Killer: modele idealne na końcówkę szpuli">
+              <span data-i18n="disc.flt_spool_end">♻️ Spool Killer</span>
             </button>
-
-            <div class="filter-inline-lbl">
-              <span>Maks. waga (g):</span>
-              <input type="number" id="inp-filter-max-g" class="input select-sm" min="0" step="5" placeholder="np. 120" style="width:82px" />
-            </div>
-
-            <div class="filter-inline-lbl">
-              <span>Maks. czas (min):</span>
-              <input type="number" id="inp-filter-max-min" class="input select-sm" min="0" step="10" placeholder="np. 90" style="width:82px" />
-            </div>
 
             <label class="filter-toggle-pill">
               <input type="checkbox" id="chk-filter-bilingual" checked />
-              <span data-i18n="disc.flt_bilingual">🌐 Dwujęzyczne szukanie PL + EN</span>
+              <span data-i18n="disc.flt_bilingual">🌐 PL + EN</span>
             </label>
+
+            <!-- Finish-By Clock Quick Pills -->
+            <div class="filter-inline-lbl" style="gap:5px">
+              <span data-i18n="disc.finish_by_lbl">⏰ Skończ przed:</span>
+              <input type="time" id="inp-filter-finish-by" class="input select-sm" style="width:98px" />
+              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="+45" data-i18n="disc.fin_45m">Za 45m</button>
+              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="+120" data-i18n="disc.fin_2h">Za 2h</button>
+              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="22:00">22:00</button>
+              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="07:00">07:00</button>
+            </div>
           </div>
+
+          <!-- Collapsible 24 PRO Filters Panel with Counter Badge & Clear -->
+          <details id="pro-filters-panel" class="adv-settings-box pro-filters-details">
+            <summary>
+              <span>
+                <span data-i18n="disc.pro_filters_title">🎛️ Filtry PRO (24 parametry: waga, czas, koszt PLN, materiał, bez podpór, ocena, licencja)</span>
+                <span id="pro-filters-count-badge" class="slot-tag rfid hidden" style="margin-left:8px">0</span>
+              </span>
+            </summary>
+            <div style="margin-top:10px">
+              <div class="pro-filters-grid">
+                <label>
+                  <span data-i18n="disc.flt_weight_range">⚖️ Waga (min – maks. g)</span>
+                  <div style="display:flex;gap:6px">
+                    <input type="number" id="inp-filter-min-g" class="input select-sm" min="0" step="5" placeholder="Min g" style="width:50%" />
+                    <input type="number" id="inp-filter-max-g" class="input select-sm" min="0" step="5" placeholder="Max g" style="width:50%" />
+                  </div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">
+                    <button type="button" class="chip-btn btn-sm js-g-preset" data-min-g="0" data-max-g="15">&lt;15g</button>
+                    <button type="button" class="chip-btn btn-sm js-g-preset" data-min-g="15" data-max-g="50">15–50g</button>
+                    <button type="button" class="chip-btn btn-sm js-g-preset" data-min-g="50" data-max-g="150">50–150g</button>
+                    <button type="button" class="chip-btn btn-sm js-g-preset" data-min-g="150" data-max-g="400">150–400g</button>
+                    <button type="button" class="chip-btn btn-sm js-g-preset" data-min-g="400" data-max-g="0">400g+</button>
+                  </div>
+                </label>
+
+                <label>
+                  <span data-i18n="disc.flt_time_range">⏱️ Czas druku (min – maks. min)</span>
+                  <div style="display:flex;gap:6px">
+                    <input type="number" id="inp-filter-min-min" class="input select-sm" min="0" step="10" placeholder="Min" style="width:50%" />
+                    <input type="number" id="inp-filter-max-min" class="input select-sm" min="0" step="10" placeholder="Max" style="width:50%" />
+                  </div>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">
+                    <button type="button" class="chip-btn btn-sm js-m-preset" data-min-m="0" data-max-m="30">&lt;30m</button>
+                    <button type="button" class="chip-btn btn-sm js-m-preset" data-min-m="30" data-max-m="90">30–90m</button>
+                    <button type="button" class="chip-btn btn-sm js-m-preset" data-min-m="90" data-max-m="240">1.5–4h</button>
+                    <button type="button" class="chip-btn btn-sm js-m-preset" data-min-m="240" data-max-m="600">4–10h</button>
+                    <button type="button" class="chip-btn btn-sm js-m-preset" data-min-m="600" data-max-m="0">10h+</button>
+                  </div>
+                </label>
+
+                <label>
+                  <span data-i18n="disc.flt_max_pln">💰 Maks. koszt własny (PLN)</span>
+                  <input type="number" id="inp-filter-max-pln" class="input select-sm" min="0" step="0.5" placeholder="np. 10" />
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">
+                    <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="1">&lt;1</button>
+                    <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="3">&lt;3</button>
+                    <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="10">&lt;10</button>
+                    <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="25">&lt;25</button>
+                    <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="50">&lt;50</button>
+                  </div>
+                </label>
+
+                <label>
+                  <span data-i18n="disc.flt_material">🧪 Materiał docelowy</span>
+                  <select id="sel-filter-material" class="input select-sm">
+                    <option value="" data-i18n="disc.flt_mat_any">Dowolny materiał</option>
+                    <option value="PLA">PLA</option>
+                    <option value="PETG">PETG</option>
+                    <option value="TPU">TPU (95A)</option>
+                    <option value="ABS/ASA">ABS / ASA</option>
+                    <option value="Silk/Matte">PLA Silk / Matte</option>
+                    <option value="CF">Carbon Fiber (CF)</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span data-i18n="rec.spool_lbl">🧵 Konkretna szpula</span>
+                  <select id="sel-filter-spool" class="input select-sm">
+                    <option value="0" data-i18n="rec.spool_all">Wszystkie szpule</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span data-i18n="disc.flt_community">⭐ Min. ocena / Pobrania / ❤️</span>
+                  <div style="display:flex;gap:5px">
+                    <select id="sel-flt-min-rating" class="input select-sm" style="width:38%">
+                      <option value="0">⭐ All</option>
+                      <option value="4.0">⭐ ≥4.0</option>
+                      <option value="4.5">⭐ ≥4.5</option>
+                    </select>
+                    <input type="number" id="inp-flt-min-downloads" class="input select-sm" min="0" step="50" placeholder="⬇️ Min" style="width:31%" />
+                    <input type="number" id="inp-flt-min-likes" class="input select-sm" min="0" step="10" placeholder="❤️ Min" style="width:31%" />
+                  </div>
+                </label>
+              </div>
+
+              <div class="pro-checks-wrap">
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-no-supports" /><span data-i18n="disc.flt_no_supports">🚫 Bez podpór</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-no-hardware" /><span data-i18n="disc.flt_no_hardware">🔩 Bez śrub / 100% 3D</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-multicolor" /><span data-i18n="disc.flt_multicolor">🌈 Wielokolor AMS</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-singlecolor" /><span data-i18n="disc.flt_singlecolor">1️⃣ Jednokolorowe</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-vasemode" /><span data-i18n="disc.flt_vasemode">🏺 Tryb wazy</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-fits-bed" /><span data-i18n="disc.flt_fits_bed">📐 Mieści się na stole</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-hide-printed" /><span data-i18n="disc.flt_hide_printed">🙈 Ukryj już wydrukowane</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-bookmarked" /><span data-i18n="disc.flt_bookmarked">⭐ Tylko w zakładkach</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-can-inspect" /><span data-i18n="disc.flt_can_inspect">🚀 Bezpośrednie otwarcie Studio</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-open-license" /><span data-i18n="disc.flt_open_license">🔓 Otwarta licencja / CC0</span></label>
+                <button type="button" id="btn-clear-pro-filters" class="btn btn-ghost btn-sm" style="margin-left:auto" data-i18n="disc.clear_filters_btn">🧹 Wyczyść wszystkie filtry</button>
+              </div>
+            </div>
+          </details>
 
           <div class="preset-chips-row" style="margin-top:10px">
             <span class="muted-line" data-i18n="disc.quick_tags">Szybkie tagi:</span>
+            <button type="button" class="chip-btn" data-q="" data-i18n="disc.tag_top_all">🏆 TOP Wszech Czasów</button>
             <button type="button" class="chip-btn" data-q="bambu lab upgrade">Bambu Upgrade</button>
             <button type="button" class="chip-btn" data-q="ams riser desiccant">AMS / Desiccant</button>
             <button type="button" class="chip-btn" data-q="gridfinity">Gridfinity</button>
-            <button type="button" class="chip-btn" data-q="stojak na słuchawki">Stojak słuchawki (PL→EN)</button>
+            <button type="button" class="chip-btn" data-q="headphone stand">Headphone Stand</button>
             <button type="button" class="chip-btn" data-q="dummy 13">DUMMY 13</button>
-            <button type="button" class="chip-btn" data-q="articulated dragon">Flexi / Ruchome</button>
-            <button type="button" class="chip-btn" data-q="fidget slider">EDC Fidgety</button>
+            <button type="button" class="chip-btn" data-q="articulated dragon">Flexi Dragon</button>
+            <button type="button" class="chip-btn" data-q="fidget slider">EDC Fidget</button>
             <button type="button" class="chip-btn" data-q="nasa spacecraft">🚀 NASA 3D</button>
-            <button type="button" class="chip-btn" data-q="dinosaur fossil">🏛️ Muzeum CC0</button>
+            <button type="button" class="chip-btn" data-q="dinosaur fossil">🏛️ CC0 Fossil</button>
           </div>
 
           <div id="external-portals-strip" class="preset-chips-row" style="margin-top:10px"></div>
@@ -536,11 +675,11 @@
                 <span data-i18n="disc.upload_btn">📦 Wgraj .STL / .3MF / .STEP / .ZIP</span>
                 <input type="file" id="inp-upload-library" accept=".stl,.3mf,.step,.stp,.obj,.zip" class="hidden" />
               </label>
-              <a id="bookmarklet-pill" href="#" class="btn btn-ghost btn-sm" title="Przeciągnij ten przycisk na pasek zakładek Chrome/Edge!" data-i18n="disc.bookmarklet">🔖 Zakładka: Wyślij do BambuSpool</a>
+              <a id="bookmarklet-pill" href="#" class="btn btn-ghost btn-sm" data-i18n-title="disc.bookmarklet_tip" title="Przeciągnij ten przycisk na pasek zakładek Chrome/Edge!" data-i18n="disc.bookmarklet">🔖 Zakładka: Wyślij do BambuSpool</a>
             </div>
           </div>
           <form id="form-import-any-url" class="search-hero-bar">
-            <input type="url" id="inp-import-any-url" class="input" style="flex:1" placeholder="https://makerworld.com/... lub https://www.printables.com/... lub https://github.com/... lub link do .stl / .zip" required />
+            <input type="url" id="inp-import-any-url" class="input" style="flex:1" data-i18n-placeholder="disc.import_url_ph" placeholder="https://makerworld.com/... lub https://www.printables.com/... lub https://github.com/... lub link do .stl / .zip" required />
             <button type="submit" class="btn btn-primary" data-i18n="disc.import_btn">🚀 Pobierz i Otwórz w Bambu Studio (z moimi szpulami)</button>
           </form>
         </div>
@@ -577,41 +716,43 @@
               <div class="muted-line" id="studio-autosync-status-tab">Ostatni auto-zapis: — • Zsynchronizowane profile: 0</div>
             </div>
             <div class="btn-row wrap">
-              <button type="button" id="btn-save-studio-autosync-tab" class="btn btn-secondary btn-sm">💾 Zapisz auto-sync</button>
+              <button type="button" id="btn-save-studio-autosync-tab" class="btn btn-secondary btn-sm" data-i18n="studio.save_autosync_btn">💾 Zapisz auto-sync</button>
               <button type="button" id="btn-sync-studio-now-tab" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Zapisz teraz do Bambu Studio</button>
             </div>
           </div>
           <div class="studio-autosync-controls">
             <label class="checkbox-row">
               <input type="checkbox" id="chk-studio-autosync-tab" />
-              <span>Automatycznie zapisuj moje szpule do Bambu Studio w tle</span>
+              <span data-i18n="studio.autosync_chk">Automatycznie zapisuj moje szpule do Bambu Studio w tle</span>
             </label>
             <label class="filter-inline-lbl">
-              <span>Co ile minut synchronizować:</span>
+              <span data-i18n="studio.autosync_interval">Co ile minut synchronizować:</span>
               <input type="number" id="inp-studio-sync-interval-tab" class="input select-sm" min="1" max="1440" value="15" style="width:76px" />
               <span>min</span>
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="chk-studio-weight-name-tab" />
-              <span>Dopisuj aktualną wagę [g] w nazwie profilu w Bambu Studio</span>
+              <span data-i18n="studio.autosync_weight_name">Dopisuj aktualną wagę [g] w nazwie profilu w Bambu Studio</span>
             </label>
           </div>
         </div>
 
-        <!-- Multi-Model Plate Builder -->
+        <!-- Multi-Model Plate Builder + Plate Filler (<15g) -->
         <div id="plate-basket-bar" class="card highlight-card hidden">
           <div class="card-header" style="margin-bottom:8px">
             <div>
-              <h2 id="plate-basket-heading">🧩 Koszyk Wspólnego Stołu — <span id="plate-basket-count">0</span> modeli</h2>
-              <div class="muted-line" id="plate-basket-summary">Połącz wybrane pliki .stl/.3mf z różnych portali na jednym stole z automatycznie wstrzykniętymi szpulami AMS!</div>
+              <h2 id="plate-basket-heading">🧩 <span id="plate-basket-count">0</span></h2>
+              <div class="muted-line" id="plate-basket-summary">…</div>
             </div>
             <div class="btn-row wrap">
+              <button type="button" id="btn-plate-suggest-fillers" class="btn btn-secondary btn-sm" data-i18n="studio.plate_filler_btn">🧩 Dopełniacz Stołu (&lt;15 g)</button>
               <button type="button" id="btn-plate-quote" class="btn btn-secondary btn-sm" data-i18n="studio.basket_quote">💰 Wyceń cały stół</button>
               <button type="button" id="btn-plate-clear" class="btn btn-ghost btn-sm" data-i18n="studio.basket_clear">Wyczyść</button>
               <button type="button" id="btn-plate-launch" class="btn btn-primary" data-i18n="studio.basket_launch">🚀 Złóż wspólny stół i otwórz w Bambu Studio</button>
             </div>
           </div>
           <div id="plate-basket-chips" class="breakdown-chips"></div>
+          <div id="plate-filler-box" class="plate-filler-strip hidden"></div>
         </div>
 
         <!-- Local 3D Model Vault -->
@@ -623,9 +764,11 @@
             </div>
             <div class="btn-row wrap">
               <input type="search" id="inp-library-search" class="input select-sm" data-i18n-placeholder="studio.lib_search" placeholder="Szukaj w bibliotece…" />
+              <button type="button" id="btn-open-plate-filler-top" class="btn btn-secondary btn-sm" data-i18n="studio.plate_filler_btn">🧩 Dopełniacz Stołu (&lt;15 g)</button>
               <button type="button" id="btn-scan-downloads-studio" class="btn btn-secondary btn-sm" data-i18n="studio.lib_import_dl">📥 Zaimportuj z Pobranych</button>
             </div>
           </div>
+          <div id="library-filler-standalone-box" class="plate-filler-strip hidden" style="margin-bottom:12px"></div>
           <div id="library-models-grid" class="spools-grid"></div>
         </div>
 
@@ -677,9 +820,9 @@
             </div>
             <div class="btn-row">
               <select id="sdcard-folder-select" class="input select-sm">
-                <option value="all">Wszystkie (/, /cache, /timelapse)</option>
-                <option value="timelapse">Tylko Timelapse (/timelapse)</option>
-                <option value="/">Katalog główny (/)</option>
+                <option value="all" data-i18n="studio.sd_opt_all">Wszystkie (/, /cache, /timelapse)</option>
+                <option value="timelapse" data-i18n="studio.sd_opt_tl">Tylko Timelapse (/timelapse)</option>
+                <option value="/" data-i18n="studio.sd_opt_root">Katalog główny (/)</option>
                 <option value="/cache">Cache (/cache)</option>
               </select>
               <button id="btn-load-sdcard" class="btn btn-secondary btn-sm" data-i18n="studio.sd_load">📂 Pobierz listę z karty SD</button>
@@ -705,6 +848,7 @@
           </div>
         </div>
         <div id="spools-csv-banner" class="csv-saved-banner hidden"></div>
+        <div id="spools-shopping-list-card" class="card shopping-list-card hidden"></div>
         <div id="spools-grid" class="spools-grid"></div>
       </section>
 
@@ -739,8 +883,9 @@
         <div id="prints-list" class="prints-list"></div>
       </section>
 
-      <!-- TAB 6: CLIENT ORDERS, PRINTER ROI, MAINTENANCE & CHARTS -->
+      <!-- TAB 6: CLIENT ORDERS, PRINTER ROI, SMART REORDER, MAINTENANCE & CHARTS -->
       <section id="tab-maintenance" class="tab-pane">
+        <div id="analytics-shopping-list-card" class="card shopping-list-card hidden" style="margin-bottom:16px"></div>
         <div class="settings-grid">
           <!-- Client Orders & Printer ROI Payoff Tracker -->
           <div class="card highlight-card" style="grid-column: 1 / -1">
@@ -796,29 +941,52 @@
         </div>
       </section>
 
-      <!-- TAB 7: BACKUP CENTER, APK / EXE, STUDIO SYNC, AI GUARD, SMART PLUG & CLOUD SETTINGS -->
+      <!-- TAB 7: GAMIFICATION SWITCH, BACKUP CENTER, APK / EXE, STUDIO SYNC, AI GUARD, SMART PLUG & CLOUD SETTINGS -->
       <section id="tab-settings" class="tab-pane">
         <div class="settings-grid">
+          <!-- GAMIFICATION MASTER SWITCH & SMART REORDER LEAD DAYS -->
+          <div class="card highlight-card" id="gamification-reorder-card" style="grid-column: 1 / -1">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <h2 data-i18n="set.gamif_card_title">🏆 Grywalizacja RPG MAX oraz Prognoza Zamawiania Filamentu (Burn-Rate &amp; Reorder)</h2>
+                <div class="muted-line" data-i18n="set.gamif_card_sub">Wyłącz grywalizację jednym kliknięciem, jeśli wolisz w 100% czysty, profesjonalny interfejs warsztatowy bez rang, wyzwań i punktów +XP.</div>
+              </div>
+            </div>
+            <div class="form-row two-col" style="align-items:center">
+              <label class="checkbox-row box-check" style="border-color:rgba(0,174,66,0.45)">
+                <input type="checkbox" id="chk-gamification-enabled" checked />
+                <span><strong data-i18n="set.gamif_toggle_lbl">🏆 Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)</strong></span>
+              </label>
+              <label>
+                <span data-i18n="set.reorder_lead_lbl">🚚 Czas dostawy kuriera dla prognozy „Kiedy zamówić?” (dni)</span>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <input type="number" id="inp-reorder-lead-days" class="input" min="1" max="30" step="1" value="5" style="max-width:110px" />
+                  <button type="button" id="btn-save-gamif-reorder" class="btn btn-primary btn-sm" data-i18n="set.save_gamif_btn">💾 Zapisz</button>
+                </div>
+              </label>
+            </div>
+          </div>
+
           <!-- BACKUP CENTER: SQLite + Cloud Sync (Google Drive / OneDrive / Dropbox / MEGA / WebDAV) + Excel CSV -->
           <div class="card highlight-card backup-hero-card" style="grid-column: 1 / -1">
             <div class="card-header" style="margin-bottom:12px">
               <div>
                 <h2 data-i18n="backup.card_title">💾 Kopie Zapasowe, Chmura (Google Drive / Dropbox / OneDrive) i Eksport CSV do Excela</h2>
-                <div class="muted-line">Zabezpiecz całą bazę szpul, wydruków, zleceń ROI i ustawień w paczkach .zip (z gotowymi arkuszami CSV dla polskiego MS Excel) — lokalnie i w chmurze!</div>
+                <div class="muted-line" data-i18n="backup.card_sub">Zabezpiecz całą bazę szpul, wydruków, zleceń ROI i ustawień w paczkach .zip (z gotowymi arkuszami CSV dla MS Excel) — lokalnie i w chmurze!</div>
               </div>
-              <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm">🔄 Odśwież stan dysku</button>
+              <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm" data-i18n="backup.refresh_btn">🔄 Odśwież stan dysku</button>
             </div>
 
             <!-- Live SQLite DB Path & Size Bar -->
             <div class="db-live-path-bar">
               <div style="min-width:0;flex:1">
-                <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700">🗄️ Aktywna baza danych SQLite na dysku (`DB_PATH`)</div>
-                <div class="db-path-mono" id="backup-db-path">Ładowanie ścieżki bazy…</div>
-                <div class="muted-line">Rozmiar bazy: <strong id="backup-db-size">— MB</strong> • Ostatnia kopia: <strong id="backup-last-run">—</strong></div>
+                <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700" data-i18n="backup.db_active_lbl">🗄️ Aktywna baza danych SQLite na dysku (DB_PATH)</div>
+                <div class="db-path-mono" id="backup-db-path">…</div>
+                <div class="muted-line"><span data-i18n="backup.db_size_lbl">Rozmiar bazy:</span> <strong id="backup-db-size">— MB</strong> • <span data-i18n="backup.last_run_lbl">Ostatnia kopia:</span> <strong id="backup-last-run">—</strong></div>
               </div>
               <div class="btn-row wrap">
                 <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">📂 Pokaż bazę na dysku</button>
-                <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none">⬇️ Pobierz surowy .db</a>
+                <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">⬇️ Pobierz surowy .db</a>
               </div>
             </div>
 
@@ -831,7 +999,7 @@
                 📊 Zapisz arkusze CSV dla polskiego Excela (Wydruki + Szpule + Zlecenia)
               </button>
               <label class="btn btn-secondary" style="cursor:pointer">
-                <span>♻️ Przywróć dane z kopii (.zip / .db)</span>
+                <span data-i18n="backup.restore_btn">♻️ Przywróć dane z kopii (.zip / .db)</span>
                 <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3" class="hidden" />
               </label>
             </div>
@@ -842,89 +1010,89 @@
             <!-- Detected Cloud & Local Folders + Schedule Form -->
             <form id="form-backups" class="form-stack" style="margin-top:14px">
               <div>
-                <h4 style="font-size:0.86rem;margin-bottom:8px;color:var(--text)">☁️ Automatycznie wykryte foldery chmurowe i lokalne na tym komputerze (zaznacz, gdzie zapisywać kopie `.zip`):</h4>
+                <h4 style="font-size:0.86rem;margin-bottom:8px;color:var(--text)" data-i18n="backup.detected_hdr">☁️ Automatycznie wykryte foldery chmurowe i lokalne na tym komputerze (zaznacz, gdzie zapisywać kopie .zip):</h4>
                 <div id="backup-cloud-targets-grid" class="notif-checks-grid">
-                  <div class="muted-line">Wykrywanie folderów Google Drive, OneDrive, Dropbox, MEGA i Dokumenty…</div>
+                  <div class="muted-line" data-i18n="backup.detecting_msg">Wykrywanie folderów Google Drive, OneDrive, Dropbox, MEGA i Dokumenty…</div>
                 </div>
               </div>
 
               <div class="btn-row wrap">
                 <label class="checkbox-row box-check" style="flex:1;min-width:230px">
                   <input type="checkbox" id="chk-backup-auto" checked />
-                  <span><strong>⏰ Automatyczna kopia w tle</strong></span>
+                  <span><strong data-i18n="backup.auto_chk">⏰ Automatyczna kopia w tle</strong></span>
                 </label>
                 <label class="checkbox-row box-check" style="flex:1;min-width:260px">
                   <input type="checkbox" id="chk-backup-after-print" checked />
-                  <span><strong>✅ Kopia po każdym ukończonym wydruku</strong></span>
+                  <span><strong data-i18n="backup.after_print_chk">✅ Kopia po każdym ukończonym wydruku</strong></span>
                 </label>
               </div>
 
               <details class="adv-settings-box">
-                <summary>⚙️ Zaawansowane: Harmonogram rotacji, folder NAS, Dropbox API i WebDAV</summary>
+                <summary data-i18n="backup.adv_summary">⚙️ Zaawansowane: Harmonogram rotacji, folder NAS, Dropbox API i WebDAV</summary>
                 <div class="form-stack" style="margin-top:12px">
                   <div class="form-row three-col">
-                    <label>Automatyczna kopia zapasowa co (godz.)
+                    <label><span data-i18n="backup.interval_lbl">Automatyczna kopia zapasowa co (godz.)</span>
                       <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="12" />
                     </label>
-                    <label>Liczba trzymanych kopii (rotacja starszych)
+                    <label><span data-i18n="backup.keep_lbl">Liczba trzymanych kopii (rotacja starszych)</span>
                       <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
                     </label>
-                    <label>Własny dodatkowy folder kopii (np. NAS / pendrive)
-                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="np. D:\Kopie_3D\BambuSpool" />
+                    <label><span data-i18n="backup.custom_dir_lbl">Własny dodatkowy folder kopii (np. NAS / pendrive)</span>
+                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\BambuSpool" />
                     </label>
                   </div>
-                  <label>📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)
-                    <input type="password" id="inp-dropbox-token" class="input" placeholder="sl.B... (zostaw puste jeśli używasz folderu Dropbox na dysku)" />
+                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)</span>
+                    <input type="password" id="inp-dropbox-token" class="input" data-i18n-placeholder="backup.dropbox_ph" placeholder="sl.B... (zostaw puste jeśli używasz folderu Dropbox na dysku)" />
                   </label>
                   <div class="form-row three-col">
-                    <label>🗄️ WebDAV URL (NAS Synology / QNAP / Nextcloud)
+                    <label><span data-i18n="backup.webdav_url_lbl">🗄️ WebDAV URL (NAS Synology / QNAP / Nextcloud)</span>
                       <input type="url" id="inp-webdav-url" class="input" placeholder="https://nextcloud.local/remote.php/dav/files/user/Backups" />
                     </label>
-                    <label>WebDAV Login
-                      <input type="text" id="inp-webdav-user" class="input" placeholder="użytkownik" />
+                    <label><span data-i18n="backup.webdav_user_lbl">WebDAV Login</span>
+                      <input type="text" id="inp-webdav-user" class="input" data-i18n-placeholder="backup.webdav_user_ph" placeholder="użytkownik" />
                     </label>
-                    <label>WebDAV Hasło / App Password
-                      <input type="password" id="inp-webdav-pass" class="input" placeholder="hasło aplikacji" />
+                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Hasło / App Password</span>
+                      <input type="password" id="inp-webdav-pass" class="input" data-i18n-placeholder="backup.webdav_pass_ph" placeholder="hasło aplikacji" />
                     </label>
                   </div>
                 </div>
               </details>
 
               <div class="btn-row wrap">
-                <button type="submit" id="btn-save-backup-settings" class="btn btn-primary btn-sm">💾 Zapisz harmonogram kopii i foldery chmurowe</button>
+                <button type="submit" id="btn-save-backup-settings" class="btn btn-primary btn-sm" data-i18n="backup.save_schedule_btn">💾 Zapisz harmonogram kopii i foldery chmurowe</button>
               </div>
             </form>
 
             <div style="margin-top:14px">
-              <h4 style="font-size:0.85rem;margin-bottom:8px">🗂️ Ostatnie kopie zapasowe znalezione na dysku:</h4>
+              <h4 style="font-size:0.85rem;margin-bottom:8px" data-i18n="backup.recent_hdr">🗂️ Ostatnie kopie zapasowe znalezione na dysku:</h4>
               <div id="backups-recent-list" class="logs-list"></div>
             </div>
           </div>
 
-          <!-- Downloads: EXE, Setup.exe, Standalone APK with Lock-Screen Progress & Widget -->
+          <!-- Downloads: EXE, Setup.exe, Standalone APK -->
           <div class="card highlight-card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.dl_title">📱 Pobierz Instalator Windows (.exe) oraz Aplikację Android v7.0 (.apk — 250+ Propozycji AI, RPG 2.0, Flota Bambu, AMS &amp; NFC!)</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">Wydanie Ultimate v7.0 wspiera pełną flotę Bambu Lab (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D), silnik 250+ rekomendacji AI, grywalizację RPG 2.0, 85 Blueprintów, kopie w chmurze i tagi NFC!</div>
+                <h2 data-i18n="set.dl_title">📱 Pobierz Instalator Windows (.exe) oraz Aplikację Android v7.1 (.apk — Mega-Wyszukiwarka 3.0, RPG MAX, Burn-Rate &amp; NFC!)</h2>
+                <div class="muted-line" data-i18n="set.dl_sub">Wydanie Ultimate v7.1 MAX wspiera pełną flotę Bambu Lab, 48 kategorii, 260 Blueprintów, RPG MAX, prognozę zamawiania szpul, kopie w chmurze i autonomiczny sync Android!</div>
               </div>
             </div>
             <div class="apps-download-grid">
               <div class="app-dl-box">
-                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Zasobnik Systemowy + Taskbar Progress (v7.0)</h3>
+                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Zasobnik Systemowy + Taskbar Progress (v7.1)</h3>
                 <p class="muted-line" data-i18n="set.win_sub">Natywna aplikacja okienkowa z żywą ikoną obok zegara, paskiem postępu na ikonie Windows 11, Mini-HUD i Setup.exe.</p>
                 <div class="btn-row wrap" style="margin-top:10px">
-                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Pobierz BambuSpool-Setup.exe (v7.0)</a>
+                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Pobierz BambuSpool-Setup.exe (v7.1)</a>
                   <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">💾 Kopia bazy (.db)</a>
                 </div>
               </div>
               <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
                 <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0" alt="QR APK" />
                 <div>
-                  <h3 data-i18n="set.apk_title">🤖 Android APK v7.0 (Pilot Warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE + NFC)</h3>
+                  <h3 data-i18n="set.apk_title">🤖 Android APK v7.1 (Pilot Warsztatowy: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE + NFC)</h3>
                   <p class="muted-line">QR / LAN: <strong id="apk-lan-url">http://localhost:8090/download/apk</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
-                    <a href="/download/apk" class="btn btn-primary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Pobierz BambuSpool-Android.apk (v7.0)</a>
+                    <a href="/download/apk" class="btn btn-primary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Pobierz BambuSpool-Android.apk (v7.1)</a>
                   </div>
                 </div>
               </div>
@@ -936,7 +1104,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="studio.autosync_title">🎨 Automatyczna Synchronizacja Szpul z Filament Managerem Bambu Studio</h2>
-                <div class="muted-line" id="studio-autosync-status-set">Ostatni auto-zapis: — • Zsynchronizowane profile: 0</div>
+                <div class="muted-line" id="studio-autosync-status-set">—</div>
               </div>
               <button type="button" id="btn-sync-studio-now-set" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Zapisz teraz do Bambu Studio</button>
             </div>
@@ -944,17 +1112,17 @@
               <div class="form-row three-col">
                 <label class="checkbox-row box-check">
                   <input type="checkbox" id="chk-studio-autosync-set" />
-                  <span><strong>Automatycznie zapisuj moje szpule do Bambu Studio w tle</strong></span>
+                  <span><strong data-i18n="studio.autosync_chk">Automatycznie zapisuj moje szpule do Bambu Studio w tle</strong></span>
                 </label>
                 <label class="checkbox-row box-check">
                   <input type="checkbox" id="chk-studio-weight-name-set" />
-                  <span><strong>Dopisuj aktualną wagę [g] w nazwie profilu w Bambu Studio</strong></span>
+                  <span><strong data-i18n="studio.autosync_weight_name">Dopisuj aktualną wagę [g] w nazwie profilu w Bambu Studio</strong></span>
                 </label>
-                <label>Co ile minut synchronizować (min)
+                <label><span data-i18n="studio.autosync_interval">Co ile minut synchronizować (min)</span>
                   <input type="number" id="inp-studio-sync-interval-set" class="input" min="1" max="1440" step="1" value="15" />
                 </label>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start">💾 Zapisz ustawienia Auto-Sync Bambu Studio</button>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="studio.save_autosync_set_btn">💾 Zapisz ustawienia Auto-Sync Bambu Studio</button>
             </form>
           </div>
 
@@ -962,41 +1130,41 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>🤖 Strażnik AI Kamery („Spaghetti” i „Blob”)</h2>
-                <div class="muted-line">Darmowa analiza pojedynczych klatek LAN w tle (także dla A1 Mini / A1 / P1S!)</div>
+                <h2 data-i18n="set.ai_title">🤖 Strażnik AI Kamery („Spaghetti” i „Blob”)</h2>
+                <div class="muted-line" data-i18n="set.ai_sub">Darmowa analiza pojedynczych klatek LAN w tle (także dla A1 Mini / A1 / P1S!)</div>
               </div>
-              <button type="button" id="btn-ai-test-settings" class="btn btn-secondary btn-sm">🔍 Testuj teraz</button>
+              <button type="button" id="btn-ai-test-settings" class="btn btn-secondary btn-sm" data-i18n="set.ai_test">🔍 Testuj teraz</button>
             </div>
             <form id="form-ai-guard" class="form-stack">
               <label class="checkbox-row box-check">
                 <input type="checkbox" id="chk-ai-enabled" />
-                <span><strong>Włącz automatyczną analizę klatek LAN podczas druku</strong></span>
+                <span><strong data-i18n="set.ai_chk_enabled">Włącz automatyczną analizę klatek LAN podczas druku</strong></span>
               </label>
               <label class="checkbox-row box-check">
                 <input type="checkbox" id="chk-ai-autopause" />
-                <span><strong>⏸️ Bezpiecznik Auto-Pauzy:</strong> automatycznie wstrzymaj druk przy krytycznym wykryciu awarii (&ge;85%)</span>
+                <span data-i18n="set.ai_chk_autopause">⏸️ Bezpiecznik Auto-Pauzy: automatycznie wstrzymaj druk przy krytycznym wykryciu awarii (≥85%)</span>
               </label>
               <label class="checkbox-row">
                 <input type="checkbox" id="chk-ai-autolight" />
-                <span>Automatycznie doświetl komorę LED na 2 s podczas nocnej klatki</span>
+                <span data-i18n="set.ai_chk_autolight">Automatycznie doświetl komorę LED na 2 s podczas nocnej klatki</span>
               </label>
               <details class="adv-settings-box">
-                <summary>⚙️ Zaawansowane: Fine-tuning czułości CV, interwał i klucz Gemini Vision API</summary>
+                <summary data-i18n="set.ai_adv_summary">⚙️ Zaawansowane: Fine-tuning czułości CV, interwał i klucz Gemini Vision API</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row two-col">
-                    <label>Co ile sekund sprawdzać klatkę?
+                    <label><span data-i18n="set.ai_interval_lbl">Co ile sekund sprawdzać klatkę?</span>
                       <input type="number" min="45" max="900" step="15" id="inp-ai-interval" class="input" value="150" />
                     </label>
-                    <label>Próg alarmu (%)
+                    <label><span data-i18n="set.ai_sens_lbl">Próg alarmu (%)</span>
                       <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
                     </label>
                   </div>
-                  <label>Klucz API Google Gemini Vision (opcjonalnie — sędzia multimodalny)
-                    <input type="password" id="inp-gemini-key" class="input" placeholder="AIzaSy… (zostaw puste, aby używać w 100% darmowego lokalnego CV)" />
+                  <label><span data-i18n="set.ai_gemini_lbl">Klucz API Google Gemini Vision (opcjonalnie — sędzia multimodalny)</span>
+                    <input type="password" id="inp-gemini-key" class="input" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (zostaw puste, aby używać w 100% darmowego lokalnego CV)" />
                   </label>
                 </div>
               </details>
-              <button type="submit" class="btn btn-primary btn-sm">💾 Zapisz ustawienia Strażnika AI</button>
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.ai_save">💾 Zapisz ustawienia Strażnika AI</button>
             </form>
           </div>
 
@@ -1004,56 +1172,56 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>🔌 Smart-Gniazdko Wi-Fi (Pomiar W + Auto-Off na noc)</h2>
-                <div class="muted-line">Opcjonalne odcięcie zasilania po schłodzeniu dyszy (&lt;50°C) i stołu PEI</div>
+                <h2 data-i18n="set.plug_title">🔌 Smart-Gniazdko Wi-Fi (Pomiar W + Auto-Off na noc)</h2>
+                <div class="muted-line" data-i18n="set.plug_sub">Opcjonalne odcięcie zasilania po schłodzeniu dyszy (&lt;50°C) i stołu PEI</div>
               </div>
               <div class="btn-row">
-                <button type="button" id="btn-plug-on" class="btn btn-secondary btn-sm">Włącz</button>
-                <button type="button" id="btn-plug-off" class="btn btn-danger-ghost btn-sm">Wyłącz</button>
+                <button type="button" id="btn-plug-on" class="btn btn-secondary btn-sm" data-i18n="set.plug_on">Włącz</button>
+                <button type="button" id="btn-plug-off" class="btn btn-danger-ghost btn-sm" data-i18n="set.plug_off">Wyłącz</button>
               </div>
             </div>
             <form id="form-smart-plug" class="form-stack">
               <label class="checkbox-row box-check">
                 <input type="checkbox" id="chk-plug-enabled" />
-                <span><strong>Włącz integrację ze smart-gniazdkiem drukarki</strong></span>
+                <span><strong data-i18n="set.plug_chk_enabled">Włącz integrację ze smart-gniazdkiem drukarki</strong></span>
               </label>
               <details class="adv-settings-box">
-                <summary>⚙️ Zaawansowane: Adres IP, typ gniazdka (Shelly / Tapo / Tasmota / Tuya) i klucze</summary>
+                <summary data-i18n="set.plug_adv_summary">⚙️ Zaawansowane: Adres IP, typ gniazdka (Shelly / Tapo / Tasmota / Tuya) i klucze</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row two-col">
-                    <label>Typ gniazdka
+                    <label><span data-i18n="set.plug_type_lbl">Typ gniazdka</span>
                       <select id="sel-plug-type" class="input">
                         <option value="shelly">Shelly (Plug S / Plus Plug S / 1PM)</option>
                         <option value="tapo">TP-Link Tapo (P110 / P115 / P100)</option>
                         <option value="kasa">TP-Link Kasa (KP115 / HS110)</option>
                         <option value="tasmota">Tasmota (Nous A1T / Gosund / Sonoff)</option>
                         <option value="tuya">Tuya Local (Gosund / LSC / Avatto)</option>
-                        <option value="webhook">Własny Webhook URL (Home Assistant)</option>
+                        <option value="webhook" data-i18n="set.plug_webhook_opt">Własny Webhook URL (Home Assistant)</option>
                       </select>
                     </label>
-                    <label>Adres IP gniazdka (lub URL Webhooka)
-                      <input type="text" id="inp-plug-ip" class="input" placeholder="np. 192.168.1.155" />
+                    <label><span data-i18n="set.plug_ip_lbl">Adres IP gniazdka (lub URL Webhooka)</span>
+                      <input type="text" id="inp-plug-ip" class="input" placeholder="192.168.1.155" />
                     </label>
                   </div>
                   <div class="form-row two-col">
-                    <label>Login e-mail Tapo (tylko dla Tapo)
+                    <label><span data-i18n="set.plug_user_lbl">Login e-mail Tapo</span>
                       <input type="text" id="inp-plug-user" class="input" placeholder="E-mail TP-Link" />
                     </label>
-                    <label>Hasło Tapo (tylko dla Tapo)
-                      <input type="password" id="inp-plug-pass" class="input" placeholder="Hasło TP-Link" />
+                    <label><span data-i18n="set.plug_pass_lbl">Hasło Tapo</span>
+                      <input type="password" id="inp-plug-pass" class="input" placeholder="••••••••" />
                     </label>
                   </div>
                   <div class="form-row two-col">
-                    <label>Tuya Device ID (tylko dla Tuya)
+                    <label><span>Tuya Device ID</span>
                       <input type="text" id="inp-plug-devid" class="input" />
                     </label>
-                    <label>Tuya Local Key (tylko dla Tuya)
+                    <label><span>Tuya Local Key</span>
                       <input type="password" id="inp-plug-key" class="input" />
                     </label>
                   </div>
                 </div>
               </details>
-              <button type="submit" class="btn btn-primary btn-sm">💾 Zapisz konfigurację gniazdka</button>
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.plug_save">💾 Zapisz konfigurację gniazdka</button>
             </form>
           </div>
 
@@ -1061,52 +1229,52 @@
           <div class="card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2>🔔 Powiadomienia o wydruku, stole PEI i suszeniu szpul</h2>
+                <h2 data-i18n="set.notif_title">🔔 Powiadomienia o wydruku, stole PEI i suszeniu szpul</h2>
               </div>
               <div class="btn-row">
-                <button type="button" id="btn-enable-browser-notif" class="btn btn-secondary btn-sm">🌐 Zezwól w przeglądarce</button>
-                <button type="button" id="btn-test-notif" class="btn btn-primary btn-sm">🔔 Wyślij test teraz</button>
+                <button type="button" id="btn-enable-browser-notif" class="btn btn-secondary btn-sm" data-i18n="set.notif_browser_btn">🌐 Zezwól w przeglądarce</button>
+                <button type="button" id="btn-test-notif" class="btn btn-primary btn-sm" data-i18n="set.notif_test_btn">🔔 Wyślij test teraz</button>
               </div>
             </div>
             <form id="form-notifications" class="form-stack">
               <div class="notif-checks-grid">
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-win" /><span><strong>Windows Toast</strong> — pulpit PC</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-browser" /><span><strong>Przeglądarka</strong> — banery WWW</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-sound" /><span><strong>Dźwięk</strong> — sygnał audio</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-finish" /><span><strong>✅ Koniec wydruku</strong> — gramy i koszt</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-failed" /><span><strong>❌ Błąd / przerwanie</strong></span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-bed" /><span><strong>❄️ Wystygnięcie stołu PEI</strong></span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-drying" /><span><strong>💧 Przypomnienia „Wysusz!”</strong></span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span><strong>📐 Etapy druku</strong> — 1. warstwa</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span><strong>⏳ Postęp (25%, 50%, 75%)</strong></span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-win" /><span data-i18n="set.n_win">Windows Toast — pulpit PC</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-browser" /><span data-i18n="set.n_browser">Przeglądarka — banery WWW</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-sound" /><span data-i18n="set.n_sound">Dźwięk — sygnał audio</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-finish" /><span data-i18n="set.n_finish">✅ Koniec wydruku — gramy i koszt</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-failed" /><span data-i18n="set.n_failed">❌ Błąd / przerwanie</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-bed" /><span data-i18n="set.n_bed">❄️ Wystygnięcie stołu PEI</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-drying" /><span data-i18n="set.n_drying">💧 Przypomnienia suszenia</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span data-i18n="set.n_stages">📐 Etapy druku — 1. warstwa</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span data-i18n="set.n_milestones">⏳ Postęp (25%, 50%, 75%)</span></label>
               </div>
               <details class="adv-settings-box">
-                <summary>⚙️ Zaawansowane: Progi temperatur/suszenia, Cisza nocna, ntfy.sh i Discord Webhook</summary>
+                <summary data-i18n="set.notif_adv_summary">⚙️ Zaawansowane: Progi temperatur/suszenia, Cisza nocna, ntfy.sh i Discord Webhook</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row three-col">
-                    <label>Temp. wystygnięcia stołu (°C)<input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
-                    <label>Suszenie PETG/TPU co (dni)<input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
-                    <label>Suszenie PLA co (dni)<input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
+                    <label><span data-i18n="set.bed_cooled_lbl">Temp. wystygnięcia stołu (°C)</span><input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
+                    <label><span data-i18n="set.dry_petg_lbl">Suszenie PETG/TPU co (dni)</span><input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
+                    <label><span data-i18n="set.dry_pla_lbl">Suszenie PLA co (dni)</span><input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
                   </div>
                   <div class="form-row three-col">
                     <label class="checkbox-row box-check">
                       <input type="checkbox" id="chk-quiet-hours" />
-                      <span><strong>🌙 Cisza nocna</strong> — wycisz dźwięki i TTS w nocy</span>
+                      <span data-i18n="set.quiet_chk">🌙 Cisza nocna — wycisz dźwięki i TTS w nocy</span>
                     </label>
-                    <label>Cisza nocna od (godz.)
+                    <label><span data-i18n="set.quiet_from_lbl">Cisza nocna od (godz.)</span>
                       <input type="time" id="inp-quiet-start" class="input" value="23:00" />
                     </label>
-                    <label>Cisza nocna do (godz.)
+                    <label><span data-i18n="set.quiet_to_lbl">Cisza nocna do (godz.)</span>
                       <input type="time" id="inp-quiet-end" class="input" value="07:00" />
                     </label>
                   </div>
                   <div class="form-row two-col">
-                    <label>📱 Temat ntfy.sh na telefon<input type="text" id="inp-ntfy-topic" class="input" placeholder="np. bambuspool-warsztat" /></label>
-                    <label>💬 Webhook Discord<input type="url" id="inp-discord-webhook" class="input" placeholder="https://discord.com/api/webhooks/..." /></label>
+                    <label><span data-i18n="set.ntfy_lbl">📱 Temat ntfy.sh na telefon</span><input type="text" id="inp-ntfy-topic" class="input" placeholder="bambuspool-workshop" /></label>
+                    <label><span data-i18n="set.discord_lbl">💬 Webhook Discord</span><input type="url" id="inp-discord-webhook" class="input" placeholder="https://discord.com/api/webhooks/..." /></label>
                   </div>
                 </div>
               </details>
-              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start">💾 Zapisz powiadomienia</button>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.notif_save">💾 Zapisz powiadomienia</button>
             </form>
           </div>
 
@@ -1134,7 +1302,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.fleet_card_title">🖨️ Flota Drukarek Bambu Lab, System AMS oraz Stawki Wyceny</h2>
-                <div class="muted-line">A1 Mini • A1 • P1P • P1S • X1 • X1C • X1E • H2D • H2D Laser • AMS Lite / Standard / 2 Pro / HT (1–16+ slotów)</div>
+                <div class="muted-line" data-i18n="set.fleet_card_sub">A1 Mini • A1 • P1P • P1S • X1 • X1C • X1E • H2D • H2D Laser • AMS Lite / Standard / 2 Pro / HT (1–16+ slotów)</div>
               </div>
               <div class="btn-row wrap">
                 <button type="button" id="btn-add-printer-fleet" class="btn btn-primary btn-sm" data-i18n="set.add_printer_btn">+ Dodaj kolejną drukarkę</button>
@@ -1167,35 +1335,35 @@
                     <option value="P1S">P1S (256×256×256 mm • CoreXY Enclosed • 300/100°C)</option>
                     <option value="X1">X1 (256×256×256 mm • CoreXY Lidar • 300/110°C)</option>
                     <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar • 300/110°C)</option>
-                    <option value="X1E">X1E (256×256×256 mm • Komora 60°C • 320/120°C)</option>
-                    <option value="H2D">H2D (350×320×325 mm • Dual Nozzle 350°C • Komora 65°C)</option>
+                    <option value="X1E">X1E (256×256×256 mm • 60°C • 320/120°C)</option>
+                    <option value="H2D">H2D (350×320×325 mm • Dual Nozzle 350°C • 65°C)</option>
                     <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser • 350/120°C)</option>
                   </select>
                 </label>
                 <label><span data-i18n="set.pr_ams_type">Rodzaj systemu AMS</span>
                   <select id="inp-pr-ams-type" class="input">
-                    <option value="ams_lite">AMS Lite (4 sloty)</option>
-                    <option value="ams_std">AMS Standard (zamknięty)</option>
-                    <option value="ams_2_pro">AMS 2 Pro (z suszarką 65°C)</option>
-                    <option value="ams_ht">AMS HT (wysokotemperaturowy 85°C)</option>
-                    <option value="none">Brak AMS — tylko szpula zewnętrzna</option>
+                    <option value="ams_lite" data-i18n="ams.ams_lite">AMS Lite (4 sloty)</option>
+                    <option value="ams_std" data-i18n="ams.ams_std">AMS Standard (zamknięty)</option>
+                    <option value="ams_2_pro" data-i18n="ams.ams_2_pro">AMS 2 Pro (65°C)</option>
+                    <option value="ams_ht" data-i18n="ams.ams_ht">AMS HT (85°C)</option>
+                    <option value="none" data-i18n="ams.none">Brak AMS — tylko szpula zewnętrzna</option>
                   </select>
                 </label>
               </div>
-              <div id="pr-model-spec-hint" class="model-hint-box">📐 Pole robocze: 180×180×180 mm • Maks. temp.: Dysza 300°C / Stół 80°C • Domyślny AMS: AMS Lite</div>
+              <div id="pr-model-spec-hint" class="model-hint-box">📐 A1 Mini: 180×180×180 mm</div>
               <div class="form-row two-col">
                 <label><span data-i18n="set.pr_ams_count">Liczba jednostek AMS (1–4 = 4–16 slotów)</span>
                   <select id="inp-pr-ams-count" class="input">
-                    <option value="0">0 (Brak AMS — tylko zewnętrzna)</option>
-                    <option value="1" selected>1× jednostka AMS (4 sloty)</option>
-                    <option value="2">2× jednostki AMS (8 slotów)</option>
-                    <option value="3">3× jednostki AMS (12 slotów)</option>
-                    <option value="4">4× jednostki AMS (16 slotów)</option>
+                    <option value="0" data-i18n="set.ams_cnt_0">0 (Brak AMS)</option>
+                    <option value="1" selected data-i18n="set.ams_cnt_1">1× AMS (4)</option>
+                    <option value="2" data-i18n="set.ams_cnt_2">2× AMS (8)</option>
+                    <option value="3" data-i18n="set.ams_cnt_3">3× AMS (12)</option>
+                    <option value="4" data-i18n="set.ams_cnt_4">4× AMS (16)</option>
                   </select>
                 </label>
                 <label><span data-i18n="set.pr_ht_count">Dodatkowe moduły AMS HT (0–4)</span>
                   <select id="inp-pr-ht-count" class="input">
-                    <option value="0" selected>0 dodatkowych modułów AMS HT</option>
+                    <option value="0" selected data-i18n="set.ht_cnt_0">0 × AMS HT</option>
                     <option value="1">+1× AMS HT (85°C)</option>
                     <option value="2">+2× AMS HT (85°C)</option>
                     <option value="3">+3× AMS HT (85°C)</option>
@@ -1209,11 +1377,11 @@
             <hr class="divider" style="margin:14px 0" />
             <form id="form-settings" class="form-stack">
               <div class="form-row three-col">
-                <label>Domyślny koszt filamentu (za 1 kg)<input type="number" min="0" step="0.5" id="inp-default-cost" class="input" /></label>
-                <label>Prąd — taryfa podstawowa (za kWh)<input type="number" min="0" step="0.01" id="inp-energy-cost" class="input" /></label>
-                <label>Waluta rozliczeń i wycen
+                <label><span data-i18n="set.def_cost_lbl">Domyślny koszt filamentu (za 1 kg)</span><input type="number" min="0" step="0.5" id="inp-default-cost" class="input" /></label>
+                <label><span data-i18n="set.energy_lbl">Prąd — taryfa podstawowa (za kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-cost" class="input" /></label>
+                <label><span data-i18n="set.currency_lbl">Waluta rozliczeń i wycen</span>
                   <select id="sel-currency" class="input">
-                    <option value="PLN">PLN (zł)</option>
+                    <option value="PLN" data-i18n="set.cur_pln">PLN (zł)</option>
                     <option value="EUR">EUR (€)</option>
                     <option value="USD">USD ($)</option>
                     <option value="GBP">GBP (£)</option>
@@ -1223,32 +1391,32 @@
               </div>
 
               <details class="adv-settings-box">
-                <summary>⚙️ Zaawansowane: Taryfa nocna G12, amortyzacja, robocizna, progi szpul i automatyzacja</summary>
+                <summary data-i18n="set.rates_adv_summary">⚙️ Zaawansowane: Taryfa nocna G12, amortyzacja, robocizna, progi szpul i automatyzacja</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row three-col">
-                    <label>Prąd — taryfa nocna G12 (za kWh)<input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.62" /></label>
-                    <label>Średnia moc drukarki (W)<input type="number" min="0" step="5" id="inp-avg-watts" class="input" /></label>
-                    <label>Amortyzacja drukarki (/godz.)<input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
+                    <label><span data-i18n="set.night_rate_lbl">Prąd — taryfa nocna G12 (za kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.62" /></label>
+                    <label><span data-i18n="set.watts_lbl">Średnia moc drukarki (W)</span><input type="number" min="0" step="5" id="inp-avg-watts" class="input" /></label>
+                    <label><span data-i18n="set.depr_lbl">Amortyzacja drukarki (/godz.)</span><input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
                   </div>
                   <div class="form-row three-col">
-                    <label>Robocizna własna (/godz.)<input type="number" min="0" step="1" id="inp-labor-rate" class="input" value="40" /></label>
-                    <label>Próg alarmu końcówki szpuli (g)
+                    <label><span data-i18n="set.labor_lbl">Robocizna własna (/godz.)</span><input type="number" min="0" step="1" id="inp-labor-rate" class="input" value="40" /></label>
+                    <label><span data-i18n="set.low_spool_lbl">Próg alarmu końcówki szpuli (g)</span>
                       <input type="number" min="10" max="950" step="5" id="inp-low-spool-threshold" class="input" value="120" />
                     </label>
-                    <label>Separator kolumn w plikach CSV
+                    <label><span data-i18n="set.csv_delim_lbl">Separator kolumn w plikach CSV</span>
                       <select id="sel-csv-delimiter" class="input">
-                        <option value=";">Średnik (;) — Polski MS Excel</option>
-                        <option value=",">Przecinek (,) — Google Sheets / US</option>
+                        <option value=";" data-i18n="set.csv_semi">Średnik (;) — MS Excel EU</option>
+                        <option value="," data-i18n="set.csv_comma">Przecinek (,) — Google Sheets / US</option>
                       </select>
                     </label>
                   </div>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span>🧹 Automatycznie czyść kartę zakończonego wydruku po wystygnięciu stołu PEI</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span>📸 Zdjęcie z kamery po ukończonym wydruku</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span>📥 Auto-przechwytuj modele 3D (.stl/.3mf/.zip) pobierane do folderu Pobrane</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span>🚀 Automatycznie otwieraj przechwycony model od razu w Bambu Studio</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-inject-spools" /><span>🎨 Wstrzykuj moje aktywne szpule AMS i ceny przy otwieraniu .STL w Bambu Studio</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span>☁️ Auto-sync Cloud co <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /> s</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span>🏷️ Auto-dodawanie szpul RFID Bambu</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Automatycznie czyść kartę zakończonego wydruku po wystygnięciu stołu PEI</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span data-i18n="set.chk_finish_photo">📸 Zdjęcie z kamery po ukończonym wydruku</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span data-i18n="set.chk_watch_dl">📥 Auto-przechwytuj modele 3D (.stl/.3mf/.zip) pobierane do folderu Pobrane</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span data-i18n="set.chk_auto_studio">🚀 Automatycznie otwieraj przechwycony model od razu w Bambu Studio</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-inject-spools" /><span data-i18n="set.chk_inject_spools">🎨 Wstrzykuj moje aktywne szpule AMS i ceny przy otwieraniu .STL w Bambu Studio</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span><span data-i18n="set.chk_cloud_sync">☁️ Auto-sync Cloud (s):</span> <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /></span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span data-i18n="set.chk_auto_rfid">🏷️ Auto-dodawanie szpul RFID Bambu</span></label>
                 </div>
               </details>
               <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.save_rates">💾 Zapisz stawki i automatyzację</button>
@@ -1259,54 +1427,54 @@
     </main>
   </div>
 
-  <!-- MODAL: Print Pricing / Quote Calculator ("Ile policzyć znajomemu / klientowi?") -->
+  <!-- MODAL: Print Pricing / Quote Calculator -->
   <div id="modal-quote" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h3>💰 Kalkulator wyceny wydruku (Znajomy vs Klient)</h3>
+        <h3 data-i18n="modal.quote_title">💰 Kalkulator wyceny wydruku (Znajomy vs Klient)</h3>
         <button class="modal-close" data-close-modal="modal-quote">✕</button>
       </div>
       <form id="form-quote" class="form-stack">
         <div class="form-row two-col">
-          <label>Nazwa modelu / zlecenia
-            <input type="text" id="qt-title" class="input" value="Wydruk 3D" required />
+          <label><span data-i18n="qt.model_name">Nazwa modelu / zlecenia</span>
+            <input type="text" id="qt-title" class="input" value="3D Print" required />
           </label>
-          <label>Dla kogo (Znajomy / Klient)
-            <input type="text" id="qt-client" class="input" value="Znajomy / Klient" />
+          <label><span data-i18n="qt.for_whom">Dla kogo (Znajomy / Klient)</span>
+            <input type="text" id="qt-client" class="input" value="Client" />
           </label>
         </div>
         <div class="form-row three-col">
-          <label>Zużycie filamentu (g)
+          <label><span data-i18n="qt.grams_lbl">Zużycie filamentu (g)</span>
             <input type="number" step="0.1" min="0.5" id="qt-grams" class="input input-lg" value="50" required />
           </label>
-          <label>Czas druku (minuty)
+          <label><span data-i18n="qt.mins_lbl">Czas druku (minuty)</span>
             <input type="number" step="1" min="1" id="qt-minutes" class="input input-lg" value="90" required />
           </label>
-          <label>Ilość sztuk
+          <label><span data-i18n="qt.qty_lbl">Ilość sztuk</span>
             <input type="number" step="1" min="1" id="qt-qty" class="input input-lg" value="1" required />
           </label>
         </div>
         <div class="form-row three-col">
-          <label>Cena szpuli (za 1 kg)
+          <label><span data-i18n="qt.rate_lbl">Cena szpuli (za 1 kg)</span>
             <input type="number" min="0" step="1" id="qt-fil-rate" class="input" value="60" />
           </label>
-          <label>Zapas na podpory/poop (%)
+          <label><span data-i18n="qt.waste_lbl">Zapas na podpory/poop (%)</span>
             <input type="number" min="0" step="1" id="qt-waste" class="input" value="8" />
           </label>
-          <label>Ryzyko nieudanego druku (%)
+          <label><span data-i18n="qt.risk_lbl">Ryzyko nieudanego druku (%)</span>
             <input type="number" min="0" step="1" id="qt-risk" class="input" value="10" />
           </label>
         </div>
         <div class="form-row three-col">
-          <label>Czas obróbki ręcznej (min)
+          <label><span data-i18n="qt.prep_lbl">Czas obróbki ręcznej (min)</span>
             <input type="number" min="0" step="1" id="qt-prep" class="input" value="10" />
           </label>
-          <label>Marża dla klienta (%)
+          <label><span data-i18n="qt.margin_lbl">Marża dla klienta (%)</span>
             <input type="number" min="0" step="5" id="qt-margin" class="input" value="120" />
           </label>
-          <label>Stawka VAT (%)
+          <label><span data-i18n="qt.vat_lbl">Stawka VAT (%)</span>
             <select id="qt-vat" class="input">
-              <option value="0">0% (prywatnie / zw.)</option>
+              <option value="0">0% VAT</option>
               <option value="23">23% VAT</option>
             </select>
           </label>
@@ -1317,12 +1485,24 @@
 
       <div class="modal-footer spread" style="margin-top:12px;flex-wrap:wrap;gap:8px">
         <div class="btn-row wrap">
-          <button type="button" id="btn-copy-quote" class="btn btn-secondary btn-sm">📋 Kopiuj tekst</button>
-          <button type="button" id="btn-print-quote-pdf" class="btn btn-secondary btn-sm">🖨️ Karta PDF / Drukuj</button>
-          <button type="button" id="btn-save-quote-order" class="btn btn-primary btn-sm">💼 Zapisz jako Zlecenie (licz do ROI)</button>
+          <button type="button" id="btn-copy-quote" class="btn btn-secondary btn-sm" data-i18n="qt.copy_btn">📋 Kopiuj tekst</button>
+          <button type="button" id="btn-print-quote-pdf" class="btn btn-secondary btn-sm" data-i18n="qt.pdf_btn">🖨️ Karta PDF / Drukuj</button>
+          <button type="button" id="btn-save-quote-order" class="btn btn-primary btn-sm" data-i18n="qt.save_order_btn">💼 Zapisz jako Zlecenie (licz do ROI)</button>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="modal-quote">Zamknij</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="modal-quote" data-i18n="viewer.close">Zamknij</button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Similar Models / Same Creator -->
+  <div id="modal-similar-models" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:980px">
+      <div class="modal-header">
+        <h3 id="similar-modal-title">🔥 Podobne modele i projekty tego autora</h3>
+        <button class="modal-close" data-close-modal="modal-similar-models">✕</button>
+      </div>
+      <div id="similar-modal-sub" class="muted-line" style="margin-bottom:10px"></div>
+      <div id="similar-modal-grid" class="spools-grid"></div>
     </div>
   </div>
 
@@ -1330,7 +1510,7 @@
   <div id="modal-model-inspect" class="modal-backdrop hidden">
     <div class="modal" style="max-width:680px">
       <div class="modal-header">
-        <h3 id="inspect-modal-title">Inspektor modelu 3D</h3>
+        <h3 id="inspect-modal-title" data-i18n="modal.inspect_title">Inspektor modelu 3D</h3>
         <button class="modal-close" data-close-modal="modal-model-inspect">✕</button>
       </div>
       <div id="inspect-modal-body" class="form-stack"></div>
@@ -1341,15 +1521,15 @@
   <div id="modal-qr" class="modal-backdrop hidden">
     <div class="modal modal-sm" style="text-align:center">
       <div class="modal-header">
-        <h3 id="qr-modal-title">🏷️ Kod QR i Tag NFC szpuli</h3>
+        <h3 id="qr-modal-title" data-i18n="modal.qr_title">🏷️ Kod QR i Tag NFC szpuli</h3>
         <button class="modal-close" data-close-modal="modal-qr">✕</button>
       </div>
       <img id="qr-modal-img" style="width:190px;height:190px;border-radius:12px;background:#fff;padding:8px;margin:8px auto" alt="QR" />
-      <p class="muted-line" style="margin:8px 0">Zeskanuj aparatem telefonu lub zapisz poniższy adres jako rekord <strong>URI</strong> na naklejce NFC (NTAG213 / NTAG215):</p>
+      <p class="muted-line" style="margin:8px 0" data-i18n="modal.qr_desc">Zeskanuj aparatem telefonu lub zapisz poniższy adres jako rekord URI na naklejce NFC (NTAG213 / NTAG215):</p>
       <input type="text" id="qr-modal-url" class="input" readonly style="text-align:center;font-size:0.8rem" />
       <div class="btn-row" style="justify-content:center;margin-top:12px">
-        <button type="button" id="btn-copy-nfc-url" class="btn btn-primary btn-sm">📋 Kopiuj link do NFC</button>
-        <a id="qr-open-quick-link" href="#" target="_blank" class="btn btn-secondary btn-sm" style="text-decoration:none">📱 Podgląd ekranu NFC</a>
+        <button type="button" id="btn-copy-nfc-url" class="btn btn-primary btn-sm" data-i18n="modal.qr_copy">📋 Kopiuj link do NFC</button>
+        <a id="qr-open-quick-link" href="#" target="_blank" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="modal.qr_preview">📱 Podgląd ekranu NFC</a>
       </div>
     </div>
   </div>
@@ -1358,38 +1538,38 @@
   <div id="modal-dry" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h3 id="dry-modal-title">🔥 Suszenie filamentu</h3>
+        <h3 id="dry-modal-title" data-i18n="modal.dry_title">🔥 Suszenie filamentu</h3>
         <button class="modal-close" data-close-modal="modal-dry">✕</button>
       </div>
       <form id="form-dry" class="form-stack">
         <input type="hidden" id="dry-spool-id" />
         <div id="dry-recommendation-hint" class="calc-preview"></div>
         <div class="form-row two-col">
-          <label>Kiedy wykonano suszenie?<input type="datetime-local" id="dry-when" class="input" required /></label>
-          <label>Jak długo suszono? (godz.)<input type="number" step="0.5" min="0.5" max="72" id="dry-hours" class="input input-lg" value="6" required /></label>
+          <label><span data-i18n="modal.dry_when">Kiedy wykonano suszenie?</span><input type="datetime-local" id="dry-when" class="input" required /></label>
+          <label><span data-i18n="modal.dry_hrs">Jak długo suszono? (godz.)</span><input type="number" step="0.5" min="0.5" max="72" id="dry-hours" class="input input-lg" value="6" required /></label>
         </div>
         <div class="preset-chips-row">
-          <span class="muted-line">Szybki wybór:</span>
-          <button type="button" class="chip-btn" data-dry-hrs="4">4 godz.</button>
-          <button type="button" class="chip-btn" data-dry-hrs="6">6 godz.</button>
-          <button type="button" class="chip-btn" data-dry-hrs="8">8 godz.</button>
-          <button type="button" class="chip-btn" data-dry-hrs="12">12 godz.</button>
+          <span class="muted-line" data-i18n="modal.dry_quick">Szybki wybór:</span>
+          <button type="button" class="chip-btn" data-dry-hrs="4">4 h</button>
+          <button type="button" class="chip-btn" data-dry-hrs="6">6 h</button>
+          <button type="button" class="chip-btn" data-dry-hrs="8">8 h</button>
+          <button type="button" class="chip-btn" data-dry-hrs="12">12 h</button>
         </div>
         <div class="form-row two-col">
-          <label>Temperatura (°C)<input type="number" id="dry-temp" class="input" value="55" required /></label>
-          <label>Przypomnij za (dni, 0 = wyłącz)<input type="number" id="dry-interval-days" class="input" placeholder="Auto wg materiału" /></label>
+          <label><span data-i18n="modal.dry_temp">Temperatura (°C)</span><input type="number" id="dry-temp" class="input" value="55" required /></label>
+          <label><span data-i18n="modal.dry_remind">Przypomnij za (dni, 0 = wyłącz)</span><input type="number" id="dry-interval-days" class="input" placeholder="Auto" /></label>
         </div>
-        <label>Notatka<input type="text" id="dry-notes" class="input" placeholder="np. Suszarka Sunlu S2 — 16% RH" /></label>
+        <label><span data-i18n="modal.notes">Notatka</span><input type="text" id="dry-notes" class="input" placeholder="Sunlu S2 — 16% RH" /></label>
         <div class="modal-footer spread">
-          <button type="button" id="btn-snooze-drying-modal" class="btn btn-ghost">Wycisz (3 dni)</button>
+          <button type="button" id="btn-snooze-drying-modal" class="btn btn-ghost" data-i18n="banner.snooze_3d">Wycisz (3 dni)</button>
           <div class="btn-row">
-            <button type="button" class="btn btn-ghost" data-close-modal="modal-dry">Anuluj</button>
-            <button type="submit" class="btn btn-primary">🔥 Zapisz suszenie</button>
+            <button type="button" class="btn btn-ghost" data-close-modal="modal-dry" data-i18n="modal.cancel">Anuluj</button>
+            <button type="submit" class="btn btn-primary" data-i18n="modal.dry_save">🔥 Zapisz suszenie</button>
           </div>
         </div>
       </form>
       <hr class="divider" style="margin: 16px 0 12px" />
-      <h4 style="font-size:0.88rem;margin-bottom:8px">Historia suszenia tej szpuli</h4>
+      <h4 style="font-size:0.88rem;margin-bottom:8px" data-i18n="modal.dry_history">Historia suszenia tej szpuli</h4>
       <div id="dry-logs-list" class="logs-list"></div>
     </div>
   </div>
@@ -1398,12 +1578,12 @@
   <div id="modal-notifs" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h3>🔔 Centrum powiadomień</h3>
+        <h3 data-i18n="modal.notifs_title">🔔 Centrum powiadomień</h3>
         <button class="modal-close" data-close-modal="modal-notifs">✕</button>
       </div>
       <div class="btn-row spread" style="justify-content:space-between;margin-bottom:12px">
-        <button type="button" id="btn-notifs-test-modal" class="btn btn-secondary btn-sm">Wyślij test</button>
-        <button type="button" id="btn-notifs-clear" class="btn btn-danger-ghost btn-sm">Wyczyść historię</button>
+        <button type="button" id="btn-notifs-test-modal" class="btn btn-secondary btn-sm" data-i18n="set.notif_test_btn">Wyślij test</button>
+        <button type="button" id="btn-notifs-clear" class="btn btn-danger-ghost btn-sm" data-i18n="modal.notifs_clear">Wyczyść historię</button>
       </div>
       <div id="notifs-list-body" class="logs-list"></div>
     </div>
@@ -1413,21 +1593,21 @@
   <div id="modal-spool" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h3 id="modal-spool-title">Dodaj szpulę</h3>
+        <h3 id="modal-spool-title" data-i18n="spools.add_btn">Dodaj szpulę</h3>
         <button class="modal-close" data-close-modal="modal-spool">✕</button>
       </div>
       <form id="form-spool" class="form-stack">
         <input type="hidden" id="spool-id" />
-        <label>🎨 Szybki wybór z katalogu kolorów (638 kolorów Bambu Lab i innych)
-          <input type="search" id="spool-catalog-color-search" list="datalist-colors" class="input" placeholder="Wpisz np. Scarlet Red, Ivory White, Bambu Green…" />
+        <label><span data-i18n="modal.sp_catalog">🎨 Szybki wybór z katalogu kolorów (638 kolorów Bambu Lab i innych)</span>
+          <input type="search" id="spool-catalog-color-search" list="datalist-colors" class="input" placeholder="Scarlet Red, Ivory White, Bambu Green…" />
           <datalist id="datalist-colors"></datalist>
         </label>
         <div class="form-row two-col">
-          <label>⚖️ Katalog wagi pustej szpuli — tara (91 rolek)<select id="spool-brand-preset" class="input"></select></label>
-          <label>Producent<input type="text" id="spool-brand" class="input" value="Bambu Lab" required /></label>
+          <label><span data-i18n="modal.sp_tare_cat">⚖️ Katalog wagi pustej szpuli — tara (91 rolek)</span><select id="spool-brand-preset" class="input"></select></label>
+          <label><span data-i18n="modal.sp_brand">Producent</span><input type="text" id="spool-brand" class="input" value="Bambu Lab" required /></label>
         </div>
         <div class="form-row three-col">
-          <label>Materiał
+          <label><span data-i18n="modal.sp_mat">Materiał</span>
             <select id="spool-material" class="input">
               <option value="PLA">PLA</option>
               <option value="PLA+">PLA+</option>
@@ -1446,25 +1626,25 @@
               <option value="HIPS">HIPS</option>
               <option value="PP">PP</option>
               <option value="PCTG">PCTG</option>
-              <option value="Inny">Inny</option>
+              <option value="Other">Other</option>
             </select>
           </label>
-          <label>Wariant<input type="text" id="spool-subtype" class="input" placeholder="Basic / Matte / Silk / HF" /></label>
-          <label>Nazwa koloru<input type="text" id="spool-color-name" class="input" required /></label>
+          <label><span data-i18n="modal.sp_subtype">Wariant</span><input type="text" id="spool-subtype" class="input" placeholder="Basic / Matte / Silk / HF" /></label>
+          <label><span data-i18n="modal.sp_colname">Nazwa koloru</span><input type="text" id="spool-color-name" class="input" required /></label>
         </div>
         <div class="form-row three-col">
-          <label>Kolor<input type="color" id="spool-color-hex" class="input color-input" value="#00ae42" /></label>
-          <label>Waga pełnej netto (g)<input type="number" min="1" id="spool-label-weight" class="input" value="1000" required /></label>
-          <label>Pozostało netto (g)<input type="number" min="0" step="0.1" id="spool-remaining" class="input" value="1000" required /></label>
+          <label><span data-i18n="modal.sp_color">Kolor</span><input type="color" id="spool-color-hex" class="input color-input" value="#00ae42" /></label>
+          <label><span data-i18n="modal.sp_label_w">Waga pełnej netto (g)</span><input type="number" min="1" id="spool-label-weight" class="input" value="1000" required /></label>
+          <label><span data-i18n="modal.sp_rem_w">Pozostało netto (g)</span><input type="number" min="0" step="0.1" id="spool-remaining" class="input" value="1000" required /></label>
         </div>
         <div class="form-row two-col">
-          <label>Waga pustej rolki — tara (g)<input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
-          <label>Cena za 1 kg<input type="number" min="0" step="0.5" id="spool-cost" class="input" placeholder="Domyślna" /></label>
+          <label><span data-i18n="modal.sp_core_w">Waga pustej rolki — tara (g)</span><input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
+          <label><span data-i18n="modal.sp_cost_kg">Cena za 1 kg</span><input type="number" min="0" step="0.5" id="spool-cost" class="input" placeholder="Auto" /></label>
         </div>
-        <label>Notatki<input type="text" id="spool-notes" class="input" /></label>
+        <label><span data-i18n="modal.notes">Notatki</span><input type="text" id="spool-notes" class="input" /></label>
         <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" data-close-modal="modal-spool">Anuluj</button>
-          <button type="submit" class="btn btn-primary">Zapisz szpulę</button>
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-spool" data-i18n="modal.cancel">Anuluj</button>
+          <button type="submit" class="btn btn-primary" data-i18n="modal.sp_save">Zapisz szpulę</button>
         </div>
       </form>
     </div>
@@ -1474,18 +1654,18 @@
   <div id="modal-weigh" class="modal-backdrop hidden">
     <div class="modal modal-sm">
       <div class="modal-header">
-        <h3>⚖️ Zważ szpulę na wadze kuchennej</h3>
+        <h3 data-i18n="modal.weigh_title">⚖️ Zważ szpulę na wadze kuchennej</h3>
         <button class="modal-close" data-close-modal="modal-weigh">✕</button>
       </div>
       <form id="form-weigh" class="form-stack">
         <input type="hidden" id="weigh-spool-id" />
         <p id="weigh-spool-title" class="muted-line"></p>
-        <label>Waga całej szpuli na wadze (brutto z rolką, g)<input type="number" min="0" step="0.5" id="weigh-gross" class="input input-lg" required /></label>
-        <label>Tara pustej rolki (g)<input type="number" min="0" step="1" id="weigh-core" class="input" required /></label>
-        <div class="calc-preview">Wyliczony czysty filament: <strong id="weigh-net-preview">0 g</strong></div>
+        <label><span data-i18n="modal.weigh_gross">Waga całej szpuli na wadze (brutto z rolką, g)</span><input type="number" min="0" step="0.5" id="weigh-gross" class="input input-lg" required /></label>
+        <label><span data-i18n="modal.sp_core_w">Tara pustej rolki (g)</span><input type="number" min="0" step="1" id="weigh-core" class="input" required /></label>
+        <div class="calc-preview"><span data-i18n="modal.weigh_net">Wyliczony czysty filament:</span> <strong id="weigh-net-preview">0 g</strong></div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" data-close-modal="modal-weigh">Anuluj</button>
-          <button type="submit" class="btn btn-primary">Zaktualizuj stan</button>
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-weigh" data-i18n="modal.cancel">Anuluj</button>
+          <button type="submit" class="btn btn-primary" data-i18n="modal.weigh_save">Zaktualizuj stan</button>
         </div>
       </form>
     </div>
@@ -1495,18 +1675,18 @@
   <div id="modal-assign" class="modal-backdrop hidden">
     <div class="modal modal-sm">
       <div class="modal-header">
-        <h3 id="assign-modal-title">Przypisz szpulę do slotu</h3>
+        <h3 id="assign-modal-title" data-i18n="slots.assign">Przypisz szpulę do slotu</h3>
         <button class="modal-close" data-close-modal="modal-assign">✕</button>
       </div>
       <form id="form-assign" class="form-stack">
         <input type="hidden" id="assign-ams-id" /><input type="hidden" id="assign-slot-id" />
-        <label>Wybierz szpulę<select id="assign-spool-select" class="input"></select></label>
-        <label class="checkbox-row"><input type="checkbox" id="assign-manual-lock" checked /><span>Zablokuj ręczne przypisanie 🔒</span></label>
+        <label><span data-i18n="modal.assign_pick">Wybierz szpulę</span><select id="assign-spool-select" class="input"></select></label>
+        <label class="checkbox-row"><input type="checkbox" id="assign-manual-lock" checked /><span data-i18n="modal.assign_lock">Zablokuj ręczne przypisanie 🔒</span></label>
         <div class="modal-footer spread">
-          <button type="button" id="btn-unassign-slot" class="btn btn-danger-ghost">Odepnij slot</button>
+          <button type="button" id="btn-unassign-slot" class="btn btn-danger-ghost" data-i18n="modal.assign_unassign">Odepnij slot</button>
           <div class="btn-row">
-            <button type="button" class="btn btn-ghost" data-close-modal="modal-assign">Anuluj</button>
-            <button type="submit" class="btn btn-primary">Przypisz</button>
+            <button type="button" class="btn btn-ghost" data-close-modal="modal-assign" data-i18n="modal.cancel">Anuluj</button>
+            <button type="submit" class="btn btn-primary" data-i18n="slots.assign">Przypisz</button>
           </div>
         </div>
       </form>
@@ -1516,7 +1696,7 @@
   <!-- MODAL: Spool Logs -->
   <div id="modal-logs" class="modal-backdrop hidden">
     <div class="modal">
-      <div class="modal-header"><h3 id="logs-modal-title">Historia zużycia</h3><button class="modal-close" data-close-modal="modal-logs">✕</button></div>
+      <div class="modal-header"><h3 id="logs-modal-title" data-i18n="modal.logs_title">Historia zużycia</h3><button class="modal-close" data-close-modal="modal-logs">✕</button></div>
       <div id="logs-modal-body" class="logs-list"></div>
     </div>
   </div>
@@ -1524,22 +1704,22 @@
   <!-- MODAL: Cloud Login -->
   <div id="modal-cloud" class="modal-backdrop hidden">
     <div class="modal modal-sm">
-      <div class="modal-header"><h3>☁️ Logowanie do Bambu Cloud</h3><button class="modal-close" data-close-modal="modal-cloud">✕</button></div>
+      <div class="modal-header"><h3 data-i18n="modal.cloud_title">☁️ Logowanie do Bambu Cloud</h3><button class="modal-close" data-close-modal="modal-cloud">✕</button></div>
       <div class="form-stack">
         <form id="form-cloud-login" class="form-stack">
           <label>E-mail<input type="email" id="cloud-email" class="input" required /></label>
-          <label>Hasło<input type="password" id="cloud-password" class="input" required /></label>
-          <button type="submit" class="btn btn-primary">Zaloguj</button>
+          <label><span data-i18n="modal.cloud_pass">Hasło</span><input type="password" id="cloud-password" class="input" required /></label>
+          <button type="submit" class="btn btn-primary" data-i18n="modal.cloud_login_btn">Zaloguj</button>
         </form>
         <form id="form-cloud-verify" class="form-stack hidden">
-          <div id="cloud-verify-msg" class="calc-preview">Wpisz kod</div>
-          <label>Kod (6 cyfr)<input type="text" id="cloud-verify-code" class="input input-lg" required /></label>
-          <button type="submit" class="btn btn-primary">Potwierdź</button>
+          <div id="cloud-verify-msg" class="calc-preview" data-i18n="modal.cloud_code_lbl">6-digit code</div>
+          <label><span data-i18n="modal.cloud_code_lbl">Kod (6 cyfr)</span><input type="text" id="cloud-verify-code" class="input input-lg" required /></label>
+          <button type="submit" class="btn btn-primary" data-i18n="modal.cloud_confirm">Potwierdź</button>
         </form>
         <hr class="divider" />
         <form id="form-cloud-token" class="form-stack">
-          <label>Lub wklej Access Token<input type="password" id="cloud-raw-token" class="input" /></label>
-          <button type="submit" class="btn btn-secondary">Zapisz token</button>
+          <label><span data-i18n="modal.cloud_tok_lbl">Lub wklej Access Token</span><input type="password" id="cloud-raw-token" class="input" /></label>
+          <button type="submit" class="btn btn-secondary" data-i18n="modal.cloud_tok_save">Zapisz token</button>
         </form>
       </div>
     </div>
@@ -1554,7 +1734,7 @@
       </div>
       <form id="form-add-printer" class="form-stack">
         <div class="form-row two-col">
-          <label><span data-i18n="set.pr_name">Nazwa drukarki</span><input type="text" id="add-pr-name" class="input" placeholder="np. Bambu Lab P1S Warsztat" required /></label>
+          <label><span data-i18n="set.pr_name">Nazwa drukarki</span><input type="text" id="add-pr-name" class="input" placeholder="Bambu Lab P1S" required /></label>
           <label><span data-i18n="set.pr_model">Model drukarki Bambu Lab</span>
             <select id="add-pr-model" class="input">
               <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
@@ -1563,41 +1743,41 @@
               <option value="P1S" selected>P1S (256×256×256 mm • CoreXY Enclosed)</option>
               <option value="X1">X1 (256×256×256 mm • Lidar)</option>
               <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar)</option>
-              <option value="X1E">X1E (256×256×256 mm • Komora 60°C)</option>
+              <option value="X1E">X1E (256×256×256 mm • 60°C)</option>
               <option value="H2D">H2D (350×320×325 mm • Dual Nozzle 350°C)</option>
               <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser)</option>
             </select>
           </label>
         </div>
         <div class="form-row two-col">
-          <label><span data-i18n="set.pr_serial">Numer seryjny (SN)</span><input type="text" id="add-pr-serial" class="input" placeholder="np. 01P00A..." required /></label>
-          <label><span data-i18n="set.pr_ip">Adres IP drukarki (LAN)</span><input type="text" id="add-pr-ip" class="input" placeholder="np. 192.168.0.125" required /></label>
+          <label><span data-i18n="set.pr_serial">Numer seryjny (SN)</span><input type="text" id="add-pr-serial" class="input" placeholder="01P00A..." required /></label>
+          <label><span data-i18n="set.pr_ip">Adres IP drukarki (LAN)</span><input type="text" id="add-pr-ip" class="input" placeholder="192.168.0.125" required /></label>
         </div>
         <div class="form-row two-col">
-          <label><span data-i18n="set.pr_code">Access Code (8 znaków)</span><input type="text" id="add-pr-code" class="input" placeholder="8-znakowy kod LAN" required /></label>
+          <label><span data-i18n="set.pr_code">Access Code (8 znaków)</span><input type="text" id="add-pr-code" class="input" placeholder="LAN Code" required /></label>
           <label><span data-i18n="set.pr_ams_type">Rodzaj systemu AMS</span>
             <select id="add-pr-ams-type" class="input">
-              <option value="ams_lite">AMS Lite (4 sloty)</option>
-              <option value="ams_std" selected>AMS Standard (zamknięty)</option>
-              <option value="ams_2_pro">AMS 2 Pro (z suszarką 65°C)</option>
-              <option value="ams_ht">AMS HT (wysokotemperaturowy 85°C)</option>
-              <option value="none">Brak AMS — tylko szpula zewnętrzna</option>
+              <option value="ams_lite" data-i18n="ams.ams_lite">AMS Lite (4 sloty)</option>
+              <option value="ams_std" selected data-i18n="ams.ams_std">AMS Standard (zamknięty)</option>
+              <option value="ams_2_pro" data-i18n="ams.ams_2_pro">AMS 2 Pro (65°C)</option>
+              <option value="ams_ht" data-i18n="ams.ams_ht">AMS HT (85°C)</option>
+              <option value="none" data-i18n="ams.none">Brak AMS</option>
             </select>
           </label>
         </div>
         <div class="form-row two-col">
           <label><span data-i18n="set.pr_ams_count">Liczba jednostek AMS (1–4)</span>
             <select id="add-pr-ams-count" class="input">
-              <option value="0">0 (Brak AMS)</option>
-              <option value="1" selected>1× AMS (4 sloty)</option>
-              <option value="2">2× AMS (8 slotów)</option>
-              <option value="3">3× AMS (12 slotów)</option>
-              <option value="4">4× AMS (16 slotów)</option>
+              <option value="0" data-i18n="set.ams_cnt_0">0 (Brak AMS)</option>
+              <option value="1" selected data-i18n="set.ams_cnt_1">1× AMS (4)</option>
+              <option value="2" data-i18n="set.ams_cnt_2">2× AMS (8)</option>
+              <option value="3" data-i18n="set.ams_cnt_3">3× AMS (12)</option>
+              <option value="4" data-i18n="set.ams_cnt_4">4× AMS (16)</option>
             </select>
           </label>
           <label><span data-i18n="set.pr_ht_count">Dodatkowe moduły AMS HT (0–4)</span>
             <select id="add-pr-ht-count" class="input">
-              <option value="0" selected>0 modułów AMS HT</option>
+              <option value="0" selected data-i18n="set.ht_cnt_0">0 × AMS HT</option>
               <option value="1">+1× AMS HT (85°C)</option>
               <option value="2">+2× AMS HT (85°C)</option>
               <option value="3">+3× AMS HT (85°C)</option>
