@@ -926,6 +926,7 @@
           </div>
         </div>
         <div id="prints-csv-banner" class="csv-saved-banner hidden"></div>
+        <div id="prints-waste-strip" class="waste-kpi-strip"></div>
         <div id="prints-list" class="prints-list"></div>
       </section>
 
@@ -971,6 +972,7 @@
                 <div class="muted-line" id="analytics-summary-line" data-i18n="maint.daily_sub">Skuteczność i średnie zużycie</div>
               </div>
             </div>
+            <div id="analytics-waste-strip" class="waste-kpi-strip" style="margin-bottom:10px"></div>
             <div id="chart-daily-bars" class="bar-chart"></div>
           </div>
 
@@ -1700,12 +1702,22 @@
         <h3 id="dry-modal-title" data-i18n="modal.dry_title">🔥 Suszenie filamentu</h3>
         <button class="modal-close" data-close-modal="modal-dry">✕</button>
       </div>
+      <div id="dry-active-banner" class="dryer-active-bar hidden">
+        <div>
+          <strong data-i18n="dry.active_timer_hdr">Active Dryer Timer</strong>
+          <div id="dry-active-countdown" class="muted-line" style="color:#7dd3fc;font-weight:600"></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-stop-dryer-complete" class="btn btn-primary btn-sm" data-i18n="dry.stop_btn">Stop &amp; Complete</button>
+          <button type="button" id="btn-stop-dryer-cancel" class="btn btn-ghost btn-sm" data-i18n="dry.cancel_btn">Cancel Timer</button>
+        </div>
+      </div>
       <form id="form-dry" class="form-stack">
         <input type="hidden" id="dry-spool-id" />
         <div id="dry-recommendation-hint" class="calc-preview"></div>
         <div class="form-row two-col">
           <label><span data-i18n="modal.dry_when">Kiedy wykonano suszenie?</span><input type="datetime-local" id="dry-when" class="input" required /></label>
-          <label><span data-i18n="modal.dry_hrs">Jak długo suszono? (godz.)</span><input type="number" step="0.5" min="0.5" max="72" id="dry-hours" class="input input-lg" value="6" required /></label>
+          <label><span data-i18n="modal.dry_hrs">Jak długo suszono? (godz.)</span><input type="number" step="0.25" min="0.25" max="72" id="dry-hours" class="input input-lg" value="6" required /></label>
         </div>
         <div class="preset-chips-row">
           <span class="muted-line" data-i18n="modal.dry_quick">Szybki wybór:</span>
@@ -1715,7 +1727,7 @@
           <button type="button" class="chip-btn" data-dry-hrs="12">12 h</button>
         </div>
         <div class="form-row two-col">
-          <label><span data-i18n="modal.dry_temp">Temperatura (°C)</span><input type="number" id="dry-temp" class="input" value="55" required /></label>
+          <label><span data-i18n="modal.dry_temp">Temperatura (°C)</span><input type="number" min="30" max="150" id="dry-temp" class="input" value="55" required /></label>
           <label><span data-i18n="modal.dry_remind">Przypomnij za (dni, 0 = wyłącz)</span><input type="number" id="dry-interval-days" class="input" placeholder="Auto" /></label>
         </div>
         <label><span data-i18n="modal.notes">Notatka</span><input type="text" id="dry-notes" class="input" placeholder="Sunlu S2 — 16% RH" /></label>
@@ -1723,6 +1735,7 @@
           <button type="button" id="btn-snooze-drying-modal" class="btn btn-ghost" data-i18n="banner.snooze_3d">Wycisz (3 dni)</button>
           <div class="btn-row">
             <button type="button" class="btn btn-ghost" data-close-modal="modal-dry" data-i18n="modal.cancel">Anuluj</button>
+            <button type="button" id="btn-start-dryer-timer" class="btn btn-secondary" data-i18n="dry.start_btn">Start Dryer</button>
             <button type="submit" class="btn btn-primary" data-i18n="modal.dry_save">🔥 Zapisz suszenie</button>
           </div>
         </div>
@@ -1807,6 +1820,15 @@
           <label><span data-i18n="modal.sp_core_w">Waga pustej rolki — tara (g)</span><input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
           <label><span data-i18n="modal.sp_cost_kg">Cena za 1 kg</span><input type="number" min="0" step="0.5" id="spool-cost" class="input" placeholder="Auto" /></label>
         </div>
+        <details id="spool-cal-details" class="cal-fieldset">
+          <summary data-i18n="cal.section_title">Calibration Profile (Optional)</summary>
+          <div class="cal-grid-4">
+            <label><span data-i18n="cal.flow_ratio">Flow Ratio</span><input type="number" step="0.005" min="0.5" max="1.5" id="spool-flow-ratio" class="input" placeholder="0.98" /></label>
+            <label><span data-i18n="cal.pa_k">PA K-Factor</span><input type="number" step="0.001" min="0" max="2" id="spool-pa-k" class="input" placeholder="0.025" /></label>
+            <label><span data-i18n="cal.nozzle_temp">Nozzle (°C)</span><input type="number" step="1" min="150" max="500" id="spool-nozzle-temp" class="input" placeholder="220" /></label>
+            <label><span data-i18n="cal.bed_temp">Bed (°C)</span><input type="number" step="1" min="0" max="200" id="spool-bed-temp" class="input" placeholder="60" /></label>
+          </div>
+        </details>
         <label><span data-i18n="modal.notes">Notatki</span><input type="text" id="spool-notes" class="input" /></label>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-spool" data-i18n="modal.cancel">Anuluj</button>

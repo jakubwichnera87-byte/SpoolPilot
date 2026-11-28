@@ -18,17 +18,22 @@ from .db import get_all_settings, get_db, set_setting
 
 logger = logging.getLogger(__name__)
 
-# Material drying recommendations (Temp °C, Duration Hours, Hygroscopic flag)
+# Material drying recommendations (Temp °C, Duration Hours, Hygroscopic flag, 3-tier decay)
 DRYING_PRESETS: dict[str, dict[str, Any]] = {
-    "PLA": {"temp_c": 50, "hours": 6.0, "hygroscopic": False},
-    "PETG": {"temp_c": 65, "hours": 8.0, "hygroscopic": True},
-    "TPU": {"temp_c": 70, "hours": 8.0, "hygroscopic": True},
-    "ABS": {"temp_c": 75, "hours": 8.0, "hygroscopic": True},
-    "ASA": {"temp_c": 75, "hours": 8.0, "hygroscopic": True},
-    "PVA": {"temp_c": 75, "hours": 10.0, "hygroscopic": True},
-    "PA": {"temp_c": 80, "hours": 12.0, "hygroscopic": True},
-    "NYLON": {"temp_c": 80, "hours": 12.0, "hygroscopic": True},
-    "PC": {"temp_c": 80, "hours": 10.0, "hygroscopic": True},
+    "NYLON": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
+    "PAHT": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
+    "PA-CF": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
+    "PA": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
+    "TPU": {"temp_c": 70, "hours": 8.0, "hygroscopic": True, "tier": "high"},
+    "PVA": {"temp_c": 75, "hours": 10.0, "hygroscopic": True, "tier": "high"},
+    "BVOH": {"temp_c": 70, "hours": 8.0, "hygroscopic": True, "tier": "high"},
+    "PETG": {"temp_c": 65, "hours": 8.0, "hygroscopic": True, "tier": "medium"},
+    "PET-G": {"temp_c": 65, "hours": 8.0, "hygroscopic": True, "tier": "medium"},
+    "PCTG": {"temp_c": 65, "hours": 8.0, "hygroscopic": True, "tier": "medium"},
+    "ABS": {"temp_c": 75, "hours": 8.0, "hygroscopic": True, "tier": "medium"},
+    "ASA": {"temp_c": 75, "hours": 8.0, "hygroscopic": True, "tier": "medium"},
+    "PC": {"temp_c": 80, "hours": 10.0, "hygroscopic": True, "tier": "medium"},
+    "PLA": {"temp_c": 50, "hours": 6.0, "hygroscopic": False, "tier": "low"},
 }
 
 _aumid_registered = False
@@ -56,6 +61,17 @@ def _parse_dt(ts: str | None) -> datetime | None:
     return None
 
 
+def _format_remaining_hm(remaining_sec: int) -> str:
+    sec = max(0, int(remaining_sec))
+    hrs = sec // 3600
+    mins = (sec % 3600) // 60
+    if hrs > 0:
+        return f"{hrs}h {mins:02d}m"
+    if mins > 0:
+        return f"{mins}m"
+    return "<1m"
+
+
 def get_material_drying_preset(material: str | None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     mat_key = (material or "PLA").strip().upper().split()[0]
     for prefix, info in DRYING_PRESETS.items():
@@ -63,11 +79,14 @@ def get_material_drying_preset(material: str | None, settings: dict[str, Any] | 
             preset = dict(info)
             break
     else:
-        preset = {"temp_c": 55, "hours": 6.0, "hygroscopic": False}
+        preset = {"temp_c": 55, "hours": 6.0, "hygroscopic": False, "tier": "low"}
 
     s = settings or {}
-    if preset["hygroscopic"]:
-        preset["default_days"] = max(1, int(float(s.get("dry_days_petg_tpu") or 14)))
+    tier = preset.get("tier") or ("high" if preset.get("hygroscopic") else "low")
+    if tier == "high":
+        preset["default_days"] = max(1, int(float(s.get("dry_days_pa_tpu") or 3)))
+    elif tier == "medium":
+        preset["default_days"] = max(1, int(float(s.get("dry_days_petg_abs") or 7)))
     else:
         preset["default_days"] = max(1, int(float(s.get("dry_days_pla") or 30)))
     return preset
@@ -78,7 +97,7 @@ def evaluate_spool_drying(
     settings: dict[str, Any] | None = None,
     is_mounted_in_ams: bool = False,
 ) -> dict[str, Any]:
-    """Compute drying status, days elapsed, recommended params, and reminder state for a spool."""
+    """Compute drying status, 4-state moisture_state, active dryer countdown, and reminder state for a spool."""
     row_keys = set(spool_row.keys())
     material = spool_row["material"] if "material" in row_keys else "PLA"
     preset = get_material_drying_preset(material, settings)
@@ -91,11 +110,39 @@ def evaluate_spool_drying(
     last_dried_hours = spool_row["last_dried_hours"] if "last_dried_hours" in row_keys else None
     snoozed_until = spool_row["drying_snoozed_until"] if "drying_snoozed_until" in row_keys else None
     created_at = spool_row["created_at"] if "created_at" in row_keys else None
+    drying_started_at = spool_row["drying_started_at"] if "drying_started_at" in row_keys else None
+    drying_until = spool_row["drying_until"] if "drying_until" in row_keys else None
+    drying_target_temp = spool_row["drying_target_temp"] if "drying_target_temp" in row_keys else None
 
     now = datetime.now(timezone.utc)
     dt_dried = _parse_dt(last_dried_at)
     dt_snooze = _parse_dt(snoozed_until)
     dt_created = _parse_dt(created_at)
+    dt_started = _parse_dt(drying_started_at)
+    dt_until = _parse_dt(drying_until)
+
+    is_drying = False
+    drying_remaining_sec = 0
+    eff_last_dried_at = last_dried_at
+    eff_last_dried_temp = int(last_dried_temp) if last_dried_temp is not None else None
+    eff_last_dried_hours = round(float(last_dried_hours), 1) if last_dried_hours is not None else None
+
+    if dt_until is not None:
+        if dt_until > now:
+            is_drying = True
+            drying_remaining_sec = int(max(0, (dt_until - now).total_seconds()))
+        else:
+            # Expired drying timer auto-completes on read
+            if dt_dried is None or dt_until > dt_dried:
+                dt_dried = dt_until
+                eff_last_dried_at = dt_until.strftime("%Y-%m-%d %H:%M:%S")
+                if drying_target_temp is not None:
+                    eff_last_dried_temp = int(drying_target_temp)
+                if dt_started is not None and dt_until > dt_started:
+                    eff_last_dried_hours = round(max(0.1, min(72.0, (dt_until - dt_started).total_seconds() / 3600.0)), 1)
+            drying_started_at = None
+            drying_until = None
+            drying_target_temp = None
 
     days_since_dried: float | None = None
     if dt_dried is not None:
@@ -106,10 +153,19 @@ def evaluate_spool_drying(
 
     needs_drying = False
     status = "ok"
+    moisture_state = "dry"
     label_pl = "OK"
 
-    if interval_days <= 0:
+    if is_drying:
+        status = "drying"
+        moisture_state = "drying"
+        needs_drying = False
+        rem_txt = _format_remaining_hm(drying_remaining_sec)
+        temp_sfx = f" · {int(drying_target_temp)}°C" if drying_target_temp is not None else ""
+        label_pl = f"Suszenie ({rem_txt}{temp_sfx})" if is_pl else f"Drying ({rem_txt}{temp_sfx})"
+    elif interval_days <= 0:
         status = "disabled"
+        moisture_state = "dry"
         label_pl = "Przypomnienia wyłączone" if is_pl else "Reminders disabled"
     elif dt_dried is not None and days_since_dried is not None:
         days_int = int(days_since_dried)
@@ -124,17 +180,21 @@ def evaluate_spool_drying(
         if days_since_dried >= interval_days:
             if is_snoozed:
                 status = "snoozed"
+                moisture_state = "dry"
                 label_pl = f"Wyciszono (suszony {when_txt})" if is_pl else f"Snoozed (dried {when_txt})"
             else:
                 needs_drying = True
                 status = "due"
+                moisture_state = "wet"
                 label_pl = f"Wysusz filament! ({when_txt})" if is_pl else f"Dry filament! ({when_txt})"
         elif days_since_dried >= interval_days * 0.75:
             rem_days = max(1, round(interval_days - days_since_dried))
             status = "soon"
+            moisture_state = "soon"
             label_pl = f"Wkrótce wysusz (za ~{rem_days} dni)" if is_pl else f"Dry soon (~{rem_days}d)"
         else:
             status = "ok"
+            moisture_state = "dry"
             label_pl = f"Wysuszony ({when_txt})" if is_pl else f"Dried ({when_txt})"
     else:
         # Never dried in log yet
@@ -142,10 +202,12 @@ def evaluate_spool_drying(
         if preset["hygroscopic"]:
             if is_snoozed:
                 status = "snoozed"
+                moisture_state = "dry"
                 label_pl = "Wyciszono przypomnienie" if is_pl else "Reminder snoozed"
             else:
                 needs_drying = True
                 status = "due"
+                moisture_state = "wet"
                 if is_pl:
                     label_pl = (
                         f"Wysusz {material}! (otwarty AMS Lite)"
@@ -161,10 +223,12 @@ def evaluate_spool_drying(
         elif age_days >= interval_days:
             if is_snoozed:
                 status = "snoozed"
+                moisture_state = "dry"
                 label_pl = "Wyciszono przypomnienie" if is_pl else "Reminder snoozed"
             else:
                 needs_drying = True
                 status = "due"
+                moisture_state = "wet"
                 label_pl = (
                     f"Wysusz! (ponad {interval_days} dni od otwarcia)"
                     if is_pl
@@ -172,23 +236,32 @@ def evaluate_spool_drying(
                 )
         else:
             status = "never_ok"
+            moisture_state = "dry"
             label_pl = "Brak zapisu suszenia" if is_pl else "No drying record"
 
     return {
-        "last_dried_at": last_dried_at,
-        "last_dried_temp": int(last_dried_temp) if last_dried_temp is not None else None,
-        "last_dried_hours": round(float(last_dried_hours), 1) if last_dried_hours is not None else None,
+        "last_dried_at": eff_last_dried_at,
+        "last_dried_temp": eff_last_dried_temp,
+        "last_dried_hours": eff_last_dried_hours,
         "days_since_dried": days_since_dried,
         "interval_days": interval_days,
         "custom_interval_days": int(custom_interval) if custom_interval is not None else None,
         "hygroscopic": preset["hygroscopic"],
+        "hygroscopic_tier": preset.get("tier", "low"),
         "recommended_temp_c": preset["temp_c"],
         "recommended_hours": preset["hours"],
         "needs_drying": needs_drying,
         "status": status,
+        "moisture_state": moisture_state,
+        "is_drying": is_drying,
+        "drying_started_at": drying_started_at,
+        "drying_until": drying_until,
+        "drying_target_temp": int(drying_target_temp) if drying_target_temp is not None else None,
+        "drying_remaining_sec": drying_remaining_sec,
         "label": label_pl,
         "label_pl": label_pl,
     }
+
 
 
 def _send_windows_toast_sync(title: str, body: str, play_sound: bool = True) -> bool:

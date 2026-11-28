@@ -3148,3 +3148,141 @@ body.gamification-off [data-lane-id="xp_quests"] {
 .preflight-row.ok { border-color: rgba(74, 222, 128, 0.45); }
 .preflight-row.swap_needed { border-color: rgba(245, 158, 11, 0.55); }
 .preflight-row.shortage { border-color: rgba(248, 113, 113, 0.6); background: rgba(248, 113, 113, 0.08); }
+
+/* Cycle 2: 4-State Moisture Pills, Active Dryer Bar, Calibration Profile & Waste Strip */
+.dry-pill.dry {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+.dry-pill.drying {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+.dry-pill.wet {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.dry-pill.soon {
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.dryer-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.cal-summary-line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cal-fieldset {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.cal-fieldset summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.cal-fieldset summary::-webkit-details-marker {
+  display: none;
+}
+.cal-fieldset summary::after {
+  content: "▾";
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.cal-fieldset[open] summary::after {
+  content: "▴";
+}
+.cal-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 640px) {
+  .cal-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.waste-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--elev, rgba(255, 255, 255, 0.03));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.waste-kpi-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.waste-kpi-lbl {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.waste-kpi-val {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .waste-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.preflight-moisture-bar {
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  font-size: 0.8rem;
+  color: #fde68a;
+  line-height: 1.4;
+}
+

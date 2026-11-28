@@ -401,6 +401,84 @@ def _audit_pc_live(browser, base_url: str) -> list[str]:
                         if cur_val != "stable":
                             failures.append(f"[PC {lang} {vw}x{vh}] Switch back to Stable failed (val={cur_val})")
 
+            # Cycle 2 Live Regression Gate (PC EN 1366x768): Calibration + Dryer Timer + Waste Strips
+            if lang == "en" and vw == 1366:
+                c2_pc = page.evaluate(
+                    """async () => {
+                      const createResp = await fetch('/api/spools', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                          brand: 'Bambu Lab',
+                          material: 'PETG',
+                          subtype: 'HF',
+                          color_name: 'QA Cyan',
+                          color_hex: '#00aaff',
+                          label_weight: 1000,
+                          remaining_grams: 850,
+                          core_weight: 250,
+                          flow_ratio: 0.98,
+                          pa_k: 0.025,
+                          nozzle_temp: 240,
+                          bed_temp: 70
+                        })
+                      });
+                      const created = await createResp.json();
+                      const sid = created.id;
+                      const startResp = await fetch(`/api/spools/${sid}/dryer/start`, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ duration_hours: 4, temp_c: 65 })
+                      });
+                      const startedOk = startResp.ok;
+                      if (typeof loadDashboard === 'function') await loadDashboard();
+                      return { sid, createOk: createResp.ok, startedOk };
+                    }"""
+                )
+                page.wait_for_timeout(350)
+                if not c2_pc.get("createOk") or not c2_pc.get("startedOk"):
+                    failures.append(f"[PC EN C2] Failed to seed calibrated spool / start dryer: {c2_pc!r}")
+                else:
+                    sid = c2_pc["sid"]
+                    page.locator(".nav-tab[data-tab='spools']").first.click()
+                    page.wait_for_timeout(250)
+                    has_drying_pill = page.locator(".dry-pill.drying").count() > 0
+                    has_cal_line = page.locator(".cal-summary-line").count() > 0
+                    if not has_drying_pill:
+                        failures.append("[PC EN C2] Missing .dry-pill.drying on Spools tab after dryer/start")
+                    if not has_cal_line:
+                        failures.append("[PC EN C2] Missing .cal-summary-line on Spools tab for calibrated spool")
+                    # Open Dry Modal & check active banner
+                    page.evaluate(f"() => window.openDryModal && window.openDryModal({sid})")
+                    page.wait_for_timeout(250)
+                    dry_banner_hidden = page.locator("#dry-active-banner").evaluate("el => el.classList.contains('hidden')")
+                    if dry_banner_hidden:
+                        failures.append("[PC EN C2] #dry-active-banner stayed hidden for active drying spool")
+                    page.evaluate("() => { const m = document.getElementById('modal-dry'); if (m) m.classList.add('hidden'); }")
+                    # Open Edit Spool Modal & check calibration fields
+                    page.evaluate(f"async () => {{ if (window.openEditSpoolModal) await window.openEditSpoolModal({sid}); }}")
+                    page.wait_for_timeout(250)
+                    flow_val = page.locator("#spool-flow-ratio").input_value()
+                    if flow_val != "0.98":
+                        failures.append(f"[PC EN C2] #spool-flow-ratio expected '0.98', got {flow_val!r}")
+                    page.evaluate("() => { const m = document.getElementById('modal-spool'); if (m) m.classList.add('hidden'); }")
+                    # Stop dryer and check Prints & Analytics waste strips
+                    page.evaluate(
+                        f"async () => {{ await fetch('/api/spools/{sid}/dryer/stop', {{ method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify({{ complete: true }}) }}); }}"
+                    )
+                    page.locator(".nav-tab[data-tab='prints']").first.click()
+                    page.wait_for_timeout(300)
+                    prints_waste_len = page.locator("#prints-waste-strip .waste-kpi-cell").count()
+                    page.locator(".nav-tab[data-tab='maintenance']").first.click()
+                    page.wait_for_timeout(300)
+                    analytics_waste_len = page.locator("#analytics-waste-strip .waste-kpi-cell").count()
+                    if prints_waste_len != 4 or analytics_waste_len != 4:
+                        failures.append(
+                            f"[PC EN C2] Waste strips expected 4 KPI cells each (prints={prints_waste_len}, analytics={analytics_waste_len})"
+                        )
+                    else:
+                        print("[OK] PC EN C2: Calibration + Dryer Start/Stop + Waste KPI strips verified.")
+
             # HARD ZERO-POLISH-LEAK EN DOM ASSERTION
             if lang == "en":
                 dom_report = page.evaluate(DOM_AUDIT_JS)
@@ -450,16 +528,116 @@ def _audit_pc_live(browser, base_url: str) -> list[str]:
     rt_page.evaluate("async () => { if (window.applyLanguage) await window.applyLanguage('pl', true); }")
     rt_page.wait_for_timeout(400)
 
-    # Visit all 7 tabs in PL to populate Prints, ROI, Maintenance, Studio, and trigger Discovery/RPG/Recs
+    # Visit all 7 tabs in PL to populate Prints, ROI, Maintenance, Studio, and Discover Hub (#tab-models)
+    disc_pl_counts = {"depts": 0, "cats": 0}
     for tab in ["dashboard", "models", "studio", "spools", "prints", "maintenance", "settings"]:
         btn = rt_page.locator(f".nav-tab[data-tab='{tab}']")
         if btn.count() > 0:
             btn.first.click()
-            rt_page.wait_for_timeout(200)
+            if tab == "models":
+                try:
+                    rt_page.wait_for_function(
+                        "() => (document.querySelectorAll('#disc-depts-bar button').length > 0) && (document.querySelectorAll('#disc-categories-bar button').length > 0) && (document.querySelectorAll('#rec-lanes-bar button').length > 0)",
+                        timeout=10000,
+                    )
+                except Exception:
+                    pass
+                disc_pl_counts = rt_page.evaluate(
+                    "() => ({ depts: document.querySelectorAll('#disc-depts-bar button').length, cats: document.querySelectorAll('#disc-categories-bar button').length, recLanes: document.querySelectorAll('#rec-lanes-bar button').length })"
+                )
+            else:
+                rt_page.wait_for_timeout(200)
 
-    # Switch immediately to EN and wait for async fetches to settle / stale PL fetches to be discarded
+    if disc_pl_counts["depts"] == 0 or disc_pl_counts["cats"] == 0:
+        failures.append(
+            f"[PC PL DISCOVER HUB] Expected #disc-depts-bar and #disc-categories-bar to populate in PL, got {disc_pl_counts!r}"
+        )
+
+    # C2-R2/R3/R4 regression: switch to spools tab, open & close #modal-dry in PL, then switch PL -> EN
+    rt_page.locator(".nav-tab[data-tab='spools']").first.click()
+    rt_page.wait_for_timeout(200)
+    rt_page.evaluate(
+        """async () => {
+          const sp = (state.dashboard?.spools || [])[0];
+          if (sp && typeof window.openDryModal === 'function') {
+            await window.openDryModal(sp.id);
+            if (typeof closeModal === 'function') closeModal('modal-dry');
+          }
+        }"""
+    )
+    rt_page.wait_for_timeout(200)
+
+    # Switch immediately to EN and run full-DOM DOM_AUDIT_JS at 0ms AND 150ms (mid-flight)
     rt_page.locator("#sel-lang").select_option("en")
+    imm_dom_0ms = rt_page.evaluate(DOM_AUDIT_JS)
+    rt_page.wait_for_timeout(150)
+    imm_dom_150ms = rt_page.evaluate(DOM_AUDIT_JS)
+
+    disc_imm = rt_page.evaluate(
+        """() => {
+          const d = document.getElementById('disc-depts-bar');
+          const c = document.getElementById('disc-categories-bar');
+          const g = document.getElementById('disc-ideas-grid');
+          return {
+            deptsText: d ? d.textContent : '',
+            catsText: c ? c.textContent : '',
+            ideasText: g ? g.textContent : '',
+            deptsCount: d ? d.children.length : 0,
+            catsCount: c ? c.children.length : 0,
+          };
+        }"""
+    )
+    imm_disc_leaks = (
+        _find_polish_leaks_in_text(disc_imm["deptsText"])
+        + _find_polish_leaks_in_text(disc_imm["catsText"])
+        + _find_polish_leaks_in_text(disc_imm["ideasText"])
+    )
+    if imm_disc_leaks:
+        failures.append(
+            f"[PC PL->EN IMMEDIATE DISCOVER BAR LEAK] hits={imm_disc_leaks!r} state={disc_imm!r}"
+        )
+    for label, imm_rep in (("0ms", imm_dom_0ms), ("150ms", imm_dom_150ms)):
+        for lk in imm_rep["diacriticLeaks"][:15]:
+            failures.append(f"[PC PL->EN IMMEDIATE {label} DIACRITIC LEAK] {lk['source']}: {lk['text']!r}")
+        for lk in imm_rep["wordLeaks"][:15]:
+            failures.append(f"[PC PL->EN IMMEDIATE {label} WORD LEAK] {lk['source']}: {lk['text']!r}")
+
+    # Wait for async fetches to settle / stale PL fetches to be discarded, then re-verify Discover bars + ENTIRE DOM
     rt_page.wait_for_timeout(3500)
+    disc_settled = rt_page.evaluate(
+        """() => {
+          const d = document.getElementById('disc-depts-bar');
+          const c = document.getElementById('disc-categories-bar');
+          return {
+            deptsText: d ? d.textContent : '',
+            catsText: c ? c.textContent : '',
+            deptsCount: d ? d.children.length : 0,
+            catsCount: c ? c.children.length : 0,
+          };
+        }"""
+    )
+    settled_disc_leaks = _find_polish_leaks_in_text(disc_settled["deptsText"]) + _find_polish_leaks_in_text(disc_settled["catsText"])
+    c2_pc_rt = rt_page.evaluate(DOM_AUDIT_JS)
+    if settled_disc_leaks:
+        failures.append(
+            f"[PC PL->EN SETTLED DISCOVER BAR LEAK] hits={settled_disc_leaks!r} state={disc_settled!r}"
+        )
+    if c2_pc_rt["diacriticLeaks"] or c2_pc_rt["wordLeaks"]:
+        for lk in (c2_pc_rt["diacriticLeaks"] + c2_pc_rt["wordLeaks"])[:10]:
+            failures.append(f"[PC PL->EN DRY/DISCOVER LEAK] {lk['source']}: {lk['text']!r}")
+    imm_any_leaks = (
+        imm_dom_0ms["diacriticLeaks"]
+        or imm_dom_0ms["wordLeaks"]
+        or imm_dom_150ms["diacriticLeaks"]
+        or imm_dom_150ms["wordLeaks"]
+    )
+    if not (imm_disc_leaks or imm_any_leaks or settled_disc_leaks or c2_pc_rt["diacriticLeaks"] or c2_pc_rt["wordLeaks"]):
+        print(
+            f"[OK] PC PL->EN C2-R4 regression: Discover Hub PL populated "
+            f"(depts={disc_pl_counts['depts']}, cats={disc_pl_counts['cats']}, recLanes={disc_pl_counts.get('recLanes', 0)}) -> "
+            f"EN immediate 0ms/150ms (0 leaks, elems={imm_dom_0ms['totalElements']}/{imm_dom_150ms['totalElements']}) & settled "
+            f"(depts={disc_settled['deptsCount']}, cats={disc_settled['catsCount']}, 0 Polish leaks)."
+        )
 
     # Seed an unpaid client order (backend default status: "wycenione") to verify EN status localization
     order_req = urllib.request.Request(
@@ -732,6 +910,68 @@ def _audit_android_live(browser, base_url: str) -> list[str]:
             page.evaluate("() => { if (typeof closeSettingsModal === 'function') closeSettingsModal(); }")
             page.wait_for_timeout(150)
 
+            # Cycle 2 Live Regression Gate (Android EN 412x915): Calibration + Dryer Sheet + se-hdr Leak + Waste Strip
+            if lang == "en":
+                c2_and = page.evaluate(
+                    """() => {
+                      const untilIso = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+                      if (!Array.isArray(store.spools)) store.spools = [];
+                      const sid = 9991;
+                      store.spools = store.spools.filter(s => Number(s.id) !== sid);
+                      store.spools.push({
+                        id: sid,
+                        brand: 'Bambu Lab',
+                        material: 'PETG',
+                        subtype: 'HF',
+                        color_name: 'QA Blue',
+                        color_hex: '#00AAFF',
+                        hex: '#00AAFF',
+                        label_weight: 1000,
+                        weight_used: 200,
+                        remaining_g: 800,
+                        core_weight: 250,
+                        flow_ratio: 0.98,
+                        pa_k: 0.025,
+                        nozzle_temp: 240,
+                        bed_temp: 70,
+                        drying_until: untilIso,
+                        drying: { is_drying: true, moisture_state: 'drying', drying_until: untilIso, drying_target_temp: 65 }
+                      });
+                      renderAll();
+                      mobTab('spools');
+                      const hasDryBadge = !!document.querySelector('.dry-badge.drying');
+                      const hasCalLine = !!document.querySelector('.cal-line-mob');
+                      openSpoolSheet(sid);
+                      const activeBarVisible = !document.getElementById('sm-dryer-active-bar')?.classList.contains('hidden');
+                      openSpoolEditorModal(sid);
+                      const seHdr = (document.getElementById('se-hdr')?.textContent || '').trim();
+                      const seFlow = document.getElementById('se-flow-ratio')?.value || '';
+                      closeSpoolEditorModal();
+                      mobTab('cfg');
+                      const wasteCells = document.querySelectorAll('#mob-waste-strip .waste-cell-mob').length;
+                      const ov = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+                      return { hasDryBadge, hasCalLine, activeBarVisible, seHdr, seFlow, wasteCells, ov };
+                    }"""
+                )
+                page.wait_for_timeout(150)
+                max_overflow = max(max_overflow, int(c2_and.get("ov") or 0))
+                if not c2_and.get("hasDryBadge"):
+                    failures.append("[ANDROID EN C2] Missing .dry-badge.drying on Spools tab")
+                if not c2_and.get("hasCalLine"):
+                    failures.append("[ANDROID EN C2] Missing .cal-line-mob on Spools tab")
+                if not c2_and.get("activeBarVisible"):
+                    failures.append("[ANDROID EN C2] #sm-dryer-active-bar not visible for active drying spool")
+                if "Edycja" in c2_and.get("seHdr", "") or "Nowa szpula" in c2_and.get("seHdr", ""):
+                    failures.append(f"[ANDROID EN C2 LEAK] #se-hdr leaked Polish: {c2_and.get('seHdr')!r}")
+                if c2_and.get("seFlow") != "0.98":
+                    failures.append(f"[ANDROID EN C2] #se-flow-ratio expected '0.98', got {c2_and.get('seFlow')!r}")
+                if c2_and.get("wasteCells") != 4:
+                    failures.append(f"[ANDROID EN C2] #mob-waste-strip expected 4 cells, got {c2_and.get('wasteCells')}")
+                if int(c2_and.get("ov") or 0) > 0:
+                    failures.append(f"[ANDROID EN C2 OVERFLOW] +{c2_and.get('ov')}px")
+                else:
+                    print("[OK] Android EN C2: Calibration + Dryer Sheet + se-hdr EN + Waste Strip (0px overflow) verified.")
+
             if lang == "en":
                 dom_report = page.evaluate(DOM_AUDIT_JS)
                 d_leaks = dom_report["diacriticLeaks"]
@@ -785,10 +1025,21 @@ def _audit_android_live(browser, base_url: str) -> list[str]:
         rt_page.wait_for_timeout(300)
         rt_page.evaluate("() => mobTab('cfg')")
         rt_page.wait_for_timeout(250)
-        # AND-2 regression: PL -> populate store.pending_ops -> renderAll -> clear -> renderAll -> EN
+        # AND-2 + C2-R2 regression: PL -> pending_ops + open/close #spool-modal -> EN
         and2_res = rt_page.evaluate(
             """() => {
               if (typeof setMobLang === 'function') setMobLang('pl');
+              if (!Array.isArray(store.spools) || !store.spools.length) {
+                store.spools = [{
+                  id: 901, brand: 'Bambu Lab', material: 'PETG', color_name: 'Orange',
+                  hex: '#F97316', label_weight: 1000, core_weight: 250, weight_used: 180,
+                  remaining_g: 820, drying: { moisture_state: 'dry', is_drying: false }
+                }];
+              }
+              if (typeof openSpoolSheet === 'function') {
+                openSpoolSheet(store.spools[0].id);
+                if (typeof closeSpoolSheet === 'function') closeSpoolSheet();
+              }
               store.pending_ops = [{ kind: 'qa_and2_test' }];
               renderAll();
               const bannerPl = (document.getElementById('pending-ops-banner')?.textContent || '').trim();
@@ -797,10 +1048,18 @@ def _audit_android_live(browser, base_url: str) -> list[str]:
               if (typeof setMobLang === 'function') setMobLang('en');
               const bannerEn = document.getElementById('pending-ops-banner')?.textContent ?? '';
               const bannerHidden = !!document.getElementById('pending-ops-banner')?.classList.contains('hidden');
-              return { bannerPl, bannerEn, bannerHidden };
+              const smSubEn = (document.getElementById('sm-sub')?.textContent || '').trim();
+              const smSlotsEn = (document.getElementById('sm-slot-btns')?.textContent || '').trim();
+              return { bannerPl, bannerEn, bannerHidden, smSubEn, smSlotsEn };
             }"""
         )
         rt_page.wait_for_timeout(1500)
+        if and2_res.get("smSubEn") or and2_res.get("smSlotsEn"):
+            failures.append(
+                f"[ANDROID C2-R2 LEAK] hidden #spool-modal not cleared on PL->EN: {and2_res!r}"
+            )
+        else:
+            print("[OK] Android C2-R2 regression: hidden #spool-modal cleared on PL->EN (0 stale text).")
         if not and2_res.get("bannerPl"):
             failures.append("[ANDROID AND-2] Expected non-empty PL #pending-ops-banner when pending_ops populated")
         if and2_res.get("bannerEn") != "" or not and2_res.get("bannerHidden"):

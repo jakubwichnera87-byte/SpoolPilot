@@ -118,6 +118,17 @@
     .empty-mob-box { text-align: center; padding: 16px 12px; background: rgba(10,14,19,0.45); border: 1px dashed var(--border); border-radius: 12px; }
     body.gamif-off .gamif-ui, body.gamif-off .xp-pill { display: none !important; }
     .forecast-strip { margin-top: 4px; padding: 4px 7px; border-radius: 7px; font-size: 0.69rem; font-weight: 700; display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; background: rgba(15,23,42,0.72); border: 1px solid var(--border); }
+    .dry-badge { display: inline-flex; align-items: center; font-size: 0.65rem; font-weight: 700; padding: 2px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+    .dry-badge.dry { background: rgba(34,197,94,0.14); color: #4ade80; border: 1px solid rgba(34,197,94,0.3); }
+    .dry-badge.drying { background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+    .dry-badge.soon { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.32); }
+    .dry-badge.wet { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
+    .cal-line-mob { font-size: 0.69rem; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dryer-active-mob { margin-top: 8px; padding: 8px 9px; border-radius: 9px; background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.32); font-variant-numeric: tabular-nums; }
+    .waste-strip-mob { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    .waste-cell-mob { min-width: 0; }
+    .waste-cell-mob .wl { font-size: 0.62rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .waste-cell-mob .wv { font-size: 0.78rem; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .forecast-strip.order_now { border-color: rgba(239,68,68,0.65); background: rgba(239,68,68,0.14); color: #fecaca; }
     .forecast-strip.order_soon { border-color: rgba(245,158,11,0.6); background: rgba(245,158,11,0.13); color: #fde68a; }
     .forecast-strip.ok { border-color: rgba(0,174,66,0.45); color: #bbf7d0; }
@@ -820,6 +831,7 @@
           <div class="kpi"><div class="muted" data-i18n="kpi_used">Used</div><div class="kpi-v" id="hist-kpi-kg" style="font-size:0.95rem">0.0 kg</div></div>
           <div class="kpi"><div class="muted" data-i18n="kpi_cost">Cost + kWh</div><div class="kpi-v" id="hist-kpi-cost" style="color:#7dd3fc;font-size:0.95rem">0</div></div>
         </div>
+        <div id="mob-waste-strip" class="waste-strip-mob"></div>
         <div id="mob-chart-bars" class="barchart"></div>
       </div>
 
@@ -905,6 +917,16 @@
           <strong data-i18n="dry_hdr">Filament Drying</strong>
           <button class="btn btn-sm btn-w" id="sm-btn-snooze" onclick="snoozeSpoolDrying3Days()" data-i18n="btn_snooze_3d">Snooze 3 days</button>
         </div>
+        <div id="sm-dryer-active-bar" class="dryer-active-mob hidden">
+          <div class="row" style="margin-bottom:6px">
+            <strong id="sm-dryer-active-lbl" style="font-size:0.78rem;color:#7dd3fc">Drying</strong>
+            <span id="sm-dryer-active-temp" class="muted"></span>
+          </div>
+          <div class="grid2">
+            <button class="btn btn-sm btn-p" onclick="stopSpoolDryerMobile(true)" data-i18n="btn_stop_dryer">Stop &amp; Complete</button>
+            <button class="btn btn-sm" onclick="stopSpoolDryerMobile(false)" data-i18n="btn_cancel_timer">Cancel Timer</button>
+          </div>
+        </div>
         <div class="chips" style="margin-top:7px">
           <button class="pill-tab" onclick="setDryFormHours(4)">4h</button>
           <button class="pill-tab" onclick="setDryFormHours(6)">6h</button>
@@ -912,10 +934,13 @@
           <button class="pill-tab" onclick="setDryFormHours(12)">12h</button>
         </div>
         <div class="grid2" style="margin-top:7px">
-          <label class="muted"><span data-i18n="lbl_hours">Time (h)</span><input id="sm-dry-hrs" type="number" step="0.5" value="8" class="inp" style="margin-bottom:0" /></label>
-          <label class="muted"><span data-i18n="lbl_temp_c">Temperature (°C)</span><input id="sm-dry-temp" type="number" value="65" class="inp" style="margin-bottom:0" /></label>
+          <label class="muted"><span data-i18n="lbl_hours">Time (h)</span><input id="sm-dry-hrs" type="number" step="0.25" min="0.25" max="72" value="8" class="inp" style="margin-bottom:0" /></label>
+          <label class="muted"><span data-i18n="lbl_temp_c">Temperature (°C)</span><input id="sm-dry-temp" type="number" min="30" max="150" value="65" class="inp" style="margin-bottom:0" /></label>
         </div>
-        <button class="btn btn-p" style="width:100%;margin-top:8px" onclick="submitSpoolDryForm()" data-i18n="btn_log_dry">Log Spool Drying</button>
+        <div class="grid2" style="margin-top:8px">
+          <button class="btn btn-c" onclick="startSpoolDryerMobile()" data-i18n="btn_start_dryer">Start Dryer</button>
+          <button class="btn btn-p" onclick="submitSpoolDryForm()" data-i18n="btn_log_dry">Log Spool Drying</button>
+        </div>
       </div>
 
       <!-- MULTI-AMS ASSIGNMENT -->
@@ -998,6 +1023,19 @@
         <label class="muted"><span data-i18n="lbl_tare_w">Empty spool tare (g)</span><input id="se-tare-w" type="number" value="250" class="inp" /></label>
         <label class="muted"><span data-i18n="lbl_spool_price">Spool price (/kg)</span><input id="se-cost-kg" type="number" step="1" value="65" class="inp" /></label>
       </div>
+      <details id="se-cal-details" class="adv-details" style="margin-bottom:8px">
+        <summary data-i18n="cal_hdr">Calibration Profile (Optional)</summary>
+        <div class="adv-details-body">
+          <div class="grid2">
+            <label class="muted"><span data-i18n="cal_flow">Flow Ratio</span><input id="se-flow-ratio" type="number" step="0.005" min="0.5" max="1.5" placeholder="0.98" class="inp" /></label>
+            <label class="muted"><span data-i18n="cal_pa_k">PA K-Factor</span><input id="se-pa-k" type="number" step="0.001" min="0" max="2" placeholder="0.025" class="inp" /></label>
+          </div>
+          <div class="grid2">
+            <label class="muted"><span data-i18n="cal_nozzle">Nozzle (°C)</span><input id="se-nozzle-temp" type="number" step="1" min="150" max="500" placeholder="220" class="inp" style="margin-bottom:0" /></label>
+            <label class="muted"><span data-i18n="cal_bed">Bed (°C)</span><input id="se-bed-temp" type="number" step="1" min="0" max="200" placeholder="60" class="inp" style="margin-bottom:0" /></label>
+          </div>
+        </div>
+      </details>
       <label class="muted"><span data-i18n="lbl_notes">Notes (e.g. print temp, batch, vacuum bag)</span><input id="se-notes" class="inp" data-i18n-ph="ph_notes" placeholder="Optional notes…" /></label>
 
       <button class="btn btn-p btn-lg" style="width:100%;margin-top:4px" onclick="saveSpoolFromEditor()" data-i18n="btn_save_spool">Save Spool</button>
@@ -1988,7 +2026,12 @@
         sec_upd_hdr: "5. Aktualizacje & Kanał Wydań", lbl_upd_channel: "Kanał wydań",
         opt_ch_stable: "Stable (Zalecany)", opt_ch_alpha: "Alpha (Pre-release)",
         upd_ch_hint: "Stable otrzymuje oficjalne wydania. Alpha otrzymuje testowe kompilacje z auto-alpha.",
-        btn_check_upd: "Sprawdź aktualizacje", btn_switch_stable: "Wróć do kanału Stable", btn_save_all: "Zapisz ustawienia i połącz"
+        btn_check_upd: "Sprawdź aktualizacje", btn_switch_stable: "Wróć do kanału Stable", btn_save_all: "Zapisz ustawienia i połącz",
+        se_edit_hdr: "Edycja szpuli #{id}",
+        dry_state_dry: "Suchy", dry_state_drying: "Suszenie", dry_state_soon: "Wkrótce wysusz", dry_state_wet: "Wilgotny",
+        btn_start_dryer: "Uruchom suszarkę", btn_stop_dryer: "Zatrzymaj i zapisz", btn_cancel_timer: "Anuluj timer",
+        cal_hdr: "Profil kalibracji (opcjonalnie)", cal_flow: "Flow Ratio", cal_pa_k: "PA K-Factor", cal_nozzle: "Dysza (°C)", cal_bed: "Stół (°C)",
+        waste_purge: "Purge", waste_scrap: "Nieudane", waste_pct: "Odpady %", waste_cost: "Koszt odp."
       },
       en: {
         hdr_sub: "Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE",
@@ -2119,7 +2162,12 @@
         sec_upd_hdr: "5. Updates & Release Channel", lbl_upd_channel: "Release Channel",
         opt_ch_stable: "Stable (Recommended)", opt_ch_alpha: "Alpha (Pre-release)",
         upd_ch_hint: "Stable receives official tested releases. Alpha receives rolling pre-release builds from auto-alpha.",
-        btn_check_upd: "Check for Updates", btn_switch_stable: "Switch back to Stable", btn_save_all: "Save All Settings & Connect"
+        btn_check_upd: "Check for Updates", btn_switch_stable: "Switch back to Stable", btn_save_all: "Save All Settings & Connect",
+        se_edit_hdr: "Edit Spool #{id}",
+        dry_state_dry: "Dry", dry_state_drying: "Drying", dry_state_soon: "Dry Soon", dry_state_wet: "Wet",
+        btn_start_dryer: "Start Dryer", btn_stop_dryer: "Stop & Complete", btn_cancel_timer: "Cancel Timer",
+        cal_hdr: "Calibration Profile (Optional)", cal_flow: "Flow Ratio", cal_pa_k: "PA K-Factor", cal_nozzle: "Nozzle (°C)", cal_bed: "Bed (°C)",
+        waste_purge: "Purge", waste_scrap: "Scrap", waste_pct: "Waste %", waste_cost: "Scrap Cost"
       },
       de: {
         hdr_sub: "360°-Ökosystem (WLAN + 4G/5G LTE + Multi-AMS + NFC)",
@@ -2599,6 +2647,21 @@
       } else {
         const mRes = document.getElementById("m-results");
         if (mRes && !mRes.querySelector(".mcard")) mRes.innerHTML = "";
+      }
+      const spModal = document.getElementById("spool-modal");
+      if (spModal) {
+        if (!spModal.classList.contains("hidden") && typeof activeSpoolModalId !== "undefined" && activeSpoolModalId) {
+          openSpoolSheet(activeSpoolModalId);
+        } else {
+          const smSub = document.getElementById("sm-sub");
+          if (smSub) smSub.textContent = "";
+          const smSlots = document.getElementById("sm-slot-btns");
+          if (smSlots) smSlots.innerHTML = "";
+          const smDryLbl = document.getElementById("sm-dryer-active-lbl");
+          if (smDryLbl) smDryLbl.textContent = tM("dry_state_drying");
+          const smDryTemp = document.getElementById("sm-dryer-active-temp");
+          if (smDryTemp) smDryTemp.textContent = "";
+        }
       }
     }
 
@@ -3802,29 +3865,85 @@
       c.addEventListener("touchend", () => { touching = false; });
     })();
 
-    // --- Fixed Drying Evaluation (Respects `snoozed` & `drying_snoozed_until`!) ---
+    function fmtMobDryRem(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+      if (m > 0) return `${m}m`;
+      return s > 0 ? "<1m" : "0m";
+    }
+
+    function parseMobUtcMs(iso) {
+      if (!iso) return NaN;
+      const raw = String(iso).trim().replace(" ", "T");
+      const hasTz = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw);
+      return new Date(hasTz ? raw : `${raw}Z`).getTime();
+    }
+
+    function buildMobCalLine(sp) {
+      if (!sp) return "";
+      const parts = [];
+      if (sp.flow_ratio !== null && sp.flow_ratio !== undefined && sp.flow_ratio !== "") parts.push(`Flow ${Number(sp.flow_ratio).toFixed(2)}`);
+      if (sp.pa_k !== null && sp.pa_k !== undefined && sp.pa_k !== "") parts.push(`K ${Number(sp.pa_k).toFixed(3)}`);
+      const noz = sp.nozzle_temp ?? sp.nozzle_temp_opt;
+      const bed = sp.bed_temp ?? sp.bed_temp_opt;
+      if (noz != null && bed != null) parts.push(`${Number(noz)}/${Number(bed)}°C`);
+      else if (noz != null) parts.push(`${Number(noz)}°C`);
+      else if (bed != null) parts.push(`Bed ${Number(bed)}°C`);
+      return parts.join(" · ");
+    }
+
+    // --- 4-State Moisture & 3-Tier Hygroscopic Decay (3d PA/TPU, 7d PETG/ABS/ASA/PC, 30d PLA) ---
     function evalDrying(sp) {
-      if (!sp) return { due: false, lbl: "OK" };
-      const snoozeIso = sp.drying_snoozed_until || sp.drying?.snoozed_until;
-      if (snoozeIso) {
-        const untilMs = new Date(String(snoozeIso).replace(" ", "T")).getTime();
+      if (!sp) return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
+      const untilIso = sp.drying?.drying_until || sp.drying_until;
+      if (untilIso) {
+        const untilMs = parseMobUtcMs(untilIso);
         if (Number.isFinite(untilMs) && untilMs > Date.now()) {
-          return { due: false, snoozed: true, lbl: tM("dry_snoozed") };
+          const remSec = Math.max(0, Math.floor((untilMs - Date.now()) / 1000));
+          return {
+            state: "drying",
+            due: false,
+            isDrying: true,
+            remainingSec: remSec,
+            targetTemp: sp.drying?.drying_target_temp || sp.drying_target_temp || getRecommendedDryTemp(sp.material),
+            lbl: `${tM("dry_state_drying")} ${fmtMobDryRem(remSec)}`
+          };
         }
       }
-      if (sp.drying?.status === "snoozed" || sp.drying?.needs_drying === false && sp.drying?.status === "snoozed") {
-        return { due: false, snoozed: true, lbl: tM("dry_snoozed") };
+      const snoozeIso = sp.drying_snoozed_until || sp.drying?.snoozed_until;
+      if (snoozeIso) {
+        const untilMs = parseMobUtcMs(snoozeIso);
+        if (Number.isFinite(untilMs) && untilMs > Date.now()) {
+          return { state: "dry", due: false, snoozed: true, isDrying: false, lbl: tM("dry_snoozed") };
+        }
+      }
+      if (sp.drying?.status === "snoozed") {
+        return { state: "dry", due: false, snoozed: true, isDrying: false, lbl: tM("dry_snoozed") };
       }
 
       const matUp = String(sp.material || "").toUpperCase();
-      const hygr = ["PETG", "TPU", "PA", "PAHT", "PA6", "PPA", "ASA", "ABS", "PVA", "PC", "PET"].some(x => matUp.includes(x));
-      const daysLim = sp.dry_interval_days ?? sp.drying?.custom_interval_days ?? (hygr ? (store.settings.dry_days_petg_tpu || 14) : (store.settings.dry_days_pla || 30));
-      if (Number(daysLim) === 0) return { due: false, lbl: "OK" };
+      const tierHigh = ["PA", "NYLON", "PA-CF", "PAHT", "PA6", "PPA", "TPU", "PVA", "BVOH"].some(x => matUp.includes(x));
+      const tierMed = !tierHigh && ["PETG", "PET-G", "PCTG", "ABS", "ASA", "PC"].some(x => matUp.includes(x));
+      const defaultDays = tierHigh
+        ? Number(store.settings?.dry_days_pa_tpu || 3)
+        : tierMed
+        ? Number(store.settings?.dry_days_petg_abs || 7)
+        : Number(store.settings?.dry_days_pla || 30);
+      const customLim = sp.dry_interval_days ?? sp.drying?.custom_interval_days;
+      const daysLim = customLim !== null && customLim !== undefined ? Number(customLim) : defaultDays;
+      if (daysLim === 0) return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
+
       const lastIso = sp.drying?.last_dried_at || sp.last_dried_at;
-      if (!lastIso) return hygr ? { due: true, lbl: tM("dry_now", { mat: sp.material || "" }) } : { due: false, lbl: "OK" };
-      const diffDays = (Date.now() - new Date(String(lastIso).replace(" ", "T")).getTime()) / 86400000;
-      if (diffDays >= daysLim) return { due: true, lbl: tM("dry_due_days", { d: Math.floor(diffDays) }) };
-      return { due: false, lbl: tM("dried_ago", { d: Math.max(0, Math.floor(diffDays)) }) };
+      if (!lastIso) {
+        if (tierHigh || tierMed) return { state: "wet", due: true, isDrying: false, lbl: tM("dry_state_wet") };
+        return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
+      }
+      const diffDays = (Date.now() - parseMobUtcMs(lastIso)) / 86400000;
+      if (diffDays >= daysLim) return { state: "wet", due: true, isDrying: false, lbl: tM("dry_state_wet") };
+      if (diffDays >= daysLim * 0.8) return { state: "soon", due: false, isDrying: false, lbl: tM("dry_state_soon") };
+      return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
     }
 
     function getRecommendedDryTemp(mat) {
@@ -4174,6 +4293,7 @@
         const costKg = Number(sp.cost_per_kg || sp.effective_cost_per_kg || store.settings?.default_cost_per_kg || 65);
         const valLeft = ((rem / 1000) * costKg).toFixed(1);
         const dr = evalDrying(sp);
+        const calTxt = buildMobCalLine(sp);
         const inAms = getEffectiveSlots().find(s => Number(s.spool_id) === idNum);
         const slotTag = inAms ? `<span class="badge info">${escM(formatSlotDisplayTitle(inAms))}</span>` : "";
         const qInfo = Number(sp.reserved_queue_g) > 0 ? ` (${escM(tM("in_queue_lbl"))}: -${Number(sp.reserved_queue_g).toFixed(0)}g)` : "";
@@ -4185,7 +4305,11 @@
               ${slotTag}
             </div>
             <div class="muted">${escM(sp.color_name)} • <strong style="color:${rem < lowThr ? '#fcd34d' : '#4ade80'}">${rem.toFixed(0)} g</strong> (${pct}% • ~${valLeft} ${escM(cur)})${qInfo}</div>
-            <div class="muted">${dr.due ? "💧" : (dr.snoozed ? "" : "🔥")} ${escM(dr.lbl)}${sp.notes ? " • 📝 " + escM(sp.notes) : ""}</div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px">
+              <span class="dry-badge ${escM(dr.state || 'dry')}">${escM(dr.lbl)}</span>
+              ${sp.notes ? `<span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(sp.notes)}</span>` : ""}
+            </div>
+            ${calTxt ? `<div class="cal-line-mob">${escM(calTxt)}</div>` : ""}
             ${buildMobSpoolForecastStrip(sp)}
           </div>
           <div style="display:flex;flex-direction:column;gap:4px">
@@ -4224,7 +4348,7 @@
       closeSpoolSheet();
       const sp = spoolId ? (store.spools || []).find(s => Number(s.id) === Number(spoolId)) : null;
       document.getElementById("se-id").value = sp ? String(sp.id) : "";
-      document.getElementById("se-hdr").textContent = sp ? `✏️ Edycja szpuli #${sp.id}` : "➕ Nowa szpula filamentu";
+      document.getElementById("se-hdr").textContent = sp ? tM("se_edit_hdr", { id: sp.id }) : tM("se_new_hdr");
       document.getElementById("se-brand").value = sp ? (sp.brand || "Bambu Lab") : "Bambu Lab";
       document.getElementById("se-mat").value = sp && ["PLA","PLA-CF","PETG","TPU","ASA","ABS","PA","PC"].includes(String(sp.material || "").toUpperCase()) ? String(sp.material).toUpperCase() : "PLA";
       document.getElementById("se-subtype").value = sp ? (sp.subtype || "") : "Basic";
@@ -4241,6 +4365,16 @@
       document.getElementById("se-rem-w").value = Number(remW.toFixed(1));
       document.getElementById("se-tare-w").value = sp ? Number(sp.core_weight ?? 250) : 250;
       document.getElementById("se-cost-kg").value = sp ? Number(sp.cost_per_kg || sp.effective_cost_per_kg || store.settings?.default_cost_per_kg || 65) : Number(store.settings?.default_cost_per_kg || 65);
+      const fEl = document.getElementById("se-flow-ratio");
+      const kEl = document.getElementById("se-pa-k");
+      const nEl = document.getElementById("se-nozzle-temp");
+      const bEl = document.getElementById("se-bed-temp");
+      if (fEl) fEl.value = sp && sp.flow_ratio != null ? sp.flow_ratio : "";
+      if (kEl) kEl.value = sp && sp.pa_k != null ? sp.pa_k : "";
+      if (nEl) nEl.value = sp && (sp.nozzle_temp ?? sp.nozzle_temp_opt) != null ? (sp.nozzle_temp ?? sp.nozzle_temp_opt) : "";
+      if (bEl) bEl.value = sp && (sp.bed_temp ?? sp.bed_temp_opt) != null ? (sp.bed_temp ?? sp.bed_temp_opt) : "";
+      const calDet = document.getElementById("se-cal-details");
+      if (calDet) calDet.open = Boolean(sp && (sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null));
       document.getElementById("se-notes").value = sp ? (sp.notes || "") : "";
       document.getElementById("se-existing-actions").classList.toggle("hidden", !sp);
       document.getElementById("spool-edit-modal").classList.remove("hidden");
@@ -4268,6 +4402,16 @@
       const weightUsed = Number(Math.max(0, labelW - remW).toFixed(2));
       const coreW = Math.max(0, Number(document.getElementById("se-tare-w").value ?? 250));
       const costKg = Math.max(1, Number(document.getElementById("se-cost-kg").value || 65));
+      const parseOptCal = (id, isInt) => {
+        const raw = (document.getElementById(id)?.value || "").trim();
+        if (raw === "") return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? (isInt ? Math.round(n) : n) : null;
+      };
+      const flowRatio = parseOptCal("se-flow-ratio", false);
+      const paK = parseOptCal("se-pa-k", false);
+      const nozzleTemp = parseOptCal("se-nozzle-temp", true);
+      const bedTemp = parseOptCal("se-bed-temp", true);
       const notes = document.getElementById("se-notes").value.trim();
       return {
         brand,
@@ -4283,6 +4427,10 @@
         remaining_grams: remW,
         remaining_g: remW,
         cost_per_kg: costKg,
+        flow_ratio: flowRatio,
+        pa_k: paK,
+        nozzle_temp: nozzleTemp,
+        bed_temp: bedTemp,
         notes
       };
     }
@@ -4403,9 +4551,18 @@
       document.getElementById("sm-weigh-tare").value = Math.round(tareW);
       updateLiveWeighNet();
 
-      // Populate drying inputs
+      // Populate drying inputs & active dryer bar
+      const dr = evalDrying(sp);
+      const actBar = document.getElementById("sm-dryer-active-bar");
+      if (actBar) {
+        actBar.classList.toggle("hidden", !dr.isDrying);
+        if (dr.isDrying) {
+          document.getElementById("sm-dryer-active-lbl").textContent = dr.lbl;
+          document.getElementById("sm-dryer-active-temp").textContent = `${dr.targetTemp || getRecommendedDryTemp(sp.material)}°C`;
+        }
+      }
       document.getElementById("sm-dry-hrs").value = sp.drying?.recommended_hours || 8;
-      document.getElementById("sm-dry-temp").value = getRecommendedDryTemp(sp.material);
+      document.getElementById("sm-dry-temp").value = sp.drying?.drying_target_temp || getRecommendedDryTemp(sp.material);
 
       document.getElementById("sm-btn-nfc").onclick = () => {
         if (!Bridge.isNfcSupported()) { alert(isMobPl() ? "Włącz moduł NFC w ustawieniach systemu Android." : "Enable NFC in Android system settings."); return; }
@@ -4468,15 +4625,19 @@
     function submitSpoolDryForm() {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
-      const hrs = Math.max(0.5, Number(document.getElementById("sm-dry-hrs").value || 8));
-      const temp = Math.max(35, Number(document.getElementById("sm-dry-temp").value || 60));
+      const hrs = Math.max(0.25, Math.min(72, Number(document.getElementById("sm-dry-hrs").value || 8)));
+      const temp = Math.max(30, Math.min(150, Math.round(Number(document.getElementById("sm-dry-temp").value || 60))));
       const nowIso = new Date().toISOString().slice(0, 19).replace("T", " ");
       sp.last_dried_at = nowIso;
       sp.last_dried_hours = hrs;
       sp.drying_snoozed_until = null;
+      sp.drying_until = null;
       if (sp.drying) {
         sp.drying.last_dried_at = nowIso;
         sp.drying.status = "ok";
+        sp.drying.moisture_state = "dry";
+        sp.drying.is_drying = false;
+        sp.drying.drying_until = null;
         sp.drying.needs_drying = false;
       }
       persist();
@@ -4488,6 +4649,69 @@
         isMobPl() ? "Zapisano suszenie" : "Drying logged",
         isMobPl() ? `#${sp.id} ${sp.material}: ${hrs}h w ${temp}°C` : `#${sp.id} ${sp.material}: ${hrs}h at ${temp}°C`
       );
+    }
+
+    async function startSpoolDryerMobile() {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
+      if (!sp) return;
+      const hrs = Math.max(0.25, Math.min(72, Number(document.getElementById("sm-dry-hrs").value || 6)));
+      const temp = Math.max(30, Math.min(150, Math.round(Number(document.getElementById("sm-dry-temp").value || getRecommendedDryTemp(sp.material)))));
+      const nowMs = Date.now();
+      const startedIso = new Date(nowMs).toISOString().slice(0, 19).replace("T", " ");
+      const untilIso = new Date(nowMs + hrs * 3600000).toISOString().slice(0, 19).replace("T", " ");
+      sp.drying_started_at = startedIso;
+      sp.drying_until = untilIso;
+      sp.drying_target_temp = temp;
+      sp.drying_snoozed_until = null;
+      if (!sp.drying) sp.drying = {};
+      sp.drying.status = "drying";
+      sp.drying.moisture_state = "drying";
+      sp.drying.is_drying = true;
+      sp.drying.drying_started_at = startedIso;
+      sp.drying.drying_until = untilIso;
+      sp.drying.drying_target_temp = temp;
+      sp.drying.needs_drying = false;
+      persist();
+      await queueOrPushOp(
+        { kind: "dryer_start", spool_id: sp.id, duration_hours: hrs, temp_c: temp },
+        "POST",
+        `/api/spools/${encodeURIComponent(sp.id)}/dryer/start`,
+        { duration_hours: hrs, temp_c: temp }
+      );
+      vibrateIfEnabled();
+      closeSpoolSheet();
+      renderAll();
+    }
+
+    async function stopSpoolDryerMobile(complete = true) {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
+      if (!sp) return;
+      const nowIso = new Date().toISOString().slice(0, 19).replace("T", " ");
+      sp.drying_started_at = null;
+      sp.drying_until = null;
+      sp.drying_target_temp = null;
+      if (complete) sp.last_dried_at = nowIso;
+      if (!sp.drying) sp.drying = {};
+      sp.drying.is_drying = false;
+      sp.drying.drying_started_at = null;
+      sp.drying.drying_until = null;
+      sp.drying.drying_target_temp = null;
+      if (complete) {
+        sp.drying.last_dried_at = nowIso;
+        sp.drying.status = "ok";
+        sp.drying.moisture_state = "dry";
+        sp.drying.needs_drying = false;
+      }
+      persist();
+      await queueOrPushOp(
+        { kind: "dryer_stop", spool_id: sp.id, complete: Boolean(complete) },
+        "POST",
+        `/api/spools/${encodeURIComponent(sp.id)}/dryer/stop`,
+        { complete: Boolean(complete) }
+      );
+      vibrateIfEnabled();
+      closeSpoolSheet();
+      renderAll();
     }
 
     function snoozeSpoolDrying3Days() {
@@ -4772,6 +4996,42 @@
         kpiOk.textContent = `${okRate}% (${okCnt})`;
         document.getElementById("hist-kpi-kg").textContent = `${(totGrams / 1000).toFixed(2)} kg`;
         document.getElementById("hist-kpi-cost").textContent = `${totCost.toFixed(0)} ${cur}`;
+      }
+
+      const wasteBox = document.getElementById("mob-waste-strip");
+      if (wasteBox) {
+        let w = store.waste_summary;
+        if (!w || typeof w !== "object") {
+          const finished = prints.filter(p => p.status !== "printing");
+          const totFinG = finished.reduce((a, p) => a + Number(p.filament_grams || 0), 0);
+          let totPurge = 0, compPurge = 0, failScrap = 0, failCost = 0, purgeCost = 0;
+          finished.forEach(p => {
+            const fg = Number(p.filament_grams || 0);
+            const pg = Math.max(0, Number(p.purge_grams || 0));
+            const c = Number(p.cost_pln || 0);
+            const ec = Number(p.energy_cost_pln || 0);
+            totPurge += pg;
+            if (p.status === "failed" || p.status === "cancelled" || p.status === "aborted") {
+              failScrap += fg;
+              failCost += c + ec;
+            } else if (p.status === "completed") {
+              compPurge += Math.min(fg, pg);
+              if (fg > 0) purgeCost += c * Math.min(1, pg / fg);
+            }
+          });
+          const totWaste = compPurge + failScrap;
+          w = {
+            total_purge_grams: Number(totPurge.toFixed(1)),
+            failed_scrap_grams: Number(failScrap.toFixed(1)),
+            waste_pct: totFinG > 0 ? Number(((totWaste / totFinG) * 100).toFixed(1)) : 0,
+            total_waste_cost_pln: Number((failCost + purgeCost).toFixed(2))
+          };
+        }
+        wasteBox.innerHTML = `
+          <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_purge"))}</div><div class="wv">${Number(w.total_purge_grams || 0).toFixed(0)} g</div></div>
+          <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_scrap"))}</div><div class="wv">${Number(w.failed_scrap_grams || 0).toFixed(0)} g</div></div>
+          <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_pct"))}</div><div class="wv">${Number(w.waste_pct || 0).toFixed(1)}%</div></div>
+          <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_cost"))}</div><div class="wv">${Number(w.total_waste_cost_pln || 0).toFixed(1)} ${escM(cur)}</div></div>`;
       }
 
       // Build true 14-day daily series

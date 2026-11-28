@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -783,8 +784,52 @@ def export_spools_to_bambu_studio_presets(
             "default_filament_colour": [col_hex],
             "compatible_printers": compat_printers,
         }
-        if explicit_cali_flow:
+        # Per-spool DB calibration takes priority; uncalibrated fields inherit official BBL preset defaults
+        raw_flow = sp.get("flow_ratio")
+        spool_flow_str: str | None = None
+        if raw_flow is not None:
+            try:
+                fv = float(raw_flow)
+                if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                    spool_flow_str = f"{fv:.3f}"
+            except (ValueError, TypeError):
+                pass
+        if spool_flow_str:
+            preset_data["filament_flow_ratio"] = [spool_flow_str]
+        elif explicit_cali_flow:
             preset_data["filament_flow_ratio"] = [explicit_cali_flow]
+
+        raw_pa = sp.get("pa_k")
+        if raw_pa is not None:
+            try:
+                pa_val = float(raw_pa)
+                if math.isfinite(pa_val) and 0.0 <= pa_val <= 2.0:
+                    preset_data["enable_pressure_advance"] = ["1"]
+                    preset_data["pressure_advance"] = [f"{pa_val:.4f}"]
+            except (ValueError, TypeError):
+                pass
+
+        raw_nozzle = sp.get("nozzle_temp") if sp.get("nozzle_temp") is not None else sp.get("nozzle_temp_opt")
+        if raw_nozzle is not None:
+            try:
+                nt = int(raw_nozzle)
+                if 150 <= nt <= 500:
+                    preset_data["nozzle_temperature"] = [str(nt)]
+                    preset_data["nozzle_temperature_initial_layer"] = [str(nt)]
+            except (ValueError, TypeError):
+                pass
+
+        raw_bed = sp.get("bed_temp") if sp.get("bed_temp") is not None else sp.get("bed_temp_opt")
+        if raw_bed is not None:
+            try:
+                bt = int(raw_bed)
+                if 0 <= bt <= 200:
+                    preset_data["hot_plate_temp"] = [str(bt)]
+                    preset_data["hot_plate_temp_initial_layer"] = [str(bt)]
+                    preset_data["textured_plate_temp"] = [str(bt)]
+                    preset_data["textured_plate_temp_initial_layer"] = [str(bt)]
+            except (ValueError, TypeError):
+                pass
 
         raw_json = json.dumps(preset_data, indent=4, ensure_ascii=False)
 

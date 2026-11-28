@@ -30,6 +30,7 @@ class Parsed3MF:
     plate_index: int | None = None
     estimated_time_sec: int | None = None
     total_grams: float = 0.0
+    purge_grams: float = 0.0
     total_layers: int | None = None
     slots: list[FilamentSlotEstimate] = field(default_factory=list)
     layer_mm_by_slot: dict[int, dict[int, float]] = field(default_factory=dict)
@@ -81,18 +82,38 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
 
                 total_sec = 0
                 has_sec = False
+                total_purge_g = 0.0
                 slot_totals: dict[int, FilamentSlotEstimate] = {}
 
                 for plate in selected_plates:
+                    plate_flush_g = 0.0
+                    plate_wipe_g = 0.0
                     for meta in plate.findall("metadata"):
-                        k = meta.get("key")
-                        v = meta.get("value") or ""
+                        k = (meta.get("key") or "").strip().lower()
+                        v = (meta.get("value") or "").strip()
                         if k == "prediction" and v:
                             try:
-                                total_sec += int(float(v))
-                                has_sec = True
+                                pv = float(v)
+                                if math.isfinite(pv) and pv >= 0:
+                                    total_sec += int(pv)
+                                    has_sec = True
+                            except (ValueError, OverflowError):
+                                pass
+                        elif k in ("flush_weight", "flushed_weight", "purge_weight", "purge_grams") and v:
+                            try:
+                                fv = float(v)
+                                if math.isfinite(fv) and fv > 0:
+                                    plate_flush_g = max(plate_flush_g, fv)
                             except ValueError:
                                 pass
+                        elif k in ("wipe_tower_weight", "prime_tower_weight") and v:
+                            try:
+                                wv = float(v)
+                                if math.isfinite(wv) and wv > 0:
+                                    plate_wipe_g = max(plate_wipe_g, wv)
+                            except ValueError:
+                                pass
+                    fil_flush_sum = 0.0
                     for fil in plate.findall("filament"):
                         try:
                             sid = int(fil.get("id") or "0")
@@ -100,8 +121,22 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                             used_m = float(fil.get("used_m") or "0")
                         except ValueError:
                             continue
+                        if not math.isfinite(used_g) or used_g < 0:
+                            used_g = 0.0
+                        if not math.isfinite(used_m) or used_m < 0:
+                            used_m = 0.0
                         if sid <= 0 or used_g <= 0:
                             continue
+                        for fk in ("flush_g", "purge_g", "flushed_g"):
+                            raw_fg = fil.get(fk)
+                            if raw_fg:
+                                try:
+                                    fg = float(raw_fg)
+                                    if math.isfinite(fg) and fg > 0:
+                                        fil_flush_sum += fg
+                                        break
+                                except ValueError:
+                                    pass
                         ftype = (fil.get("type") or "").strip()
                         fcol = _norm_hex(fil.get("color"))
                         if sid in slot_totals:
@@ -115,11 +150,16 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                                 filament_type=ftype,
                                 color_hex=fcol,
                             )
+                    total_purge_g += max(plate_flush_g, fil_flush_sum) + plate_wipe_g
 
                 if has_sec:
                     out.estimated_time_sec = total_sec
                 out.slots = [slot_totals[k] for k in sorted(slot_totals)]
-                out.total_grams = round(sum(s.used_g for s in out.slots), 2)
+                total_g = sum(s.used_g for s in out.slots if math.isfinite(s.used_g) and s.used_g > 0)
+                out.total_grams = round(total_g, 2) if math.isfinite(total_g) and total_g > 0 else 0.0
+                if math.isfinite(total_purge_g) and total_purge_g > 0:
+                    clamped_purge = min(total_purge_g, out.total_grams) if out.total_grams > 0 else total_purge_g
+                    out.purge_grams = round(clamped_purge, 2) if math.isfinite(clamped_purge) else 0.0
 
             # 2. Extract density per slot from project_settings.config (for partial-layer math)
             if "Metadata/project_settings.config" in names:
@@ -176,9 +216,37 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     if out.total_grams <= 0:
                         m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*:\s*([\d.]+)", header_bytes, re.IGNORECASE)
                         if m_wt:
-                            out.total_grams = round(float(m_wt.group(1)), 2)
-                            if not out.slots:
-                                out.slots = [FilamentSlotEstimate(slot_id=1, used_g=out.total_grams)]
+                            wt_v = float(m_wt.group(1))
+                            if math.isfinite(wt_v) and wt_v > 0:
+                                out.total_grams = round(wt_v, 2)
+                                if not out.slots:
+                                    out.slots = [FilamentSlotEstimate(slot_id=1, used_g=out.total_grams)]
+                    if out.purge_grams <= 0:
+                        g_flush = 0.0
+                        g_wipe = 0.0
+                        m_fl = re.search(
+                            r";\s*(?:total\s+)?(?:flushed|flush|purge)(?:ed)?\s*(?:filament\s*)?(?:weight\s*)?(?:\[g\]\s*)?[:=]\s*([\d.,\s]+)",
+                            header_bytes,
+                            re.IGNORECASE,
+                        )
+                        if m_fl:
+                            for tok in re.findall(r"\d+(?:\.\d+)?", m_fl.group(1)):
+                                fv = float(tok)
+                                if math.isfinite(fv) and fv > 0:
+                                    g_flush += fv
+                        m_wp = re.search(
+                            r";\s*(?:wipe|prime)\s*tower\s*(?:filament\s*)?(?:weight\s*)?(?:\[g\]\s*)?[:=]\s*([\d.,\s]+)",
+                            header_bytes,
+                            re.IGNORECASE,
+                        )
+                        if m_wp:
+                            for tok in re.findall(r"\d+(?:\.\d+)?", m_wp.group(1)):
+                                wv = float(tok)
+                                if math.isfinite(wv) and wv > 0:
+                                    g_wipe += wv
+                        g_purge = g_flush + g_wipe
+                        if g_purge > 0:
+                            out.purge_grams = round(min(g_purge, out.total_grams) if out.total_grams > 0 else g_purge, 2)
                 except Exception:
                     pass
 

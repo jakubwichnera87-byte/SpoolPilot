@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import logging
+import math
 import re
 import tempfile
 import zipfile
@@ -18,6 +19,14 @@ from .bambu_cloud import color_distance, hex6, normalize_rgba
 from .threemf import FilamentSlotEstimate, Parsed3MF, parse_3mf_file
 
 logger = logging.getLogger(__name__)
+
+
+def _finite_nonneg(val: Any) -> float:
+    try:
+        fv = float(val or 0.0)
+    except (ValueError, TypeError):
+        return 0.0
+    return fv if (math.isfinite(fv) and fv > 0.0) else 0.0
 
 
 def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> Parsed3MF:
@@ -46,14 +55,16 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
                 for tok in re.split(r"[,;\s]+", m_fg.group(1).strip()):
                     try:
                         v = float(tok)
-                        if v > 0:
+                        if math.isfinite(v) and v > 0:
                             grams_list.append(round(v, 2))
                     except ValueError:
                         pass
             if not grams_list:
                 m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([\d.]+)", text, re.IGNORECASE)
                 if m_wt:
-                    grams_list = [round(float(m_wt.group(1)), 2)]
+                    wt_v = float(m_wt.group(1))
+                    if math.isfinite(wt_v) and wt_v > 0:
+                        grams_list = [round(wt_v, 2)]
 
             types_list: list[str] = []
             m_ft = re.search(r";\s*filament_type\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
@@ -157,12 +168,13 @@ def run_preflight_check_3mf(
         loaded_by_index[1] = spools_by_id[int(mounted_spool_id)]
 
     results: list[dict[str, Any]] = []
+    moisture_warnings: list[dict[str, Any]] = []
     shortage_count = 0
     swap_needed_count = 0
     ok_count = 0
 
     for f_slot in parsed.slots:
-        req_g = round(float(f_slot.used_g or 0.0), 2)
+        req_g = round(_finite_nonneg(f_slot.used_g), 2)
         req_mat = (f_slot.filament_type or "PLA").strip()
         req_hex = f_slot.color_hex or "#CCCCCC"
 
@@ -193,6 +205,10 @@ def run_preflight_check_3mf(
             exclude_ids.add(lid)
             l_rem = float(matched_loaded.get("remaining_g") or 0.0)
             l_mat_ok = _materials_compatible(req_mat, matched_loaded.get("material") or "")
+            dr_meta = matched_loaded.get("drying") if isinstance(matched_loaded.get("drying"), dict) else {}
+            m_needs = bool(dr_meta.get("needs_drying"))
+            m_state = str(dr_meta.get("moisture_state") or ("wet" if m_needs else "dry"))
+            d_label = str(dr_meta.get("label") or "")
             loaded_info = {
                 "spool_id": lid,
                 "slot_number": matched_slot_num,
@@ -202,7 +218,21 @@ def run_preflight_check_3mf(
                 "remaining_g": round(l_rem, 1),
                 "material_match": l_mat_ok,
                 "color_delta": round(color_distance(req_hex, matched_loaded.get("hex") or matched_loaded.get("rgba")), 1),
+                "moisture_state": m_state,
+                "needs_drying": m_needs,
+                "drying_label": d_label,
             }
+            if m_needs or m_state == "wet":
+                moisture_warnings.append(
+                    {
+                        "slot_id": f_slot.slot_id,
+                        "spool_id": lid,
+                        "label": loaded_info["label"],
+                        "material": loaded_info["material"],
+                        "moisture_state": m_state,
+                        "drying_label": d_label,
+                    }
+                )
 
         replacement = _pick_best_replacement_spool(req_mat, req_hex, req_g, spools, exclude_ids)
 
@@ -234,6 +264,11 @@ def run_preflight_check_3mf(
         )
 
     ready = shortage_count == 0 and swap_needed_count == 0
+    total_req_g = round(_finite_nonneg(parsed.total_grams), 2)
+    est_purge_g = round(_finite_nonneg(parsed.purge_grams), 2)
+    est_waste_pct = round((est_purge_g / total_req_g) * 100.0, 1) if total_req_g > 0 else 0.0
+    if not math.isfinite(est_waste_pct):
+        est_waste_pct = 0.0
     return {
         "ok": True,
         "ready": ready,
@@ -241,12 +276,16 @@ def run_preflight_check_3mf(
         "title": parsed.title or Path(filename).stem,
         "filename": filename,
         "plate_index": parsed.plate_index or 1,
-        "total_required_grams": round(parsed.total_grams, 2),
+        "total_required_grams": total_req_g,
+        "estimated_purge_grams": est_purge_g,
+        "estimated_waste_pct": est_waste_pct,
         "estimated_time_sec": parsed.estimated_time_sec or 0,
         "total_layers": parsed.total_layers or 0,
         "ok_count": ok_count,
         "swap_needed_count": swap_needed_count,
         "shortage_count": shortage_count,
+        "moisture_warning_count": len(moisture_warnings),
+        "moisture_warnings": moisture_warnings,
         "filaments": results,
     }
 

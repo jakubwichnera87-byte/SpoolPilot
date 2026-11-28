@@ -133,15 +133,106 @@ function applyGamificationVisibility(enabled) {
   }
 }
 
+function formatDryerCountdown(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, "0")}m`;
+  if (mins > 0) return `${mins}m`;
+  return s > 0 ? "<1m" : "0m";
+}
+
+function parseUtcIsoMs(iso) {
+  if (!iso) return NaN;
+  const raw = String(iso).trim().replace(" ", "T");
+  const hasTz = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw);
+  return new Date(hasTz ? raw : `${raw}Z`).getTime();
+}
+
+function computeRemainingDrySec(dr) {
+  if (!dr) return 0;
+  if (dr.drying_until) {
+    const ms = parseUtcIsoMs(dr.drying_until);
+    if (Number.isFinite(ms)) return Math.max(0, Math.floor((ms - Date.now()) / 1000));
+  }
+  return Math.max(0, Math.floor(Number(dr.drying_remaining_sec || 0)));
+}
+
+function getMoistureState(dr) {
+  if (!dr) return "dry";
+  if (dr.is_drying || dr.moisture_state === "drying" || dr.status === "drying") {
+    if (dr.drying_until) {
+      const rem = computeRemainingDrySec(dr);
+      if (rem <= 0) return "dry";
+    }
+    return "drying";
+  }
+  if (dr.moisture_state === "wet" || dr.needs_drying || dr.status === "due") return "wet";
+  if (dr.moisture_state === "soon" || dr.status === "soon") return "soon";
+  return "dry";
+}
+
 function trDryingLabel(dr) {
   if (!dr) return "";
-  if (isPlLang() && dr.label_pl) return dr.label_pl;
-  if (dr.needs_drying || dr.status === "due") {
-    return dr.days_since_dried != null ? `Dry now (${dr.days_since_dried}d ago)` : "Drying recommended";
+  const st = getMoistureState(dr);
+  if (st === "drying") {
+    const rem = computeRemainingDrySec(dr);
+    return `${_t("dry.state_drying", "Drying")} ${formatDryerCountdown(rem)}`;
   }
-  if (dr.status === "soon") return "Dry soon";
-  if (dr.last_dried_at && dr.days_since_dried != null) return `Dried ${dr.days_since_dried}d ago`;
-  return "Dry / Ready";
+  if (st === "wet") return _t("dry.state_wet", "Wet");
+  if (st === "soon") return _t("dry.state_soon", "Dry Soon");
+  return _t("dry.state_dry", "Dry");
+}
+
+function buildCalibrationSummaryHtml(sp) {
+  if (!sp) return "";
+  const parts = [];
+  if (sp.flow_ratio !== null && sp.flow_ratio !== undefined && sp.flow_ratio !== "") {
+    parts.push(`${esc(_t("cal.flow_short", "Flow"))} <strong>${Number(sp.flow_ratio).toFixed(2)}</strong>`);
+  }
+  if (sp.pa_k !== null && sp.pa_k !== undefined && sp.pa_k !== "") {
+    parts.push(`K <strong>${Number(sp.pa_k).toFixed(3)}</strong>`);
+  }
+  const noz = sp.nozzle_temp ?? sp.nozzle_temp_opt;
+  const bed = sp.bed_temp ?? sp.bed_temp_opt;
+  if (noz !== null && noz !== undefined && bed !== null && bed !== undefined) {
+    parts.push(`<strong>${Number(noz)}/${Number(bed)}°C</strong>`);
+  } else if (noz !== null && noz !== undefined) {
+    const nozLbl = _t("cal.nozzle_temp", "Nozzle").replace(/\s*\(°C\)\s*$/i, "");
+    parts.push(`${esc(nozLbl)} <strong>${Number(noz)}°C</strong>`);
+  } else if (bed !== null && bed !== undefined) {
+    const bedLbl = _t("cal.bed_temp", "Bed").replace(/\s*\(°C\)\s*$/i, "");
+    parts.push(`${esc(bedLbl)} <strong>${Number(bed)}°C</strong>`);
+  }
+  if (!parts.length) return "";
+  return `<div class="cal-summary-line">${parts.join(" · ")}</div>`;
+}
+
+function renderWasteStrip(waste, containerId) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const w = waste || {};
+  const purgeG = Number(w.total_purge_grams || 0);
+  const scrapG = Number(w.failed_scrap_grams || 0);
+  const wastePct = Number(w.waste_pct || 0);
+  const wasteCost = Number(w.total_waste_cost_pln || 0);
+  el.innerHTML = `
+    <div class="waste-kpi-cell">
+      <span class="waste-kpi-lbl">${esc(_t("waste.purge", "Purge Waste"))}</span>
+      <span class="waste-kpi-val">${purgeG.toFixed(1)} g</span>
+    </div>
+    <div class="waste-kpi-cell">
+      <span class="waste-kpi-lbl">${esc(_t("waste.failed_scrap", "Failed Scrap"))}</span>
+      <span class="waste-kpi-val">${scrapG.toFixed(1)} g</span>
+    </div>
+    <div class="waste-kpi-cell">
+      <span class="waste-kpi-lbl">${esc(_t("waste.total_pct", "Total Waste %"))}</span>
+      <span class="waste-kpi-val">${wastePct.toFixed(1)}%</span>
+    </div>
+    <div class="waste-kpi-cell">
+      <span class="waste-kpi-lbl">${esc(_t("waste.scrap_cost", "Scrap Cost"))}</span>
+      <span class="waste-kpi-val">${fmtPln(wasteCost)}</span>
+    </div>`;
 }
 
 function trAiSummary(raw) {
@@ -2102,13 +2193,18 @@ function renderSpoolsInventory(spools) {
       const swatchDarkCls = isDarkHexColor(sp.hex) ? " dark-spool-ring" : "";
       const slotPills = (sp.assigned_slots || []).map((a) => `<span class="slot-tag rfid">${esc(_t("spools.in_slot", { slot: a.label }))}</span>`).join("");
       const lowBadge = isLowGram ? `<span class="dry-pill soon">⚠️ ${pl ? "Końcówka" : "Low"} (&le;${Math.round(lowThr)}g)</span>` : "";
-      const dr = sp.drying;
-      const dryDetails = dr.last_dried_at
+      const dr = sp.drying || {};
+      const mState = getMoistureState(dr);
+      const isDrying = mState === "drying";
+      const dryDetails = isDrying
+        ? `${dr.drying_target_temp || dr.recommended_temp_c}°C`
+        : dr.last_dried_at
         ? `${fmtDate(dr.last_dried_at)} (${dr.last_dried_hours ?? "?"}h${dr.last_dried_temp ? ` @ ${dr.last_dried_temp}°C` : ""})`
-        : `${dr.recommended_temp_c}°C / ${dr.recommended_hours} ${_t("unit.hours_short")}`;
+        : `${dr.recommended_temp_c || 55}°C / ${dr.recommended_hours || 6} ${_t("unit.hours_short")}`;
+      const calHtml = buildCalibrationSummaryHtml(sp);
 
       return `
-        <div class="spool-card ${dr.needs_drying ? "spool-due" : ""}">
+        <div class="spool-card ${mState === "wet" ? "spool-due" : ""}">
           <div class="spool-card-head">
             <div class="spool-swatch-lg${swatchDarkCls}" style="background:${esc(sp.hex)}"></div>
             <div class="spool-title-wrap">
@@ -2133,14 +2229,17 @@ function renderSpoolsInventory(spools) {
               <span>${esc(_t("spools.gross"))} <strong>${sp.gross_estimate_g.toFixed(0)} g</strong></span>
               <span>${sp.reserved_queue_g > 0 ? `${esc(_t("spools.in_queue"))} <strong style="color:#fcd34d">-${sp.reserved_queue_g} g (${esc(_t("spools.free"))} ${sp.free_after_queue_g} g)</strong>` : `${esc(_t("spools.tare"))} <strong>${sp.core_weight.toFixed(0)} g</strong>`}</span>
             </div>
+            ${calHtml}
             ${buildSpoolForecastBarHtml(sp)}
           </div>
           <div class="spool-dry-box">
             <div>
-              <div class="dry-pill ${esc(dr.status)}" style="margin-bottom:3px">${dr.needs_drying ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}</div>
+              <div class="dry-pill ${esc(mState)}" ${isDrying && dr.drying_until ? `data-dryer-until="${esc(dr.drying_until)}"` : ""} style="margin-bottom:3px">${esc(trDryingLabel(dr))}</div>
               <div class="muted-line" style="font-size:0.73rem">${esc(dryDetails)}</div>
             </div>
-            <button class="btn ${dr.needs_drying ? "btn-primary" : "btn-secondary"} btn-sm" onclick="openDryModal(${sp.id})">${esc(_t("spools.dry_btn"))}</button>
+            ${isDrying
+              ? `<button class="btn btn-secondary btn-sm" onclick="stopSpoolDryer(${sp.id}, true)">${esc(_t("dry.stop_btn", "Stop & Complete"))}</button>`
+              : `<button class="btn ${mState === "wet" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="openDryModal(${sp.id})">${esc(_t("spools.dry_btn"))}</button>`}
           </div>
           <div class="btn-row wrap">
             <button class="btn btn-secondary btn-sm" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
@@ -5121,8 +5220,10 @@ async function loadPrints() {
   const source = $("#prints-source-filter").value;
   const favOnly = $("#prints-fav-only").checked;
   const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
-  const res = await api(`/api/prints?${qs}`);
+  const [res, an] = await Promise.all([api(`/api/prints?${qs}`), api("/api/analytics").catch(() => null)]);
   if (gen !== state._langGen) return;
+  if (an && an.waste) renderWasteStrip(an.waste, "prints-waste-strip");
+  else renderWasteStrip(null, "prints-waste-strip");
   const listBox = $("#prints-list");
   if (!res.items.length) {
     listBox.innerHTML = `
@@ -5265,6 +5366,8 @@ async function loadMaintenanceAndAnalytics() {
   ).join("");
 
   const s = an.summary;
+  renderWasteStrip(an?.waste, "analytics-waste-strip");
+  renderWasteStrip(an?.waste, "prints-waste-strip");
   $("#analytics-summary-line").textContent = pl
     ? `Skuteczność: ${s.success_rate_pct}% • Średnio: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Energia: ${s.energy_kwh} kWh`
     : `Success: ${s.success_rate_pct}% • Avg: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Power: ${s.energy_kwh} kWh`;
@@ -5338,23 +5441,58 @@ async function ensureCatalogsLoaded() {
 window.openDryModal = async (spoolId) => {
   const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
   if (!sp) return;
-  const dr = sp.drying;
+  const dr = sp.drying || {};
   $("#dry-spool-id").value = sp.id;
-  $("#dry-modal-title").textContent = `🔥 ${isPlLang() ? "Suszenie" : "Drying"}: ${sp.brand} ${sp.material} ${sp.subtype} (${sp.color_name})`;
+  $("#dry-modal-title").textContent = `${isPlLang() ? "Suszenie" : "Drying"}: ${sp.brand} ${sp.material} ${sp.subtype} (${sp.color_name})`;
   $("#dry-recommendation-hint").innerHTML = isPlLang() ? `Rekomendacja dla <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c}°C</strong> przez <strong>${dr.recommended_hours} godz.</strong>` : `Recommended for <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c}°C</strong> for <strong>${dr.recommended_hours} hrs</strong>`;
   $("#dry-when").value = nowLocalDatetimeInput();
-  $("#dry-hours").value = dr.last_dried_hours || dr.recommended_hours;
-  $("#dry-temp").value = dr.last_dried_temp || dr.recommended_temp_c;
+  $("#dry-hours").value = dr.last_dried_hours || dr.recommended_hours || 6;
+  $("#dry-temp").value = dr.drying_target_temp || dr.last_dried_temp || dr.recommended_temp_c || 55;
   $("#dry-interval-days").value = dr.custom_interval_days ?? "";
   $("#dry-notes").value = "";
+  const activeBanner = $("#dry-active-banner");
+  const activeCnt = $("#dry-active-countdown");
+  if (activeBanner) {
+    const isDrying = getMoistureState(dr) === "drying";
+    activeBanner.classList.toggle("hidden", !isDrying);
+    if (isDrying && activeCnt) {
+      const rem = computeRemainingDrySec(dr);
+      activeCnt.textContent = `${formatDryerCountdown(rem)} • ${dr.drying_target_temp || dr.recommended_temp_c}°C`;
+      activeCnt.dataset.dryerUntil = dr.drying_until || "";
+    }
+  }
   openModal("modal-dry");
   await refreshDryingLogsList(sp.id);
+};
+
+window.startSpoolDryer = async (spoolId, durationHours, tempC, notes = "") => {
+  await api(`/api/spools/${spoolId}/dryer/start`, {
+    method: "POST",
+    body: JSON.stringify({
+      duration_hours: Number(durationHours),
+      temp_c: Math.round(Number(tempC)),
+      notes: notes || null,
+    }),
+  });
+  closeModal("modal-dry");
+  toast(_t("dry.started_toast", "Dryer timer started"));
+  loadDashboard();
+};
+
+window.stopSpoolDryer = async (spoolId, complete = true) => {
+  await api(`/api/spools/${spoolId}/dryer/stop`, {
+    method: "POST",
+    body: JSON.stringify({ complete: Boolean(complete) }),
+  });
+  closeModal("modal-dry");
+  toast(complete ? _t("dry.stopped_toast", "Drying session completed") : _t("dry.cancelled_toast", "Dryer timer cancelled"));
+  loadDashboard();
 };
 
 async function refreshDryingLogsList(spoolId) {
   const logs = await api(`/api/spools/${spoolId}/drying-logs`);
   $("#dry-logs-list").innerHTML = logs.length
-    ? logs.map((l) => `<div class="log-item"><div><strong>🔥 ${Number(l.duration_hours).toFixed(1)}h ${l.temp_c ? `w ${l.temp_c}°C` : ""}</strong><div class="muted-line">${fmtDate(l.dried_at)}${l.notes ? ` • ${esc(l.notes)}` : ""}</div></div><button class="btn btn-ghost btn-sm" onclick="removeDryingLog(${l.id}, ${spoolId})">🗑️</button></div>`).join("")
+    ? logs.map((l) => `<div class="log-item"><div><strong>${Number(l.duration_hours).toFixed(1)}h ${l.temp_c ? `@ ${l.temp_c}°C` : ""}</strong><div class="muted-line">${fmtDate(l.dried_at)}${l.notes ? ` • ${esc(l.notes)}` : ""}</div></div><button class="btn btn-ghost btn-sm" onclick="removeDryingLog(${l.id}, ${spoolId})">🗑️</button></div>`).join("")
     : `<p class="muted-line">${isPlLang() ? "Brak zapisanych sesji suszenia." : "No drying sessions recorded yet."}</p>`;
 }
 
@@ -5681,6 +5819,14 @@ window.openEditSpoolModal = async (spoolId) => {
   $("#spool-remaining").value = sp.remaining_g;
   $("#spool-core-weight").value = sp.core_weight;
   $("#spool-cost").value = sp.cost_per_kg ?? "";
+  $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
+  $("#spool-pa-k").value = sp.pa_k ?? "";
+  $("#spool-nozzle-temp").value = (sp.nozzle_temp ?? sp.nozzle_temp_opt) ?? "";
+  $("#spool-bed-temp").value = (sp.bed_temp ?? sp.bed_temp_opt) ?? "";
+  const calDet = $("#spool-cal-details");
+  if (calDet) {
+    calDet.open = Boolean(sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null);
+  }
   $("#spool-notes").value = sp.notes || "";
   openModal("modal-spool");
 };
@@ -6074,25 +6220,103 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof window._rerenderUpdaterUi === "function") window._rerenderUpdaterUi();
     renderPlateBasket();
 
+    // 4b. Re-render or clear dynamic Dry Modal DOM so zero stale-language nodes survive
+    const dryModal = $("#modal-dry");
+    if (dryModal) {
+      const drySpoolId = Number($("#dry-spool-id")?.value || 0);
+      if (!dryModal.classList.contains("hidden") && drySpoolId > 0) {
+        window.openDryModal(drySpoolId);
+      } else {
+        const dryHint = $("#dry-recommendation-hint");
+        if (dryHint) dryHint.innerHTML = "";
+        const dryLogs = $("#dry-logs-list");
+        if (dryLogs) dryLogs.innerHTML = "";
+        const dryCnt = $("#dry-active-countdown");
+        if (dryCnt) dryCnt.textContent = "";
+        const dryTitle = $("#dry-modal-title");
+        if (dryTitle) dryTitle.textContent = isPlLang() ? "Suszenie" : "Drying";
+      }
+    }
+
     // 5. Re-fetch dashboard, discovery (with trending grid refresh!), and recommendations in the new language
     loadDashboard();
     const hadDiscoverDom = Boolean(
       state.activeTab === "models" ||
+      $("#disc-depts-bar")?.children.length ||
+      $("#disc-categories-bar")?.children.length ||
+      $("#disc-ideas-grid")?.children.length ||
       $("#models-results-grid")?.children.length ||
       $("#disc-cat-desc")?.textContent?.trim() ||
       $("#rpg-league-badge")?.textContent?.trim()
     );
+    const hadRecsDom = Boolean(
+      state.activeTab === "models" ||
+      $("#rec-models-grid")?.children.length ||
+      $("#rec-lanes-bar")?.children.length ||
+      $("#rec-taste-summary")?.children.length
+    );
+    // Synchronously clear Discover Hub, Recommendations & RPG DOM before any async re-fetch so zero stale nodes survive
+    [
+      "#disc-depts-bar",
+      "#disc-categories-bar",
+      "#disc-ideas-grid",
+      "#disc-low-spool-tip",
+      "#rpg-zero-waste-banner",
+      "#rpg-weekly-boss-banner",
+      "#rpg-near-grid",
+      "#rpg-tree-filter-bar",
+      "#rpg-skill-trees-grid",
+      "#rpg-ch-cats-bar",
+      "#disc-challenges-grid",
+      "#rpg-ranks-ladder-grid",
+      "#rpg-seasonal-badges-grid",
+      "#dash-rpg-taste-strip",
+      "#rec-taste-summary",
+      "#rec-themes-pills",
+      "#rec-shown-counter",
+      "#rec-lanes-bar",
+      "#rec-active-lane-banner",
+      "#rec-models-grid",
+      "#models-search-telemetry",
+    ].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.innerHTML = "";
+    });
+    [
+      "#disc-rank-title",
+      "#rpg-league-badge",
+      "#rpg-streak-badge",
+      "#rpg-week-badge",
+      "#rpg-trees-badge",
+      "#disc-ch-badge",
+      "#disc-kg-badge",
+      "#disc-xp-text",
+      "#disc-cat-desc",
+      "#btn-rec-load-more",
+      "#models-results-count",
+    ].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.textContent = "";
+    });
+    $("#rec-pagination-wrap")?.classList.add("hidden");
+    $("#models-search-telemetry")?.classList.add("hidden");
+    if (!state.hasRunCustomSearch) {
+      const mGrid = $("#models-results-grid");
+      if (mGrid) mGrid.innerHTML = "";
+    }
     if (hadDiscoverDom) {
       loadDiscoverHub(state.activeDiscoverCat || "hot", !state.hasRunCustomSearch);
     }
-    const hadRecsDom = Boolean(
-      state.activeTab === "models" ||
-      $("#rec-models-grid")?.children.length
-    );
+    state.recLoading = false;
     if (hadRecsDom) {
       loadPersonalizedRecommendations(1, false);
     }
-    if (state.dashHeroLoadedOnce || $("#dash-hero-picks-grid")?.children.length) {
+    const hadHeroDom = Boolean(
+      state.dashHeroLoadedOnce || $("#dash-hero-picks-grid")?.children.length
+    );
+    const heroGrid = $("#dash-hero-picks-grid");
+    if (heroGrid) heroGrid.innerHTML = "";
+    if (hadHeroDom) {
       fetchDashboardLiveHeroPicks(false);
     }
     if (state.hasRunCustomSearch && state.modelSearchItems?.length && $("#sel-model-platform")?.value !== "bookmarks") {
@@ -6101,23 +6325,55 @@ document.addEventListener("DOMContentLoaded", () => {
       loadModelBookmarks(true);
     }
 
-    // 6. Re-fetch ANY previously-populated background tabs (NOT only state.activeTab!)
-    if (state.activeTab === "prints" || $("#prints-list")?.children.length) {
-      loadPrints();
-    }
-    if (
+    // 6. Synchronously clear & re-fetch ANY previously-populated background tabs (NOT only state.activeTab!)
+    const hadPrintsDom = Boolean(
+      state.activeTab === "prints" ||
+      $("#prints-list")?.children.length ||
+      $("#prints-waste-strip")?.children.length
+    );
+    const hadMaintDom = Boolean(
       state.activeTab === "maintenance" ||
       $("#maint-items-grid")?.children.length ||
       $("#roi-summary-line")?.textContent?.trim() ||
-      $("#client-orders-list")?.children.length
-    ) {
-      loadMaintenanceAndAnalytics();
-    }
-    if (
+      $("#client-orders-list")?.children.length ||
+      $("#analytics-waste-strip")?.children.length
+    );
+    const hadStudioDom = Boolean(
       state.activeTab === "studio" ||
       $("#studio-projects-grid")?.children.length ||
-      $("#studio-presets-line")?.textContent?.trim()
-    ) {
+      $("#studio-presets-line")?.textContent?.trim() ||
+      $("#print-queue-list")?.children.length
+    );
+    [
+      "#prints-list",
+      "#prints-waste-strip",
+      "#maint-items-grid",
+      "#maint-logs-list",
+      "#roi-summary-line",
+      "#client-orders-list",
+      "#analytics-waste-strip",
+      "#analytics-shopping-list-card",
+      "#studio-projects-grid",
+      "#print-queue-list",
+    ].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.innerHTML = "";
+    });
+    [
+      "#maint-total-hours-badge",
+      "#analytics-summary-line",
+      "#studio-presets-line",
+    ].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.textContent = "";
+    });
+    if (hadPrintsDom) {
+      loadPrints();
+    }
+    if (hadMaintDom) {
+      loadMaintenanceAndAnalytics();
+    }
+    if (hadStudioDom) {
       loadBambuStudioTab();
     }
     if (state.activeTab === "settings") {
@@ -6847,6 +7103,38 @@ window.reopenPrintInStudio = async (printId) => {
     await window.snoozeDrying(id);
   });
 
+  $("#btn-start-dryer-timer")?.addEventListener("click", async () => {
+    const id = Number($("#dry-spool-id").value);
+    if (!id) return;
+    await window.startSpoolDryer(id, Number($("#dry-hours").value || 6), Number($("#dry-temp").value || 55), $("#dry-notes").value.trim());
+  });
+  $("#btn-stop-dryer-complete")?.addEventListener("click", async () => {
+    const id = Number($("#dry-spool-id").value);
+    if (!id) return;
+    await window.stopSpoolDryer(id, true);
+  });
+  $("#btn-stop-dryer-cancel")?.addEventListener("click", async () => {
+    const id = Number($("#dry-spool-id").value);
+    if (!id) return;
+    await window.stopSpoolDryer(id, false);
+  });
+
+  setInterval(() => {
+    document.querySelectorAll("[data-dryer-until]").forEach((el) => {
+      const iso = el.getAttribute("data-dryer-until");
+      if (!iso) return;
+      const ms = parseUtcIsoMs(iso);
+      if (!Number.isFinite(ms)) return;
+      const rem = Math.max(0, Math.floor((ms - Date.now()) / 1000));
+      if (el.id === "dry-active-countdown") {
+        const suffix = (el.textContent || "").split("•")[1] || "";
+        el.textContent = suffix ? `${formatDryerCountdown(rem)} •${suffix}` : formatDryerCountdown(rem);
+      } else {
+        el.textContent = `${_t("dry.state_drying", "Drying")} ${formatDryerCountdown(rem)}`;
+      }
+    });
+  }, 30000);
+
   $("#btn-toggle-cooldown").addEventListener("click", async () => {
     const next = !Boolean(state.dashboard?.printer?.bed_cooldown_waiting);
     await api("/api/printer/bed-cooldown-watch", { method: "POST", body: JSON.stringify({ arm: next }) });
@@ -6918,6 +7206,11 @@ window.reopenPrintInStudio = async (printId) => {
     $("#spool-id").value = "";
     $("#spool-catalog-color-search").value = "";
     $("#spool-color-name").value = "";
+    if ($("#spool-flow-ratio")) $("#spool-flow-ratio").value = "";
+    if ($("#spool-pa-k")) $("#spool-pa-k").value = "";
+    if ($("#spool-nozzle-temp")) $("#spool-nozzle-temp").value = "";
+    if ($("#spool-bed-temp")) $("#spool-bed-temp").value = "";
+    if ($("#spool-cal-details")) $("#spool-cal-details").open = false;
     openModal("modal-spool");
   });
 
@@ -6925,6 +7218,12 @@ window.reopenPrintInStudio = async (printId) => {
     e.preventDefault();
     const id = $("#spool-id").value;
     const costRaw = $("#spool-cost").value.trim();
+    const parseOptNum = (sel, isInt = false) => {
+      const raw = ($(sel)?.value || "").trim();
+      if (raw === "") return null;
+      const n = Number(raw);
+      return Number.isFinite(n) ? (isInt ? Math.round(n) : n) : null;
+    };
     const payload = {
       brand: $("#spool-brand").value,
       material: $("#spool-material").value,
@@ -6936,6 +7235,10 @@ window.reopenPrintInStudio = async (printId) => {
       core_weight: Number($("#spool-core-weight").value),
       cost_per_kg: costRaw ? Number(costRaw) : null,
       clear_custom_cost: !costRaw,
+      flow_ratio: parseOptNum("#spool-flow-ratio", false),
+      pa_k: parseOptNum("#spool-pa-k", false),
+      nozzle_temp: parseOptNum("#spool-nozzle-temp", true),
+      bed_temp: parseOptNum("#spool-bed-temp", true),
       notes: $("#spool-notes").value,
     };
     if (id) await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
@@ -7727,8 +8030,11 @@ window.reopenPrintInStudio = async (printId) => {
 
     const rowsHtml = (data.filaments || []).map((f) => {
       const icon = f.status === "ok" ? "✅" : f.status === "swap_needed" ? "🔄" : "❌";
+      const loadedMoisture = f.loaded_spool && (f.loaded_spool.moisture_state === "wet" || f.loaded_spool.moisture_state === "soon")
+        ? ` <span class="dry-pill ${esc(f.loaded_spool.moisture_state)}">${esc(f.loaded_spool.moisture_state === "wet" ? _t("dry.state_wet", "Wet") : _t("dry.state_soon", "Dry Soon"))}</span>`
+        : "";
       const loadedTxt = f.loaded_spool
-        ? `${pl ? "Załadowano" : "Loaded"}: <strong>${esc(f.loaded_spool.label)}</strong> (${f.loaded_spool.remaining_g} g)`
+        ? `${pl ? "Załadowano" : "Loaded"}: <strong>${esc(f.loaded_spool.label)}</strong> (${f.loaded_spool.remaining_g} g)${loadedMoisture}`
         : (pl ? "Brak załadowanej pasującej szpuli" : "No matching spool loaded");
       const replTxt = f.suggested_replacement && f.status !== "ok"
         ? `<div class="muted-line" style="color:#38bdf8">💡 ${pl ? "Sugerowany zamiennik z półki" : "Closest shelf replacement"}: <strong>${esc(f.suggested_replacement.label)}</strong> (${f.suggested_replacement.remaining_g} g • Δ${f.suggested_replacement.color_delta})</div>`
@@ -7749,11 +8055,22 @@ window.reopenPrintInStudio = async (printId) => {
         </div>`;
     }).join("");
 
+    const purgeG = Number(data.estimated_purge_grams || 0);
+    const wastePct = Number(data.estimated_waste_pct || 0);
+    const purgeHtml = purgeG > 0
+      ? ` • ${esc(_t("waste.est_purge", "Est. Purge"))}: <strong>${purgeG.toFixed(1)} g</strong> (${wastePct.toFixed(1)}%)`
+      : "";
+    const mWarns = Array.isArray(data.moisture_warnings) ? data.moisture_warnings : [];
+    const moistureWarnHtml = mWarns.length > 0
+      ? `<div class="preflight-moisture-bar"><strong>${esc(_t("preflight.moisture_warn_hdr", "Moisture advisory (non-blocking)"))}:</strong> ${mWarns.map((w) => `Slot #${w.slot_id} ${esc(w.label || w.material)} (${esc(w.moisture_state === "wet" ? _t("dry.state_wet", "Wet") : _t("dry.state_soon", "Dry Soon"))})`).join(" · ")}</div>`
+      : "";
+
     box.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 0">
-        <div><strong>🧊 ${esc(data.title || data.filename)}</strong> • ${data.total_required_grams} g • ${fmtDuration(data.estimated_time_sec || 0)}</div>
+        <div><strong>🧊 ${esc(data.title || data.filename)}</strong> • ${data.total_required_grams} g • ${fmtDuration(data.estimated_time_sec || 0)}${purgeHtml}</div>
         ${badge}
       </div>
+      ${moistureWarnHtml}
       ${rowsHtml}`;
   }
 
