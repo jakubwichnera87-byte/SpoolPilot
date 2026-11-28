@@ -2,6 +2,7 @@ package app.bambuspool;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -11,11 +12,15 @@ import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.net.Uri;
+import android.util.Base64;
 import android.nfc.NdefMessage;
 import android.nfc.NdefRecord;
 import android.nfc.NfcAdapter;
@@ -70,12 +75,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private static final String CHANNEL_ID = "bambuspool_alerts";
     public static final String BAMBU_HANDY_PKG = "bbl.intl.bambulab.com";
     private static final String BAMBU_HANDY_ALT_PKG = "com.bambulab.bambuhandy";
+    private static final int REQ_NOTIF_PERM = 101;
     private static final int REQ_SAF_CREATE_DOC = 201;
     private static final int REQ_SAF_OPEN_BACKUP = 202;
     private static final int REQ_CAMERA_PERM = 203;
+    private static final int REQ_WEB_FILE_CHOOSER = 204;
+    private static final int REQ_LABEL_CAMERA = 205;
+    private static final int REQ_LABEL_GALLERY = 206;
+    private static final int REQ_LABEL_CAMERA_PERM = 207;
 
     private WebView webView;
     private volatile boolean pageLoaded = false;
+    private volatile boolean pendingLockBarPreview = false;
     private volatile int pendingSpoolDeepLinkId = -1;
     private volatile String pendingPairUri = null;
     private volatile String pendingTabShortcut = null;
@@ -83,6 +94,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private volatile String pendingSharedUrl = null;
     private volatile int pendingNfcWriteSpoolId = -1;
     private volatile PermissionRequest pendingWebCameraReq = null;
+    private ValueCallback<Uri[]> pendingFileChooserCallback = null;
+    private Uri pendingCameraCaptureUri = null;
     private volatile String pendingSafWriteContent = null;
     private volatile String pendingSafWriteFileName = null;
     private NfcAdapter nfcAdapter;
@@ -251,6 +264,51 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
                 }
             }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (pendingFileChooserCallback != null) {
+                    try { pendingFileChooserCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                    pendingFileChooserCallback = null;
+                }
+                pendingFileChooserCallback = filePathCallback;
+                pendingCameraCaptureUri = null;
+                try {
+                    String[] acceptTypes = (fileChooserParams != null) ? fileChooserParams.getAcceptTypes() : null;
+                    boolean wantsImage = false;
+                    if (acceptTypes != null) {
+                        for (String t : acceptTypes) {
+                            if (t != null && t.toLowerCase(Locale.ROOT).contains("image")) {
+                                wantsImage = true;
+                                break;
+                            }
+                        }
+                    }
+                    Intent contentIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                    contentIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                    contentIntent.setType(wantsImage ? "image/*" : "*/*");
+
+                    Intent chooser = Intent.createChooser(contentIntent, wantsImage ? "Select or Capture Photo" : "Choose File");
+                    if (wantsImage && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        Uri camUri = createTempMediaImageUri();
+                        if (camUri != null) {
+                            pendingCameraCaptureUri = camUri;
+                            Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                            camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+                            camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camIntent});
+                        }
+                    }
+                    startActivityForResult(chooser, REQ_WEB_FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    if (pendingFileChooserCallback != null) {
+                        try { pendingFileChooserCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                        pendingFileChooserCallback = null;
+                    }
+                    return false;
+                }
+            }
         });
         webView.addJavascriptInterface(new NativeBridge(), "NativeBridge");
 
@@ -411,6 +469,164 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Backup read error: " + e.getMessage()) + ")");
                 }
             }
+        } else if (requestCode == REQ_WEB_FILE_CHOOSER) {
+            ValueCallback<Uri[]> cb = pendingFileChooserCallback;
+            pendingFileChooserCallback = null;
+            Uri camUri = pendingCameraCaptureUri;
+            pendingCameraCaptureUri = null;
+            if (cb != null) {
+                Uri[] results = null;
+                if (resultCode == RESULT_OK) {
+                    if (data != null && data.getData() != null) {
+                        results = new Uri[]{data.getData()};
+                        cleanupTempMediaUri(camUri);
+                    } else if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                        results = new Uri[]{data.getClipData().getItemAt(0).getUri()};
+                        cleanupTempMediaUri(camUri);
+                    } else if (camUri != null) {
+                        results = new Uri[]{camUri};
+                    }
+                } else {
+                    cleanupTempMediaUri(camUri);
+                }
+                try { cb.onReceiveValue(results); } catch (Exception ignored) {}
+            }
+        } else if (requestCode == REQ_LABEL_CAMERA) {
+            final Uri camUri = pendingCameraCaptureUri;
+            pendingCameraCaptureUri = null;
+            if (resultCode == RESULT_OK) {
+                if (camUri != null) {
+                    processLabelImageUriAsync(camUri, true);
+                } else if (data != null && data.getExtras() != null && data.getExtras().get("data") instanceof Bitmap) {
+                    final Bitmap thumb = (Bitmap) data.getExtras().get("data");
+                    processLabelBitmapAsync(thumb);
+                } else {
+                    sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'No image captured')");
+                }
+            } else {
+                cleanupTempMediaUri(camUri);
+                sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'cancelled')");
+            }
+        } else if (requestCode == REQ_LABEL_GALLERY) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                processLabelImageUriAsync(data.getData(), false);
+            } else {
+                sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'cancelled')");
+            }
+        }
+    }
+
+    private Uri createTempMediaImageUri() {
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.Images.Media.DISPLAY_NAME, "spoolpilot_scan_" + System.currentTimeMillis() + ".jpg");
+            cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SpoolPilotTemp");
+            }
+            return getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void cleanupTempMediaUri(Uri uri) {
+        if (uri == null) return;
+        try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) {}
+    }
+
+    private void launchNativeLabelCamera() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_LABEL_CAMERA_PERM);
+            return;
+        }
+        try {
+            Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            Uri camUri = createTempMediaImageUri();
+            pendingCameraCaptureUri = camUri;
+            if (camUri != null) {
+                camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+                camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            startActivityForResult(camIntent, REQ_LABEL_CAMERA);
+        } catch (Exception e) {
+            cleanupTempMediaUri(pendingCameraCaptureUri);
+            pendingCameraCaptureUri = null;
+            sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', " + jsQuote("Camera error: " + e.getMessage()) + ")");
+        }
+    }
+
+    private void launchNativeLabelGallery() {
+        try {
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("image/*");
+            startActivityForResult(Intent.createChooser(pick, "Choose Spool Photo"), REQ_LABEL_GALLERY);
+        } catch (Exception e) {
+            sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', " + jsQuote("Gallery error: " + e.getMessage()) + ")");
+        }
+    }
+
+    private void processLabelImageUriAsync(final Uri uri, final boolean deleteAfter) {
+        ioPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    try (InputStream is1 = getContentResolver().openInputStream(uri)) {
+                        if (is1 != null) BitmapFactory.decodeStream(is1, null, bounds);
+                    }
+                    int maxOrig = Math.max(bounds.outWidth, bounds.outHeight);
+                    int sample = 1;
+                    while (maxOrig / sample > 1400) sample *= 2;
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inSampleSize = sample;
+                    Bitmap bmp = null;
+                    try (InputStream is2 = getContentResolver().openInputStream(uri)) {
+                        if (is2 != null) bmp = BitmapFactory.decodeStream(is2, null, opts);
+                    }
+                    if (deleteAfter) cleanupTempMediaUri(uri);
+                    if (bmp == null) {
+                        sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'Could not decode image')");
+                        return;
+                    }
+                    processLabelBitmapNow(bmp);
+                } catch (Exception e) {
+                    if (deleteAfter) cleanupTempMediaUri(uri);
+                    sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', " + jsQuote("Image read error: " + e.getMessage()) + ")");
+                }
+            }
+        });
+    }
+
+    private void processLabelBitmapAsync(final Bitmap bmp) {
+        ioPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                processLabelBitmapNow(bmp);
+            }
+        });
+    }
+
+    private void processLabelBitmapNow(Bitmap bmp) {
+        try {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            int maxDim = 1024;
+            Bitmap scaled = bmp;
+            if (w > maxDim || h > maxDim) {
+                float ratio = Math.min((float) maxDim / Math.max(1, w), (float) maxDim / Math.max(1, h));
+                scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)), true);
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos);
+            String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+            if (scaled != bmp) scaled.recycle();
+            bmp.recycle();
+            sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto(" + jsQuote(b64) + ", '')");
+        } catch (Exception e) {
+            sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', " + jsQuote("Compression error: " + e.getMessage()) + ")");
         }
     }
 
@@ -711,6 +927,24 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     req.deny();
                 }
             }
+        } else if (requestCode == REQ_LABEL_CAMERA_PERM) {
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchNativeLabelCamera();
+            } else {
+                sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'Camera permission denied')");
+            }
+        } else if (requestCode == REQ_NOTIF_PERM) {
+            boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (pendingLockBarPreview) {
+                pendingLockBarPreview = false;
+                if (granted) {
+                    triggerShortVibration();
+                    startProgressServiceInternal(PrintProgressService.ACTION_PREVIEW_LOCKSCREEN);
+                    sendToJs("window.onNativeLockBarStatus && window.onNativeLockBarStatus(true, 'shown')");
+                } else {
+                    sendToJs("window.onNativeLockBarStatus && window.onNativeLockBarStatus(false, 'perm_denied')");
+                }
+            }
         }
     }
 
@@ -890,7 +1124,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
                 conn.setReadTimeout(isLan ? 6000 : 16000);
-                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.2.0");
+                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.3.0");
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
@@ -1027,7 +1261,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         conn.setRequestMethod("GET");
                         conn.setConnectTimeout(isLan ? 3000 : 10000);
                         conn.setReadTimeout(isLan ? 30000 : 45000);
-                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.2.0");
+                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.3.0");
 
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
@@ -1112,7 +1346,25 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public void previewLockScreenBar() {
+            triggerShortVibration();
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                pendingLockBarPreview = true;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF_PERM);
+                    }
+                });
+                sendToJs("window.onNativeLockBarStatus && window.onNativeLockBarStatus(false, 'perm_request')");
+                return;
+            }
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && !nm.areNotificationsEnabled()) {
+                sendToJs("window.onNativeLockBarStatus && window.onNativeLockBarStatus(false, 'notifs_disabled')");
+                return;
+            }
             startProgressServiceInternal(PrintProgressService.ACTION_PREVIEW_LOCKSCREEN);
+            sendToJs("window.onNativeLockBarStatus && window.onNativeLockBarStatus(true, 'shown')");
         }
 
         @JavascriptInterface
@@ -1164,6 +1416,46 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public boolean openBambuHandy() {
             triggerShortVibration();
             return launchBambuHandyApp(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void captureSpoolLabelPhoto() {
+            triggerShortVibration();
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        boolean pl = false;
+                        try {
+                            JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
+                            JSONObject st = root.optJSONObject("settings");
+                            if (st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl")) {
+                                pl = true;
+                            }
+                        } catch (Exception ignored) {}
+                        String title = pl ? "📷 Skaner Etykiety Szpuli (AI)" : "📷 AI Spool Label Scanner";
+                        String[] items = pl
+                            ? new String[]{"📸 Zrób zdjęcie aparatem", "🖼️ Wybierz zdjęcie z galerii"}
+                            : new String[]{"📸 Take Photo with Camera", "🖼️ Choose Photo from Gallery"};
+                        new AlertDialog.Builder(MainActivity.this)
+                            .setTitle(title)
+                            .setItems(items, new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    if (which == 0) {
+                                        launchNativeLabelCamera();
+                                    } else {
+                                        launchNativeLabelGallery();
+                                    }
+                                }
+                            })
+                            .setNegativeButton(pl ? "Anuluj" : "Cancel", null)
+                            .show();
+                    } catch (Exception e) {
+                        launchNativeLabelGallery();
+                    }
+                }
+            });
         }
     }
 }
