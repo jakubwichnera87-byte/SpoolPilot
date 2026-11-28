@@ -130,7 +130,7 @@
     <div style="min-width:0;flex:1">
       <div class="title">
         🟢 SpoolPilot <span class="badge">v8.2</span>
-        <span class="badge info" id="net-pill">🏠 Wi-Fi LAN</span>
+        <button type="button" class="badge info" id="net-pill" onclick="openConnModeModal()" style="cursor:pointer;border:1px solid rgba(56,189,248,0.45)" title="Switch connection mode">🏠 Wi-Fi LAN ▾</button>
       </div>
       <div class="muted" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
     </div>
@@ -1266,6 +1266,14 @@
         <label class="muted"><span data-i18n="lbl_rem_url">🛡️ Mode 2 — Remote PC URL (Optional Tailscale VPN)</span>
           <input id="cfg-remote-url" class="inp" placeholder="e.g. http://100.x.y.z:8090" />
         </label>
+        <label class="muted"><span id="lbl-cfg-conn-mode">📡 Preferred Connection Mode</span>
+          <select id="cfg-conn-mode" class="inp" onchange="setMobileConnMode(this.value, {silent:true})">
+            <option value="auto">🔄 Auto (Wi-Fi LAN → Tailscale → Standalone)</option>
+            <option value="wifi_lan">🏠 Force Wi-Fi LAN (Home PC)</option>
+            <option value="tailscale">🛡️ Force Tailscale VPN (Remote PC)</option>
+            <option value="standalone">🌍 Force Standalone (Direct Cloud / LTE)</option>
+          </select>
+        </label>
         <div class="muted" style="margin:-3px 0 9px;font-size:0.7rem;color:#93c5fd" id="cfg-tailscale-hint">
           💡 Tip: Scan the QR code on your PC (<code>📱 Pair Phone QR</code>) to fill Wi-Fi LAN &amp; Tailscale automatically! Without PC, SpoolPilot switches to <strong>🌍 Mode 3 (Standalone 4G/5G LTE / Direct LAN)</strong>.
         </div>
@@ -1277,6 +1285,30 @@
       </div>
 
       <button class="btn btn-p btn-lg" style="width:100%" onclick="saveAllProSettingsAndReconnect()" id="btn-save-all-cfg">💾 Save All Settings &amp; Connect</button>
+    </div>
+  </div>
+
+  <!-- 5b. CONNECTION MODE SWITCHER MODAL (Tap top network pill!) -->
+  <div id="conn-mode-modal" class="modal-bg hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+    <div class="modal-sheet">
+      <div class="row" style="margin-bottom:8px">
+        <strong id="cm-title">📡 Connection Mode</strong>
+        <button class="btn btn-sm" onclick="document.getElementById('conn-mode-modal').classList.add('hidden')">✖</button>
+      </div>
+      <div class="muted" id="cm-sub" style="margin-bottom:10px;font-size:0.75rem">
+        Choose how SpoolPilot connects to your PC or printer:
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px" id="cm-btn-grid">
+        <button type="button" class="btn btn-lg" id="cm-btn-auto" onclick="setMobileConnMode('auto')">🔄 Auto</button>
+        <button type="button" class="btn btn-lg" id="cm-btn-wifi_lan" onclick="setMobileConnMode('wifi_lan')">🏠 Wi-Fi LAN (PC)</button>
+        <button type="button" class="btn btn-lg" id="cm-btn-tailscale" onclick="setMobileConnMode('tailscale')">🛡️ Tailscale VPN</button>
+        <button type="button" class="btn btn-lg" id="cm-btn-standalone" onclick="setMobileConnMode('standalone')">🌍 Standalone / LTE</button>
+      </div>
+      <div id="cm-diag" class="card" style="padding:10px;margin-bottom:10px;font-size:0.76rem;line-height:1.45"></div>
+      <div class="grid2" style="gap:8px">
+        <button type="button" class="btn btn-p btn-lg" id="cm-btn-reconnect" onclick="forceReconnectMobileNow()">⚡ Reconnect Now</button>
+        <button type="button" class="btn btn-c btn-lg" id="cm-btn-pair" onclick="document.getElementById('conn-mode-modal').classList.add('hidden');openQrScannerModal()">📷 Pair PC QR</button>
+      </div>
     </div>
   </div>
 
@@ -2577,9 +2609,18 @@
       return s;
     }
 
+    function getPreferredConnMode() {
+      const m = String(store.settings?.preferred_conn_mode || "auto").trim().toLowerCase();
+      return ["auto", "wifi_lan", "tailscale", "standalone"].includes(m) ? m : "auto";
+    }
+
     function getReachablePcBase() {
+      const pref = getPreferredConnMode();
+      if (pref === "standalone") return "";
       const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
       const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
+      if (pref === "wifi_lan") return lan || "";
+      if (pref === "tailscale") return rem || "";
       if (lastActiveConnMode === "tailscale" && rem) return rem;
       if (isOnMobileData() && rem) return rem;
       return lan || rem || "";
@@ -2587,25 +2628,38 @@
 
     let __pcFailStreak = 0;
     let __pcBackoffUntilMs = 0;
+    let __lastPcErrorDetail = "";
     function resetPcReachableBackoff() {
       __pcFailStreak = 0;
       __pcBackoffUntilMs = 0;
+      __lastPcErrorDetail = "";
     }
 
     async function callPcIfReachable(method, path, bodyObj, opts = {}) {
+      const pref = getPreferredConnMode();
+      if (pref === "standalone") {
+        lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
+        updateNetworkBadge();
+        return { ok: false, away: true, forced_standalone: true };
+      }
       const forceTry = Boolean(opts && opts.force);
       const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
       const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
-      if (!lan && !rem) {
+      const wantLan = (pref === "wifi_lan") || (pref === "auto" && !isOnMobileData());
+      const wantRem = (pref === "tailscale") || (pref === "auto");
+      if ((wantLan && !lan && !wantRem) || (wantRem && !rem && !wantLan) || (!lan && !rem)) {
+        __lastPcErrorDetail = !lan && pref === "wifi_lan"
+          ? "No Home PC LAN URL saved (pair via QR or enter http://192.168.x.x:8090)"
+          : (!rem && pref === "tailscale" ? "No Tailscale VPN URL saved" : "No PC URL configured");
         lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
         updateNetworkBadge();
-        return { ok: false, away: true };
+        return { ok: false, away: true, error: __lastPcErrorDetail };
       }
       if (!forceTry && __pcBackoffUntilMs > Date.now()) {
         return { ok: false, away: true, backoff: true };
       }
       const bodyStr = bodyObj ? JSON.stringify(bodyObj) : "";
-      if (lan && !isOnMobileData()) {
+      if (wantLan && lan) {
         try {
           const r1 = await httpAsync(method, lan + path, bodyStr, "");
           if (r1 && r1.ok) {
@@ -2614,9 +2668,12 @@
             updateNetworkBadge();
             return r1;
           }
-        } catch (_) {}
+          __lastPcErrorDetail = `LAN ${lan} -> ${r1?.error || ("HTTP " + (r1?.status || 0))}`;
+        } catch (e) {
+          __lastPcErrorDetail = `LAN ${lan} -> ${e?.message || e}`;
+        }
       }
-      if (rem) {
+      if (wantRem && rem) {
         try {
           const r2 = await httpAsync(method, rem + path, bodyStr, "");
           if (r2 && r2.ok) {
@@ -2625,14 +2682,17 @@
             updateNetworkBadge();
             return r2;
           }
-        } catch (_) {}
+          __lastPcErrorDetail = `Tailscale ${rem} -> ${r2?.error || ("HTTP " + (r2?.status || 0))}`;
+        } catch (e) {
+          __lastPcErrorDetail = `Tailscale ${rem} -> ${e?.message || e}`;
+        }
       }
       __pcFailStreak = Math.min(5, __pcFailStreak + 1);
-      const waitMs = Math.min(60000, 12000 * Math.pow(2, __pcFailStreak - 1));
+      const waitMs = Math.min(45000, 10000 * Math.pow(2, __pcFailStreak - 1));
       __pcBackoffUntilMs = Date.now() + waitMs;
       lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
       updateNetworkBadge();
-      return { ok: false, away: true };
+      return { ok: false, away: true, error: __lastPcErrorDetail };
     }
 
     async function queueOrPushOp(op, method, path, payload) {
@@ -3188,22 +3248,115 @@
 
     function updateNetworkBadge() {
       const m = Bridge.getNetworkMode ? Bridge.getNetworkMode() : "wifi";
+      const pref = getPreferredConnMode();
       const pill = document.getElementById("net-pill");
       if (!pill) return;
-      if (lastActiveConnMode === "tailscale" || m === "vpn") {
-        pill.textContent = "🛡️ Tailscale VPN";
+      if (pref === "standalone") {
+        pill.textContent = (m === "cellular" ? "🌍 LTE Standalone ▾" : "🌍 Standalone ▾");
+        pill.className = "badge info";
+      } else if (lastActiveConnMode === "tailscale" || (pref === "tailscale" && m === "vpn")) {
+        pill.textContent = "🛡️ Tailscale VPN ▾";
         pill.className = "badge purp";
       } else if (lastActiveConnMode === "wifi_lan") {
-        pill.textContent = "🏠 Wi-Fi LAN + PC";
+        pill.textContent = "🏠 Wi-Fi LAN + PC ▾";
         pill.className = "badge";
+      } else if (pref === "wifi_lan") {
+        pill.textContent = "🏠 LAN (PC offline) ▾";
+        pill.className = "badge warn";
+      } else if (pref === "tailscale") {
+        pill.textContent = "🛡️ Tailscale (offline) ▾";
+        pill.className = "badge warn";
       } else if (m === "cellular" || lastActiveConnMode === "lte") {
-        pill.textContent = "🌍 4G/5G LTE";
+        pill.textContent = "🌍 4G/5G LTE ▾";
         pill.className = "badge info";
       } else {
-        pill.textContent = "🏠 Wi-Fi Standalone";
+        pill.textContent = "🏠 Wi-Fi Standalone ▾";
         pill.className = "badge info";
       }
     }
+
+    function renderConnModeModalState() {
+      const pl = isMobPl();
+      const pref = getPreferredConnMode();
+      const lan = sanitizeConfiguredBaseUrl(store.lan_base_url || "");
+      const rem = sanitizeConfiguredBaseUrl(store.remote_base_url || "");
+      const titleEl = document.getElementById("cm-title");
+      const subEl = document.getElementById("cm-sub");
+      if (titleEl) titleEl.textContent = pl ? "📡 Tryb połączenia (PC / Chmura)" : "📡 Connection Mode (PC / Cloud)";
+      if (subEl) subEl.textContent = pl ? "Wybierz ręcznie jak SpoolPilot ma się łączyć (lub zostaw Auto):" : "Pick how SpoolPilot connects (or leave Auto):";
+      ["auto", "wifi_lan", "tailscale", "standalone"].forEach(k => {
+        const b = document.getElementById("cm-btn-" + k);
+        if (!b) return;
+        b.className = "btn btn-lg" + (pref === k ? " btn-p" : "");
+      });
+      const sel = document.getElementById("cfg-conn-mode");
+      if (sel) sel.value = pref;
+      const diag = document.getElementById("cm-diag");
+      if (diag) {
+        const activeTxt = lastActiveConnMode === "wifi_lan"
+          ? (pl ? "🟢 Połączono z PC (Wi-Fi LAN)" : "🟢 Connected to PC (Wi-Fi LAN)")
+          : (lastActiveConnMode === "tailscale"
+            ? (pl ? "🟣 Połączono z PC (Tailscale VPN)" : "🟣 Connected to PC (Tailscale VPN)")
+            : (pl ? "🔵 Tryb Standalone (bezpośrednio Chmura / LAN drukarki)" : "🔵 Standalone Mode (Direct Cloud / Printer LAN)"));
+        const lanLine = lan ? `<code>${escM(lan)}</code>` : (pl ? "<em>brak — zeskanuj Kod QR z PC</em>" : "<em>not set — scan PC QR Code</em>");
+        const remLine = rem ? `<code>${escM(rem)}</code>` : (pl ? "<em>nie ustawiono</em>" : "<em>not configured</em>");
+        const errLine = __lastPcErrorDetail
+          ? `<div style="margin-top:6px;color:#fca5a5">⚠️ ${escM(__lastPcErrorDetail)}<br><span class="muted">${pl ? "Sprawdź czy SpoolPilot działa na PC i czy Zapora Windows przepuszcza port 8090." : "Verify SpoolPilot is running on PC and Windows Firewall allows port 8090."}</span></div>`
+          : "";
+        diag.innerHTML = `<div><strong>${activeTxt}</strong></div><div style="margin-top:4px">🏠 LAN PC: ${lanLine}</div><div>🛡️ Tailscale: ${remLine}</div>${errLine}`;
+      }
+      const rcBtn = document.getElementById("cm-btn-reconnect");
+      const prBtn = document.getElementById("cm-btn-pair");
+      if (rcBtn) rcBtn.textContent = pl ? "⚡ Połącz ponownie" : "⚡ Reconnect Now";
+      if (prBtn) prBtn.textContent = pl ? "📷 Paruj PC (QR)" : "📷 Pair PC QR";
+    }
+
+    window.openConnModeModal = function() {
+      vibrateIfEnabled();
+      renderConnModeModalState();
+      document.getElementById("conn-mode-modal")?.classList.remove("hidden");
+    };
+
+    window.setMobileConnMode = async function(mode, opts = {}) {
+      const clean = ["auto", "wifi_lan", "tailscale", "standalone"].includes(mode) ? mode : "auto";
+      if (!store.settings) store.settings = {};
+      store.settings.preferred_conn_mode = clean;
+      resetPcReachableBackoff();
+      persist(true);
+      updateNetworkBadge();
+      renderConnModeModalState();
+      if (!opts.silent) {
+        await forceReconnectMobileNow();
+      }
+    };
+
+    window.forceReconnectMobileNow = async function() {
+      const pl = isMobPl();
+      resetPcReachableBackoff();
+      const pref = getPreferredConnMode();
+      const diag = document.getElementById("cm-diag");
+      if (diag) diag.innerHTML = `<div class="muted">⏳ ${pl ? "Łączenie..." : "Connecting..."}</div>`;
+      if (pref === "standalone") {
+        lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
+        updateNetworkBadge();
+        renderConnModeModalState();
+        if (store.cloud?.token) syncBambuCloudNow(false, false);
+        return;
+      }
+      const r = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: true });
+      if (r && r.ok && r.body) {
+        try {
+          const b = JSON.parse(r.body);
+          if (b && typeof b === "object") {
+            mergeBundleIntoStore(b, { fromPc: true });
+            persist(true);
+            renderAll();
+          }
+        } catch (_) {}
+      }
+      updateNetworkBadge();
+      renderConnModeModalState();
+    };
 
     function openBambuHandyMobile() {
       vibrateIfEnabled();
@@ -8977,51 +9130,58 @@
     // --- v8.2.0 AI Spool Label & Barcode Scanner (PC + 4G/5G Direct Gemini 3 Flash Standalone!) ---
     window.openMobileLabelScanner = function() {
       vibrateIfEnabled();
+      if (window.NativeBridge && typeof window.NativeBridge.captureSpoolLabelPhoto === "function") {
+        try {
+          window.NativeBridge.captureSpoolLabelPhoto();
+          return;
+        } catch (_) {}
+      }
       const inp = document.getElementById("mob-label-scan-inp");
       if (inp) { inp.value = ""; inp.click(); }
     };
 
-    function compressImageToBase64(file, maxDim = 1024) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error("File read failed"));
-        reader.onload = () => {
-          const img = new Image();
-          img.onerror = () => reject(new Error("Image decode failed"));
-          img.onload = () => {
-            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-            const w = Math.max(1, Math.round(img.width * scale));
-            const h = Math.max(1, Math.round(img.height * scale));
-            const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
-            canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-            resolve(dataUrl.split(",")[1] || "");
-          };
-          img.src = reader.result;
-        };
-        reader.readAsDataURL(file);
-      });
+    window.onNativeLabelPhoto = async function(b64, errMsg) {
+      const pl = isMobPl();
+      if (errMsg === "cancelled") return;
+      if (!b64) {
+        if (errMsg) alert("⚠️ " + errMsg);
+        return;
+      }
+      await analyzeMobileLabelBase64(b64, null);
+    };
+
+    function base64ToJpegBlob(b64) {
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: "image/jpeg" });
     }
 
     async function handleMobileLabelPhoto(inp) {
       const file = inp?.files?.[0];
       if (!file) return;
-      const pl = isMobPl();
       try {
         const b64 = await compressImageToBase64(file, 1024);
-        let scanned = null;
+        await analyzeMobileLabelBase64(b64, file);
+      } catch (e) {
+        alert("⚠️ " + (e?.message || e));
+      }
+    }
 
-        // Path 1: Direct Gemini 3 Flash / 3.1 Flash Lite over 4G/5G OR Wi-Fi using locally paired key!
+    async function analyzeMobileLabelBase64(b64, origFile) {
+      const pl = isMobPl();
+      const fab = document.getElementById("mob-scan-fab");
+      if (fab) fab.textContent = "⏳";
+      try {
+        let scanned = null;
         const gemKey = String(store.paired_gemini_api_key || "").trim();
         const pcBase = getReachablePcBase();
 
-        // Try PC first when reachable via fetch multipart (if WebView can reach PC)
-        if (pcBase && !isOnMobileData()) {
+        // Path 1: Try PC /api/spools/scan-label when reachable
+        if (pcBase && getPreferredConnMode() !== "standalone") {
           try {
             const fd = new FormData();
-            fd.append("file", file);
+            fd.append("file", origFile || base64ToJpegBlob(b64), "spool_label.jpg");
             const resp = await fetch(pcBase + "/api/spools/scan-label", { method: "POST", body: fd });
             if (resp.ok) {
               const d = await resp.json();
@@ -9063,7 +9223,10 @@
         setV("se-mat", scanned.material || "PLA");
         setV("se-sub", scanned.subtype || "");
         setV("se-col-name", scanned.color_name || "");
-        if (scanned.color_hex) setV("se-col-hex", scanned.color_hex);
+        if (scanned.color_hex) {
+          const hx = String(scanned.color_hex).startsWith("#") ? scanned.color_hex : ("#" + scanned.color_hex);
+          setV("se-col-hex", hx);
+        }
         const initG = Number(scanned.initial_grams || 1000) || 1000;
         setV("se-label-w", initG);
         setV("se-rem-w", initG);
@@ -9075,8 +9238,34 @@
         if (noteBits.length) setV("se-notes", noteBits.join(" • "));
         vibrateIfEnabled();
       } catch (err) {
-        alert("⚠️ AI Scan: " + String(err.message || err));
+        alert("⚠️ AI Scan: " + String(err?.message || err));
+      } finally {
+        if (fab) fab.textContent = "📷";
       }
+    }
+
+    function compressImageToBase64(file, maxDim = 1024) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("File read failed"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Image decode failed"));
+          img.onload = () => {
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+            resolve(dataUrl.split(",")[1] || "");
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
     }
 
     // --- Smooth Pull-to-Refresh Gesture with Haptic Feedback ---
