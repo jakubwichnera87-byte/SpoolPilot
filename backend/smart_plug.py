@@ -1,0 +1,309 @@
+"""Wi-Fi Smart Plug integration (TP-Link Tapo/Kasa, Shelly, Tasmota/Nous, Tuya, Webhook)
+with Live Power Metering (W / V / kWh) and Safe Night Auto-Off after Nozzle & PEI Bed Cooldown!
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+import httpx
+
+from .db import get_all_settings, get_db, set_setting
+from .notifier import emit_notification
+
+logger = logging.getLogger(__name__)
+
+
+class SmartPlugManager:
+    def __init__(self) -> None:
+        self.state: dict[str, Any] = {
+            "enabled": False,
+            "plug_type": "shelly",
+            "ip": "",
+            "reachable": False,
+            "is_on": None,
+            "power_watts": 0.0,
+            "voltage_v": 0.0,
+            "today_kwh": 0.0,
+            "auto_off_armed": False,
+            "auto_off_status_pl": "Wyłączony",
+            "countdown_sec": None,
+            "last_error": None,
+        }
+        self._auto_off_armed: bool = False
+        self._cooldown_reached_mono: float | None = None
+
+    async def set_auto_off_armed(self, armed: bool) -> dict[str, Any]:
+        self._auto_off_armed = armed
+        self._cooldown_reached_mono = None
+        conn = await get_db()
+        try:
+            await set_setting(conn, "smart_plug_auto_off_night", "true" if armed else "false")
+            await conn.commit()
+        finally:
+            await conn.close()
+        self.state["auto_off_armed"] = armed
+        self.state["auto_off_status_pl"] = (
+            "🌙 Uzbrojony: wyłączy zasilanie po wydruku, gdy dysza < 50°C i stół ≤ 35°C"
+            if armed
+            else "Wyłączony"
+        )
+        return self.state
+
+    async def poll_status(self) -> dict[str, Any]:
+        conn = await get_db()
+        try:
+            settings = await get_all_settings(conn)
+        finally:
+            await conn.close()
+
+        enabled = (settings.get("smart_plug_enabled") or "false").lower() == "true"
+        ptype = (settings.get("smart_plug_type") or "shelly").strip().lower()
+        ip = (settings.get("smart_plug_ip") or "").strip()
+        self._auto_off_armed = (settings.get("smart_plug_auto_off_night") or "false").lower() == "true"
+
+        self.state["enabled"] = enabled
+        self.state["plug_type"] = ptype
+        self.state["ip"] = ip
+        self.state["auto_off_armed"] = self._auto_off_armed
+
+        if not enabled or not ip:
+            self.state["reachable"] = False
+            return self.state
+
+        try:
+            if ptype == "shelly":
+                info = await self._poll_shelly(ip)
+            elif ptype in ("tapo", "kasa"):
+                info = await self._poll_kasa_tapo(
+                    ip,
+                    settings.get("smart_plug_user") or "",
+                    settings.get("smart_plug_password") or "",
+                )
+            elif ptype == "tasmota":
+                info = await self._poll_tasmota(ip)
+            elif ptype == "tuya":
+                info = await asyncio.get_running_loop().run_in_executor(
+                    None,
+                    self._poll_tuya_sync,
+                    ip,
+                    settings.get("smart_plug_device_id") or "",
+                    settings.get("smart_plug_local_key") or "",
+                )
+            else:
+                info = {"reachable": True, "is_on": True, "power_watts": 0.0, "voltage_v": 230.0, "today_kwh": 0.0}
+
+            self.state.update(info)
+            self.state["last_error"] = None
+        except Exception as exc:
+            self.state["reachable"] = False
+            self.state["last_error"] = str(exc)
+        return self.state
+
+    async def switch_power(self, turn_on: bool) -> dict[str, Any]:
+        conn = await get_db()
+        try:
+            settings = await get_all_settings(conn)
+        finally:
+            await conn.close()
+
+        ptype = (settings.get("smart_plug_type") or "shelly").strip().lower()
+        ip = (settings.get("smart_plug_ip") or "").strip()
+        if not ip:
+            return {"ok": False, "error": "Brak adresu IP smart-gniazdka"}
+
+        try:
+            if ptype == "shelly":
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    # Try Gen2/Gen3 RPC first, fallback to Gen1 /relay/0
+                    r = await client.get(f"http://{ip}/rpc/Switch.Set", params={"id": 0, "on": str(turn_on).lower()})
+                    if r.status_code != 200:
+                        await client.get(f"http://{ip}/relay/0", params={"turn": "on" if turn_on else "off"})
+            elif ptype in ("tapo", "kasa"):
+                from kasa import Credentials, Discover
+
+                creds = Credentials(
+                    settings.get("smart_plug_user") or "",
+                    settings.get("smart_plug_password") or "",
+                )
+                dev = await Discover.discover_single(ip, credentials=creds, timeout=8)
+                await dev.update()
+                if turn_on:
+                    await dev.turn_on()
+                else:
+                    await dev.turn_off()
+                await dev.disconnect()
+            elif ptype == "tasmota":
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    await client.get(f"http://{ip}/cm", params={"cmnd": f"Power {'On' if turn_on else 'Off'}"})
+            elif ptype == "tuya":
+                def _tuya_sw() -> None:
+                    import tinytuya
+                    d = tinytuya.OutletDevice(
+                        settings.get("smart_plug_device_id") or "",
+                        ip,
+                        settings.get("smart_plug_local_key") or "",
+                    )
+                    d.set_version(3.3)
+                    if turn_on:
+                        d.turn_on()
+                    else:
+                        d.turn_off()
+
+                await asyncio.get_running_loop().run_in_executor(None, _tuya_sw)
+            elif ptype == "webhook":
+                url = ip  # Full webhook URL stored in ip field
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    await client.post(url, json={"state": "on" if turn_on else "off"})
+
+            self.state["is_on"] = turn_on
+            if not turn_on:
+                self.state["power_watts"] = 0.0
+            return {"ok": True, "is_on": turn_on}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def check_night_auto_off(self, hub: Any, print_just_finished: bool = False) -> None:
+        """Wait after print finish until nozzle < 50C AND bed <= target_c, hold 60s grace, then cut power!"""
+        if not self._auto_off_armed or not self.state.get("enabled"):
+            self.state["countdown_sec"] = None
+            return
+
+        gstate = (hub.state.get("gcode_state") or "").upper()
+        if gstate in ("RUNNING", "PREPARE", "PAUSE"):
+            self._cooldown_reached_mono = None
+            self.state["countdown_sec"] = None
+            self.state["auto_off_status_pl"] = "🌙 Drukowanie trwa — wyłączę gniazdko po zakończeniu i ostygnięciu"
+            return
+
+        if gstate != "FINISH" and not print_just_finished and self._cooldown_reached_mono is None:
+            return
+
+        nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
+        bed_c = float(hub.state.get("bed_temp") or 0.0)
+        target_bed_c = float(hub.state.get("bed_cooldown_target") or 35.0)
+
+        if nozzle_c > 50.0 or bed_c > target_bed_c:
+            self._cooldown_reached_mono = None
+            self.state["countdown_sec"] = None
+            self.state["auto_off_status_pl"] = (
+                f"🌙 Czekam na ostygnięcie przed odcięciem prądu (Dysza {nozzle_c:.0f}°C→<50°C, Stół {bed_c:.0f}°C→≤{target_bed_c:.0f}°C)"
+            )
+            return
+
+        # Both nozzle and bed are safely cool! Start 60s grace countdown
+        if self._cooldown_reached_mono is None:
+            self._cooldown_reached_mono = time.monotonic()
+
+        elapsed = time.monotonic() - self._cooldown_reached_mono
+        rem = max(0, int(60 - elapsed))
+        self.state["countdown_sec"] = rem
+        self.state["auto_off_status_pl"] = f"🔌 Drukarka ostygła! Wyłączenie zasilania za {rem} s…"
+
+        if rem <= 0:
+            self._auto_off_armed = False
+            self._cooldown_reached_mono = None
+            self.state["countdown_sec"] = None
+            await self.set_auto_off_armed(False)
+            sw = await self.switch_power(False)
+            if sw.get("ok"):
+                await emit_notification(
+                    category="system",
+                    severity="success",
+                    title="🌙 Auto-Off: Wyłączono zasilanie drukarki!",
+                    body=f"Dysza ({nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko.",
+                    broadcast_ws_cb=hub.broadcast_raw,
+                )
+
+    # --- Protocol Pollers ---
+
+    async def _poll_shelly(self, ip: str) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(f"http://{ip}/rpc/Switch.GetStatus?id=0")
+            if r.status_code == 200:
+                d = r.json()
+                wh = float((d.get("aenergy") or {}).get("total") or 0.0)
+                return {
+                    "reachable": True,
+                    "is_on": bool(d.get("output")),
+                    "power_watts": round(float(d.get("apower") or 0.0), 1),
+                    "voltage_v": round(float(d.get("voltage") or 230.0), 1),
+                    "today_kwh": round(wh / 1000.0, 3),
+                }
+            r1 = await client.get(f"http://{ip}/status")
+            r1.raise_for_status()
+            d1 = r1.json()
+            meter = (d1.get("meters") or [{}])[0]
+            relay = (d1.get("relays") or [{}])[0]
+            return {
+                "reachable": True,
+                "is_on": bool(relay.get("ison")),
+                "power_watts": round(float(meter.get("power") or 0.0), 1),
+                "voltage_v": 230.0,
+                "today_kwh": round(float(meter.get("total") or 0.0) / 60000.0, 3),
+            }
+
+    async def _poll_kasa_tapo(self, ip: str, user: str, password: str) -> dict[str, Any]:
+        from kasa import Credentials, Discover, Module
+
+        creds = Credentials(user, password) if user else None
+        dev = await Discover.discover_single(ip, credentials=creds, timeout=6)
+        try:
+            await dev.update()
+            watts = 0.0
+            voltage = 230.0
+            today_kwh = 0.0
+            energy_mod = dev.modules.get(Module.Energy)
+            if energy_mod is not None:
+                watts = float(getattr(energy_mod, "current_consumption", 0.0) or 0.0)
+                voltage = float(getattr(energy_mod, "voltage", 230.0) or 230.0)
+                today_kwh = float(getattr(energy_mod, "consumption_today", 0.0) or 0.0)
+            return {
+                "reachable": True,
+                "is_on": bool(dev.is_on),
+                "power_watts": round(watts, 1),
+                "voltage_v": round(voltage, 1),
+                "today_kwh": round(today_kwh, 3),
+            }
+        finally:
+            await dev.disconnect()
+
+    async def _poll_tasmota(self, ip: str) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(f"http://{ip}/cm", params={"cmnd": "Status 0"})
+            r.raise_for_status()
+            d = r.json()
+            sts = d.get("StatusSTS") or {}
+            en = (d.get("StatusSNS") or {}).get("ENERGY") or {}
+            return {
+                "reachable": True,
+                "is_on": str(sts.get("POWER") or "ON").upper() == "ON",
+                "power_watts": round(float(en.get("Power") or 0.0), 1),
+                "voltage_v": round(float(en.get("Voltage") or 230.0), 1),
+                "today_kwh": round(float(en.get("Today") or 0.0), 3),
+            }
+
+    def _poll_tuya_sync(self, ip: str, dev_id: str, local_key: str) -> dict[str, Any]:
+        import tinytuya
+
+        d = tinytuya.OutletDevice(dev_id, ip, local_key)
+        d.set_version(3.3)
+        d.set_socketTimeout(4)
+        st = d.status()
+        dps = st.get("dps") or {}
+        is_on = bool(dps.get("1", dps.get("20", True)))
+        raw_p = float(dps.get("19", dps.get("5", 0.0)) or 0.0)
+        watts = raw_p / 10.0 if raw_p > 400 else raw_p
+        return {
+            "reachable": True,
+            "is_on": is_on,
+            "power_watts": round(watts, 1),
+            "voltage_v": 230.0,
+            "today_kwh": 0.0,
+        }
+
+
+smart_plug_manager = SmartPlugManager()

@@ -1,0 +1,5145 @@
+/* BambuSpool Ultimate v7.0 Frontend — 200-280+ Personalized AI Recommendations, RPG Gamification 2.0, 85 Blueprints, All Bambu Lab Printers & AMS Cascades, 6-Engine 3D Meta-Search, Cloud Backups & 6-Language i18n */
+
+const state = {
+  dashboard: null,
+  printerConfig: null,
+  catalogs: null,
+  discoverData: null,
+  activeDiscoverCat: "hot",
+  skillTreesExpanded: true,
+  challengesExpanded: false,
+  ranksLadderExpanded: false,
+  curatedIdeasExpanded: true,
+  showAll85IdeasOverride: false,
+  cameraOpen: false,
+  activeTab: "dashboard",
+  lastQuoteShareText: "",
+  cloudVerifyMode: "email",
+  cloudTfaKey: "",
+  langSyncedFromApi: false,
+  ws: null,
+  modelSearchItems: [],
+  modelSearchPage: 1,
+  modelSearchHasMore: false,
+  hasRunCustomSearch: false,
+  modelBookmarks: [],
+  bookmarkedKeys: new Map(),
+  spoolEndFilterActive: false,
+  backupsOverview: null,
+  locallyClearedJobKey: null,
+  autoClearTriggeredFor: null,
+  // v7.0 Mega Recommendation Hub & Dashboard Hero Picks
+  dashRecSeed: 0,
+  dashHeroPicks: [],
+  dashHeroLoading: false,
+  dashHeroLoadedOnce: false,
+  recData: null,
+  recAllItems: [],
+  recLanes: [],
+  recSmartBlueprints: [],
+  recActiveLane: "all",
+  recBlueprintThemeFilter: "all",
+  recPage: 1,
+  recSeed: 0,
+  recHasMore: true,
+  recDismissedCount: 0,
+  recLoading: false,
+};
+
+function debounce(fn, waitMs = 260) {
+  let timer = null;
+  return function (...args) {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => fn.apply(this, args), waitMs);
+  };
+}
+
+function isDarkHexColor(rawHex) {
+  const clean = String(rawHex || "").trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum < 52;
+}
+
+function isQuietHoursNow() {
+  const s = state.dashboard?.settings;
+  if (!s || !s.quiet_hours_enabled) return false;
+  const parseMin = (hhmm, def) => {
+    const parts = String(hhmm || def).split(":");
+    const h = Number(parts[0]);
+    const m = Number(parts[1] || 0);
+    if (Number.isNaN(h)) return 0;
+    return h * 60 + (Number.isNaN(m) ? 0 : m);
+  };
+  const startM = parseMin(s.quiet_hours_start, "23:00");
+  const endM = parseMin(s.quiet_hours_end, "07:00");
+  const now = new Date();
+  const curM = now.getHours() * 60 + now.getMinutes();
+  if (startM === endM) return false;
+  return startM > endM ? curM >= startM || curM < endM : curM >= startM && curM < endM;
+}
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function _t(key, varsOrFallback, maybeFallback) {
+  if (typeof window.t === "function") return window.t(key, varsOrFallback, maybeFallback);
+  return typeof varsOrFallback === "string" ? varsOrFallback : key;
+}
+
+const PRINTER_MODEL_SPECS = {
+  "A1 Mini": {
+    model: "A1 Mini",
+    dims: [180, 180, 180],
+    tag: "Bedslinger",
+    enclosed: false,
+    heated_chamber: false,
+    dual_nozzle: false,
+    has_aux_fan: false,
+    max_nozzle_c: 300,
+    max_bed_c: 80,
+    max_chamber_c: 0,
+    default_ams: "ams_lite",
+  },
+  A1: {
+    model: "A1",
+    dims: [256, 256, 256],
+    tag: "Bedslinger",
+    enclosed: false,
+    heated_chamber: false,
+    dual_nozzle: false,
+    has_aux_fan: false,
+    max_nozzle_c: 300,
+    max_bed_c: 100,
+    max_chamber_c: 0,
+    default_ams: "ams_lite",
+  },
+  P1P: {
+    model: "P1P",
+    dims: [256, 256, 256],
+    tag: "CoreXY",
+    enclosed: false,
+    heated_chamber: false,
+    dual_nozzle: false,
+    has_aux_fan: true,
+    max_nozzle_c: 300,
+    max_bed_c: 100,
+    max_chamber_c: 0,
+    default_ams: "ams_std",
+  },
+  P1S: {
+    model: "P1S",
+    dims: [256, 256, 256],
+    tag: "CoreXY",
+    enclosed: true,
+    heated_chamber: false,
+    dual_nozzle: false,
+    has_aux_fan: true,
+    max_nozzle_c: 300,
+    max_bed_c: 100,
+    max_chamber_c: 0,
+    default_ams: "ams_std",
+  },
+  X1: {
+    model: "X1",
+    dims: [256, 256, 256],
+    tag: "Lidar",
+    enclosed: true,
+    heated_chamber: false,
+    dual_nozzle: false,
+    has_aux_fan: true,
+    max_nozzle_c: 300,
+    max_bed_c: 110,
+    max_chamber_c: 0,
+    default_ams: "ams_std",
+  },
+  X1C: {
+    model: "X1C",
+    dims: [256, 256, 256],
+    tag: "Lidar",
+    enclosed: true,
+    heated_chamber: false,
+    dual_nozzle: false,
+    has_aux_fan: true,
+    max_nozzle_c: 300,
+    max_bed_c: 110,
+    max_chamber_c: 0,
+    default_ams: "ams_std",
+  },
+  X1E: {
+    model: "X1E",
+    dims: [256, 256, 256],
+    tag: "Chamber 60°C",
+    enclosed: true,
+    heated_chamber: true,
+    dual_nozzle: false,
+    has_aux_fan: true,
+    max_nozzle_c: 320,
+    max_bed_c: 120,
+    max_chamber_c: 60,
+    default_ams: "ams_std",
+  },
+  H2D: {
+    model: "H2D",
+    dims: [350, 320, 325],
+    tag: "Dual Nozzle",
+    enclosed: true,
+    heated_chamber: true,
+    dual_nozzle: true,
+    has_aux_fan: true,
+    max_nozzle_c: 350,
+    max_bed_c: 120,
+    max_chamber_c: 65,
+    default_ams: "ams_2_pro",
+  },
+  "H2D Laser": {
+    model: "H2D Laser",
+    dims: [350, 320, 325],
+    tag: "Dual Nozzle • Laser",
+    enclosed: true,
+    heated_chamber: true,
+    dual_nozzle: true,
+    has_aux_fan: true,
+    max_nozzle_c: 350,
+    max_bed_c: 120,
+    max_chamber_c: 65,
+    default_ams: "ams_2_pro",
+  },
+};
+
+function normalizeModelName(rawModel) {
+  const s = String(rawModel || "").trim();
+  if (!s) return "A1 Mini";
+  if (PRINTER_MODEL_SPECS[s]) return s;
+  const u = s.toUpperCase();
+  if (u.includes("H2D") && u.includes("LASER")) return "H2D Laser";
+  if (u.includes("H2D") || u === "O1D") return "H2D";
+  if (u.includes("X1E") || u === "C13") return "X1E";
+  if (u.includes("X1C") || u.includes("CARBON") || u === "BL-P001") return "X1C";
+  if (u.includes("X1")) return "X1";
+  if (u.includes("P1S") || u === "C12") return "P1S";
+  if (u.includes("P1P") || u === "C11") return "P1P";
+  if (u.includes("MINI") || u === "N1") return "A1 Mini";
+  if (u === "A1" || u.includes("A1 ") || u === "N2S") return "A1";
+  return s;
+}
+
+function resolvePrinterSpec(prOverride = null) {
+  const cfg = state.dashboard?.printer_config || {};
+  const live = prOverride || state.dashboard?.printer || {};
+  const candidateRaw = live.printer_spec || live.spec || (!prOverride ? (cfg.spec || cfg.printer_spec) : null) || {};
+  const modelKey = normalizeModelName(live.model || (!prOverride ? cfg.model : "") || candidateRaw.model || "A1 Mini");
+  const base = PRINTER_MODEL_SPECS[modelKey] || PRINTER_MODEL_SPECS["A1 Mini"];
+  const rawSpec = (!candidateRaw.model || normalizeModelName(candidateRaw.model) === modelKey) ? candidateRaw : {};
+
+  let dims = base.dims.slice();
+  if (Array.isArray(rawSpec.build_volume) && rawSpec.build_volume.length >= 3) {
+    dims = rawSpec.build_volume.map((n) => Number(n) || 180);
+  } else if (Array.isArray(rawSpec.dims) && rawSpec.dims.length >= 3) {
+    dims = rawSpec.dims.map((n) => Number(n) || 180);
+  } else if (rawSpec.build_x || rawSpec.bed_x || rawSpec.x_mm) {
+    dims = [
+      Number(rawSpec.build_x || rawSpec.bed_x || rawSpec.x_mm || base.dims[0]),
+      Number(rawSpec.build_y || rawSpec.bed_y || rawSpec.y_mm || base.dims[1]),
+      Number(rawSpec.build_z || rawSpec.bed_z || rawSpec.z_mm || base.dims[2]),
+    ];
+  }
+
+  const [bx, by, bz] = dims;
+  const enclosed = Boolean(rawSpec.enclosed ?? base.enclosed);
+  const heatedChamber = Boolean(rawSpec.heated_chamber ?? rawSpec.chamber_heater ?? rawSpec.active_chamber ?? base.heated_chamber);
+  const dualNozzle = Boolean(rawSpec.dual_nozzle ?? base.dual_nozzle);
+  const hasAuxFan = Boolean(rawSpec.has_aux_fan ?? rawSpec.aux_fan ?? base.has_aux_fan ?? enclosed);
+  const volShort = bx === by && by === bz && bx === 256 ? "256³ mm" : `${bx}×${by}×${bz} mm`;
+  const tag = rawSpec.tag || rawSpec.kinematics_label || base.tag || "";
+  const badgeText =
+    rawSpec.badge ||
+    (modelKey === "A1 Mini" ? `${modelKey} (${volShort})` : `${modelKey} (${volShort}${tag ? ` • ${tag}` : ""})`);
+
+  return {
+    model: modelKey,
+    bx,
+    by,
+    bz,
+    dims: [bx, by, bz],
+    volShort,
+    badgeText,
+    enclosed,
+    heated_chamber: heatedChamber,
+    dual_nozzle: dualNozzle,
+    has_aux_fan: hasAuxFan,
+    max_nozzle_c: Number(rawSpec.max_nozzle_c || rawSpec.nozzle_max_c || base.max_nozzle_c || 300),
+    max_bed_c: Number(rawSpec.max_bed_c || rawSpec.bed_max_c || base.max_bed_c || 80),
+    max_chamber_c: Number(rawSpec.max_chamber_c || rawSpec.chamber_max_c || base.max_chamber_c || 0),
+    default_ams: rawSpec.default_ams || base.default_ams || "ams_lite",
+  };
+}
+
+function updatePrinterSpecHint(modelVal) {
+  const hintEl = $("#pr-model-spec-hint");
+  if (!hintEl) return;
+  const key = normalizeModelName(modelVal);
+  const sp = PRINTER_MODEL_SPECS[key] || PRINTER_MODEL_SPECS["A1 Mini"];
+  const [bx, by, bz] = sp.dims;
+  const amsLbl = typeof window.translateAmsType === "function" ? window.translateAmsType(sp.default_ams) : sp.default_ams;
+  const chamberInfo = sp.max_chamber_c > 0 ? ` / ${_t("live.chamber")}: ${sp.max_chamber_c}°C` : sp.enclosed ? ` • Enclosed` : "";
+  const dualInfo = sp.dual_nozzle ? " • Dual Nozzle (2× Hotend)" : "";
+  hintEl.textContent = `📐 ${key}: ${bx}×${by}×${bz} mm (${sp.tag}${dualInfo}) • Max: ${sp.max_nozzle_c}°C / ${sp.max_bed_c}°C${chamberInfo} • AMS: ${amsLbl}`;
+}
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function fmtPln(val) {
+  const num = Number(val || 0);
+  const cur = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
+  if (cur === "USD") return `$${num.toFixed(2)}`;
+  if (cur === "GBP") return `£${num.toFixed(2)}`;
+  if (cur === "EUR") return `${num.toFixed(2).replace(".", ",")} €`;
+  if (cur === "CZK") return `${num.toFixed(2).replace(".", ",")} Kč`;
+  return `${num.toFixed(2).replace(".", ",")} zł`;
+}
+
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  if (!s) return "—";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const hLbl = _t("unit.hours_short", "godz.");
+  const mLbl = _t("unit.min_short", "min");
+  return h > 0 ? `${h} ${hLbl} ${m} ${mLbl}` : `${Math.max(1, m)} ${mLbl}`;
+}
+
+function fmtEtaMinutes(mins) {
+  const m = Number(mins || 0);
+  if (m <= 0) return "—";
+  const hLbl = _t("unit.hours_short", "godz.");
+  const mLbl = _t("unit.min_short", "min");
+  return m >= 60 ? `${Math.floor(m / 60)} ${hLbl} ${m % 60} ${mLbl}` : `${m} ${mLbl}`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return "—";
+  const clean = iso.includes("T") ? iso : iso.replace(" ", "T") + "Z";
+  const d = new Date(clean);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  const loc = typeof window.getDateLocaleTag === "function" ? window.getDateLocaleTag() : "pl-PL";
+  return d.toLocaleString(loc, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function nowLocalDatetimeInput() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function playNotificationChime(severity = "info") {
+  if (isQuietHoursNow() && severity !== "error") return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = severity === "error" ? [380, 290, 220] : severity === "warning" ? [440, 523] : [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + idx * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.26);
+    });
+  } catch (_) {}
+}
+
+function toast(msg, severity = "info") {
+  const box = $("#toast-container");
+  if (!box) return;
+  const el = document.createElement("div");
+  const cls = severity === true || severity === "error" ? " error" : severity === "warning" ? " warning" : "";
+  el.className = `toast${cls}`;
+  el.innerHTML = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 5800);
+}
+
+function handleLiveNotification(notif) {
+  toast(`<strong>${esc(notif.title)}</strong><div style="margin-top:3px;opacity:0.92">${esc(notif.body)}</div>`, notif.severity);
+  if (notif.play_sound) playNotificationChime(notif.severity);
+  if (notif.browser_push && "Notification" in window && Notification.permission === "granted") {
+    try { new Notification(notif.title, { body: notif.body }); } catch (_) {}
+  }
+  loadDashboard();
+}
+
+async function api(path, opts = {}) {
+  const headers = opts.body instanceof FormData ? { ...(opts.headers || {}) } : { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const res = await fetch(path, { ...opts, headers });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      detail = err.detail || err.message || err.error || detail;
+    } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+window.revealPathOnDisk = async (targetPath) => {
+  if (!targetPath) return;
+  try {
+    if (window.pywebview?.api?.reveal_in_explorer) {
+      const r = await window.pywebview.api.reveal_in_explorer(targetPath);
+      if (r && r.ok) {
+        toast(`📂 Otwarto w Eksploratorze Windows: <code style="font-size:0.75rem">${esc(targetPath)}</code>`);
+        return;
+      }
+    }
+    await api("/api/system/reveal-path", {
+      method: "POST",
+      body: JSON.stringify({ path: targetPath }),
+    });
+    toast(`📂 Otwarto w Eksploratorze Windows: <code style="font-size:0.75rem">${esc(targetPath)}</code>`);
+  } catch (err) {
+    toast(`Ścieżka: ${esc(targetPath)} (${esc(err.message)})`, "warning");
+  }
+};
+
+function renderSavedPathsBanner(bannerEl, headingHtml, paths, extraHtml = "") {
+  if (!bannerEl) return;
+  const cleanPaths = Array.from(new Set((paths || []).filter(Boolean).map(String)));
+  bannerEl.classList.remove("hidden");
+  const rowsHtml = cleanPaths
+    .map((p) => {
+      const safeJs = JSON.stringify(p).replace(/'/g, "&#39;");
+      return `
+        <div class="saved-path-row">
+          <span class="saved-path-code">📄 ${esc(p)}</span>
+          <button type="button" class="btn btn-primary btn-sm" onclick='revealPathOnDisk(${safeJs})'>
+            ${esc(_t("backup.reveal_file_btn", "📂 Pokaż zapisany plik w Eksploratorze Windows"))}
+          </button>
+        </div>`;
+    })
+    .join("");
+  bannerEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div>${headingHtml}</div>
+      <div class="btn-row wrap">
+        ${extraHtml}
+        <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.csv-saved-banner').classList.add('hidden')">✕</button>
+      </div>
+    </div>
+    ${rowsHtml}
+  `;
+}
+
+window.switchTab = function switchTab(tabName) {
+  state.activeTab = tabName;
+  $$(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
+  $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  if (tabName === "prints") loadPrints();
+  if (tabName === "studio") loadBambuStudioTab();
+  if (tabName === "models") {
+    loadModelBookmarks(false);
+    populateRecSpoolSelect();
+    if (!state.recData && !state.recLoading) {
+      loadPersonalizedRecommendations(1, false);
+    } else {
+      renderRecommendationsView();
+    }
+    loadDiscoverHub(state.activeDiscoverCat, !state.hasRunCustomSearch);
+  }
+  if (tabName === "maintenance") loadMaintenanceAndAnalytics();
+  if (tabName === "settings") loadBackupsOverview();
+};
+
+function openModal(id) { document.getElementById(id)?.classList.remove("hidden"); }
+function closeModal(id) {
+  document.getElementById(id)?.classList.add("hidden");
+  if (id === "modal-3d-viewer" && typeof viewer3dState !== "undefined" && viewer3dState.raf) {
+    cancelAnimationFrame(viewer3dState.raf);
+    viewer3dState.raf = null;
+  }
+}
+
+/* Live Printer Telemetry (All Bambu Lab Models: A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D, H2D Laser) */
+function renderPrinterLive(pr) {
+  if (!pr) return;
+  const spec = resolvePrinterSpec(pr);
+  const pill = $("#pill-printer");
+  const connected = pr.lan_connected || pr.cloud_mqtt_connected;
+  pill.className = `status-pill ${connected ? "online" : "offline"}`;
+  const modeLabel = pr.lan_connected ? "LAN MQTT" : pr.cloud_mqtt_connected ? "Cloud MQTT" : _t("topbar.disconnected", "Rozłączona");
+  $("#pill-printer-text").textContent = `${spec.model || pr.model || "Bambu"} • ${modeLabel}`;
+
+  $("#live-printer-name").textContent = pr.name || state.dashboard?.printer_config?.name || `Bambu Lab ${spec.model}`;
+  if ($("#live-printer-model-badge")) {
+    $("#live-printer-model-badge").textContent = spec.badgeText;
+  }
+  $("#live-printer-ip").textContent = pr.ip_address || _t("live.no_ip", "Brak IP");
+  $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : "FW —";
+  if (pr.wifi_signal) {
+    $("#live-wifi-wrap").classList.remove("hidden");
+    $("#live-printer-wifi").textContent = pr.wifi_signal;
+  } else {
+    $("#live-wifi-wrap")?.classList.add("hidden");
+  }
+
+  const badge = $("#live-state-badge");
+  const gstate = (pr.gcode_state || "OFFLINE").toUpperCase();
+  const bedTemp = Number(pr.bed_temp || 0);
+  const cdTarget = Number(pr.bed_cooldown_target || state.dashboard?.settings?.bed_cooled_temp_c || 35);
+  const jobKey = String(pr.subtask_name || pr.gcode_file || "job");
+
+  if (gstate === "RUNNING" || gstate === "PREPARE" || gstate === "PAUSE") {
+    state.locallyClearedJobKey = null;
+    state.autoClearTriggeredFor = null;
+  }
+
+  const plateCleared = Boolean(
+    pr.plate_cleared || (gstate === "FINISH" && state.locallyClearedJobKey && state.locallyClearedJobKey === jobKey)
+  );
+  const isPrintingOrPaused = gstate === "RUNNING" || gstate === "PREPARE" || gstate === "PAUSE" || gstate === "SLICING";
+
+  // Hide / lock Pause, Resume, Stop when IDLE / FINISH / OFFLINE / FAILED
+  const actionPills = $("#live-action-pills");
+  if (actionPills) {
+    actionPills.classList.toggle("hidden", !isPrintingOrPaused);
+  }
+  if ($("#btn-act-pause")) $("#btn-act-pause").classList.toggle("hidden", !(gstate === "RUNNING" || gstate === "PREPARE"));
+  if ($("#btn-act-resume")) $("#btn-act-resume").classList.toggle("hidden", gstate !== "PAUSE");
+  if ($("#btn-act-stop")) $("#btn-act-stop").classList.toggle("hidden", !isPrintingOrPaused);
+
+  const finBanner = $("#live-finished-banner");
+  const progBar = $("#live-progress-bar");
+
+  if (gstate === "FINISH" && !plateCleared) {
+    const isCooled = Boolean(pr.finish_ready_to_clear || bedTemp <= cdTarget);
+    const lastJob = pr.subtask_name || pr.last_finished_title || pr.gcode_file || "Wydruk 3D";
+
+    if (!isCooled) {
+      // PEI Bed is still cooling down after print
+      const estMin = Number(
+        pr.cooldown_est_minutes || pr.bed_cooldown_minutes_est || Math.max(1, Math.round((bedTemp - cdTarget) / 2.2))
+      );
+      badge.textContent = _t("live.finish_cooling_badge", "❄️ Studzenie PEI");
+      badge.className = "state-badge cooling";
+      $("#live-job-title").textContent = lastJob;
+      $("#live-job-stage").textContent = _t(
+        "live.finish_cooling",
+        { cur: bedTemp.toFixed(1), target: Math.round(cdTarget), min: estMin },
+        `❄️ Wydruk ukończony — studzenie stołu PEI (${bedTemp.toFixed(1)}°C → ${Math.round(cdTarget)}°C • ~${estMin} min)`
+      );
+      $("#live-progress-pct").textContent = "100%";
+      progBar.style.width = "100%";
+      progBar.classList.add("cooling");
+      $("#live-layers").textContent = `${pr.total_layers || pr.current_layer || 0} / ${pr.total_layers || 0}`;
+      $("#live-eta").textContent = `~${estMin} ${_t("unit.min_short", "min")} (PEI)`;
+      $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
+
+      if (finBanner) {
+        finBanner.className = "finished-plate-banner cooling-mode";
+        finBanner.innerHTML = `
+          <div>❄️ <strong>${esc(lastJob)}</strong> — stół stygnie (${bedTemp.toFixed(1)}°C → ${Math.round(cdTarget)}°C, ok. ${estMin} min)</div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="clearPrinterPlate()">${esc(_t("live.clear_plate_early", "🧹 Zdjęto ze stołu"))}</button>
+        `;
+      }
+    } else {
+      // Bed cooled! Clean ready view (NO stuck 100% progress bar!)
+      if (state.dashboard?.settings?.auto_clear_finished_after_cooldown && state.autoClearTriggeredFor !== jobKey) {
+        state.autoClearTriggeredFor = jobKey;
+        setTimeout(() => window.clearPrinterPlate(true), 400);
+      }
+      badge.textContent = _t("live.finish_ready_badge", "✅ Wydruk gotowy");
+      badge.className = "state-badge running";
+      $("#live-job-title").textContent = _t("live.print_ready_clean", "✅ Wydruk gotowy / Gotowa na kolejny wydruk");
+      $("#live-job-stage").textContent = _t(
+        "live.plate_cooled_ready",
+        { cur: bedTemp.toFixed(1) },
+        `Płyta PEI ostygła (${bedTemp.toFixed(1)}°C) — możesz bezpiecznie zdjąć wydruk ze stołu`
+      );
+      $("#live-progress-pct").textContent = "✓";
+      progBar.style.width = "0%";
+      progBar.classList.remove("cooling");
+      $("#live-layers").textContent = "—";
+      $("#live-eta").textContent = "—";
+      $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
+
+      if (finBanner) {
+        finBanner.className = "finished-plate-banner";
+        finBanner.innerHTML = `
+          <div>✅ <span>${esc(_t("live.last_finished", "Ostatnio ukończono:"))}</span> <strong>${esc(lastJob)}</strong></div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="clearPrinterPlate()">
+            ${esc(_t("live.clear_plate_btn", "🧹 Potwierdź zdjęcie ze stołu / Wyczyść"))}
+          </button>
+        `;
+      }
+    }
+  } else {
+    progBar?.classList.remove("cooling");
+    finBanner?.classList.add("hidden");
+
+    const effectiveState = plateCleared && gstate === "FINISH" ? "IDLE" : gstate;
+    badge.textContent =
+      typeof window.translatePrinterState === "function"
+        ? window.translatePrinterState(effectiveState, effectiveState === "IDLE" ? "Gotowa" : pr.state_pl)
+        : pr.state_pl || effectiveState;
+    badge.className = `state-badge ${
+      effectiveState === "RUNNING" || effectiveState === "PREPARE"
+        ? "running"
+        : effectiveState === "FAILED" || effectiveState === "OFFLINE"
+        ? "failed"
+        : "idle"
+    }`;
+
+    if (effectiveState === "IDLE" || effectiveState === "OFFLINE") {
+      $("#live-job-title").textContent = _t("live.ready_next", "Gotowa na kolejny wydruk");
+      $("#live-job-stage").textContent = _t("live.waiting_job", "Oczekiwanie na zlecenie");
+      $("#live-progress-pct").textContent = "0%";
+      progBar.style.width = "0%";
+      $("#live-layers").textContent = "0 / 0";
+      $("#live-eta").textContent = "—";
+      $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
+    } else {
+      $("#live-job-title").textContent =
+        pr.subtask_name || (effectiveState === "RUNNING" ? pr.gcode_file : "") || _t("live.ready_next", "Gotowa na kolejny wydruk");
+      $("#live-job-stage").textContent =
+        typeof window.translatePrinterStage === "function"
+          ? window.translatePrinterStage(pr.stage_code, pr.stage_pl, effectiveState)
+          : pr.stage_pl || "—";
+
+      const pct = Number(pr.progress_pct || 0);
+      $("#live-progress-pct").textContent = `${pct}%`;
+      progBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      $("#live-layers").textContent = `${pr.current_layer || 0} / ${pr.total_layers || 0}`;
+      $("#live-eta").textContent = fmtEtaMinutes(pr.remaining_minutes);
+      $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
+    }
+  }
+
+  // Aux & Chamber Fans (P1P / P1S / X1 / X1C / X1E / H2D, hidden for A1 Mini & A1)
+  const auxFansWrap = $("#live-aux-chamber-fans");
+  if (auxFansWrap) {
+    const rawAux = pr.aux_fan_pct ?? pr.aux_fan ?? null;
+    const rawChamFan = pr.chamber_fan_pct ?? pr.chamber_fan ?? null;
+    const showAuxFans = Boolean(
+      spec.enclosed ||
+      spec.has_aux_fan ||
+      (rawAux !== null && rawAux !== undefined && Number(rawAux) > 0) ||
+      (rawChamFan !== null && rawChamFan !== undefined && Number(rawChamFan) > 0)
+    );
+    auxFansWrap.classList.toggle("hidden", !showAuxFans);
+    if (showAuxFans) {
+      if ($("#live-aux-fan")) $("#live-aux-fan").textContent = `${Math.round(Number(rawAux || 0))}%`;
+      if ($("#live-chamber-fan")) $("#live-chamber-fan").textContent = `${Math.round(Number(rawChamFan || 0))}%`;
+    }
+  }
+
+  // Nozzle 1 & Dual Nozzle (#box-nozzle-2 for H2D / H2D Laser)
+  $("#live-nozzle-temp").textContent = Number(pr.nozzle_temp || 0).toFixed(1);
+  $("#live-nozzle-target").textContent = Math.round(Number(pr.nozzle_target || 0));
+
+  const boxNoz2 = $("#box-nozzle-2");
+  const rawNoz2 = pr.nozzle_2_temp ?? pr.nozzle2_temp ?? pr.right_nozzle_temp ?? null;
+  const rawNoz2Target = pr.nozzle_2_target ?? pr.nozzle2_target ?? pr.right_nozzle_target ?? 0;
+  const showDualNozzle = Boolean(spec.dual_nozzle || (rawNoz2 !== null && rawNoz2 !== undefined && Number(rawNoz2) > 0));
+  if (boxNoz2) {
+    boxNoz2.classList.toggle("hidden", !showDualNozzle);
+    if ($("#lbl-nozzle-1")) {
+      $("#lbl-nozzle-1").textContent = showDualNozzle ? _t("live.nozzle_left", "Dysza L (Hotend 1)") : _t("live.nozzle", "Dysza (Hotend)");
+    }
+    if (showDualNozzle) {
+      if ($("#lbl-nozzle-2")) $("#lbl-nozzle-2").textContent = _t("live.nozzle_right", "Dysza P (Hotend 2)");
+      if ($("#live-nozzle2-temp")) $("#live-nozzle2-temp").textContent = Number(rawNoz2 || 0).toFixed(1);
+      if ($("#live-nozzle2-target")) $("#live-nozzle2-target").textContent = Math.round(Number(rawNoz2Target || 0));
+    }
+  }
+
+  // Heatbed
+  $("#live-bed-temp").textContent = Number(pr.bed_temp || 0).toFixed(1);
+  $("#live-bed-target").textContent = Math.round(Number(pr.bed_target || 0));
+
+  // Chamber Temperature (#box-chamber-temp for enclosed printers P1S / X1 / X1C / X1E / H2D)
+  const boxChamber = $("#box-chamber-temp");
+  if (boxChamber) {
+    const rawChamber = pr.chamber_temp ?? pr.chamber_temper ?? null;
+    const rawChamberTarget = pr.chamber_target ?? pr.chamber_target_temp ?? null;
+    const showChamber = Boolean(spec.enclosed || spec.heated_chamber);
+    boxChamber.classList.toggle("hidden", !showChamber);
+    if (showChamber) {
+      if ($("#live-chamber-temp")) $("#live-chamber-temp").textContent = Number(rawChamber || 0).toFixed(1);
+      const showChamberTarget = Boolean(spec.heated_chamber || Number(rawChamberTarget || 0) > 0);
+      if ($("#live-chamber-target-wrap")) {
+        $("#live-chamber-target-wrap").classList.toggle("hidden", !showChamberTarget);
+      }
+      if (showChamberTarget && $("#live-chamber-target")) {
+        $("#live-chamber-target").textContent = Math.round(Number(rawChamberTarget || 0));
+      }
+    }
+  }
+
+  if ($("#btn-toggle-camera")) {
+    $("#btn-toggle-camera").textContent = state.cameraOpen ? _t("live.camera_hide", "⏹️ Ukryj kamerę") : _t("live.camera_open", "📷 Kamera na żywo");
+  }
+  $("#btn-toggle-light").textContent = pr.chamber_light ? _t("live.led_on", "💡 LED: WŁ.") : _t("live.led_off", "💡 LED: Wył.");
+  const curSpd = Number(pr.speed_level || 2);
+  $$(".spd-btn").forEach((b) => {
+    const lv = Number(b.dataset.speed);
+    b.classList.toggle("active", lv === curSpd);
+    b.disabled = !isPrintingOrPaused;
+    b.textContent = _t(`speed.${lv}`, b.textContent);
+  });
+
+  if ($("#live-workshop-summary")) {
+    $("#live-workshop-summary").textContent = _t("live.workshop_summary", { model: spec.model });
+  }
+
+  const cdBar = $("#bed-cooldown-bar");
+  const cdBtn = $("#btn-toggle-cooldown");
+  const cdTargetRound = Math.round(cdTarget);
+  if (pr.bed_cooldown_waiting) {
+    cdBar.classList.add("armed");
+    $("#bed-cooldown-text").innerHTML = `<strong>${esc(_t("live.cooldown_armed", { cur: Number(pr.bed_temp || 0).toFixed(1), target: cdTargetRound }))}</strong>`;
+    cdBtn.textContent = _t("live.cancel", "Anuluj");
+  } else {
+    cdBar.classList.remove("armed");
+    $("#bed-cooldown-text").textContent = _t("live.cooldown_idle", { target: cdTargetRound });
+    cdBtn.textContent = _t("live.watch_now", "Czuwaj teraz");
+  }
+
+  // HMS Diagnostics Box
+  const hmsBox = $("#hms-alerts-box");
+  if (hmsBox) {
+    const hms = pr.hms_alerts || [];
+    if (hms.length) {
+      hmsBox.classList.remove("hidden");
+      hmsBox.innerHTML = hms
+        .map(
+          (h) => `
+          <div class="drying-banner-row" style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:9px;padding:8px 10px;margin-top:4px">
+            <div><strong style="color:#fca5a5">⚠️ ${esc(h.code)}:</strong> ${esc(h.description || h.description_pl)}</div>
+            <a href="${esc(h.wiki_url)}" target="_blank" class="mw-link">Wiki ↗</a>
+          </div>`
+        )
+        .join("");
+    } else {
+      hmsBox.classList.add("hidden");
+    }
+  }
+}
+
+window.clearPrinterPlate = async (silent = false) => {
+  const pr = state.dashboard?.printer || {};
+  state.locallyClearedJobKey = String(pr.subtask_name || pr.gcode_file || "job");
+  try {
+    await api("/api/printer/clear-plate", { method: "POST" });
+  } catch (_) {}
+  if (!silent) {
+    toast("🧹 Potwierdzono zdjęcie wydruku — stół PEI oznaczony jako czysty i gotowy!");
+  }
+  if (state.dashboard?.printer) {
+    state.dashboard.printer.plate_cleared = true;
+    renderPrinterLive(state.dashboard.printer);
+  }
+  loadDashboard();
+};
+
+function speakPolishTts(text) {
+  if (!state.dashboard?.settings?.voice_tts_enabled) return;
+  if (isQuietHoursNow()) return;
+  try {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = typeof window.getTtsLangTag === "function" ? window.getTtsLangTag() : "pl-PL";
+      u.rate = 1.03;
+      window.speechSynthesis.speak(u);
+    }
+  } catch (_) {}
+}
+
+function renderAiAndSmartPlug(ai, plug) {
+  if (ai) {
+    $("#ai-guard-status-txt").textContent = ai.summary_pl || _t("live.ai_guard_idle");
+    const em = $("#ai-emergency-banner");
+    if (ai.status === "alert") {
+      em.classList.remove("hidden");
+      em.innerHTML = `
+        <div style="display:flex;gap:14px;align-items:center">
+          ${ai.photo_url ? `<a href="${esc(ai.photo_url)}" target="_blank"><img src="${esc(ai.photo_url)}" class="print-thumb" style="width:82px;height:62px" /></a>` : "🚨"}
+          <div>
+            <strong style="color:#fca5a5;font-size:1rem">${esc(_t("banner.ai_alarm", { conf: Number(ai.confidence || 0).toFixed(0) }))}</strong>
+            <div>${esc(ai.summary_pl)}</div>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" style="background:#ef4444" onclick="emergencyPauseNow()">${esc(_t("banner.emergency_pause"))}</button>
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('ai-emergency-banner').classList.add('hidden')">${esc(_t("banner.hide"))}</button>
+        </div>
+      `;
+    } else {
+      em.classList.add("hidden");
+    }
+  }
+
+  if (plug) {
+    const pb = $("#smart-plug-bar");
+    const pbtn = $("#btn-toggle-night-off");
+    pbtn.textContent = plug.auto_off_armed ? _t("live.auto_off_active") : _t("live.auto_off");
+    pb.classList.toggle("armed", Boolean(plug.auto_off_armed));
+    if (plug.enabled && plug.reachable) {
+      $("#smart-plug-text").innerHTML =
+        `${esc(_t("live.plug_label"))} (${esc(plug.plug_type.toUpperCase())}): <strong>${esc(plug.is_on ? _t("live.plug_on") : _t("live.plug_off"))} • ${plug.power_watts} W</strong> (${plug.today_kwh} kWh) • ${esc(plug.auto_off_status_pl)}`;
+    } else if (plug.auto_off_armed) {
+      $("#smart-plug-text").textContent = plug.auto_off_status_pl;
+    } else {
+      $("#smart-plug-text").textContent = _t("live.plug_unconfigured");
+    }
+  }
+}
+
+window.emergencyPauseNow = async () => {
+  await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "pause" }) });
+  toast(`⏸️ ${esc(_t("banner.emergency_pause"))}`, "warning");
+};
+
+function renderDryingBanner(alerts, dueMaintCount) {
+  const banner = $("#drying-alerts-banner");
+  const spec = resolvePrinterSpec();
+  const rows = [];
+  if (dueMaintCount > 0) {
+    rows.push(`
+      <div class="drying-banner-row">
+        <div><strong>${esc(_t("banner.maint_due", { model: spec.model }))}</strong> ${esc(_t("banner.maint_tasks", { count: dueMaintCount }))}</div>
+        <button class="btn btn-secondary btn-sm" onclick="switchTab('maintenance')">${esc(_t("banner.open_maint"))}</button>
+      </div>
+    `);
+  }
+  (alerts || []).forEach((sp) => {
+    const slotTxt = sp.assigned_slots?.length ? ` (${sp.assigned_slots.map((a) => a.label).join(", ")})` : "";
+    const dr = sp.drying;
+    rows.push(`
+      <div class="drying-banner-row">
+        <div>
+          <strong>${esc(_t("banner.dry_filament"))}</strong>
+          ${esc(sp.brand)} <strong>${esc(sp.material)} ${esc(sp.subtype)} — ${esc(sp.color_name)}</strong>${esc(slotTxt)}
+          • <span style="color:#fcd34d">${esc(dr.label_pl)}</span>
+          <span class="muted-line">${esc(_t("banner.recommended", { temp: dr.recommended_temp_c, hrs: dr.recommended_hours }))}</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-sm" onclick="openDryModal(${sp.id})">${esc(_t("banner.record_dry"))}</button>
+          <button class="btn btn-secondary btn-sm" onclick="snoozeDrying(${sp.id})">${esc(_t("banner.snooze_3d"))}</button>
+        </div>
+      </div>
+    `);
+  });
+  banner.classList.toggle("hidden", !rows.length);
+  banner.innerHTML = rows.join("");
+}
+
+function renderSingleSlotCard(slot) {
+  const sp = slot.spool;
+  const hw = slot.hardware;
+  const activeCls = slot.is_active_extruder ? " active-extruder" : "";
+  const dueCls = sp && sp.drying?.needs_drying ? " needs-drying" : "";
+  let badgeHtml = `<span class="slot-tag">${esc(_t("slots.empty"))}</span>`;
+  if (sp) {
+    badgeHtml = sp.is_rfid
+      ? `<span class="slot-tag rfid">RFID Bambu</span>`
+      : `<span class="slot-tag manual">${esc(slot.manual_lock ? _t("slots.manual_locked") : _t("slots.manual"))}</span>`;
+  } else if (hw && hw.present && hw.tray_type) {
+    badgeHtml = `<span class="slot-tag">${esc(_t("slots.detected", { type: hw.tray_type }))}</span>`;
+  }
+
+  const safeTitleArg = esc(String(slot.title || "")).replace(/'/g, "&#39;");
+
+  if (!sp) {
+    const hwHex = hw && hw.present && hw.hex ? hw.hex : "#1e293b";
+    const hwDarkCls = isDarkHexColor(hwHex) ? " dark-spool-ring" : "";
+    const hwHint = hw && hw.present && hw.tray_type ? `${esc(hw.tray_type)} (${esc(hw.hex)})` : esc(_t("slots.no_spool"));
+    return `
+      <div class="slot-card${activeCls}">
+        <div class="slot-top"><span class="slot-title">${esc(slot.title)}</span>${badgeHtml}</div>
+        <div class="slot-spool-body">
+          <div class="spool-ring${hwDarkCls}" style="background:${esc(hwHex)}"></div>
+          <div class="slot-spool-info"><div class="slot-mat">${esc(slot.subtitle)}</div><div class="slot-color-txt">${hwHint}</div></div>
+        </div>
+        <div class="slot-actions">
+          <button class="btn btn-secondary btn-sm" style="width:100%" onclick="openAssignModal(${slot.ams_id}, ${slot.slot_id}, '${safeTitleArg}', null)">${esc(_t("slots.assign"))}</button>
+        </div>
+      </div>`;
+  }
+
+  const barCls = sp.pct_left < 10 ? "crit" : sp.pct_left < 22 ? "low" : "";
+  const ringDarkCls = isDarkHexColor(sp.hex) ? " dark-spool-ring" : "";
+  const dr = sp.drying;
+  return `
+    <div class="slot-card${activeCls}${dueCls}">
+      <div class="slot-top"><span class="slot-title">${esc(slot.title)} ${slot.is_active_extruder ? "⚡" : ""}</span>${badgeHtml}</div>
+      <div class="slot-spool-body">
+        <div class="spool-ring${ringDarkCls}" style="background:${esc(sp.hex)}"></div>
+        <div class="slot-spool-info"><div class="slot-mat">${esc(sp.material)} ${esc(sp.subtype)}</div><div class="slot-color-txt">${esc(sp.color_name || sp.brand)}</div></div>
+      </div>
+      <div>
+        <div class="slot-grams-row">
+          <span class="slot-grams-strong">${sp.remaining_g.toFixed(0)} g</span>
+          <span class="muted-line">${sp.pct_left.toFixed(0)}% • ${fmtPln(sp.remaining_value_pln)}</span>
+        </div>
+        <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
+      </div>
+      <div class="dry-pill ${esc(dr.status)}">${dr.needs_drying ? "💧" : "🔥"} ${esc(dr.label_pl)}</div>
+      <div class="slot-actions">
+        <button class="btn btn-secondary btn-sm" style="flex:1" onclick="openAssignModal(${slot.ams_id}, ${slot.slot_id}, '${safeTitleArg}', ${sp.id})">${esc(_t("slots.change"))}</button>
+        <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
+        <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
+        <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
+      </div>
+    </div>`;
+}
+
+const ENCLOSED_AMS_TYPES = new Set(["ams_std", "ams_2_pro", "ams_ht"]);
+
+function buildAmsUnitTelemetryBarHtml(groupName, amsTypeRaw, telemetry) {
+  const amsType = String(amsTypeRaw || "ams_lite").toLowerCase();
+  const isExternal = amsType === "external" || amsType === "none" || groupName === "External";
+  if (isExternal) {
+    return `
+      <div class="ams-unit-bar">
+        <span class="ams-unit-title">🧵 ${esc(_t("ams.external"))}</span>
+      </div>`;
+  }
+
+  const tel = telemetry || {};
+  const badges = [];
+  const typeLabel = typeof window.translateAmsType === "function" ? window.translateAmsType(amsType) : amsType;
+  badges.push(`<span class="ams-badge">${esc(typeLabel)}</span>`);
+
+  // Open AMS Lite has NO hygrometer — only display humidity on enclosed AMS modules and only when humidity_pct > 0!
+  const isEnclosedUnit = ENCLOSED_AMS_TYPES.has(amsType);
+  const humPct = tel.humidity_pct !== null && tel.humidity_pct !== undefined ? Number(tel.humidity_pct) : null;
+  const humIdx = tel.humidity_idx !== null && tel.humidity_idx !== undefined ? Number(tel.humidity_idx) : null;
+  if (isEnclosedUnit && humPct !== null && humPct > 0) {
+    const idxPart = humIdx !== null && humIdx > 0 ? ` (${_t("ams.index", { idx: humIdx })})` : "";
+    const valStr = `${Math.round(humPct)}%${idxPart}`;
+    const isGood = humPct <= 38;
+    badges.push(`<span class="ams-badge ${isGood ? "hum-good" : "hum-warn"}">${esc(_t("ams.humidity", { val: valStr }))}</span>`);
+  }
+
+  if (isEnclosedUnit && tel.temp_c !== null && tel.temp_c !== undefined && Number(tel.temp_c) > 0) {
+    badges.push(`<span class="ams-badge">🌡️ ${Number(tel.temp_c).toFixed(1)}°C</span>`);
+  }
+
+  const dryMin = Number(tel.dry_time_min || 0);
+  if (isEnclosedUnit && dryMin > 0) {
+    badges.push(`<span class="ams-badge drying-active">${esc(_t("ams.drying_now", { min: Math.round(dryMin) }))}</span>`);
+  } else if (amsType === "ams_2_pro") {
+    badges.push(`<span class="ams-badge dryer-cap">${esc(_t("ams.dryer_65"))}</span>`);
+  } else if (amsType === "ams_ht") {
+    badges.push(`<span class="ams-badge dryer-cap">${esc(_t("ams.dryer_85"))}</span>`);
+  }
+
+  return `
+    <div class="ams-unit-bar">
+      <span class="ams-unit-title">🗄️ ${esc(groupName)}</span>
+      <div class="ams-telemetry-badges">${badges.join("")}</div>
+    </div>`;
+}
+
+function renderSlots(slots, printerCfg) {
+  const container = $("#slots-container");
+  if (!container) return;
+  const list = Array.isArray(slots) ? slots : [];
+  const amsSlots = list.filter((s) => !s.is_external);
+  const cfgAmsType = String(printerCfg?.ams_type || amsSlots[0]?.ams_type || "ams_lite").toLowerCase();
+
+  // Dynamic card header
+  const titleEl = $("#slots-card-title");
+  if (titleEl) {
+    if (amsSlots.length === 0 || cfgAmsType === "none") {
+      titleEl.textContent = _t("ams.header_ext_only");
+    } else if (list.length <= 5) {
+      const amsName = typeof window.translateAmsType === "function" ? window.translateAmsType(cfgAmsType) : cfgAmsType;
+      titleEl.textContent = _t("ams.header_single", { ams: amsName });
+    } else {
+      titleEl.textContent = _t("ams.header_cascade", { count: amsSlots.length });
+    }
+  }
+
+  // Group slots by unit_group if present
+  const groups = [];
+  const groupMap = new Map();
+  list.forEach((sl) => {
+    const gKey = sl.unit_group || (sl.is_external ? "External" : "AMS");
+    if (!groupMap.has(gKey)) {
+      const gObj = {
+        name: gKey,
+        isExternal: Boolean(sl.is_external || gKey === "External"),
+        amsType: sl.ams_type || (sl.is_external ? "external" : cfgAmsType),
+        telemetry: sl.unit_telemetry || null,
+        slots: [],
+      };
+      groupMap.set(gKey, gObj);
+      groups.push(gObj);
+    }
+    const g = groupMap.get(gKey);
+    if (!g.telemetry && sl.unit_telemetry) g.telemetry = sl.unit_telemetry;
+    g.slots.push(sl);
+  });
+
+  const nonExtGroups = groups.filter((g) => !g.isExternal);
+  const firstUnit = nonExtGroups[0];
+  const hasEnclosedTelemetry = Boolean(firstUnit && ENCLOSED_AMS_TYPES.has(String(firstUnit.amsType || "").toLowerCase()));
+
+  // Single open AMS Lite (<= 5 slots: 4x AMS Lite + External) -> clean 1-row 5-card grid without fake humidity bar!
+  if (list.length <= 5 && nonExtGroups.length <= 1 && !hasEnclosedTelemetry) {
+    container.className = "slots-grid";
+    container.innerHTML = list.map(renderSingleSlotCard).join("");
+    return;
+  }
+
+  // Single Enclosed / Dryer AMS (<= 5 slots, 1 unit + External) -> Telemetry bar on top + unified 5-card row!
+  if (list.length <= 5 && nonExtGroups.length === 1 && hasEnclosedTelemetry) {
+    container.className = "ams-units-stack";
+    container.innerHTML = `
+      <div class="ams-unit-section">
+        ${buildAmsUnitTelemetryBarHtml(firstUnit.name, firstUnit.amsType, firstUnit.telemetry)}
+        <div class="slots-grid">${list.map(renderSingleSlotCard).join("")}</div>
+      </div>`;
+    return;
+  }
+
+  // Multi-Unit AMS Cascade (>5 slots or multiple AMS + AMS HT modules)
+  container.className = "ams-units-stack";
+  container.innerHTML = groups
+    .map(
+      (g) => `
+      <div class="ams-unit-section">
+        ${buildAmsUnitTelemetryBarHtml(g.name, g.amsType, g.telemetry)}
+        <div class="slots-grid">${g.slots.map(renderSingleSlotCard).join("")}</div>
+      </div>`
+    )
+    .join("");
+}
+window.renderSlots = renderSlots;
+
+function renderTopbarAndFleetPrinters(printersList, activeCfg) {
+  const list = Array.isArray(printersList) && printersList.length ? printersList : activeCfg ? [{ ...activeCfg, is_active: true }] : [];
+
+  // Topbar quick switcher (#sel-active-printer)
+  const sel = $("#sel-active-printer");
+  if (sel && document.activeElement !== sel) {
+    sel.innerHTML = list
+      .map((p) => {
+        const isAct = Boolean(p.is_active || (activeCfg && p.id === activeCfg.id));
+        const mod = normalizeModelName(p.model || "A1 Mini");
+        const nameTxt = p.name || `Bambu Lab ${mod}`;
+        const label = nameTxt.toLowerCase().includes(mod.toLowerCase()) ? nameTxt : `${nameTxt} (${mod})`;
+        return `<option value="${esc(p.id)}" ${isAct ? "selected" : ""}>${isAct ? "🟢" : "🖨️"} ${esc(label)}</option>`;
+      })
+      .join("");
+  }
+
+  // Settings Fleet list (#fleet-printers-list)
+  const fleetBox = $("#fleet-printers-list");
+  if (fleetBox) {
+    fleetBox.innerHTML = list
+      .map((p) => {
+        const isAct = Boolean(p.is_active || (activeCfg && p.id === activeCfg.id));
+        const mod = normalizeModelName(p.model || "A1 Mini");
+        const sp = PRINTER_MODEL_SPECS[mod] || PRINTER_MODEL_SPECS["A1 Mini"];
+        const amsType = String(p.ams_type || sp.default_ams || "ams_lite").toLowerCase();
+        const amsCnt = amsType === "none" ? 0 : Number(p.ams_count ?? 1);
+        const htCnt = Number(p.ams_ht_count ?? p.ht_count ?? 0);
+        const amsDesc =
+          amsCnt > 0
+            ? `${amsCnt}× ${typeof window.translateAmsType === "function" ? window.translateAmsType(amsType) : amsType}${htCnt > 0 ? ` + ${htCnt}× AMS HT` : ""}`
+            : _t("ams.none");
+        return `
+          <div class="fleet-printer-row ${isAct ? "active-printer" : ""}">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong>${esc(p.name || `Bambu Lab ${mod}`)}</strong>
+                <span class="model-spec-pill">${esc(mod)} • ${sp.dims[0]}×${sp.dims[1]}×${sp.dims[2]} mm</span>
+                ${isAct ? `<span class="slot-tag rfid">${esc(_t("set.active_badge"))}</span>` : ""}
+              </div>
+              <div class="muted-line">IP: <strong>${esc(p.ip_address || "—")}</strong> • SN: ${esc(p.serial_number || "—")} • ${esc(amsDesc)}</div>
+            </div>
+            <div class="btn-row">
+              ${
+                !isAct && p.id
+                  ? `<button type="button" class="btn btn-primary btn-sm" onclick="activatePrinterById(${Number(p.id)})">${esc(_t("set.activate_btn"))}</button>
+                     <button type="button" class="btn btn-danger-ghost btn-sm" title="Delete" onclick="deletePrinterFromFleet(${Number(p.id)})">🗑️</button>`
+                  : ""
+              }
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+}
+
+window.activatePrinterById = async (printerId) => {
+  if (!printerId) return;
+  try {
+    const res = await api(`/api/printers/${printerId}/activate`, { method: "POST" });
+    await loadDashboard();
+    const activeName = res?.printer?.name || state.dashboard?.printer_config?.name || `#${printerId}`;
+    toast(esc(_t("toast.printer_activated", { name: activeName })));
+    if (state.activeTab === "prints") loadPrints();
+    if (state.activeTab === "studio") loadBambuStudioTab();
+    if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+window.deletePrinterFromFleet = async (printerId) => {
+  if (!printerId || !confirm("🗑️ Usunąć tę nieaktywną drukarkę z floty? / Remove this inactive printer?")) return;
+  try {
+    await api(`/api/printers/${printerId}`, { method: "DELETE" });
+    toast(esc(_t("toast.printer_deleted")));
+    await loadDashboard();
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+function renderDashboard(data) {
+  if (!data) return;
+  state.dashboard = data;
+  state.printerConfig = data.printer_config || null;
+
+  // Sync initial language from API if user hasn't explicitly picked one yet
+  if (!state.langSyncedFromApi) {
+    state.langSyncedFromApi = true;
+    const savedLocal = localStorage.getItem("bs_lang");
+    if (!savedLocal && data.settings?.language && typeof window.applyLanguage === "function") {
+      window.applyLanguage(data.settings.language, false);
+    }
+  }
+
+  const spec = resolvePrinterSpec(data.printer);
+
+  $("#nav-spools-count").textContent = data.spools.length;
+  $("#nav-prints-count").textContent = data.stats.total_prints;
+  if (data.lan_base_url) {
+    $("#apk-lan-url").textContent = `${data.lan_base_url}/download/apk`;
+    if ($("#apk-qr-img") && !$("#apk-qr-img").dataset.loaded) {
+      api("/api/downloads/info").then((dl) => {
+        if (dl.apk_qr_data_uri && $("#apk-qr-img")) {
+          $("#apk-qr-img").src = dl.apk_qr_data_uri;
+          $("#apk-qr-img").dataset.loaded = "1";
+        }
+      }).catch(() => {});
+    }
+  }
+
+  const maintBadge = $("#nav-maint-badge");
+  maintBadge.classList.toggle("hidden", !(data.printer_config.due_maintenance_count > 0));
+  maintBadge.textContent = data.printer_config.due_maintenance_count;
+
+  const nb = $("#notif-unread-badge");
+  nb.classList.toggle("hidden", !(data.unread_notifications > 0));
+  nb.textContent = data.unread_notifications;
+  if ($("#tts-pill-lbl")) {
+    $("#tts-pill-lbl").textContent = data.settings.voice_tts_enabled ? _t("topbar.tts_on") : _t("topbar.tts_off");
+  }
+
+  renderTopbarAndFleetPrinters(data.printers_list, data.printer_config);
+  renderDryingBanner(data.drying_alerts, data.printer_config.due_maintenance_count);
+  renderAiAndSmartPlug(data.ai_guard, data.smart_plug);
+
+  const cloudBtn = $("#btn-quick-sync");
+  cloudBtn.className = `status-pill cloud-btn ${data.cloud.authenticated ? "cloud-ok" : "offline"}`;
+  $("#pill-cloud-text").textContent = data.cloud.authenticated ? _t("topbar.cloud_ok") : _t("topbar.cloud_none");
+
+  const remG = data.stats.total_remaining_grams;
+  $("#kpi-remaining").textContent = remG >= 1000 ? `${(remG / 1000).toFixed(2)} kg` : `${Math.round(remG)} g`;
+  $("#kpi-spools-sub").textContent = _t("kpi.spools_sub", { count: data.stats.active_spools_count });
+
+  $("#kpi-used").textContent = `${(data.stats.total_grams / 1000).toFixed(2)} kg`;
+  $("#kpi-prints-sub").textContent = _t("kpi.prints_sub", { completed: data.stats.completed_prints, total: data.stats.total_prints });
+
+  $("#kpi-cost").textContent = fmtPln(data.stats.combined_cost_pln);
+  $("#kpi-rate-sub").textContent = _t("kpi.cost_sub", { fil: fmtPln(data.stats.total_cost_pln), energy: fmtPln(data.stats.total_energy_pln) });
+
+  if ($("#kpi-hours-label")) {
+    $("#kpi-hours-label").textContent = _t("kpi.hours", { model: spec.model });
+  }
+  $("#kpi-hours").textContent = `${data.stats.motogodziny.toFixed(1)} ${_t("unit.hours_short")}`;
+  $("#kpi-cloud-sub").textContent = _t("kpi.hours_sub", { hours: data.stats.total_hours });
+
+  renderPrinterLive(data.printer);
+  renderSlots(data.slots, data.printer_config);
+
+  // Personalized Next-Print AI & RPG Spotlight on Dashboard (12 Hero Picks + Instant Blueprint Fallback)
+  populateRecSpoolSelect();
+  renderDashboardHeroRecs(data);
+  if (data.gamification) {
+    renderRpgGamificationCard(data.gamification, state.discoverData?.low_spool_tip || "");
+  }
+
+  // Recent Prints
+  $("#recent-prints-grid").innerHTML = data.recent_prints
+    .map((p) => {
+      const thumb = p.thumbnail_url ? `<img class="print-thumb" src="${esc(p.thumbnail_url)}" alt="" loading="lazy" />` : `<div class="print-thumb-placeholder">🧊</div>`;
+      return `
+        <div class="print-mini-card">
+          ${thumb}
+          <div class="print-mini-body">
+            <div class="print-mini-title" title="${esc(p.title)}">${p.is_favorite ? "⭐ " : ""}${esc(p.title)}</div>
+            <div class="print-mini-meta"><strong>${p.filament_grams.toFixed(1)} g</strong> • ${fmtPln(p.total_cost_pln)} • ${fmtDuration(p.duration_seconds)}</div>
+            <div class="print-mini-meta" style="display:flex;justify-content:space-between;align-items:center">
+              <span><span class="source-pill ${esc(p.source)}">${esc(p.source)}</span> ${fmtDate(p.completed_at)}</span>
+              <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${JSON.stringify(p.title)}, ${p.filament_grams}, ${p.duration_seconds})'>💰</button>
+            </div>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  renderSpoolsInventory(data.spools);
+
+  // Settings sync
+  $("#settings-cloud-badge").textContent = data.cloud.authenticated ? _t("set.cloud_connected") : _t("set.cloud_no_token");
+  $("#settings-cloud-badge").className = `state-badge ${data.cloud.authenticated ? "running" : "failed"}`;
+  $("#set-cloud-email").textContent = data.cloud.email || "—";
+  $("#set-cloud-uid").textContent = data.cloud.uid || "—";
+  $("#set-cloud-last-sync").textContent = data.cloud.last_sync_at ? fmtDate(data.cloud.last_sync_at) : "—";
+  $("#set-cloud-baseline").textContent = data.cloud.baseline_task_id || "Auto";
+
+  const s = data.settings;
+  const activeFormId = document.activeElement?.form?.id;
+  if (activeFormId !== "form-printer") {
+    const cfg = data.printer_config || {};
+    const normModel = normalizeModelName(cfg.model || "A1 Mini");
+    const defAms = PRINTER_MODEL_SPECS[normModel]?.default_ams || "ams_lite";
+    const rawAmsType = String(cfg.ams_type || defAms).toLowerCase();
+    const normAmsType = rawAmsType === "ams" || rawAmsType === "standard" ? "ams_std" : rawAmsType === "external" ? "none" : rawAmsType;
+
+    $("#inp-pr-name").value = cfg.name || "";
+    $("#inp-pr-serial").value = cfg.serial_number || "";
+    $("#inp-pr-ip").value = cfg.ip_address || "";
+    $("#inp-pr-code").value = cfg.access_code || "";
+    if ($("#inp-pr-model")) $("#inp-pr-model").value = PRINTER_MODEL_SPECS[normModel] ? normModel : "A1 Mini";
+    if ($("#inp-pr-ams-type")) $("#inp-pr-ams-type").value = normAmsType;
+    if ($("#inp-pr-ams-count")) {
+      const cnt = normAmsType === "none" ? 0 : Number(cfg.ams_count ?? cfg.ams_units ?? 1);
+      $("#inp-pr-ams-count").value = String(Math.max(0, Math.min(4, cnt)));
+    }
+    if ($("#inp-pr-ht-count")) {
+      const htc = Number(cfg.ams_ht_count ?? cfg.ht_count ?? 0);
+      $("#inp-pr-ht-count").value = String(Math.max(0, Math.min(4, htc)));
+    }
+    updatePrinterSpecHint(normModel);
+  }
+  if (activeFormId !== "form-settings") {
+    $("#inp-default-cost").value = s.default_cost_per_kg;
+    $("#inp-energy-cost").value = s.energy_cost_per_kwh;
+    if ($("#inp-energy-night-cost")) $("#inp-energy-night-cost").value = s.energy_night_rate_kwh ?? 0.62;
+    $("#inp-avg-watts").value = s.printer_avg_watts;
+    $("#inp-depr-rate").value = s.machine_depreciation_pln_h;
+    $("#inp-labor-rate").value = s.labor_rate_pln_h;
+    if ($("#inp-low-spool-threshold")) $("#inp-low-spool-threshold").value = s.low_spool_threshold_g ?? 120;
+    if ($("#sel-currency")) $("#sel-currency").value = (s.currency || "PLN").toUpperCase();
+    if ($("#sel-csv-delimiter")) $("#sel-csv-delimiter").value = s.csv_delimiter || ";";
+    if ($("#chk-auto-clear-plate")) $("#chk-auto-clear-plate").checked = Boolean(s.auto_clear_finished_after_cooldown);
+    $("#chk-finish-photo").checked = s.auto_finish_photo;
+    if ($("#chk-watch-downloads")) $("#chk-watch-downloads").checked = Boolean(s.watch_windows_downloads);
+    if ($("#chk-auto-open-studio")) $("#chk-auto-open-studio").checked = Boolean(s.auto_open_caught_in_studio);
+    if ($("#chk-inject-spools")) $("#chk-inject-spools").checked = Boolean(s.studio_inject_ams_spools);
+    $("#inp-sync-interval").value = data.cloud.cloud_sync_interval_sec;
+    $("#chk-cloud-sync").checked = data.cloud.cloud_sync_enabled;
+    $("#chk-auto-rfid").checked = s.auto_create_rfid_spools;
+  }
+  if (activeFormId !== "form-studio-autosync") {
+    syncStudioAutoSyncUI(s);
+  }
+  if (activeFormId !== "form-ai-guard") {
+    $("#chk-ai-enabled").checked = s.ai_guard_enabled;
+    $("#chk-ai-autolight").checked = s.ai_guard_auto_light;
+    $("#chk-ai-autopause").checked = s.ai_guard_auto_pause;
+    $("#inp-ai-interval").value = s.ai_guard_interval_sec;
+    $("#inp-ai-sens").value = s.ai_guard_sensitivity;
+  }
+  if (activeFormId !== "form-smart-plug") {
+    $("#chk-plug-enabled").checked = s.smart_plug_enabled;
+    $("#sel-plug-type").value = s.smart_plug_type || "shelly";
+    $("#inp-plug-ip").value = s.smart_plug_ip || "";
+    $("#inp-plug-user").value = s.smart_plug_user || "";
+    $("#inp-plug-devid").value = s.smart_plug_device_id || "";
+  }
+  if (activeFormId !== "form-notifications") {
+    $("#chk-notif-win").checked = s.notify_windows_toast;
+    $("#chk-notif-browser").checked = s.notify_browser;
+    $("#chk-notif-sound").checked = s.notify_sound;
+    $("#chk-notif-finish").checked = s.notify_print_finish;
+    $("#chk-notif-failed").checked = s.notify_print_failed;
+    $("#chk-notif-stages").checked = s.notify_stage_changes;
+    $("#chk-notif-milestones").checked = s.notify_progress_milestones;
+    $("#chk-notif-bed").checked = s.notify_bed_cooled;
+    $("#chk-notif-drying").checked = s.notify_drying_reminder;
+    $("#inp-bed-cooled-temp").value = s.bed_cooled_temp_c;
+    $("#inp-dry-days-petg").value = s.dry_days_petg_tpu;
+    $("#inp-dry-days-pla").value = s.dry_days_pla;
+    if ($("#chk-quiet-hours")) $("#chk-quiet-hours").checked = Boolean(s.quiet_hours_enabled);
+    if ($("#inp-quiet-start")) $("#inp-quiet-start").value = s.quiet_hours_start || "23:00";
+    if ($("#inp-quiet-end")) $("#inp-quiet-end").value = s.quiet_hours_end || "07:00";
+    $("#inp-ntfy-topic").value = s.ntfy_topic || "";
+    $("#inp-discord-webhook").value = s.discord_webhook_url || "";
+  }
+}
+
+function renderSpoolsInventory(spools) {
+  const box = $("#spools-grid");
+  if (!box) return;
+  const lowThr = Number(state.dashboard?.settings?.low_spool_threshold_g || 120);
+  box.innerHTML = spools
+    .map((sp) => {
+      const isLowGram = sp.remaining_g <= lowThr;
+      const barCls = sp.pct_left < 10 ? "crit" : sp.pct_left < 22 || isLowGram ? "low" : "";
+      const swatchDarkCls = isDarkHexColor(sp.hex) ? " dark-spool-ring" : "";
+      const slotPills = (sp.assigned_slots || []).map((a) => `<span class="slot-tag rfid">${esc(_t("spools.in_slot", { slot: a.label }))}</span>`).join("");
+      const lowBadge = isLowGram ? `<span class="dry-pill soon">⚠️ Końcówka (&le;${Math.round(lowThr)}g)</span>` : "";
+      const dr = sp.drying;
+      const dryDetails = dr.last_dried_at
+        ? `${fmtDate(dr.last_dried_at)} (${dr.last_dried_hours ?? "?"}h${dr.last_dried_temp ? ` @ ${dr.last_dried_temp}°C` : ""})`
+        : `${dr.recommended_temp_c}°C / ${dr.recommended_hours} ${_t("unit.hours_short")}`;
+
+      return `
+        <div class="spool-card ${dr.needs_drying ? "spool-due" : ""}">
+          <div class="spool-card-head">
+            <div class="spool-swatch-lg${swatchDarkCls}" style="background:${esc(sp.hex)}"></div>
+            <div class="spool-title-wrap">
+              <h3>${esc(sp.brand)} • ${esc(sp.material)} ${esc(sp.subtype)}</h3>
+              <div class="muted-line">${esc(sp.color_name || sp.hex)}</div>
+              <div class="spool-badges">
+                ${sp.is_rfid ? `<span class="slot-tag rfid">RFID Bambu</span>` : `<span class="slot-tag manual">${esc(_t("slots.manual"))}</span>`}
+                ${slotPills}
+                ${lowBadge}
+              </div>
+            </div>
+          </div>
+          <div class="spool-stats-box">
+            <div class="spool-big-nums">
+              <span class="spool-rem-big">${sp.remaining_g.toFixed(1)} g <span class="muted-line" style="font-weight:500">/ ${sp.label_weight.toFixed(0)} g</span></span>
+              <strong>${sp.pct_left.toFixed(0)}%</strong>
+            </div>
+            <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
+            <div class="spool-sub-grid">
+              <span>${esc(_t("spools.used"))} <strong>${sp.weight_used.toFixed(1)} g</strong></span>
+              <span>${esc(_t("spools.value"))} <strong>${fmtPln(sp.remaining_value_pln)}</strong></span>
+              <span>${esc(_t("spools.gross"))} <strong>${sp.gross_estimate_g.toFixed(0)} g</strong></span>
+              <span>${sp.reserved_queue_g > 0 ? `${esc(_t("spools.in_queue"))} <strong style="color:#fcd34d">-${sp.reserved_queue_g} g (${esc(_t("spools.free"))} ${sp.free_after_queue_g} g)</strong>` : `${esc(_t("spools.tare"))} <strong>${sp.core_weight.toFixed(0)} g</strong>`}</span>
+            </div>
+          </div>
+          <div class="spool-dry-box">
+            <div>
+              <div class="dry-pill ${esc(dr.status)}" style="margin-bottom:3px">${dr.needs_drying ? "💧" : "🔥"} ${esc(dr.label_pl)}</div>
+              <div class="muted-line" style="font-size:0.73rem">${esc(dryDetails)}</div>
+            </div>
+            <button class="btn ${dr.needs_drying ? "btn-primary" : "btn-secondary"} btn-sm" onclick="openDryModal(${sp.id})">${esc(_t("spools.dry_btn"))}</button>
+          </div>
+          <div class="btn-row wrap">
+            <button class="btn btn-secondary btn-sm" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
+            <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
+            <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
+            <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
+            <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+/* TAB 2: 6-ENGINE PRO 3D META-SEARCH, BOOKMARKS, LIVE CONTESTS, CHALLENGES & IDEA GENERATOR */
+function getPlatformBadgeHtml(it) {
+  const plat = String(it.platform || "makerworld").toLowerCase();
+  const authorLow = String(it.author || "").toLowerCase();
+  const urlLow = String(it.web_url || "").toLowerCase();
+  if (plat === "makerworld") return `<span class="plat-pill makerworld">🟢 MakerWorld</span>`;
+  if (plat === "printables") return `<span class="plat-pill printables">🟠 Printables</span>`;
+  if (plat === "thangs") return `<span class="plat-pill thangs">🔵 Thangs 3D</span>`;
+  if (plat === "myminifactory" || plat === "mmf") return `<span class="plat-pill myminifactory">🟣 MyMiniFactory</span>`;
+  if (plat === "smithsonian") return `<span class="plat-pill smithsonian">🏛️ Smithsonian CC0</span>`;
+  if (plat === "github" || plat === "nasa") {
+    const isNasa = Boolean(it.is_nasa || plat === "nasa" || authorLow.includes("nasa") || urlLow.includes("nasa"));
+    return `<span class="plat-pill github">${isNasa ? "🚀 NASA 3D" : "🐙 GitHub 3D"}</span>`;
+  }
+  return `<span class="plat-pill github">🌐 ${esc(it.platform_label || plat)}</span>`;
+}
+
+function getModelBookmarkKey(it) {
+  if (!it) return "";
+  const plat = String(it.platform || "makerworld").toLowerCase();
+  const mid = String(it.external_id ?? it.model_id ?? it.id ?? it.web_url ?? "");
+  return `${plat}:${mid}`;
+}
+
+function syncSourcePillsUI(platformVal) {
+  const norm = String(platformVal || "all");
+  if ($("#sel-model-platform") && $("#sel-model-platform").value !== norm) {
+    $("#sel-model-platform").value = norm;
+  }
+  $$("#model-sources-bar .source-engine-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.srcPlat === norm);
+  });
+}
+
+async function loadModelBookmarks(renderIntoGrid = false) {
+  try {
+    const res = await api("/api/models/bookmarks");
+    const items = res.items || res.bookmarks || (Array.isArray(res) ? res : []);
+    state.modelBookmarks = items.map((b) => {
+      const extId = String(b.external_id ?? b.model_id ?? b.id ?? "");
+      const wg = Number(b.weight_g ?? b.weight_grams ?? b.estimated_grams ?? b.grams ?? 0);
+      const dSec = Number(b.duration_sec ?? b.prediction_sec ?? (b.estimated_seconds || 0));
+      const dMin = Number(b.duration_min ?? b.print_minutes ?? b.estimated_minutes ?? b.minutes ?? (dSec > 0 ? Math.round(dSec / 60) : 0));
+      return {
+        ...b,
+        id: extId,
+        external_id: extId,
+        bookmark_db_id: b.id,
+        platform: b.platform || "makerworld",
+        weight_g: wg,
+        weight_grams: wg,
+        duration_sec: dSec > 0 ? dSec : dMin * 60,
+        duration_min: dMin,
+        print_minutes: dMin,
+        is_bookmarked: true,
+      };
+    });
+    state.bookmarkedKeys = new Map();
+    state.modelBookmarks.forEach((b) => {
+      state.bookmarkedKeys.set(getModelBookmarkKey(b), b.bookmark_db_id ?? true);
+    });
+    if ($("#bookmarks-pill-count")) {
+      $("#bookmarks-pill-count").textContent = String(state.modelBookmarks.length);
+    }
+    if (renderIntoGrid) {
+      $("#models-search-telemetry")?.classList.add("hidden");
+      $("#models-pagination-wrap")?.classList.add("hidden");
+      if ($("#models-results-heading")) {
+        $("#models-results-heading").textContent = `${_t("disc.src_bookmarks", "⭐ Zapisane zakładki")} (${state.modelBookmarks.length})`;
+      }
+      renderModelSearchCards(
+        state.modelBookmarks,
+        "Brak zapisanych zakładek — kliknij ⭐ przy dowolnym modelu, aby zachować go na później!"
+      );
+    }
+  } catch (_) {
+    if (renderIntoGrid) {
+      renderModelSearchCards([], "Brak zapisanych zakładek modeli 3D.");
+    }
+  }
+}
+
+function syncBookmarkFlagInMemory(bmKey, savedBool) {
+  const applyList = (arr) => {
+    if (!Array.isArray(arr)) return;
+    arr.forEach((x) => {
+      if (getModelBookmarkKey(x) === bmKey) x.is_bookmarked = savedBool;
+    });
+  };
+  applyList(state.modelSearchItems);
+  applyList(state.recAllItems);
+  applyList(state.dashHeroPicks);
+  (state.recLanes || []).forEach((ln) => applyList(ln.items));
+
+  $$(`.bookmark-star-btn[data-bm-key="${CSS.escape ? CSS.escape(bmKey) : bmKey.replace(/"/g, '\\"')}"]`).forEach((b) => {
+    b.classList.toggle("saved", savedBool);
+    b.textContent = savedBool ? "⭐" : "☆";
+    b.title = savedBool ? _t("disc.bookmark_saved", "⭐ Zapisano") : _t("disc.bookmark_save", "⭐ Zapisz na później");
+  });
+}
+
+window.toggleModelBookmarkEnc = async (encodedJson, btnEl) => {
+  try {
+    const it = JSON.parse(decodeURIComponent(encodedJson));
+    const plat = String(it.platform || "makerworld").toLowerCase();
+    const extId = String(it.external_id ?? it.model_id ?? it.id ?? "");
+    const key = getModelBookmarkKey({ ...it, platform: plat, external_id: extId });
+    const existingBmId = state.bookmarkedKeys.get(key);
+    const isSavedNow = Boolean(existingBmId || (btnEl && btnEl.classList.contains("saved")));
+
+    if (isSavedNow) {
+      const delRef =
+        existingBmId && existingBmId !== true
+          ? existingBmId
+          : encodeURIComponent(`${plat}:${extId}`);
+      await api(
+        `/api/models/bookmarks/${delRef}?platform=${encodeURIComponent(plat)}&model_id=${encodeURIComponent(String(it.id || it.external_id || ""))}`,
+        { method: "DELETE" }
+      );
+      state.bookmarkedKeys.delete(key);
+      syncBookmarkFlagInMemory(key, false);
+      toast("🗑️ Usunięto model z zakładek.");
+      await loadModelBookmarks($("#sel-model-platform")?.value === "bookmarks");
+    } else {
+      const gramsVal = Number(it.weight_g ?? it.weight_grams ?? it.estimated_grams ?? it.grams ?? 0);
+      const durSec = Number(it.duration_sec ?? it.prediction_sec ?? (it.estimated_seconds || 0));
+      const minsVal = Number(
+        it.duration_min ?? it.print_minutes ?? it.estimated_minutes ?? it.minutes ?? (durSec > 0 ? Math.round(durSec / 60) : 0)
+      );
+      const res = await api("/api/models/bookmarks", {
+        method: "POST",
+        body: JSON.stringify({
+          platform: plat,
+          external_id: extId,
+          model_id: extId,
+          id: extId,
+          title: it.title || "Model 3D",
+          author: it.author || "",
+          thumbnail_url: it.thumbnail_url || "",
+          web_url: it.web_url || "",
+          download_url: it.download_url || "",
+          weight_g: gramsVal,
+          weight_grams: gramsVal,
+          duration_sec: durSec > 0 ? Math.round(durSec) : Math.round(minsVal * 60),
+          print_minutes: minsVal,
+          has_3mf: Boolean(it.has_3mf),
+        }),
+      });
+      state.bookmarkedKeys.set(key, res?.id || res?.bookmark?.id || true);
+      syncBookmarkFlagInMemory(key, true);
+      toast(`⭐ Zapisano w zakładkach: <strong>${esc(it.title)}</strong>`);
+      await loadModelBookmarks(false);
+    }
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+window.openMyMiniFactoryWithWatcher = (webUrl, title) => {
+  if (webUrl) window.open(webUrl, "_blank");
+  toast(
+    `🟣 Otwarto <strong>${esc(title || "MyMiniFactory")}</strong> — kliknij <em>Download</em> na stronie, a <strong>Strażnik Pobranych BambuSpool</strong> automatycznie przechwyci i rozpakuje plik .ZIP/.STL do Twojej Biblioteki 3D!`
+  );
+};
+
+function renderSingleModelCardHtml(it, opts = {}) {
+  const plat = String(it.platform || "makerworld").toLowerCase();
+  const extId = String(it.external_id ?? it.model_id ?? it.id ?? "");
+  const platBadge = getPlatformBadgeHtml(it);
+  const bmKey = getModelBookmarkKey(it);
+  if (it.is_bookmarked && !state.bookmarkedKeys.has(bmKey)) {
+    state.bookmarkedKeys.set(bmKey, it.bookmark_db_id || true);
+  }
+  const isSaved = Boolean(it.is_bookmarked || state.bookmarkedKeys.has(bmKey));
+
+  const grams = Number(it.weight_g ?? it.weight_grams ?? it.estimated_grams ?? it.grams ?? 0);
+  const durSec = Number(it.duration_sec ?? it.prediction_sec ?? (it.estimated_seconds || 0));
+  const mins = Number(
+    it.duration_min ?? it.print_minutes ?? it.estimated_minutes ?? it.minutes ?? (durSec > 0 ? Math.round(durSec / 60) : 0)
+  );
+  const queueSec = durSec > 0 ? Math.round(durSec) : Math.round(mins * 60);
+  const costPln = Number(it.estimated_cost_pln ?? it.total_cost_pln ?? it.cost_pln ?? 0);
+  const matchedSpool = it.matched_spool_label || it.matched_spool || it.spool_match_label || it.ready_spool || "";
+  const lowWarn = it.enough_filament === false || it.spool_match_status === "insufficient";
+  const has3mf = Boolean(it.has_3mf || it.is_3mf || (it.profiles_count && Number(it.profiles_count) > 0));
+  const makesCnt = Number(it.makes || it.prints_count || 0);
+  const ratingVal = Number(it.rating || 0);
+
+  const statsParts = [];
+  if (plat === "github") {
+    statsParts.push(`⭐ ${it.likes || 0}`);
+    statsParts.push(`🍴 ${it.downloads || 0}`);
+  } else {
+    if (it.likes !== undefined) statsParts.push(`❤️ ${it.likes || 0}`);
+    if (it.downloads !== undefined) statsParts.push(`⬇️ ${it.downloads || 0}`);
+    if (makesCnt > 0) statsParts.push(`🖨️ ${makesCnt}`);
+    if (ratingVal > 0) statsParts.push(`⭐ ${ratingVal.toFixed(1)}`);
+  }
+
+  const techBadges = [];
+  if (has3mf) techBadges.push(`<span class="slot-tag rfid">📦 .3mf</span>`);
+  if (grams > 0) techBadges.push(`<span class="slot-tag">⚖️ ~${Math.round(grams)} g</span>`);
+  if (mins > 0) techBadges.push(`<span class="slot-tag">⏱️ ~${mins} min</span>`);
+  if (costPln > 0) techBadges.push(`<span class="slot-tag" style="color:#4ade80">💰 ${fmtPln(costPln)}</span>`);
+  if (matchedSpool) {
+    techBadges.push(
+      `<span class="slot-tag ${lowWarn ? "manual" : "rfid"}">${lowWarn ? "⚠️" : "🧵"} ${esc(matchedSpool)}</span>`
+    );
+  }
+
+  const encItem = encodeURIComponent(
+    JSON.stringify({
+      id: extId,
+      external_id: extId,
+      platform: plat,
+      title: it.title || "Model 3D",
+      author: it.author || "",
+      thumbnail_url: it.thumbnail_url || "",
+      web_url: it.web_url || "",
+      download_url: it.download_url || "",
+      weight_g: grams,
+      weight_grams: grams,
+      duration_sec: queueSec,
+      duration_min: mins,
+      print_minutes: mins,
+      has_3mf: has3mf,
+    })
+  );
+
+  const safeTitleJson = JSON.stringify(it.title || "Model 3D").replace(/'/g, "&#39;");
+  const safePlatJson = JSON.stringify(plat).replace(/'/g, "&#39;");
+  const safeUrlJson = JSON.stringify(it.web_url || "").replace(/'/g, "&#39;");
+  const safeThumbJson = JSON.stringify(it.thumbnail_url || "").replace(/'/g, "&#39;");
+
+  let primaryBtnHtml = "";
+  if (plat === "smithsonian") {
+    if (it.download_url) {
+      const ext = String(it.download_ext || (String(it.download_url).toLowerCase().endsWith(".stl") ? ".stl" : ".zip"));
+      const baseSlug = String(it.title || "smithsonian_cc0").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48);
+      const fname = baseSlug.endsWith(ext) ? baseSlug : `${baseSlug}${ext}`;
+      const safeDlJson = JSON.stringify(it.download_url).replace(/'/g, "&#39;");
+      const safeFnJson = JSON.stringify(fname).replace(/'/g, "&#39;");
+      primaryBtnHtml = `
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "smithsonian", true)'>
+          🚀 Pobierz prosto do Studio
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" title="Zapisz w Bibliotece 3D" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "smithsonian", false)'>📥</button>
+      `;
+    } else {
+      primaryBtnHtml = `
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="inspectModelCard('smithsonian', '${esc(extId)}', '${encItem}')">
+          🏛️ Pobierz CC0 do Studio
+        </button>
+      `;
+    }
+  } else if (plat === "thangs") {
+    primaryBtnHtml = `
+      <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="inspectModelCard('thangs', '${esc(extId)}', '${encItem}')">
+        🔍 Części CAD i Studio
+      </button>
+    `;
+  } else if (plat === "myminifactory" || plat === "mmf") {
+    if (it.download_url) {
+      const safeDlJson = JSON.stringify(it.download_url).replace(/'/g, "&#39;");
+      const safeFnJson = JSON.stringify(`${String(it.title || "mmf_model").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 44)}.stl`).replace(/'/g, "&#39;");
+      primaryBtnHtml = `
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "myminifactory", true)'>
+          🚀 Pobierz do Studio
+        </button>
+      `;
+    } else {
+      primaryBtnHtml = `
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='openMyMiniFactoryWithWatcher(${safeUrlJson}, ${safeTitleJson})'>
+          🟣 Otwórz i Pobierz (Auto-Strażnik)
+        </button>
+      `;
+    }
+  } else {
+    primaryBtnHtml = `
+      <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="inspectModelCard('${esc(plat)}', '${esc(extId)}', '${encItem}')">
+        ${esc(_t("disc.open_files_studio", "🚀 Pliki 3D i Bambu Studio"))}
+      </button>
+    `;
+  }
+
+  const recReason = it.reason_pl || "";
+  const xpReward = Number(it.xp_reward || 0);
+  const recRibbonHtml =
+    recReason || xpReward > 0
+      ? `<div class="rec-card-ribbon">
+           <span class="rec-reason-txt">${esc(recReason || it.reason_badge || "🎯 Polecany model")}</span>
+           ${xpReward > 0 ? `<span class="rec-xp-gold">+${xpReward} XP</span>` : ""}
+         </div>`
+      : "";
+
+  const modelKey = it.model_key || `${plat}:${extId}`;
+  const showDismiss = Boolean(opts.allowDismiss || it.rec_lane || it.reason_pl);
+  let dismissBtnHtml = "";
+  if (showDismiss && extId) {
+    const encDismiss = encodeURIComponent(
+      JSON.stringify({
+        model_key: modelKey,
+        platform: plat,
+        external_id: extId,
+        title: it.title || "Model 3D",
+      })
+    );
+    dismissBtnHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję / Już drukowałem"))}" onclick="dismissRecommendationModel('${encDismiss}', this)">🙈</button>`;
+  }
+
+  return `
+    <div class="spool-card" data-model-key="${esc(modelKey)}">
+      ${recRibbonHtml}
+      ${it.thumbnail_url ? `<img class="model-card-cover" src="${esc(it.thumbnail_url)}" alt="" loading="lazy" />` : `<div class="model-card-cover" style="display:grid;place-items:center;font-size:2.2rem">🧊</div>`}
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+          ${platBadge}
+          <span class="muted-line" style="font-size:0.74rem">${statsParts.join(" • ")}</span>
+        </div>
+        <h3 style="font-size:0.94rem;line-height:1.32">${esc(it.title)}</h3>
+        <div class="muted-line">${esc(_t("disc.author", { author: it.author || "Twórca 3D" }, `Autor: ${it.author || "Twórca 3D"}`))}${it.license ? ` • ${esc(it.license)}` : ""}</div>
+        ${techBadges.length ? `<div class="spool-badges" style="margin-top:6px">${techBadges.join("")}</div>` : ""}
+      </div>
+      <div class="btn-row wrap" style="margin-top:auto">
+        ${primaryBtnHtml}
+        <button type="button" class="btn btn-secondary btn-sm bookmark-star-btn ${isSaved ? "saved" : ""}" data-bm-key="${esc(bmKey)}" title="${esc(isSaved ? _t("disc.bookmark_saved") : _t("disc.bookmark_save"))}" onclick="toggleModelBookmarkEnc('${encItem}', this)">${isSaved ? "⭐" : "☆"}</button>
+        <button type="button" class="btn btn-secondary btn-sm" title="Dodaj do kolejki druku" onclick='addModelToQueue(${safeTitleJson}, ${safePlatJson}, ${safeUrlJson}, ${safeThumbJson}, ${grams}, ${queueSec})'>➕</button>
+        ${dismissBtnHtml}
+        ${it.web_url ? `<a href="${esc(it.web_url)}" target="_blank" class="btn btn-ghost btn-sm" style="text-decoration:none" title="Otwórz stronę źródłową">↗</a>` : ""}
+      </div>
+    </div>`;
+}
+
+function renderModelSearchCards(items, emptyMsg) {
+  const grid = $("#models-results-grid");
+  if (!grid) return;
+  if ($("#models-results-count")) {
+    $("#models-results-count").textContent = items.length
+      ? _t("disc.models_ready", { count: items.length }, `${items.length} modeli gotowych do pobrania`)
+      : "";
+  }
+  if (!items.length) {
+    grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${esc(emptyMsg)}</p></div>`;
+    return;
+  }
+  grid.innerHTML = items.map((it) => renderSingleModelCardHtml(it)).join("");
+}
+
+function renderBlueprintCardHtml(bp, opts = {}) {
+  const safeQ = JSON.stringify(bp.query || bp.title || "bambu lab").replace(/'/g, "&#39;");
+  const safeTitle = JSON.stringify(bp.title || "Blueprint 3D").replace(/'/g, "&#39;");
+  const xpVal = Number(bp.xp || bp.xp_reward || 110);
+  const costPln = Number(bp.estimated_cost_pln || 0);
+  const reasonTxt = bp.reason_pl || (bp.theme_label ? `${bp.theme_icon || "💡"} ${bp.theme_label}` : "");
+  const mKey = `blueprint:${bp.id || bp.title}`;
+  let dismissHtml = "";
+  if (opts.allowDismiss && bp.id) {
+    const encDis = encodeURIComponent(
+      JSON.stringify({
+        model_key: mKey,
+        platform: "blueprint",
+        external_id: String(bp.id),
+        title: bp.title || "Blueprint",
+      })
+    );
+    dismissHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję"))}" onclick="dismissRecommendationModel('${encDis}', this)">🙈</button>`;
+  }
+
+  return `
+    <div class="idea-card" data-model-key="${esc(mKey)}">
+      <div>
+        ${
+          reasonTxt || xpVal > 0
+            ? `<div class="rec-card-ribbon" style="margin-bottom:8px">
+                 <span class="rec-reason-txt">${esc(reasonTxt || "💡 Sprawdzony Blueprint")}</span>
+                 <span class="rec-xp-gold">+${xpVal} XP</span>
+               </div>`
+            : ""
+        }
+        <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px">
+          <span class="slot-tag">${esc(bp.mat || "PLA")} • ~${bp.grams || 30} g • ~${bp.mins || 45} min${costPln > 0 ? ` • ${fmtPln(costPln)}` : ""}</span>
+          <span class="slot-tag ${bp.ready_spool ? "rfid" : ""}">${bp.ready_spool ? (bp.in_ams_now ? "⚡ W AMS!" : esc(_t("disc.has_spool", "✅ Masz szpulę!"))) : esc(bp.diff || "Projekt")}</span>
+        </div>
+        <strong style="font-size:0.91rem;display:block;margin-bottom:4px">${esc(bp.theme_icon || "💡")} ${esc(bp.title)}</strong>
+        <div class="muted-line" style="font-size:0.78rem">${esc(bp.why || "")}</div>
+        ${bp.ready_spool ? `<div class="muted-line" style="margin-top:5px;color:#4ade80;font-size:0.76rem">🧵 Pasuje: <strong>${esc(bp.ready_spool)}</strong></div>` : ""}
+      </div>
+      <div class="btn-row wrap">
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='openBlueprintModelsInSearch(${safeQ})'>🔍 Szukaj w 6 bazach</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick='openQuoteModal(${safeTitle}, ${Number(bp.grams || 30)}, ${Number(bp.mins || 45) * 60})'>💰</button>
+        ${dismissHtml}
+      </div>
+    </div>`;
+}
+
+window.openBlueprintModelsInSearch = (queryStr) => {
+  if (state.activeTab !== "models") {
+    window.switchTab("models");
+  }
+  window.quickSearchIdea(queryStr);
+};
+
+/* =========================================================================
+   v7.0 DASHBOARD HERO PICKS + RPG GAMIFICATION 2.0 + 200-280+ REC HUB
+   ========================================================================= */
+
+function renderDashboardHeroRecs(dashData) {
+  const card = $("#dash-recs-card");
+  if (!card || !dashData) return;
+  const g = dashData.gamification || state.recData?.gamification || {};
+  const taste = dashData.taste_profile || state.recData?.taste_profile || {};
+  const snap = dashData.recommendations_snapshot || {};
+
+  const strip = $("#dash-rpg-taste-strip");
+  if (strip) {
+    const lv = g.level || 1;
+    const maxLv = g.max_level || 10;
+    const xpPct = Math.min(100, Math.max(4, Number(g.level_progress_pct ?? 20)));
+    const streakDays = Number(g.streak_days || 0);
+    const topThemes = taste.top_themes || [];
+
+    const themeTagsHtml = topThemes
+      .map((t) => {
+        const exHint = Array.isArray(t.examples) && t.examples.length ? `Po wydrukach: ${t.examples.slice(0, 3).join(", ")}` : t.label || t.short;
+        return `<button type="button" class="taste-tag-mini ${t.pinned ? "pinned" : ""}" title="${esc(exHint)}" onclick="jumpToRecHubTheme('${esc(t.id)}')">
+          ${esc(t.icon || "🎯")} ${esc(t.short || t.label)}${t.pinned ? " 📌" : ""}
+        </button>`;
+      })
+      .join("");
+
+    strip.innerHTML = `
+      <div class="dash-rpg-row">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:0.9rem;color:#f8fafc">${esc(_t("rpg.level_fmt", { lv, max: maxLv }, `Poziom ${lv}/${maxLv}`))} • ${esc(g.rank_title || "🌱 Adept Pierwszej Warstwy")}</strong>
+          <span class="dash-rpg-bar-mini"><div style="width:${xpPct}%"></div></span>
+          <span style="font-size:0.78rem;color:#4ade80;font-weight:700">${g.xp || 0} / ${g.next_rank_xp || 350} XP</span>
+          <span class="slot-tag streak-pill">${esc(_t("rpg.streak_fmt", { days: streakDays }, `🔥 Seria: ${streakDays} dni`))}</span>
+          ${g.weekly_boss ? `<span class="slot-tag" style="border:1px solid rgba(245,158,11,0.45);color:#fde68a">👑 Boss +${g.weekly_boss.xp_bonus || 350} XP</span>` : ""}
+        </div>
+        <span class="muted-line" style="font-size:0.75rem">${esc(g.rank_perk || "")}</span>
+      </div>
+      ${
+        themeTagsHtml
+          ? `<div class="dash-taste-tags">
+               <span class="muted-line" style="font-size:0.76rem;font-weight:700">${esc(_t("dash_rec.taste_detected", "🧬 Twój profil gustu:"))}</span>
+               ${themeTagsHtml}
+             </div>`
+          : ""
+      }
+    `;
+  }
+
+  const grid = $("#dash-hero-picks-grid");
+  if (!grid) return;
+
+  if (state.dashHeroPicks && state.dashHeroPicks.length) {
+    grid.innerHTML = state.dashHeroPicks
+      .slice(0, 12)
+      .map((it) => renderSingleModelCardHtml(it, { allowDismiss: true, context: "dash" }))
+      .join("");
+  } else {
+    // Zero-latency instant fallback from recommendations_snapshot.top_picks_instant while live 12 picks stream in!
+    const instantPicks = (snap.top_picks_instant || []).slice(0, 12);
+    if (instantPicks.length) {
+      grid.innerHTML = instantPicks.map((bp) => renderBlueprintCardHtml(bp, { allowDismiss: true })).join("");
+    }
+  }
+
+  if (!state.dashHeroLoadedOnce && !state.dashHeroLoading) {
+    fetchDashboardLiveHeroPicks(false);
+  }
+}
+
+window.jumpToRecHubTheme = (themeId) => {
+  const themeToPurpose = {
+    automotive: "car_auto",
+    printer_mods: "printer_upgrade",
+    workshop_org: "workshop",
+    mechanical: "mechanical",
+    kit_cards_models: "kit_cards",
+    high_roi: "sell_roi",
+    edc_fidgets: "fun_flexi",
+    flexi_art: "fun_flexi",
+  };
+  window.switchTab("models");
+  const purp = themeToPurpose[themeId] || "all";
+  if ($("#sel-rec-purpose")) $("#sel-rec-purpose").value = purp;
+  state.recActiveLane = "all";
+  loadPersonalizedRecommendations(1, false);
+  setTimeout(() => $("#rec-hub-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+};
+
+async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
+  if (state.dashHeroLoading) return;
+  state.dashHeroLoading = true;
+  if (incrementSeed) {
+    state.dashRecSeed += 1;
+    state.recSeed = state.dashRecSeed;
+  }
+  const btn = $("#btn-dash-refresh-recs");
+  if (btn && incrementSeed) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Losowanie świeżych modeli…";
+  }
+  try {
+    const res = await api(
+      `/api/recommendations?purpose=all&time_mode=auto&spool_id=0&only_3mf=false&page=1&seed=${state.dashRecSeed}`
+    );
+    state.dashHeroLoadedOnce = true;
+    const picks = (res.hero_picks && res.hero_picks.length ? res.hero_picks : (res.all_items || []).slice(0, 12));
+    state.dashHeroPicks = picks;
+
+    // Pre-warm full Recommendation Hub in memory if not yet customized!
+    if (!state.recData || incrementSeed) {
+      state.recData = res;
+      state.recPage = 1;
+      state.recAllItems = res.all_items || [];
+      state.recLanes = (res.lanes || []).map((ln) => ({ ...ln, items: [...(ln.items || [])] }));
+      state.recSmartBlueprints = res.smart_blueprints || [];
+      state.recHasMore = Boolean(res.has_more);
+      state.recDismissedCount = Number(res.dismissed_count || 0);
+      if (state.activeTab === "models") {
+        renderRecommendationsView();
+      }
+    }
+    if (res.gamification) {
+      if (state.dashboard) state.dashboard.gamification = res.gamification;
+      renderRpgGamificationCard(res.gamification, state.discoverData?.low_spool_tip || "");
+    }
+    if (res.taste_profile && state.dashboard) {
+      state.dashboard.taste_profile = res.taste_profile;
+    }
+    if (state.dashboard) {
+      renderDashboardHeroRecs(state.dashboard);
+    } else if ($("#dash-hero-picks-grid") && picks.length) {
+      $("#dash-hero-picks-grid").innerHTML = picks
+        .slice(0, 12)
+        .map((it) => renderSingleModelCardHtml(it, { allowDismiss: true, context: "dash" }))
+        .join("");
+    }
+    if (incrementSeed) {
+      toast(`🎯 Załadowano świeży zestaw propozycji (${(res.all_items || []).length} żywych modeli w puli)!`);
+    }
+  } catch (err) {
+    if (incrementSeed) toast(esc(err.message), "error");
+  } finally {
+    state.dashHeroLoading = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = _t("dash_rec.shuffle_btn", "🔄 Wymień zestaw propozycji");
+    }
+  }
+}
+
+function renderRpgGamificationCard(g, lowSpoolTip = "") {
+  if (!g) return;
+  const lv = Number(g.level || 1);
+  const maxLv = Number(g.max_level || 10);
+  const xpPct = Math.min(
+    100,
+    Math.max(4, Number(g.level_progress_pct ?? Math.round(((g.xp || 0) / Math.max(100, g.next_rank_xp || 500)) * 100)))
+  );
+  const doneCh = Number(g.completed_challenges || 0);
+  const totCh = Number(g.total_challenges || (g.challenges?.length || 12));
+  const doneNodes = Number(g.unlocked_skill_nodes || 0);
+  const totNodes = Number(g.total_skill_nodes || 16);
+
+  if ($("#disc-rank-title")) {
+    $("#disc-rank-title").textContent = `🏆 ${_t("rpg.level_fmt", { lv, max: maxLv }, `Poziom ${lv}/${maxLv}`)} — ${g.rank_title || "🌱 Adept Pierwszej Warstwy"}`;
+  }
+  if ($("#rpg-level-badge")) {
+    $("#rpg-level-badge").textContent = _t("rpg.level_fmt", { lv, max: maxLv }, `Poziom ${lv}/${maxLv}`);
+  }
+  if ($("#rpg-streak-badge")) {
+    $("#rpg-streak-badge").textContent = _t("rpg.streak_fmt", { days: g.streak_days ?? 0 }, `🔥 Seria: ${g.streak_days ?? 0} dni`);
+  }
+  if ($("#rpg-week-badge")) {
+    $("#rpg-week-badge").textContent = _t("rpg.week_fmt", { cnt: g.prints_last_7_days ?? 0 }, `📅 7 dni: ${g.prints_last_7_days ?? 0} wydr.`);
+  }
+  if ($("#rpg-trees-badge")) {
+    $("#rpg-trees-badge").textContent = `🌳 Drzewka: ${doneNodes} / ${totNodes}`;
+  }
+  if ($("#disc-ch-badge")) {
+    $("#disc-ch-badge").textContent = `🏅 ${_t("disc.challenges_badge", { done: doneCh, total: totCh }, `Wyzwania: ${doneCh} / ${totCh}`)}`;
+  }
+  if ($("#disc-kg-badge")) {
+    $("#disc-kg-badge").textContent = `⚖️ ${_t("disc.kg_badge", { kg: Number(g.total_kg_printed || 0).toFixed(2) }, `Przerobiono: ${Number(g.total_kg_printed || 0).toFixed(2)} kg`)}`;
+  }
+  if ($("#disc-xp-bar")) $("#disc-xp-bar").style.width = `${xpPct}%`;
+  if ($("#disc-xp-text")) {
+    const toNext = g.xp_to_next_rank !== undefined ? ` • brakuje ${g.xp_to_next_rank} XP` : "";
+    $("#disc-xp-text").textContent = `${g.xp || 0} XP / ${g.next_rank_xp || 500} XP${toNext}`;
+  }
+
+  if ($("#disc-low-spool-tip")) {
+    const parts = [];
+    if (g.rank_perk) parts.push(`✨ <strong>Bonus rangi:</strong> ${esc(g.rank_perk)}`);
+    if (lowSpoolTip) parts.push(`💡 <strong>Zero-Waste:</strong> ${esc(lowSpoolTip)}`);
+    if (parts.length) $("#disc-low-spool-tip").innerHTML = parts.join(" &nbsp;•&nbsp; ");
+  }
+
+  if ($("#btn-toggle-skill-trees")) {
+    $("#btn-toggle-skill-trees").textContent = _t("rpg.trees_btn", { done: doneNodes, total: totNodes }, `🌳 4 Drzewka RPG (${doneNodes}/${totNodes})`);
+    $("#btn-toggle-skill-trees").classList.toggle("active", state.skillTreesExpanded);
+  }
+  if ($("#btn-toggle-challenges")) {
+    $("#btn-toggle-challenges").textContent = _t("rpg.challenges_btn_v7", { done: doneCh, total: totCh }, `🏅 12 Wyzwań (${doneCh}/${totCh})`);
+    $("#btn-toggle-challenges").classList.toggle("active", state.challengesExpanded);
+  }
+  if ($("#btn-toggle-ranks-ladder")) {
+    $("#btn-toggle-ranks-ladder").classList.toggle("active", state.ranksLadderExpanded);
+  }
+
+  // Weekly Boss Print Banner (+350 XP)
+  const bossEl = $("#rpg-weekly-boss-banner");
+  if (bossEl) {
+    const boss = g.weekly_boss;
+    if (boss && boss.title) {
+      const safeBossQ = JSON.stringify(boss.query || "dummy 13 kit card").replace(/'/g, "&#39;");
+      bossEl.classList.remove("hidden");
+      bossEl.innerHTML = `
+        <div style="flex:1;min-width:250px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+            <span class="boss-xp-pill">👑 +${boss.xp_bonus || 350} XP</span>
+            <strong style="font-size:0.95rem;color:#fef08a">${esc(boss.title)}</strong>
+            ${boss.est_grams ? `<span class="slot-tag">⚖️ ~${boss.est_grams} g • ⏱️ ~${boss.est_mins || 120} min</span>` : ""}
+          </div>
+          <div class="muted-line" style="color:#e2e8f0">${esc(boss.desc || "")}</div>
+        </div>
+        <div class="btn-row wrap">
+          <button type="button" class="btn btn-primary" onclick='quickSearchIdea(${safeBossQ})'>
+            ${esc(_t("rpg.boss_fight_btn", "⚔️ Podejmij Bossa (Pokaż modele)"))}
+          </button>
+        </div>
+      `;
+    } else {
+      bossEl.classList.add("hidden");
+    }
+  }
+
+  // 4 RPG Skill Trees × 4 Tiers (16 Mastery Nodes)
+  const treesGrid = $("#rpg-skill-trees-grid");
+  if (treesGrid) {
+    treesGrid.classList.toggle("hidden", !state.skillTreesExpanded);
+    const trees = g.skill_trees || [];
+    treesGrid.innerHTML = trees
+      .map((tr) => {
+        const nodesHtml = (tr.nodes || [])
+          .map((nd) => {
+            const safeNodeQ = JSON.stringify(nd.query || tr.title || "bambu lab").replace(/'/g, "&#39;");
+            return `
+              <div class="skill-node-box ${nd.done ? "unlocked" : ""}">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                    <span class="skill-tier-pill">Tier ${nd.tier}</span>
+                    <span class="slot-tag ${nd.done ? "rfid" : "manual"}">${nd.done ? `✅ +${nd.xp} XP` : `+${nd.xp} XP`}</span>
+                  </div>
+                  <strong style="display:block;margin:3px 0 4px;font-size:0.82rem">${esc(nd.title)}</strong>
+                  <div style="display:flex;justify-content:space-between;font-size:0.71rem;color:var(--text-muted);margin-bottom:3px">
+                    <span>${nd.progress} / ${nd.target}</span>
+                    <span>${nd.pct}%</span>
+                  </div>
+                  <div class="mini-bar"><div class="mini-bar-fill" style="width:${nd.pct}%"></div></div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" style="width:100%;padding:4px 7px;font-size:0.71rem" onclick='quickSearchIdea(${safeNodeQ})'>
+                  ${esc(_t("rpg.pick_models_btn", "🎯 Dobierz modele (+XP)"))}
+                </button>
+              </div>`;
+          })
+          .join("");
+        return `
+          <div class="skill-tree-card">
+            <div class="skill-tree-head">
+              <div>
+                <strong style="font-size:0.92rem">${esc(tr.icon)} ${esc(tr.title)}</strong>
+                <div class="muted-line" style="font-size:0.75rem">${esc(tr.subtitle || "")}</div>
+              </div>
+              <span class="slot-tag ${tr.unlocked_count === tr.total_count ? "rfid" : ""}">${tr.unlocked_count || 0}/${tr.total_count || 4} (${tr.pct || 0}%)</span>
+            </div>
+            <div class="mini-bar"><div class="mini-bar-fill" style="width:${tr.pct || 0}%"></div></div>
+            <div class="skill-nodes-list">${nodesHtml}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  // 12 Print Challenges (clicking anywhere on challenge card loads matching models!)
+  const chGrid = $("#disc-challenges-grid");
+  if (chGrid) {
+    chGrid.classList.toggle("hidden", !state.challengesExpanded);
+    chGrid.innerHTML = (g.challenges || [])
+      .map((ch) => {
+        const safeQ = JSON.stringify(ch.search_query || "bambu lab").replace(/'/g, "&#39;");
+        return `
+          <div class="challenge-card clickable-challenge ${ch.done ? "done" : ""}" onclick='quickSearchIdea(${safeQ})'>
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+              <strong>${esc(ch.icon)} ${esc(ch.title)}</strong>
+              <span class="slot-tag ${ch.done ? "rfid" : "manual"}">${ch.done ? `✅ +${ch.xp} XP` : `+${ch.xp} XP`}</span>
+            </div>
+            <div class="muted-line" style="font-size:0.78rem">${esc(ch.desc)}</div>
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:0.76rem;margin-bottom:4px">
+                <span>Postęp: <strong>${ch.progress} / ${ch.target}</strong></span>
+                <span>${ch.pct}%</span>
+              </div>
+              <div class="mini-bar"><div class="mini-bar-fill" style="width:${ch.pct}%"></div></div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick='event.stopPropagation(); quickSearchIdea(${safeQ})'>
+              ${esc(_t("disc.find_challenge_models", "🔍 Znajdź modele do wyzwania"))}
+            </button>
+          </div>`;
+      })
+      .join("");
+  }
+
+  // 10 Ranks Progression Ladder
+  const ranksGrid = $("#rpg-ranks-ladder-grid");
+  if (ranksGrid) {
+    ranksGrid.classList.toggle("hidden", !state.ranksLadderExpanded);
+    ranksGrid.innerHTML = (g.ranks_ladder || [])
+      .map((rk) => {
+        const isCurrent = Number(rk.level) === lv;
+        return `
+          <div class="rank-step-card ${rk.unlocked ? "unlocked" : ""} ${isCurrent ? "current-rank" : ""}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <strong>Poziom ${rk.level}: ${esc(rk.title)}</strong>
+              <span class="slot-tag ${rk.unlocked ? "rfid" : ""}">${rk.xp_required} XP</span>
+            </div>
+            <div class="muted-line" style="font-size:0.73rem;margin-top:3px">${esc(rk.perk || "")}</div>
+          </div>`;
+      })
+      .join("");
+  }
+}
+
+function populateRecSpoolSelect() {
+  const sel = $("#sel-rec-spool");
+  if (!sel || document.activeElement === sel) return;
+  const curVal = sel.value || "0";
+  const spools = state.dashboard?.spools || [];
+  const allOpt = `<option value="0">${esc(_t("rec.spool_all", "Wszystkie szpule z magazynu"))}</option>`;
+  const spoolOpts = spools
+    .map((sp) => {
+      const slotMark = sp.assigned_slots?.length ? "⚡ AMS • " : "";
+      return `<option value="${sp.id}" ${String(sp.id) === String(curVal) ? "selected" : ""}>#${sp.id} ${slotMark}${esc(sp.material)} ${esc(sp.subtype || "")} ${esc(sp.color_name)} (${Math.round(sp.remaining_g)}g)</option>`;
+    })
+    .join("");
+  sel.innerHTML = allOpt + spoolOpts;
+  if ([...sel.options].some((o) => o.value === String(curVal))) {
+    sel.value = String(curVal);
+  }
+}
+
+const REC_LANE_SHORT_LABELS = {
+  for_you: "🧬 Twój Styl",
+  recent_inspired: "🚀 Po ostatnich wydrukach",
+  xp_quests: "🏆 Misje +XP",
+  spool_match: "🧵 Pod Twoje Szpule",
+  time_fit: "⏱️ Na teraz",
+  mechanical_pip: "⚙️ Mechanika",
+  high_roi: "💰 Hity ROI",
+  explore_new: "🧭 Nowe Horyzonty",
+};
+
+async function loadPersonalizedRecommendations(page = 1, append = false) {
+  if (state.recLoading) return;
+  state.recLoading = true;
+
+  const purpose = $("#sel-rec-purpose")?.value || "all";
+  const timeMode = $("#sel-rec-time")?.value || "auto";
+  const spoolId = Number($("#sel-rec-spool")?.value || 0);
+  const only3mf = Boolean($("#chk-rec-only-3mf")?.checked);
+
+  const grid = $("#rec-models-grid");
+  const loadMoreBtn = $("#btn-rec-load-more");
+  const shuffleBtn = $("#btn-rec-shuffle");
+
+  if (!append) {
+    if (grid && !state.recAllItems.length) {
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">🧠 Równoległe generowanie 200+ spersonalizowanych propozycji wydruków z 6 baz 3D pod Twój profil gustu i szpule…</p></div>`;
+    }
+    if (shuffleBtn) shuffleBtn.disabled = true;
+  } else if (loadMoreBtn) {
+    loadMoreBtn.disabled = true;
+    loadMoreBtn.textContent = `⏳ Doładowywanie kolejnych ~180+ propozycji (Strona ${page})…`;
+  }
+
+  const qs = new URLSearchParams({
+    purpose,
+    time_mode: timeMode,
+    spool_id: String(spoolId),
+    only_3mf: String(only3mf),
+    page: String(page),
+    seed: String(state.recSeed),
+  });
+
+  try {
+    const res = await api(`/api/recommendations?${qs.toString()}`);
+    state.recData = res;
+    state.recPage = page;
+    state.recHasMore = Boolean(res.has_more);
+    state.recDismissedCount = Number(res.dismissed_count || 0);
+    state.recSmartBlueprints = res.smart_blueprints || [];
+
+    // Update Auto time label if returned
+    const autoOpt = $("#sel-rec-time option[value='auto']");
+    const serverAuto = (res.time_options || []).find((x) => x.id === "auto");
+    if (autoOpt && serverAuto?.label && (typeof window.getCurrentLang !== "function" || window.getCurrentLang() === "pl")) {
+      autoOpt.textContent = serverAuto.label;
+    }
+
+    const incomingAll = res.all_items || [];
+    const incomingLanes = res.lanes || [];
+
+    if (append) {
+      const seenAll = new Set(state.recAllItems.map((x) => x.model_key || getModelBookmarkKey(x)));
+      incomingAll.forEach((it) => {
+        const k = it.model_key || getModelBookmarkKey(it);
+        if (!seenAll.has(k)) {
+          seenAll.add(k);
+          state.recAllItems.push(it);
+        }
+      });
+
+      const laneMap = new Map(state.recLanes.map((l) => [l.id, l]));
+      incomingLanes.forEach((incLn) => {
+        const exLn = laneMap.get(incLn.id);
+        if (!exLn) {
+          state.recLanes.push({ ...incLn, items: [...(incLn.items || [])] });
+        } else {
+          const seenLn = new Set((exLn.items || []).map((x) => x.model_key || getModelBookmarkKey(x)));
+          (incLn.items || []).forEach((it) => {
+            const k = it.model_key || getModelBookmarkKey(it);
+            if (!seenLn.has(k)) {
+              seenLn.add(k);
+              exLn.items.push(it);
+            }
+          });
+        }
+      });
+    } else {
+      state.recAllItems = incomingAll;
+      state.recLanes = incomingLanes.map((ln) => ({ ...ln, items: [...(ln.items || [])] }));
+    }
+
+    if (res.gamification) {
+      if (state.dashboard) state.dashboard.gamification = res.gamification;
+      renderRpgGamificationCard(res.gamification, state.discoverData?.low_spool_tip || "");
+    }
+    if (res.taste_profile && state.dashboard) {
+      state.dashboard.taste_profile = res.taste_profile;
+      renderDashboardHeroRecs(state.dashboard);
+    }
+
+    renderRecommendationsView();
+  } catch (err) {
+    if (!append && grid) {
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Błąd silnika rekomendacji: ${esc(err.message)}</p></div>`;
+    } else {
+      toast(esc(err.message), "error");
+    }
+  } finally {
+    state.recLoading = false;
+    if (shuffleBtn) shuffleBtn.disabled = false;
+    if (loadMoreBtn) loadMoreBtn.disabled = false;
+  }
+}
+
+function updateRecommendationCountersAndPills() {
+  const shownCnt = state.recAllItems.length;
+  const bpsCnt = state.recSmartBlueprints.length || 85;
+  if ($("#rec-shown-counter")) {
+    $("#rec-shown-counter").innerHTML = `<strong>${esc(_t("rec.shown_live_fmt", { shown: shownCnt, bps: bpsCnt }, `Wyświetlono ${shownCnt} spersonalizowanych modeli (+ ${bpsCnt} Blueprintów)`))}</strong>`;
+  }
+  const disWrap = $("#rec-dismissed-wrap");
+  if (disWrap) {
+    disWrap.classList.toggle("hidden", !(state.recDismissedCount > 0));
+    if ($("#rec-dismissed-count")) {
+      $("#rec-dismissed-count").textContent = String(state.recDismissedCount);
+    }
+  }
+
+  const lanesBar = $("#rec-lanes-bar");
+  if (lanesBar) {
+    const pills = [];
+    pills.push(`
+      <button type="button" class="rec-lane-pill ${state.recActiveLane === "all" ? "active" : ""}" onclick="selectRecLane('all')">
+        <span>${esc(_t("rec.lane_all_fmt", { cnt: shownCnt }, `🌊 Wszystkie naraz (Mega-Strumień ${shownCnt})`))}</span>
+      </button>
+    `);
+    (state.recLanes || []).forEach((ln) => {
+      const shortLbl = REC_LANE_SHORT_LABELS[ln.id] || `${ln.icon || "🎯"} ${ln.title}`;
+      const cnt = (ln.items || []).length;
+      pills.push(`
+        <button type="button" class="rec-lane-pill ${state.recActiveLane === ln.id ? "active" : ""}" onclick="selectRecLane('${esc(ln.id)}')">
+          <span>${esc(shortLbl)}</span>
+          <span class="rec-lane-cnt">${cnt}</span>
+        </button>
+      `);
+    });
+    pills.push(`
+      <button type="button" class="rec-lane-pill blueprint-pill ${state.recActiveLane === "blueprints" ? "active" : ""}" onclick="selectRecLane('blueprints')">
+        <span>${esc(_t("rec.lane_blueprints_fmt", { cnt: bpsCnt }, `💡 ${bpsCnt} Sprawdzonych Blueprintów`))}</span>
+      </button>
+    `);
+    lanesBar.innerHTML = pills.join("");
+  }
+}
+
+function renderRecommendationsView() {
+  const taste = state.recData?.taste_profile || state.dashboard?.taste_profile || {};
+  const allThemes = taste.all_themes || [];
+  const analyzedCnt = taste.analyzed_prints_count ?? state.dashboard?.stats?.total_prints ?? 0;
+  const anchors = (taste.recent_anchors || []).slice(0, 4);
+
+  if ($("#rec-taste-summary")) {
+    const anchorHtml = anchors.length
+      ? `<span style="color:#7dd3fc">Ostatnie bazy gustu: <strong>${esc(anchors.join(" • "))}</strong></span>`
+      : "";
+    $("#rec-taste-summary").innerHTML = `
+      <span>${esc(_t("rec.taste_summary_fmt", { cnt: analyzedCnt }, `🧬 Przeanalizowano ${analyzedCnt} Twoich wydruków • Kliknij dowolny temat, aby przypiąć 📌 priorytety:`))}</span>
+      ${anchorHtml}
+    `;
+  }
+
+  if ($("#rec-themes-pills") && allThemes.length) {
+    $("#rec-themes-pills").innerHTML = allThemes
+      .map((t) => {
+        const exTip =
+          Array.isArray(t.examples) && t.examples.length
+            ? `${t.label}\nWykryte w historii: ${t.examples.join(", ")}`
+            : t.label;
+        const cls = t.pinned ? "pinned" : t.affinity_pct > 0 ? "detected" : "";
+        return `
+          <button type="button" class="theme-pref-pill ${cls}" title="${esc(exTip)}" onclick="togglePinnedTasteTheme('${esc(t.id)}')">
+            <span>${esc(t.icon)} ${esc(t.short || t.label)}</span>
+            ${t.affinity_pct > 0 ? `<span class="theme-pct-mini">${t.affinity_pct}%</span>` : ""}
+            ${t.pinned ? `<span>📌</span>` : ""}
+          </button>`;
+      })
+      .join("");
+  }
+
+  updateRecommendationCountersAndPills();
+
+  const banner = $("#rec-active-lane-banner");
+  const grid = $("#rec-models-grid");
+  const pagWrap = $("#rec-pagination-wrap");
+  const loadMoreBtn = $("#btn-rec-load-more");
+  if (!grid) return;
+
+  if (state.recActiveLane === "blueprints") {
+    pagWrap?.classList.add("hidden");
+    const bps = state.recSmartBlueprints.length
+      ? state.recSmartBlueprints
+      : state.discoverData?.curated_ideas || [];
+    const filteredBps =
+      state.recBlueprintThemeFilter === "all"
+        ? bps
+        : bps.filter((b) => b.theme === state.recBlueprintThemeFilter);
+
+    if (banner) {
+      const themeChips = [
+        `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === "all" ? "active" : ""}" onclick="filterRecBlueprintsByTheme('all')">Wszystkie (${bps.length})</button>`,
+        ...allThemes.map((t) => {
+          const c = bps.filter((b) => b.theme === t.id).length;
+          return c > 0
+            ? `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === t.id ? "active" : ""}" onclick="filterRecBlueprintsByTheme('${esc(t.id)}')">${esc(t.icon)} ${esc(t.short)} (${c})</button>`
+            : "";
+        }),
+      ].join("");
+      banner.innerHTML = `
+        <div><strong>💡 Baza ${bps.length} Sprawdzonych Blueprintów 3D</strong> — wzbogacona o wycenę PLN, szpule w AMS i punkty +XP:</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${themeChips}</div>
+      `;
+    }
+
+    grid.innerHTML = filteredBps.length
+      ? filteredBps.map((bp) => renderBlueprintCardHtml(bp, { allowDismiss: true })).join("")
+      : `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Brak Blueprintów w wybranym filtrze.</p></div>`;
+    return;
+  }
+
+  let itemsToRender = [];
+  if (state.recActiveLane === "all") {
+    itemsToRender = state.recAllItems;
+    if (banner) {
+      banner.innerHTML = `
+        <div>🌊 <strong>Mega-Strumień Propozycji (${itemsToRender.length} unikalnych modeli na żywo)</strong> — przeplatane z 8 inteligentnych torów i 6 wyszukiwarek 3D bez obcinania wyników!</div>
+        <span class="muted-line">Strona 1–${state.recPage} • Seed #${state.recSeed}</span>
+      `;
+    }
+  } else {
+    const activeLn = (state.recLanes || []).find((l) => l.id === state.recActiveLane);
+    itemsToRender = activeLn?.items || [];
+    if (banner && activeLn) {
+      banner.innerHTML = `
+        <div><strong>${esc(activeLn.icon)} ${esc(activeLn.title)} (${itemsToRender.length})</strong> — <span class="muted-line">${esc(activeLn.subtitle || "")}</span></div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="selectRecLane('all')">🌊 Pokaż wszystkie (${state.recAllItems.length})</button>
+      `;
+    }
+  }
+
+  if (!itemsToRender.length) {
+    grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Brak propozycji dla bieżących filtrów — poluzuj filtr .3mf/szpuli lub kliknij „🔄 Zaproponuj świeże 200+ modeli!”.</p></div>`;
+  } else {
+    // Render ALL items without any .slice() truncation!
+    grid.innerHTML = itemsToRender.map((it) => renderSingleModelCardHtml(it, { allowDismiss: true })).join("");
+  }
+
+  if (pagWrap && loadMoreBtn) {
+    pagWrap.classList.toggle("hidden", !state.recHasMore || !state.recAllItems.length);
+    const nextP = (state.recPage || 1) + 1;
+    loadMoreBtn.textContent = _t(
+      "rec.load_more_fmt",
+      { page: nextP },
+      `➕ Doładuj kolejne ~180+ spersonalizowanych propozycji (Strona ${nextP}…)`
+    );
+  }
+}
+
+window.selectRecLane = (laneId) => {
+  state.recActiveLane = laneId || "all";
+  renderRecommendationsView();
+};
+
+window.filterRecBlueprintsByTheme = (themeId) => {
+  state.recBlueprintThemeFilter = themeId || "all";
+  renderRecommendationsView();
+};
+
+window.togglePinnedTasteTheme = async (themeId) => {
+  const taste = state.recData?.taste_profile || state.dashboard?.taste_profile || {};
+  const curPinned = new Set(taste.pinned_themes || []);
+  if (curPinned.has(themeId)) curPinned.delete(themeId);
+  else curPinned.add(themeId);
+  const nextArr = Array.from(curPinned);
+
+  try {
+    await api("/api/recommendations/preferences", {
+      method: "POST",
+      body: JSON.stringify({ preferred_themes: nextArr }),
+    });
+    if (taste.all_themes) {
+      taste.pinned_themes = nextArr;
+      taste.all_themes.forEach((t) => {
+        t.pinned = curPinned.has(t.id);
+      });
+    }
+    toast(esc(_t("rec.prefs_saved_toast", "📌 Zaktualizowano przypięte zainteresowania — ładuję świeże modele!")));
+    await loadPersonalizedRecommendations(1, false);
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+window.dismissRecommendationModel = async (encodedPayload, btnEl) => {
+  try {
+    const info = JSON.parse(decodeURIComponent(encodedPayload));
+    const mKey = String(info.model_key || `${info.platform}:${info.external_id}`);
+    const cardEl = btnEl?.closest("[data-model-key]");
+    if (cardEl) {
+      cardEl.classList.add("dismissing");
+      setTimeout(() => cardEl.remove(), 190);
+    }
+
+    const res = await api("/api/recommendations/dismiss", {
+      method: "POST",
+      body: JSON.stringify({
+        model_key: mKey,
+        platform: info.platform || "",
+        external_id: String(info.external_id || ""),
+        title: info.title || "",
+        reason: "dismissed",
+      }),
+    });
+
+    const notDismissed = (x) => (x.model_key || getModelBookmarkKey(x)) !== mKey && `blueprint:${x.id}` !== mKey;
+    state.recAllItems = state.recAllItems.filter(notDismissed);
+    (state.recLanes || []).forEach((ln) => {
+      ln.items = (ln.items || []).filter(notDismissed);
+    });
+    state.recSmartBlueprints = state.recSmartBlueprints.filter((b) => `blueprint:${b.id}` !== mKey);
+    state.dashHeroPicks = state.dashHeroPicks.filter(notDismissed);
+    state.recDismissedCount = Number(res.dismissed_count ?? state.recDismissedCount + 1);
+
+    updateRecommendationCountersAndPills();
+    const safeKeyJs = JSON.stringify(mKey).replace(/'/g, "&#39;");
+    toast(
+      `${esc(_t("rec.dismissed_toast", { title: (info.title || "Model").slice(0, 44) }, `🙈 Ukryto propozycję: ${(info.title || "Model").slice(0, 44)}`))} <button type="button" class="link-btn" style="margin-left:6px" onclick='undoDismissSingleModel(${safeKeyJs})'>Cofnij</button>`
+    );
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+window.undoDismissSingleModel = async (modelKey) => {
+  try {
+    const res = await api(`/api/recommendations/dismiss?model_key=${encodeURIComponent(modelKey)}`, {
+      method: "DELETE",
+    });
+    state.recDismissedCount = Number(res.dismissed_count || 0);
+    toast("♻️ Przywrócono ukryty model!");
+    await loadPersonalizedRecommendations(state.recPage || 1, false);
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+window.restoreAllDismissedRecommendations = async () => {
+  try {
+    await api("/api/recommendations/dismiss", { method: "DELETE" });
+    state.recDismissedCount = 0;
+    toast(esc(_t("rec.restored_toast", "♻️ Przywrócono ukryte propozycje!")));
+    await loadPersonalizedRecommendations(1, false);
+    fetchDashboardLiveHeroPicks(false);
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+function renderLiveContestsStrip(contests) {
+  const strip = $("#disc-contests-strip");
+  if (!strip) return;
+  const list = Array.isArray(contests) ? contests : [];
+  if (!list.length) {
+    strip.classList.add("hidden");
+    return;
+  }
+  strip.classList.remove("hidden");
+  strip.innerHTML = `
+    <div style="font-size:0.79rem;font-weight:800;color:#fde68a">
+      ${esc(_t("disc.contests_title", "🏆 Żywe Konkursy Projektowe 3D (MakerWorld & Printables)"))}
+    </div>
+    <div class="contests-cards-row">
+      ${list
+        .map((c) => {
+          const safeQ = JSON.stringify(c.search_query || c.query || c.title || "contest").replace(/'/g, "&#39;");
+          const platIcon = String(c.platform || "").toLowerCase().includes("makerworld") ? "🟢" : "🟠";
+          const metaTxt = c.entries_count ? ` (${c.entries_count} prac)` : c.deadline || c.ends_at ? ` • ${c.deadline || c.ends_at}` : "";
+          return `
+            <div class="contest-card-pill">
+              <span>${platIcon} <strong>${esc(c.title)}</strong><span class="muted-line">${esc(metaTxt)}</span></span>
+              <button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px;font-size:0.71rem" onclick='quickSearchIdea(${safeQ})'>🔍 Podgląd</button>
+              ${c.url || c.web_url ? `<a href="${esc(c.url || c.web_url)}" target="_blank" class="mw-link">↗</a>` : ""}
+            </div>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderDiscoverCuratedIdeas() {
+  const grid = $("#disc-ideas-grid");
+  if (!grid) return;
+  grid.classList.toggle("hidden", !state.curatedIdeasExpanded);
+
+  const d = state.discoverData || {};
+  // Use ALL matching ideas (NEVER slice to 6!) — or all 85 smart_blueprints when user toggles full 85 view
+  const rawIdeas =
+    state.showAll85IdeasOverride && state.recSmartBlueprints.length
+      ? state.recSmartBlueprints
+      : d.curated_ideas || state.recSmartBlueprints || [];
+
+  if ($("#disc-ideas-count-badge")) {
+    const canExpand85 = d.active_category && d.active_category.id !== "hot" && !state.showAll85IdeasOverride && rawIdeas.length < 80;
+    $("#disc-ideas-count-badge").innerHTML = canExpand85
+      ? `💡 ${rawIdeas.length} w kategorii • <button type="button" class="link-btn" onclick="showAll85CuratedIdeasNow()">Pokaż wszystkie 85</button>`
+      : `💡 ${rawIdeas.length} Sprawdzonych Blueprintów`;
+  }
+
+  grid.innerHTML = rawIdeas.map((idCard) => renderBlueprintCardHtml(idCard, { allowDismiss: false })).join("");
+}
+
+window.showAll85CuratedIdeasNow = async () => {
+  state.showAll85IdeasOverride = true;
+  if (!state.recSmartBlueprints.length) {
+    try {
+      const hot = await api("/api/discover?category=hot");
+      if (hot.curated_ideas?.length) state.recSmartBlueprints = hot.curated_ideas;
+    } catch (_) {}
+  }
+  state.curatedIdeasExpanded = true;
+  renderDiscoverCuratedIdeas();
+};
+
+async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
+  state.activeDiscoverCat = categoryId;
+  state.showAll85IdeasOverride = false;
+  if (showTrendingInGrid) state.hasRunCustomSearch = false;
+  if (showTrendingInGrid && $("#models-results-grid")) {
+    $("#models-results-grid").innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">🔥 Pobieranie ~100 gorących trendów 3D z MakerWorld + Printables + Thangs oraz 85 sprawdzonych Blueprintów…</p></div>`;
+  }
+  try {
+    const d = await api(`/api/discover?category=${encodeURIComponent(categoryId)}`);
+    state.discoverData = d;
+    if (d.gamification) {
+      renderRpgGamificationCard(d.gamification, d.low_spool_tip || "");
+    }
+
+    renderLiveContestsStrip(d.live_contests || d.contests || []);
+
+    // Render Category Pills
+    if ($("#disc-categories-bar")) {
+      $("#disc-categories-bar").innerHTML = (d.categories || [])
+        .map(
+          (c) =>
+            `<button type="button" class="cat-pill ${c.id === d.active_category?.id ? "active" : ""}" onclick="loadDiscoverHub('${esc(c.id)}', true)">${esc(c.label)}</button>`
+        )
+        .join("");
+    }
+    if ($("#disc-cat-desc") && d.active_category) {
+      $("#disc-cat-desc").textContent = `${d.active_category.label} — ${d.active_category.desc}`;
+    }
+
+    // Render ALL Curated Blueprints Matched to User's Spools (NO .slice(0, 6)!)
+    renderDiscoverCuratedIdeas();
+
+    if (showTrendingInGrid) {
+      $("#models-search-telemetry")?.classList.add("hidden");
+      $("#models-pagination-wrap")?.classList.add("hidden");
+      state.modelSearchItems = d.trending_models || [];
+      if ($("#models-results-heading")) {
+        $("#models-results-heading").textContent = `${d.active_category?.label || "🔥 Gorące Trendy"} — ${state.modelSearchItems.length} najpopularniejszych modeli na żywo`;
+      }
+      renderModelSearchCards(
+        state.modelSearchItems,
+        "Brak modeli w tej kategorii — wpisz własne hasło powyżej!"
+      );
+    }
+  } catch (err) {
+    if (showTrendingInGrid) run3DModelSearch(1, false);
+  }
+}
+
+window.quickSearchIdea = (queryStr) => {
+  if ($("#inp-model-query")) $("#inp-model-query").value = queryStr;
+  syncSourcePillsUI("all");
+  run3DModelSearch(1, false);
+  $("#models-results-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
+window.spinIdeaRoulette = () => {
+  const pool = state.recSmartBlueprints?.length
+    ? state.recSmartBlueprints
+    : state.discoverData?.curated_ideas?.length
+    ? state.discoverData.curated_ideas
+    : [
+        { title: "Koszyk Poop Chute do Bambu Lab", grams: 55, mins: 95, mat: "PLA", xp: 150, query: "bambu poop deflector bin", why: "Koniec z kulkami filamentu za biurkiem!" },
+        { title: "Przegubowy Smok Print-in-Place", grams: 65, mins: 150, mat: "PLA", xp: 180, query: "articulated crystal dragon flexi", why: "Wychodzi ze stołu w pełni ruchomy bez podpór!" },
+        { title: "Manekin DUMMY 13", grams: 42, mins: 110, mat: "PETG", xp: 200, query: "dummy 13 printable jointed figure", why: "Kultowa figurka z pełną artykulacją stawów!" },
+      ];
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  const box = $("#disc-roulette-box");
+  if (!box) return;
+  box.classList.remove("hidden");
+  const safeQ = JSON.stringify(pick.query || pick.title).replace(/'/g, "&#39;");
+  const safeTitle = JSON.stringify(pick.title).replace(/'/g, "&#39;");
+  box.innerHTML = `
+    <div style="flex:1;min-width:240px">
+      <div style="font-size:0.75rem;color:#38bdf8;font-weight:800;text-transform:uppercase">${esc(_t("disc.roulette_badge", "🎲 Wylosowany pomysł na dziś"))} ${pick.xp ? `<span class="rec-xp-gold" style="margin-left:6px">+${pick.xp} XP</span>` : ""}</div>
+      <h3 style="margin:3px 0">${esc(pick.title)} <span class="slot-tag">${esc(pick.mat)} • ~${pick.grams} g • ~${pick.mins} min</span></h3>
+      <div class="muted-line">${esc(pick.why)} ${pick.ready_spool ? `• <strong style="color:#4ade80">Gotowa szpula: ${esc(pick.ready_spool)}</strong>` : ""}</div>
+    </div>
+    <div class="btn-row wrap">
+      <button type="button" class="btn btn-primary btn-sm" onclick='quickSearchIdea(${safeQ})'>${esc(_t("disc.show_models", "🔍 Pokaż modele 3D do pobrania"))}</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick='openQuoteModal(${safeTitle}, ${Number(pick.grams || 30)}, ${Number(pick.mins || 45) * 60})'>💰 Wyceń</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="spinIdeaRoulette()">${esc(_t("disc.spin_again", "🔄 Losuj inny"))}</button>
+    </div>`;
+};
+
+window.toggleSkillTreesPanel = () => {
+  state.skillTreesExpanded = !state.skillTreesExpanded;
+  $("#rpg-skill-trees-grid")?.classList.toggle("hidden", !state.skillTreesExpanded);
+  $("#btn-toggle-skill-trees")?.classList.toggle("active", state.skillTreesExpanded);
+};
+
+window.toggleChallengesPanel = () => {
+  state.challengesExpanded = !state.challengesExpanded;
+  $("#disc-challenges-grid")?.classList.toggle("hidden", !state.challengesExpanded);
+  $("#btn-toggle-challenges")?.classList.toggle("active", state.challengesExpanded);
+};
+
+window.toggleRanksLadderPanel = () => {
+  state.ranksLadderExpanded = !state.ranksLadderExpanded;
+  $("#rpg-ranks-ladder-grid")?.classList.toggle("hidden", !state.ranksLadderExpanded);
+  $("#btn-toggle-ranks-ladder")?.classList.toggle("active", state.ranksLadderExpanded);
+};
+
+function renderSearchTelemetryBar(res, allItems) {
+  const bar = $("#models-search-telemetry");
+  if (!bar) return;
+  const rawCounts = res.source_counts || res.platform_counts || res.engine_counts || null;
+  const counts = {
+    makerworld: 0,
+    printables: 0,
+    thangs: 0,
+    myminifactory: 0,
+    github: 0,
+    smithsonian: 0,
+  };
+  if (rawCounts && typeof rawCounts === "object") {
+    Object.keys(counts).forEach((k) => {
+      counts[k] = Number(rawCounts[k] || 0);
+    });
+  } else {
+    (allItems || []).forEach((it) => {
+      const p = String(it.platform || "").toLowerCase();
+      if (p === "mmf") counts.myminifactory++;
+      else if (p === "nasa") counts.github++;
+      else if (counts[p] !== undefined) counts[p]++;
+    });
+  }
+
+  const expandedEn =
+    res.translated_query ||
+    res.query_en ||
+    res.expanded_query ||
+    (Array.isArray(res.queries_used) && res.queries_used.length > 1 ? res.queries_used.slice(1).join(", ") : "");
+
+  const bilingualHtml = expandedEn
+    ? `<div>🌐 Automatycznie rozszerzono zapytanie PL → EN: <strong style="color:#7dd3fc">„${esc(expandedEn)}”</strong></div>`
+    : `<div>🧠 <strong>6-Silnikowa Metawyszukiwarka 3D:</strong> połączono wyniki na żywo (strona ${state.modelSearchPage})</div>`;
+
+  const engineBadges = [
+    ["🟢 MakerWorld", counts.makerworld],
+    ["🟠 Printables", counts.printables],
+    ["🔵 Thangs", counts.thangs],
+    ["🟣 MyMiniFactory", counts.myminifactory],
+    ["🐙 GitHub/NASA", counts.github],
+    ["🏛️ Smithsonian", counts.smithsonian],
+  ]
+    .map(([lbl, cnt]) => `<span class="engine-count-chip">${esc(lbl)}: <strong>${cnt}</strong></span>`)
+    .join("");
+
+  bar.classList.remove("hidden");
+  bar.innerHTML = `
+    ${bilingualHtml}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${engineBadges}</div>
+  `;
+}
+
+async function run3DModelSearch(page = 1, append = false) {
+  state.hasRunCustomSearch = true;
+  const platform = $("#sel-model-platform")?.value || "all";
+  syncSourcePillsUI(platform);
+
+  if (platform === "bookmarks") {
+    await loadModelBookmarks(true);
+    return;
+  }
+
+  const q = ($("#inp-model-query")?.value || "").trim() || "bambu lab";
+  const sort = $("#sel-model-sort")?.value || "smart";
+  const only3mf = Boolean($("#chk-filter-only-3mf")?.checked);
+  const onlyMySpools = Boolean($("#chk-filter-my-spools")?.checked);
+  const bilingual = Boolean($("#chk-filter-bilingual")?.checked ?? true);
+  const maxGrams = Number($("#inp-filter-max-g")?.value || 0);
+  const maxMin = Number($("#inp-filter-max-min")?.value || 0);
+
+  state.modelSearchPage = page;
+  const grid = $("#models-results-grid");
+  const loadMoreBtn = $("#btn-load-more-models");
+
+  if (!append) {
+    if ($("#models-results-heading")) {
+      $("#models-results-heading").textContent = `🔍 Wyniki z 6 baz 3D dla „${q}”`;
+    }
+    if (grid) {
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">🔍 Równoległe przeszukiwanie 6 baz 3D (MakerWorld, Printables, Thangs, MyMiniFactory, GitHub/NASA, Smithsonian) dla „${esc(q)}”…</p></div>`;
+    }
+  } else if (loadMoreBtn) {
+    loadMoreBtn.disabled = true;
+    loadMoreBtn.textContent = `⏳ Ładowanie strony ${page}…`;
+  }
+
+  const qs = new URLSearchParams({
+    q,
+    platform,
+    sort,
+    page: String(page),
+    only_3mf: String(only3mf),
+    only_my_spools: String(onlyMySpools),
+    bilingual: String(bilingual),
+  });
+  if (maxGrams > 0) qs.set("max_grams", String(maxGrams));
+  if (maxMin > 0) qs.set("max_minutes", String(maxMin));
+
+  try {
+    const res = await api(`/api/models/search?${qs.toString()}`);
+    if ($("#external-portals-strip") && res.external_portals) {
+      $("#external-portals-strip").innerHTML =
+        `<span class="muted-line">Dodatkowe portale (Strażnik Pobranych sam rozpakuje .ZIP!):</span>` +
+        (res.external_portals || [])
+          .map((p) => `<a href="${esc(p.url)}" target="_blank" title="${esc(p.hint || "")}" class="chip-btn" style="text-decoration:none">${esc(p.badge)} ↗</a>`)
+          .join("");
+    }
+
+    if (!append && page === 1) {
+      if (res.direct_makerworld_id) inspectModelCard("makerworld", res.direct_makerworld_id);
+      else if (res.direct_printables_id) inspectModelCard("printables", res.direct_printables_id);
+      else if (res.direct_github_repo) inspectModelCard("github", res.direct_github_repo);
+      else if (res.direct_thangs_id) inspectModelCard("thangs", res.direct_thangs_id);
+    }
+
+    const incoming = res.items || [];
+    if (append) {
+      const seen = new Set(state.modelSearchItems.map(getModelBookmarkKey));
+      incoming.forEach((it) => {
+        const k = getModelBookmarkKey(it);
+        if (!seen.has(k)) {
+          seen.add(k);
+          state.modelSearchItems.push(it);
+        }
+      });
+    } else {
+      state.modelSearchItems = incoming;
+    }
+
+    renderSearchTelemetryBar(res, state.modelSearchItems);
+    renderModelSearchCards(
+      state.modelSearchItems,
+      "Brak bezpośrednich wyników dla wybranych filtrów — poluzuj filtry wagi/.3mf lub zmień frazę wyszukiwania!"
+    );
+
+    const hasMore = res.has_more !== undefined ? Boolean(res.has_more) : incoming.length >= 6;
+    state.modelSearchHasMore = hasMore;
+    const pagWrap = $("#models-pagination-wrap");
+    if (pagWrap && loadMoreBtn) {
+      pagWrap.classList.toggle("hidden", !hasMore || !state.modelSearchItems.length);
+      loadMoreBtn.disabled = false;
+      loadMoreBtn.textContent = _t("disc.load_more", { page: page + 1 }, `➕ Załaduj kolejną stronę wyników (Strona ${page + 1}…)`);
+    }
+  } catch (err) {
+    if (loadMoreBtn) loadMoreBtn.disabled = false;
+    if (!append && grid) {
+      grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">Błąd wyszukiwarki: ${esc(err.message)}</p></div>`;
+    } else {
+      toast(esc(err.message), "error");
+    }
+  }
+}
+
+window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
+  openModal("modal-model-inspect");
+  const body = $("#inspect-modal-body");
+  const spec = resolvePrinterSpec();
+  $("#inspect-modal-title").textContent = "Pobieranie plików 3D i sprawdzanie Twoich szpul…";
+  body.innerHTML = `<p class="muted-line">Łączenie z API (${esc(platform)})…</p>`;
+
+  let fallbackIt = null;
+  if (encodedFallback) {
+    try { fallbackIt = JSON.parse(decodeURIComponent(encodedFallback)); } catch (_) {}
+  }
+
+  try {
+    if (platform === "makerworld") {
+      const d = await api(`/api/models/makerworld/${encodeURIComponent(modelId)}`);
+      $("#inspect-modal-title").textContent = `🟢 ${d.title}`;
+      body.innerHTML = `
+        <div style="display:flex;gap:14px;align-items:center">
+          ${d.cover_url ? `<img src="${esc(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
+          <div>
+            <div class="muted-line">Autor: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
+            <a href="${esc(d.web_url)}" target="_blank" class="mw-link">Otwórz kartę modelu na MakerWorld ↗</a>
+          </div>
+        </div>
+        <h4 style="font-size:0.9rem;margin-top:6px">Wybierz profil (.3mf) — sprawdzono szpule w AMS (${esc(spec.model)}), rezerwacje i wilgotność:</h4>
+        <div class="logs-list">
+          ${
+            d.profiles.length
+              ? d.profiles
+                  .map((pr) => {
+                    const filChips = (pr.filaments || [])
+                      .map(
+                        (f) =>
+                          `<span class="bd-chip"><span class="bd-dot${isDarkHexColor(f.color) ? " dark-spool-ring" : ""}" style="background:${esc(f.color)}"></span>${esc(f.type)}: ${f.grams}g → ${esc(f.matched_spool)} ${f.enough ? "✅" : "⚠️"} ${f.drying_due ? "💧Wysusz!" : ""}</span>`
+                      )
+                      .join("");
+                    return `
+                      <div class="spool-stats-box">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                          <div>
+                            <strong>${esc(pr.title)}</strong>
+                            <div class="muted-line">${pr.weight_grams} g • ${fmtDuration(pr.prediction_sec)} • Koszt własny: <strong style="color:#4ade80">${fmtPln(pr.total_cost_pln)}</strong></div>
+                          </div>
+                          <div class="btn-row wrap">
+                            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${JSON.stringify(d.title + " — " + pr.title)}, ${pr.weight_grams}, ${pr.prediction_sec})'>💰 Wyceń</button>
+                            <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchMakerWorld(${pr.instance_id}, false, ${JSON.stringify(d.title)})'>📥 Do Biblioteki</button>
+                            <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchMakerWorld(${pr.instance_id}, true, ${JSON.stringify(d.title)})'>🚀 Otwórz w Studio</button>
+                          </div>
+                        </div>
+                        ${filChips ? `<div class="breakdown-chips" style="margin-top:8px">${filChips}</div>` : ""}
+                      </div>`;
+                  })
+                  .join("")
+              : `<p class="muted-line">Ten model nie posiada gotowych profili .3mf — pobierz surowe STL ze strony MakerWorld (Strażnik Pobranych sam je rozpakuje!).</p>`
+          }
+        </div>
+      `;
+    } else if (platform === "thangs") {
+      const d = await api(`/api/models/thangs/${encodeURIComponent(modelId)}`);
+      const title = d.title || fallbackIt?.title || `Thangs #${modelId}`;
+      const webUrl = d.web_url || d.url || fallbackIt?.web_url || `https://thangs.com/model/${encodeURIComponent(modelId)}`;
+      const cover = d.cover_url || d.thumbnail_url || fallbackIt?.thumbnail_url || "";
+      const parts = d.parts || d.files || d.attachments || [];
+      $("#inspect-modal-title").textContent = `🔵 ${title}`;
+      body.innerHTML = `
+        <div style="display:flex;gap:14px;align-items:center">
+          ${cover ? `<img src="${esc(cover)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
+          <div>
+            <div class="muted-line">Autor: <strong>${esc(d.author || fallbackIt?.author || "Thangs 3D")}</strong> ${d.likes !== undefined ? `• ❤️ ${d.likes}` : ""} ${d.downloads !== undefined ? `• ⬇️ ${d.downloads}` : ""}</div>
+            ${d.description ? `<div class="muted-line" style="margin-top:4px;max-height:64px;overflow:auto">${esc(String(d.description).slice(0, 280))}</div>` : ""}
+          </div>
+        </div>
+        <div class="calc-preview">
+          📥 <strong>Strażnik Pobranych czuwa w tle:</strong> kliknij <em>Download</em> na stronie modelu Thangs, a pobrana paczka <code>.zip / .stl / .step</code> automatycznie trafi do Biblioteki 3D i sprawdzi wymiary stołu ${esc(spec.model)}!
+        </div>
+        ${
+          parts.length
+            ? `<h4 style="font-size:0.9rem;margin-top:4px">Części składowe CAD / 3D wykryte w modelu (${parts.length}):</h4>
+               <div class="logs-list">
+                 ${parts
+                   .map((pt) => {
+                     const pname = pt.name || pt.filename || pt.title || "part.stl";
+                     const dlUrl = pt.download_url || pt.url || "";
+                     const safeDl = JSON.stringify(dlUrl).replace(/'/g, "&#39;");
+                     const safeFn = JSON.stringify(pname).replace(/'/g, "&#39;");
+                     return `
+                       <div class="log-item">
+                         <div><strong>🧊 ${esc(pname)}</strong> ${pt.size_mb ? `<span class="muted-line">(${pt.size_mb} MB)</span>` : ""}</div>
+                         ${
+                           dlUrl
+                             ? `<div class="btn-row">
+                                  <button type="button" class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "thangs", false)'>📥 Biblioteka</button>
+                                  <button type="button" class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "thangs", true)'>🚀 Do Studio</button>
+                                </div>`
+                             : `<span class="slot-tag">Część CAD</span>`
+                         }
+                       </div>`;
+                   })
+                   .join("")}
+               </div>`
+            : ""
+        }
+        <div class="btn-row wrap" style="margin-top:6px">
+          ${
+            d.download_url
+              ? `<button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${JSON.stringify(d.download_url).replace(/'/g, "&#39;")}, ${JSON.stringify((title || "thangs_model") + ".stl").replace(/'/g, "&#39;")}, "thangs", true)'>🚀 Pobierz bezpośrednio do Bambu Studio</button>`
+              : ""
+          }
+          <a href="${esc(webUrl)}" target="_blank" class="btn btn-primary" style="text-decoration:none">🌐 Otwórz stronę modelu na Thangs 3D (Pobierz z Auto-Strażnikiem) ↗</a>
+        </div>
+      `;
+    } else if (platform === "smithsonian") {
+      const dl = fallbackIt?.download_url || "";
+      const title = fallbackIt?.title || `Smithsonian #${modelId}`;
+      const ext = dl && String(dl).toLowerCase().endsWith(".stl") ? ".stl" : ".zip";
+      const scanFname = `${String(title).replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48) || "smithsonian_scan"}${ext}`;
+      const safeDl = JSON.stringify(dl).replace(/'/g, "&#39;");
+      const safeFn = JSON.stringify(scanFname).replace(/'/g, "&#39;");
+      $("#inspect-modal-title").textContent = `🏛️ ${title}`;
+      body.innerHTML = `
+        <div class="calc-preview">🏛️ Oficjalny skan 3D <strong>Smithsonian Open Access (Domena Publiczna CC0)</strong>.</div>
+        <div class="btn-row wrap">
+          ${
+            dl
+              ? `<button type="button" class="btn btn-secondary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", false)'>📥 Zapisz w Bibliotece 3D</button>
+                 <button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", true)'>🚀 Pobierz i otwórz na stole ${esc(spec.model)} w Bambu Studio</button>`
+              : ""
+          }
+          ${fallbackIt?.web_url ? `<a href="${esc(fallbackIt.web_url)}" target="_blank" class="btn btn-secondary" style="text-decoration:none">Otwórz kartę muzeum Smithsonian ↗</a>` : ""}
+        </div>
+      `;
+    } else if (platform === "github" || platform === "nasa") {
+      const d = await api(`/api/models/github/${modelId}`);
+      $("#inspect-modal-title").textContent = `🐙 ${d.title}`;
+      body.innerHTML = `
+        <div>
+          <div class="muted-line">${esc(d.description || "")} • ⭐ ${d.likes}</div>
+          <a href="${esc(d.web_url)}" target="_blank" class="mw-link">Otwórz repozytorium GitHub ↗</a>
+        </div>
+        <h4 style="font-size:0.9rem;margin-top:6px">Pliki 3D znalezione w repozytorium (.stl / .3mf / .step / .zip) — kliknij, aby pobrać z Twoimi szpulami do Bambu Studio:</h4>
+        <div class="logs-list">
+          ${
+            d.files.length
+              ? d.files
+                  .map(
+                    (f) => `
+                  <div class="log-item">
+                    <div style="min-width:0;flex:1"><strong style="word-break:break-all">🧊 ${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
+                    <div class="btn-row">
+                      <button class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${JSON.stringify(f.download_url)}, ${JSON.stringify(f.filename)}, "github", false)'>📥 Biblioteka</button>
+                      <button class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${JSON.stringify(f.download_url)}, ${JSON.stringify(f.filename)}, "github", true)'>🚀 Do Studio</button>
+                    </div>
+                  </div>`
+                  )
+                  .join("")
+              : `<p class="muted-line">Brak bezpośrednich plików .stl/.3mf w głównej gałęzi repozytorium.</p>`
+          }
+        </div>
+      `;
+    } else {
+      const d = await api(`/api/models/printables/${encodeURIComponent(modelId)}`);
+      $("#inspect-modal-title").textContent = `🟠 ${d.title}`;
+      body.innerHTML = `
+        <div style="display:flex;gap:14px;align-items:center">
+          ${d.cover_url ? `<img src="${esc(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
+          <div>
+            <div class="muted-line">Autor: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
+            <a href="${esc(d.web_url)}" target="_blank" class="mw-link">Otwórz na Printables.com ↗</a>
+          </div>
+        </div>
+        <h4 style="font-size:0.9rem;margin-top:6px">Pliki modelu (.3mf / .stl / .step) — automatycznie wstrzyknie Twoje szpule AMS i wymiary ${esc(spec.model)}:</h4>
+        <div class="logs-list">
+          ${d.files
+            .map(
+              (f) => `
+              <div class="log-item">
+                <div><strong>🧊 ${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
+                <div class="btn-row">
+                  <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchPrintables("${esc(d.id)}", "${esc(f.file_id)}", ${JSON.stringify(f.name)}, false)'>📥 Do Biblioteki</button>
+                  <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchPrintables("${esc(d.id)}", "${esc(f.file_id)}", ${JSON.stringify(f.name)}, true)'>🚀 Otwórz w Studio</button>
+                </div>
+              </div>`
+            )
+            .join("")}
+        </div>
+      `;
+    }
+  } catch (err) {
+    const fbUrl = fallbackIt?.web_url || "";
+    body.innerHTML = `
+      <p class="muted-line">Szczegóły API niedostępne (${esc(err.message)}) — możesz pobrać model bezpośrednio ze strony (Strażnik Pobranych automatycznie rozpakuje paczkę!):</p>
+      ${fbUrl ? `<a href="${esc(fbUrl)}" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;align-self:flex-start">🌐 Otwórz stronę modelu ↗</a>` : ""}
+    `;
+  }
+};
+
+window.downloadAndLaunchMakerWorld = async (instanceId, openStudio = true, designTitle = "") => {
+  toast(openStudio ? "📥 Pobieranie .3mf z MakerWorld i otwieranie w Bambu Studio…" : "📥 Dodawanie modelu z MakerWorld do Biblioteki 3D…");
+  try {
+    const res = await api("/api/models/makerworld/open", {
+      method: "POST",
+      body: JSON.stringify({ instance_id: instanceId, open_studio: openStudio, title: designTitle }),
+    });
+    toast(openStudio ? `✅ Otwarto „${esc(res.filename)}” w Bambu Studio!` : `✅ Zapisano „${esc(res.filename)}” w Bibliotece 3D!`);
+    if (openStudio) closeModal("modal-model-inspect");
+    if (state.activeTab === "studio") loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.downloadAndLaunchPrintables = async (modelId, fileId, filename, openStudio = true) => {
+  toast(openStudio ? `📥 Pobieranie „${esc(filename)}” z Twoimi szpulami do Bambu Studio…` : `📥 Dodawanie „${esc(filename)}” do Biblioteki 3D…`);
+  try {
+    const res = await api("/api/models/printables/open", {
+      method: "POST",
+      body: JSON.stringify({ model_id: modelId, file_id: fileId, filename, open_studio: openStudio }),
+    });
+    toast(openStudio ? `✅ Otwarto „${esc(res.filename)}” na stole A1 Mini w Bambu Studio!` : `✅ Zapisano w Bibliotece 3D (możesz dodać na wspólny stół)!`);
+    if (openStudio) closeModal("modal-model-inspect");
+    if (state.activeTab === "studio") loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.downloadDirectToStudio = async (url, filename, platform = "github", openStudio = true) => {
+  toast(`📥 Pobieranie „${esc(filename)}” i analiza geometrii 3D…`);
+  try {
+    const res = await api("/api/models/direct/open", {
+      method: "POST",
+      body: JSON.stringify({ url, filename, platform, open_studio: openStudio }),
+    });
+    toast(openStudio ? `🚀 Otwarto „${esc(res.filename)}” z Twoimi szpulami w Bambu Studio!` : `✅ Dodano do Biblioteki 3D!`);
+    if (openStudio) closeModal("modal-model-inspect");
+    if (state.activeTab === "studio") loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.addModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0, libId = null, filePath = "") => {
+  const client = prompt("Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:", "") || "";
+  const night = confirm("🌙 Czy to będzie druk nocny (automatycznie uzbroić wyłączenie smart-gniazdka po spadku stołu ≤35°C)?");
+  await api("/api/queue", {
+    method: "POST",
+    body: JSON.stringify({
+      title,
+      platform,
+      external_url: url,
+      file_path: filePath,
+      thumbnail_url: thumb,
+      estimated_grams: Number(grams || 0),
+      estimated_seconds: Number(sec || 0),
+      library_model_id: libId,
+      client_name: client,
+      night_auto_off: night,
+    }),
+  });
+  toast("➕ Dodano do Kolejki z wirtualną rezerwacją na szpuli!");
+  loadDashboard();
+  if (state.activeTab === "studio") loadBambuStudioTab();
+};
+
+/* TAB 3: Bambu Studio, Queue & SD Card */
+function renderProjectCard(proj) {
+  const thumb = proj.thumbnail_url ? `<img class="print-thumb" src="${esc(proj.thumbnail_url)}" alt="" />` : `<div class="print-thumb-placeholder">📐</div>`;
+  const slotsHtml = (proj.slots || [])
+    .map(
+      (s) => `
+      <span class="bd-chip" title="${esc(s.matched_spool_name)} (dostępne: ${s.matched_remaining_g}g)">
+        <span class="bd-dot" style="background:${esc(s.color_hex)}"></span>
+        ${esc(s.filament_type)}: <strong>${s.used_g} g</strong> ${s.enough_filament ? "✅" : "⚠️"}
+      </span>`
+    )
+    .join("");
+  const statusBadge =
+    proj.can_print_now === true
+      ? `<span class="slot-tag rfid">✅ Wystarczy na szpulach</span>`
+      : proj.can_print_now === false
+      ? `<span class="dry-pill due">⚠️ Za mało filamentu!</span>`
+      : `<span class="slot-tag">Projekt 3D (przed cięciem)</span>`;
+
+  return `
+    <div class="spool-card">
+      <div style="display:flex;gap:12px;align-items:center">
+        ${thumb}
+        <div style="min-width:0;flex:1">
+          <h3 style="font-size:0.92rem;word-break:break-word">${esc(proj.title)}</h3>
+          <div class="muted-line">${proj.size_mb} MB • ${proj.is_sliced ? `${proj.total_grams} g • ${fmtDuration(proj.estimated_time_sec)}` : "Niepocięty .3mf"}</div>
+          <div style="margin-top:5px">${statusBadge}</div>
+        </div>
+      </div>
+      ${
+        proj.is_sliced
+          ? `<div class="spool-stats-box">
+              <div style="display:flex;justify-content:space-between;font-size:0.83rem">
+                <span>Koszt własny:</span>
+                <strong style="color:#4ade80">${fmtPln(proj.total_cost_pln)}</strong>
+              </div>
+              <div class="breakdown-chips" style="margin-top:8px">${slotsHtml}</div>
+            </div>`
+          : ""
+      }
+      <div class="btn-row wrap">
+        ${proj.path ? `<button class="btn btn-primary btn-sm" style="flex:1" onclick="openProjectInStudio(${JSON.stringify(proj.path).replace(/"/g, "&quot;")})">🚀 Otwórz w Bambu Studio</button>` : ""}
+        ${proj.is_sliced ? `<button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${JSON.stringify(proj.title)}, ${proj.total_grams}, ${proj.estimated_time_sec})'>💰 Wyceń</button>` : ""}
+      </div>
+    </div>`;
+}
+
+state.plateBasket = [];
+state.libraryItems = [];
+let viewer3dState = {
+  triangles: [],
+  dims: [0, 0, 0],
+  plate: [180, 180, 180],
+  model: "A1 Mini",
+  yaw: 0.65,
+  pitch: 0.45,
+  zoom: 1.0,
+  wireframe: false,
+  autoRotate: true,
+  modelId: null,
+  raf: null,
+};
+
+function renderPlateBasket() {
+  const bar = $("#plate-basket-bar");
+  if (!bar) return;
+  if (!state.plateBasket.length) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const spec = resolvePrinterSpec();
+  const totG = state.plateBasket.reduce((a, b) => a + Number(b.estimated_grams || 0), 0);
+  const totClient = state.plateBasket.reduce((a, b) => a + Number(b.client_price_pln || 0), 0);
+  if ($("#plate-basket-heading")) {
+    $("#plate-basket-heading").innerHTML = `🧩 ${esc(spec.model)} (${spec.bx}×${spec.by} mm) — <span id="plate-basket-count">${state.plateBasket.length}</span>`;
+  } else if ($("#plate-basket-count")) {
+    $("#plate-basket-count").textContent = state.plateBasket.length;
+  }
+  $("#plate-basket-summary").innerHTML =
+    `<strong style="color:#4ade80">~${totG.toFixed(1)} g</strong> • <strong>${fmtPln(totClient)}</strong> • AMS (${esc(spec.model)})`;
+  $("#plate-basket-chips").innerHTML = state.plateBasket
+    .map(
+      (m) =>
+        `<span class="bd-chip">🧊 ${esc(m.title)} (${m.estimated_grams}g) <button class="btn btn-ghost btn-sm" style="padding:0 5px" onclick="removeFromPlateBasket(${m.id})">✕</button></span>`
+    )
+    .join("");
+}
+
+window.togglePlateBasket = (modelId) => {
+  const m = state.libraryItems.find((x) => x.id === modelId);
+  if (!m) return;
+  const idx = state.plateBasket.findIndex((x) => x.id === modelId);
+  if (idx >= 0) state.plateBasket.splice(idx, 1);
+  else state.plateBasket.push(m);
+  renderPlateBasket();
+  renderLibraryGrid(state.libraryItems);
+};
+
+window.removeFromPlateBasket = (modelId) => {
+  state.plateBasket = state.plateBasket.filter((x) => x.id !== modelId);
+  renderPlateBasket();
+  renderLibraryGrid(state.libraryItems);
+};
+
+function renderLibraryGrid(items) {
+  const grid = $("#library-models-grid");
+  if (!grid) return;
+  if (!items.length) {
+    grid.innerHTML = `<p class="muted-line">${esc(_t("studio.lib_empty"))}</p>`;
+    return;
+  }
+  grid.innerHTML = items
+    .map((m) => {
+      const inBasket = state.plateBasket.some((x) => x.id === m.id);
+      const thumb = m.thumbnail_url
+        ? `<img class="print-thumb" src="${esc(m.thumbnail_url)}" style="width:68px;height:68px" alt="" />`
+        : `<div class="print-thumb-placeholder">🧊</div>`;
+      const dims = m.dim_x_mm > 0 ? `${m.dim_x_mm}×${m.dim_y_mm}×${m.dim_z_mm} mm` : `${m.size_mb} MB`;
+      return `
+        <div class="spool-card" style="${inBasket ? "border-color:#00ae42;box-shadow:0 0 0 1px #00ae42" : ""}">
+          <div style="display:flex;gap:11px;align-items:center">
+            ${thumb}
+            <div style="min-width:0;flex:1">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span class="slot-tag">${esc(m.file_ext.toUpperCase())} • ${esc(m.platform)}</span>
+                ${m.drying_warning ? `<span class="dry-pill due">💧 ${esc(_t("banner.dry_filament"))}</span>` : ""}
+              </div>
+              <h3 style="font-size:0.9rem;margin-top:4px;word-break:break-word">${esc(m.title)}</h3>
+              <div class="muted-line">${esc(dims)} • ~<strong>${m.estimated_grams} g</strong></div>
+            </div>
+          </div>
+          <div class="spool-stats-box" style="font-size:0.78rem">
+            <div>${esc(m.fit_label_pl)}</div>
+            <div class="muted-line" style="margin-top:3px">🧵 <strong>${esc(m.matched_spool_label)}</strong> ${m.enough_filament ? "✅" : "⚠️"}</div>
+            <div class="muted-line">🤝 <strong>${fmtPln(m.friend_price_pln)}</strong> • 💼 <strong style="color:#4ade80">${fmtPln(m.client_price_pln)}</strong></div>
+          </div>
+          <div class="btn-row wrap">
+            ${m.triangles > 0 ? `<button class="btn btn-secondary btn-sm" onclick="open3DViewer(${m.id})">🧊 3D</button>` : ""}
+            <button class="btn btn-primary btn-sm" onclick="openLibraryModelsInStudio([${m.id}])">🚀 Studio</button>
+            <button class="btn ${inBasket ? "btn-primary" : "btn-secondary"} btn-sm" onclick="togglePlateBasket(${m.id})">${esc(inBasket ? _t("studio.on_plate") : _t("studio.add_plate"))}</button>
+            <button class="btn btn-secondary btn-sm" onclick='addModelToQueue(${JSON.stringify(m.title)}, "${esc(m.platform)}", "${esc(m.source_url || "")}", "${esc(m.thumbnail_url || "")}", ${m.estimated_grams}, ${m.estimated_seconds}, ${m.id}, ${JSON.stringify(m.file_path)})'>📋</button>
+            <button class="btn btn-ghost btn-sm" onclick='openQuoteModal(${JSON.stringify(m.title)}, ${m.estimated_grams}, ${m.estimated_seconds || 3600})'>💰</button>
+            <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="deleteLibraryModel(${m.id})">🗑️</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+window.openLibraryModelsInStudio = async (ids) => {
+  const spec = resolvePrinterSpec();
+  toast(`🚀 Bambu Studio (${esc(spec.model)} • ${spec.bx}×${spec.by} mm)…`);
+  try {
+    const res = await api("/api/library/open-plate", {
+      method: "POST",
+      body: JSON.stringify({ model_ids: ids, inject_spools: true }),
+    });
+    toast(`✅ Bambu Studio (${res.models_count})`);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.deleteLibraryModel = async (id) => {
+  if (!confirm("🗑️ Usunąć model z Biblioteki 3D? / Remove this model from 3D Library?")) return;
+  await api(`/api/library/${id}`, { method: "DELETE" });
+  state.plateBasket = state.plateBasket.filter((x) => x.id !== id);
+  renderPlateBasket();
+  loadBambuStudioTab();
+};
+
+/* Interactive 360° 3D Mesh Viewer on Active Bambu Lab Printer Build Plate (180³ / 256³ / 350×320×325 mm) */
+window.open3DViewer = async (modelId) => {
+  openModal("modal-3d-viewer");
+  viewer3dState.modelId = modelId;
+  const spec = resolvePrinterSpec();
+  viewer3dState.plate = [spec.bx, spec.by, spec.bz];
+  viewer3dState.model = spec.model;
+  $("#viewer3d-title").textContent = _t("viewer.title_loading");
+  if ($("#btn-3d-open-studio")) {
+    $("#btn-3d-open-studio").textContent = _t("viewer.open_studio", { model: spec.model });
+  }
+  try {
+    const res = await api(`/api/library/${modelId}/mesh`);
+    if (!res.ok || !res.triangles.length) {
+      $("#viewer3d-title").textContent = "—";
+      return;
+    }
+    if (Array.isArray(res.build_volume) && res.build_volume.length >= 3) {
+      viewer3dState.plate = res.build_volume.map((n) => Number(n) || 180);
+    }
+    const [bx, by, bz] = viewer3dState.plate;
+    viewer3dState.triangles = res.triangles;
+    viewer3dState.dims = res.dims;
+    viewer3dState.yaw = 0.65;
+    viewer3dState.pitch = 0.48;
+    viewer3dState.zoom = 1.0;
+    const loc = typeof window.getDateLocaleTag === "function" ? window.getDateLocaleTag() : "pl-PL";
+    $("#viewer3d-title").textContent = _t("viewer.title_loaded", {
+      title: res.title,
+      dims: `${res.dims[0]}×${res.dims[1]}×${res.dims[2]}`,
+      model: spec.model,
+      plate: `${bx}×${by}×${bz}`,
+    });
+    $("#viewer3d-meta").textContent = _t("viewer.meta", { tris: res.total_triangles.toLocaleString(loc) });
+    start3DRenderLoop();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+function draw3DViewerFrame() {
+  const canvas = $("#mesh-3d-canvas");
+  if (!canvas || $("#modal-3d-viewer").classList.contains("hidden")) {
+    viewer3dState.raf = null;
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  if (viewer3dState.autoRotate) viewer3dState.yaw += 0.008;
+
+  const [bx, by] = viewer3dState.plate || [180, 180, 180];
+  const halfX = bx / 2;
+  const halfY = by / 2;
+
+  const cy = Math.cos(viewer3dState.yaw), sy = Math.sin(viewer3dState.yaw);
+  const cp = Math.cos(viewer3dState.pitch), sp = Math.sin(viewer3dState.pitch);
+  const maxDim = Math.max(bx, by, ...viewer3dState.dims);
+  const scale = ((Math.min(w, h) * 0.72) / maxDim) * viewer3dState.zoom;
+  const centerZ = (viewer3dState.dims[2] || 20) * 0.35;
+
+  const project = (x, y, z) => {
+    const rx = x * cy - y * sy;
+    const ry = x * sy + y * cy;
+    const rz = z - centerZ;
+    const py3 = ry * sp + rz * cp;
+    const depth = ry * cp - rz * sp;
+    return [w * 0.5 + rx * scale, h * 0.58 - py3 * scale, depth];
+  };
+
+  // Draw Active Printer PEI Build Plate Grid (-bx/2..+bx/2, -by/2..+by/2, step 20–32 mm)
+  const stepX = bx === 256 ? 32 : bx >= 300 ? 25 : 20;
+  const stepY = by === 256 || by === 320 ? 32 : by >= 300 ? 25 : 20;
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+  ctx.lineWidth = 1;
+  for (let gx = -halfX; gx <= halfX + 0.01; gx += stepX) {
+    const a = project(gx, -halfY, 0), b = project(gx, halfY, 0);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  for (let gy = -halfY; gy <= halfY + 0.01; gy += stepY) {
+    const c = project(-halfX, gy, 0), d = project(halfX, gy, 0);
+    ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke();
+  }
+  ctx.strokeStyle = "#00ae42";
+  ctx.lineWidth = 2;
+  const corners = [
+    project(-halfX, -halfY, 0),
+    project(halfX, -halfY, 0),
+    project(halfX, halfY, 0),
+    project(-halfX, halfY, 0),
+  ];
+  ctx.beginPath();
+  corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+  ctx.closePath();
+  ctx.stroke();
+
+  const faces = [];
+  const tris = viewer3dState.triangles;
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i];
+    const p0 = project(t[0], t[1], t[2]);
+    const p1 = project(t[3], t[4], t[5]);
+    const p2 = project(t[6], t[7], t[8]);
+    const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2];
+    const vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    const shade = 0.32 + 0.68 * Math.abs((nx * -0.4 + ny * -0.5 + nz * 0.75) / nl);
+    faces.push({ d: (p0[2] + p1[2] + p2[2]) / 3, p0, p1, p2, shade });
+  }
+  faces.sort((a, b) => b.d - a.d);
+
+  const wf = viewer3dState.wireframe;
+  ctx.lineWidth = 0.6;
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    ctx.beginPath();
+    ctx.moveTo(f.p0[0], f.p0[1]);
+    ctx.lineTo(f.p1[0], f.p1[1]);
+    ctx.lineTo(f.p2[0], f.p2[1]);
+    ctx.closePath();
+    if (!wf) {
+      ctx.fillStyle = `rgb(${Math.round(14 + 12 * f.shade)}, ${Math.round(35 + 175 * f.shade)}, ${Math.round(30 + 78 * f.shade)})`;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = `rgba(74, 222, 128, ${0.25 + 0.6 * f.shade})`;
+      ctx.stroke();
+    }
+  }
+
+  viewer3dState.raf = requestAnimationFrame(draw3DViewerFrame);
+}
+
+function start3DRenderLoop() {
+  if (!viewer3dState.raf) viewer3dState.raf = requestAnimationFrame(draw3DViewerFrame);
+}
+
+function syncStudioAutoSyncUI(sOverride = null, studioRes = null) {
+  const s = sOverride || state.dashboard?.settings || {};
+  const autoOn = Boolean(s.studio_auto_sync_spools);
+  const intervalMin = Number(s.studio_sync_interval_min || 15);
+  const weightInName = Boolean(s.studio_weight_in_preset_name ?? true);
+  const lastSync =
+    studioRes?.last_studio_sync_at ||
+    studioRes?.last_studio_filament_sync_at ||
+    s.last_studio_sync_at ||
+    s.last_studio_filament_sync_at ||
+    "";
+  const profCount =
+    studioRes?.synced_spools_count ??
+    studioRes?.last_studio_sync_count ??
+    s.last_studio_sync_count ??
+    s.last_studio_filament_sync_count ??
+    studioRes?.custom_profiles?.length ??
+    s.studio_synced_profiles_count ??
+    state.dashboard?.spools?.length ??
+    0;
+
+  if ($("#chk-studio-autosync-tab")) $("#chk-studio-autosync-tab").checked = autoOn;
+  if ($("#inp-studio-sync-interval-tab")) $("#inp-studio-sync-interval-tab").value = String(intervalMin);
+  if ($("#chk-studio-weight-name-tab")) $("#chk-studio-weight-name-tab").checked = weightInName;
+
+  if ($("#chk-studio-autosync-set")) $("#chk-studio-autosync-set").checked = autoOn;
+  if ($("#inp-studio-sync-interval-set")) $("#inp-studio-sync-interval-set").value = String(intervalMin);
+  if ($("#chk-studio-weight-name-set")) $("#chk-studio-weight-name-set").checked = weightInName;
+
+  const statusTxt = `Auto-Sync: ${autoOn ? `🟢 Aktywny (co ${intervalMin} min)` : "⚪ Wyłączony"} • Ostatni zapis: ${
+    lastSync ? fmtDate(lastSync) : "—"
+  } • Profile w Bambu Studio: ${profCount}`;
+  if ($("#studio-autosync-status-tab")) $("#studio-autosync-status-tab").textContent = statusTxt;
+  if ($("#studio-autosync-status-set")) $("#studio-autosync-status-set").textContent = statusTxt;
+}
+
+async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
+  const autoOn =
+    fromTab === "tab" ? Boolean($("#chk-studio-autosync-tab")?.checked) : Boolean($("#chk-studio-autosync-set")?.checked);
+  const intervalMin = Math.max(
+    1,
+    Number((fromTab === "tab" ? $("#inp-studio-sync-interval-tab")?.value : $("#inp-studio-sync-interval-set")?.value) || 15)
+  );
+  const weightInName =
+    fromTab === "tab" ? Boolean($("#chk-studio-weight-name-tab")?.checked) : Boolean($("#chk-studio-weight-name-set")?.checked);
+
+  await api("/api/settings", {
+    method: "PATCH",
+    body: JSON.stringify({
+      studio_auto_sync_spools: autoOn,
+      studio_sync_interval_min: intervalMin,
+      studio_weight_in_preset_name: weightInName,
+    }),
+  });
+
+  if (runSyncNow) {
+    toast("🎨 Zapisywanie szpul, kolorów i cen do Filament Managera Bambu Studio…");
+    const res = await api("/api/studio/export-spools", {
+      method: "POST",
+      body: JSON.stringify({
+        include_weight_in_name: weightInName,
+        studio_weight_in_preset_name: weightInName,
+      }),
+    });
+    toast(`✅ Wyeksportowano ${res.exported_count ?? 0} profili szpul prosto do Bambu Studio!`);
+  } else {
+    toast("💾 Zapisano ustawienia automatycznej synchronizacji z Bambu Studio!");
+  }
+  await loadDashboard();
+  if (state.activeTab === "studio") await loadBambuStudioTab();
+}
+
+async function loadBambuStudioTab() {
+  try {
+    const qSearch = ($("#inp-library-search")?.value || "").trim();
+    const spec = resolvePrinterSpec();
+    const [res, qRes, libRes] = await Promise.all([
+      api("/api/studio/overview"),
+      api("/api/queue"),
+      api(`/api/library?search=${encodeURIComponent(qSearch)}`),
+    ]);
+    state.libraryItems = libRes.items || [];
+    renderLibraryGrid(state.libraryItems);
+    renderPlateBasket();
+    syncStudioAutoSyncUI(state.dashboard?.settings, res);
+
+    $("#studio-presets-line").textContent =
+      `Maszyna: ${res.machine_preset} • Jakość: ${res.process_preset || "Standard"} • Profile własne w Bambu Studio: ${(res.custom_profiles || []).length}`;
+
+    const calChips = (res.calibrations || []).map(
+      (c) => `<span class="bd-chip">🎯 Kalibracja (${esc(spec.model)}): <strong>${esc(c.filament_name)}</strong> (${c.nozzle_diameter}mm) → Flow Ratio <strong>${c.flow_ratio}</strong></span>`
+    );
+    $("#studio-calis-box").innerHTML = calChips.join("");
+
+    $("#studio-projects-grid").innerHTML = res.recent_projects.length
+      ? res.recent_projects.map(renderProjectCard).join("")
+      : `<p class="muted-line">Brak ostatnich plików .3mf.</p>`;
+
+    $("#print-queue-list").innerHTML = qRes.items.length
+      ? qRes.items
+          .map(
+            (q) => `
+          <div class="log-item" style="${q.status === "done" ? "opacity:0.6" : ""}">
+            <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">
+              ${q.thumbnail_url ? `<img src="${esc(q.thumbnail_url)}" class="print-thumb" style="width:44px;height:44px" />` : "📋"}
+              <div style="min-width:0">
+                <strong>${esc(q.title)}</strong>
+                ${q.client_name ? `<span class="slot-tag manual">👤 ${esc(q.client_name)}</span>` : ""}
+                ${q.night_auto_off ? `<span class="slot-tag">🌙 Auto-Off</span>` : ""}
+                ${q.spool_drying_due ? `<span class="dry-pill due">💧 Wysusz szpulę!</span>` : ""}
+                <div class="muted-line">
+                  ${q.estimated_grams > 0 ? `~<strong>${q.estimated_grams} g</strong> • ` : ""}
+                  ${q.spool_label ? `Rezerwacja: <strong>${esc(q.spool_label)}</strong> • ` : ""}
+                  Źródło: ${esc(q.platform)}
+                  ${q.external_url ? `• <a href="${esc(q.external_url)}" target="_blank" class="mw-link">Link ↗</a>` : ""}
+                </div>
+              </div>
+            </div>
+            <div class="btn-row">
+              ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">🚀 Otwórz w Studio</button>` : `<span class="muted-line">Otwarto ✓</span>`}
+              <button class="btn btn-danger-ghost btn-sm" onclick="removeQueueItem(${q.id})">Usuń</button>
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<p class="muted-line">Kolejka jest pusta — dodaj modele przyciskiem 📋 w Bibliotece 3D lub ➕ w Wyszukiwarce.</p>`;
+  } catch (err) {
+    toast(`Bambu Studio: ${err.message}`, "error");
+  }
+}
+
+window.launchQueueJob = async (id) => {
+  toast("🚀 Uruchamianie zadania z kolejki w Bambu Studio…");
+  try {
+    const res = await api(`/api/queue/${id}/launch`, { method: "POST" });
+    toast(res.night_auto_off_armed ? "🌙 Otwarto w Bambu Studio i automatycznie uzbrojono Auto-Off gniazdka (<35°C)!" : "✅ Otwarto zadanie w Bambu Studio!");
+    loadBambuStudioTab();
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.removeQueueItem = async (id) => {
+  await api(`/api/queue/${id}`, { method: "DELETE" });
+  loadBambuStudioTab();
+};
+
+window.openProjectInStudio = async (projectPath) => {
+  await api("/api/studio/open", { method: "POST", body: JSON.stringify({ project_path: projectPath }) });
+  toast("🚀 Uruchamianie Bambu Studio…");
+};
+
+/* PRICING / QUOTE CALCULATOR MODAL */
+window.openQuoteModal = async (title = "Wydruk 3D", grams = 50, durationSec = 3600) => {
+  $("#qt-title").value = title || "Wydruk 3D";
+  $("#qt-grams").value = Math.max(1, Number(grams || 25).toFixed(1));
+  $("#qt-minutes").value = Math.max(5, Math.round(Number(durationSec || 3600) / 60));
+  $("#qt-qty").value = 1;
+  if (state.dashboard?.settings?.default_cost_per_kg) {
+    $("#qt-fil-rate").value = state.dashboard.settings.default_cost_per_kg;
+  }
+  openModal("modal-quote");
+  await recalculateQuoteLive();
+};
+
+async function recalculateQuoteLive() {
+  try {
+    const res = await api("/api/pricing/calculate", {
+      method: "POST",
+      body: JSON.stringify({
+        title: $("#qt-title").value,
+        grams: Number($("#qt-grams").value || 10),
+        print_seconds: Number($("#qt-minutes").value || 30) * 60,
+        filament_cost_per_kg: Number($("#qt-fil-rate").value || 60),
+        waste_pct: Number($("#qt-waste").value || 8),
+        prep_minutes: Number($("#qt-prep").value || 10),
+        failure_risk_pct: Number($("#qt-risk").value || 10),
+        client_markup_pct: Number($("#qt-margin").value || 120),
+        quantity: Number($("#qt-qty").value || 1),
+        vat_pct: Number($("#qt-vat").value || 0),
+      }),
+    });
+    state.lastQuoteResult = res;
+    state.lastQuoteShareText = res.share_text;
+    const b = res.breakdown_unit;
+    $("#quote-results-box").innerHTML = `
+      <div class="quote-tiers">
+        <div class="quote-tier-card">
+          <div class="muted-line">🤝 Cena „po koleżeńsku” (dla znajomego)</div>
+          <div class="quote-price-big">${fmtPln(res.friend_total_pln)}</div>
+          <div class="muted-line">${fmtPln(res.friend_unit_pln)} / szt. (zwrot materiału, prądu, zużycia drukarki + mały bufor)</div>
+        </div>
+        <div class="quote-tier-card highlight">
+          <div class="muted-line">💼 Cena dla klienta / komercyjna</div>
+          <div class="quote-price-big">${fmtPln(res.client_total_pln)}</div>
+          <div class="muted-line">${fmtPln(res.client_unit_gross_pln)} / szt. • Czysty zysk: <strong style="color:#4ade80">+${fmtPln(res.estimated_profit_pln)}</strong></div>
+        </div>
+      </div>
+      <div class="spool-sub-grid" style="font-size:0.78rem">
+        <span>Koszt filamentu (+odpad): <strong>${fmtPln(b.filament_pln)}/szt.</strong></span>
+        <span>Koszt prądu (${b.energy_kwh} kWh): <strong>${fmtPln(b.energy_pln)}/szt.</strong></span>
+        <span>Amortyzacja ${esc(state.printerConfig?.model || state.dashboard?.printer_config?.model || resolvePrinterSpec().model || "drukarki")}: <strong>${fmtPln(b.machine_wear_pln)}/szt.</strong></span>
+        <span>Ryzyko odrzutu + obróbka: <strong>${fmtPln(b.risk_buffer_pln + b.labor_pln)}/szt.</strong></span>
+      </div>
+    `;
+  } catch (_) {}
+}
+
+/* QR / NFC Modal */
+window.openQrModal = async (spoolId) => {
+  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  const res = await api(`/api/spools/${spoolId}/qr`);
+  $("#qr-modal-title").textContent = sp ? `🏷️ ${sp.material} ${sp.color_name}` : `🏷️ Szpula #${spoolId}`;
+  $("#qr-modal-img").src = res.qr_data_uri;
+  $("#qr-modal-url").value = res.quick_url;
+  $("#qr-open-quick-link").href = `/s/${spoolId}`;
+  openModal("modal-qr");
+};
+
+/* Prints History */
+async function loadPrints() {
+  const search = $("#prints-search").value.trim();
+  const status = $("#prints-status-filter").value;
+  const source = $("#prints-source-filter").value;
+  const favOnly = $("#prints-fav-only").checked;
+  const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
+  const res = await api(`/api/prints?${qs}`);
+  const listBox = $("#prints-list");
+  if (!res.items.length) {
+    listBox.innerHTML = `<div class="card"><p class="muted-line">${esc(_t("prints.empty"))}</p></div>`;
+    return;
+  }
+  listBox.innerHTML = res.items
+    .map((p) => {
+      const thumb = p.thumbnail_url ? `<img class="print-thumb" src="${esc(p.thumbnail_url)}" alt="" loading="lazy" />` : `<div class="print-thumb-placeholder">🧊</div>`;
+      const statusLbl = p.status === "completed" ? _t("prints.completed") : p.status === "printing" ? _t("prints.printing") : _t("prints.failed");
+      const statusCls = p.status === "completed" ? "running" : p.status === "printing" ? "idle" : "failed";
+      const bdHtml = (p.slot_breakdown || [])
+        .map(
+          (b) => {
+            const cHex = b.color || "#00ae42";
+            const dCls = isDarkHexColor(cHex) ? " dark-spool-ring" : "";
+            return `<span class="bd-chip"><span class="bd-dot${dCls}" style="background:${esc(cHex)}"></span>${esc(b.slot_label || "")}: ${Number(b.grams || 0).toFixed(1)} g</span>`;
+          }
+        )
+        .join("");
+      return `
+        <div class="print-row-card">
+          ${thumb}
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <button class="fav-btn ${p.is_favorite ? "active" : ""}" onclick="toggleFavoritePrint(${p.id}, ${!p.is_favorite})">⭐</button>
+              <strong>${esc(p.title)}</strong>
+              <span class="source-pill ${esc(p.source)}">${esc(p.source)}</span>
+              <span class="state-badge ${statusCls}" style="font-size:0.65rem;padding:2px 7px">${esc(statusLbl)}</span>
+              ${p.makerworld_url ? `<a href="${esc(p.makerworld_url)}" target="_blank" class="mw-link">🌐 MakerWorld ↗</a>` : ""}
+              ${p.photo_url ? `<a href="${esc(p.photo_url)}" target="_blank" class="mw-link">📸 Photo ↗</a>` : ""}
+              ${p.has_3mf ? `<a href="/api/prints/${p.id}/download-3mf" class="mw-link">📥 .3mf</a>` : ""}
+            </div>
+            <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
+            ${bdHtml ? `<div class="breakdown-chips">${bdHtml}</div>` : ""}
+          </div>
+          <div class="print-row-metrics">
+            <div class="print-row-grams">${p.filament_grams.toFixed(2)} g</div>
+            <div class="print-row-cost">${fmtPln(p.total_cost_pln)}</div>
+          </div>
+          <div class="btn-row">
+            ${(p.has_3mf || p.makerworld_url) ? `<button class="btn btn-primary btn-sm" onclick="reopenPrintInStudio(${p.id})">📐 Studio</button>` : ""}
+            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${JSON.stringify(p.title)}, ${p.filament_grams}, ${p.duration_seconds})'>${esc(_t("prints.quote_btn"))}</button>
+            <button class="btn btn-ghost btn-sm" onclick="removePrint(${p.id})">🗑️</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+window.toggleFavoritePrint = async (printId, fav) => {
+  await api(`/api/prints/${printId}`, { method: "PATCH", body: JSON.stringify({ is_favorite: fav }) });
+  loadPrints();
+  loadDashboard();
+};
+
+/* Client Orders, Printer ROI, Maintenance & Analytics */
+async function loadMaintenanceAndAnalytics() {
+  const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api("/api/analytics"), api("/api/orders")]);
+  const spec = resolvePrinterSpec();
+
+  if (ord && ord.roi) {
+    const r = ord.roi;
+    $("#roi-summary-line").innerHTML =
+      `💰 <strong>${fmtPln(r.total_revenue_pln)}</strong> • Net: <strong style="color:#4ade80">+${fmtPln(r.total_profit_pln)}</strong> / ${fmtPln(r.printer_price_pln)} → <strong>ROI ${r.roi_pct}% (${esc(spec.model)})</strong>`;
+    $("#roi-progress-bar").style.width = `${Math.min(100, r.roi_pct)}%`;
+    $("#client-orders-list").innerHTML = ord.items.length
+      ? ord.items
+          .map(
+            (o) => `
+          <div class="log-item">
+            <div>
+              <strong>💼 ${esc(o.title)} (${o.quantity}×) — 👤 ${esc(o.client_name)}</strong>
+              <div class="muted-line"><strong>${fmtPln(o.price_charged_pln)}</strong> • <strong style="color:#4ade80">+${fmtPln(o.profit_pln)}</strong> • <strong>${esc(o.status.toUpperCase())}</strong></div>
+            </div>
+            <div class="btn-row">
+              ${o.status !== "rozliczone" ? `<button class="btn btn-primary btn-sm" onclick="markOrderPaid(${o.id})">${esc(_t("maint.mark_paid"))}</button>` : `<span class="slot-tag rfid">${esc(_t("maint.paid_badge"))}</span>`}
+              <button class="btn btn-danger-ghost btn-sm" onclick="removeClientOrder(${o.id})">🗑️</button>
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<p class="muted-line">${esc(_t("maint.orders_empty"))}</p>`;
+  }
+  $("#maint-total-hours-badge").textContent = _t("maint.hours_badge", { model: spec.model, hours: maint.total_hours.toFixed(1) });
+  $("#maint-items-grid").innerHTML = maint.items
+    .map((it) => {
+      const barCls = it.status === "due" ? "crit" : it.status === "soon" ? "low" : "";
+      const stTxt = it.status === "due" ? _t("maint.due_now", { hrs: Math.abs(it.hours_remaining).toFixed(1) }) : _t("maint.in_hours", { hrs: it.hours_remaining.toFixed(1) });
+      return `
+        <div class="spool-card ${it.status === "due" ? "spool-due" : ""}">
+          <div style="display:flex;justify-content:space-between;gap:8px">
+            <div><h3>${esc(it.icon)} ${esc(it.name)}</h3><div class="muted-line">${esc(it.description)}</div></div>
+            <span class="dry-pill ${esc(it.status)}">${it.pct_worn.toFixed(0)}%</span>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">
+              <span>${esc(_t("maint.since_last"))} <strong>${it.hours_since.toFixed(1)}h</strong></span><span class="muted-line">${esc(stTxt)}</span>
+            </div>
+            <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${it.pct_worn}%"></div></div>
+          </div>
+          <button class="btn ${it.status === "due" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="performMaint(${it.id})">${esc(_t("maint.perform_now"))}</button>
+        </div>`;
+    })
+    .join("");
+
+  $("#maint-logs-list").innerHTML = maint.logs.slice(0, 12).map(
+    (l) => `<div class="log-item"><div><strong>✅ ${esc(l.item_name)}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
+  ).join("");
+
+  const s = an.summary;
+  $("#analytics-summary-line").textContent = `Skuteczność: ${s.success_rate_pct}% • Średnio: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Energia: ${s.energy_kwh} kWh`;
+  const maxG = Math.max(10, ...an.daily_14d.map((d) => Number(d.grams || 0)));
+  $("#chart-daily-bars").innerHTML = an.daily_14d.map((d) => {
+    const hPct = Math.max(4, Math.round((Number(d.grams || 0) / maxG) * 100));
+    return `<div class="bar-col"><div class="bar-val">${Math.round(d.grams)}g</div><div class="bar-fill" style="height:${hPct}%"></div><div class="bar-lbl">${esc(d.day.slice(5))}</div></div>`;
+  }).join("");
+
+  $("#chart-materials-list").innerHTML = an.by_material.map(
+    (m) => `<div class="log-item"><div><strong>🧵 ${esc(m.material)}</strong> (${m.count} wydr.)</div><div><strong>${m.grams} g</strong> • <span style="color:#4ade80">${fmtPln(m.cost_pln)}</span></div></div>`
+  ).join("");
+
+  $("#chart-monthly-list").innerHTML = an.monthly.map(
+    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count} wydr. • ${m.hours}h)</div><strong>${fmtPln(Number(m.filament_pln) + Number(m.energy_pln))}</strong></div>`
+  ).join("");
+}
+
+window.performMaint = async (itemId) => {
+  const notes = prompt("Notatka do przeglądu (opcjonalnie):", "") ?? null;
+  if (notes === null) return;
+  await api(`/api/maintenance/${itemId}/perform`, { method: "POST", body: JSON.stringify({ notes }) });
+  toast("✅ Zapisano wykonanie konserwacji!");
+  loadMaintenanceAndAnalytics();
+  loadDashboard();
+};
+
+async function ensureCatalogsLoaded() {
+  if (state.catalogs) return;
+  try {
+    state.catalogs = await api("/api/catalogs");
+    $("#datalist-colors").innerHTML = state.catalogs.colors
+      .map((c) => `<option value="${esc(c.manufacturer)} | ${esc(c.material)} | ${esc(c.color_name)} (${esc(c.hex_color)})"></option>`)
+      .join("");
+    const topPresets = [
+      { name: "Bambu Lab — Wielorazowa / Karton", core_weight: 250 },
+      { name: "Devil Design — Plastik", core_weight: 245 },
+      { name: "Fiberlogy — Plastik", core_weight: 235 },
+      { name: "Spectrum Filaments — Plastik", core_weight: 240 },
+      { name: "Sunlu / Jayo — Plastik", core_weight: 195 },
+      ...(state.catalogs.spool_tares || []),
+    ];
+    $("#spool-brand-preset").innerHTML = topPresets.map((t) => `<option value="${esc(t.name)}|${t.core_weight}">${esc(t.name)} (${t.core_weight} g)</option>`).join("");
+  } catch (_) {}
+}
+
+window.openDryModal = async (spoolId) => {
+  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  if (!sp) return;
+  const dr = sp.drying;
+  $("#dry-spool-id").value = sp.id;
+  $("#dry-modal-title").textContent = `🔥 Suszenie: ${sp.brand} ${sp.material} ${sp.subtype} (${sp.color_name})`;
+  $("#dry-recommendation-hint").innerHTML = `Rekomendacja dla <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c}°C</strong> przez <strong>${dr.recommended_hours} godz.</strong>`;
+  $("#dry-when").value = nowLocalDatetimeInput();
+  $("#dry-hours").value = dr.last_dried_hours || dr.recommended_hours;
+  $("#dry-temp").value = dr.last_dried_temp || dr.recommended_temp_c;
+  $("#dry-interval-days").value = dr.custom_interval_days ?? "";
+  $("#dry-notes").value = "";
+  openModal("modal-dry");
+  await refreshDryingLogsList(sp.id);
+};
+
+async function refreshDryingLogsList(spoolId) {
+  const logs = await api(`/api/spools/${spoolId}/drying-logs`);
+  $("#dry-logs-list").innerHTML = logs.length
+    ? logs.map((l) => `<div class="log-item"><div><strong>🔥 ${Number(l.duration_hours).toFixed(1)}h ${l.temp_c ? `w ${l.temp_c}°C` : ""}</strong><div class="muted-line">${fmtDate(l.dried_at)}${l.notes ? ` • ${esc(l.notes)}` : ""}</div></div><button class="btn btn-ghost btn-sm" onclick="removeDryingLog(${l.id}, ${spoolId})">🗑️</button></div>`).join("")
+    : `<p class="muted-line">Brak zapisanych sesji suszenia.</p>`;
+}
+
+window.removeDryingLog = async (logId, spoolId) => {
+  await api(`/api/drying-logs/${logId}`, { method: "DELETE" });
+  await refreshDryingLogsList(spoolId);
+  loadDashboard();
+};
+
+window.snoozeDrying = async (spoolId) => {
+  await api(`/api/spools/${spoolId}/snooze-drying`, { method: "POST", body: JSON.stringify({ days: 3 }) });
+  loadDashboard();
+};
+
+async function openNotificationsModal() {
+  openModal("modal-notifs");
+  const res = await api("/api/notifications");
+  await api("/api/notifications/read-all", { method: "POST" });
+  $("#notif-unread-badge").classList.add("hidden");
+  $("#notifs-list-body").innerHTML = res.items.length
+    ? res.items.map((n) => `<div class="log-item"><div><strong>${esc(n.title)}</strong><div style="font-size:0.81rem">${esc(n.body)}</div><div class="muted-line">${fmtDate(n.created_at)}</div></div></div>`).join("")
+    : `<p class="muted-line">Brak powiadomień.</p>`;
+}
+
+window.openAssignModal = (amsId, slotId, slotTitle, currentSpoolId) => {
+  $("#assign-modal-title").textContent = `Przypisz szpulę — ${slotTitle}`;
+  $("#assign-ams-id").value = amsId;
+  $("#assign-slot-id").value = slotId;
+  const spools = state.dashboard?.spools || [];
+  $("#assign-spool-select").innerHTML = spools.map((s) => `<option value="${s.id}" ${s.id === currentSpoolId ? "selected" : ""}>${esc(s.brand)} ${esc(s.material)} ${esc(s.subtype)} — ${esc(s.color_name)} (${s.remaining_g.toFixed(0)} g)</option>`).join("");
+  const chosen = spools.find((s) => s.id === (currentSpoolId || spools[0]?.id));
+  $("#assign-manual-lock").checked = chosen ? !chosen.is_rfid : true;
+  openModal("modal-assign");
+};
+
+window.openWeighModal = (spoolId) => {
+  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  if (!sp) return;
+  $("#weigh-spool-id").value = sp.id;
+  $("#weigh-spool-title").textContent = `${sp.brand} ${sp.material} ${sp.subtype} — ${sp.color_name}`;
+  $("#weigh-core").value = sp.core_weight;
+  $("#weigh-gross").value = Math.round(sp.gross_estimate_g);
+  $("#weigh-net-preview").textContent = `${Math.max(0, Math.round(sp.gross_estimate_g) - sp.core_weight).toFixed(1)} g`;
+  openModal("modal-weigh");
+};
+
+/* BACKUP CENTER (SQLite + Google Drive / OneDrive / Dropbox / MEGA / WebDAV + Polish Excel CSV) */
+function normalizePathsFromApiResponse(res) {
+  if (!res) return [];
+  const rawList = [];
+  const pushItem = (v) => {
+    if (!v) return;
+    if (typeof v === "string") rawList.push(v);
+    else if (typeof v === "object" && (v.path || v.file_path)) rawList.push(v.path || v.file_path);
+  };
+  (res.saved_paths || res.paths || res.files || res.csv_files || []).forEach(pushItem);
+  pushItem(res.primary_path);
+  pushItem(res.zip_path);
+  pushItem(res.path);
+  pushItem(res.file_path);
+  pushItem(res.prints_csv);
+  pushItem(res.spools_csv);
+  pushItem(res.orders_csv);
+  return Array.from(new Set(rawList.filter(Boolean)));
+}
+
+function sanitizeBackupCustomDir(raw) {
+  const s = String(raw ?? "").trim();
+  if (["true", "false", "1", "0", "null", "none", "undefined"].includes(s.toLowerCase())) {
+    return "";
+  }
+  return s;
+}
+
+function collectBackupSyncFlagsFromDom() {
+  const flags = {};
+  const allTargetChks = $$(".chk-backup-target");
+  allTargetChks.forEach((chk) => {
+    const tidLow = String(chk.dataset.targetId || "").toLowerCase();
+    const sKey = chk.dataset.settingKey || "";
+    const isChecked = Boolean(chk.checked);
+    if (sKey && sKey !== "backup_local_dir") {
+      flags[sKey] = isChecked;
+    }
+    if (tidLow === "local_documents" || tidLow.includes("document")) {
+      flags.backup_sync_documents_local = isChecked;
+    }
+    if (tidLow.includes("gdrive") || tidLow.includes("google")) {
+      flags.backup_sync_gdrive_local = isChecked;
+    }
+    if (tidLow.includes("onedrive")) {
+      flags.backup_sync_onedrive_local = isChecked;
+    }
+    if (tidLow.includes("dropbox")) {
+      flags.backup_sync_dropbox_local = isChecked;
+    }
+    if (tidLow.includes("mega")) {
+      flags.backup_sync_mega_local = isChecked;
+    }
+  });
+  return { flags, allTargetChks };
+}
+
+function renderBackupsOverviewData(ov) {
+  if (!ov) return;
+  state.backupsOverview = ov;
+  const dbPath = ov.db_path || ov.database_path || ov.DB_PATH || "";
+  const dbSize = ov.db_size_mb ?? ov.size_mb ?? (ov.db_size_bytes ? (Number(ov.db_size_bytes) / (1024 * 1024)).toFixed(2) : "—");
+  const cfg = ov.config || ov.settings || state.dashboard?.settings || {};
+  const lastRun = ov.last_backup_at || cfg.last_backup_at || "";
+
+  if ($("#backup-db-path")) $("#backup-db-path").textContent = dbPath || "data/bambuspool.db";
+  if ($("#backup-db-size")) $("#backup-db-size").textContent = `${dbSize} MB`;
+  if ($("#backup-last-run")) $("#backup-last-run").textContent = lastRun ? fmtDate(lastRun) : "Brak jeszcze automatycznej kopii";
+  if ($("#btn-reveal-db-path")) $("#btn-reveal-db-path").dataset.dbPath = dbPath;
+
+  // Render detected Cloud & Local folders with checkboxes (strictly honoring t.enabled === false!)
+  const targets = ov.targets || ov.cloud_targets || ov.detected_folders || ov.destinations || [];
+  const targetsGrid = $("#backup-cloud-targets-grid");
+  if (targetsGrid) {
+    if (!targets.length) {
+      targetsGrid.innerHTML = `<div class="muted-line">Domyślny katalog kopii lokalnych (Dokumenty / data/backups).</div>`;
+    } else {
+      targetsGrid.innerHTML = targets
+        .map((t) => {
+          const tid = t.id || t.key || t.setting_key || t.provider || t.name || "local";
+          const sKey = t.setting_key || "";
+          const tPath = t.path || t.backup_dir || t.folder || "";
+          const avail = Boolean(t.available ?? t.detected ?? t.exists ?? Boolean(tPath));
+          const checked = t.enabled !== undefined ? Boolean(t.enabled) : Boolean(t.selected ?? avail);
+          const icon = avail ? "🟢" : "⚪";
+          const label = t.label || t.name || tid;
+          return `
+            <label class="checkbox-row box-check" style="${avail ? "border-color:rgba(0,174,66,0.4)" : "opacity:0.55"}">
+              <input type="checkbox" class="chk-backup-target" data-target-id="${esc(tid)}" data-setting-key="${esc(sKey)}" data-target-path="${esc(tPath)}" ${checked && avail ? "checked" : ""} ${avail ? "" : "disabled"} />
+              <div style="min-width:0;flex:1">
+                <div><strong>${icon} ${esc(label)}</strong></div>
+                <div class="muted-line" style="font-size:0.72rem;word-break:break-all">${tPath ? esc(tPath) : "Nie wykryto na tym komputerze"}</div>
+              </div>
+            </label>`;
+        })
+        .join("");
+    }
+  }
+
+  if (document.activeElement?.form?.id !== "form-backups") {
+    if ($("#chk-backup-auto")) $("#chk-backup-auto").checked = Boolean(cfg.backup_auto_enabled ?? cfg.auto_backup_enabled ?? true);
+    if ($("#chk-backup-after-print")) $("#chk-backup-after-print").checked = Boolean(cfg.backup_after_print ?? cfg.backup_on_print_finish ?? true);
+    if ($("#inp-backup-interval-h")) $("#inp-backup-interval-h").value = String(cfg.backup_interval_hours ?? cfg.auto_backup_interval_hours ?? 24);
+    if ($("#inp-backup-keep-count")) $("#inp-backup-keep-count").value = String(cfg.backup_keep_count ?? cfg.backup_retention_count ?? 10);
+    if ($("#inp-backup-custom-dir")) {
+      $("#inp-backup-custom-dir").value = sanitizeBackupCustomDir(cfg.backup_local_dir || cfg.backup_custom_dir || "");
+    }
+    if ($("#inp-webdav-url")) $("#inp-webdav-url").value = cfg.webdav_url || cfg.backup_webdav_url || "";
+    if ($("#inp-webdav-user")) $("#inp-webdav-user").value = cfg.webdav_user || cfg.webdav_username || cfg.backup_webdav_user || "";
+  }
+
+  const recList = ov.recent_backups || ov.backups || ov.history || [];
+  const recBox = $("#backups-recent-list");
+  if (recBox) {
+    recBox.innerHTML = recList.length
+      ? recList
+          .slice(0, 10)
+          .map((b) => {
+            const bPath = b.path || b.file_path || "";
+            const bName = b.filename || b.name || (bPath ? bPath.split(/[\\/]/).pop() : "backup.zip");
+            const bSize = b.size_mb ?? (b.size_bytes ? (Number(b.size_bytes) / (1024 * 1024)).toFixed(2) : "");
+            const bWhen = b.created_at || b.modified_at || "";
+            const safePathJs = JSON.stringify(bPath).replace(/'/g, "&#39;");
+            return `
+              <div class="log-item">
+                <div style="min-width:0;flex:1">
+                  <strong>📦 ${esc(bName)}</strong> ${bSize ? `<span class="slot-tag">${esc(bSize)} MB</span>` : ""}
+                  <div class="muted-line" style="font-size:0.74rem;word-break:break-all">${bWhen ? `${fmtDate(bWhen)} • ` : ""}${esc(bPath)}</div>
+                </div>
+                <div class="btn-row wrap">
+                  ${bPath ? `<button type="button" class="btn btn-secondary btn-sm" onclick='revealPathOnDisk(${safePathJs})'>${esc(_t("backup.reveal_file_btn", "📂 Pokaż w Eksploratorze"))}</button>` : ""}
+                  ${bPath ? `<button type="button" class="btn btn-ghost btn-sm" onclick='restoreBackupFromPath(${safePathJs})'>♻️ Przywróć</button>` : ""}
+                </div>
+              </div>`;
+          })
+          .join("")
+      : `<p class="muted-line">Brak utworzonych jeszcze paczek .zip — kliknij przycisk wyżej, aby zapisać pierwszą pełną kopię!</p>`;
+  }
+}
+
+async function loadBackupsOverview() {
+  try {
+    const ov = await api("/api/backups/overview");
+    renderBackupsOverviewData(ov);
+  } catch (_) {}
+}
+
+window.restoreBackupFromPath = async (backupPath) => {
+  if (!backupPath) return;
+  if (!confirm(`⚠️ Przywrócić dane z kopii na dysku?\n\n${backupPath}\n\nObecna baza zostanie automatycznie zabezpieczona przed nadpisaniem.`)) return;
+  try {
+    toast("♻️ Przywracanie bazy danych i ustawień z kopii…");
+    const res = await api("/api/backups/restore", {
+      method: "POST",
+      body: JSON.stringify({ path: backupPath }),
+    });
+    toast(`✅ Przywrócono kopię zapasową! ${esc(res.message || "")}`);
+    await loadDashboard();
+    await loadBackupsOverview();
+  } catch (err) {
+    toast(esc(err.message), "error");
+  }
+};
+
+window.exportCsvToDiskAndReveal = async (kind = "all", bannerId = "backup-action-result-banner") => {
+  const delim = $("#sel-csv-delimiter")?.value || ";";
+  toast("📊 Zapisywanie arkuszy CSV (UTF-8 BOM dla polskiego MS Excel) na dysku…");
+  try {
+    const res = await api("/api/backups/export-csv", {
+      method: "POST",
+      body: JSON.stringify({ kind, delimiter: delim }),
+    });
+    const paths = normalizePathsFromApiResponse(res);
+    const bannerEl = document.getElementById(bannerId);
+    const extraLinks = [];
+    if (kind === "prints" || kind === "all") {
+      extraLinks.push(`<a href="/api/prints/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">⬇️ Pobierz Wydruki.csv (HTTP)</a>`);
+    }
+    if (kind === "spools" || kind === "all") {
+      extraLinks.push(`<a href="/api/spools/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">⬇️ Pobierz Szpule.csv (HTTP)</a>`);
+    }
+    renderSavedPathsBanner(
+      bannerEl,
+      `✅ <strong>Zapisano czytelne arkusze CSV dla polskiego Excela na dysku!</strong>`,
+      paths,
+      extraLinks.join(" ")
+    );
+    if (paths[0]) {
+      const safeFirst = JSON.stringify(paths[0]).replace(/'/g, "&#39;");
+      toast(
+        `📊 Zapisano CSV: <code style="font-size:0.74rem">${esc(paths[0])}</code> <div style="margin-top:6px"><button type="button" class="btn btn-primary btn-sm" onclick='revealPathOnDisk(${safeFirst})'>📂 Pokaż w Eksploratorze</button></div>`
+      );
+    } else {
+      toast("📊 Wygenerowano arkusze CSV!");
+    }
+  } catch (err) {
+    // Fallback to HTTP CSV download if endpoint unavailable
+    if (kind === "prints") window.location.href = "/api/prints/export/csv";
+    toast(esc(err.message), "error");
+  }
+};
+
+function setSpoolMaterialSafe(rawMatStr, explicitSubtype = null) {
+  const sel = $("#spool-material");
+  if (!sel) return;
+  const raw = String(rawMatStr || "PLA").trim();
+  const options = Array.from(sel.options).map((o) => o.value);
+  const findOpt = (candidate) => options.find((o) => o.toUpperCase() === String(candidate || "").toUpperCase());
+
+  // 1. Exact match on full string (e.g. PLA-CF, PETG-CF, PAHT-CF, PA-CF, PLA+)
+  const fullMatch = findOpt(raw);
+  if (fullMatch) {
+    sel.value = fullMatch;
+    if (explicitSubtype !== null && $("#spool-subtype")) $("#spool-subtype").value = explicitSubtype;
+    return;
+  }
+
+  // 2. Match first token + remaining subtype (e.g. "PLA Matte" -> "PLA" + "Matte", "PETG HF" -> "PETG" + "HF")
+  const parts = raw.split(/\s+/);
+  const firstTok = parts[0] || "PLA";
+  const restSubtype = explicitSubtype !== null ? explicitSubtype : parts.slice(1).join(" ");
+  const tokMatch = findOpt(firstTok);
+  if (tokMatch) {
+    sel.value = tokMatch;
+    if ($("#spool-subtype")) $("#spool-subtype").value = restSubtype;
+    return;
+  }
+
+  // 3. Normalized engineering aliases (e.g. PA6-CF -> PA-CF, ASA-Aero -> ASA)
+  const up = firstTok.toUpperCase();
+  let alias = null;
+  if (up.startsWith("PAHT")) alias = "PAHT-CF";
+  else if (up.startsWith("PA") && up.includes("CF")) alias = "PA-CF";
+  else if (up.startsWith("PLA") && up.includes("CF")) alias = "PLA-CF";
+  else if (up.startsWith("PETG") && up.includes("CF")) alias = "PETG-CF";
+  else if (up.startsWith("PLA")) alias = "PLA";
+  else if (up.startsWith("PETG")) alias = "PETG";
+  else if (up.startsWith("TPU")) alias = "TPU";
+  else if (up.startsWith("ASA")) alias = "ASA";
+  else if (up.startsWith("ABS")) alias = "ABS";
+  else if (up.startsWith("PC") && !up.startsWith("PCTG")) alias = "PC";
+  else if (up.startsWith("PA")) alias = "PA";
+
+  if (alias && findOpt(alias)) {
+    sel.value = findOpt(alias);
+    if ($("#spool-subtype")) $("#spool-subtype").value = restSubtype || (raw !== alias ? raw : "");
+    return;
+  }
+
+  // 4. Never allow sel.value to become ""! Append dynamic option cleanly
+  const dynOpt = document.createElement("option");
+  dynOpt.value = firstTok;
+  dynOpt.textContent = firstTok;
+  sel.appendChild(dynOpt);
+  sel.value = firstTok;
+  if ($("#spool-subtype")) $("#spool-subtype").value = restSubtype;
+}
+
+window.openEditSpoolModal = async (spoolId) => {
+  await ensureCatalogsLoaded();
+  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  if (!sp) return;
+  $("#modal-spool-title").textContent = "Edytuj szpulę";
+  $("#spool-id").value = sp.id;
+  $("#spool-brand").value = sp.brand;
+  setSpoolMaterialSafe(sp.material, sp.subtype || "");
+  $("#spool-color-name").value = sp.color_name;
+  $("#spool-color-hex").value = sp.hex;
+  $("#spool-label-weight").value = sp.label_weight;
+  $("#spool-remaining").value = sp.remaining_g;
+  $("#spool-core-weight").value = sp.core_weight;
+  $("#spool-cost").value = sp.cost_per_kg ?? "";
+  $("#spool-notes").value = sp.notes || "";
+  openModal("modal-spool");
+};
+
+window.openSpoolLogsModal = async (spoolId) => {
+  openModal("modal-logs");
+  const logs = await api(`/api/spools/${spoolId}/logs`);
+  $("#logs-modal-body").innerHTML = logs.length
+    ? logs.map((l) => `<div class="log-item"><div><strong>${esc(l.print_title)}</strong><div class="muted-line">${fmtDate(l.created_at)}</div></div><strong>-${Number(l.grams_used).toFixed(2)} g</strong></div>`).join("")
+    : `<p class="muted-line">Brak wpisów.</p>`;
+};
+
+window.archiveSpool = async (spoolId) => {
+  if (!confirm("Zarchiwizować szpulę?")) return;
+  await api(`/api/spools/${spoolId}`, { method: "DELETE" });
+  loadDashboard();
+};
+
+window.removePrint = async (printId) => {
+  if (!confirm("Usunąć wpis i przywrócić gramy na szpulę?")) return;
+  await api(`/api/prints/${printId}?restore_grams=true`, { method: "DELETE" });
+  loadPrints();
+  loadDashboard();
+};
+
+async function loadDashboard() {
+  try {
+    renderDashboard(await api("/api/dashboard"));
+  } catch (_) {}
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/ws`);
+  state.ws = ws;
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "state" && msg.printer) renderPrinterLive(msg.printer);
+      else if (msg.type === "notification" && msg.notification) {
+        handleLiveNotification(msg.notification);
+        speakPolishTts(`${msg.notification.title}. ${msg.notification.body}`);
+      }
+      else if (msg.type === "ai_guard_alert" && msg.alert) renderAiAndSmartPlug(msg.alert, state.dashboard?.smart_plug);
+      else if (msg.type === "library_caught" && msg.items?.length) {
+        toast(`📥 Przechwycono automatycznie model 3D z Pobranych: ${msg.items[0].title}!`);
+        loadDashboard();
+        if (state.activeTab === "studio") loadBambuStudioTab();
+      }
+      else if (msg.type === "refresh" || msg.type === "slots_updated") {
+        loadDashboard();
+        if (state.activeTab === "prints") loadPrints();
+      }
+    } catch (_) {}
+  };
+  ws.onclose = () => setTimeout(connectWebSocket, 3500);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  // Instant 0ms language initialization
+  if (typeof window.applyLanguage === "function") {
+    const initialLang = localStorage.getItem("bs_lang") || "pl";
+    window.applyLanguage(initialLang, false);
+  }
+
+  window.addEventListener("bs-lang-changed", () => {
+    if (state.dashboard) renderDashboard(state.dashboard);
+    if (state.recData || state.recAllItems?.length) renderRecommendationsView();
+    if (state.discoverData) {
+      renderLiveContestsStrip(state.discoverData.live_contests || state.discoverData.contests || []);
+      renderDiscoverCuratedIdeas();
+    }
+    if (state.modelSearchItems?.length && $("#sel-model-platform")?.value !== "bookmarks") {
+      renderModelSearchCards(state.modelSearchItems, "—");
+    } else if ($("#sel-model-platform")?.value === "bookmarks") {
+      loadModelBookmarks(true);
+    }
+    if (state.backupsOverview) renderBackupsOverviewData(state.backupsOverview);
+    if (state.libraryItems?.length) renderLibraryGrid(state.libraryItems);
+    renderPlateBasket();
+    if (state.activeTab === "prints") loadPrints();
+    if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
+    if (state.activeTab === "studio") loadBambuStudioTab();
+    if (state.activeTab === "settings") loadBackupsOverview();
+  });
+
+  $("#sel-lang")?.addEventListener("change", (e) => {
+    if (typeof window.applyLanguage === "function") {
+      const code = window.applyLanguage(e.target.value, true);
+      const meta = window.I18N_LANGS?.[code];
+      toast(esc(_t("toast.lang_changed", { lang: meta ? `${meta.flag} ${meta.name}` : code.toUpperCase() })));
+    }
+  });
+
+  $("#sel-active-printer")?.addEventListener("change", (e) => {
+    const pid = Number(e.target.value);
+    if (pid) window.activatePrinterById(pid);
+  });
+
+  $$(".nav-tab").forEach((btn) => btn.addEventListener("click", () => window.switchTab(btn.dataset.tab)));
+  $$("[data-goto-tab]").forEach((btn) => btn.addEventListener("click", () => window.switchTab(btn.dataset.gotoTab)));
+  $$("[data-close-modal]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.closeModal)));
+
+  // Global keyboard shortcuts: Escape closes topmost open modal; Ctrl+K / Cmd+K jumps to 6-Engine 3D Search
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const openModals = $$(".modal-backdrop:not(.hidden)");
+      if (openModals.length) {
+        const topModal = openModals[openModals.length - 1];
+        if (topModal.id) closeModal(topModal.id);
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      window.switchTab("models");
+      const searchInp = $("#inp-model-query");
+      if (searchInp) {
+        searchInp.focus();
+        searchInp.select();
+      }
+    }
+  });
+
+  state.lastQuoteResult = null;
+  $("#btn-open-minihud")?.addEventListener("click", async () => {
+    if (window.pywebview?.api?.toggle_mini_hud) {
+      try {
+        const r = await window.pywebview.api.toggle_mini_hud();
+        toast(r?.visible ? "🪟 Otwarto pływający Mini-HUD (Zawsze na wierzchu)!" : "🪟 Ukryto pływający Mini-HUD.");
+        return;
+      } catch (_) {}
+    }
+    window.open("/mini-hud", "BambuSpoolMiniHUD", "width=375,height=255,menubar=no,toolbar=no,location=no,status=no");
+  });
+  $("#btn-toggle-tts")?.addEventListener("click", async () => {
+    const next = !Boolean(state.dashboard?.settings?.voice_tts_enabled);
+    await api("/api/settings", { method: "PATCH", body: JSON.stringify({ voice_tts_enabled: next }) });
+    await loadDashboard();
+    if (next) speakPolishTts(_t("tts.activated"));
+    toast(esc(next ? _t("toast.tts_on") : _t("toast.tts_off")));
+  });
+  $$("[data-ws-preset]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const pr = btn.dataset.wsPreset;
+      const modelLbl = resolvePrinterSpec().model;
+      if (!confirm(`${modelLbl}: ${btn.textContent}?`)) return;
+      try {
+        const res = await api("/api/printer/workshop", { method: "POST", body: JSON.stringify({ preset: pr }) });
+        toast(`🧰 ${esc(res.message)}`);
+      } catch (err) {
+        toast(esc(err.message), "error");
+      }
+    })
+  );
+
+  // Topbar Quote Calculator
+  $("#btn-open-quote-top").addEventListener("click", () => window.openQuoteModal("Wydruk 3D", 45, 3600));
+  $("#form-quote").addEventListener("input", recalculateQuoteLive);
+  $("#btn-copy-quote").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(state.lastQuoteShareText || "");
+    toast("📋 Skopiowano gotową wycenę do schowka!");
+  });
+  $("#btn-print-quote-pdf")?.addEventListener("click", () => {
+    const qs = new URLSearchParams({
+      title: $("#qt-title").value,
+      client: $("#qt-client")?.value || "Klient",
+      grams: $("#qt-grams").value,
+      minutes: $("#qt-minutes").value,
+      qty: $("#qt-qty").value,
+      margin: $("#qt-margin").value,
+      vat: $("#qt-vat").value,
+    });
+    window.open(`/quote/sheet?${qs}`, "_blank");
+  });
+  $("#btn-save-quote-order")?.addEventListener("click", async () => {
+    await recalculateQuoteLive();
+    const r = state.lastQuoteResult;
+    if (!r) return;
+    const useCommercial = confirm("Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?");
+    const charged = useCommercial ? r.client_total_pln : r.friend_total_pln;
+    const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
+    await api("/api/orders", {
+      method: "POST",
+      body: JSON.stringify({
+        client_name: $("#qt-client")?.value || (useCommercial ? "Klient" : "Znajomy"),
+        title: $("#qt-title").value,
+        quantity: Number($("#qt-qty").value || 1),
+        grams_total: Number($("#qt-grams").value || 0) * Number($("#qt-qty").value || 1),
+        print_seconds: Number($("#qt-minutes").value || 30) * 60,
+        cost_self_pln: selfCost,
+        price_charged_pln: charged,
+      }),
+    });
+    closeModal("modal-quote");
+    toast("💼 Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)!");
+    window.switchTab("maintenance");
+  });
+  window.markOrderPaid = async (id) => {
+    await api(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify({ status: "rozliczone" }) });
+    loadMaintenanceAndAnalytics();
+  };
+  window.removeClientOrder = async (id) => {
+    await api(`/api/orders/${id}`, { method: "DELETE" });
+    loadMaintenanceAndAnalytics();
+  };
+
+  $("#btn-copy-nfc-url").addEventListener("click", async () => {
+    await navigator.clipboard.writeText($("#qr-modal-url").value);
+    toast("📋 Skopiowano link NFC! Wklej go jako rekord URI w aplikacji NFC Tools.");
+  });
+
+window.reopenPrintInStudio = async (printId) => {
+  toast("📐 Pobieranie projektu i otwieranie w Bambu Studio…");
+  try {
+    await api(`/api/prints/${printId}/reopen-studio`, { method: "POST" });
+    toast("✅ Otwarto historyczny wydruk w Bambu Studio!");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+  // 3D Model Search + Universal Importer + Plate Basket + 3D Viewer Bindings
+  if ($("#bookmarklet-pill")) {
+    const bUrl = `${location.origin}/api/bookmarklet/add`;
+    $("#bookmarklet-pill").href = `javascript:void(window.open('${bUrl}?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'_blank','width=440,height=260'))`;
+    $("#bookmarklet-pill").addEventListener("click", (e) => {
+      e.preventDefault();
+      toast("🔖 Przeciągnij ten przycisk myszką na pasek zakładek w przeglądarce Chrome / Edge!");
+    });
+  }
+
+  $("#form-import-any-url")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const u = $("#inp-import-any-url").value.trim();
+    if (!u) return;
+    toast("🚀 Pobieranie modelu z linku, analiza siatki 3D i uruchamianie Bambu Studio…");
+    try {
+      const res = await api("/api/library/import-url", { method: "POST", body: JSON.stringify({ url: u, open_studio: true }) });
+      toast(`✅ Pobrano „${esc(res.filename)}” do Biblioteki 3D i otwarto na stole A1 Mini w Bambu Studio!`);
+      $("#inp-import-any-url").value = "";
+      loadDashboard();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("#inp-upload-library")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    toast(`📦 Rozpakowywanie i analiza 3D pliku „${esc(f.name)}”…`);
+    try {
+      const res = await api("/api/library/upload?open_studio=true", { method: "POST", body: fd });
+      toast(`✅ Zaimportowano ${res.items.length} model(i) do Biblioteki 3D i otwarto w Bambu Studio!`);
+      window.switchTab("studio");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  const scanDownloadsNow = async () => {
+    toast("📥 Skanowanie folderu Pobrane w poszukiwaniu plików .stl / .3mf / .step / .zip…");
+    const res = await api("/api/library/scan-downloads", { method: "POST" });
+    toast(`✅ Zaimportowano / zaktualizowano ${res.imported} modeli 3D w Twojej Bibliotece!`);
+    window.switchTab("studio");
+    loadBambuStudioTab();
+  };
+  $("#btn-scan-win-downloads")?.addEventListener("click", scanDownloadsNow);
+  $("#btn-scan-downloads-studio")?.addEventListener("click", scanDownloadsNow);
+
+  $("#inp-library-search")?.addEventListener("input", debounce(() => loadBambuStudioTab(), 260));
+
+  $("#btn-export-spools-studio")?.addEventListener("click", () => saveStudioAutoSyncConfig("tab", true));
+  $("#btn-save-studio-autosync-tab")?.addEventListener("click", () => saveStudioAutoSyncConfig("tab", false));
+  $("#btn-sync-studio-now-tab")?.addEventListener("click", () => saveStudioAutoSyncConfig("tab", true));
+  $("#btn-sync-studio-now-set")?.addEventListener("click", () => saveStudioAutoSyncConfig("set", true));
+  $("#form-studio-autosync")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await saveStudioAutoSyncConfig("set", false);
+  });
+
+  $("#btn-plate-clear")?.addEventListener("click", () => {
+    state.plateBasket = [];
+    renderPlateBasket();
+    renderLibraryGrid(state.libraryItems);
+  });
+  $("#btn-plate-quote")?.addEventListener("click", () => {
+    const g = state.plateBasket.reduce((a, b) => a + Number(b.estimated_grams || 0), 0);
+    const s = state.plateBasket.reduce((a, b) => a + Number(b.estimated_seconds || 0), 0);
+    window.openQuoteModal(`Wspólny stół (${state.plateBasket.length} modeli)`, g, s);
+  });
+  $("#btn-plate-launch")?.addEventListener("click", () => {
+    const ids = state.plateBasket.map((x) => x.id);
+    if (ids.length) window.openLibraryModelsInStudio(ids);
+  });
+
+  // 3D Viewer Mouse & Controls
+  const cv3d = $("#mesh-3d-canvas");
+  if (cv3d) {
+    let dragging = false, lx = 0, ly = 0;
+    cv3d.addEventListener("pointerdown", (ev) => {
+      dragging = true; lx = ev.clientX; ly = ev.clientY; viewer3dState.autoRotate = false;
+      cv3d.setPointerCapture(ev.pointerId);
+    });
+    cv3d.addEventListener("pointermove", (ev) => {
+      if (!dragging) return;
+      viewer3dState.yaw += (ev.clientX - lx) * 0.012;
+      viewer3dState.pitch = Math.max(-1.3, Math.min(1.4, viewer3dState.pitch + (ev.clientY - ly) * 0.012));
+      lx = ev.clientX; ly = ev.clientY;
+    });
+    cv3d.addEventListener("pointerup", () => { dragging = false; });
+    cv3d.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      viewer3dState.zoom = Math.max(0.35, Math.min(3.5, viewer3dState.zoom * (ev.deltaY < 0 ? 1.12 : 0.89)));
+    }, { passive: false });
+  }
+  $("#btn-3d-wireframe")?.addEventListener("click", () => { viewer3dState.wireframe = !viewer3dState.wireframe; });
+  $("#btn-3d-autorotate")?.addEventListener("click", () => { viewer3dState.autoRotate = !viewer3dState.autoRotate; });
+  $("#btn-3d-open-studio")?.addEventListener("click", () => {
+    if (viewer3dState.modelId) window.openLibraryModelsInStudio([viewer3dState.modelId]);
+  });
+
+  // Dashboard Hero Recommendations & RPG 2.0 + 200+ Recommendation Hub Bindings
+  $("#btn-dash-refresh-recs")?.addEventListener("click", () => fetchDashboardLiveHeroPicks(true));
+  $("#btn-dash-open-rec-hub")?.addEventListener("click", () => {
+    window.switchTab("models");
+    setTimeout(() => $("#rec-hub-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  });
+
+  $("#btn-spin-idea")?.addEventListener("click", () => window.spinIdeaRoulette());
+  $("#btn-toggle-skill-trees")?.addEventListener("click", () => window.toggleSkillTreesPanel());
+  $("#btn-toggle-challenges")?.addEventListener("click", () => window.toggleChallengesPanel());
+  $("#btn-toggle-ranks-ladder")?.addEventListener("click", () => window.toggleRanksLadderPanel());
+  $("#btn-toggle-ideas-collapse")?.addEventListener("click", () => {
+    state.curatedIdeasExpanded = !state.curatedIdeasExpanded;
+    renderDiscoverCuratedIdeas();
+  });
+
+  $("#sel-rec-purpose")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
+  $("#sel-rec-time")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
+  $("#sel-rec-spool")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
+  $("#chk-rec-only-3mf")?.addEventListener("change", () => loadPersonalizedRecommendations(1, false));
+  $("#btn-rec-shuffle")?.addEventListener("click", () => {
+    state.recSeed += 1;
+    state.dashRecSeed = state.recSeed;
+    loadPersonalizedRecommendations(1, false);
+  });
+  $("#btn-rec-restore-dismissed")?.addEventListener("click", () => window.restoreAllDismissedRecommendations());
+  $("#btn-rec-load-more")?.addEventListener("click", () => {
+    loadPersonalizedRecommendations((state.recPage || 1) + 1, true);
+  });
+
+  $$("#model-sources-bar .source-engine-pill").forEach((pill) =>
+    pill.addEventListener("click", () => {
+      const plat = pill.dataset.srcPlat || "all";
+      syncSourcePillsUI(plat);
+      run3DModelSearch(1, false);
+    })
+  );
+
+  $("#sel-model-platform")?.addEventListener("change", (e) => {
+    syncSourcePillsUI(e.target.value);
+    run3DModelSearch(1, false);
+  });
+
+  $("#sel-model-sort")?.addEventListener("change", () => run3DModelSearch(1, false));
+  $("#chk-filter-only-3mf")?.addEventListener("change", () => run3DModelSearch(1, false));
+  $("#chk-filter-my-spools")?.addEventListener("change", () => run3DModelSearch(1, false));
+  $("#chk-filter-bilingual")?.addEventListener("change", () => run3DModelSearch(1, false));
+  $("#inp-filter-max-g")?.addEventListener("change", () => run3DModelSearch(1, false));
+  $("#inp-filter-max-min")?.addEventListener("change", () => run3DModelSearch(1, false));
+
+  $("#btn-filter-spool-end")?.addEventListener("click", () => {
+    state.spoolEndFilterActive = !state.spoolEndFilterActive;
+    const btn = $("#btn-filter-spool-end");
+    const maxGInp = $("#inp-filter-max-g");
+    btn?.classList.toggle("active", state.spoolEndFilterActive);
+    if (state.spoolEndFilterActive) {
+      const spools = (state.dashboard?.spools || []).filter((s) => Number(s.free_after_queue_g ?? s.remaining_g) > 3);
+      spools.sort((a, b) => Number(a.free_after_queue_g ?? a.remaining_g) - Number(b.free_after_queue_g ?? b.remaining_g));
+      const lightest = spools[0];
+      const limitG = lightest ? Math.max(5, Math.floor(Number(lightest.free_after_queue_g ?? lightest.remaining_g))) : 85;
+      if (maxGInp) maxGInp.value = String(limitG);
+      toast(
+        lightest
+          ? `♻️ Ustawiono limit pod najlżejszą szpulę: <strong>&le; ${limitG} g</strong> (${esc(lightest.material)} ${esc(lightest.color_name)})`
+          : `♻️ Ustawiono filtr końcówek szpuli: maks. ${limitG} g`
+      );
+    } else if (maxGInp) {
+      maxGInp.value = "";
+    }
+    run3DModelSearch(1, false);
+  });
+
+  $("#btn-load-more-models")?.addEventListener("click", () => {
+    run3DModelSearch((state.modelSearchPage || 1) + 1, true);
+  });
+
+  $("#form-model-search").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#sel-model-platform")?.value === "bookmarks") syncSourcePillsUI("all");
+    run3DModelSearch(1, false);
+  });
+  $$("[data-q]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      $("#inp-model-query").value = btn.dataset.q;
+      if ($("#sel-model-platform")?.value === "bookmarks") syncSourcePillsUI("all");
+      run3DModelSearch(1, false);
+    })
+  );
+
+  // Camera & AI Guard
+  $("#btn-toggle-camera").addEventListener("click", () => {
+    state.cameraOpen = !state.cameraOpen;
+    const vp = $("#camera-viewport");
+    const img = $("#camera-stream-img");
+    if (state.cameraOpen) {
+      vp.classList.remove("hidden");
+      img.src = `/api/camera/stream?t=${Date.now()}`;
+      $("#btn-toggle-camera").textContent = _t("live.camera_hide", "⏹️ Ukryj kamerę");
+    } else {
+      img.src = "";
+      vp.classList.add("hidden");
+      $("#btn-toggle-camera").textContent = _t("live.camera_open", "📷 Kamera na żywo");
+    }
+  });
+
+  const runAiCheck = async () => {
+    const modelLbl = resolvePrinterSpec().model;
+    toast(`🤖 AI (${esc(modelLbl)})…`);
+    try {
+      const res = await api("/api/ai-guard/check-now", { method: "POST" });
+      if (res.ok) {
+        toast(`🤖 AI (${esc(res.engine.toUpperCase())}): ${esc(res.summary_pl)}`, res.status === "alert" ? "error" : "info");
+        loadDashboard();
+      } else toast(esc(res.error || "Camera error"), "error");
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  };
+  $("#btn-ai-check-now").addEventListener("click", runAiCheck);
+  $("#btn-ai-test-settings").addEventListener("click", runAiCheck);
+
+  $("#form-ai-guard").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({
+        ai_guard_enabled: $("#chk-ai-enabled").checked,
+        ai_guard_auto_light: $("#chk-ai-autolight").checked,
+        ai_guard_auto_pause: $("#chk-ai-autopause").checked,
+        ai_guard_interval_sec: Number($("#inp-ai-interval").value),
+        ai_guard_sensitivity: Number($("#inp-ai-sens").value),
+        gemini_api_key: $("#inp-gemini-key").value.trim(),
+      }),
+    });
+    toast("🤖 Zapisano ustawienia Strażnika AI kamery!");
+    loadDashboard();
+  });
+
+  // Smart Plug Wi-Fi & Night Auto-Off
+  $("#btn-toggle-night-off").addEventListener("click", async () => {
+    const next = !Boolean(state.dashboard?.smart_plug?.auto_off_armed);
+    await api("/api/smart-plug/auto-off", { method: "POST", body: JSON.stringify({ armed: next }) });
+    toast(next ? "🌙 Uzbrojono Auto-Off na noc! Drukarka wyłączy się po ostygnięciu dyszy (<50°C) i stołu (≤35°C)." : "Wyłączono Auto-Off na noc.");
+    loadDashboard();
+  });
+
+  $("#form-smart-plug").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({
+        smart_plug_enabled: $("#chk-plug-enabled").checked,
+        smart_plug_type: $("#sel-plug-type").value,
+        smart_plug_ip: $("#inp-plug-ip").value.trim(),
+        smart_plug_user: $("#inp-plug-user").value.trim(),
+        smart_plug_password: $("#inp-plug-pass").value,
+        smart_plug_device_id: $("#inp-plug-devid").value.trim(),
+        smart_plug_local_key: $("#inp-plug-key").value,
+      }),
+    });
+    toast("🔌 Zapisano konfigurację smart-gniazdka Wi-Fi!");
+    loadDashboard();
+  });
+
+  $("#btn-plug-on").addEventListener("click", async () => {
+    try {
+      await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: true }) });
+      toast("🔌 Włączono zasilanie gniazdka.");
+      loadDashboard();
+    } catch (err) { toast(err.message, "error"); }
+  });
+
+  $("#btn-plug-off").addEventListener("click", async () => {
+    if (!confirm("Wyłączyć teraz zasilanie smart-gniazdka drukarki?")) return;
+    try {
+      await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: false }) });
+      toast("🔌 Wyłączono zasilanie gniazdka.");
+      loadDashboard();
+    } catch (err) { toast(err.message, "error"); }
+  });
+
+  // Printer Controls
+  $("#btn-toggle-light").addEventListener("click", async () => {
+    const nextState = !Boolean(state.dashboard?.printer?.chamber_light);
+    await api("/api/printer/light", { method: "POST", body: JSON.stringify({ on: nextState }) });
+  });
+
+  $$(".spd-btn").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      await api("/api/printer/speed", { method: "POST", body: JSON.stringify({ level: Number(btn.dataset.speed) }) });
+      toast(`⚡ Bieg prędkości: ${btn.textContent}`);
+    })
+  );
+
+  $("#btn-act-pause").addEventListener("click", async () => {
+    if (!confirm("Wstrzymać aktualny wydruk?")) return;
+    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "pause" }) });
+  });
+  $("#btn-act-resume").addEventListener("click", async () => {
+    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "resume" }) });
+  });
+  $("#btn-act-stop").addEventListener("click", async () => {
+    if (!confirm("⚠️ ZATRZYMAĆ całkowicie trwający wydruk?")) return;
+    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "stop" }) });
+  });
+
+  const launchStudio = () => window.openProjectInStudio(null);
+  $("#btn-launch-studio-top").addEventListener("click", launchStudio);
+  $("#btn-open-bambu-studio").addEventListener("click", launchStudio);
+  $("#btn-refresh-studio").addEventListener("click", loadBambuStudioTab);
+
+  $("#inp-analyze-3mf").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    toast("Analizowanie pliku .3mf…");
+    const res = await api("/api/studio/analyze-3mf", { method: "POST", body: fd });
+    const box = $("#studio-analyzed-result");
+    box.classList.remove("hidden");
+    box.innerHTML = renderProjectCard(res);
+  });
+
+  $("#btn-load-sdcard").addEventListener("click", async () => {
+    const folder = $("#sdcard-folder-select").value;
+    const box = $("#sdcard-files-list");
+    box.innerHTML = `<p class="muted-line">Łączenie z kartą SD drukarki po FTPS…</p>`;
+    const res = await api(`/api/sdcard/files?folder=${encodeURIComponent(folder)}`);
+    box.innerHTML = res.files.length
+      ? res.files.map((f) => `<div class="log-item"><div><strong>${f.kind === "timelapse" ? "🎬" : "🧊"} ${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="/api/sdcard/download?path=${encodeURIComponent(f.remote_path)}" class="btn btn-secondary btn-sm" style="text-decoration:none">📥 Pobierz</a></div>`).join("")
+      : `<p class="muted-line">Brak plików w wybranym folderze.</p>`;
+  });
+
+  $("#btn-add-maint").addEventListener("click", async () => {
+    const name = prompt("Nazwa zadania serwisowego:");
+    if (!name) return;
+    const hrs = Number(prompt("Interwał (godz.):", "100") || 100);
+    await api("/api/maintenance", { method: "POST", body: JSON.stringify({ name, interval_hours: hrs }) });
+    loadMaintenanceAndAnalytics();
+  });
+
+  const runFullCloudImport = async () => {
+    toast("☁️ Pobieranie pełnej historii z Bambu Cloud…");
+    const res = await api("/api/cloud/import-full-history", { method: "POST" });
+    if (res.ok) toast(`✅ Historia zsynchronizowana (nowe: ${res.imported}, łącznie w chmurze: ${res.total_cloud_tasks}).`);
+    loadDashboard();
+    if (state.activeTab === "prints") loadPrints();
+  };
+  $("#btn-import-full-cloud").addEventListener("click", runFullCloudImport);
+  $("#btn-cloud-full-settings").addEventListener("click", runFullCloudImport);
+
+  $$("[data-dry-hrs]").forEach((btn) => btn.addEventListener("click", () => { $("#dry-hours").value = btn.dataset.dryHrs; }));
+  $("#form-dry").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const intRaw = $("#dry-interval-days").value.trim();
+    await api(`/api/spools/${$("#dry-spool-id").value}/dry`, {
+      method: "POST",
+      body: JSON.stringify({
+        dried_at: $("#dry-when").value,
+        duration_hours: Number($("#dry-hours").value),
+        temp_c: Number($("#dry-temp").value),
+        dry_interval_days: intRaw !== "" ? Number(intRaw) : null,
+        notes: $("#dry-notes").value,
+      }),
+    });
+    closeModal("modal-dry");
+    toast("🔥 Zapisano suszenie!");
+    loadDashboard();
+  });
+
+  $("#btn-snooze-drying-modal").addEventListener("click", async () => {
+    const id = Number($("#dry-spool-id").value);
+    closeModal("modal-dry");
+    await window.snoozeDrying(id);
+  });
+
+  $("#btn-toggle-cooldown").addEventListener("click", async () => {
+    const next = !Boolean(state.dashboard?.printer?.bed_cooldown_waiting);
+    await api("/api/printer/bed-cooldown-watch", { method: "POST", body: JSON.stringify({ arm: next }) });
+    loadDashboard();
+  });
+
+  $("#btn-open-notifs").addEventListener("click", openNotificationsModal);
+  $("#btn-notifs-clear").addEventListener("click", async () => {
+    await api("/api/notifications", { method: "DELETE" });
+    openNotificationsModal();
+    loadDashboard();
+  });
+  const triggerTestNotif = () => api("/api/notifications/test", { method: "POST" });
+  $("#btn-test-notif").addEventListener("click", triggerTestNotif);
+  $("#btn-notifs-test-modal").addEventListener("click", triggerTestNotif);
+  $("#btn-enable-browser-notif").addEventListener("click", () => Notification.requestPermission());
+
+  $("#form-notifications").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({
+        notify_windows_toast: $("#chk-notif-win").checked,
+        notify_browser: $("#chk-notif-browser").checked,
+        notify_sound: $("#chk-notif-sound").checked,
+        notify_print_finish: $("#chk-notif-finish").checked,
+        notify_print_failed: $("#chk-notif-failed").checked,
+        notify_stage_changes: $("#chk-notif-stages").checked,
+        notify_progress_milestones: $("#chk-notif-milestones").checked,
+        notify_bed_cooled: $("#chk-notif-bed").checked,
+        notify_drying_reminder: $("#chk-notif-drying").checked,
+        bed_cooled_temp_c: Number($("#inp-bed-cooled-temp").value),
+        dry_days_petg_tpu: Number($("#inp-dry-days-petg").value),
+        dry_days_pla: Number($("#inp-dry-days-pla").value),
+        quiet_hours_enabled: Boolean($("#chk-quiet-hours")?.checked),
+        quiet_hours_start: $("#inp-quiet-start")?.value || "23:00",
+        quiet_hours_end: $("#inp-quiet-end")?.value || "07:00",
+        ntfy_topic: $("#inp-ntfy-topic").value.trim(),
+        discord_webhook_url: $("#inp-discord-webhook").value.trim(),
+      }),
+    });
+    toast("🔔 Zapisano ustawienia powiadomień oraz Ciszy Nocnej!");
+    loadDashboard();
+  });
+
+  $("#spool-catalog-color-search").addEventListener("change", (e) => {
+    const m = e.target.value.match(/^(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\((#[0-9A-Fa-f]{6})\)$/);
+    if (m) {
+      $("#spool-brand").value = m[1].trim();
+      setSpoolMaterialSafe(m[2].trim());
+      $("#spool-color-name").value = m[3].trim();
+      $("#spool-color-hex").value = m[4].toLowerCase();
+    }
+  });
+  $("#spool-brand-preset").addEventListener("change", (e) => {
+    const [b, cw] = e.target.value.split("|");
+    $("#spool-brand").value = b.split("—")[0].split("-")[0].trim();
+    $("#spool-core-weight").value = cw;
+  });
+  const recalcWeighNetPreview = () => {
+    $("#weigh-net-preview").textContent = `${Math.max(0, Number($("#weigh-gross").value || 0) - Number($("#weigh-core").value || 0)).toFixed(1)} g`;
+  };
+  $("#weigh-gross").addEventListener("input", recalcWeighNetPreview);
+  $("#weigh-core")?.addEventListener("input", recalcWeighNetPreview);
+
+  $("#btn-add-spool").addEventListener("click", async () => {
+    await ensureCatalogsLoaded();
+    $("#modal-spool-title").textContent = "Dodaj nową szpulę";
+    $("#spool-id").value = "";
+    $("#spool-catalog-color-search").value = "";
+    $("#spool-color-name").value = "";
+    openModal("modal-spool");
+  });
+
+  $("#form-spool").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("#spool-id").value;
+    const costRaw = $("#spool-cost").value.trim();
+    const payload = {
+      brand: $("#spool-brand").value,
+      material: $("#spool-material").value,
+      subtype: $("#spool-subtype").value,
+      color_name: $("#spool-color-name").value,
+      color_hex: $("#spool-color-hex").value,
+      label_weight: Number($("#spool-label-weight").value),
+      remaining_grams: Number($("#spool-remaining").value),
+      core_weight: Number($("#spool-core-weight").value),
+      cost_per_kg: costRaw ? Number(costRaw) : null,
+      clear_custom_cost: !costRaw,
+      notes: $("#spool-notes").value,
+    };
+    if (id) await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+    else await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
+    closeModal("modal-spool");
+    loadDashboard();
+  });
+
+  $("#form-weigh").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api(`/api/spools/${$("#weigh-spool-id").value}/weigh`, {
+      method: "POST",
+      body: JSON.stringify({ gross_weight_g: Number($("#weigh-gross").value), core_weight_g: Number($("#weigh-core").value) }),
+    });
+    closeModal("modal-weigh");
+    loadDashboard();
+  });
+
+  $("#form-assign").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/slots/assign", {
+      method: "POST",
+      body: JSON.stringify({
+        ams_id: Number($("#assign-ams-id").value),
+        slot_id: Number($("#assign-slot-id").value),
+        spool_id: Number($("#assign-spool-select").value),
+        manual_lock: $("#assign-manual-lock").checked,
+      }),
+    });
+    closeModal("modal-assign");
+    loadDashboard();
+  });
+
+  $("#btn-unassign-slot").addEventListener("click", async () => {
+    await api("/api/slots/unassign", { method: "POST", body: JSON.stringify({ ams_id: Number($("#assign-ams-id").value), slot_id: Number($("#assign-slot-id").value) }) });
+    closeModal("modal-assign");
+    loadDashboard();
+  });
+
+  const runSync = async () => {
+    const res = await api("/api/cloud/sync", { method: "POST" });
+    toast(res.ok ? `Cloud zsynchronizowany (nowe: ${res.imported || 0}).` : res.error);
+    loadDashboard();
+  };
+  $("#btn-quick-sync").addEventListener("click", runSync);
+  $("#btn-cloud-sync-now").addEventListener("click", runSync);
+  $("#btn-refresh-access-code").addEventListener("click", async () => {
+    const res = await api("/api/cloud/refresh-access-code", { method: "POST" });
+    toast(res.ok ? `Access Code: ${res.access_code}` : res.message);
+    loadDashboard();
+  });
+
+  $("#prints-search").addEventListener("input", debounce(loadPrints, 260));
+  $("#prints-status-filter").addEventListener("change", loadPrints);
+  $("#prints-source-filter").addEventListener("change", loadPrints);
+  $("#prints-fav-only").addEventListener("change", loadPrints);
+  $("#btn-export-prints-csv")?.addEventListener("click", () => window.exportCsvToDiskAndReveal("prints", "prints-csv-banner"));
+  $("#btn-export-spools-csv")?.addEventListener("click", () => window.exportCsvToDiskAndReveal("spools", "spools-csv-banner"));
+
+  // Backup Center & Cloud Sync Handlers
+  $("#btn-refresh-backups")?.addEventListener("click", () => loadBackupsOverview());
+  $("#btn-reveal-db-path")?.addEventListener("click", () => {
+    const dbP = $("#btn-reveal-db-path")?.dataset?.dbPath || $("#backup-db-path")?.textContent || "";
+    window.revealPathOnDisk(dbP);
+  });
+
+  $("#btn-backup-run-now")?.addEventListener("click", async () => {
+    const { flags, allTargetChks } = collectBackupSyncFlagsFromDom();
+    const selectedIds = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetId).filter(Boolean);
+    const selectedPaths = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetPath).filter(Boolean);
+    const customDir = sanitizeBackupCustomDir($("#inp-backup-custom-dir")?.value || "");
+    toast("💾 Tworzenie pełnej kopii zapasowej .zip (SQLite + ustawienia + 3 arkusze CSV) na dysku i w folderach chmurowych…");
+    try {
+      // Persist current cloud/local target checkboxes first so backend run_backup_now() syncs exact checked folders!
+      if (allTargetChks.length) {
+        await api("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({
+            ...flags,
+            backup_local_dir: customDir,
+          }),
+        });
+      }
+      const res = await api("/api/backups/run", {
+        method: "POST",
+        body: JSON.stringify({
+          targets: selectedIds,
+          target_paths: selectedPaths,
+          custom_dir: customDir || null,
+        }),
+      });
+      const paths = normalizePathsFromApiResponse(res);
+      const remoteNote = res.remote_summary || res.cloud_status || "";
+      renderSavedPathsBanner(
+        $("#backup-action-result-banner"),
+        `✅ <strong>Utworzono pełną kopię zapasową .zip (baza + ustawienia + 3 arkusze CSV)!</strong> ${remoteNote ? `<span class="muted-line">(${esc(remoteNote)})</span>` : ""}`,
+        paths,
+        `<a href="/api/backup/download" class="btn btn-secondary btn-sm" style="text-decoration:none">⬇️ Pobierz .db</a>`
+      );
+      toast(`✅ Zapisano kopię zapasową .zip (${paths.length || 1} lokalizacji)!`);
+      await loadBackupsOverview();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+
+  $("#btn-backup-export-csv")?.addEventListener("click", () => {
+    window.exportCsvToDiskAndReveal("all", "backup-action-result-banner");
+  });
+
+  $("#inp-restore-backup")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (!confirm(`⚠️ Przywrócić bazę danych i ustawienia z pliku „${f.name}”?\n\nObecna baza zostanie automatycznie skopiowana przed przywróceniem.`)) {
+      e.target.value = "";
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", f);
+    toast(`♻️ Przywracanie danych z kopii „${esc(f.name)}”…`);
+    try {
+      const res = await api("/api/backups/restore", { method: "POST", body: fd });
+      toast(`✅ Pomyślnie przywrócono dane z kopii! ${esc(res.message || "")}`);
+      await loadDashboard();
+      await loadBackupsOverview();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  $("#form-backups")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const { flags, allTargetChks } = collectBackupSyncFlagsFromDom();
+    const selectedIds = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetId).filter(Boolean);
+    const selectedPaths = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetPath).filter(Boolean);
+    const customDir = sanitizeBackupCustomDir($("#inp-backup-custom-dir")?.value || "");
+    if ($("#inp-backup-custom-dir") && $("#inp-backup-custom-dir").value !== customDir) {
+      $("#inp-backup-custom-dir").value = customDir;
+    }
+    const payload = {
+      backup_auto_enabled: Boolean($("#chk-backup-auto")?.checked),
+      auto_backup_enabled: Boolean($("#chk-backup-auto")?.checked),
+      backup_after_print: Boolean($("#chk-backup-after-print")?.checked),
+      backup_on_print_finish: Boolean($("#chk-backup-after-print")?.checked),
+      backup_interval_hours: Math.max(1, Number($("#inp-backup-interval-h")?.value || 24)),
+      backup_keep_count: Math.max(1, Number($("#inp-backup-keep-count")?.value || 10)),
+      backup_local_dir: customDir,
+      backup_custom_dir: customDir,
+      backup_targets: selectedIds,
+      backup_target_paths: selectedPaths,
+      webdav_url: ($("#inp-webdav-url")?.value || "").trim(),
+      backup_webdav_url: ($("#inp-webdav-url")?.value || "").trim(),
+      webdav_user: ($("#inp-webdav-user")?.value || "").trim(),
+      webdav_username: ($("#inp-webdav-user")?.value || "").trim(),
+      backup_webdav_user: ($("#inp-webdav-user")?.value || "").trim(),
+      ...flags,
+    };
+    const dbxTok = ($("#inp-dropbox-token")?.value || "").trim();
+    if (dbxTok) {
+      payload.dropbox_access_token = dbxTok;
+      payload.backup_dropbox_token = dbxTok;
+    }
+    const wPass = $("#inp-webdav-pass")?.value || "";
+    if (wPass) {
+      payload.webdav_password = wPass;
+      payload.backup_webdav_password = wPass;
+    }
+    try {
+      await api("/api/settings", { method: "PATCH", body: JSON.stringify(payload) });
+      toast("💾 Zapisano harmonogram kopii zapasowych i wybrane foldery chmurowe!");
+      await loadBackupsOverview();
+      await loadDashboard();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+
+  // Bambu Lab Fleet, Printer Model & AMS Cascade Configuration
+  $("#inp-pr-model")?.addEventListener("change", (e) => {
+    const mod = normalizeModelName(e.target.value);
+    updatePrinterSpecHint(mod);
+    const sp = PRINTER_MODEL_SPECS[mod];
+    const amsSel = $("#inp-pr-ams-type");
+    if (sp && amsSel && amsSel.value !== "none") {
+      if ((mod === "A1 Mini" || mod === "A1") && amsSel.value !== "ams_lite") {
+        amsSel.value = "ams_lite";
+        if ($("#inp-pr-ams-count")) $("#inp-pr-ams-count").value = "1";
+      } else if (mod !== "A1 Mini" && mod !== "A1" && amsSel.value === "ams_lite") {
+        amsSel.value = sp.default_ams || "ams_std";
+      }
+    }
+  });
+
+  $("#inp-pr-ams-type")?.addEventListener("change", (e) => {
+    const cntSel = $("#inp-pr-ams-count");
+    if (!cntSel) return;
+    if (e.target.value === "none") cntSel.value = "0";
+    else if (cntSel.value === "0") cntSel.value = "1";
+  });
+
+  $("#add-pr-model")?.addEventListener("change", (e) => {
+    const mod = normalizeModelName(e.target.value);
+    const sp = PRINTER_MODEL_SPECS[mod];
+    if (sp && $("#add-pr-ams-type")) {
+      $("#add-pr-ams-type").value = sp.default_ams || "ams_std";
+      if ($("#add-pr-ams-count")) $("#add-pr-ams-count").value = "1";
+    }
+  });
+
+  $("#add-pr-ams-type")?.addEventListener("change", (e) => {
+    const cntSel = $("#add-pr-ams-count");
+    if (!cntSel) return;
+    if (e.target.value === "none") cntSel.value = "0";
+    else if (cntSel.value === "0") cntSel.value = "1";
+  });
+
+  $("#btn-add-printer-fleet")?.addEventListener("click", () => {
+    openModal("modal-add-printer");
+  });
+
+  $("#form-add-printer")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const amsType = $("#add-pr-ams-type")?.value || "ams_std";
+    const amsCnt = amsType === "none" ? 0 : Number($("#add-pr-ams-count")?.value || 1);
+    const htCnt = Number($("#add-pr-ht-count")?.value || 0);
+    try {
+      await api("/api/printers", {
+        method: "POST",
+        body: JSON.stringify({
+          name: $("#add-pr-name").value.trim(),
+          serial_number: $("#add-pr-serial").value.trim(),
+          ip_address: $("#add-pr-ip").value.trim(),
+          access_code: $("#add-pr-code").value.trim(),
+          model: $("#add-pr-model").value,
+          ams_type: amsType,
+          ams_count: amsCnt,
+          ams_ht_count: htCnt,
+          ht_count: htCnt,
+          set_active: true,
+          activate: true,
+        }),
+      });
+      closeModal("modal-add-printer");
+      $("#form-add-printer").reset();
+      toast(esc(_t("toast.printer_added")));
+      await loadDashboard();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+
+  $("#btn-sync-cloud-printers")?.addEventListener("click", async () => {
+    try {
+      const res = await api("/api/printers/sync-cloud", { method: "POST" });
+      const cnt = res.synced ?? res.imported ?? res.added ?? res.total ?? (res.printers?.length || 0);
+      toast(esc(_t("toast.cloud_printers_synced", { count: cnt })));
+      await loadDashboard();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+
+  $("#form-printer").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const amsType = $("#inp-pr-ams-type")?.value || "ams_lite";
+    const amsCnt = amsType === "none" ? 0 : Number($("#inp-pr-ams-count")?.value || 1);
+    const htCnt = Number($("#inp-pr-ht-count")?.value || 0);
+    try {
+      await api("/api/printer", {
+        method: "PUT",
+        body: JSON.stringify({
+          name: $("#inp-pr-name").value.trim(),
+          serial_number: $("#inp-pr-serial").value.trim(),
+          ip_address: $("#inp-pr-ip").value.trim(),
+          access_code: $("#inp-pr-code").value.trim(),
+          model: $("#inp-pr-model")?.value || "A1 Mini",
+          ams_type: amsType,
+          ams_count: amsCnt,
+          ams_ht_count: htCnt,
+          ht_count: htCnt,
+        }),
+      });
+      toast(esc(_t("toast.printer_saved")));
+      await loadDashboard();
+    } catch (err) {
+      toast(esc(err.message), "error");
+    }
+  });
+
+  $("#form-settings").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({
+        default_cost_per_kg: Number($("#inp-default-cost").value),
+        energy_cost_per_kwh: Number($("#inp-energy-cost").value),
+        energy_night_rate_kwh: Number($("#inp-energy-night-cost")?.value ?? 0.75),
+        energy_night_tariff_enabled: Number($("#inp-energy-night-cost")?.value ?? 0) > 0,
+        printer_avg_watts: Number($("#inp-avg-watts").value),
+        machine_depreciation_pln_h: Number($("#inp-depr-rate").value),
+        labor_rate_pln_h: Number($("#inp-labor-rate").value),
+        low_spool_threshold_g: Math.max(10, Number($("#inp-low-spool-threshold")?.value || 120)),
+        currency: $("#sel-currency")?.value || "PLN",
+        csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
+        auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
+        auto_finish_photo: $("#chk-finish-photo").checked,
+        watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
+        auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
+        studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,
+        cloud_sync_interval_sec: Number($("#inp-sync-interval").value),
+        cloud_sync_enabled: $("#chk-cloud-sync").checked,
+        auto_create_rfid_spools: $("#chk-auto-rfid").checked,
+      }),
+    });
+    toast("✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!");
+    loadDashboard();
+  });
+
+  $("#btn-open-cloud-login").addEventListener("click", () => openModal("modal-cloud"));
+  $("#form-cloud-login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await api("/api/cloud/login", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, password: $("#cloud-password").value }) });
+    if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
+    else if (res.status === "verify_code" || res.status === "tfa") {
+      state.cloudVerifyMode = res.status === "tfa" ? "tfa" : "email";
+      state.cloudTfaKey = res.tfa_key || "";
+      $("#form-cloud-verify").classList.remove("hidden");
+    } else toast(res.message, "error");
+  });
+  $("#form-cloud-verify").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await api("/api/cloud/verify", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, code: $("#cloud-verify-code").value, mode: state.cloudVerifyMode, tfa_key: state.cloudTfaKey }) });
+    if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
+  });
+  $("#form-cloud-token").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api("/api/cloud/token", { method: "POST", body: JSON.stringify({ token: $("#cloud-raw-token").value, email: $("#cloud-email").value }) });
+    closeModal("modal-cloud");
+    loadDashboard();
+  });
+
+  async function init() {
+    await loadModelBookmarks(false);
+    await loadDashboard();
+    connectWebSocket();
+    setInterval(loadDashboard, 30000);
+  }
+  init();
+});

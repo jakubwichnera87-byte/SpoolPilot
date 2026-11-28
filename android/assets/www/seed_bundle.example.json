@@ -1,0 +1,37 @@
+{
+  "version": "7.0.0",
+  "exported_at": "2026-01-01 00:00:00",
+  "lan_base_url": "http://192.168.1.100:8090",
+  "printer": {
+    "id": 1,
+    "name": "Bambu Lab A1 Mini",
+    "serial_number": "",
+    "ip_address": "",
+    "access_code": "",
+    "model": "A1 Mini",
+    "ams_type": "ams_lite",
+    "ams_count": 1,
+    "ht_count": 0
+  },
+  "cloud": {
+    "token": "",
+    "email": "",
+    "uid": "",
+    "region": "global",
+    "baseline_task_id": "0"
+  },
+  "settings": {
+    "language": "pl",
+    "default_cost_per_kg": 60.0,
+    "energy_cost_per_kwh": 1.15
+  },
+  "slots": [],
+  "spools": [],
+  "prints": [],
+  "queue": [],
+  "library": [],
+  "bookmarks": [],
+  "saved_models": [],
+  "orders": [],
+  "maintenance": []
+}

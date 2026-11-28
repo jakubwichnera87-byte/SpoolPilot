@@ -1,0 +1,295 @@
+"""Parser for Bambu Lab .3mf / .gcode.3mf sliced files."""
+
+from __future__ import annotations
+
+import html
+import json
+import logging
+import math
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class FilamentSlotEstimate:
+    slot_id: int  # 1-based slicer filament slot
+    used_g: float
+    used_m: float = 0.0
+    filament_type: str = ""
+    color_hex: str = ""  # #RRGGBB
+
+
+@dataclass
+class Parsed3MF:
+    title: str | None = None
+    plate_index: int | None = None
+    estimated_time_sec: int | None = None
+    total_grams: float = 0.0
+    total_layers: int | None = None
+    slots: list[FilamentSlotEstimate] = field(default_factory=list)
+    layer_mm_by_slot: dict[int, dict[int, float]] = field(default_factory=dict)
+    slot_density: dict[int, float] = field(default_factory=dict)
+    thumbnail_bytes: bytes | None = None
+
+
+def _norm_hex(color: str | None) -> str:
+    if not color:
+        return ""
+    c = color.strip().lstrip("#").upper()
+    if len(c) >= 6:
+        return f"#{c[:6]}"
+    return ""
+
+
+def _read_plate_idx(plate_el: ET.Element) -> int | None:
+    for meta in plate_el.findall("metadata"):
+        if meta.get("key") == "index":
+            try:
+                return int(meta.get("value") or "")
+            except ValueError:
+                return None
+    return None
+
+
+def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3MF:
+    out = Parsed3MF()
+    if not file_path.is_file():
+        return out
+
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            names = set(zf.namelist())
+
+            # 1. Parse Metadata/slice_info.config
+            if "Metadata/slice_info.config" in names:
+                xml_text = zf.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
+                root = ET.fromstring(xml_text)
+                plates = root.findall(".//plate")
+                selected_plates = plates
+                if wanted_plate is not None and len(plates) > 1:
+                    matched = [p for p in plates if _read_plate_idx(p) == wanted_plate]
+                    if matched:
+                        selected_plates = matched
+                        out.plate_index = wanted_plate
+                elif len(plates) == 1:
+                    out.plate_index = _read_plate_idx(plates[0]) or wanted_plate or 1
+
+                total_sec = 0
+                has_sec = False
+                slot_totals: dict[int, FilamentSlotEstimate] = {}
+
+                for plate in selected_plates:
+                    for meta in plate.findall("metadata"):
+                        k = meta.get("key")
+                        v = meta.get("value") or ""
+                        if k == "prediction" and v:
+                            try:
+                                total_sec += int(float(v))
+                                has_sec = True
+                            except ValueError:
+                                pass
+                    for fil in plate.findall("filament"):
+                        try:
+                            sid = int(fil.get("id") or "0")
+                            used_g = float(fil.get("used_g") or "0")
+                            used_m = float(fil.get("used_m") or "0")
+                        except ValueError:
+                            continue
+                        if sid <= 0 or used_g <= 0:
+                            continue
+                        ftype = (fil.get("type") or "").strip()
+                        fcol = _norm_hex(fil.get("color"))
+                        if sid in slot_totals:
+                            slot_totals[sid].used_g = round(slot_totals[sid].used_g + used_g, 2)
+                            slot_totals[sid].used_m = round(slot_totals[sid].used_m + used_m, 2)
+                        else:
+                            slot_totals[sid] = FilamentSlotEstimate(
+                                slot_id=sid,
+                                used_g=round(used_g, 2),
+                                used_m=round(used_m, 2),
+                                filament_type=ftype,
+                                color_hex=fcol,
+                            )
+
+                if has_sec:
+                    out.estimated_time_sec = total_sec
+                out.slots = [slot_totals[k] for k in sorted(slot_totals)]
+                out.total_grams = round(sum(s.used_g for s in out.slots), 2)
+
+            # 2. Extract density per slot from project_settings.config (for partial-layer math)
+            if "Metadata/project_settings.config" in names:
+                try:
+                    proj = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+                    densities = proj.get("filament_density") or []
+                    if isinstance(densities, list):
+                        for idx, d in enumerate(densities):
+                            try:
+                                out.slot_density[idx + 1] = float(d)
+                            except (ValueError, TypeError):
+                                pass
+                except Exception:
+                    pass
+
+            # 3. Parse title from 3D/3dmodel.model (streaming only metadata, skipping mesh)
+            if "3D/3dmodel.model" in names:
+                try:
+                    with zf.open("3D/3dmodel.model") as fh:
+                        head = fh.read(32768).decode("utf-8", errors="ignore")
+                        # Also check tail where Bambu Studio often writes Title metadata
+                        zf_info = zf.getinfo("3D/3dmodel.model")
+                        tail = ""
+                        if zf_info.file_size > 32768:
+                            # Read only if reasonably sized (< 30 MB) to stay snappy
+                            if zf_info.file_size < 30 * 1024 * 1024:
+                                full_bytes = zf.read("3D/3dmodel.model")
+                                tail = full_bytes[-32768:].decode("utf-8", errors="ignore")
+                        blob = head + "\n" + tail
+                        for m_name, m_val in re.findall(r'<metadata\s+name="([^"]+)"[^>]*>([^<]*)</metadata>', blob):
+                            if m_name == "Title" and m_val.strip():
+                                decoded = m_val.strip()
+                                prev = None
+                                while prev != decoded:
+                                    prev = decoded
+                                    decoded = html.unescape(decoded)
+                                out.title = decoded
+                                break
+                except Exception:
+                    pass
+
+            # 4. Parse G-code header (total layers & fallback grams) + per-layer extrusion
+            gcode_candidates = [n for n in names if n.endswith(".gcode")]
+            if gcode_candidates:
+                plate_num = out.plate_index or wanted_plate or 1
+                wanted_gcode = f"Metadata/plate_{plate_num}.gcode"
+                gcode_entry = wanted_gcode if wanted_gcode in gcode_candidates else sorted(gcode_candidates)[0]
+                try:
+                    with zf.open(gcode_entry) as gf:
+                        header_bytes = gf.read(65536).decode("utf-8", errors="ignore")
+                    m_layers = re.search(r";\s*total\s+layer\s+number[:\s]+(\d+)", header_bytes, re.IGNORECASE)
+                    if m_layers:
+                        out.total_layers = int(m_layers.group(1))
+                    if out.total_grams <= 0:
+                        m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*:\s*([\d.]+)", header_bytes, re.IGNORECASE)
+                        if m_wt:
+                            out.total_grams = round(float(m_wt.group(1)), 2)
+                            if not out.slots:
+                                out.slots = [FilamentSlotEstimate(slot_id=1, used_g=out.total_grams)]
+                except Exception:
+                    pass
+
+            # 5. Extract best thumbnail PNG
+            p_idx = out.plate_index or wanted_plate or 1
+            thumb_candidates = [
+                f"Metadata/plate_{p_idx}.png",
+                "Metadata/plate_1.png",
+                "Metadata/thumbnail.png",
+                "Metadata/model_thumbnail.png",
+                "Auxiliaries/.thumbnails/thumbnail_middle.png",
+                "Auxiliaries/.thumbnails/thumbnail_3mf.png",
+            ]
+            for tc in thumb_candidates:
+                if tc in names:
+                    out.thumbnail_bytes = zf.read(tc)
+                    break
+
+    except Exception as exc:
+        logger.warning("Failed to parse 3MF %s: %s", file_path, exc)
+
+    return out
+
+
+def compute_partial_slot_grams(
+    file_path: Path,
+    parsed: Parsed3MF,
+    stopped_layer: int,
+    progress_pct: float,
+) -> dict[int, float]:
+    """Compute per-slot grams for an aborted/failed print using G-code layers or progress."""
+    scale = max(0.0, min((progress_pct or 0.0) / 100.0, 1.0))
+    if stopped_layer > 0 and parsed.total_layers and parsed.total_layers > 0:
+        layer_ratio = max(0.0, min(stopped_layer / parsed.total_layers, 1.0))
+        if scale <= 0:
+            scale = layer_ratio
+
+    # Try exact G-code extrusion summing up to stopped_layer if file exists and stopped_layer > 0
+    if file_path.is_file() and stopped_layer > 0:
+        try:
+            with zipfile.ZipFile(file_path, "r") as zf:
+                gcodes = [n for n in zf.namelist() if n.endswith(".gcode")]
+                if gcodes:
+                    p_idx = parsed.plate_index or 1
+                    wanted = f"Metadata/plate_{p_idx}.gcode"
+                    entry = wanted if wanted in gcodes else sorted(gcodes)[0]
+                    current_layer = 0
+                    current_tool = 0  # 0-based
+                    rel_e = True
+                    last_e = 0.0
+                    mm_by_tool: dict[int, float] = {}
+                    total_mm_by_tool: dict[int, float] = {}
+                    layer_re = re.compile(r"^;\s*LAYER_CHANGE|;\s*layer\s+num/total_layer_num:\s*(\d+)")
+                    with zf.open(entry) as fh:
+                        for raw_line in fh:
+                            line = raw_line.decode("ascii", errors="ignore").strip()
+                            if not line:
+                                continue
+                            if line.startswith(";"):
+                                if "layer num/total_layer_num:" in line:
+                                    m = layer_re.search(line)
+                                    if m and m.group(1):
+                                        current_layer = int(m.group(1))
+                                elif line.startswith("; LAYER_CHANGE"):
+                                    current_layer += 1
+                                continue
+                            code = line.split(";", 1)[0].strip()
+                            if not code:
+                                continue
+                            if code == "M83":
+                                rel_e = True
+                            elif code == "M82":
+                                rel_e = False
+                            elif code.startswith("G92"):
+                                if "E" in code:
+                                    try:
+                                        last_e = float(code.split("E", 1)[1].split()[0])
+                                    except ValueError:
+                                        last_e = 0.0
+                            elif code.startswith("T") and len(code) <= 4 and code[1:].isdigit():
+                                current_tool = int(code[1:])
+                            elif code.startswith(("G0 ", "G1 ", "G2 ", "G3 ")) and "E" in code:
+                                for tok in code.split()[1:]:
+                                    if tok.startswith("E"):
+                                        try:
+                                            ev = float(tok[1:])
+                                            delta = ev if rel_e else (ev - last_e)
+                                            if not rel_e:
+                                                last_e = ev
+                                            if delta > 0:
+                                                total_mm_by_tool[current_tool] = total_mm_by_tool.get(current_tool, 0.0) + delta
+                                                if current_layer <= stopped_layer:
+                                                    mm_by_tool[current_tool] = mm_by_tool.get(current_tool, 0.0) + delta
+                                        except ValueError:
+                                            pass
+                                        break
+                    if total_mm_by_tool:
+                        result: dict[int, float] = {}
+                        for slot in parsed.slots:
+                            tool = slot.slot_id - 1
+                            tot_mm = total_mm_by_tool.get(tool, 0.0)
+                            used_mm = mm_by_tool.get(tool, 0.0)
+                            if tot_mm > 0:
+                                result[slot.slot_id] = round(slot.used_g * min(1.0, used_mm / tot_mm), 2)
+                            else:
+                                density = parsed.slot_density.get(slot.slot_id, 1.24)
+                                area = math.pi * ((1.75 / 2.0) ** 2)
+                                grams = (used_mm * area / 1000.0) * density
+                                result[slot.slot_id] = round(grams, 2)
+                        return result
+        except Exception as exc:
+            logger.debug("Per-layer G-code partial calc fallback: %s", exc)
+
+    return {s.slot_id: round(s.used_g * scale, 2) for s in parsed.slots}

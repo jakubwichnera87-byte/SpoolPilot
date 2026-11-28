@@ -1,0 +1,2017 @@
+"""6-Engine 3D Model Meta-Search Pro, Bilingual PL↔EN Query Expander, Spool Matchmaker,
+MakerWorld / Printables / Thangs / MyMiniFactory / GitHub+NASA / Smithsonian 3D Hub & Studio Bridge!
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import re
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote_plus, unquote, urlparse
+
+import httpx
+
+from .bambu_cloud import color_distance, hex6
+from .bambu_studio import launch_bambu_studio_smart_plate
+from .db import DOWNLOADS_DIR, TEMP_DIR, ensure_dirs, get_db
+from .mesh_engine import SUPPORTED_3D_EXTS, ingest_3d_file_or_zip
+
+logger = logging.getLogger(__name__)
+
+_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+# ~190 Polish -> English 3D printing & workshop phrases/terms (phrases first, then single words)
+PL_TO_EN_PHRASES: list[tuple[str, str]] = [
+    ("uchwyt na słuchawki", "headphone holder stand"),
+    ("uchwyt na sluchawki", "headphone holder stand"),
+    ("stojak na słuchawki", "headphone stand"),
+    ("stojak na sluchawki", "headphone stand"),
+    ("uchwyt na telefon", "phone holder mount"),
+    ("stojak na telefon", "phone stand"),
+    ("podstawka pod telefon", "phone stand"),
+    ("podstawka pod kubek", "coaster"),
+    ("uchwyt na kubek", "cup holder"),
+    ("uchwyt do auta", "car mount holder"),
+    ("uchwyt samochodowy", "car phone mount"),
+    ("stojak na pada", "controller stand"),
+    ("uchwyt na pada", "controller holder"),
+    ("stojak na laptopa", "laptop stand"),
+    ("organizer do szuflady", "drawer organizer"),
+    ("organizer na biurko", "desk organizer"),
+    ("organizer kabli", "cable organizer clip"),
+    ("uchwyt na kable", "cable holder clip"),
+    ("klips do filamentu", "filament clip"),
+    ("klips do torebek", "bag clip"),
+    ("otwieracz do butelek", "bottle opener"),
+    ("żeton do wózka", "shopping cart coin"),
+    ("zeton do wozka", "shopping cart coin"),
+    ("wózek sklepowy", "shopping cart token"),
+    ("kostka kalibracyjna", "calibration cube"),
+    ("wieża temperatur", "temperature tower"),
+    ("wieza temperatur", "temperature tower"),
+    ("łożysko kulkowe", "ball bearing"),
+    ("lozysko kulkowe", "ball bearing"),
+    ("łożysko planetarne", "planetary gear bearing"),
+    ("przekładnia planetarna", "planetary gear"),
+    ("koło zębate", "spur gear"),
+    ("kolo zebate", "spur gear"),
+    ("stacja kosmiczna", "iss space station"),
+    ("boże narodzenie", "christmas ornament"),
+    ("boze narodzenie", "christmas ornament"),
+    ("kości do gry", "polyhedral dice"),
+    ("kosci do gry", "polyhedral dice"),
+    ("pochłaniacz wilgoci", "desiccant container"),
+    ("pochlaniacz wilgoci", "desiccant container"),
+    ("doniczka samonawadniająca", "self watering planter"),
+    ("doniczka samonawadniajaca", "self watering planter"),
+    ("skrzynka narzędziowa", "toolbox organizer"),
+    ("skrzynka narzedziowa", "toolbox organizer"),
+    ("pojemnik na baterie", "battery dispenser case"),
+    ("pudełko na karty", "deck box card holder"),
+    ("pudelko na karty", "deck box card holder"),
+    ("osłona wentylatora", "fan grill cover"),
+    ("oslona wentylatora", "fan grill cover"),
+    ("prowadnica filamentu", "filament guide"),
+    ("czyścik filamentu", "filament dust filter cleaner"),
+]
+
+PL_TO_EN_WORDS: dict[str, str] = {
+    "uchwyt": "holder",
+    "uchwyty": "holders",
+    "wieszak": "hanger hook",
+    "haczyk": "hook",
+    "hak": "hook",
+    "stojak": "stand",
+    "podstawka": "stand",
+    "podkładka": "coaster pad",
+    "podkladka": "coaster pad",
+    "pudełko": "box",
+    "pudelko": "box",
+    "skrzyneczka": "case box",
+    "pojemnik": "container bin",
+    "szuflada": "drawer",
+    "szufladka": "drawer",
+    "półka": "shelf",
+    "polka": "shelf",
+    "wspornik": "bracket",
+    "kątownik": "corner bracket",
+    "katownik": "corner bracket",
+    "zacisk": "clamp",
+    "ścisk": "clamp",
+    "scisk": "clamp",
+    "imadło": "vise",
+    "imadlo": "vise",
+    "klips": "clip",
+    "klamra": "buckle clip",
+    "zatrzask": "latch snap",
+    "zawias": "hinge",
+    "zamek": "lock",
+    "zasuwka": "slide bolt latch",
+    "śruba": "screw bolt",
+    "sruba": "screw bolt",
+    "nakrętka": "nut",
+    "nakretka": "nut",
+    "gwint": "thread",
+    "zębatka": "gear",
+    "zebatka": "gear",
+    "przekładnia": "gearbox",
+    "przekladnia": "gearbox",
+    "łożysko": "bearing",
+    "lozysko": "bearing",
+    "tulejka": "bushing",
+    "dystans": "spacer",
+    "obudowa": "case enclosure",
+    "osłona": "cover guard",
+    "oslona": "cover guard",
+    "pokrywka": "lid cover",
+    "wieczko": "lid",
+    "zaślepka": "end cap plug",
+    "zaslepka": "end cap plug",
+    "korek": "plug cap",
+    "zakrętka": "screw cap",
+    "zakretka": "screw cap",
+    "lejek": "funnel",
+    "miarka": "scoop",
+    "szufelka": "scoop",
+    "skrobak": "scraper",
+    "szpachelka": "scraper",
+    "nożyk": "utility knife",
+    "nozyk": "utility knife",
+    "ostrze": "blade",
+    "prowadnica": "guide",
+    "odrzutnik": "poop deflector",
+    "koszyk": "basket bin",
+    "kosz": "bin",
+    "szpula": "spool",
+    "przewijarka": "spool winder",
+    "suszarka": "dryer",
+    "silikagel": "desiccant",
+    "dysza": "nozzle",
+    "głowica": "toolhead",
+    "glowica": "toolhead",
+    "nóżki": "anti vibration feet",
+    "nozki": "anti vibration feet",
+    "doniczka": "planter pot",
+    "osłonka": "planter",
+    "wazon": "vase",
+    "lampa": "lamp",
+    "lampka": "lamp light",
+    "abażur": "lamp shade",
+    "abazur": "lamp shade",
+    "świecznik": "candle holder",
+    "swiecznik": "candle holder",
+    "ramka": "frame",
+    "zegar": "clock",
+    "zegarek": "watch stand",
+    "okulary": "glasses",
+    "portfel": "wallet",
+    "wizytownik": "business card holder",
+    "brelok": "keychain",
+    "breloczek": "keychain",
+    "klucze": "key holder",
+    "klucz": "wrench key",
+    "śrubokręt": "screwdriver",
+    "srubokret": "screwdriver",
+    "bity": "hex bit holder",
+    "wiertarka": "drill",
+    "suwmiarka": "caliper",
+    "linijka": "ruler",
+    "kątomierz": "protractor",
+    "narzędzia": "tools",
+    "narzedzia": "tools",
+    "warsztat": "workshop",
+    "biurko": "desk",
+    "kuchnia": "kitchen",
+    "łazienka": "bathroom",
+    "lazienka": "bathroom",
+    "mydelniczka": "soap dish",
+    "szczoteczka": "toothbrush holder",
+    "pasta": "toothpaste squeezer",
+    "gąbka": "sponge holder",
+    "gabka": "sponge holder",
+    "ręcznik": "towel hook",
+    "recznik": "towel hook",
+    "papier": "paper holder",
+    "słuchawki": "headphones",
+    "sluchawki": "headphones",
+    "telefon": "phone",
+    "ładowarka": "charger",
+    "ladowarka": "charger",
+    "kabel": "cable",
+    "kable": "cable",
+    "przewody": "cables",
+    "bateria": "battery",
+    "baterie": "batteries",
+    "akumulator": "battery",
+    "myszka": "mouse",
+    "klawiatura": "keyboard",
+    "kamera": "camera",
+    "głośnik": "speaker",
+    "glosnik": "speaker",
+    "pilot": "remote holder",
+    "samochód": "car",
+    "samochod": "car",
+    "auto": "car",
+    "felga": "wheel rim",
+    "silnik": "engine",
+    "rower": "bike",
+    "hulajnoga": "scooter",
+    "dron": "drone",
+    "samolot": "airplane",
+    "statek": "ship boat",
+    "łódka": "boat benchy",
+    "lodka": "boat",
+    "pociąg": "train",
+    "pociag": "train",
+    "rakieta": "rocket",
+    "kosmos": "space",
+    "satelita": "satellite",
+    "łazik": "mars rover",
+    "lazik": "mars rover",
+    "księżyc": "moon lithophane",
+    "ksiezyc": "moon",
+    "smok": "articulated dragon",
+    "dinozaur": "dinosaur",
+    "rekin": "shark",
+    "ośmiornica": "octopus",
+    "osmiornica": "octopus",
+    "żółw": "turtle",
+    "zolw": "turtle",
+    "żaba": "frog",
+    "zaba": "frog",
+    "jaszczurka": "lizard gecko",
+    "wąż": "articulated snake",
+    "waz": "snake",
+    "pająk": "spider",
+    "pajak": "spider",
+    "kot": "cat",
+    "kotek": "cute cat",
+    "pies": "dog",
+    "piesek": "dog",
+    "sowa": "owl",
+    "lis": "fox",
+    "niedźwiedź": "bear",
+    "ptak": "bird",
+    "karmnik": "bird feeder",
+    "ryba": "fish",
+    "czaszka": "skull",
+    "szkielet": "skeleton",
+    "figurka": "miniature figure",
+    "rycerz": "knight",
+    "miecz": "sword",
+    "tarcza": "shield",
+    "pistolet": "blaster toy",
+    "zabawka": "toy",
+    "gwizdek": "whistle",
+    "bączek": "spinning top",
+    "układanka": "puzzle",
+    "ukladanka": "puzzle",
+    "szachy": "chess",
+    "klocki": "bricks",
+    "ruchomy": "articulated",
+    "przegubowy": "articulated print in place",
+    "składany": "foldable",
+    "skladany": "foldable",
+    "magnetyczny": "magnetic",
+    "ścienny": "wall mount",
+    "scienny": "wall mount",
+    "narożny": "corner",
+    "obrotowy": "rotating",
+    "choinka": "christmas tree",
+    "święta": "christmas",
+    "swieta": "christmas",
+    "bombka": "christmas ornament bauble",
+    "śnieżynka": "snowflake",
+    "wielkanoc": "easter",
+    "jajko": "egg",
+    "królik": "bunny",
+    "zając": "easter bunny",
+    "dynia": "pumpkin halloween",
+    "serce": "heart",
+    "prezent": "gift box",
+    "puchar": "trophy",
+    "medal": "medal",
+    "biżuteria": "jewelry stand",
+    "bizuteria": "jewelry stand",
+    "pierścionek": "ring holder",
+    "kolczyki": "earring stand",
+}
+
+_PL_STOPWORDS = {"na", "do", "pod", "dla", "nad", "przy", "ze", "od", "po", "bez", "lub", "oraz", "w", "z", "i", "o"}
+_PL_DIACRITICS_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
+_SPACE_NASA_KEYWORDS = {
+    "nasa",
+    "apollo",
+    "rover",
+    "perseverance",
+    "curiosity",
+    "ingenuity",
+    "iss",
+    "space",
+    "kosmos",
+    "satellite",
+    "satelita",
+    "hubble",
+    "webb",
+    "jwst",
+    "artemis",
+    "orion",
+    "shuttle",
+    "mars",
+    "moon",
+    "lunar",
+    "asteroid",
+    "voyager",
+    "cassini",
+    "lander",
+    "rocket",
+    "rakieta",
+}
+
+_nasa_tree_cache: list[dict[str, Any]] | None = None
+
+
+def _bambu_headers(token: str | None = None) -> dict[str, str]:
+    h = {
+        "User-Agent": "BambuSpool/6.5",
+        "Accept": "application/json",
+    }
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return h
+
+
+def build_external_platform_links(query: str) -> list[dict[str, str]]:
+    q = quote_plus(query.strip() or "a1 mini")
+    return [
+        {"platform": "Thangs (Meta-Index 3D)", "badge": "🟣 Thangs (wszystkie portale)", "url": f"https://thangs.com/search/{q}?scope=all", "hint": "Kliknij Pobierz na stronie — BambuSpool sam rozpakuje .ZIP/.STL!"},
+        {"platform": "Thingiverse", "badge": "🔵 Thingiverse", "url": f"https://www.thingiverse.com/search?q={q}&type=things", "hint": "Kliknij Download — Strażnik Pobranych automatycznie rozpakuje paczkę .ZIP!"},
+        {"platform": "Cults3D (Darmowe)", "badge": "🟣 Cults3D Free", "url": f"https://cults3d.com/en/search?only_free=true&q={q}", "hint": "Pobierz .ZIP/.STL — BambuSpool od razu policzy wymiary i gramy!"},
+        {"platform": "MyMiniFactory", "badge": "🟢 MyMiniFactory", "url": f"https://www.myminifactory.com/search#/?{{\"searchString\":\"{q}\"}}", "hint": "Automatyczne przechwytywanie pobranych modeli do Biblioteki 3D"},
+        {"platform": "Smithsonian 3D (CC0)", "badge": "🏛️ Smithsonian CC0", "url": f"https://3d.si.edu/explore?q={q}", "hint": "Skany muzealne i kosmiczne NASA/Apollo na licencji CC0"},
+        {"platform": "GrabCAD (STEP/CAD)", "badge": "⚙️ GrabCAD", "url": f"https://grabcad.com/library?query={q}", "hint": "Modele inżynieryjne .STEP otwierane prosto w Bambu Studio"},
+        {"platform": "MakerOnline", "badge": "🟠 MakerOnline", "url": f"https://www.makeronline.com/en/model/search.html?keyword={q}", "hint": "Dodatkowa baza modeli .3MF i .STL"},
+        {"platform": "Printables Web", "badge": "🟠 Printables", "url": f"https://www.printables.com/search/models?q={q}", "hint": "Pełny katalog Printables"},
+    ]
+
+
+async def expand_query_pl_en(query: str, bilingual: bool = True) -> str | None:
+    """Translates/expands Polish 3D printing queries into English using local 190-term dictionary
+    + cached MyMemory online fallback (2.5s timeout). Returns `en_query` if different from `query`, else `None`.
+    """
+    orig = re.sub(r"\s+", " ", (query or "").strip())
+    if not bilingual or not orig or orig.startswith("http") or len(orig) < 2:
+        return None
+
+    low_orig = orig.lower()
+
+    # 1. Check SQLite translation_cache first
+    try:
+        conn = await get_db()
+        try:
+            cur = await conn.execute("SELECT en_text FROM translation_cache WHERE src_text = ? LIMIT 1", (low_orig,))
+            cached = await cur.fetchone()
+            if cached and cached["en_text"]:
+                en_cached = str(cached["en_text"]).strip()
+                return en_cached if en_cached.lower() != low_orig else None
+        finally:
+            await conn.close()
+    except Exception:
+        pass
+
+    working = low_orig
+    matched_any_dict = False
+
+    # 2. Phrase-level replacements
+    for pl_phrase, en_phrase in PL_TO_EN_PHRASES:
+        if pl_phrase in working:
+            working = working.replace(pl_phrase, en_phrase)
+            matched_any_dict = True
+
+    # 3. Token-level replacements
+    tokens = working.split()
+    out_tokens: list[str] = []
+    untranslated_pl_looking = False
+    for tok in tokens:
+        clean_tok = tok.strip(",.;:!?()[]{}\"'")
+        if not clean_tok:
+            continue
+        if clean_tok in PL_TO_EN_WORDS:
+            out_tokens.append(PL_TO_EN_WORDS[clean_tok])
+            matched_any_dict = True
+        elif clean_tok in _PL_STOPWORDS and (matched_any_dict or _PL_DIACRITICS_RE.search(low_orig)):
+            continue
+        else:
+            out_tokens.append(clean_tok)
+            if _PL_DIACRITICS_RE.search(clean_tok) or clean_tok.endswith(("nik", "arka", "acz", "ówka", "owka", "enie", "anie", "czyk")):
+                untranslated_pl_looking = True
+
+    candidate_en = " ".join(out_tokens).strip()
+
+    # 4. Online MyMemory fallback if Polish words remain untranslated
+    if untranslated_pl_looking or (_PL_DIACRITICS_RE.search(low_orig) and not matched_any_dict):
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                r = await client.get(
+                    "https://api.mymemory.translated.net/get",
+                    params={"q": orig, "langpair": "pl|en"},
+                )
+            if r.status_code == 200:
+                tr = str(((r.json().get("responseData") or {}).get("translatedText")) or "").strip()
+                if tr and "MYMEMORY WARNING" not in tr.upper() and len(tr) <= 120:
+                    candidate_en = tr
+                    matched_any_dict = True
+        except Exception as exc:
+            logger.debug("Online PL->EN fallback skipped: %s", exc)
+
+    candidate_en = re.sub(r"\s+", " ", candidate_en).strip()
+    if not matched_any_dict or not candidate_en or candidate_en.lower() == low_orig:
+        return None
+
+    # Persist into translation_cache
+    try:
+        conn = await get_db()
+        try:
+            await conn.execute(
+                "INSERT OR REPLACE INTO translation_cache (src_text, en_text) VALUES (?, ?)",
+                (low_orig, candidate_en),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+    except Exception:
+        pass
+
+    return candidate_en
+
+
+async def _enrich_makerworld_items_meta(items: list[dict[str, Any]], token: str | None) -> None:
+    """Enriches MakerWorld cards with `weight_g`, `duration_sec`, `filaments`, and `has_3mf`
+    from `model_meta_cache` + parallel `/v1/design-service/design/{id}` for up to 10 uncached cards!
+    """
+    if not items:
+        return
+
+    cache_keys = [f"mw:{it['id']}" for it in items]
+    cached_map: dict[str, dict[str, Any]] = {}
+    try:
+        conn = await get_db()
+        try:
+            placeholders = ",".join("?" for _ in cache_keys)
+            cur = await conn.execute(
+                f"SELECT * FROM model_meta_cache WHERE cache_key IN ({placeholders})",
+                cache_keys,
+            )
+            for r in await cur.fetchall():
+                cached_map[str(r["cache_key"])] = dict(r)
+        finally:
+            await conn.close()
+    except Exception:
+        pass
+
+    uncached: list[dict[str, Any]] = []
+    for it in items:
+        ck = f"mw:{it['id']}"
+        c_row = cached_map.get(ck)
+        if c_row is not None:
+            it["weight_g"] = round(float(c_row.get("weight_g") or 0.0), 1)
+            it["duration_sec"] = int(c_row.get("duration_sec") or 0)
+            it["has_3mf"] = bool(c_row.get("has_3mf"))
+            try:
+                it["filaments"] = json.loads(c_row.get("filaments_json") or "[]")
+            except Exception:
+                it["filaments"] = []
+        elif float(it.get("weight_g") or 0.0) <= 0:
+            uncached.append(it)
+
+    to_fetch = uncached[:10]
+    if not to_fetch:
+        return
+
+    sem = asyncio.Semaphore(5)
+    new_cache_rows: list[tuple[str, float, int, str, int]] = []
+
+    async with httpx.AsyncClient(timeout=2.5, follow_redirects=True) as client:
+        async def _fetch_one(card: dict[str, Any]) -> None:
+            did = card["id"]
+            async with sem:
+                try:
+                    resp = await client.get(
+                        f"https://api.bambulab.com/v1/design-service/design/{did}",
+                        headers=_bambu_headers(token),
+                    )
+                    if resp.status_code != 200:
+                        return
+                    d = resp.json()
+                    insts = d.get("instances") or []
+                    if not insts:
+                        new_cache_rows.append((f"mw:{did}", 0.0, 0, "[]", 0))
+                        return
+                    inst0 = insts[0]
+                    wg = round(float(inst0.get("weight") or 0.0), 1)
+                    dsec = int(float(inst0.get("prediction") or 0))
+                    fils = [
+                        {
+                            "type": str(f.get("type") or "PLA").strip(),
+                            "color": hex6(f.get("color") or "#00AE42"),
+                            "grams": round(float(f.get("usedG") or 0.0), 1),
+                        }
+                        for f in (inst0.get("instanceFilaments") or [])
+                    ]
+                    card["weight_g"] = wg
+                    card["duration_sec"] = dsec
+                    card["has_3mf"] = True
+                    card["filaments"] = fils
+                    new_cache_rows.append((f"mw:{did}", wg, dsec, json.dumps(fils, ensure_ascii=False), 1))
+                except Exception:
+                    return
+
+        await asyncio.gather(*[_fetch_one(c) for c in to_fetch])
+
+    if new_cache_rows:
+        try:
+            conn = await get_db()
+            try:
+                await conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO model_meta_cache (cache_key, weight_g, duration_sec, filaments_json, has_3mf, updated_at)
+                    VALUES (?, ?, ?, ?, ?, datetime('now'))
+                    """,
+                    new_cache_rows,
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception:
+            pass
+
+
+async def search_makerworld(
+    query: str,
+    token: str | None,
+    limit: int = 28,
+    offset: int = 0,
+    sort: str = "smart",
+    only_3mf: bool = False,
+    enrich_meta: bool = True,
+) -> list[dict[str, Any]]:
+    url = "https://api.bambulab.com/v1/search-service/select/design2"
+    params: dict[str, Any] = {"keyword": query, "limit": limit, "offset": max(0, offset)}
+    order_map = {
+        "downloads": "downloadCount",
+        "likes": "likeCount",
+        "prints": "printCount",
+        "makes": "printCount",
+        "newest": "pubTime",
+        "hot": "hotScore",
+    }
+    if sort in order_map:
+        params["orderBy"] = order_map[sort]
+    elif query == "":
+        params["orderBy"] = "hotScore"
+    if only_3mf:
+        params["isPrintable"] = "true"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(url, params=params, headers=_bambu_headers(token))
+        if resp.status_code != 200:
+            return []
+        hits = resp.json().get("hits") or []
+        out: list[dict[str, Any]] = []
+        for h in hits:
+            did = h.get("id")
+            if not did:
+                continue
+            creator = (h.get("designCreator") or {}).get("name") or h.get("creatorName") or "MakerWorld"
+            has_inst = bool(h.get("instances") or h.get("has3mf", True))
+            out.append(
+                {
+                    "platform": "makerworld",
+                    "platform_label": "MakerWorld",
+                    "id": str(did),
+                    "title": h.get("title") or f"Model #{did}",
+                    "author": creator,
+                    "thumbnail_url": h.get("cover") or "",
+                    "likes": int(h.get("likeCount") or 0),
+                    "downloads": int(h.get("downloadCount") or 0),
+                    "prints_count": int(h.get("printCount") or 0),
+                    "weight_g": round(float(h.get("weight") or 0.0), 1),
+                    "duration_sec": int(float(h.get("prediction") or 0)),
+                    "has_3mf": has_inst,
+                    "web_url": f"https://makerworld.com/en/models/{did}",
+                    "can_inspect": True,
+                }
+            )
+        if enrich_meta and out:
+            await _enrich_makerworld_items_meta(out, token)
+        return out
+    except Exception as exc:
+        logger.debug("MakerWorld search error: %s", exc)
+        return []
+
+
+async def search_printables(
+    query: str,
+    limit: int = 28,
+    offset: int = 0,
+    sort: str = "smart",
+) -> list[dict[str, Any]]:
+    ordering_map = {
+        "smart": "best_match",
+        "downloads": "popular",
+        "likes": "popular",
+        "newest": "latest",
+        "rating": "rating",
+        "prints": "makes_count",
+        "makes": "makes_count",
+    }
+    ordering = ordering_map.get(sort, "best_match")
+
+    rich_gql = {
+        "query": f"""
+        query SearchModels($q: String!, $limit: Int!, $offset: Int!) {{
+          result: searchPrints2(query: $q, limit: $limit, offset: $offset, ordering: {ordering}, paid: free) {{
+            items {{
+              id
+              name
+              slug
+              likesCount
+              downloadCount
+              makesCount
+              ratingAvg
+              weight
+              printDuration
+              hasModel
+              image {{ filePath }}
+              user {{ publicUsername }}
+            }}
+          }}
+        }}
+        """,
+        "variables": {"q": query, "limit": limit, "offset": max(0, offset)},
+    }
+    fallback_gql = {
+        "query": """
+        query SearchModelsFallback($q: String!, $limit: Int!, $offset: Int!) {
+          result: searchPrints2(query: $q, limit: $limit, offset: $offset) {
+            items {
+              id
+              name
+              slug
+              likesCount
+              downloadCount
+              image { filePath }
+              user { publicUsername }
+            }
+          }
+        }
+        """,
+        "variables": {"q": query, "limit": limit, "offset": max(0, offset)},
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                "https://api.printables.com/graphql/",
+                json=rich_gql,
+                headers={"User-Agent": _BROWSER_UA},
+            )
+            body = resp.json() if resp.status_code == 200 else {}
+            if resp.status_code != 200 or body.get("errors"):
+                resp = await client.post(
+                    "https://api.printables.com/graphql/",
+                    json=fallback_gql,
+                    headers={"User-Agent": _BROWSER_UA},
+                )
+                body = resp.json() if resp.status_code == 200 else {}
+
+        items = (((body.get("data") or {}).get("result") or {}).get("items")) or []
+        out: list[dict[str, Any]] = []
+        for it in items:
+            pid = str(it.get("id") or "")
+            if not pid:
+                continue
+            fp = ((it.get("image") or {}).get("filePath") or "").lstrip("/")
+            thumb = f"https://media.printables.com/{fp}" if fp else ""
+            slug = it.get("slug") or "model"
+            try:
+                wg = round(float(it.get("weight") or 0.0), 1)
+            except (ValueError, TypeError):
+                wg = 0.0
+            try:
+                # Printables `printDuration` is reported in hours (e.g. "2.45")
+                dur_hours = float(it.get("printDuration") or 0.0)
+                dsec = int(round(dur_hours * 3600)) if dur_hours > 0 else 0
+            except (ValueError, TypeError):
+                dsec = 0
+            try:
+                rating = round(float(it.get("ratingAvg") or 0.0), 2)
+            except (ValueError, TypeError):
+                rating = 0.0
+
+            out.append(
+                {
+                    "platform": "printables",
+                    "platform_label": "Printables",
+                    "id": pid,
+                    "title": it.get("name") or f"Printables #{pid}",
+                    "author": (it.get("user") or {}).get("publicUsername") or "Printables",
+                    "thumbnail_url": thumb,
+                    "likes": int(it.get("likesCount") or 0),
+                    "downloads": int(it.get("downloadCount") or 0),
+                    "prints_count": int(it.get("makesCount") or 0),
+                    "makes_count": int(it.get("makesCount") or 0),
+                    "rating": rating,
+                    "weight_g": wg,
+                    "duration_sec": dsec,
+                    "has_3mf": False,
+                    "web_url": f"https://www.printables.com/model/{pid}-{slug}",
+                    "can_inspect": True,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Printables search error: %s", exc)
+        return []
+
+
+async def search_thangs(query: str, page: int = 1, page_size: int = 25) -> list[dict[str, Any]]:
+    """Searches Thangs v3 Meta-Index across free 3D models."""
+    url = "https://thangs.com/api/models/v3/search-by-text"
+    params = {
+        "searchTerm": query,
+        "scope": "all",
+        "page": max(0, page - 1),
+        "pageSize": min(30, max(5, page_size)),
+        "freeModels": "true",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(url, params=params, headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"})
+        if resp.status_code != 200:
+            return []
+        data = resp.json()
+        results = data.get("results") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        out: list[dict[str, Any]] = []
+        for r in (results or []):
+            if not isinstance(r, dict):
+                continue
+            mid = str(r.get("modelId") or r.get("id") or "")
+            if not mid:
+                continue
+            domain = str(r.get("domain") or "Thangs").strip()
+            thumbs = r.get("thumbnails") or []
+            thumb = str(r.get("thumbnailUrl") or (thumbs[0] if thumbs else "") or "")
+            ftypes = [str(ft).lower() for ft in (r.get("fileTypes") or [])]
+            is_native_thangs = domain.lower() == "thangs"
+            web_u = str(r.get("modelPageUrl") or r.get("attributionUrl") or f"https://thangs.com/m/{mid}")
+            dl_u = str(r.get("downloadUrl") or "")
+            out.append(
+                {
+                    "platform": "thangs",
+                    "platform_label": "Thangs" if is_native_thangs else f"Thangs • {domain}",
+                    "id": mid,
+                    "title": r.get("name") or r.get("modelTitle") or f"Thangs #{mid}",
+                    "author": r.get("ownerUsername") or domain,
+                    "thumbnail_url": thumb,
+                    "likes": int(r.get("likesCount") or r.get("nLikes") or 0),
+                    "downloads": int(r.get("downloadCount") or r.get("nDownloads") or 0),
+                    "weight_g": 0.0,
+                    "duration_sec": 0,
+                    "has_3mf": "3mf" in ftypes,
+                    "download_url": dl_u if dl_u.startswith("http") else "",
+                    "web_url": web_u,
+                    "can_inspect": is_native_thangs,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Thangs search error: %s", exc)
+        return []
+
+
+async def inspect_thangs_model(model_id: str | int) -> dict[str, Any]:
+    """Queries `https://thangs.com/api/models/{model_id}` for model metadata and `parts` file list."""
+    url = f"https://thangs.com/api/models/{model_id}"
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        resp = await client.get(url, headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"})
+        resp.raise_for_status()
+        m = resp.json()
+
+    parts_out: list[dict[str, Any]] = []
+    for idx, p in enumerate(m.get("parts") or []):
+        if not isinstance(p, dict):
+            continue
+        pname = str(p.get("originalFileName") or p.get("name") or f"part_{idx + 1}.stl")
+        size_b = float(p.get("size") or 0.0)
+        dl_url = str(p.get("downloadUrl") or "")
+        parts_out.append(
+            {
+                "part_id": str(p.get("partIdentifier") or idx),
+                "name": pname,
+                "filename": Path(pname).name,
+                "size_mb": round(size_b / (1024 * 1024), 2) if size_b > 0 else 0.0,
+                "thumbnail_url": p.get("thumbnailUrl") or "",
+                "download_url": dl_url if dl_url.startswith("http") else "",
+            }
+        )
+
+    owner = m.get("owner")
+    author = owner.get("username") if isinstance(owner, dict) else str(owner or "Thangs")
+    attachments = m.get("attachments") or []
+    cover = ""
+    if isinstance(m.get("image"), str):
+        cover = m["image"]
+    elif attachments and isinstance(attachments[0], dict):
+        cover = str(attachments[0].get("imageUrl") or attachments[0].get("thumbnailUrl") or "")
+    elif parts_out and parts_out[0].get("thumbnail_url"):
+        cover = parts_out[0]["thumbnail_url"]
+
+    return {
+        "platform": "thangs",
+        "id": str(m.get("id") or model_id),
+        "title": m.get("name") or f"Thangs #{model_id}",
+        "description": (m.get("description") or "")[:600],
+        "author": author,
+        "cover_url": cover,
+        "likes": int(m.get("likesCount") or 0),
+        "downloads": int(m.get("downloadCount") or 0),
+        "weight_g": round(float(m.get("weight") or 0.0), 1),
+        "web_url": f"https://thangs.com/m/{model_id}",
+        "parts": parts_out[:50],
+        "files": parts_out[:50],
+    }
+
+
+async def search_myminifactory(query: str, page: int = 1, sort: str = "smart") -> list[dict[str, Any]]:
+    """Searches MyMiniFactory free 3D printable objects."""
+    mmf_sort = "date" if sort == "newest" else "popularity"
+    url = "https://www.myminifactory.com/search/fetch_search"
+    params = {
+        "query": query,
+        "page": max(1, page),
+        "only_free": 1,
+        "price": "free",
+        "sort": mmf_sort,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(
+                url,
+                params=params,
+                headers={
+                    "User-Agent": _BROWSER_UA,
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+            )
+        if resp.status_code != 200:
+            return []
+        data = resp.json()
+        raw_items = data.get("objectResults") or data.get("items") or []
+        out: list[dict[str, Any]] = []
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            price_obj = it.get("price")
+            if isinstance(price_obj, dict):
+                try:
+                    if float(price_obj.get("value") or 0.0) > 0.001:
+                        continue
+                except (ValueError, TypeError):
+                    pass
+            oid = str(it.get("id") or "")
+            if not oid:
+                continue
+            abs_u = str(it.get("absolute_url") or "").strip()
+            slug = str(it.get("url") or "").strip()
+            if abs_u.startswith("http"):
+                web_u = abs_u
+            elif abs_u.startswith("/"):
+                web_u = f"https://www.myminifactory.com{abs_u}"
+            elif slug:
+                web_u = f"https://www.myminifactory.com/object/3d-print-{slug}"
+            else:
+                web_u = f"https://www.myminifactory.com/object/{oid}"
+            views = int(it.get("visits") or 0)
+            likes = int(it.get("likes") or max(0, views // 25))
+            out.append(
+                {
+                    "platform": "myminifactory",
+                    "platform_label": "MyMiniFactory",
+                    "id": oid,
+                    "title": it.get("name") or f"MyMiniFactory #{oid}",
+                    "author": it.get("user_name") or it.get("user_username") or "MyMiniFactory",
+                    "thumbnail_url": str(it.get("obj_img") or it.get("obj_original_img") or "").replace("\\/", "/"),
+                    "likes": likes,
+                    "downloads": views,
+                    "weight_g": 0.0,
+                    "duration_sec": 0,
+                    "has_3mf": False,
+                    "web_url": web_u,
+                    "can_inspect": False,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("MyMiniFactory search error: %s", exc)
+        return []
+
+
+async def _search_nasa_3d_resources(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Searches official `nasa/NASA-3D-Resources` GitHub tree when query touches aerospace/NASA topics."""
+    global _nasa_tree_cache
+    q_words = {w.lower() for w in re.split(r"\W+", query) if len(w) >= 3}
+    if not (q_words & _SPACE_NASA_KEYWORDS):
+        return []
+
+    if _nasa_tree_cache is None:
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                r = await client.get(
+                    "https://api.github.com/repos/nasa/NASA-3D-Resources/git/trees/master?recursive=1",
+                    headers={"User-Agent": "BambuSpool/6.5", "Accept": "application/vnd.github+json"},
+                )
+            if r.status_code == 200:
+                _nasa_tree_cache = [
+                    n for n in (r.json().get("tree") or [])
+                    if isinstance(n, dict)
+                    and n.get("type") == "blob"
+                    and Path(str(n.get("path") or "")).suffix.lower() in {".stl", ".3mf", ".obj"}
+                ]
+            else:
+                _nasa_tree_cache = []
+        except Exception:
+            _nasa_tree_cache = []
+
+    if not _nasa_tree_cache:
+        return []
+
+    search_terms = [w for w in q_words if w not in {"nasa", "space", "kosmos"}] or ["apollo", "iss", "rover"]
+    matched: list[dict[str, Any]] = []
+    for node in _nasa_tree_cache:
+        p_str = str(node.get("path") or "")
+        p_low = p_str.lower()
+        if any(term in p_low for term in search_terms):
+            enc = "/".join(quote_plus(seg) for seg in p_str.split("/"))
+            raw_url = f"https://raw.githubusercontent.com/nasa/NASA-3D-Resources/master/{enc}"
+            fname = Path(p_str).name
+            pretty = Path(p_str).stem.replace("_", " ").replace("-", " ")
+            matched.append(
+                {
+                    "platform": "github",
+                    "platform_label": "NASA 3D Official",
+                    "id": f"nasa:{p_str}",
+                    "title": f"🚀 NASA 3D: {pretty}",
+                    "author": "NASA",
+                    "thumbnail_url": "https://avatars.githubusercontent.com/u/848102?v=4",
+                    "likes": 450,
+                    "downloads": 1200,
+                    "weight_g": 0.0,
+                    "duration_sec": 0,
+                    "has_3mf": fname.lower().endswith(".3mf"),
+                    "download_url": raw_url,
+                    "filename": fname,
+                    "web_url": f"https://github.com/nasa/NASA-3D-Resources/blob/master/{p_str}",
+                    "can_inspect": False,
+                }
+            )
+            if len(matched) >= limit:
+                break
+    return matched
+
+
+async def search_github_3d_repos(
+    query: str,
+    limit: int = 18,
+    page: int = 1,
+    sort: str = "smart",
+) -> list[dict[str, Any]]:
+    """Searches GitHub open-source 3D printing repositories + official NASA 3D models for aerospace queries."""
+    q_clean = query.strip()
+    gh_q = f"{q_clean} (stl OR 3mf OR 3d-printing)"
+    gh_sort = "updated" if sort == "newest" else "stars"
+
+    nasa_task = _search_nasa_3d_resources(q_clean, limit=6) if page == 1 else asyncio.sleep(0, result=[])
+
+    async def _fetch_repos() -> list[dict[str, Any]]:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    "https://api.github.com/search/repositories",
+                    params={"q": gh_q, "sort": gh_sort, "per_page": limit, "page": max(1, page)},
+                    headers={"User-Agent": "BambuSpool/6.5", "Accept": "application/vnd.github+json"},
+                )
+            if resp.status_code != 200:
+                return []
+            items = resp.json().get("items") or []
+            out = []
+            for it in items:
+                full_name = it.get("full_name") or ""
+                if not full_name:
+                    continue
+                owner = (it.get("owner") or {}).get("login") or "GitHub"
+                avatar = (it.get("owner") or {}).get("avatar_url") or ""
+                desc = (it.get("description") or "").strip()
+                title = it.get("name") or full_name
+                if desc:
+                    title = f"{title} — {desc[:65]}"
+                out.append(
+                    {
+                        "platform": "github",
+                        "platform_label": "GitHub 3D / CAD",
+                        "id": full_name,
+                        "title": title,
+                        "author": owner,
+                        "thumbnail_url": avatar,
+                        "likes": int(it.get("stargazers_count") or 0),
+                        "downloads": int(it.get("forks_count") or 0),
+                        "weight_g": 0.0,
+                        "duration_sec": 0,
+                        "has_3mf": "3mf" in desc.lower(),
+                        "web_url": it.get("html_url") or f"https://github.com/{full_name}",
+                        "can_inspect": True,
+                    }
+                )
+            return out
+        except Exception as exc:
+            logger.debug("GitHub 3D search error: %s", exc)
+            return []
+
+    nasa_items, repo_items = await asyncio.gather(nasa_task, _fetch_repos())
+    return [*nasa_items, *repo_items]
+
+
+async def search_smithsonian_3d(query: str, page: int = 1, rows: int = 16) -> list[dict[str, Any]]:
+    """Searches Smithsonian Open Access 3D API (`3d-api.si.edu`) for CC0 `.stl` / `.zip` 3D scans!"""
+    url = "https://3d-api.si.edu/api/v1.0/content/file/search"
+    params = {
+        "q": query.strip(),
+        "model_type": "stl",
+        "rows": rows,
+        "start": max(0, (page - 1) * rows),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(url, params=params, headers={"User-Agent": _BROWSER_UA})
+        if resp.status_code != 200:
+            return []
+        raw_rows = resp.json().get("rows") or []
+        out: list[dict[str, Any]] = []
+        seen_pkgs: set[str] = set()
+        for idx, r in enumerate(raw_rows):
+            if not isinstance(r, dict):
+                continue
+            content = r.get("content") or {}
+            dl_uri = str(content.get("uri") or "").strip()
+            if not dl_uri.startswith("http"):
+                continue
+            model_pkg = str(content.get("model_url") or "")
+            uuid = model_pkg.split(":", 1)[1] if ":" in model_pkg else f"si_{page}_{idx}"
+            if uuid in seen_pkgs:
+                continue
+            seen_pkgs.add(uuid)
+            title = str(r.get("title") or f"Smithsonian 3D #{uuid[:8]}").strip()
+            fsize_mb = round(float(content.get("file_size") or 0.0) / (1024 * 1024), 2)
+            fname = Path(urlparse(dl_uri).path).name or f"smithsonian_{uuid[:8]}.zip"
+            thumb_u = (
+                f"https://3d-api.si.edu/content/document/{model_pkg}/resources/{uuid}-image-thumb.jpg"
+                if model_pkg.startswith("3d_package:")
+                else ""
+            )
+            out.append(
+                {
+                    "platform": "smithsonian",
+                    "platform_label": "Smithsonian 3D (CC0)",
+                    "id": uuid,
+                    "title": title,
+                    "author": "Smithsonian Institution (CC0)",
+                    "thumbnail_url": thumb_u,
+                    "likes": 100,
+                    "downloads": 250,
+                    "weight_g": 0.0,
+                    "duration_sec": 0,
+                    "size_mb": fsize_mb,
+                    "has_3mf": False,
+                    "download_url": dl_uri,
+                    "filename": fname,
+                    "web_url": f"https://3d.si.edu/object/3d/{uuid}",
+                    "can_inspect": False,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Smithsonian 3D search error: %s", exc)
+        return []
+
+
+async def search_thingiverse_official(query: str, api_token: str, page: int = 1, per_page: int = 20) -> list[dict[str, Any]]:
+    """Optional official Thingiverse REST API search when user supplies `thingiverse_api_token`."""
+    tok = (api_token or "").strip()
+    if not tok:
+        return []
+    url = f"https://api.thingiverse.com/search/{quote_plus(query)}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(
+                url,
+                params={"type": "things", "page": max(1, page), "per_page": per_page},
+                headers={"Authorization": f"Bearer {tok}", "User-Agent": "BambuSpool/6.5"},
+            )
+        if resp.status_code != 200:
+            return []
+        hits = resp.json().get("hits") or []
+        out: list[dict[str, Any]] = []
+        for h in hits:
+            if not isinstance(h, dict) or not h.get("id"):
+                continue
+            tid = str(h["id"])
+            out.append(
+                {
+                    "platform": "thingiverse",
+                    "platform_label": "Thingiverse",
+                    "id": tid,
+                    "title": h.get("name") or f"Thing #{tid}",
+                    "author": (h.get("creator") or {}).get("name") or "Thingiverse",
+                    "thumbnail_url": h.get("preview_image") or h.get("thumbnail") or "",
+                    "likes": int(h.get("like_count") or 0),
+                    "downloads": int(h.get("download_count") or h.get("collect_count") or 0),
+                    "weight_g": 0.0,
+                    "duration_sec": 0,
+                    "has_3mf": False,
+                    "web_url": h.get("public_url") or f"https://www.thingiverse.com/thing:{tid}",
+                    "can_inspect": False,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Thingiverse official API search skipped: %s", exc)
+        return []
+
+
+def _sync_unified_model_card_fields(item: dict[str, Any]) -> None:
+    """Populate unified metric/spool aliases so PC UI, Android APK, Bookmarks, and Print Queue all read exact metadata."""
+    wg = round(float(item.get("weight_g") or item.get("weight_grams") or item.get("grams") or 0.0), 1)
+    dsec = int(item.get("duration_sec") or 0)
+    dmin = int(item.get("duration_min") or (round(dsec / 60.0) if dsec > 0 else 0))
+    item["weight_g"] = wg
+    item["weight_grams"] = wg
+    item["grams"] = wg
+    item["duration_sec"] = dsec if dsec > 0 else (dmin * 60 if dmin > 0 else 0)
+    item["duration_min"] = dmin
+    item["print_minutes"] = dmin
+    item["minutes"] = dmin
+    lbl = str(item.get("matched_spool_label") or item.get("matched_spool") or "")
+    item["matched_spool_label"] = lbl
+    item["matched_spool"] = lbl
+    item["spool_match_label"] = lbl
+    item["enough_filament"] = item.get("spool_match_status") != "insufficient"
+
+
+def match_model_against_spools(
+    item: dict[str, Any],
+    spools: list[dict[str, Any]],
+    default_cost_kg: float = 60.0,
+    energy_rate_kwh: float = 1.15,
+    avg_watts: float = 95.0,
+) -> None:
+    """Mutates `item` in-place with `spool_match_status` ('ready' | 'other_color' | 'insufficient' | 'unknown'),
+    `estimated_cost_pln`, `matched_spool_label`, and unified PC/Android metric aliases.
+    """
+    wg = float(item.get("weight_g") or item.get("weight_grams") or item.get("grams") or 0.0)
+    dsec = int(item.get("duration_sec") or 0)
+    fils = item.get("filaments") if isinstance(item.get("filaments"), list) else []
+    item["duration_min"] = int(round(dsec / 60.0)) if dsec > 0 else int(item.get("duration_min") or 0)
+
+    if wg <= 0 and not fils:
+        item["spool_match_status"] = "unknown"
+        item["estimated_cost_pln"] = None
+        item["matched_spool_label"] = ""
+        _sync_unified_model_card_fields(item)
+        return
+
+    if not spools:
+        en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
+        fil_pln = round((wg / 1000.0) * default_cost_kg, 2) if wg > 0 else 0.0
+        item["spool_match_status"] = "insufficient" if wg > 0 else "unknown"
+        item["estimated_cost_pln"] = round(fil_pln + en_pln, 2)
+        item["matched_spool_label"] = ""
+        _sync_unified_model_card_fields(item)
+        return
+
+    if fils:
+        all_enough = True
+        all_color_close = True
+        fil_cost = 0.0
+        primary_label = ""
+        for f in fils:
+            fg = float(f.get("grams") or 0.0)
+            want_mat = str(f.get("type") or "PLA").upper().split()[0]
+            want_col = str(f.get("color") or "")
+            mat_spools = [
+                sp for sp in spools
+                if (sp.get("material") or "").upper().split()[0] == want_mat
+                and float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0)) >= max(1.0, fg)
+            ]
+            if not mat_spools:
+                all_enough = False
+                fil_cost += (fg / 1000.0) * default_cost_kg
+                continue
+            best_sp = min(
+                mat_spools,
+                key=lambda sp: (
+                    color_distance(sp.get("hex") or "#FFFFFF", want_col) if want_col else 0.0
+                ) - (12.0 if sp.get("assigned_slots") else 0.0),
+            )
+            dist = color_distance(best_sp.get("hex") or "#FFFFFF", want_col) if want_col else 0.0
+            if want_col and dist > 85.0:
+                all_color_close = False
+            rate = float(best_sp.get("effective_cost_per_kg") or default_cost_kg)
+            fil_cost += (fg / 1000.0) * rate
+            if not primary_label:
+                avail = float(best_sp.get("free_after_queue_g", best_sp.get("remaining_g") or 0.0))
+                primary_label = f"{best_sp['brand']} {best_sp['material']} {best_sp['color_name']} ({avail:.0f}g)".strip()
+
+        en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
+        item["estimated_cost_pln"] = round(fil_cost + en_pln, 2)
+        item["matched_spool_label"] = primary_label
+        item["spool_match_status"] = (
+            "insufficient" if not all_enough else ("ready" if all_color_close else "other_color")
+        )
+        _sync_unified_model_card_fields(item)
+        return
+
+    # Single weight_g known without explicit color requirement (e.g. Printables)
+    suff_spools = [
+        sp for sp in spools
+        if float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0)) >= wg
+    ]
+    if not suff_spools:
+        en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
+        item["spool_match_status"] = "insufficient"
+        item["estimated_cost_pln"] = round((wg / 1000.0) * default_cost_kg + en_pln, 2)
+        item["matched_spool_label"] = ""
+        _sync_unified_model_card_fields(item)
+        return
+
+    # Prefer AMS-mounted PLA/PETG spool
+    best_sp = sorted(
+        suff_spools,
+        key=lambda sp: (
+            0 if sp.get("assigned_slots") else 1,
+            0 if (sp.get("material") or "").upper() == "PLA" else 1,
+            -float(sp.get("remaining_g") or 0.0),
+        ),
+    )[0]
+    rate = float(best_sp.get("effective_cost_per_kg") or default_cost_kg)
+    en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
+    avail = float(best_sp.get("free_after_queue_g", best_sp.get("remaining_g") or 0.0))
+    item["spool_match_status"] = "ready"
+    item["estimated_cost_pln"] = round((wg / 1000.0) * rate + en_pln, 2)
+    item["matched_spool_label"] = f"{best_sp['brand']} {best_sp['material']} {best_sp['color_name']} ({avail:.0f}g)".strip()
+    _sync_unified_model_card_fields(item)
+
+
+def _compute_smart_score(item: dict[str, Any], rank_idx: int) -> float:
+    dl = max(0, int(item.get("downloads") or 0))
+    lk = max(0, int(item.get("likes") or 0))
+    pop = math.log1p(dl) * 11.0 + math.log1p(lk) * 9.5
+    rel_bonus = max(0.0, 55.0 - rank_idx * 1.8)
+    b_3mf = 14.0 if item.get("has_3mf") else 0.0
+    b_spool = 12.0 if item.get("spool_match_status") == "ready" else (6.0 if item.get("spool_match_status") == "other_color" else 0.0)
+    return round(pop + rel_bonus + b_3mf + b_spool, 2)
+
+
+async def _run_engines_for_single_query(
+    q_text: str,
+    enabled_platforms: set[str],
+    bambu_token: str | None,
+    page: int,
+    per_source: int,
+    sort: str,
+    only_3mf: bool,
+    thingiverse_token: str,
+    enrich_mw: bool = True,
+) -> dict[str, list[dict[str, Any]]]:
+    offset = (page - 1) * per_source
+    coros: dict[str, Any] = {}
+
+    if "makerworld" in enabled_platforms:
+        coros["makerworld"] = search_makerworld(
+            q_text, bambu_token, limit=per_source, offset=offset, sort=sort, only_3mf=only_3mf, enrich_meta=enrich_mw
+        )
+    if "printables" in enabled_platforms:
+        coros["printables"] = search_printables(q_text, limit=per_source, offset=offset, sort=sort)
+    if "thangs" in enabled_platforms:
+        coros["thangs"] = search_thangs(q_text, page=page, page_size=min(25, per_source))
+    if "myminifactory" in enabled_platforms:
+        coros["myminifactory"] = search_myminifactory(q_text, page=page, sort=sort)
+    if "github" in enabled_platforms:
+        coros["github"] = search_github_3d_repos(q_text, limit=min(18, per_source), page=page, sort=sort)
+    if "smithsonian" in enabled_platforms:
+        coros["smithsonian"] = search_smithsonian_3d(q_text, page=page, rows=16)
+    if "thingiverse" in enabled_platforms and thingiverse_token:
+        coros["thingiverse"] = search_thingiverse_official(q_text, thingiverse_token, page=page, per_page=20)
+
+    keys = list(coros.keys())
+    results = await asyncio.gather(*[coros[k] for k in keys], return_exceptions=True)
+    by_plat: dict[str, list[dict[str, Any]]] = {}
+    for k, res in zip(keys, results):
+        by_plat[k] = res if isinstance(res, list) else []
+    return by_plat
+
+
+async def search_all_3d_platforms(
+    query: str,
+    bambu_token: str | None,
+    platform_filter: str = "all",
+    page: int = 1,
+    per_source: int = 28,
+    sort: str = "smart",
+    only_3mf: bool = False,
+    only_my_spools: bool = False,
+    max_grams: float = 0.0,
+    max_minutes: int = 0,
+    bilingual: bool = True,
+    spools: list[dict[str, Any]] | None = None,
+    bookmarked_keys: set[tuple[str, str]] | None = None,
+    default_cost_kg: float = 60.0,
+    energy_rate_kwh: float = 1.15,
+    avg_watts: float = 95.0,
+    thingiverse_token: str = "",
+) -> dict[str, Any]:
+    orig_q = (query or "").strip() or "a1 mini"
+    page = max(1, int(page or 1))
+
+    mw_match = re.search(r"makerworld\.com/(?:[a-z-]+/)?models/(\d+)", orig_q, re.IGNORECASE)
+    pr_match = re.search(r"printables\.com/model/(\d+)", orig_q, re.IGNORECASE)
+    gh_match = re.search(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", orig_q, re.IGNORECASE)
+
+    all_six = {"makerworld", "printables", "thangs", "myminifactory", "github", "smithsonian"}
+    if thingiverse_token:
+        all_six.add("thingiverse")
+
+    pf_clean = (platform_filter or "all").strip().lower()
+    if pf_clean in ("all", ""):
+        enabled_platforms = set(all_six)
+    else:
+        requested = {p.strip() for p in pf_clean.split(",") if p.strip()}
+        enabled_platforms = requested & (all_six | {"thingiverse"})
+        if not enabled_platforms:
+            enabled_platforms = set(all_six)
+
+    en_q: str | None = None
+    if bilingual and not (mw_match or pr_match or gh_match):
+        en_q = await expand_query_pl_en(orig_q, bilingual=True)
+
+    primary_q = (
+        mw_match.group(1) if mw_match else (pr_match.group(1) if pr_match else (gh_match.group(1) if gh_match else (en_q or orig_q)))
+    )
+
+    if en_q and en_q.lower() != orig_q.lower():
+        # Search in parallel for English expanded query (full budget) + original Polish query (secondary budget)
+        en_task = _run_engines_for_single_query(
+            en_q, enabled_platforms, bambu_token, page, per_source, sort, only_3mf, thingiverse_token, enrich_mw=True
+        )
+        pl_task = _run_engines_for_single_query(
+            orig_q,
+            enabled_platforms & {"makerworld", "printables", "thangs"},
+            bambu_token,
+            page,
+            max(10, per_source // 2),
+            sort,
+            only_3mf,
+            thingiverse_token,
+            enrich_mw=False,
+        )
+        by_plat_en, by_plat_pl = await asyncio.gather(en_task, pl_task)
+        by_plat: dict[str, list[dict[str, Any]]] = {}
+        for plat in enabled_platforms:
+            merged_list: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for src_list in (by_plat_en.get(plat) or [], by_plat_pl.get(plat) or []):
+                for item in src_list:
+                    iid = str(item.get("id") or "")
+                    if iid and iid not in seen_ids:
+                        seen_ids.add(iid)
+                        merged_list.append(item)
+            by_plat[plat] = merged_list
+        if "makerworld" in by_plat and by_plat["makerworld"]:
+            await _enrich_makerworld_items_meta(by_plat["makerworld"][:12], bambu_token)
+    else:
+        by_plat = await _run_engines_for_single_query(
+            primary_q, enabled_platforms, bambu_token, page, per_source, sort, only_3mf, thingiverse_token, enrich_mw=True
+        )
+
+    spools_list = spools or []
+    bm_set = bookmarked_keys or set()
+    raw_source_counts = {k: len(v) for k, v in by_plat.items()}
+    any_full_page = any(
+        len(by_plat.get(k) or []) >= (14 if k in ("smithsonian", "github") else 18)
+        for k in by_plat
+    )
+
+    # Enrich & filter items per platform
+    filtered_by_plat: dict[str, list[dict[str, Any]]] = {}
+    for plat, plist in by_plat.items():
+        kept: list[dict[str, Any]] = []
+        for idx, item in enumerate(plist):
+            match_model_against_spools(
+                item,
+                spools_list,
+                default_cost_kg=default_cost_kg,
+                energy_rate_kwh=energy_rate_kwh,
+                avg_watts=avg_watts,
+            )
+            item["is_bookmarked"] = (str(item.get("platform")), str(item.get("id"))) in bm_set
+            item["smart_score"] = _compute_smart_score(item, idx)
+
+            if only_3mf and not item.get("has_3mf"):
+                continue
+            if only_my_spools and item.get("spool_match_status") not in ("ready", "other_color"):
+                continue
+            if max_grams > 0:
+                wg = float(item.get("weight_g") or 0.0)
+                if wg <= 0 or wg > max_grams:
+                    continue
+            if max_minutes > 0:
+                dsec = int(item.get("duration_sec") or 0)
+                if dsec <= 0 or dsec > max_minutes * 60:
+                    continue
+            kept.append(item)
+
+        if sort == "smart":
+            kept.sort(key=lambda x: float(x.get("smart_score") or 0.0), reverse=True)
+        filtered_by_plat[plat] = kept
+
+    source_counts = {k: len(v) for k, v in filtered_by_plat.items()}
+
+    # Interleave or globally sort
+    combined: list[dict[str, Any]] = []
+    plat_order = ["makerworld", "printables", "thangs", "myminifactory", "github", "smithsonian", "thingiverse"]
+
+    if sort in ("smart", "newest"):
+        # Weighted round-robin interleave so no single platform monopolizes the top!
+        quotas = {
+            "makerworld": 2,
+            "printables": 2,
+            "thangs": 1,
+            "myminifactory": 1,
+            "github": 1,
+            "smithsonian": 1,
+            "thingiverse": 1,
+        }
+        cursors = {p: 0 for p in plat_order}
+        while True:
+            progressed = False
+            for p in plat_order:
+                arr = filtered_by_plat.get(p) or []
+                c = cursors[p]
+                step = quotas.get(p, 1)
+                if c < len(arr):
+                    combined.extend(arr[c : c + step])
+                    cursors[p] = c + step
+                    progressed = True
+            if not progressed:
+                break
+    else:
+        for p in plat_order:
+            combined.extend(filtered_by_plat.get(p) or [])
+        if sort == "downloads":
+            combined.sort(key=lambda x: int(x.get("downloads") or 0), reverse=True)
+        elif sort == "likes":
+            combined.sort(key=lambda x: int(x.get("likes") or 0), reverse=True)
+        elif sort in ("prints", "makes"):
+            combined.sort(
+                key=lambda x: int(x.get("prints_count") or x.get("makes_count") or x.get("downloads") or 0),
+                reverse=True,
+            )
+        elif sort == "rating":
+            combined.sort(key=lambda x: (float(x.get("rating") or 0.0), int(x.get("likes") or 0)), reverse=True)
+        elif sort == "lightest":
+            combined.sort(
+                key=lambda x: (
+                    0 if float(x.get("weight_g") or 0.0) > 0 else 1,
+                    float(x.get("weight_g") or 999999.0) if float(x.get("weight_g") or 0.0) > 0 else 999999.0,
+                )
+            )
+        elif sort == "fastest":
+            combined.sort(
+                key=lambda x: (
+                    0 if int(x.get("duration_sec") or 0) > 0 else 1,
+                    int(x.get("duration_sec") or 9999999) if int(x.get("duration_sec") or 0) > 0 else 9999999,
+                )
+            )
+
+    raw_tot = sum(raw_source_counts.values())
+    total_estimated = raw_tot * max(page + (3 if any_full_page else 0), 1) if any_full_page else len(combined)
+
+    return {
+        "query": orig_q,
+        "expanded_query": en_q,
+        "page": page,
+        "has_more": bool(any_full_page and len(combined) > 0),
+        "total_estimated": total_estimated,
+        "source_counts": source_counts,
+        "raw_source_counts": raw_source_counts,
+        "direct_makerworld_id": mw_match.group(1) if mw_match else None,
+        "direct_printables_id": pr_match.group(1) if pr_match else None,
+        "direct_github_repo": gh_match.group(1) if gh_match else None,
+        "items": combined,
+        "external_portals": build_external_platform_links(en_q or orig_q),
+    }
+
+
+async def inspect_makerworld_design(
+    design_id: str | int,
+    token: str | None,
+    spools: list[dict[str, Any]],
+    default_cost_kg: float = 60.0,
+    energy_rate_kwh: float = 1.15,
+    avg_watts: float = 95.0,
+) -> dict[str, Any]:
+    url = f"https://api.bambulab.com/v1/design-service/design/{design_id}"
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        resp = await client.get(url, headers=_bambu_headers(token))
+        resp.raise_for_status()
+        d = resp.json()
+
+    profiles: list[dict[str, Any]] = []
+    for inst in (d.get("instances") or [])[:12]:
+        iid = inst.get("id")
+        weight_g = float(inst.get("weight") or 0.0)
+        pred_sec = int(float(inst.get("prediction") or 0))
+        fils = inst.get("instanceFilaments") or []
+
+        slot_checks = []
+        fil_cost = 0.0
+        all_ok = True
+        any_wet = False
+
+        for f in fils:
+            fg = float(f.get("usedG") or 0.0)
+            ftype = (f.get("type") or "PLA").strip()
+            fcol = hex6(f.get("color") or "#00AE42")
+
+            best_sp = None
+            best_score = 9999.0
+            for sp in spools:
+                mat_pen = 0.0 if sp["material"].upper() == ftype.upper().split()[0] else 220.0
+                score = mat_pen + color_distance(sp["hex"], fcol) - (15.0 if sp.get("assigned_slots") else 0.0)
+                if score < best_score:
+                    best_score = score
+                    best_sp = sp
+
+            rate = float(best_sp["effective_cost_per_kg"]) if best_sp else default_cost_kg
+            scost = round((fg / 1000.0) * rate, 2)
+            fil_cost = round(fil_cost + scost, 2)
+            avail_g = float(best_sp.get("free_after_queue_g", best_sp["remaining_g"])) if best_sp else 0.0
+            enough = bool(best_sp and avail_g >= fg)
+            is_wet = bool(best_sp and (best_sp.get("drying") or {}).get("is_due"))
+            if is_wet:
+                any_wet = True
+            if not enough and fg > 0:
+                all_ok = False
+            slot_checks.append(
+                {
+                    "type": ftype,
+                    "color": fcol,
+                    "grams": fg,
+                    "matched_spool_id": best_sp["id"] if best_sp else None,
+                    "matched_spool": f"{best_sp['material']} {best_sp['color_name']} (wolne: {avail_g:.0f}g)"
+                    if best_sp
+                    else "Brak pasującej szpuli",
+                    "enough": enough,
+                    "drying_due": is_wet,
+                }
+            )
+
+        if not fils and weight_g > 0:
+            fil_cost = round((weight_g / 1000.0) * default_cost_kg, 2)
+
+        en_kwh = round((pred_sec / 3600.0) * (avg_watts / 1000.0), 3) if pred_sec > 0 else 0.0
+        en_pln = round(en_kwh * energy_rate_kwh, 2)
+
+        profiles.append(
+            {
+                "instance_id": iid,
+                "title": inst.get("title") or f"Profil #{iid}",
+                "weight_grams": round(weight_g, 1),
+                "prediction_sec": pred_sec,
+                "downloads": int(inst.get("downloadCount") or 0),
+                "filaments": slot_checks,
+                "filament_cost_pln": fil_cost,
+                "energy_cost_pln": en_pln,
+                "total_cost_pln": round(fil_cost + en_pln, 2),
+                "can_print_now": all_ok,
+                "drying_warning": any_wet,
+            }
+        )
+
+    return {
+        "platform": "makerworld",
+        "id": str(d.get("id") or design_id),
+        "title": d.get("title") or f"MakerWorld #{design_id}",
+        "author": (d.get("designCreator") or {}).get("name") or "",
+        "cover_url": d.get("coverUrl") or "",
+        "likes": int(d.get("likeCount") or 0),
+        "downloads": int(d.get("downloadCount") or 0),
+        "web_url": f"https://makerworld.com/en/models/{design_id}",
+        "profiles": profiles,
+    }
+
+
+async def download_and_open_makerworld_instance(
+    instance_id: int | str,
+    token: str | None,
+    open_studio: bool = True,
+    active_spools: list[dict[str, Any]] | None = None,
+    design_title: str = "",
+) -> dict[str, Any]:
+    if not token:
+        return {"ok": False, "error": "Zaloguj konto Bambu Cloud, aby pobierać profile .3mf bezpośrednio z MakerWorld."}
+    ensure_dirs()
+    url = f"https://api.bambulab.com/v1/design-service/instance/{instance_id}/f3mf"
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        r = await client.get(url, params={"type": "download"}, headers=_bambu_headers(token))
+        if r.status_code != 200:
+            return {"ok": False, "error": f"MakerWorld odmówił pobrania profilu (HTTP {r.status_code})"}
+        info = r.json()
+        dl_url = info.get("url") or ""
+        fname = Path(info.get("name") or f"makerworld_{instance_id}.3mf").name
+        if not fname.lower().endswith(".3mf"):
+            fname += ".3mf"
+        if not dl_url:
+            return {"ok": False, "error": "Brak linku .3mf w odpowiedzi MakerWorld"}
+
+        file_resp = await client.get(dl_url)
+        file_resp.raise_for_status()
+        dest = DOWNLOADS_DIR / fname
+        dest.write_bytes(file_resp.content)
+
+    ingested = ingest_3d_file_or_zip(
+        dest,
+        platform="makerworld",
+        source_url=f"https://makerworld.com/en/models/{instance_id}",
+        preferred_title=design_title or dest.stem,
+    )
+
+    launched = False
+    if open_studio:
+        target = ingested[0]["file_path"] if ingested else str(dest)
+        st_res = launch_bambu_studio_smart_plate([target], active_spools or [], inject_spools=False)
+        launched = bool(st_res.get("ok"))
+
+    return {
+        "ok": True,
+        "filename": fname,
+        "path": ingested[0]["file_path"] if ingested else str(dest),
+        "size_mb": round(dest.stat().st_size / (1024 * 1024), 2),
+        "launched_bambu_studio": launched,
+        "ingested_items": ingested,
+    }
+
+
+async def inspect_printables_model(model_id: str | int) -> dict[str, Any]:
+    gql = {
+        "query": """
+        query ModelDetails($id: ID!) {
+          model: print(id: $id) {
+            id
+            name
+            slug
+            likesCount
+            downloadCount
+            image { filePath }
+            user { publicUsername }
+            stls { id name fileSize }
+            slas { id name fileSize }
+          }
+        }
+        """,
+        "variables": {"id": str(model_id)},
+    }
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.printables.com/graphql/",
+            json=gql,
+            headers={"User-Agent": _BROWSER_UA},
+        )
+        resp.raise_for_status()
+        m = ((resp.json().get("data") or {}).get("model")) or {}
+
+    files = []
+    for f in (m.get("stls") or []):
+        fn = f.get("name") or "model.stl"
+        ext = Path(fn).suffix.lower()
+        if ext in SUPPORTED_3D_EXTS or ext == ".zip":
+            files.append(
+                {
+                    "file_id": str(f.get("id")),
+                    "name": fn,
+                    "size_mb": round(float(f.get("fileSize") or 0) / (1024 * 1024), 2),
+                    "file_type": "stl",
+                }
+            )
+    fp = ((m.get("image") or {}).get("filePath") or "").lstrip("/")
+    return {
+        "platform": "printables",
+        "id": str(m.get("id") or model_id),
+        "title": m.get("name") or f"Printables #{model_id}",
+        "author": (m.get("user") or {}).get("publicUsername") or "",
+        "cover_url": f"https://media.printables.com/{fp}" if fp else "",
+        "likes": int(m.get("likesCount") or 0),
+        "downloads": int(m.get("downloadCount") or 0),
+        "web_url": f"https://www.printables.com/model/{model_id}-{m.get('slug') or 'model'}",
+        "files": files[:30],
+    }
+
+
+async def download_and_open_printables_file(
+    model_id: str | int,
+    file_id: str | int,
+    filename: str,
+    open_studio: bool = True,
+    inject_spools: bool = True,
+    active_spools: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    ensure_dirs()
+    gql = {
+        "query": """
+        mutation GetLink($id: ID!, $modelId: ID!) {
+          getDownloadLink(id: $id, printId: $modelId, fileType: stl, source: model_detail) {
+            ok
+            output { link }
+          }
+        }
+        """,
+        "variables": {"id": str(file_id), "modelId": str(model_id)},
+    }
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        r = await client.post(
+            "https://api.printables.com/graphql/",
+            json=gql,
+            headers={"User-Agent": _BROWSER_UA},
+        )
+        r.raise_for_status()
+        dl_url = ((((r.json().get("data") or {}).get("getDownloadLink") or {}).get("output") or {}).get("link")) or ""
+        if not dl_url:
+            return {"ok": False, "error": "Printables nie zwrócił bezpośredniego linku pobierania."}
+
+        safe_name = Path(filename or f"printables_{file_id}.stl").name
+        dest = DOWNLOADS_DIR / safe_name
+        fr = await client.get(dl_url)
+        fr.raise_for_status()
+        dest.write_bytes(fr.content)
+
+    ingested = ingest_3d_file_or_zip(
+        dest,
+        platform="printables",
+        source_url=f"https://www.printables.com/model/{model_id}",
+        preferred_title=dest.stem.replace("_", " "),
+    )
+
+    launched = False
+    if open_studio and ingested:
+        st_res = launch_bambu_studio_smart_plate(
+            [x["file_path"] for x in ingested[:6]],
+            active_spools or [],
+            inject_spools=inject_spools,
+            plate_name=f"Printables_{dest.stem}.3mf",
+        )
+        launched = bool(st_res.get("ok"))
+
+    return {
+        "ok": True,
+        "filename": safe_name,
+        "path": ingested[0]["file_path"] if ingested else str(dest),
+        "size_mb": round(dest.stat().st_size / (1024 * 1024), 2),
+        "launched_bambu_studio": launched,
+        "ingested_items": ingested,
+    }
+
+
+async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
+    """Lists all downloadable .stl, .3mf, .step, .obj, and .zip files inside a GitHub repository & its Releases!"""
+    headers = {"User-Agent": "BambuSpool/6.5", "Accept": "application/vnd.github+json"}
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
+        r_repo = await client.get(f"https://api.github.com/repos/{full_repo}")
+        r_repo.raise_for_status()
+        repo = r_repo.json()
+        branch = repo.get("default_branch") or "main"
+
+        r_tree, r_rel = await asyncio.gather(
+            client.get(f"https://api.github.com/repos/{full_repo}/git/trees/{branch}?recursive=1"),
+            client.get(f"https://api.github.com/repos/{full_repo}/releases?per_page=3"),
+        )
+
+    files: list[dict[str, Any]] = []
+    if r_rel.status_code == 200:
+        for rel in (r_rel.json() or []):
+            for asset in (rel.get("assets") or []):
+                aname = asset.get("name") or ""
+                ext = Path(aname).suffix.lower()
+                if ext in SUPPORTED_3D_EXTS or ext == ".zip":
+                    files.append(
+                        {
+                            "name": f"[Release] {aname}",
+                            "filename": aname,
+                            "download_url": asset.get("browser_download_url") or "",
+                            "size_mb": round(float(asset.get("size") or 0) / (1024 * 1024), 2),
+                        }
+                    )
+
+    if r_tree.status_code == 200:
+        for node in (r_tree.json().get("tree") or []):
+            if node.get("type") != "blob":
+                continue
+            p_str = node.get("path") or ""
+            ext = Path(p_str).suffix.lower()
+            if ext in SUPPORTED_3D_EXTS:
+                encoded_path = "/".join(quote_plus(seg) for seg in p_str.split("/"))
+                files.append(
+                    {
+                        "name": p_str,
+                        "filename": Path(p_str).name,
+                        "download_url": f"https://raw.githubusercontent.com/{full_repo}/{branch}/{encoded_path}",
+                        "size_mb": round(float(node.get("size") or 0) / (1024 * 1024), 2),
+                    }
+                )
+
+    return {
+        "platform": "github",
+        "id": full_repo,
+        "title": repo.get("full_name") or full_repo,
+        "description": repo.get("description") or "",
+        "author": (repo.get("owner") or {}).get("login") or "",
+        "cover_url": (repo.get("owner") or {}).get("avatar_url") or "",
+        "likes": int(repo.get("stargazers_count") or 0),
+        "web_url": repo.get("html_url") or f"https://github.com/{full_repo}",
+        "files": files[:60],
+    }
+
+
+async def download_direct_3d_url(
+    url: str,
+    filename_hint: str = "",
+    platform: str = "url",
+    source_page: str = "",
+    open_studio: bool = True,
+    inject_spools: bool = True,
+    active_spools: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Downloads any direct .stl / .3mf / .step / .obj / .zip URL, unpacks & analyzes 3D geometry,
+    saves into `model_library`, and optionally launches on a Smart Plate in Bambu Studio!
+    """
+    ensure_dirs()
+    clean_url = url.strip()
+    gh_blob = re.match(r"^https?://github\.com/([^/]+/[^/]+)/blob/(.+)$", clean_url, re.IGNORECASE)
+    if gh_blob:
+        clean_url = f"https://raw.githubusercontent.com/{gh_blob.group(1)}/{gh_blob.group(2)}"
+
+    parsed_u = urlparse(clean_url)
+    guessed_name = Path(unquote(parsed_u.path)).name or filename_hint or "model_pobrany.stl"
+    safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", guessed_name)
+
+    headers = {
+        "User-Agent": _BROWSER_UA,
+        "Accept": "*/*",
+    }
+    async with httpx.AsyncClient(timeout=40.0, follow_redirects=True, headers=headers) as client:
+        resp = await client.get(clean_url)
+        resp.raise_for_status()
+        cd = resp.headers.get("content-disposition") or ""
+        m_cd = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', cd, re.IGNORECASE)
+        if m_cd:
+            safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", unquote(m_cd.group(1).strip()))
+
+        content = resp.content
+
+    if Path(safe_name).suffix.lower() not in (SUPPORTED_3D_EXTS | {".zip"}):
+        if content[:2] == b"PK":
+            tmp_probe = TEMP_DIR / "probe_pkg.zip"
+            tmp_probe.write_bytes(content)
+            import zipfile as zf_mod
+
+            try:
+                with zf_mod.ZipFile(tmp_probe, "r") as z:
+                    has_3dmodel = any(n.lower().endswith(".model") for n in z.namelist())
+                safe_name += ".3mf" if has_3dmodel else ".zip"
+            except Exception:
+                safe_name += ".stl"
+            finally:
+                tmp_probe.unlink(missing_ok=True)
+        else:
+            safe_name += ".stl"
+
+    dest = DOWNLOADS_DIR / safe_name
+    dest.write_bytes(content)
+
+    ingested = ingest_3d_file_or_zip(
+        dest,
+        platform=platform,
+        source_url=source_page or url,
+        preferred_title=Path(safe_name).stem.replace("_", " "),
+    )
+    if not ingested:
+        return {"ok": False, "error": "Pobrany plik nie zawiera obsługiwanych siatek 3D (.stl / .3mf / .step / .obj)."}
+
+    launched = False
+    if open_studio:
+        st_res = launch_bambu_studio_smart_plate(
+            [x["file_path"] for x in ingested[:8]],
+            active_spools or [],
+            inject_spools=inject_spools,
+            plate_name=f"{Path(safe_name).stem}_A1Mini.3mf",
+        )
+        launched = bool(st_res.get("ok"))
+
+    return {
+        "ok": True,
+        "filename": safe_name,
+        "launched_bambu_studio": launched,
+        "ingested_items": ingested,
+    }
+
+
+async def import_from_any_3d_url(
+    url: str,
+    bambu_token: str | None,
+    active_spools: list[dict[str, Any]],
+    open_studio: bool = True,
+    inject_spools: bool = True,
+) -> dict[str, Any]:
+    """Universal 1-Click URL Importer:
+    Automatically detects MakerWorld, Printables, GitHub repo/blob, Smithsonian CC0, or direct .stl/.3mf/.step/.obj/.zip URLs!
+    """
+    u = url.strip()
+    if not u:
+        return {"ok": False, "error": "Wklej adres URL modelu 3D."}
+
+    # 1. MakerWorld Design URL
+    mw = re.search(r"makerworld\.com/(?:[a-z-]+/)?models/(\d+)", u, re.IGNORECASE)
+    if mw:
+        design_id = mw.group(1)
+        info = await inspect_makerworld_design(design_id, bambu_token, active_spools)
+        profs = info.get("profiles") or []
+        if not profs:
+            return {"ok": False, "error": "Ten model MakerWorld nie zawiera profilu .3mf — otwórz stronę i pobierz surowe STL."}
+        return await download_and_open_makerworld_instance(
+            profs[0]["instance_id"],
+            bambu_token,
+            open_studio=open_studio,
+            active_spools=active_spools,
+            design_title=info.get("title") or "",
+        )
+
+    # 2. Printables Model URL
+    pr = re.search(r"printables\.com/model/(\d+)", u, re.IGNORECASE)
+    if pr:
+        pid = pr.group(1)
+        info = await inspect_printables_model(pid)
+        files = info.get("files") or []
+        if not files:
+            return {"ok": False, "error": "Nie znaleziono plików .stl/.3mf w tym modelu Printables."}
+        chosen = next((f for f in files if f["name"].lower().endswith(".3mf")), files[0])
+        return await download_and_open_printables_file(
+            pid,
+            chosen["file_id"],
+            chosen["name"],
+            open_studio=open_studio,
+            inject_spools=inject_spools,
+            active_spools=active_spools,
+        )
+
+    # 3. GitHub Repository Root URL
+    gh_repo = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?(?:\?.*|#.*)?$", u, re.IGNORECASE)
+    if gh_repo:
+        info = await inspect_github_3d_repo(gh_repo.group(1))
+        files = info.get("files") or []
+        if not files:
+            return {"ok": False, "error": "W tym repozytorium GitHub nie znaleziono plików .stl / .3mf / .step."}
+        chosen = next((f for f in files if f["filename"].lower().endswith(".3mf")), files[0])
+        return await download_direct_3d_url(
+            chosen["download_url"],
+            filename_hint=chosen["filename"],
+            platform="github",
+            source_page=u,
+            open_studio=open_studio,
+            inject_spools=inject_spools,
+            active_spools=active_spools,
+        )
+
+    # 4. Direct .stl / .3mf / .step / .obj / .zip link (including Smithsonian CC0 & GitHub blob/release links!)
+    plat = "smithsonian" if "si.edu" in u.lower() else ("github" if "github" in u.lower() else "url")
+    return await download_direct_3d_url(
+        u,
+        platform=plat,
+        source_page=u,
+        open_studio=open_studio,
+        inject_spools=inject_spools,
+        active_spools=active_spools,
+    )

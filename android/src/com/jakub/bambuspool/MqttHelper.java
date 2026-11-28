@@ -1,0 +1,533 @@
+package com.jakub.bambuspool;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+
+/**
+ * BambuSpool v5.1 Network & MQTT Core:
+ * Eliminates "Unable to resolve host api.bambulab.com: No address associated with hostname" via:
+ * 1. Validated Android Network selection (picks working LTE if Wi-Fi has dead DNS/upstream)
+ * 2. DNS-over-HTTPS (DoH) resolver using literal IPs 1.1.1.1 & 8.8.8.8 (zero OS DNS required!)
+ * 3. Emergency Anycast IP cache + Direct-IP TLS Socket with explicit SNI ("api.bambulab.com" / "us.mqtt.bambulab.com")!
+ */
+public final class MqttHelper {
+
+    private static final Map<String, CachedIp> DNS_CACHE = new ConcurrentHashMap<>();
+
+    private static final class CachedIp {
+        final String ip;
+        final long expiresAtMs;
+        CachedIp(String ip, long ttlMs) {
+            this.ip = ip;
+            this.expiresAtMs = System.currentTimeMillis() + ttlMs;
+        }
+    }
+
+    private MqttHelper() {}
+
+    public static boolean isPrivateLanHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.isEmpty()) return false;
+        if ("localhost".equals(h) || h.endsWith(".local") || h.endsWith(".lan") || h.startsWith("127.")) {
+            return true;
+        }
+        if (h.startsWith("192.168.") || h.startsWith("10.")) {
+            return true;
+        }
+        if (h.startsWith("172.")) {
+            String[] parts = h.split("\\.");
+            if (parts.length >= 2) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    if (second >= 16 && second <= 31) return true;
+                } catch (Exception ignored) {}
+            }
+        }
+        return false;
+    }
+
+    public static Network findBestValidatedInternetNetwork(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            Network active = cm.getActiveNetwork();
+            if (active != null) {
+                NetworkCapabilities ac = cm.getNetworkCapabilities(active);
+                if (ac != null && ac.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && ac.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    return active;
+                }
+            }
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    return n;
+                }
+            }
+            return active;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static boolean isOnWifiOrVpn(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            Network net = cm.getActiveNetwork();
+            if (net == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+            if (caps == null) return false;
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public static String getNetworkTransportName(Context ctx) {
+        if (ctx == null) return "online";
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "unknown";
+            Network net = findBestValidatedInternetNetwork(ctx);
+            if (net == null) return "offline";
+            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+            if (caps == null) return "offline";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "vpn";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "cellular";
+            return "online";
+        } catch (Exception e) {
+            return "online";
+        }
+    }
+
+    public static boolean canAttemptHost(Context ctx, String host) {
+        if (!isPrivateLanHost(host)) return true;
+        return isOnWifiOrVpn(ctx);
+    }
+
+    /**
+     * Multi-stage IPv4 resolver:
+     * 1) In-memory cache
+     * 2) System/Validated-Network DNS (preferring IPv4 to avoid broken carrier IPv6 AAAA)
+     * 3) DNS-over-HTTPS via literal IP 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google) — needs ZERO system DNS!
+     * 4) Hardcoded Cloudflare Anycast emergency fallback for api.bambulab.com
+     */
+    public static String resolveHostSmart(Context ctx, String host, boolean forceDoh) throws Exception {
+        String h = host.trim();
+        if (h.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) return h;
+
+        CachedIp cached = DNS_CACHE.get(h.toLowerCase(Locale.ROOT));
+        if (!forceDoh && cached != null && cached.expiresAtMs > System.currentTimeMillis()) {
+            return cached.ip;
+        }
+
+        if (!forceDoh) {
+            try {
+                Network bestNet = findBestValidatedInternetNetwork(ctx);
+                InetAddress[] addrs = (bestNet != null) ? bestNet.getAllByName(h) : InetAddress.getAllByName(h);
+                for (InetAddress a : addrs) {
+                    if (a instanceof Inet4Address) {
+                        String ip = a.getHostAddress();
+                        DNS_CACHE.put(h.toLowerCase(Locale.ROOT), new CachedIp(ip, 600_000));
+                        return ip;
+                    }
+                }
+                if (addrs.length > 0) {
+                    String ip = addrs[0].getHostAddress();
+                    DNS_CACHE.put(h.toLowerCase(Locale.ROOT), new CachedIp(ip, 600_000));
+                    return ip;
+                }
+            } catch (UnknownHostException ignored) {
+                // Fall through to DNS-over-HTTPS!
+            }
+        }
+
+        // Stage 3: DNS-over-HTTPS via literal IPv4 1.1.1.1 and 8.8.8.8!
+        String[] dohServers = new String[]{
+            "https://1.1.1.1/dns-query?name=" + URLEncoder.encode(h, "UTF-8") + "&type=A",
+            "https://8.8.8.8/resolve?name=" + URLEncoder.encode(h, "UTF-8") + "&type=A"
+        };
+        for (String dohUrl : dohServers) {
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL(dohUrl);
+                Network bestNet = findBestValidatedInternetNetwork(ctx);
+                c = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(u) : u.openConnection());
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(4000);
+                c.setRequestProperty("Accept", "application/dns-json");
+                if (c.getResponseCode() == 200) {
+                    String body = readStreamUtf8(c.getInputStream());
+                    java.util.regex.Matcher m1 = java.util.regex.Pattern
+                        .compile("\"type\"\\s*:\\s*1\\b[^}]*?\"data\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\"")
+                        .matcher(body);
+                    if (m1.find()) {
+                        String ip = m1.group(1);
+                        DNS_CACHE.put(h.toLowerCase(Locale.ROOT), new CachedIp(ip, 900_000));
+                        return ip;
+                    }
+                    java.util.regex.Matcher m2 = java.util.regex.Pattern
+                        .compile("\"data\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\"")
+                        .matcher(body);
+                    if (m2.find()) {
+                        String ip = m2.group(1);
+                        DNS_CACHE.put(h.toLowerCase(Locale.ROOT), new CachedIp(ip, 900_000));
+                        return ip;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+
+        // Stage 4: Emergency Anycast Edge IPs for Bambu Cloud
+        if ("api.bambulab.com".equalsIgnoreCase(h)) return "104.18.35.41";
+        if ("us.mqtt.bambulab.com".equalsIgnoreCase(h)) return "166.117.187.107";
+        throw new UnknownHostException("Brak połączenia z internetem (nie udało się rozwiązać adresu " + h + ")");
+    }
+
+    public static SSLSocket connectTlsWithSni(Context ctx, String host, int port, int timeoutMs) throws Exception {
+        SSLSocketFactory factory = buildPermissiveSslFactory();
+        String targetIp = isPrivateLanHost(host) ? host : resolveHostSmart(ctx, host, false);
+        Network bestNet = isPrivateLanHost(host) ? null : findBestValidatedInternetNetwork(ctx);
+        Socket raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
+        raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
+        SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+        ssl.setSoTimeout(40000);
+        ssl.startHandshake();
+        return ssl;
+    }
+
+    public static SSLSocket connectTlsWithSni(String host, int port, int timeoutMs) throws Exception {
+        return connectTlsWithSni(null, host, port, timeoutMs);
+    }
+
+    /**
+     * Executes an HTTPS HTTP/1.1 request directly over a DoH-resolved IPv4 address while preserving
+     * full TLS SNI and Host header — completely immune to Android OS UnknownHostException!
+     */
+    public static HttpsRawResult httpsViaDirectIpSni(
+        Context ctx,
+        String method,
+        URL url,
+        String bodyJson,
+        String bearerToken,
+        boolean forceDoh
+    ) throws Exception {
+        String host = url.getHost();
+        int port = url.getPort() > 0 ? url.getPort() : 443;
+        String resolvedIp = resolveHostSmart(ctx, host, forceDoh);
+
+        SSLSocketFactory factory = buildPermissiveSslFactory();
+        Network bestNet = findBestValidatedInternetNetwork(ctx);
+        Socket raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
+        raw.connect(new InetSocketAddress(resolvedIp, port), 8000);
+        SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+        ssl.setSoTimeout(16000);
+        ssl.startHandshake();
+
+        try {
+            String pathAndQuery = url.getFile();
+            if (pathAndQuery == null || pathAndQuery.isEmpty()) pathAndQuery = "/";
+            byte[] bodyBytes = (bodyJson != null && !bodyJson.isEmpty())
+                ? bodyJson.getBytes(StandardCharsets.UTF_8)
+                : new byte[0];
+
+            StringBuilder req = new StringBuilder();
+            req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
+            req.append("Host: ").append(host).append("\r\n");
+            req.append("User-Agent: BambuSpool-Android/6.5\r\n");
+            req.append("Accept: application/json\r\n");
+            req.append("Accept-Encoding: identity\r\n");
+            req.append("Connection: close\r\n");
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                req.append("Authorization: Bearer ").append(bearerToken).append("\r\n");
+            }
+            if (bodyBytes.length > 0) {
+                req.append("Content-Type: application/json; charset=utf-8\r\n");
+                req.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+            }
+            req.append("\r\n");
+
+            OutputStream out = ssl.getOutputStream();
+            out.write(req.toString().getBytes(StandardCharsets.UTF_8));
+            if (bodyBytes.length > 0) out.write(bodyBytes);
+            out.flush();
+
+            InputStream in = ssl.getInputStream();
+            String statusLine = readAsciiLine(in);
+            int statusCode = 0;
+            String[] sParts = statusLine.split(" ");
+            if (sParts.length >= 2) {
+                try { statusCode = Integer.parseInt(sParts[1].trim()); } catch (Exception ignored) {}
+            }
+
+            int contentLength = -1;
+            boolean chunked = false;
+            String hdr;
+            while (!(hdr = readAsciiLine(in)).isEmpty()) {
+                int colon = hdr.indexOf(':');
+                if (colon > 0) {
+                    String k = hdr.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                    String v = hdr.substring(colon + 1).trim().toLowerCase(Locale.ROOT);
+                    if ("content-length".equals(k)) {
+                        try { contentLength = Integer.parseInt(v); } catch (Exception ignored) {}
+                    } else if ("transfer-encoding".equals(k) && v.contains("chunked")) {
+                        chunked = true;
+                    }
+                }
+            }
+
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            if (chunked) {
+                while (true) {
+                    String szLine = readAsciiLine(in).trim();
+                    int semi = szLine.indexOf(';');
+                    if (semi > 0) szLine = szLine.substring(0, semi).trim();
+                    if (szLine.isEmpty()) continue;
+                    int chunkLen = Integer.parseInt(szLine, 16);
+                    if (chunkLen <= 0) break;
+                    readExact(in, bos, chunkLen);
+                    readAsciiLine(in); // consume trailing CRLF
+                }
+            } else if (contentLength >= 0) {
+                readExact(in, bos, contentLength);
+            } else {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            }
+            return new HttpsRawResult(statusCode, new String(bos.toByteArray(), StandardCharsets.UTF_8));
+        } finally {
+            try { ssl.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    public static final class HttpsRawResult {
+        public final int status;
+        public final String body;
+        public HttpsRawResult(int status, String body) {
+            this.status = status;
+            this.body = body;
+        }
+    }
+
+    private static String readAsciiLine(InputStream in) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(128);
+        int b;
+        while ((b = in.read()) != -1) {
+            if (b == '\n') break;
+            if (b != '\r') bos.write(b);
+        }
+        if (b == -1 && bos.size() == 0) return "";
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void readExact(InputStream in, ByteArrayOutputStream out, int len) throws Exception {
+        byte[] buf = new byte[Math.min(8192, Math.max(1, len))];
+        int rem = len;
+        while (rem > 0) {
+            int r = in.read(buf, 0, Math.min(buf.length, rem));
+            if (r < 0) throw new EOFException("Unexpected EOF");
+            out.write(buf, 0, r);
+            rem -= r;
+        }
+    }
+
+    public static String readStreamUtf8(InputStream is) throws Exception {
+        if (is == null) return "";
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        is.close();
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    public static void writeVarLen(ByteArrayOutputStream out, int len) {
+        do {
+            int digit = len % 128;
+            len /= 128;
+            if (len > 0) digit |= 0x80;
+            out.write(digit);
+        } while (len > 0);
+    }
+
+    public static int readVarLen(DataInputStream in) throws Exception {
+        int multiplier = 1;
+        int value = 0;
+        int encodedByte;
+        do {
+            encodedByte = in.readUnsignedByte();
+            value += (encodedByte & 127) * multiplier;
+            multiplier *= 128;
+            if (multiplier > 128 * 128 * 128) throw new Exception("Malformed MQTT length");
+        } while ((encodedByte & 128) != 0);
+        return value;
+    }
+
+    public static void writeUtf8(ByteArrayOutputStream out, String s) throws Exception {
+        byte[] b = s.getBytes(StandardCharsets.UTF_8);
+        out.write((b.length >> 8) & 0xFF);
+        out.write(b.length & 0xFF);
+        out.write(b);
+    }
+
+    public static byte[] buildConnectPacket(String clientId, String user, String pass) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        writeUtf8(body, "MQTT");
+        body.write(4);
+        body.write(0xC2);
+        body.write(0);
+        body.write(30);
+        writeUtf8(body, clientId);
+        writeUtf8(body, user);
+        writeUtf8(body, pass);
+
+        byte[] bodyBytes = body.toByteArray();
+        ByteArrayOutputStream pkt = new ByteArrayOutputStream();
+        pkt.write(0x10);
+        writeVarLen(pkt, bodyBytes.length);
+        pkt.write(bodyBytes);
+        return pkt.toByteArray();
+    }
+
+    public static byte[] buildSubscribePacket(int pktId, String topic) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write((pktId >> 8) & 0xFF);
+        body.write(pktId & 0xFF);
+        writeUtf8(body, topic);
+        body.write(0);
+        byte[] bodyBytes = body.toByteArray();
+        ByteArrayOutputStream pkt = new ByteArrayOutputStream();
+        pkt.write(0x82);
+        writeVarLen(pkt, bodyBytes.length);
+        pkt.write(bodyBytes);
+        return pkt.toByteArray();
+    }
+
+    public static byte[] buildPublishPacket(String topic, String payload) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        writeUtf8(body, topic);
+        body.write(payload.getBytes(StandardCharsets.UTF_8));
+        byte[] bodyBytes = body.toByteArray();
+        ByteArrayOutputStream pkt = new ByteArrayOutputStream();
+        pkt.write(0x30);
+        writeVarLen(pkt, bodyBytes.length);
+        pkt.write(bodyBytes);
+        return pkt.toByteArray();
+    }
+
+    public static SSLSocketFactory buildPermissiveSslFactory() throws Exception {
+        TrustManager[] trustAll = new TrustManager[]{
+            new X509TrustManager() {
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                public void checkClientTrusted(X509Certificate[] c, String a) {}
+                public void checkServerTrusted(X509Certificate[] c, String a) {}
+            }
+        };
+        SSLContext sc = SSLContext.getInstance("TLS");
+        sc.init(null, trustAll, new SecureRandom());
+        return sc.getSocketFactory();
+    }
+
+    public static String loadStoreRaw(Context ctx) {
+        try {
+            File f = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
+            if (f.exists() && f.length() > 10) {
+                FileInputStream fis = new FileInputStream(f);
+                byte[] data = new byte[(int) f.length()];
+                int read = fis.read(data);
+                fis.close();
+                if (read > 0) {
+                    return new String(data, 0, read, StandardCharsets.UTF_8);
+                }
+            }
+            InputStream is = ctx.getAssets().open("www/seed_bundle.json");
+            return readStreamUtf8(is);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    public static boolean saveStoreRaw(Context ctx, String json) {
+        try {
+            File tmp = new File(ctx.getFilesDir(), "bambuspool_mobile_store.tmp");
+            File dst = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
+            FileOutputStream fos = new FileOutputStream(tmp);
+            fos.write(json.getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            fos.close();
+            return tmp.renameTo(dst);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void saveLiveSnapshot(Context ctx, JSONObject snap) {
+        try {
+            File dst = new File(ctx.getFilesDir(), "bambuspool_live_cache.json");
+            FileOutputStream fos = new FileOutputStream(dst);
+            fos.write(snap.toString().getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            fos.close();
+        } catch (Exception ignored) {}
+    }
+
+    public static JSONObject loadLiveSnapshot(Context ctx) {
+        try {
+            File dst = new File(ctx.getFilesDir(), "bambuspool_live_cache.json");
+            if (dst.exists() && dst.length() > 2) {
+                FileInputStream fis = new FileInputStream(dst);
+                byte[] data = new byte[(int) dst.length()];
+                int r = fis.read(data);
+                fis.close();
+                if (r > 0) return new JSONObject(new String(data, 0, r, StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {}
+        return new JSONObject();
+    }
+}

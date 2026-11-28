@@ -1,0 +1,428 @@
+"""Notification dispatcher (Windows 10/11 Toast, WebSocket/Browser, ntfy.sh, Discord)
+and Filament Drying Tracker / Reminder evaluator.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import subprocess
+import sys
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+import httpx
+
+from .db import get_all_settings, get_db, set_setting
+
+logger = logging.getLogger(__name__)
+
+# Material drying recommendations (Temp °C, Duration Hours, Hygroscopic flag)
+DRYING_PRESETS: dict[str, dict[str, Any]] = {
+    "PLA": {"temp_c": 50, "hours": 6.0, "hygroscopic": False},
+    "PETG": {"temp_c": 65, "hours": 8.0, "hygroscopic": True},
+    "TPU": {"temp_c": 70, "hours": 8.0, "hygroscopic": True},
+    "ABS": {"temp_c": 75, "hours": 8.0, "hygroscopic": True},
+    "ASA": {"temp_c": 75, "hours": 8.0, "hygroscopic": True},
+    "PVA": {"temp_c": 75, "hours": 10.0, "hygroscopic": True},
+    "PA": {"temp_c": 80, "hours": 12.0, "hygroscopic": True},
+    "NYLON": {"temp_c": 80, "hours": 12.0, "hygroscopic": True},
+    "PC": {"temp_c": 80, "hours": 10.0, "hygroscopic": True},
+}
+
+_aumid_registered = False
+
+
+def _parse_dt(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    s = ts.strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+    return None
+
+
+def get_material_drying_preset(material: str | None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    mat_key = (material or "PLA").strip().upper().split()[0]
+    for prefix, info in DRYING_PRESETS.items():
+        if mat_key.startswith(prefix):
+            preset = dict(info)
+            break
+    else:
+        preset = {"temp_c": 55, "hours": 6.0, "hygroscopic": False}
+
+    s = settings or {}
+    if preset["hygroscopic"]:
+        preset["default_days"] = max(1, int(float(s.get("dry_days_petg_tpu") or 14)))
+    else:
+        preset["default_days"] = max(1, int(float(s.get("dry_days_pla") or 30)))
+    return preset
+
+
+def evaluate_spool_drying(
+    spool_row: Any,
+    settings: dict[str, Any] | None = None,
+    is_mounted_in_ams: bool = False,
+) -> dict[str, Any]:
+    """Compute drying status, days elapsed, recommended params, and reminder state for a spool."""
+    row_keys = set(spool_row.keys())
+    material = spool_row["material"] if "material" in row_keys else "PLA"
+    preset = get_material_drying_preset(material, settings)
+
+    custom_interval = spool_row["dry_interval_days"] if "dry_interval_days" in row_keys else None
+    interval_days = int(custom_interval) if custom_interval is not None else int(preset["default_days"])
+
+    last_dried_at = spool_row["last_dried_at"] if "last_dried_at" in row_keys else None
+    last_dried_temp = spool_row["last_dried_temp"] if "last_dried_temp" in row_keys else None
+    last_dried_hours = spool_row["last_dried_hours"] if "last_dried_hours" in row_keys else None
+    snoozed_until = spool_row["drying_snoozed_until"] if "drying_snoozed_until" in row_keys else None
+    created_at = spool_row["created_at"] if "created_at" in row_keys else None
+
+    now = datetime.now(timezone.utc)
+    dt_dried = _parse_dt(last_dried_at)
+    dt_snooze = _parse_dt(snoozed_until)
+    dt_created = _parse_dt(created_at)
+
+    days_since_dried: float | None = None
+    if dt_dried is not None:
+        days_since_dried = round(max(0.0, (now - dt_dried).total_seconds() / 86400.0), 1)
+
+    is_snoozed = bool(dt_snooze and dt_snooze > now)
+
+    needs_drying = False
+    status = "ok"
+    label_pl = "OK"
+
+    if interval_days <= 0:
+        status = "disabled"
+        label_pl = "Przypomnienia wyłączone"
+    elif dt_dried is not None and days_since_dried is not None:
+        days_int = int(days_since_dried)
+        when_txt = "dzisiaj" if days_since_dried < 0.8 else (
+            "wczoraj" if days_since_dried < 1.8 else f"{days_int} dni temu"
+        )
+        if days_since_dried >= interval_days:
+            if is_snoozed:
+                status = "snoozed"
+                label_pl = f"Wyciszono (suszony {when_txt})"
+            else:
+                needs_drying = True
+                status = "due"
+                label_pl = f"Wysusz filament! ({when_txt})"
+        elif days_since_dried >= interval_days * 0.75:
+            rem_days = max(1, round(interval_days - days_since_dried))
+            status = "soon"
+            label_pl = f"Wkrótce wysusz (za ~{rem_days} dni)"
+        else:
+            status = "ok"
+            label_pl = f"Wysuszony ({when_txt})"
+    else:
+        # Never dried in log yet
+        age_days = (now - dt_created).total_seconds() / 86400.0 if dt_created else 0.0
+        if preset["hygroscopic"]:
+            if is_snoozed:
+                status = "snoozed"
+                label_pl = "Wyciszono przypomnienie"
+            else:
+                needs_drying = True
+                status = "due"
+                label_pl = (
+                    f"Wysusz {material}! (otwarty AMS Lite)"
+                    if is_mounted_in_ams
+                    else f"Wysusz {material} przed drukiem"
+                )
+        elif age_days >= interval_days:
+            if is_snoozed:
+                status = "snoozed"
+                label_pl = "Wyciszono przypomnienie"
+            else:
+                needs_drying = True
+                status = "due"
+                label_pl = f"Wysusz! (ponad {interval_days} dni od otwarcia)"
+        else:
+            status = "never_ok"
+            label_pl = "Brak zapisu suszenia"
+
+    return {
+        "last_dried_at": last_dried_at,
+        "last_dried_temp": int(last_dried_temp) if last_dried_temp is not None else None,
+        "last_dried_hours": round(float(last_dried_hours), 1) if last_dried_hours is not None else None,
+        "days_since_dried": days_since_dried,
+        "interval_days": interval_days,
+        "custom_interval_days": int(custom_interval) if custom_interval is not None else None,
+        "hygroscopic": preset["hygroscopic"],
+        "recommended_temp_c": preset["temp_c"],
+        "recommended_hours": preset["hours"],
+        "needs_drying": needs_drying,
+        "status": status,
+        "label_pl": label_pl,
+    }
+
+
+def _send_windows_toast_sync(title: str, body: str, play_sound: bool = True) -> bool:
+    """Display a native Windows 10/11 desktop notification via WinRT Toast API."""
+    global _aumid_registered
+    if sys.platform != "win32":
+        return False
+
+    # Escape XML special chars safely in Python before passing via env vars
+    def _xml_esc(s: str) -> str:
+        return (
+            s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace('"', "&quot;")
+            .replace("'", "&apos;")
+        )
+
+    audio_xml = '<audio silent="true"/>' if not play_sound else '<audio src="ms-winsoundevent:Notification.Default"/>'
+    toast_xml = (
+        f"<toast><visual><binding template=\"ToastGeneric\">"
+        f"<text>{_xml_esc(title)}</text>"
+        f"<text>{_xml_esc(body)}</text>"
+        f"</binding></visual>{audio_xml}</toast>"
+    )
+
+    ps_script = r"""
+$ErrorActionPreference = 'Stop'
+$regPath = 'HKCU:\Software\Classes\AppUserModelId\BambuSpool.Desktop'
+if (-not (Test-Path $regPath)) {
+    New-Item -Path $regPath -Force | Out-Null
+    New-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'BambuSpool — A1 Mini' -PropertyType String -Force | Out-Null
+}
+$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml($env:BAMBUSPOOL_TOAST_XML)
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('BambuSpool.Desktop').Show($toast)
+"""
+    env = dict(**__import__("os").environ)
+    env["BAMBUSPOOL_TOAST_XML"] = toast_xml
+    try:
+        res = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=8.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        )
+        _aumid_registered = res.returncode == 0
+        if res.returncode != 0:
+            logger.debug("Windows Toast exit %d: %s", res.returncode, res.stderr.strip())
+        return res.returncode == 0
+    except Exception as exc:
+        logger.debug("Windows Toast exception: %s", exc)
+        return False
+
+
+async def _send_external_pushes(
+    title: str,
+    body: str,
+    severity: str,
+    ntfy_topic: str,
+    discord_webhook: str,
+) -> None:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        if ntfy_topic.strip():
+            topic = ntfy_topic.strip().strip("/")
+            url = topic if topic.startswith("http") else f"https://ntfy.sh/{topic}"
+            prio = "4" if severity in ("warning", "error") else "3"
+            try:
+                await client.post(
+                    url,
+                    content=f"{title}\n{body}".encode("utf-8"),
+                    headers={
+                        "Title": "BambuSpool A1 Mini",
+                        "Priority": prio,
+                        "Tags": "printer,package",
+                    },
+                )
+            except Exception as exc:
+                logger.debug("ntfy push failed: %s", exc)
+
+        if discord_webhook.strip().startswith("http"):
+            color = 0x00AE42 if severity == "success" else (0xEF4444 if severity == "error" else (0xF59E0B if severity == "warning" else 0x38BDF8))
+            try:
+                await client.post(
+                    discord_webhook.strip(),
+                    json={
+                        "username": "BambuSpool",
+                        "embeds": [{"title": title, "description": body, "color": color}],
+                    },
+                )
+            except Exception as exc:
+                logger.debug("Discord webhook failed: %s", exc)
+
+
+def _is_hhmm_in_window(now_minutes: int, start_hhmm: str, end_hhmm: str) -> bool:
+    try:
+        sh, sm = (int(x) for x in start_hhmm.strip().split(":", 1))
+        eh, em = (int(x) for x in end_hhmm.strip().split(":", 1))
+        start_m = (sh % 24) * 60 + (sm % 60)
+        end_m = (eh % 24) * 60 + (em % 60)
+    except Exception:
+        return False
+    if start_m == end_m:
+        return False
+    if start_m < end_m:
+        return start_m <= now_minutes < end_m
+    return now_minutes >= start_m or now_minutes < end_m
+
+
+def is_quiet_hours_active(settings: dict[str, Any] | None, now_dt: datetime | None = None) -> bool:
+    s = settings or {}
+    if (s.get("quiet_hours_enabled") or "false").lower() != "true":
+        return False
+    dt = now_dt or datetime.now()
+    now_m = dt.hour * 60 + dt.minute
+    return _is_hhmm_in_window(now_m, str(s.get("quiet_hours_start") or "22:00"), str(s.get("quiet_hours_end") or "07:00"))
+
+
+def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime | None = None) -> float:
+    s = settings or {}
+    day_rate = max(0.0, float(s.get("energy_cost_per_kwh") or 1.15))
+    night_raw = s.get("energy_night_rate_kwh")
+    if night_raw is None or str(night_raw).strip() == "":
+        return day_rate
+    night_enabled = (s.get("energy_night_tariff_enabled") or "false").lower() == "true"
+    if not night_enabled:
+        return day_rate
+    try:
+        night_rate = max(0.0, float(night_raw))
+    except (ValueError, TypeError):
+        return day_rate
+    dt = now_dt or datetime.now()
+    now_m = dt.hour * 60 + dt.minute
+    start_s = str(s.get("energy_night_start") or "22:00")
+    end_s = str(s.get("energy_night_end") or "06:00")
+    return night_rate if _is_hhmm_in_window(now_m, start_s, end_s) else day_rate
+
+
+async def emit_notification(
+    category: str,
+    title: str,
+    body: str,
+    severity: str = "info",
+    meta: dict[str, Any] | None = None,
+    broadcast_ws_cb: Callable[[dict[str, Any]], Any] | None = None,
+    force_deliver: bool = False,
+) -> dict[str, Any]:
+    """Persist notification to SQLite and dispatch to Windows Toast, WebSocket/Browser, and Phone Push."""
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        cur = await conn.execute(
+            """
+            INSERT INTO notifications (category, severity, title, body, is_read, meta_json, created_at)
+            VALUES (?, ?, ?, ?, 0, ?, ?)
+            """,
+            (category, severity, title, body, json.dumps(meta or {}, ensure_ascii=False), now_iso),
+        )
+        notif_id = int(cur.lastrowid)
+        # Keep history bounded to latest 300 entries
+        await conn.execute(
+            "DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 300)"
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    quiet_muted = is_quiet_hours_active(settings) and not force_deliver and severity != "error"
+
+    notif_obj = {
+        "id": notif_id,
+        "category": category,
+        "severity": severity,
+        "title": title,
+        "body": body,
+        "is_read": False,
+        "created_at": now_iso,
+        "play_sound": ((settings.get("notify_sound") or "true").lower() == "true") and not quiet_muted,
+        "browser_push": ((settings.get("notify_browser") or "true").lower() == "true") and not quiet_muted,
+    }
+
+    # 1. Broadcast immediately to any open WebSocket browser/phone tabs
+    if broadcast_ws_cb is not None:
+        try:
+            res = broadcast_ws_cb({"type": "notification", "notification": notif_obj})
+            if asyncio.iscoroutine(res):
+                await res
+        except Exception:
+            pass
+
+    # 2. Native Windows 10/11 Toast notification (suppressed during quiet hours unless error/forced)
+    win_enabled = (settings.get("notify_windows_toast") or "true").lower() == "true"
+    if (win_enabled and not quiet_muted) or force_deliver:
+        play_snd = ((settings.get("notify_sound") or "true").lower() == "true") and not quiet_muted
+        asyncio.get_running_loop().run_in_executor(None, _send_windows_toast_sync, title, body, play_snd)
+
+    # 3. Optional ntfy.sh / Discord phone push
+    ntfy_topic = settings.get("ntfy_topic") or ""
+    discord_url = settings.get("discord_webhook_url") or ""
+    if (ntfy_topic.strip() or discord_url.strip()) and (not quiet_muted or force_deliver):
+        asyncio.create_task(_send_external_pushes(title, body, severity, ntfy_topic, discord_url))
+
+    logger.info("Notification [%s/%s]: %s — %s", category, severity, title, body)
+    return notif_obj
+
+
+async def check_daily_drying_reminders(
+    broadcast_ws_cb: Callable[[dict[str, Any]], Any] | None = None,
+) -> int:
+    """Emit at most one polite daily reminder if any active (especially AMS-mounted) spools need drying."""
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        if (settings.get("notify_drying_reminder") or "true").lower() != "true":
+            return 0
+
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if settings.get("last_drying_reminder_date") == today_str:
+            return 0
+
+        cur_sa = await conn.execute("SELECT DISTINCT spool_id FROM slot_assignments")
+        mounted_ids = {int(r["spool_id"]) for r in await cur_sa.fetchall()}
+
+        cur_sp = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
+        due_names: list[str] = []
+        for sp in await cur_sp.fetchall():
+            in_ams = int(sp["id"]) in mounted_ids
+            ev = evaluate_spool_drying(sp, settings, is_mounted_in_ams=in_ams)
+            if ev["needs_drying"]:
+                slot_note = " [w AMS]" if in_ams else ""
+                due_names.append(f"{sp['material']} {sp['color_name']}{slot_note}")
+
+        if not due_names:
+            return 0
+
+        await set_setting(conn, "last_drying_reminder_date", today_str)
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    preview = ", ".join(due_names[:3]) + (f" (+{len(due_names) - 3})" if len(due_names) > 3 else "")
+    await emit_notification(
+        category="drying",
+        severity="warning",
+        title=f"💧 Przypomnienie o suszeniu ({len(due_names)})",
+        body=f"Warto wysuszyć filament: {preview}. Otwórz Magazyn szpul, aby sprawdzić parametry.",
+        broadcast_ws_cb=broadcast_ws_cb,
+    )
+    return len(due_names)

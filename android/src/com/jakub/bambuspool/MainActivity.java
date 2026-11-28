@@ -1,0 +1,945 @@
+package com.jakub.bambuspool;
+
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.nfc.NdefMessage;
+import android.nfc.NdefRecord;
+import android.nfc.NfcAdapter;
+import android.nfc.Tag;
+import android.nfc.tech.Ndef;
+import android.nfc.tech.NdefFormatable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Parcelable;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
+import android.view.Window;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * BambuSpool Ultimate Pro v6.5.0 Android Host:
+ * - Supports all Bambu Lab printers (A1 Mini, A1, P1P, P1S, X1, X1C, X1E, H2D, H2D Laser) & Multi-AMS (up to 16+ slots)
+ * - Works 100% WITHOUT PC (Bambu Cloud HTTPS + TLS MQTT 8883 over Wi-Fi & 4G/5G LTE)
+ * - Controls PrintProgressService (Lock-Screen Live Progress Bar + PEI Cooldown Auto-Dismiss + Clean Finish Reset)
+ * - Updates Home Screen AppWidgetProvider (PrinterAppWidget)
+ * - Native Downloads/BambuSpool exporter (.json, .csv BOM, .db, timelapse), SAF Cloud Picker & Share Sheet (Google Drive / Dropbox / OneDrive)
+ * - Native NFC Reader & Writer (NfcAdapter) + Haptic vibration feedback
+ * - Smart Back Gesture (closes modals -> returns to Live tab -> exits cleanly)
+ * - Native 6-Language TextToSpeech voice assistant (PL, EN, DE, ES, FR, CS)
+ */
+public class MainActivity extends Activity implements PrintProgressService.UiTelemetryListener {
+
+    private static final String CHANNEL_ID = "bambuspool_alerts";
+    private static final int REQ_SAF_CREATE_DOC = 201;
+    private static final int REQ_SAF_OPEN_BACKUP = 202;
+
+    private WebView webView;
+    private volatile boolean pageLoaded = false;
+    private volatile int pendingSpoolDeepLinkId = -1;
+    private volatile String pendingTabShortcut = null;
+    private volatile String pendingSharedUrl = null;
+    private volatile int pendingNfcWriteSpoolId = -1;
+    private volatile String pendingSafWriteContent = null;
+    private volatile String pendingSafWriteFileName = null;
+    private NfcAdapter nfcAdapter;
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
+    private int notifCounter = 100;
+
+    private static final class SavedFileResult {
+        final boolean ok;
+        final String displayPath;
+        final Uri uri;
+        final String error;
+
+        SavedFileResult(boolean ok, String displayPath, Uri uri, String error) {
+            this.ok = ok;
+            this.displayPath = displayPath;
+            this.uri = uri;
+            this.error = error;
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Window w = getWindow();
+        if (w != null) {
+            w.setStatusBarColor(Color.parseColor("#0A0E13"));
+            w.setNavigationBarColor(Color.parseColor("#0A0E13"));
+        }
+
+        createNotificationChannel();
+        requestNotifPermissionIfNeeded();
+        nfcAdapter = NfcAdapter.getDefaultAdapter(this);
+        initPolishTts();
+
+        extractIncomingIntent(getIntent());
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#0A0E13"));
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(true);
+        ws.setAllowUniversalAccessFromFileURLs(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                flushPendingDeepLinks();
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new NativeBridge(), "NativeBridge");
+
+        setContentView(webView);
+        PrintProgressService.setUiListener(this);
+        webView.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    private void initPolishTts() {
+        try {
+            tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+                @Override
+                public void onInit(int status) {
+                    if (status == TextToSpeech.SUCCESS && tts != null) {
+                        String initTag = "pl-PL";
+                        try {
+                            JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
+                            JSONObject st = root.optJSONObject("settings");
+                            if (st != null) {
+                                initTag = normalizeLangTag(st.optString("language", "pl-PL"));
+                            }
+                        } catch (Exception ignored) {}
+                        tts.setLanguage(Locale.forLanguageTag(initTag));
+                        ttsReady = true;
+                    }
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private static String normalizeLangTag(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "pl-PL";
+        String s = raw.trim();
+        if (s.contains("-")) return s;
+        String low = s.toLowerCase(Locale.ROOT);
+        switch (low) {
+            case "en": return "en-US";
+            case "de": return "de-DE";
+            case "es": return "es-ES";
+            case "fr": return "fr-FR";
+            case "cs": return "cs-CZ";
+            case "pl":
+            default: return "pl-PL";
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        extractIncomingIntent(intent);
+        flushPendingDeepLinks();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        PrintProgressService.setUiListener(this);
+        if (pageLoaded && !PrintProgressService.isServiceRunning()) {
+            startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        PrintProgressService.setUiListener(this);
+        enableNfcReader();
+    }
+
+    @Override
+    protected void onPause() {
+        disableNfcReader();
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        PrintProgressService.setUiListener(null);
+        PrintProgressService.onUiDetached();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        PrintProgressService.setUiListener(null);
+        if (tts != null) {
+            try { tts.shutdown(); } catch (Exception ignored) {}
+            tts = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && pageLoaded) {
+            webView.evaluateJavascript("(window.handleAndroidBack ? window.handleAndroidBack() : false)", new ValueCallback<String>() {
+                @Override
+                public void onReceiveValue(String value) {
+                    if ("true".equals(value) || "\"true\"".equals(value)) {
+                        return;
+                    }
+                    if (webView != null && webView.canGoBack()) {
+                        webView.goBack();
+                    } else {
+                        finish();
+                    }
+                }
+            });
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAF_CREATE_DOC) {
+            final String content = pendingSafWriteContent;
+            final String fname = pendingSafWriteFileName;
+            pendingSafWriteContent = null;
+            pendingSafWriteFileName = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
+                Uri uri = data.getData();
+                try {
+                    OutputStream os = getContentResolver().openOutputStream(uri, "wt");
+                    if (os == null) os = getContentResolver().openOutputStream(uri);
+                    if (os != null) {
+                        os.write(content.getBytes(StandardCharsets.UTF_8));
+                        os.flush();
+                        os.close();
+                        triggerShortVibration();
+                        String msg = (fname != null ? fname + " -> " : "") + uri.toString();
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(msg) + ")");
+                        return;
+                    }
+                } catch (Exception e) {
+                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Błąd zapisu SAF: " + e.getMessage()) + ")");
+                    return;
+                }
+            }
+            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Anulowano zapis pliku") + ")");
+        } else if (requestCode == REQ_SAF_OPEN_BACKUP) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                try {
+                    InputStream is = getContentResolver().openInputStream(uri);
+                    if (is != null) {
+                        String raw = MqttHelper.readStreamUtf8(is);
+                        if (raw.startsWith("\uFEFF")) raw = raw.substring(1);
+                        triggerShortVibration();
+                        sendToJs("window.onNativeBackupRestored && window.onNativeBackupRestored(" + jsQuote(raw) + ")");
+                        return;
+                    }
+                } catch (Exception e) {
+                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Błąd odczytu kopii: " + e.getMessage()) + ")");
+                }
+            }
+        }
+    }
+
+    private void startProgressServiceInternal(String action) {
+        try {
+            Intent svc = new Intent(MainActivity.this, PrintProgressService.class);
+            svc.setAction(action);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void triggerShortVibration() {
+        try {
+            Vibrator vib = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) vib = vm.getDefaultVibrator();
+            } else {
+                vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vib != null && vib.hasVibrator()) {
+                vib.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String sanitizeFileName(String raw, String fallback) {
+        if (raw == null || raw.trim().isEmpty()) return fallback;
+        String clean = raw.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+        return clean.isEmpty() ? fallback : clean;
+    }
+
+    private SavedFileResult writeBytesToPublicDownloads(String fileName, String mimeType, byte[] dataBytes) {
+        String cleanName = sanitizeFileName(fileName, "bambuspool_export.json");
+        String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.trim();
+        String publicDisplayPath = "/storage/emulated/0/Download/BambuSpool/" + cleanName;
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = getContentResolver();
+                String relPath = Environment.DIRECTORY_DOWNLOADS + "/BambuSpool/";
+                try {
+                    resolver.delete(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                        new String[]{cleanName, relPath}
+                    );
+                } catch (Exception ignored) {}
+
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, relPath);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) {
+                    return new SavedFileResult(false, publicDisplayPath, null, "MediaStore odmówił utworzenia pliku w Pobrane/BambuSpool");
+                }
+                OutputStream os = resolver.openOutputStream(uri);
+                if (os == null) {
+                    return new SavedFileResult(false, publicDisplayPath, null, "Nie udało się otworzyć strumienia zapisu");
+                }
+                os.write(dataBytes);
+                os.flush();
+                os.close();
+
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(uri, done, null, null);
+                return new SavedFileResult(true, publicDisplayPath, uri, null);
+            } else {
+                // Android 8.0 - 9.0 (API 26-28)
+                if (checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 102);
+                }
+                File baseDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "BambuSpool");
+                if (!baseDir.exists() && !baseDir.mkdirs()) {
+                    baseDir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "BambuSpool");
+                    baseDir.mkdirs();
+                }
+                File dst = new File(baseDir, cleanName);
+                FileOutputStream fos = new FileOutputStream(dst, false);
+                fos.write(dataBytes);
+                fos.flush();
+                fos.close();
+
+                Uri contentUri = null;
+                try {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DATA, dst.getAbsolutePath());
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
+                    contentUri = getContentResolver().insert(MediaStore.Files.getContentUri("external"), values);
+                } catch (Exception ignored) {}
+                return new SavedFileResult(true, dst.getAbsolutePath(), contentUri, null);
+            }
+        } catch (Exception e) {
+            return new SavedFileResult(false, publicDisplayPath, null, e.getMessage());
+        }
+    }
+
+    private void openSystemShareChooser(final Uri contentUri, final String fileName, final String mimeType) {
+        if (contentUri == null) return;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "*/*" : mimeType.trim();
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType(safeMime);
+                    send.putExtra(Intent.EXTRA_STREAM, contentUri);
+                    send.putExtra(Intent.EXTRA_SUBJECT, fileName);
+                    send.setClipData(ClipData.newRawUri(fileName, contentUri));
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(send, "Zapisz w Chmurze (Google Drive / Dropbox) lub wyślij");
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(chooser);
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    // --- NFC Reader & Tag Writer ---
+
+    private void enableNfcReader() {
+        if (nfcAdapter == null || !nfcAdapter.isEnabled()) return;
+        try {
+            int flags = NfcAdapter.FLAG_READER_NFC_A
+                | NfcAdapter.FLAG_READER_NFC_B
+                | NfcAdapter.FLAG_READER_NFC_F
+                | NfcAdapter.FLAG_READER_NFC_V;
+            nfcAdapter.enableReaderMode(this, new NfcAdapter.ReaderCallback() {
+                @Override
+                public void onTagDiscovered(Tag tag) {
+                    handleDiscoveredTag(tag);
+                }
+            }, flags, null);
+        } catch (Exception ignored) {}
+    }
+
+    private void disableNfcReader() {
+        if (nfcAdapter == null) return;
+        try { nfcAdapter.disableReaderMode(this); } catch (Exception ignored) {}
+    }
+
+    private void handleDiscoveredTag(Tag tag) {
+        if (tag == null) return;
+        triggerShortVibration();
+        int writeId = pendingNfcWriteSpoolId;
+        if (writeId > 0) {
+            boolean ok = writeSpoolNdefToTag(tag, writeId);
+            pendingNfcWriteSpoolId = -1;
+            sendToJs("window.onNativeNfcWriteResult && window.onNativeNfcWriteResult(" + ok + ", " + writeId + ")");
+            return;
+        }
+        try {
+            Ndef ndef = Ndef.get(tag);
+            if (ndef != null) {
+                ndef.connect();
+                NdefMessage msg = ndef.getNdefMessage();
+                ndef.close();
+                int sid = parseSpoolIdFromNdef(msg);
+                if (sid > 0) {
+                    pendingSpoolDeepLinkId = sid;
+                    flushPendingDeepLinks();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private boolean writeSpoolNdefToTag(Tag tag, int spoolId) {
+        try {
+            NdefRecord uriRec = NdefRecord.createUri("bambuspool://spool/" + spoolId);
+            NdefRecord aarRec = NdefRecord.createApplicationRecord(getPackageName());
+            NdefMessage msg = new NdefMessage(new NdefRecord[]{uriRec, aarRec});
+
+            Ndef ndef = Ndef.get(tag);
+            if (ndef != null) {
+                ndef.connect();
+                if (!ndef.isWritable() || ndef.getMaxSize() < msg.toByteArray().length) {
+                    ndef.close();
+                    return false;
+                }
+                ndef.writeNdefMessage(msg);
+                ndef.close();
+                return true;
+            } else {
+                NdefFormatable fmt = NdefFormatable.get(tag);
+                if (fmt != null) {
+                    fmt.connect();
+                    fmt.format(msg);
+                    fmt.close();
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void extractIncomingIntent(Intent intent) {
+        if (intent == null) return;
+
+        // 1. Android System Share Sheet ("Udostępnij -> BambuSpool")
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            String sharedTxt = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (sharedTxt != null && !sharedTxt.isEmpty()) {
+                Matcher m = Pattern.compile("https?://[^\\s\"<>]+").matcher(sharedTxt);
+                pendingSharedUrl = m.find() ? m.group(0) : sharedTxt.trim();
+                return;
+            }
+        }
+
+        // 2. App Shortcuts & Deep-Links
+        Uri data = intent.getData();
+        if (data != null) {
+            String full = data.toString();
+            if (full.startsWith("bambuspool://tab/")) {
+                pendingTabShortcut = full.substring("bambuspool://tab/".length()).replaceAll("[^a-z]", "");
+                return;
+            }
+            int sid = parseSpoolIdFromUri(full);
+            if (sid > 0) {
+                pendingSpoolDeepLinkId = sid;
+                return;
+            }
+        }
+
+        Parcelable[] rawMsgs = intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES);
+        if (rawMsgs != null) {
+            for (Parcelable p : rawMsgs) {
+                if (p instanceof NdefMessage) {
+                    int sid = parseSpoolIdFromNdef((NdefMessage) p);
+                    if (sid > 0) {
+                        pendingSpoolDeepLinkId = sid;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private int parseSpoolIdFromNdef(NdefMessage msg) {
+        if (msg == null) return -1;
+        for (NdefRecord r : msg.getRecords()) {
+            Uri u = r.toUri();
+            if (u != null) {
+                int sid = parseSpoolIdFromUri(u.toString());
+                if (sid > 0) return sid;
+            }
+        }
+        return -1;
+    }
+
+    private int parseSpoolIdFromUri(String raw) {
+        if (raw == null) return -1;
+        try {
+            int idx = raw.indexOf("spool/");
+            if (idx >= 0) {
+                String tail = raw.substring(idx + 6).replaceAll("[^0-9].*$", "");
+                return Integer.parseInt(tail);
+            }
+            int idx2 = raw.indexOf("/s/");
+            if (idx2 >= 0) {
+                String tail = raw.substring(idx2 + 3).replaceAll("[^0-9].*$", "");
+                return Integer.parseInt(tail);
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    private void flushPendingDeepLinks() {
+        if (!pageLoaded) return;
+        final int sid = pendingSpoolDeepLinkId;
+        if (sid > 0) {
+            pendingSpoolDeepLinkId = -1;
+            sendToJs("window.onNativeSpoolScanned && window.onNativeSpoolScanned(" + sid + ")");
+        }
+        final String tab = pendingTabShortcut;
+        if (tab != null && !tab.isEmpty()) {
+            pendingTabShortcut = null;
+            sendToJs("window.mobTab && window.mobTab(" + jsQuote(tab) + ")");
+        }
+        final String shared = pendingSharedUrl;
+        if (shared != null && !shared.isEmpty()) {
+            pendingSharedUrl = null;
+            sendToJs("window.onNativeSharedUrl && window.onNativeSharedUrl(" + jsQuote(shared) + ")");
+        }
+    }
+
+    @Override
+    public void onStatus(String status, String modeLabel) {
+        sendToJs("window.onNativeMqttStatus && window.onNativeMqttStatus(" + jsQuote(status) + ", " + jsQuote(modeLabel) + ")");
+    }
+
+    @Override
+    public void onMqttPayload(String rawJson) {
+        sendToJs("window.onNativeMqttMessage && window.onNativeMqttMessage(" + jsQuote(rawJson) + ")");
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(
+                CHANNEL_ID,
+                "BambuSpool — Pilne alerty drukarki",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            ch.setDescription("Powiadomienia o końcu wydruku, wystygnięciu stołu i suszeniu filamentu");
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.createNotificationChannel(ch);
+        }
+    }
+
+    private void requestNotifPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+            }
+        }
+    }
+
+    private void postLocalNotification(String title, String body) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                ? new Notification.Builder(MainActivity.this, CHANNEL_ID)
+                : new Notification.Builder(MainActivity.this);
+            b.setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true);
+            nm.notify(notifCounter++, b.build());
+        } catch (Exception ignored) {}
+    }
+
+    private void sendToJs(final String fnCall) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView != null) {
+                    webView.evaluateJavascript(fnCall, null);
+                }
+            }
+        });
+    }
+
+    private static String jsQuote(String raw) {
+        if (raw == null) return "\"\"";
+        StringBuilder sb = new StringBuilder(raw.length() + 16);
+        sb.append('"');
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            switch (c) {
+                case '\\': sb.append("\\\\"); break;
+                case '"': sb.append("\\\""); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    public class NativeBridge {
+
+        @JavascriptInterface
+        public String loadState() {
+            return MqttHelper.loadStoreRaw(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean saveState(String json) {
+            boolean ok = MqttHelper.saveStoreRaw(MainActivity.this, json);
+            PrinterAppWidget.updateAllWidgets(MainActivity.this);
+            return ok;
+        }
+
+        @JavascriptInterface
+        public String getNetworkMode() {
+            return MqttHelper.getNetworkTransportName(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String httpRequest(String method, String urlStr, String bodyJson, String bearerToken) {
+            HttpURLConnection conn = null;
+            URL parsedUrl = null;
+            boolean isLan = false;
+            try {
+                parsedUrl = new URL(urlStr);
+                String host = parsedUrl.getHost();
+                if (!MqttHelper.canAttemptHost(MainActivity.this, host)) {
+                    return "{\"ok\":false,\"status\":0,\"away_from_lan\":true,\"error\":\"Poza siecią domową Wi-Fi — tryb Chmury LTE/5G\"}";
+                }
+                isLan = MqttHelper.isPrivateLanHost(host);
+                android.net.Network bestNet = isLan ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
+                conn.setRequestMethod(method);
+                conn.setConnectTimeout(isLan ? 1500 : 8000);
+                conn.setReadTimeout(isLan ? 6000 : 16000);
+                conn.setRequestProperty("User-Agent", "BambuSpool-Android/6.5");
+                conn.setRequestProperty("Accept", "application/json");
+                if (bearerToken != null && !bearerToken.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+                }
+                if (bodyJson != null && !bodyJson.isEmpty()) {
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    OutputStream os = conn.getOutputStream();
+                    os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                    os.close();
+                }
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                    br.close();
+                }
+                return "{\"ok\":" + (code >= 200 && code < 300) + ",\"status\":" + code + ",\"body\":" + jsQuote(sb.toString().trim()) + "}";
+            } catch (Exception primaryErr) {
+                if (!isLan && parsedUrl != null && "https".equalsIgnoreCase(parsedUrl.getProtocol())) {
+                    try {
+                        MqttHelper.HttpsRawResult rescued = MqttHelper.httpsViaDirectIpSni(
+                            MainActivity.this, method, parsedUrl, bodyJson, bearerToken, true
+                        );
+                        boolean ok = rescued.status >= 200 && rescued.status < 300;
+                        return "{\"ok\":" + ok + ",\"status\":" + rescued.status + ",\"doh_rescued\":true,\"body\":" + jsQuote(rescued.body.trim()) + "}";
+                    } catch (Exception dohErr) {
+                        return "{\"ok\":false,\"status\":0,\"dns_offline\":true,\"error\":" + jsQuote("Brak dostępu do internetu w telefonie (sprawdź Wi-Fi / dane komórkowe lub uprawnienia sieciowe aplikacji BambuSpool).") + "}";
+                    }
+                }
+                return "{\"ok\":false,\"status\":0,\"error\":" + jsQuote(primaryErr.getMessage()) + "}";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        @JavascriptInterface
+        public String saveExportToDownloads(String fileName, String mimeType, String utf8Content) {
+            byte[] data = (utf8Content != null ? utf8Content : "").getBytes(StandardCharsets.UTF_8);
+            SavedFileResult res = writeBytesToPublicDownloads(fileName, mimeType, data);
+            if (res.ok) {
+                triggerShortVibration();
+                String uriStr = res.uri != null ? res.uri.toString() : "";
+                return "{\"ok\":true,\"path\":" + jsQuote(res.displayPath) + ",\"uri\":" + jsQuote(uriStr) + "}";
+            }
+            return "{\"ok\":false,\"error\":" + jsQuote(res.error != null ? res.error : "Błąd zapisu do Pobrane/BambuSpool") + "}";
+        }
+
+        @JavascriptInterface
+        public String shareExportFile(String fileName, String mimeType, String utf8Content) {
+            byte[] data = (utf8Content != null ? utf8Content : "").getBytes(StandardCharsets.UTF_8);
+            String cleanName = sanitizeFileName(fileName, "bambuspool_export.json");
+            SavedFileResult res = writeBytesToPublicDownloads(cleanName, mimeType, data);
+            if (res.ok && res.uri != null) {
+                triggerShortVibration();
+                openSystemShareChooser(res.uri, cleanName, mimeType);
+                return "{\"ok\":true,\"path\":" + jsQuote(res.displayPath) + ",\"uri\":" + jsQuote(res.uri.toString()) + "}";
+            }
+            return "{\"ok\":false,\"error\":" + jsQuote(res.error != null ? res.error : "Nie udało się udostępnić pliku") + "}";
+        }
+
+        @JavascriptInterface
+        public void saveExportViaSafPicker(final String fileName, final String mimeType, final String utf8Content) {
+            final String cleanName = sanitizeFileName(fileName, "bambuspool_backup.json");
+            final String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.trim();
+            pendingSafWriteContent = utf8Content != null ? utf8Content : "";
+            pendingSafWriteFileName = cleanName;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType(safeMime);
+                        intent.putExtra(Intent.EXTRA_TITLE, cleanName);
+                        startActivityForResult(intent, REQ_SAF_CREATE_DOC);
+                    } catch (Exception e) {
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Brak systemowego menedżera plików SAF: " + e.getMessage()) + ")");
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openBackupViaSafPicker() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("*/*");
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/json", "text/plain", "application/octet-stream"});
+                        startActivityForResult(intent, REQ_SAF_OPEN_BACKUP);
+                    } catch (Exception e) {
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Nie udało się otworzyć wyboru pliku: " + e.getMessage()) + ")");
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadBinaryToDownloads(final String urlStr, final String fileName, final String mimeType, final boolean shareAfter) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    HttpURLConnection conn = null;
+                    try {
+                        URL parsedUrl = new URL(urlStr);
+                        String host = parsedUrl.getHost();
+                        if (!MqttHelper.canAttemptHost(MainActivity.this, host)) {
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Brak dostępu do domowego serwera PC w obecnej sieci.") + ")");
+                            return;
+                        }
+                        boolean isLan = MqttHelper.isPrivateLanHost(host);
+                        android.net.Network bestNet = isLan ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                        conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
+                        conn.setRequestMethod("GET");
+                        conn.setConnectTimeout(isLan ? 3000 : 10000);
+                        conn.setReadTimeout(isLan ? 30000 : 45000);
+                        conn.setRequestProperty("User-Agent", "BambuSpool-Android/6.5");
+
+                        int code = conn.getResponseCode();
+                        if (code < 200 || code >= 300) {
+                            String errMsg = "HTTP " + code + " przy pobieraniu " + fileName;
+                            postLocalNotification("⚠️ Błąd pobierania", errMsg);
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote(errMsg) + ")");
+                            return;
+                        }
+
+                        InputStream is = conn.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = is.read(buf)) > 0) {
+                            bos.write(buf, 0, n);
+                        }
+                        is.close();
+
+                        String cleanName = sanitizeFileName(fileName, "bambuspool_download.bin");
+                        SavedFileResult res = writeBytesToPublicDownloads(cleanName, mimeType, bos.toByteArray());
+                        if (res.ok) {
+                            triggerShortVibration();
+                            postLocalNotification("📥 Zapisano w Pobrane/BambuSpool", res.displayPath);
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(res.displayPath) + ")");
+                            if (shareAfter && res.uri != null) {
+                                openSystemShareChooser(res.uri, cleanName, mimeType);
+                            }
+                        } else {
+                            String err = res.error != null ? res.error : "Błąd zapisu pliku binarnego";
+                            postLocalNotification("⚠️ Błąd zapisu", err);
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote(err) + ")");
+                        }
+                    } catch (Exception e) {
+                        String msg = "Błąd pobierania: " + e.getMessage();
+                        postLocalNotification("⚠️ Błąd pobierania", msg);
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote(msg) + ")");
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+            }, "bambuspool-bin-dl").start();
+        }
+
+        @JavascriptInterface
+        public void clearFinishedPrintState() {
+            PrintProgressService.clearFinishedStateStatic(MainActivity.this);
+            if (PrintProgressService.isServiceRunning()) {
+                startProgressServiceInternal(PrintProgressService.ACTION_CLEAR_FINISHED);
+            }
+        }
+
+        @JavascriptInterface
+        public void vibrateShort() {
+            triggerShortVibration();
+        }
+
+        @JavascriptInterface
+        public void notifyUser(String title, String body) {
+            postLocalNotification(title, body);
+        }
+
+        @JavascriptInterface
+        public void speakPolish(String text) {
+            speakText(text, "pl-PL");
+        }
+
+        @JavascriptInterface
+        public void speakText(String text, String langTag) {
+            if (tts != null && ttsReady && text != null && !text.isEmpty()) {
+                try {
+                    String tag = normalizeLangTag(langTag);
+                    tts.setLanguage(Locale.forLanguageTag(tag));
+                    tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bs_tts");
+                } catch (Exception ignored) {}
+            }
+        }
+
+        @JavascriptInterface
+        public void startMqtt(String host, int port, String user, String pass, String serial, String modeLabel) {
+            startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
+        }
+
+        @JavascriptInterface
+        public void previewLockScreenBar() {
+            startProgressServiceInternal(PrintProgressService.ACTION_PREVIEW_LOCKSCREEN);
+        }
+
+        @JavascriptInterface
+        public void stopLockScreenBar() {
+            startProgressServiceInternal(PrintProgressService.ACTION_STOP);
+        }
+
+        @JavascriptInterface
+        public boolean sendMqttCommand(String serial, String commandJson) {
+            return PrintProgressService.sendMqttFromApp(serial, commandJson);
+        }
+
+        @JavascriptInterface
+        public boolean isNfcSupported() {
+            return nfcAdapter != null && nfcAdapter.isEnabled();
+        }
+
+        @JavascriptInterface
+        public void armNfcWrite(int spoolId) {
+            pendingNfcWriteSpoolId = spoolId;
+        }
+
+        @JavascriptInterface
+        public void cancelNfcWrite() {
+            pendingNfcWriteSpoolId = -1;
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(String url) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                startActivity(i);
+            } catch (Exception ignored) {}
+        }
+    }
+}

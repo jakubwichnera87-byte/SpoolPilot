@@ -1,0 +1,1062 @@
+"""Bambu Lab Cloud HTTP client & Full History + Live Synchronization Engine.
+
+Handles:
+- Cloud token validation & UID lookup (/v1/design-user-service/my/preference)
+- Bound printer discovery & automatic Access Code refresh (/v1/iot-service/api/user/bind)
+- Cloud Slicer Presets inspection (/v1/iot-service/api/slicer/setting)
+- Paginated full lifetime Cloud task history import (all pages: offset=0, 50, 100...)
+  with S3 cover caching, MakerWorld designId links, slicer metadata & deduplication!
+- Exact per-slot gram deduction via amsDetailMapping for new prints (even when PC was OFF!)
+  while safely marking pre-baseline historical tasks as already accounted for (zero double-charging!).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+import aiosqlite
+import httpx
+
+from .bambu_hardware import (
+    AMS_HT_BASE_ID,
+    EXTERNAL_AMS_ID_2,
+    detect_model_from_cloud_device,
+    format_slot_label,
+)
+from .db import (
+    THUMBNAILS_DIR,
+    ensure_dirs,
+    get_all_settings,
+    get_db,
+    get_setting,
+    set_setting,
+)
+
+logger = logging.getLogger(__name__)
+
+EXTERNAL_AMS_ID = 255
+EXTERNAL_SLOT_ID = 0
+
+_cloud_sync_lock = asyncio.Lock()
+_last_sync_info: dict[str, Any] = {
+    "last_sync_at": None,
+    "last_ok": None,
+    "imported_count": 0,
+    "linked_count": 0,
+    "total_cloud_tasks": 0,
+    "error": None,
+}
+
+
+def get_last_sync_info() -> dict[str, Any]:
+    return dict(_last_sync_info)
+
+
+def _api_base(region: str = "global") -> str:
+    return "https://api.bambulab.cn" if region == "china" else "https://api.bambulab.com"
+
+
+def _web_base(region: str = "global") -> str:
+    return "https://bambulab.cn" if region == "china" else "https://bambulab.com"
+
+
+def get_cloud_mqtt_host(region: str = "global") -> str:
+    return "cn.mqtt.bambulab.com" if region == "china" else "us.mqtt.bambulab.com"
+
+
+def _headers(token: str | None = None) -> dict[str, str]:
+    h = {
+        "User-Agent": "BambuSpool/2.0",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return h
+
+
+def normalize_rgba(color: str | None) -> str:
+    if not color:
+        return "FFFFFFFF"
+    c = color.strip().lstrip("#").upper()
+    if len(c) == 6:
+        return f"{c}FF"
+    if len(c) >= 8:
+        return c[:8]
+    return "FFFFFFFF"
+
+
+def hex6(color: str | None) -> str:
+    rgba = normalize_rgba(color)
+    return f"#{rgba[:6]}"
+
+
+def color_distance(col_a: str | None, col_b: str | None) -> float:
+    a = normalize_rgba(col_a)[:6]
+    b = normalize_rgba(col_b)[:6]
+    try:
+        ra, ga, ba = int(a[0:2], 16), int(a[2:4], 16), int(a[4:6], 16)
+        rb, gb, bb = int(b[0:2], 16), int(b[2:4], 16), int(b[4:6], 16)
+        return ((ra - rb) ** 2 + (ga - gb) ** 2 + (ba - bb) ** 2) ** 0.5
+    except ValueError:
+        return 999.0
+
+
+def _parse_iso(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    s = ts.strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+    return None
+
+
+parse_iso = _parse_iso
+
+
+def _norm_title(t: str | None) -> str:
+    if not t:
+        return ""
+    s = t.lower().strip()
+    for suffix in (".gcode.3mf", ".3mf", ".gcode"):
+        if s.endswith(suffix):
+            s = s[: -len(suffix)]
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+async def validate_and_get_uid(token: str, region: str = "global") -> dict[str, Any]:
+    if not token:
+        return {"valid": False, "error": "Brak tokenu Cloud"}
+    url = f"{_api_base(region)}/v1/design-user-service/my/preference"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers=_headers(token))
+        if resp.status_code == 200:
+            data = resp.json()
+            uid = str(data.get("uid") or "")
+            return {
+                "valid": bool(uid),
+                "uid": uid,
+                "name": data.get("name") or "",
+                "avatar": data.get("avatar") or "",
+            }
+        return {"valid": False, "error": f"HTTP {resp.status_code}"}
+    except Exception as exc:
+        return {"valid": False, "error": str(exc)}
+
+
+async def get_bound_devices(token: str, region: str = "global") -> list[dict[str, Any]]:
+    if not token:
+        return []
+    url = f"{_api_base(region)}/v1/iot-service/api/user/bind"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers=_headers(token))
+        if resp.status_code == 200:
+            data = resp.json()
+            devices = data.get("devices") or []
+            if isinstance(devices, list):
+                return devices
+    except Exception as exc:
+        logger.warning("Failed to fetch bound cloud devices: %s", exc)
+    return []
+
+
+async def get_cloud_slicer_settings(token: str, region: str = "global") -> dict[str, Any]:
+    if not token:
+        return {}
+    url = f"{_api_base(region)}/v1/iot-service/api/slicer/setting"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers=_headers(token), params={"version": "01.09.00.00"})
+        if resp.status_code == 200:
+            data = resp.json()
+            settings_block = data.get("settings") or data
+            out: dict[str, list[dict[str, Any]]] = {"filament": [], "print": [], "printer": []}
+            for cat in ("filament", "print", "printer"):
+                val = settings_block.get(cat) or data.get(cat)
+                if isinstance(val, dict):
+                    for sub_list in val.values():
+                        if isinstance(sub_list, list):
+                            for item in sub_list[:40]:
+                                if isinstance(item, dict):
+                                    out[cat].append(
+                                        {
+                                            "name": item.get("name") or item.get("setting_id") or "",
+                                            "setting_id": item.get("setting_id") or "",
+                                        }
+                                    )
+                elif isinstance(val, list):
+                    for item in val[:40]:
+                        if isinstance(item, dict):
+                            out[cat].append(
+                                {
+                                    "name": item.get("name") or item.get("setting_id") or "",
+                                    "setting_id": item.get("setting_id") or "",
+                                }
+                            )
+            return out
+    except Exception as exc:
+        logger.debug("Cloud slicer settings fetch failed: %s", exc)
+    return {"filament": [], "print": [], "printer": []}
+
+
+async def fetch_cloud_tasks(
+    token: str,
+    region: str = "global",
+    limit: int = 50,
+    offset: int = 0,
+    device_id: str | None = None,
+) -> dict[str, Any]:
+    url = f"{_api_base(region)}/v1/user-service/my/tasks"
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if device_id:
+        params["deviceId"] = device_id
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        resp = await client.get(url, headers=_headers(token), params=params)
+        resp.raise_for_status()
+        data = resp.json()
+        total = int(data.get("total") or 0)
+        _last_sync_info["total_cloud_tasks"] = total
+        return {
+            "total": total,
+            "hits": data.get("hits") or [],
+        }
+
+
+async def fetch_all_cloud_tasks_paginated(
+    token: str,
+    region: str = "global",
+    max_tasks: int = 500,
+) -> list[dict[str, Any]]:
+    """Paginate through ALL historical Bambu Cloud tasks (offset=0, 50, 100...)."""
+    all_hits: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    page_size = 50
+    offset = 0
+
+    while offset < max_tasks:
+        page = await fetch_cloud_tasks(token, region, limit=page_size, offset=offset)
+        hits = page.get("hits") or []
+        total = int(page.get("total") or 0)
+        if not hits:
+            break
+        added = 0
+        for h in hits:
+            tid = int(h.get("id") or 0)
+            if tid and tid not in seen_ids:
+                seen_ids.add(tid)
+                all_hits.append(h)
+                added += 1
+        offset += len(hits)
+        if offset >= total or added == 0:
+            break
+    return all_hits
+
+
+async def login_request(email: str, password: str, region: str = "global") -> dict[str, Any]:
+    base = _api_base(region)
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            f"{base}/v1/user-service/user/login",
+            headers=_headers(),
+            json={"account": email.strip(), "password": password, "apiError": ""},
+        )
+        data = resp.json() if resp.content else {}
+        token = data.get("accessToken") or ""
+        if token:
+            return {"status": "ok", "access_token": token}
+        login_type = data.get("loginType") or ""
+        if login_type == "verifyCode":
+            await client.post(
+                f"{base}/v1/user-service/user/sendemail/code",
+                headers=_headers(),
+                json={"email": email.strip(), "type": "codeLogin"},
+            )
+            return {
+                "status": "verify_code",
+                "message": "Kod weryfikacyjny został wysłany na Twój e-mail.",
+            }
+        if login_type == "tfa":
+            return {
+                "status": "tfa",
+                "tfa_key": data.get("tfaKey") or "",
+                "message": "Wpisz 6-cyfrowy kod 2FA z aplikacji uwierzytelniającej.",
+            }
+        err = data.get("message") or data.get("error") or f"Błąd logowania (HTTP {resp.status_code})"
+        return {"status": "error", "message": err}
+
+
+async def verify_email_code(email: str, code: str, region: str = "global") -> dict[str, Any]:
+    base = _api_base(region)
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            f"{base}/v1/user-service/user/login",
+            headers=_headers(),
+            json={"account": email.strip(), "code": code.strip()},
+        )
+        data = resp.json() if resp.content else {}
+        token = data.get("accessToken") or ""
+        if token:
+            return {"status": "ok", "access_token": token}
+        return {"status": "error", "message": data.get("message") or "Nieprawidłowy kod e-mail."}
+
+
+async def verify_totp_code(tfa_key: str, code: str, region: str = "global") -> dict[str, Any]:
+    web = _web_base(region)
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+        csrf_resp = await client.get(f"{web}/api/csrf", headers={"User-Agent": "BambuSpool/2.0"})
+        csrf_token = (csrf_resp.json() if csrf_resp.content else {}).get("csrfToken") or ""
+        headers = {
+            "User-Agent": "BambuSpool/2.0",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if csrf_token:
+            headers["X-CSRF-Token"] = csrf_token
+        resp = await client.post(
+            f"{web}/api/sign-in/tfa",
+            headers=headers,
+            json={"tfaKey": tfa_key, "tfaCode": code.strip()},
+        )
+        token = client.cookies.get("token") or ""
+        if not token and resp.content:
+            body = resp.json()
+            token = body.get("token") or body.get("accessToken") or ""
+        if token:
+            return {"status": "ok", "access_token": token}
+        return {"status": "error", "message": "Nieprawidłowy kod 2FA."}
+
+
+async def refresh_printer_access_code_from_cloud(conn: aiosqlite.Connection | None = None) -> dict[str, Any]:
+    own_conn = False
+    if conn is None:
+        conn = await get_db()
+        own_conn = True
+    try:
+        token = await get_setting(conn, "bambu_cloud_token")
+        region = await get_setting(conn, "bambu_cloud_region", "global") or "global"
+        if not token:
+            return {"ok": False, "updated": False, "message": "Brak zalogowanego konta Bambu Cloud."}
+
+        devices = await get_bound_devices(token, region)
+        if not devices:
+            return {"ok": False, "updated": False, "message": "Nie znaleziono drukarek przypisanych do konta Cloud (wyłącz LAN Only Mode i sparuj w Bambu Handy)."}
+
+        cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        printer = await cur.fetchone()
+        matched_dev = None
+        if printer:
+            for d in devices:
+                if str(d.get("dev_id") or "") == printer["serial_number"]:
+                    matched_dev = d
+                    break
+        if matched_dev is None:
+            matched_dev = devices[0]
+
+        new_code = str(matched_dev.get("dev_access_code") or "").strip()
+        dev_serial = str(matched_dev.get("dev_id") or "").strip()
+        dev_model = detect_model_from_cloud_device(matched_dev)
+        dev_name = str(matched_dev.get("name") or f"Bambu Lab {dev_model}").strip()
+
+        updated = False
+        if printer and new_code:
+            if new_code != printer["access_code"]:
+                await conn.execute(
+                    "UPDATE printers SET access_code = ?, updated_at = datetime('now') WHERE id = ?",
+                    (new_code, printer["id"]),
+                )
+                await conn.commit()
+                updated = True
+                logger.info("Updated printer %s access_code from Bambu Cloud!", dev_serial)
+        return {
+            "ok": True,
+            "updated": updated,
+            "serial_number": dev_serial,
+            "printer_name": dev_name,
+            "model": dev_model,
+            "access_code": new_code,
+            "online": matched_dev.get("online"),
+            "devices_count": len(devices),
+        }
+    finally:
+        if own_conn:
+            await conn.close()
+
+
+async def download_cover_thumbnail(
+    cover_url: str | None,
+    file_stem: str,
+    http_client: httpx.AsyncClient | None = None,
+) -> str | None:
+    if not cover_url or not cover_url.startswith("http"):
+        return None
+    ensure_dirs()
+    filename = f"{file_stem}.png"
+    dest = THUMBNAILS_DIR / filename
+    if dest.is_file() and dest.stat().st_size > 100:
+        return filename
+    try:
+        if http_client is not None:
+            resp = await http_client.get(cover_url)
+            if resp.status_code == 200 and len(resp.content) > 100:
+                dest.write_bytes(resp.content)
+                return filename
+        else:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+                resp = await client.get(cover_url)
+                if resp.status_code == 200 and len(resp.content) > 100:
+                    dest.write_bytes(resp.content)
+                    return filename
+    except Exception as exc:
+        logger.debug("Cover thumbnail download failed (%s): %s", file_stem, exc)
+    return None
+
+
+def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
+    ams_raw = item.get("ams")
+    ams_id_raw = item.get("amsId")
+    slot_id_raw = item.get("slotId")
+
+    try:
+        ams_int = int(ams_raw) if ams_raw is not None else None
+    except (ValueError, TypeError):
+        ams_int = None
+    try:
+        ams_id_int = int(ams_id_raw) if ams_id_raw is not None else None
+    except (ValueError, TypeError):
+        ams_id_int = None
+    try:
+        slot_id_int = int(slot_id_raw) if slot_id_raw is not None else None
+    except (ValueError, TypeError):
+        slot_id_int = None
+
+    if ams_int == 253 or ams_id_int == 253 or slot_id_int == 253:
+        return (EXTERNAL_AMS_ID_2, EXTERNAL_SLOT_ID)
+
+    if ams_int in (254, 255) or ams_id_int in (254, 255) or slot_id_int in (254, 255):
+        return (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+
+    if ams_id_int is not None and AMS_HT_BASE_ID <= ams_id_int < 253:
+        return (ams_id_int, 0)
+    if ams_int is not None and AMS_HT_BASE_ID <= ams_int < 253:
+        return (ams_int, 0)
+
+    if ams_id_int is not None and 0 <= ams_id_int < 16:
+        ams_id = ams_id_int
+    elif ams_int is not None and 0 <= ams_int < 64:
+        ams_id = ams_int // 4
+    elif slot_id_int is not None and 4 <= slot_id_int < 64:
+        ams_id = slot_id_int // 4
+    else:
+        ams_id = 0
+
+    if slot_id_int is not None and 0 <= slot_id_int <= 3:
+        slot_id = slot_id_int
+    elif slot_id_int is not None and 4 <= slot_id_int < 64:
+        slot_id = slot_id_int % 4
+    elif ams_int is not None and 0 <= ams_int < 64:
+        slot_id = ams_int % 4
+    else:
+        slot_id = 0
+
+    return (ams_id, slot_id)
+
+
+async def resolve_spool_for_slot(
+    conn: aiosqlite.Connection,
+    printer_id: int | None,
+    ams_id: int,
+    slot_id: int,
+    filament_type: str | None = None,
+    color_rgba: str | None = None,
+) -> aiosqlite.Row | None:
+    if printer_id is not None:
+        cur = await conn.execute(
+            """
+            SELECT s.*
+            FROM slot_assignments sa
+            JOIN spools s ON s.id = sa.spool_id
+            WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ? AND s.archived = 0
+            """,
+            (printer_id, ams_id, slot_id),
+        )
+        assigned = await cur.fetchone()
+        if assigned is not None:
+            return assigned
+
+    if filament_type or color_rgba:
+        cur = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY last_used_at DESC, id ASC")
+        candidates = await cur.fetchall()
+        wanted_mat = (filament_type or "").strip().upper().split()[0] if filament_type else ""
+        best_row = None
+        best_dist = 999.0
+        for row in candidates:
+            row_mat = (row["material"] or "").strip().upper()
+            if wanted_mat and row_mat and wanted_mat != row_mat and not wanted_mat.startswith(row_mat):
+                continue
+            dist = color_distance(row["rgba"], color_rgba) if color_rgba else 0.0
+            if dist < best_dist:
+                best_dist = dist
+                best_row = row
+        if best_row is not None and best_dist <= 75.0:
+            return best_row
+
+    return None
+
+
+def compute_cloud_failed_scale(
+    status_code: int,
+    start_time_str: str | None,
+    end_time_str: str | None,
+    cost_time_sec: float,
+    est_total_grams: float,
+) -> float:
+    if status_code == 2:
+        return 1.0
+
+    dt_start = _parse_iso(start_time_str)
+    dt_end = _parse_iso(end_time_str)
+    elapsed_sec = 0.0
+    if dt_start and dt_end and dt_end > dt_start:
+        elapsed_sec = (dt_end - dt_start).total_seconds()
+    elif cost_time_sec > 0:
+        elapsed_sec = float(cost_time_sec)
+
+    calibration_sec = 270.0
+    if elapsed_sec <= calibration_sec:
+        return 0.0
+
+    if cost_time_sec > elapsed_sec * 1.15:
+        predicted_sec = float(cost_time_sec)
+    else:
+        predicted_sec = max(float(cost_time_sec), calibration_sec + max(est_total_grams, 1.0) * 180.0)
+
+    ratio = (elapsed_sec - calibration_sec) / max(predicted_sec - calibration_sec, 60.0)
+    return round(min(0.95, max(0.0, ratio)), 4)
+
+
+def _extract_cloud_task_rich_fields(h: dict[str, Any]) -> tuple[str, str | None, str | None]:
+    """Extract (clean_title, makerworld_url, notes_summary) from a Bambu Cloud task dict."""
+    raw_title = (h.get("designTitle") or h.get("title") or f"Wydruk #{h.get('id')}").strip()
+    inst_title = (h.get("instanceTitle") or "").strip()
+    design_id = int(h.get("designId") or 0)
+    mw_url = f"https://makerworld.com/en/models/{design_id}" if design_id > 0 else None
+
+    meta_parts: list[str] = []
+    if inst_title and inst_title.lower() != raw_title.lower():
+        meta_parts.append(f"Profil: {inst_title}")
+    client_type = (h.get("createClientType") or "").strip()
+    if client_type:
+        meta_parts.append("Aplikacja: Bambu Handy" if "handy" in client_type.lower() else f"Źródło: {client_type}")
+    bed_type = (h.get("bedType") or "").strip()
+    if bed_type:
+        meta_parts.append(f"Stół: {bed_type.replace('_', ' ')}")
+    notes_summary = " • ".join(meta_parts) if meta_parts else None
+    return raw_title, mw_url, notes_summary
+
+
+async def sync_cloud_tasks(
+    conn: aiosqlite.Connection | None = None,
+    broadcast_cb: Callable[[], Any] | None = None,
+    full_history: bool = False,
+) -> dict[str, Any]:
+    """Synchronize Bambu Cloud tasks.
+
+    - Default (`full_history=False`): fast incremental poll of latest 30 tasks; deducts spools for `tid > baseline`.
+    - Full History (`full_history=True`): paginates through ALL historical Cloud tasks (94+ prints!),
+      downloads S3 cover thumbnails concurrently, populates MakerWorld links & slicer metadata,
+      deduplicates against Bambuddy/LAN records, and safely imports pre-baseline historical tasks
+      WITHOUT subtracting old historical grams from today's active spools!
+    """
+    async with _cloud_sync_lock:
+        own_conn = False
+        if conn is None:
+            conn = await get_db()
+            own_conn = True
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            settings = await get_all_settings(conn)
+            token = settings.get("bambu_cloud_token") or ""
+            if not token:
+                _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": "Brak tokenu Bambu Cloud"})
+                return {"ok": False, "reason": "no_token"}
+
+            region = settings.get("bambu_cloud_region") or "global"
+            default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+            energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
+            avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+
+            uid = settings.get("bambu_cloud_uid") or ""
+            if not uid:
+                v = await validate_and_get_uid(token, region)
+                if v.get("valid") and v.get("uid"):
+                    uid = v["uid"]
+                    await set_setting(conn, "bambu_cloud_uid", uid)
+                    await conn.commit()
+
+            cur_all_p = await conn.execute("SELECT * FROM printers ORDER BY is_active DESC, id ASC")
+            all_printers = await cur_all_p.fetchall()
+            printer = next((p for p in all_printers if p["is_active"]), all_printers[0] if all_printers else None)
+            printers_by_serial = {str(p["serial_number"]): p for p in all_printers if p["serial_number"]}
+            printer_id = printer["id"] if printer else None
+            printer_serial = printer["serial_number"] if printer else None
+
+            if full_history:
+                hits = await fetch_all_cloud_tasks_paginated(token, region, max_tasks=600)
+            else:
+                data = await fetch_cloud_tasks(token, region, limit=30)
+                hits = data.get("hits") or []
+
+            baseline_raw = settings.get("cloud_baseline_task_id")
+            if baseline_raw is None:
+                max_existing_id = max((int(h.get("id") or 0) for h in hits), default=0)
+                await set_setting(conn, "cloud_baseline_task_id", str(max_existing_id))
+                await conn.commit()
+                baseline_id = max_existing_id
+                if not full_history:
+                    _last_sync_info.update(
+                        {"last_sync_at": now_iso, "last_ok": True, "imported_count": 0, "linked_count": 0, "error": None}
+                    )
+                    return {"ok": True, "baseline_initialized": max_existing_id, "imported": 0, "linked": 0}
+            else:
+                baseline_id = int(baseline_raw or 0)
+
+            terminal_hits = []
+            for h in hits:
+                try:
+                    tid = int(h.get("id") or 0)
+                except (ValueError, TypeError):
+                    continue
+                if not full_history and tid <= baseline_id:
+                    continue
+                status_code = int(h.get("status") or 0)
+                if status_code not in (2, 3):
+                    continue
+                dev_id = str(h.get("deviceId") or "")
+                if printers_by_serial and dev_id and dev_id not in printers_by_serial:
+                    continue
+                terminal_hits.append(h)
+
+            terminal_hits.sort(key=lambda x: int(x.get("id") or 0))
+
+            # Pre-download S3 cover thumbnails in parallel batches for snappy full-history import!
+            sem = asyncio.Semaphore(8)
+            thumb_map: dict[str, str | None] = {}
+
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as dl_client:
+                async def _grab_cover(hit_item: dict[str, Any]) -> None:
+                    t_str = str(hit_item["id"])
+                    c_url = hit_item.get("cover")
+                    if not c_url:
+                        return
+                    async with sem:
+                        thumb_map[t_str] = await download_cover_thumbnail(c_url, f"cloud_{t_str}", dl_client)
+
+                await asyncio.gather(*[_grab_cover(h) for h in terminal_hits])
+
+            imported_count = 0
+            linked_count = 0
+
+            for h in terminal_hits:
+                tid_int = int(h["id"])
+                tid_str = str(tid_int)
+                should_deduct_spools = tid_int > baseline_id
+                dev_id = str(h.get("deviceId") or "")
+                task_printer = printers_by_serial.get(dev_id) or printer
+                task_printer_id = task_printer["id"] if task_printer else printer_id
+                task_ams_type = (
+                    task_printer["ams_type"]
+                    if (task_printer and "ams_type" in task_printer.keys() and task_printer["ams_type"])
+                    else "ams_lite"
+                )
+
+                title, mw_url, auto_notes = _extract_cloud_task_rich_fields(h)
+                status_code = int(h.get("status") or 2)
+                status_str = "completed" if status_code == 2 else "failed"
+                start_str = h.get("startTime")
+                end_str = h.get("endTime")
+                cost_time = int(float(h.get("costTime") or 0))
+                plate_idx = h.get("plateIndex")
+                thumb_file = thumb_map.get(tid_str)
+
+                # 1. Exact match by cloud_task_id or subtask_id
+                cur = await conn.execute(
+                    "SELECT * FROM prints WHERE cloud_task_id = ? OR subtask_id = ? LIMIT 1",
+                    (tid_str, tid_str),
+                )
+                existing = await cur.fetchone()
+
+                # 2. Fuzzy match against LAN-recorded print within +-15 minutes
+                if existing is None and start_str:
+                    dt_cloud = _parse_iso(start_str)
+                    if dt_cloud is not None:
+                        cur = await conn.execute(
+                            "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL"
+                        )
+                        cand_rows = await cur.fetchall()
+                        wanted_norm = _norm_title(title)
+                        for r in cand_rows:
+                            dt_lan = _parse_iso(r["started_at"] or r["created_at"])
+                            if dt_lan is None:
+                                continue
+                            diff_sec = abs((dt_cloud - dt_lan).total_seconds())
+                            if diff_sec <= 900:
+                                r_norm = _norm_title(r["title"]) or _norm_title(r["filename"])
+                                if (wanted_norm and r_norm and (wanted_norm in r_norm or r_norm in wanted_norm)) or diff_sec <= 180:
+                                    existing = r
+                                    break
+
+                if existing is not None and int(existing["grams_deducted"] or 0) == 1:
+                    local_dur = int(existing["duration_seconds"] or 0)
+                    needs_dur_fix = local_dur < 90 and cost_time > 90
+                    if (
+                        existing["cloud_task_id"] != tid_str
+                        or (thumb_file and not existing["thumbnail_file"])
+                        or (mw_url and not existing["makerworld_url"])
+                        or needs_dur_fix
+                    ):
+                        new_source = "hybrid" if existing["source"] == "lan" else existing["source"]
+                        upd_dur = cost_time if needs_dur_fix else local_dur
+                        upd_kwh = (
+                            round((cost_time / 3600.0) * (avg_watts / 1000.0), 3)
+                            if needs_dur_fix
+                            else float(existing["energy_kwh"] or 0.0)
+                        )
+                        upd_e_pln = (
+                            round(upd_kwh * energy_rate, 2)
+                            if needs_dur_fix
+                            else float(existing["energy_cost_pln"] or 0.0)
+                        )
+                        await conn.execute(
+                            """
+                            UPDATE prints
+                            SET cloud_task_id = ?,
+                                thumbnail_file = COALESCE(thumbnail_file, ?),
+                                makerworld_url = COALESCE(makerworld_url, ?),
+                                notes = COALESCE(notes, ?),
+                                duration_seconds = ?,
+                                energy_kwh = ?,
+                                energy_cost_pln = ?,
+                                source = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                tid_str,
+                                thumb_file,
+                                mw_url,
+                                auto_notes,
+                                upd_dur,
+                                upd_kwh,
+                                upd_e_pln,
+                                new_source,
+                                existing["id"],
+                            ),
+                        )
+                        linked_count += 1
+                    continue
+
+                ams_details = h.get("amsDetailMapping") or []
+                est_total = float(h.get("weight") or 0.0)
+                if ams_details:
+                    detail_sum = sum(float(d.get("weight") or 0.0) for d in ams_details)
+                    if detail_sum > 0:
+                        est_total = detail_sum
+
+                scale = compute_cloud_failed_scale(
+                    status_code=status_code,
+                    start_time_str=start_str,
+                    end_time_str=end_str,
+                    cost_time_sec=cost_time,
+                    est_total_grams=est_total,
+                )
+
+                breakdown: list[dict[str, Any]] = []
+                total_deducted_grams = 0.0
+                total_cost_pln = 0.0
+                primary_type = None
+                primary_color = None
+
+                if ams_details:
+                    aggregated: dict[tuple[int, int], dict[str, Any]] = {}
+                    for item in ams_details:
+                        raw_w = float(item.get("weight") or 0.0)
+                        if raw_w <= 0:
+                            continue
+                        ams_id, slot_id = map_cloud_ams_detail(item)
+                        ftype = (item.get("filamentType") or "").strip()
+                        fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
+                        key = (ams_id, slot_id)
+                        if key not in aggregated:
+                            aggregated[key] = {
+                                "ams_id": ams_id,
+                                "slot_id": slot_id,
+                                "raw_grams": 0.0,
+                                "filament_type": ftype,
+                                "rgba": fcol,
+                            }
+                        aggregated[key]["raw_grams"] += raw_w
+
+                    for (ams_id, slot_id), info in aggregated.items():
+                        grams = round(info["raw_grams"] * scale, 2)
+                        ftype = info["filament_type"]
+                        fcol = info["rgba"]
+                        if primary_type is None and ftype:
+                            primary_type = ftype
+                        if primary_color is None and fcol:
+                            primary_color = hex6(fcol)
+
+                        spool = (
+                            await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
+                            if should_deduct_spools
+                            else None
+                        )
+                        spool_cost_kg = (
+                            float(spool["cost_per_kg"])
+                            if (spool is not None and spool["cost_per_kg"] is not None)
+                            else default_cost_kg
+                        )
+                        slot_cost = round((grams / 1000.0) * spool_cost_kg, 2)
+                        total_deducted_grams = round(total_deducted_grams + grams, 2)
+                        total_cost_pln = round(total_cost_pln + slot_cost, 2)
+
+                        breakdown.append(
+                            {
+                                "ams_id": ams_id,
+                                "slot_id": slot_id,
+                                "slot_label": format_slot_label(ams_id, slot_id, task_ams_type),
+                                "grams": grams,
+                                "filament_type": ftype or (spool["material"] if spool else "PLA"),
+                                "color": hex6(fcol),
+                                "spool_id": spool["id"] if spool else None,
+                                "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                                if spool
+                                else (f"{ftype or 'PLA'} ({hex6(fcol)})"),
+                                "cost_pln": slot_cost,
+                            }
+                        )
+                elif est_total > 0:
+                    grams = round(est_total * scale, 2)
+                    spool = (
+                        await resolve_spool_for_slot(conn, task_printer_id, 0, 0, None, None)
+                        if should_deduct_spools
+                        else None
+                    )
+                    spool_cost_kg = (
+                        float(spool["cost_per_kg"])
+                        if (spool is not None and spool["cost_per_kg"] is not None)
+                        else default_cost_kg
+                    )
+                    slot_cost = round((grams / 1000.0) * spool_cost_kg, 2)
+                    total_deducted_grams = grams
+                    total_cost_pln = slot_cost
+                    if spool:
+                        primary_type = spool["material"]
+                        primary_color = hex6(spool["rgba"])
+                    breakdown.append(
+                        {
+                            "ams_id": 0,
+                            "slot_id": 0,
+                            "slot_label": "Chmura",
+                            "grams": grams,
+                            "filament_type": primary_type or "PLA",
+                            "color": primary_color or "#00AE42",
+                            "spool_id": spool["id"] if spool else None,
+                            "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                            if spool
+                            else "Archiwum Bambu Cloud",
+                            "cost_pln": slot_cost,
+                        }
+                    )
+
+                dt_start_iso = (
+                    _parse_iso(start_str).strftime("%Y-%m-%d %H:%M:%S") if _parse_iso(start_str) else now_iso
+                )
+                dt_end_iso = (
+                    _parse_iso(end_str).strftime("%Y-%m-%d %H:%M:%S") if _parse_iso(end_str) else now_iso
+                )
+                e_kwh = round((cost_time / 3600.0) * (avg_watts / 1000.0), 3) if cost_time > 0 else 0.0
+                e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
+
+                if existing is not None:
+                    print_id = existing["id"]
+                    eff_cloud_dur = (
+                        cost_time
+                        if cost_time > 90
+                        else max(int(existing["duration_seconds"] or 0), cost_time)
+                    )
+                    eff_e_kwh = round((eff_cloud_dur / 3600.0) * (avg_watts / 1000.0), 3) if eff_cloud_dur > 0 else e_kwh
+                    eff_e_pln = round(eff_e_kwh * energy_rate, 2) if eff_e_kwh > 0 else e_pln
+                    await conn.execute(
+                        """
+                        UPDATE prints
+                        SET title = ?,
+                            status = ?,
+                            source = 'cloud',
+                            cloud_task_id = ?,
+                            subtask_id = COALESCE(subtask_id, ?),
+                            plate_index = COALESCE(plate_index, ?),
+                            filament_grams = ?,
+                            filament_type = COALESCE(?, filament_type),
+                            filament_color = COALESCE(?, filament_color),
+                            cost_pln = ?,
+                            energy_kwh = ?,
+                            energy_cost_pln = ?,
+                            duration_seconds = ?,
+                            thumbnail_file = COALESCE(?, thumbnail_file),
+                            makerworld_url = COALESCE(?, makerworld_url),
+                            notes = COALESCE(notes, ?),
+                            grams_deducted = 1,
+                            slot_breakdown_json = ?,
+                            started_at = COALESCE(started_at, ?),
+                            completed_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            title,
+                            status_str,
+                            tid_str,
+                            tid_str,
+                            plate_idx,
+                            total_deducted_grams,
+                            primary_type,
+                            primary_color,
+                            total_cost_pln,
+                            eff_e_kwh,
+                            eff_e_pln,
+                            eff_cloud_dur,
+                            thumb_file,
+                            mw_url,
+                            auto_notes,
+                            json.dumps(breakdown, ensure_ascii=False),
+                            dt_start_iso,
+                            dt_end_iso,
+                            print_id,
+                        ),
+                    )
+                else:
+                    cur = await conn.execute(
+                        """
+                        INSERT INTO prints (
+                            printer_id, title, filename, status, source, subtask_id, cloud_task_id,
+                            plate_index, filament_grams, filament_type, filament_color, cost_pln,
+                            energy_kwh, energy_cost_pln, duration_seconds, thumbnail_file,
+                            makerworld_url, notes, grams_deducted, slot_breakdown_json,
+                            started_at, completed_at
+                        ) VALUES (?, ?, ?, ?, 'cloud', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                        """,
+                        (
+                            task_printer_id,
+                            title,
+                            f"{title}.3mf",
+                            status_str,
+                            tid_str,
+                            tid_str,
+                            plate_idx,
+                            total_deducted_grams,
+                            primary_type,
+                            primary_color,
+                            total_cost_pln,
+                            e_kwh,
+                            e_pln,
+                            cost_time,
+                            thumb_file,
+                            mw_url,
+                            auto_notes,
+                            json.dumps(breakdown, ensure_ascii=False),
+                            dt_start_iso,
+                            dt_end_iso,
+                        ),
+                    )
+                    print_id = cur.lastrowid
+
+                # Deduct grams ONLY for prints newer than baseline_id!
+                if should_deduct_spools:
+                    for entry in breakdown:
+                        sp_id = entry.get("spool_id")
+                        g_used = float(entry.get("grams") or 0.0)
+                        if sp_id and g_used > 0:
+                            await conn.execute(
+                                """
+                                UPDATE spools
+                                SET weight_used = ROUND(weight_used + ?, 2),
+                                    last_used_at = ?,
+                                    updated_at = datetime('now')
+                                WHERE id = ?
+                                """,
+                                (g_used, dt_end_iso, sp_id),
+                            )
+                            await conn.execute(
+                                """
+                                INSERT INTO spool_usage_logs (
+                                    spool_id, print_id, printer_id, print_title,
+                                    grams_used, cost_pln, status, source, created_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'cloud', ?)
+                                """,
+                                (
+                                    sp_id,
+                                    print_id,
+                                    task_printer_id,
+                                    title,
+                                    g_used,
+                                    entry.get("cost_pln") or 0.0,
+                                    status_str,
+                                    dt_end_iso,
+                                ),
+                            )
+
+                imported_count += 1
+
+            await set_setting(conn, "last_cloud_sync_at", now_iso)
+            await conn.commit()
+
+            _last_sync_info.update(
+                {
+                    "last_sync_at": now_iso,
+                    "last_ok": True,
+                    "imported_count": imported_count,
+                    "linked_count": linked_count,
+                    "error": None,
+                }
+            )
+            if (imported_count > 0 or linked_count > 0) and broadcast_cb is not None:
+                try:
+                    res = broadcast_cb()
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:
+                    pass
+
+            return {
+                "ok": True,
+                "imported": imported_count,
+                "linked": linked_count,
+                "checked": len(terminal_hits),
+                "total_cloud_tasks": _last_sync_info.get("total_cloud_tasks", len(hits)),
+                "last_sync_at": now_iso,
+            }
+        except Exception as exc:
+            logger.warning("Cloud sync error: %s", exc)
+            _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": str(exc)})
+            return {"ok": False, "error": str(exc)}
+        finally:
+            if own_conn:
+                await conn.close()

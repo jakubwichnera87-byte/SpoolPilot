@@ -1,0 +1,358 @@
+"""Implicit FTPS (port 990) client for Bambu Lab A1 / A1 Mini SD card access.
+
+Works in BOTH LAN Only Mode AND Cloud Mode!
+Handles:
+- Downloading active .3mf files (including Cloud '2f' escaped filenames)
+- Listing SD card models (/ and /cache) & Timelapse videos (/timelapse)
+- Downloading any file from the printer's SD card directly to the browser
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ftplib
+import logging
+import socket
+import ssl
+from concurrent.futures import ThreadPoolExecutor
+from ftplib import FTP, FTP_TLS
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_ftp_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bambuspool-ftp")
+_working_skip_ssl_cache: dict[str, bool] = {}
+
+SEARCH_DIRS = ("/", "/cache/", "/model/", "/data/")
+
+
+class ImplicitBambuFTPS(FTP_TLS):
+    """Implicit FTPS on port 990 with PROT P session reuse + A1 PROT C fallback."""
+
+    def __init__(self, skip_data_ssl: bool = False, **kwargs):
+        super().__init__(**kwargs)
+        self.skip_data_ssl = skip_data_ssl
+        self.ssl_context = ssl.create_default_context()
+        self.ssl_context.check_hostname = False
+        self.ssl_context.verify_mode = ssl.CERT_NONE
+        self.ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+
+    def connect(self, host: str = "", port: int = 990, timeout: float = 25.0, source_address=None):
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        sock = socket.create_connection((host, port), timeout, source_address=source_address)
+        self.sock = self.ssl_context.wrap_socket(sock, server_hostname=host)
+        self.af = self.sock.family
+        self.file = self.sock.makefile("r", encoding=self.encoding)
+        self.welcome = self.getresp()
+        return self.welcome
+
+    def ntransfercmd(self, cmd, rest=None):
+        conn, size = FTP.ntransfercmd(self, cmd, rest)
+        if self._prot_p and not self.skip_data_ssl:
+            conn = self.ssl_context.wrap_socket(
+                conn,
+                server_hostname=self.host,
+                session=self.sock.session,
+            )
+        return conn, size
+
+
+def _modes_for_ip(ip_address: str) -> list[bool]:
+    cached = _working_skip_ssl_cache.get(ip_address)
+    return [cached, not cached] if cached is not None else [False, True]
+
+
+def build_candidate_3mf_names(subtask_name: str | None, gcode_file: str | None) -> list[str]:
+    """Generate candidate .3mf filenames including Cloud '2f' slash escaping."""
+    candidates: list[str] = []
+
+    raw_inputs: list[str] = []
+    if subtask_name:
+        s = subtask_name.strip()
+        raw_inputs.append(s)
+        if "/" in s:
+            raw_inputs.append(s.replace("/", "2f"))
+    if gcode_file:
+        base = gcode_file.strip().rsplit("/", 1)[-1]
+        if base and not base.lower().startswith("plate_"):
+            raw_inputs.append(base)
+
+    for item in raw_inputs:
+        clean = item.replace("\\", "_").strip()
+        if not clean or clean in (".", ".."):
+            continue
+        lower = clean.lower()
+        if lower.endswith(".gcode.3mf"):
+            stem = clean[:-10]
+            candidates.extend([clean, f"{stem}.3mf"])
+        elif lower.endswith(".3mf"):
+            stem = clean[:-4]
+            candidates.extend([f"{stem}.gcode.3mf", clean])
+        elif lower.endswith(".gcode"):
+            stem = clean[:-6]
+            candidates.extend([f"{stem}.gcode.3mf", f"{stem}.3mf"])
+        else:
+            candidates.extend([f"{clean}.gcode.3mf", f"{clean}.3mf"])
+
+    extra = [c.replace(" ", "_") for c in candidates if " " in c]
+    candidates.extend(extra)
+
+    seen: set[str] = set()
+    unique: list[str] = []
+    for c in candidates:
+        if c not in seen and "/" not in c:
+            seen.add(c)
+            unique.append(c)
+    return unique
+
+
+def _download_3mf_sync(
+    ip_address: str,
+    access_code: str,
+    candidate_names: list[str],
+    dest_dir: Path,
+    timeout: float = 25.0,
+) -> Path | None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    for skip_data_ssl in _modes_for_ip(ip_address):
+        ftp: ImplicitBambuFTPS | None = None
+        try:
+            ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
+            ftp.connect(ip_address, 990, timeout=timeout)
+            ftp.login("bblp", access_code)
+            if skip_data_ssl:
+                ftp.prot_c()
+            else:
+                ftp.prot_p()
+            ftp.set_pasv(True)
+
+            # 1. Direct path probes (fast SIZE check first)
+            for name in candidate_names:
+                for directory in SEARCH_DIRS:
+                    remote_path = f"{directory}{name}"
+                    try:
+                        sz = ftp.size(remote_path)
+                        if sz is not None and sz <= 0:
+                            continue
+                    except ftplib.error_perm as sz_err:
+                        if str(sz_err).startswith("550"):
+                            continue
+                    except Exception:
+                        pass
+
+                    local_path = dest_dir / name
+                    try:
+                        with local_path.open("wb") as wf:
+                            ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
+                        if local_path.is_file() and local_path.stat().st_size > 100:
+                            _working_skip_ssl_cache[ip_address] = skip_data_ssl
+                            logger.info(
+                                "Downloaded 3MF over FTPS (prot_%s): %s (%d bytes)",
+                                "c" if skip_data_ssl else "p",
+                                remote_path,
+                                local_path.stat().st_size,
+                            )
+                            return local_path
+                    except ftplib.error_perm as perm_err:
+                        local_path.unlink(missing_ok=True)
+                        if str(perm_err).startswith("550"):
+                            continue
+                    except Exception as dl_err:
+                        local_path.unlink(missing_ok=True)
+                        logger.debug("FTPS transfer error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, dl_err)
+                        break
+
+            # 2. Directory listing fallback in /cache and /
+            stems = [
+                n[:-10].lower() if n.lower().endswith(".gcode.3mf") else n[:-4].lower()
+                for n in candidate_names
+                if len(n) > 4
+            ]
+            if stems:
+                for directory in ("/cache", "/"):
+                    lines: list[str] = []
+                    try:
+                        ftp.retrlines(f"LIST {directory}", lines.append)
+                    except Exception:
+                        continue
+                    for line in lines:
+                        parts = line.split(None, 8)
+                        if len(parts) < 9 or parts[0].startswith("d"):
+                            continue
+                        fname = parts[8].strip()
+                        if not fname.lower().endswith(".3mf"):
+                            continue
+                        fl = fname.lower()
+                        if any(st in fl for st in stems if st):
+                            remote_path = f"{directory.rstrip('/')}/{fname}"
+                            safe_local = fname.replace("/", "_").replace("\\", "_")
+                            local_path = dest_dir / safe_local
+                            try:
+                                with local_path.open("wb") as wf:
+                                    ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
+                                if local_path.is_file() and local_path.stat().st_size > 100:
+                                    _working_skip_ssl_cache[ip_address] = skip_data_ssl
+                                    logger.info("Downloaded 3MF via LIST match: %s", remote_path)
+                                    return local_path
+                            except Exception:
+                                local_path.unlink(missing_ok=True)
+
+            return None
+
+        except ftplib.error_perm as auth_err:
+            logger.warning("FTPS login rejected by %s: %s", ip_address, auth_err)
+            return None
+        except Exception as conn_err:
+            logger.debug("FTPS connection attempt (skip_ssl=%s) to %s failed: %s", skip_data_ssl, ip_address, conn_err)
+            continue
+        finally:
+            if ftp is not None:
+                try:
+                    ftp.quit()
+                except Exception:
+                    try:
+                        ftp.close()
+                    except Exception:
+                        pass
+    return None
+
+
+def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") -> list[dict[str, Any]]:
+    dirs_to_scan = ["/timelapse"] if folder == "timelapse" else (["/", "/cache", "/timelapse"] if folder == "all" else [folder])
+    allowed_exts = (".3mf", ".gcode", ".avi", ".mp4", ".jpg", ".png")
+
+    for skip_data_ssl in _modes_for_ip(ip_address):
+        ftp: ImplicitBambuFTPS | None = None
+        try:
+            ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
+            ftp.connect(ip_address, 990, timeout=20.0)
+            ftp.login("bblp", access_code)
+            if skip_data_ssl:
+                ftp.prot_c()
+            else:
+                ftp.prot_p()
+            ftp.set_pasv(True)
+
+            items: list[dict[str, Any]] = []
+            for d in dirs_to_scan:
+                lines: list[str] = []
+                try:
+                    ftp.retrlines(f"LIST {d}", lines.append)
+                except Exception:
+                    continue
+                for line in lines:
+                    parts = line.split(None, 8)
+                    if len(parts) < 9 or parts[0].startswith("d"):
+                        continue
+                    fname = parts[8].strip()
+                    if not fname.lower().endswith(allowed_exts):
+                        continue
+                    try:
+                        sz = int(parts[4])
+                    except ValueError:
+                        sz = 0
+                    date_str = f"{parts[5]} {parts[6]} {parts[7]}"
+                    rpath = f"{d.rstrip('/')}/{fname}" if d != "/" else f"/{fname}"
+                    kind = "timelapse" if fname.lower().endswith((".avi", ".mp4")) else "model"
+                    items.append(
+                        {
+                            "name": fname,
+                            "remote_path": rpath,
+                            "folder": d,
+                            "size_bytes": sz,
+                            "size_mb": round(sz / (1024 * 1024), 2),
+                            "date_label": date_str,
+                            "kind": kind,
+                        }
+                    )
+
+            _working_skip_ssl_cache[ip_address] = skip_data_ssl
+            items.sort(key=lambda x: (0 if x["kind"] == "timelapse" else 1, -x["size_bytes"]))
+            return items
+        except Exception as exc:
+            logger.debug("FTPS list failed (skip_ssl=%s): %s", skip_data_ssl, exc)
+            continue
+        finally:
+            if ftp is not None:
+                try:
+                    ftp.quit()
+                except Exception:
+                    try:
+                        ftp.close()
+                    except Exception:
+                        pass
+    return []
+
+
+def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str, dest_file: Path) -> bool:
+    dest_file.parent.mkdir(parents=True, exist_ok=True)
+    for skip_data_ssl in _modes_for_ip(ip_address):
+        ftp: ImplicitBambuFTPS | None = None
+        try:
+            ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
+            ftp.connect(ip_address, 990, timeout=30.0)
+            ftp.login("bblp", access_code)
+            if skip_data_ssl:
+                ftp.prot_c()
+            else:
+                ftp.prot_p()
+            ftp.set_pasv(True)
+            with dest_file.open("wb") as wf:
+                ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
+            if dest_file.is_file() and dest_file.stat().st_size > 0:
+                _working_skip_ssl_cache[ip_address] = skip_data_ssl
+                return True
+        except Exception as exc:
+            dest_file.unlink(missing_ok=True)
+            logger.debug("FTPS arbitrary download failed (%s): %s", remote_path, exc)
+            continue
+        finally:
+            if ftp is not None:
+                try:
+                    ftp.quit()
+                except Exception:
+                    try:
+                        ftp.close()
+                    except Exception:
+                        pass
+    return False
+
+
+async def download_print_3mf(
+    ip_address: str,
+    access_code: str,
+    subtask_name: str | None,
+    gcode_file: str | None,
+    dest_dir: Path,
+) -> Path | None:
+    candidates = build_candidate_3mf_names(subtask_name, gcode_file)
+    if not candidates or not ip_address or not access_code:
+        return None
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _ftp_pool,
+        _download_3mf_sync,
+        ip_address,
+        access_code,
+        candidates,
+        dest_dir,
+        25.0,
+    )
+
+
+async def list_sdcard_files(ip_address: str, access_code: str, folder: str = "all") -> list[dict[str, Any]]:
+    if not ip_address or not access_code:
+        return []
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_ftp_pool, _list_sdcard_sync, ip_address, access_code, folder)
+
+
+async def download_sdcard_file(ip_address: str, access_code: str, remote_path: str, dest_file: Path) -> bool:
+    if not ip_address or not access_code or not remote_path.startswith("/"):
+        return False
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_ftp_pool, _download_arbitrary_sync, ip_address, access_code, remote_path, dest_file)

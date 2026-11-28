@@ -1,0 +1,79 @@
+name: BambuSpool CI — Security, Backend & Frontend Checks
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  verify-ecosystem:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Security Gate — Verify zero tracked secrets, databases, or keystores
+        run: |
+          set -e
+          FORBIDDEN=$(git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/)' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "::error::Private database, keystore, or seed_bundle.json detected in git index!"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart
+
+      - name: Backend syntax, SQLite init & RPG/Recommender smoke test
+        env:
+          BAMBUSPOOL_DATA_DIR: /tmp/bambuspool_ci_data
+        run: |
+          python -m py_compile run_server.py backend/*.py
+          python - << 'EOF'
+          import asyncio
+          from backend.db import init_db
+          from backend.main import app
+          from backend.recommendation_engine import EXPANDED_BLUEPRINTS, build_offline_curated_recommendations
+
+          async def main():
+              await init_db()
+              assert app.version == "7.0.0", f"Unexpected version: {app.version}"
+              assert len(EXPANDED_BLUEPRINTS) >= 85
+              snap = build_offline_curated_recommendations(spools=[], prints=[], orders=[], motogodziny=12.5)
+              assert snap["gamification"]["level"] >= 1
+              assert len(snap["smart_blueprints"]) >= 80
+              print("CI smoke test passed:", app.version, "blueprints:", len(EXPANDED_BLUEPRINTS))
+
+          asyncio.run(main())
+          EOF
+
+      - name: Set up Node.js 20 & Check PC + Android JavaScript syntax
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate JS bundles (PC Frontend + Android WebView)
+        run: |
+          node --check frontend/app.js
+          node --check frontend/i18n.js
+          python - << 'EOF'
+          import re, subprocess, tempfile
+          from pathlib import Path
+          html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
+          assert scripts, "No <script> block found in Android index.html"
+          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+              tf.write("\n;\n".join(scripts))
+              tmp_js = tf.name
+          subprocess.run(["node", "--check", tmp_js], check=True)
+          print("Android inline JS validated cleanly!")
+          EOF

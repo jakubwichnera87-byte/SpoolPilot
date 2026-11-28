@@ -1,0 +1,1043 @@
+"""Atomic Backup, Multi-Cloud Auto-Discovery (Google Drive, OneDrive, Dropbox, MEGA, WebDAV),
+Database Restore & Polish Excel CSV (`utf-8-sig`) Export Engine for BambuSpool v6.5.0.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import ctypes
+import hashlib
+import io
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .bambu_cloud import hex6
+from .bambu_studio import get_bambu_studio_appdata_dir
+from .db import (
+    BASE_DIR,
+    ensure_dirs,
+    get_all_settings,
+    get_data_dir,
+    get_db,
+    get_db_path,
+    init_db,
+    set_setting,
+)
+
+logger = logging.getLogger(__name__)
+
+CSV_FILENAMES: dict[str, str] = {
+    "prints": "wydruki_historia.csv",
+    "spools": "magazyn_szpul.csv",
+    "orders": "zlecenia_i_roi.csv",
+}
+
+
+def _user_profile_dir() -> Path:
+    up = os.environ.get("USERPROFILE")
+    return Path(up) if up else Path.home()
+
+
+def get_default_backups_dir() -> Path:
+    env_b = os.environ.get("BAMBUSPOOL_BACKUP_DIR")
+    if env_b:
+        return Path(env_b)
+    return _user_profile_dir() / "Documents" / "BambuSpool_Backups"
+
+
+def get_default_exports_dir() -> Path:
+    env_e = os.environ.get("BAMBUSPOOL_EXPORT_DIR")
+    if env_e:
+        return Path(env_e)
+    return _user_profile_dir() / "Documents" / "BambuSpool_Eksporty"
+
+
+def _get_windows_volume_label(drive_root: str) -> str:
+    if sys.platform != "win32":
+        return ""
+    try:
+        vol_buf = ctypes.create_unicode_buffer(261)
+        fs_buf = ctypes.create_unicode_buffer(261)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            ctypes.c_wchar_p(drive_root),
+            vol_buf,
+            ctypes.sizeof(vol_buf),
+            None,
+            None,
+            None,
+            fs_buf,
+            ctypes.sizeof(fs_buf),
+        )
+        return vol_buf.value.strip() if ok else ""
+    except Exception:
+        return ""
+
+
+def _detect_google_drive_folder() -> Path | None:
+    # 1. Mounted Google Drive for Desktop volume (D:..Z:) via GetVolumeInformationW
+    if sys.platform == "win32":
+        for code in range(ord("D"), ord("Z") + 1):
+            letter = chr(code)
+            root_str = f"{letter}:\\"
+            root_path = Path(root_str)
+            try:
+                if not root_path.exists():
+                    continue
+            except Exception:
+                continue
+            label = _get_windows_volume_label(root_str)
+            if "google drive" in label.lower():
+                for sub_name in ("My Drive", "Mój dysk", "Moj dysk"):
+                    sub_p = root_path / sub_name
+                    if sub_p.is_dir():
+                        return sub_p
+                return root_path
+
+    # 2. User profile folder fallback
+    up = _user_profile_dir()
+    for cand in (
+        up / "Google Drive" / "My Drive",
+        up / "Google Drive" / "Mój dysk",
+        up / "Google Drive",
+        up / "My Drive",
+    ):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def _detect_onedrive_folder() -> Path | None:
+    for env_key in ("OneDriveConsumer", "OneDrive", "OneDriveCommercial"):
+        val = (os.environ.get(env_key) or "").strip()
+        if val and Path(val).is_dir():
+            return Path(val)
+    cand = _user_profile_dir() / "OneDrive"
+    return cand if cand.is_dir() else None
+
+
+def _detect_dropbox_folder() -> Path | None:
+    for env_key in ("APPDATA", "LOCALAPPDATA"):
+        base = os.environ.get(env_key)
+        if not base:
+            continue
+        info_path = Path(base) / "Dropbox" / "info.json"
+        if info_path.is_file():
+            try:
+                info = json.loads(info_path.read_text(encoding="utf-8", errors="ignore"))
+                for acct in ("personal", "business"):
+                    p_str = ((info.get(acct) or {}).get("path") or "").strip()
+                    if p_str and Path(p_str).is_dir():
+                        return Path(p_str)
+            except Exception:
+                pass
+    cand = _user_profile_dir() / "Dropbox"
+    return cand if cand.is_dir() else None
+
+
+def _detect_mega_folder() -> Path | None:
+    up = _user_profile_dir()
+    for cand in (up / "Documents" / "MEGA", up / "MEGA", up / "MEGAsync"):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def _clean_custom_dir_str(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if s.lower() in ("true", "false", "1", "0", "null", "none"):
+        return ""
+    return s
+
+
+def _setting_flag(settings: dict[str, Any] | None, key: str, default: bool) -> bool:
+    if not settings or key not in settings or settings[key] is None:
+        return default
+    return str(settings[key]).strip().lower() in ("1", "true", "yes", "on")
+
+
+def detect_cloud_and_local_targets(settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Detects local Documents and mounted cloud sync folders (Google Drive, OneDrive, Dropbox, MEGA) on Windows."""
+    gdrive_base = _detect_google_drive_folder()
+    onedrive_base = _detect_onedrive_folder()
+    dropbox_base = _detect_dropbox_folder()
+    mega_base = _detect_mega_folder()
+
+    docs_backups = get_default_backups_dir()
+    docs_exports = get_default_exports_dir()
+
+    targets = [
+        {
+            "id": "local_documents",
+            "name": "Dokumenty (Lokalne kopie)",
+            "icon": "📁",
+            "detected": True,
+            "enabled": _setting_flag(settings, "backup_sync_documents_local", True),
+            "base_path": str(docs_backups.parent),
+            "backup_dir": str(docs_backups),
+            "setting_key": "backup_sync_documents_local",
+        },
+        {
+            "id": "gdrive_local",
+            "name": "Dysk Google (Google Drive)",
+            "icon": "🟢",
+            "detected": gdrive_base is not None,
+            "enabled": bool(gdrive_base is not None and _setting_flag(settings, "backup_sync_gdrive_local", True)),
+            "base_path": str(gdrive_base) if gdrive_base else "",
+            "backup_dir": str(gdrive_base / "BambuSpool_Backups") if gdrive_base else "",
+            "setting_key": "backup_sync_gdrive_local",
+        },
+        {
+            "id": "onedrive_local",
+            "name": "Microsoft OneDrive",
+            "icon": "☁️",
+            "detected": onedrive_base is not None,
+            "enabled": bool(onedrive_base is not None and _setting_flag(settings, "backup_sync_onedrive_local", True)),
+            "base_path": str(onedrive_base) if onedrive_base else "",
+            "backup_dir": str(onedrive_base / "BambuSpool_Backups") if onedrive_base else "",
+            "setting_key": "backup_sync_onedrive_local",
+        },
+        {
+            "id": "dropbox_local",
+            "name": "Dropbox",
+            "icon": "📦",
+            "detected": dropbox_base is not None,
+            "enabled": bool(dropbox_base is not None and _setting_flag(settings, "backup_sync_dropbox_local", False)),
+            "base_path": str(dropbox_base) if dropbox_base else "",
+            "backup_dir": str(dropbox_base / "BambuSpool_Backups") if dropbox_base else "",
+            "setting_key": "backup_sync_dropbox_local",
+        },
+        {
+            "id": "mega_local",
+            "name": "MEGA Sync",
+            "icon": "🔴",
+            "detected": mega_base is not None,
+            "enabled": bool(mega_base is not None and _setting_flag(settings, "backup_sync_mega_local", False)),
+            "base_path": str(mega_base) if mega_base else "",
+            "backup_dir": str(mega_base / "BambuSpool_Backups") if mega_base else "",
+            "setting_key": "backup_sync_mega_local",
+        },
+    ]
+
+    return {
+        "targets": targets,
+        "by_id": {t["id"]: t for t in targets},
+        "default_backup_dir": str(docs_backups),
+        "default_export_dir": str(docs_exports),
+    }
+
+
+def _open_sync_sqlite(conn_or_db_path: sqlite3.Connection | Path | str | None) -> tuple[sqlite3.Connection, bool]:
+    if isinstance(conn_or_db_path, sqlite3.Connection):
+        conn_or_db_path.row_factory = sqlite3.Row
+        return conn_or_db_path, False
+    # Handle aiosqlite.Connection transparently by resolving its underlying sqlite3 connection or path
+    if conn_or_db_path is not None and hasattr(conn_or_db_path, "_conn") and isinstance(getattr(conn_or_db_path, "_conn"), sqlite3.Connection):
+        raw_c = getattr(conn_or_db_path, "_conn")
+        raw_c.row_factory = sqlite3.Row
+        return raw_c, False
+    p = Path(conn_or_db_path) if isinstance(conn_or_db_path, (str, Path)) else get_db_path()
+    c = sqlite3.connect(str(p), timeout=15.0)
+    c.row_factory = sqlite3.Row
+    return c, True
+
+
+def generate_csv_bytes(
+    conn_or_db_path: sqlite3.Connection | Path | str | None = None,
+    kind: str = "prints",
+    delimiter: str = ";",
+) -> tuple[str, bytes, int]:
+    """Build UTF-8-SIG (BOM `\\ufeff`) CSV bytes for Polish Excel (`prints` | `spools` | `orders`)."""
+    delim = delimiter if delimiter in (";", ",", "\t") else ";"
+    conn, own = _open_sync_sqlite(conn_or_db_path)
+    try:
+        buf = io.StringIO(newline="")
+        writer = csv.writer(buf, delimiter=delim)
+        row_count = 0
+
+        if kind == "prints":
+            rows = conn.execute(
+                "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC"
+            ).fetchall()
+            writer.writerow(
+                [
+                    "ID",
+                    "Data",
+                    "Tytuł",
+                    "Status",
+                    "Źródło",
+                    "Materiał",
+                    "Kolor",
+                    "Zużyty filament (g)",
+                    "Koszt filamentu (PLN)",
+                    "Energia (kWh)",
+                    "Koszt prądu (PLN)",
+                    "Koszt łączny (PLN)",
+                    "Czas druku (s)",
+                    "Czas druku (min)",
+                    "Ulubiony",
+                    "MakerWorld URL",
+                    "Notatki",
+                ]
+            )
+            for r in rows:
+                fil_c = round(float(r["cost_pln"] or 0.0), 2)
+                en_c = round(float(r["energy_cost_pln"] or 0.0), 2)
+                dur_s = int(r["duration_seconds"] or 0)
+                writer.writerow(
+                    [
+                        r["id"],
+                        r["completed_at"] or r["started_at"] or r["created_at"] or "",
+                        r["title"] or "",
+                        r["status"] or "",
+                        r["source"] or "",
+                        r["filament_type"] or "",
+                        r["filament_color"] or "",
+                        round(float(r["filament_grams"] or 0.0), 2),
+                        fil_c,
+                        round(float(r["energy_kwh"] or 0.0), 3),
+                        en_c,
+                        round(fil_c + en_c, 2),
+                        dur_s,
+                        round(dur_s / 60.0, 1),
+                        "TAK" if r["is_favorite"] else "NIE",
+                        r["makerworld_url"] or "",
+                        r["notes"] or "",
+                    ]
+                )
+            row_count = len(rows)
+
+        elif kind == "spools":
+            def_row = conn.execute("SELECT value FROM settings WHERE key = 'default_cost_per_kg'").fetchone()
+            default_cost_kg = float((def_row["value"] if def_row else None) or 60.0)
+            rows = conn.execute("SELECT * FROM spools ORDER BY archived ASC, id ASC").fetchall()
+            writer.writerow(
+                [
+                    "ID",
+                    "Producent",
+                    "Materiał",
+                    "Podtyp",
+                    "Kolor",
+                    "HEX",
+                    "Waga nominalna (g)",
+                    "Tara rolki (g)",
+                    "Zużyto (g)",
+                    "Pozostało netto (g)",
+                    "Szac. brutto z rolką (g)",
+                    "Cena za kg (PLN)",
+                    "Wartość pozostałego (PLN)",
+                    "RFID Bambu",
+                    "Ostatnie suszenie",
+                    "Ostatnie użycie",
+                    "Zarchiwizowana",
+                    "Notatki",
+                ]
+            )
+            for r in rows:
+                label_w = float(r["label_weight"] or 1000.0)
+                core_w = float(r["core_weight"] or 250.0)
+                used_w = round(float(r["weight_used"] or 0.0), 2)
+                rem_g = round(max(0.0, label_w - used_w), 1)
+                eff_c = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
+                writer.writerow(
+                    [
+                        r["id"],
+                        r["brand"] or "",
+                        r["material"] or "",
+                        r["subtype"] or "",
+                        r["color_name"] or "",
+                        hex6(r["rgba"]),
+                        round(label_w, 1),
+                        round(core_w, 1),
+                        used_w,
+                        rem_g,
+                        round(rem_g + core_w, 1),
+                        round(eff_c, 2),
+                        round((rem_g / 1000.0) * eff_c, 2),
+                        "TAK" if r["is_rfid"] else "NIE",
+                        r["last_dried_at"] or "",
+                        r["last_used_at"] or "",
+                        "TAK" if r["archived"] else "NIE",
+                        r["notes"] or "",
+                    ]
+                )
+            row_count = len(rows)
+
+        elif kind == "orders":
+            rows = conn.execute("SELECT * FROM client_orders ORDER BY id DESC").fetchall()
+            writer.writerow(
+                [
+                    "ID",
+                    "Data utworzenia",
+                    "Klient",
+                    "Tytuł zlecenia",
+                    "Ilość (szt.)",
+                    "Materiał łącznie (g)",
+                    "Czas druku (min)",
+                    "Koszt własny (PLN)",
+                    "Cena dla klienta (PLN)",
+                    "Zysk netto (PLN)",
+                    "ID szpuli",
+                    "Status",
+                    "Notatki",
+                ]
+            )
+            for r in rows:
+                writer.writerow(
+                    [
+                        r["id"],
+                        r["created_at"] or "",
+                        r["client_name"] or "",
+                        r["title"] or "",
+                        int(r["quantity"] or 1),
+                        round(float(r["grams_total"] or 0.0), 1),
+                        round(float(r["print_seconds"] or 0.0) / 60.0, 1),
+                        round(float(r["cost_self_pln"] or 0.0), 2),
+                        round(float(r["price_charged_pln"] or 0.0), 2),
+                        round(float(r["profit_pln"] or 0.0), 2),
+                        r["spool_id"] if r["spool_id"] is not None else "",
+                        r["status"] or "",
+                        r["notes"] or "",
+                    ]
+                )
+            row_count = len(rows)
+        else:
+            raise ValueError(f"Nieznany rodzaj arkusza CSV: {kind}")
+
+        fname = CSV_FILENAMES[kind]
+        raw_bytes = buf.getvalue().encode("utf-8-sig")
+        return fname, raw_bytes, row_count
+    finally:
+        if own:
+            conn.close()
+
+
+def export_csv_to_disk(
+    conn_or_db_path: sqlite3.Connection | Path | str | None = None,
+    kind: str = "all",
+    target_dir: str | Path | None = None,
+    delimiter: str = ";",
+) -> dict[str, Any]:
+    """Exports `wydruki_historia.csv`, `magazyn_szpul.csv`, and/or `zlecenia_i_roi.csv` to disk with `utf-8-sig` BOM."""
+    out_dir = Path(target_dir) if (target_dir and str(target_dir).strip()) else get_default_exports_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    kinds = ["prints", "spools", "orders"] if kind == "all" else [kind]
+    written_files: list[dict[str, Any]] = []
+
+    for k in kinds:
+        if k not in CSV_FILENAMES:
+            continue
+        fname, csv_bytes, rows_cnt = generate_csv_bytes(conn_or_db_path, kind=k, delimiter=delimiter)
+        fpath = out_dir / fname
+        fpath.write_bytes(csv_bytes)
+        written_files.append(
+            {
+                "kind": k,
+                "filename": fname,
+                "path": str(fpath.resolve()),
+                "rows": rows_cnt,
+                "size_kb": round(len(csv_bytes) / 1024.0, 2),
+            }
+        )
+
+    return {
+        "ok": True,
+        "folder": str(out_dir.resolve()),
+        "files": written_files,
+    }
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _rotate_backups_in_dir(folder: Path, keep_count: int) -> int:
+    keep = max(1, int(keep_count or 10))
+    if not folder.is_dir():
+        return 0
+    zips = sorted(
+        [p for p in folder.glob("BambuSpool_Backup_*.zip") if p.is_file()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    removed = 0
+    for old_p in zips[keep:]:
+        try:
+            old_p.unlink(missing_ok=True)
+            removed += 1
+        except Exception:
+            pass
+    return removed
+
+
+def _build_backup_zip_sync(
+    live_db_path: Path,
+    settings: dict[str, Any],
+    include_thumbnails: bool,
+    staging_dir: Path,
+) -> dict[str, Any]:
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    ts_slug = datetime.now().strftime("%Y%m%d_%H%M%S")
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    zip_name = f"BambuSpool_Backup_{ts_slug}.zip"
+    staged_db = staging_dir / f"snap_{ts_slug}.db"
+    staged_zip = staging_dir / zip_name
+
+    # 1. Atomic SQLite online backup snapshot (100% WAL-safe)
+    src_conn = sqlite3.connect(str(live_db_path), timeout=15.0)
+    dst_conn = sqlite3.connect(str(staged_db))
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+    try:
+        snap_conn = sqlite3.connect(str(staged_db))
+        snap_conn.row_factory = sqlite3.Row
+        try:
+            counts = {}
+            for tbl in ("prints", "spools", "client_orders", "printers", "model_library"):
+                try:
+                    r = snap_conn.execute(f"SELECT COUNT(*) AS c FROM {tbl}").fetchone()
+                    counts[tbl] = int(r["c"] or 0)
+                except Exception:
+                    counts[tbl] = 0
+            delim = str(settings.get("csv_delimiter") or ";")
+            csv_payloads = [generate_csv_bytes(snap_conn, k, delimiter=delim) for k in ("prints", "spools", "orders")]
+        finally:
+            snap_conn.close()
+
+        # Redact sensitive cloud credentials only if None, keep settings JSON restorable
+        settings_bytes = json.dumps(settings, indent=2, ensure_ascii=False).encode("utf-8")
+        db_sha = _sha256_file(staged_db)
+        db_size = staged_db.stat().st_size
+
+        files_sha: dict[str, str] = {
+            "bambuspool.db": db_sha,
+            "settings_backup.json": _sha256_bytes(settings_bytes),
+        }
+        for fname, cbytes, _ in csv_payloads:
+            files_sha[fname] = _sha256_bytes(cbytes)
+
+        manifest = {
+            "app": "BambuSpool Ultimate",
+            "version": "6.5.0",
+            "created_at": now_iso,
+            "db_filename": "bambuspool.db",
+            "db_size_bytes": db_size,
+            "db_sha256": db_sha,
+            "counts": counts,
+            "include_thumbnails": bool(include_thumbnails),
+            "files_sha256": files_sha,
+        }
+        manifest_bytes = json.dumps(manifest, indent=2, ensure_ascii=False).encode("utf-8")
+
+        with zipfile.ZipFile(staged_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(staged_db, arcname="bambuspool.db")
+            zf.writestr("settings_backup.json", settings_bytes)
+            for fname, cbytes, _ in csv_payloads:
+                zf.writestr(fname, cbytes)
+            if include_thumbnails:
+                dd = get_data_dir()
+                for sub_folder in ("thumbnails", "photos"):
+                    sd = dd / sub_folder
+                    if sd.is_dir():
+                        for img_f in list(sd.iterdir())[:400]:
+                            if img_f.is_file():
+                                zf.write(img_f, arcname=f"{sub_folder}/{img_f.name}")
+            zf.writestr("manifest.json", manifest_bytes)
+
+        return {
+            "zip_name": zip_name,
+            "staged_zip": staged_zip,
+            "created_at": now_iso,
+            "db_sha256": db_sha,
+            "zip_sha256": _sha256_file(staged_zip),
+            "size_bytes": staged_zip.stat().st_size,
+            "counts": counts,
+        }
+    finally:
+        staged_db.unlink(missing_ok=True)
+
+
+async def _upload_to_dropbox_api(zip_path: Path, zip_name: str, access_token: str) -> dict[str, Any]:
+    remote_path = f"/BambuSpool_Backups/{zip_name}"
+    headers = {
+        "Authorization": f"Bearer {access_token.strip()}",
+        "Dropbox-API-Arg": json.dumps(
+            {"path": remote_path, "mode": "overwrite", "autorename": False, "mute": True}
+        ),
+        "Content-Type": "application/octet-stream",
+    }
+    try:
+        content = zip_path.read_bytes()
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            resp = await client.post(
+                "https://content.dropboxapi.com/2/files/upload",
+                headers=headers,
+                content=content,
+            )
+        if resp.status_code == 200:
+            return {"target": "dropbox_api", "ok": True, "remote_path": remote_path}
+        return {"target": "dropbox_api", "ok": False, "error": f"HTTP {resp.status_code}: {resp.text[:180]}"}
+    except Exception as exc:
+        return {"target": "dropbox_api", "ok": False, "error": str(exc)}
+
+
+async def _upload_to_webdav(
+    zip_path: Path,
+    zip_name: str,
+    webdav_url: str,
+    webdav_user: str,
+    webdav_password: str,
+) -> dict[str, Any]:
+    base = webdav_url.strip().rstrip("/")
+    folder_url = f"{base}/BambuSpool_Backups"
+    file_url = f"{folder_url}/{zip_name}"
+    try:
+        content = zip_path.read_bytes()
+        auth = httpx.BasicAuth(webdav_user.strip(), webdav_password)
+        async with httpx.AsyncClient(timeout=45.0, auth=auth, follow_redirects=True) as client:
+            mk_resp = await client.request("MKCOL", f"{folder_url}/")
+            if mk_resp.status_code not in (200, 201, 204, 301, 405):
+                logger.debug("WebDAV MKCOL status %s", mk_resp.status_code)
+            put_resp = await client.put(
+                file_url,
+                content=content,
+                headers={"Content-Type": "application/zip"},
+            )
+        if put_resp.status_code in (200, 201, 204):
+            return {"target": "webdav", "ok": True, "remote_path": file_url}
+        return {"target": "webdav", "ok": False, "error": f"HTTP {put_resp.status_code}"}
+    except Exception as exc:
+        return {"target": "webdav", "ok": False, "error": str(exc)}
+
+
+async def run_backup_now(
+    include_thumbnails: bool | None = None,
+    custom_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Creates atomic `BambuSpool_Backup_YYYYMMDD_HHMMSS.zip`, copies to all enabled local/cloud folders,
+    performs rotation, uploads via Dropbox API v2 / WebDAV if configured, and records `last_backup_*`!
+    """
+    ensure_dirs()
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+    finally:
+        await conn.close()
+
+    inc_thumbs = (
+        include_thumbnails
+        if include_thumbnails is not None
+        else (str(settings.get("backup_include_thumbnails") or "false").lower() == "true")
+    )
+    keep_count = max(1, int(float(settings.get("backup_keep_count") or 10)))
+    live_db = get_db_path()
+    staging_dir = get_data_dir() / "temp"
+
+    loop = asyncio.get_running_loop()
+    pkg = await loop.run_in_executor(
+        None,
+        _build_backup_zip_sync,
+        live_db,
+        settings,
+        inc_thumbs,
+        staging_dir,
+    )
+    staged_zip: Path = pkg["staged_zip"]
+    zip_name: str = pkg["zip_name"]
+
+    dest_folders: list[tuple[str, Path]] = []
+    seen_dest: set[str] = set()
+
+    def _add_dest(label: str, p: Path) -> None:
+        key = str(p.resolve()).lower() if p.exists() else str(p).lower()
+        if key not in seen_dest:
+            seen_dest.add(key)
+            dest_folders.append((label, p))
+
+    clean_custom = _clean_custom_dir_str(custom_dir)
+    cfg_local = _clean_custom_dir_str(settings.get("backup_local_dir"))
+
+    if os.environ.get("BAMBUSPOOL_BACKUP_DIR"):
+        if clean_custom:
+            _add_dest("custom", Path(clean_custom))
+        else:
+            _add_dest("local_documents", get_default_backups_dir())
+    else:
+        cloud_info = detect_cloud_and_local_targets(settings)["by_id"]
+        if _setting_flag(settings, "backup_sync_documents_local", True):
+            _add_dest("local_documents", get_default_backups_dir())
+        for cid, skey, def_val in (
+            ("gdrive_local", "backup_sync_gdrive_local", True),
+            ("onedrive_local", "backup_sync_onedrive_local", True),
+            ("dropbox_local", "backup_sync_dropbox_local", False),
+            ("mega_local", "backup_sync_mega_local", False),
+        ):
+            t = cloud_info.get(cid)
+            if t and t["detected"] and t["backup_dir"] and _setting_flag(settings, skey, def_val):
+                _add_dest(cid, Path(t["backup_dir"]))
+        if cfg_local:
+            _add_dest("user_custom", Path(cfg_local))
+        if clean_custom:
+            _add_dest("custom", Path(clean_custom))
+        if not dest_folders:
+            _add_dest("local_documents", get_default_backups_dir())
+
+    saved_paths: list[str] = []
+    target_errors: list[dict[str, str]] = []
+
+    def _copy_and_rotate_all() -> None:
+        for lbl, folder in dest_folders:
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                dst_file = folder / zip_name
+                shutil.copy2(str(staged_zip), str(dst_file))
+                saved_paths.append(str(dst_file.resolve()))
+                _rotate_backups_in_dir(folder, keep_count)
+            except Exception as exc:
+                target_errors.append({"target": lbl, "error": str(exc)})
+
+    try:
+        await loop.run_in_executor(None, _copy_and_rotate_all)
+
+        remote_uploads: list[dict[str, Any]] = []
+        dbx_token = (settings.get("dropbox_access_token") or "").strip()
+        if dbx_token:
+            remote_uploads.append(await _upload_to_dropbox_api(staged_zip, zip_name, dbx_token))
+
+        wd_url = (settings.get("webdav_url") or "").strip()
+        wd_user = (settings.get("webdav_user") or "").strip()
+        wd_pass = settings.get("webdav_password") or ""
+        if wd_url and wd_user and wd_pass:
+            remote_uploads.append(await _upload_to_webdav(staged_zip, zip_name, wd_url, wd_user, wd_pass))
+    finally:
+        staged_zip.unlink(missing_ok=True)
+
+    primary_path = saved_paths[0] if saved_paths else ""
+    conn2 = await get_db()
+    try:
+        await set_setting(conn2, "last_backup_at", pkg["created_at"])
+        if primary_path:
+            await set_setting(conn2, "last_backup_path", primary_path)
+        await conn2.commit()
+    finally:
+        await conn2.close()
+
+    return {
+        "ok": bool(saved_paths or any(u.get("ok") for u in remote_uploads)),
+        "filename": zip_name,
+        "created_at": pkg["created_at"],
+        "primary_path": primary_path,
+        "saved_paths": saved_paths,
+        "remote_uploads": remote_uploads,
+        "errors": target_errors,
+        "size_mb": round(pkg["size_bytes"] / (1024 * 1024), 2),
+        "sha256": pkg["zip_sha256"],
+        "db_sha256": pkg["db_sha256"],
+        "counts": pkg["counts"],
+    }
+
+
+def list_existing_backups(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Lists existing `.zip` and `.db` backups across local and detected cloud backup folders."""
+    s = settings or {}
+    scan_dirs: list[tuple[str, Path]] = []
+    cfg_local = _clean_custom_dir_str(s.get("backup_local_dir"))
+    if cfg_local:
+        scan_dirs.append(("Folder użytkownika", Path(cfg_local)))
+    scan_dirs.append(("Dokumenty", get_default_backups_dir()))
+    scan_dirs.append(("Wewnętrzne", get_data_dir() / "backups"))
+
+    if not os.environ.get("BAMBUSPOOL_BACKUP_DIR"):
+        cloud_by_id = detect_cloud_and_local_targets()["by_id"]
+        for cid, label in (
+            ("gdrive_local", "Google Drive"),
+            ("onedrive_local", "OneDrive"),
+            ("dropbox_local", "Dropbox"),
+            ("mega_local", "MEGA"),
+        ):
+            t = cloud_by_id.get(cid)
+            if t and t["detected"] and t["backup_dir"]:
+                scan_dirs.append((label, Path(t["backup_dir"])))
+
+    seen_resolved: set[str] = set()
+    items: list[dict[str, Any]] = []
+
+    for label, d in scan_dirs:
+        if not d.is_dir():
+            continue
+        for f in d.iterdir():
+            try:
+                if not f.is_file():
+                    continue
+                ext = f.suffix.lower()
+                if ext not in (".zip", ".db", ".sqlite"):
+                    continue
+                rp = str(f.resolve())
+                if rp.lower() in seen_resolved:
+                    continue
+                seen_resolved.add(rp.lower())
+                st = f.stat()
+                items.append(
+                    {
+                        "filename": f.name,
+                        "path": rp,
+                        "folder_label": label,
+                        "kind": "zip" if ext == ".zip" else "db",
+                        "size_mb": round(st.st_size / (1024 * 1024), 2),
+                        "created_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                        "_mtime": st.st_mtime,
+                    }
+                )
+            except Exception:
+                continue
+
+    safety_db = get_data_dir() / "pre_restore_safety.db"
+    if safety_db.is_file():
+        rp = str(safety_db.resolve())
+        if rp.lower() not in seen_resolved:
+            st = safety_db.stat()
+            items.append(
+                {
+                    "filename": safety_db.name,
+                    "path": rp,
+                    "folder_label": "Kopia awaryjna przed przywróceniem",
+                    "kind": "db",
+                    "size_mb": round(st.st_size / (1024 * 1024), 2),
+                    "created_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                    "_mtime": st.st_mtime,
+                }
+            )
+
+    items.sort(key=lambda x: x["_mtime"], reverse=True)
+    for it in items:
+        it.pop("_mtime", None)
+    return items[:80]
+
+
+def _restore_db_sync(
+    raw_bytes: bytes | None,
+    filename: str,
+    source_path: Path | None,
+    live_db_path: Path,
+) -> dict[str, Any]:
+    staging_dir = get_data_dir() / "temp"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    staged_input = staging_dir / f"restore_in_{ts}_{Path(filename or 'backup.zip').name}"
+    staged_db = staging_dir / f"restore_db_{ts}.db"
+
+    try:
+        if source_path is not None:
+            if not source_path.is_file():
+                return {"ok": False, "error": f"Plik kopii nie istnieje: {source_path}"}
+            shutil.copy2(str(source_path), str(staged_input))
+        elif raw_bytes:
+            staged_input.write_bytes(raw_bytes)
+        else:
+            return {"ok": False, "error": "Brak pliku kopii zapasowej do przywrócenia."}
+
+        # Extract bambuspool.db if ZIP archive, otherwise treat directly as SQLite DB
+        with staged_input.open("rb") as f_head:
+            magic = f_head.read(16)
+
+        restored_media_files = 0
+        zip_media_blobs: list[tuple[Path, bytes]] = []
+        if magic[:2] == b"PK":
+            with zipfile.ZipFile(staged_input, "r") as zf:
+                names = zf.namelist()
+                db_member = next(
+                    (n for n in names if Path(n).name == "bambuspool.db"),
+                    next((n for n in names if n.lower().endswith((".db", ".sqlite"))), None),
+                )
+                if not db_member:
+                    return {"ok": False, "error": "Archiwum .zip nie zawiera bazy danych bambuspool.db."}
+                staged_db.write_bytes(zf.read(db_member))
+                if "manifest.json" in names:
+                    try:
+                        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                        expected_sha = manifest.get("db_sha256")
+                        if expected_sha and _sha256_file(staged_db) != expected_sha:
+                            return {"ok": False, "error": "Suma kontrolna SHA-256 bazy w archiwum jest nieprawidłowa!"}
+                    except Exception:
+                        pass
+                # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
+                data_root = live_db_path.parent
+                for mname in names:
+                    norm_m = mname.replace("\\", "/").lstrip("/")
+                    if norm_m.endswith("/"):
+                        continue
+                    for folder_prefix in ("thumbnails/", "photos/"):
+                        if norm_m.startswith(folder_prefix):
+                            leaf = Path(norm_m[len(folder_prefix):]).name
+                            if leaf and not leaf.startswith("."):
+                                zip_media_blobs.append((data_root / folder_prefix.rstrip("/") / leaf, zf.read(mname)))
+        elif magic.startswith(b"SQLite format 3"):
+            shutil.copy2(str(staged_input), str(staged_db))
+        else:
+            return {"ok": False, "error": "Nieobsługiwany format pliku (wymagany .zip lub baza SQLite .db)."}
+
+        # Verify SQLite header & PRAGMA integrity_check before touching live DB!
+        with staged_db.open("rb") as f_chk:
+            if not f_chk.read(16).startswith(b"SQLite format 3"):
+                return {"ok": False, "error": "Wyodrębniony plik nie jest prawidłową bazą SQLite 3."}
+
+        chk_conn = sqlite3.connect(str(staged_db))
+        try:
+            integ = chk_conn.execute("PRAGMA integrity_check;").fetchone()
+            if not integ or str(integ[0]).lower() != "ok":
+                return {"ok": False, "error": f"Baza nie przeszła testu spójności: {integ[0] if integ else 'błąd'}"}
+            tables = {r[0] for r in chk_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if not {"spools", "prints", "settings"}.issubset(tables):
+                return {"ok": False, "error": "Plik SQLite nie zawiera tabel aplikacji BambuSpool (spools, prints, settings)."}
+            restored_prints = int(chk_conn.execute("SELECT COUNT(*) FROM prints").fetchone()[0] or 0)
+            restored_spools = int(chk_conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0)
+        finally:
+            chk_conn.close()
+
+        # 1. Create safety backup of current live DB first (`pre_restore_safety.db`)
+        safety_path = get_data_dir() / "pre_restore_safety.db"
+        if live_db_path.is_file() and live_db_path.stat().st_size > 0:
+            cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
+            saf_conn = sqlite3.connect(str(safety_path))
+            try:
+                cur_live.backup(saf_conn)
+            finally:
+                saf_conn.close()
+                cur_live.close()
+
+        # 2. Atomically copy validated backup pages into live DB via sqlite3.backup() (Windows WAL lock-safe!)
+        src_restore = sqlite3.connect(str(staged_db))
+        dst_live = sqlite3.connect(str(live_db_path), timeout=20.0)
+        try:
+            src_restore.backup(dst_live)
+        finally:
+            dst_live.close()
+            src_restore.close()
+
+        for media_dst, media_bytes in zip_media_blobs:
+            try:
+                media_dst.parent.mkdir(parents=True, exist_ok=True)
+                media_dst.write_bytes(media_bytes)
+                restored_media_files += 1
+            except Exception:
+                pass
+
+        return {
+            "ok": True,
+            "safety_backup_path": str(safety_path.resolve()),
+            "restored_prints": restored_prints,
+            "restored_spools": restored_spools,
+            "restored_media_files": restored_media_files,
+        }
+    finally:
+        staged_input.unlink(missing_ok=True)
+        staged_db.unlink(missing_ok=True)
+
+
+async def restore_backup_from_bytes_or_path(
+    raw_bytes: bytes | None = None,
+    filename: str = "",
+    source_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Validates and restores a BambuSpool `.zip` or `.db` backup, then runs schema migrations."""
+    ensure_dirs()
+    src_p = Path(source_path).resolve() if source_path else None
+    live_db = get_db_path()
+    loop = asyncio.get_running_loop()
+    res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db)
+    if res.get("ok"):
+        await init_db()
+    return res
+
+
+def get_allowed_reveal_roots(settings: dict[str, Any] | None = None) -> list[Path]:
+    s = settings or {}
+    roots: list[Path] = [
+        get_data_dir(),
+        BASE_DIR / "dist",
+        get_default_backups_dir(),
+        get_default_exports_dir(),
+        get_bambu_studio_appdata_dir() / "user",
+    ]
+    cfg_local = (s.get("backup_local_dir") or "").strip()
+    if cfg_local:
+        roots.append(Path(cfg_local))
+
+    for t in detect_cloud_and_local_targets()["targets"]:
+        if t.get("detected") and t.get("backup_dir"):
+            roots.append(Path(t["backup_dir"]))
+
+    resolved_roots: list[Path] = []
+    for r in roots:
+        try:
+            resolved_roots.append(r.resolve())
+        except Exception:
+            continue
+    return resolved_roots
+
+
+def is_path_within_allowed_roots(target: Path, allowed_roots: list[Path]) -> bool:
+    try:
+        rp = target.resolve()
+    except Exception:
+        return False
+    for root in allowed_roots:
+        if rp == root or root in rp.parents:
+            return True
+    return False
+
+
+def reveal_path_in_windows_explorer(raw_path: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Safely reveals an existing file or folder inside BambuSpool's whitelisted directories in Windows Explorer."""
+    if not raw_path or not str(raw_path).strip():
+        return {"ok": False, "status_code": 400, "error": "Nie podano ścieżki pliku lub folderu."}
+
+    p = Path(str(raw_path).strip())
+    try:
+        rp = p.resolve()
+    except Exception:
+        return {"ok": False, "status_code": 400, "error": "Nieprawidłowa ścieżka systemowa."}
+
+    if not rp.exists():
+        return {"ok": False, "status_code": 404, "error": f"Wskazana ścieżka nie istnieje na dysku: {rp}"}
+
+    allowed_roots = get_allowed_reveal_roots(settings)
+    if not is_path_within_allowed_roots(rp, allowed_roots):
+        return {
+            "ok": False,
+            "status_code": 403,
+            "error": "Odmowa dostępu: można otwierać wyłącznie katalogi danych, kopii i eksportów BambuSpool.",
+        }
+
+    if os.environ.get("BAMBUSPOOL_TEST_NO_EXPLORER") == "1" or sys.platform != "win32":
+        return {"ok": True, "path": str(rp), "mode": "select" if rp.is_file() else "folder", "dry_run": True}
+
+    if rp.is_file():
+        subprocess.Popen(["explorer.exe", f"/select,{str(rp)}"], close_fds=True)
+        return {"ok": True, "path": str(rp), "mode": "select"}
+    subprocess.Popen(["explorer.exe", str(rp)], close_fds=True)
+    return {"ok": True, "path": str(rp), "mode": "folder"}

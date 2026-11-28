@@ -1,0 +1,318 @@
+"""Native Bambu Lab A1 / A1 Mini Camera Service (Port 6000 TLS Chamber Protocol).
+
+Bambu A1 Mini allows only ONE concurrent camera TCP connection on port 6000.
+This module provides a single-connection fan-out broadcaster:
+- Multiple browser/phone tabs can watch live MJPEG simultaneously over one printer socket.
+- Snapshot requests reuse the buffered live frame if active, or perform a coalesced single-frame grab.
+- Automatically disconnects from port 6000 8 seconds after the last viewer leaves.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+import ssl
+import struct
+import time
+from collections.abc import AsyncIterator
+from datetime import datetime
+from pathlib import Path
+
+from .db import PHOTOS_DIR, ensure_dirs
+
+logger = logging.getLogger(__name__)
+
+JPEG_START = b"\xff\xd8"
+JPEG_END = b"\xff\xd9"
+
+
+def _build_auth_packet(access_code: str) -> bytes:
+    return struct.pack(
+        "<II8s32s32s",
+        0x40,
+        0x3000,
+        b"\x00" * 8,
+        b"bblp".ljust(32, b"\x00"),
+        access_code.encode("utf-8").ljust(32, b"\x00"),
+    )
+
+
+def _ssl_ctx() -> ssl.SSLContext:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+class CameraBroadcaster:
+    def __init__(self) -> None:
+        self._viewers: int = 0
+        self._frame: bytes | None = None
+        self._frame_id: int = 0
+        self._frame_mono: float = 0.0
+        self._frame_ev = asyncio.Event()
+        self._worker_task: asyncio.Task | None = None
+        self._lock = asyncio.Lock()
+        self._ip: str = ""
+        self._code: str = ""
+        self._protocol: str = "tls_6000"
+
+    def configure(self, ip_address: str, access_code: str, protocol: str | None = None) -> None:
+        if ip_address != self._ip or access_code != self._code:
+            if ip_address != self._ip:
+                self._frame = None
+                self._frame_mono = 0.0
+            self._ip = ip_address
+            self._code = access_code
+        if protocol:
+            self._protocol = protocol
+
+    def _resolve_protocol(self, ip_address: str, protocol: str | None) -> str:
+        if protocol:
+            return protocol
+        if ip_address == self._ip and self._protocol:
+            return self._protocol
+        return "tls_6000"
+
+    async def get_snapshot(
+        self,
+        ip_address: str,
+        access_code: str,
+        timeout: float = 10.0,
+        protocol: str | None = None,
+    ) -> bytes | None:
+        eff_proto = self._resolve_protocol(ip_address, protocol)
+        self.configure(ip_address, access_code, protocol=eff_proto)
+        if self._frame and (time.monotonic() - self._frame_mono) < 3.0:
+            return self._frame
+
+        async with self._lock:
+            if self._frame and (time.monotonic() - self._frame_mono) < 2.5:
+                return self._frame
+            if eff_proto == "rtsps_322":
+                frame = await self._capture_rtsps_frame(ip_address, access_code, timeout=timeout)
+            else:
+                frame = await self._capture_single_frame(ip_address, access_code, timeout=timeout)
+            if frame:
+                self._publish_frame(frame)
+            return frame
+
+    async def save_finish_photo(
+        self,
+        ip_address: str,
+        access_code: str,
+        print_id: int,
+        protocol: str | None = None,
+    ) -> str | None:
+        frame = await self.get_snapshot(ip_address, access_code, timeout=12.0, protocol=protocol)
+        if not frame:
+            return None
+        ensure_dirs()
+        fname = f"finish_{print_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+        dest: Path = PHOTOS_DIR / fname
+        dest.write_bytes(frame)
+        logger.info("Saved finish photo %s (%d bytes)", fname, len(frame))
+        return fname
+
+    async def stream_mjpeg(
+        self,
+        ip_address: str,
+        access_code: str,
+        protocol: str | None = None,
+    ) -> AsyncIterator[bytes]:
+        eff_proto = self._resolve_protocol(ip_address, protocol)
+        self.configure(ip_address, access_code, protocol=eff_proto)
+        self._viewers += 1
+        self._ensure_worker()
+        last_sent_id = -1
+        try:
+            # Yield cached frame immediately if fresh
+            if self._frame and (time.monotonic() - self._frame_mono) < 5.0:
+                last_sent_id = self._frame_id
+                yield (
+                    b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                    + str(len(self._frame)).encode()
+                    + b"\r\n\r\n"
+                    + self._frame
+                    + b"\r\n"
+                )
+            while True:
+                try:
+                    await asyncio.wait_for(self._frame_ev.wait(), timeout=8.0)
+                except asyncio.TimeoutError:
+                    if not self._frame:
+                        continue
+                if self._frame and self._frame_id != last_sent_id:
+                    last_sent_id = self._frame_id
+                    chunk = self._frame
+                    yield (
+                        b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                        + str(len(chunk)).encode()
+                        + b"\r\n\r\n"
+                        + chunk
+                        + b"\r\n"
+                    )
+                else:
+                    await asyncio.sleep(0.12)
+        finally:
+            self._viewers = max(0, self._viewers - 1)
+
+    def _publish_frame(self, jpeg: bytes) -> None:
+        self._frame = jpeg
+        self._frame_id += 1
+        self._frame_mono = time.monotonic()
+        self._frame_ev.set()
+        self._frame_ev = asyncio.Event()
+
+    def _ensure_worker(self) -> None:
+        if self._worker_task is None or self._worker_task.done():
+            self._worker_task = asyncio.create_task(self._stream_worker(), name="a1m-camera-worker")
+
+    async def _stream_worker(self) -> None:
+        idle_since: float | None = None
+        while True:
+            if self._viewers <= 0:
+                if idle_since is None:
+                    idle_since = time.monotonic()
+                elif time.monotonic() - idle_since >= 8.0:
+                    logger.debug("No active camera viewers for 8s — closing A1 Mini port 6000 stream.")
+                    return
+                await asyncio.sleep(0.5)
+                continue
+            idle_since = None
+
+            if not self._ip or not self._code:
+                await asyncio.sleep(2.0)
+                continue
+
+            if self._protocol == "rtsps_322":
+                try:
+                    jpeg = await self._capture_rtsps_frame(self._ip, self._code, timeout=6.0)
+                    if jpeg:
+                        self._publish_frame(jpeg)
+                        await asyncio.sleep(0.35)
+                    else:
+                        await asyncio.sleep(3.0)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.debug("RTSPS camera worker poll error (%s): %s", self._ip, exc)
+                    await asyncio.sleep(3.0)
+                continue
+
+            writer = None
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self._ip, 6000, ssl=_ssl_ctx()),
+                    timeout=10.0,
+                )
+                writer.write(_build_auth_packet(self._code))
+                await writer.drain()
+                logger.info("Opened live camera stream from A1 Mini (%s:6000)", self._ip)
+
+                while True:
+                    if self._viewers <= 0:
+                        if idle_since is None:
+                            idle_since = time.monotonic()
+                        elif time.monotonic() - idle_since >= 8.0:
+                            return
+                    else:
+                        idle_since = None
+
+                    header = await asyncio.wait_for(reader.readexactly(16), timeout=12.0)
+                    payload_size = struct.unpack("<I", header[0:4])[0]
+                    if payload_size <= 0 or payload_size > 10_000_000:
+                        break
+                    jpeg = await asyncio.wait_for(reader.readexactly(payload_size), timeout=12.0)
+                    if jpeg.startswith(JPEG_START):
+                        self._publish_frame(jpeg)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("Camera stream reconnect (%s): %s", self._ip, exc)
+                await asyncio.sleep(2.5)
+            finally:
+                if writer is not None:
+                    try:
+                        writer.close()
+                        await writer.wait_closed()
+                    except Exception:
+                        pass
+
+    async def _capture_single_frame(self, ip_address: str, access_code: str, timeout: float = 10.0) -> bytes | None:
+        writer = None
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(ip_address, 6000, ssl=_ssl_ctx()),
+                timeout=timeout,
+            )
+            writer.write(_build_auth_packet(access_code))
+            await writer.drain()
+            header = await asyncio.wait_for(reader.readexactly(16), timeout=timeout)
+            payload_size = struct.unpack("<I", header[0:4])[0]
+            if payload_size <= 0 or payload_size > 10_000_000:
+                return None
+            jpeg = await asyncio.wait_for(reader.readexactly(payload_size), timeout=timeout)
+            return jpeg if jpeg.startswith(JPEG_START) else None
+        except Exception as exc:
+            logger.debug("Single camera frame grab failed (%s): %s", ip_address, exc)
+            return None
+        finally:
+            if writer is not None:
+                try:
+                    writer.close()
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+
+    async def _capture_rtsps_frame(self, ip_address: str, access_code: str, timeout: float = 10.0) -> bytes | None:
+        """Grab a single JPEG frame over RTSPS port 322 (X1 / X1C / X1E / H2D) via ffmpeg, or fallback safely."""
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            rtsps_url = f"rtsps://bblp:{access_code}@{ip_address}:322/streaming/live/1"
+            proc: asyncio.subprocess.Process | None = None
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    ffmpeg_bin,
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-rtsp_transport",
+                    "tcp",
+                    "-i",
+                    rtsps_url,
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "image2",
+                    "-",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout_data, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                if stdout_data:
+                    start_idx = stdout_data.find(JPEG_START)
+                    end_idx = stdout_data.rfind(JPEG_END)
+                    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                        return stdout_data[start_idx : end_idx + 2]
+                    if stdout_data.startswith(JPEG_START):
+                        return stdout_data
+            except asyncio.CancelledError:
+                if proc is not None and proc.returncode is None:
+                    proc.kill()
+                raise
+            except Exception as exc:
+                logger.debug("RTSPS 322 ffmpeg frame grab failed (%s): %s", ip_address, exc)
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                        await proc.wait()
+                    except Exception:
+                        pass
+
+        # Fallback probe on TLS port 6000 (returns None cleanly without hanging if unsupported/unreachable)
+        return await self._capture_single_frame(ip_address, access_code, timeout=min(timeout, 3.0))
+
+
+camera_broadcaster = CameraBroadcaster()

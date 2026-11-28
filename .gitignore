@@ -1,0 +1,53 @@
+# =====================================================================
+# BambuSpool Ultimate — Git Ignore Rules (Strict Secret & Binary Shield)
+# =====================================================================
+
+# Live SQLite Databases, User Prints, Thumbnails, Backups & Logs (PRIVATE!)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Generated Android Seed Bundle (may contain local state; keep example only!)
+android/assets/www/seed_bundle.json
+
+# Android Signing Keystores, SDK/JDK Toolchains & Signatures (PRIVATE!)
+build_tools/
+*.keystore
+*.jks
+*.idsig
+*.pem
+*.key
+*.p12
+
+# Environment & Secret Configs
+.env
+.env.*
+!.env.example
+*secret*
+*credentials*
+
+# Python Virtual Environments & Bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Compiled Build Outputs & Installers (publish via GitHub Releases instead)
+dist/
+build/*
+!build/BambuSpool.spec
+android/build/
+
+# Temporary Test / Runtime Outputs
+result.json
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

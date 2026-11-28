@@ -1,0 +1,486 @@
+"""Native Windows Desktop Application for BambuSpool Ultimate v6.5 (.exe).
+
+Features:
+- Native Windows 11 desktop window (Edge WebView2 via pywebview — no browser URL bar, ALLOW_DOWNLOADS enabled!)
+- Floating "Always-on-Top" Mini-HUD Widget Window (`on_top=True`) with dynamic camera auto-resize (375x235 -> 375x375)
+- Native pywebview JS Bridge (`js_api`): `toggle_mini_hud()`, `set_hud_camera_open(open_bool)`, `reveal_in_explorer(path)`
+- Windows 11 Taskbar Progress Bar (`ITaskbarList3` via ctypes — green/amber/red live print progress on taskbar icon!)
+- Dynamic Live System Tray Icon: renders real-time progress % ring & percentage right next to the Windows clock,
+  plus live hover tooltip (%, Layer, ETA, Nozzle & Bed °C)!
+- Supports `--minimized` CLI flag for silent Windows startup into System Tray.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pystray
+import uvicorn
+import webview
+from PIL import Image, ImageDraw, ImageFont
+
+APP_VERSION = "7.0.0"
+WINDOW_TITLE = "BambuSpool Ultimate v7.0 — Bambu Lab Ecosystem 360°"
+
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    APP_HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BambuSpoolData"
+else:
+    BUNDLE_DIR = Path(__file__).resolve().parent
+    APP_HOME = BUNDLE_DIR
+
+SCRATCH_DATA = Path.home() / ".gemini" / "antigravity" / "scratch" / "bambuspool" / "data"
+if "BAMBUSPOOL_DATA_DIR" not in os.environ:
+    if (SCRATCH_DATA / "bambuspool.db").is_file():
+        os.environ["BAMBUSPOOL_DATA_DIR"] = str(SCRATCH_DATA)
+    else:
+        os.environ["BAMBUSPOOL_DATA_DIR"] = str(APP_HOME / "data")
+
+from backend.bambu_studio import launch_bambu_studio  # noqa: E402
+from backend.db import LOGS_DIR, ensure_dirs  # noqa: E402
+from backend.main import app as fastapi_app  # noqa: E402
+
+PORT = int(os.environ.get("BAMBUSPOOL_PORT", "8090"))
+APP_URL = f"http://127.0.0.1:{PORT}"
+MINI_HUD_URL = f"http://127.0.0.1:{PORT}/mini-hud"
+
+
+def setup_logging() -> None:
+    ensure_dirs()
+    log_file = LOGS_DIR / "bambuspool_desktop.log"
+    handler = RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.handlers.clear()
+    root.addHandler(handler)
+
+
+def is_port_open(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.6)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+class WindowsTaskbarProgress:
+    """Optional Windows 11/10 taskbar progress indicator via COM ITaskbarList3 (100% safe try/except)."""
+
+    TBPF_NOPROGRESS = 0x0
+    TBPF_INDETERMINATE = 0x1
+    TBPF_NORMAL = 0x2
+    TBPF_ERROR = 0x4
+    TBPF_PAUSED = 0x8
+
+    def __init__(self, window_title: str) -> None:
+        self.window_title = window_title
+        self._ptr: ctypes.c_void_p | None = None
+        self._set_val_fn: Any = None
+        self._set_state_fn: Any = None
+        self._failed = sys.platform != "win32"
+
+    def _ensure_com(self) -> bool:
+        if self._failed:
+            return False
+        if self._ptr is not None:
+            return True
+        try:
+            from ctypes import wintypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", ctypes.c_ulong),
+                    ("Data2", ctypes.c_ushort),
+                    ("Data3", ctypes.c_ushort),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            ole32 = ctypes.windll.ole32
+            ole32.CoInitialize(None)
+
+            clsid_taskbar = GUID(
+                0x56FDF344,
+                0xFD6D,
+                0x11D0,
+                (ctypes.c_ubyte * 8)(0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90),
+            )
+            iid_taskbar3 = GUID(
+                0xEA1AFB91,
+                0x9E28,
+                0x4B86,
+                (ctypes.c_ubyte * 8)(0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF),
+            )
+
+            ptr = ctypes.c_void_p()
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(clsid_taskbar),
+                None,
+                1 | 4,  # CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER
+                ctypes.byref(iid_taskbar3),
+                ctypes.byref(ptr),
+            )
+            if hr != 0 or not ptr.value:
+                self._failed = True
+                return False
+
+            vtable = ctypes.cast(
+                ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            hr_init_proto = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)
+            set_val_proto = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, wintypes.HWND, ctypes.c_uint64, ctypes.c_uint64
+            )
+            set_state_proto = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, wintypes.HWND, ctypes.c_int
+            )
+
+            hr_init_fn = hr_init_proto(vtable[3])
+            if hr_init_fn(ptr) != 0:
+                self._failed = True
+                return False
+
+            self._ptr = ptr
+            self._set_val_fn = set_val_proto(vtable[9])
+            self._set_state_fn = set_state_proto(vtable[10])
+            return True
+        except Exception:
+            self._failed = True
+            return False
+
+    def update(self, state: str, pct: int) -> None:
+        if not self._ensure_com():
+            return
+        try:
+            hwnd = ctypes.windll.user32.FindWindowW(None, self.window_title)
+            if not hwnd:
+                return
+            st = (state or "IDLE").upper()
+            clamped = max(1, min(100, int(pct or 0)))
+            if st == "RUNNING":
+                self._set_state_fn(self._ptr, hwnd, self.TBPF_NORMAL)
+                self._set_val_fn(self._ptr, hwnd, clamped, 100)
+            elif st in ("PREPARE", "SLICING"):
+                if pct and pct > 0:
+                    self._set_state_fn(self._ptr, hwnd, self.TBPF_NORMAL)
+                    self._set_val_fn(self._ptr, hwnd, clamped, 100)
+                else:
+                    self._set_state_fn(self._ptr, hwnd, self.TBPF_INDETERMINATE)
+            elif st == "PAUSE":
+                self._set_state_fn(self._ptr, hwnd, self.TBPF_PAUSED)
+                self._set_val_fn(self._ptr, hwnd, clamped, 100)
+            elif st == "FAILED":
+                self._set_state_fn(self._ptr, hwnd, self.TBPF_ERROR)
+                self._set_val_fn(self._ptr, hwnd, max(15, clamped), 100)
+            else:
+                self._set_state_fn(self._ptr, hwnd, self.TBPF_NOPROGRESS)
+        except Exception:
+            pass
+
+
+def render_dynamic_tray_icon(base_img: Image.Image, state: str, pct: int, bed_c: float) -> Image.Image:
+    """Draws a crisp 64x64 tray icon with live progress arc when printing or blue badge when cooling."""
+    if state not in ("RUNNING", "PREPARE", "PAUSE") and bed_c <= 36.0:
+        return base_img
+
+    img = Image.new("RGBA", (64, 64), (12, 18, 26, 255))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((4, 4, 60, 60), outline=(38, 53, 72, 255), width=7)
+
+    if state in ("RUNNING", "PREPARE", "PAUSE"):
+        col = (245, 158, 11, 255) if state == "PAUSE" else (0, 210, 84, 255)
+        angle = max(12, int(3.6 * max(0, min(100, pct))))
+        draw.arc((4, 4, 60, 60), start=-90, end=-90 + angle, fill=col, width=7)
+        txt = f"{pct}"
+    else:
+        draw.arc((4, 4, 60, 60), start=-90, end=270, fill=(56, 189, 248, 255), width=6)
+        txt = f"{int(round(bed_c))}°"
+
+    font = ImageFont.load_default()
+    bbox = draw.textbbox((0, 0), txt, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text(((64 - tw) / 2, (64 - th) / 2 - 1), txt, fill=(255, 255, 255, 255), font=font)
+    return img
+
+
+class DesktopJsApi:
+    """Clean JS-callable bridge exposed as `window.pywebview.api` in main & Mini-HUD windows."""
+
+    def __init__(self, controller: DesktopController) -> None:
+        self._ctrl = controller
+
+    def toggle_mini_hud(self) -> dict[str, Any]:
+        self._ctrl.toggle_mini_hud()
+        return {"ok": True, "visible": self._ctrl.hud_visible}
+
+    def set_hud_camera_open(self, open_bool: bool = False) -> dict[str, Any]:
+        ok = self._ctrl.set_hud_camera_open(bool(open_bool))
+        return {"ok": ok, "camera_open": bool(open_bool)}
+
+    def reveal_in_explorer(self, path: str) -> dict[str, Any]:
+        return self._ctrl.reveal_in_explorer(path)
+
+    def show_main_window(self) -> dict[str, Any]:
+        self._ctrl.show_window()
+        return {"ok": True}
+
+    def get_app_version(self) -> str:
+        return APP_VERSION
+
+
+class DesktopController:
+    def __init__(self, start_minimized: bool = False) -> None:
+        self.start_minimized = start_minimized
+        self.window: webview.Window | None = None
+        self.hud_window: webview.Window | None = None
+        self.hud_visible: bool = False
+        self.hud_cam_open: bool = False
+        self.tray: pystray.Icon | None = None
+        self.uvicorn_server: uvicorn.Server | None = None
+        self.owns_server = False
+        self.quitting = False
+        self.base_icon: Image.Image | None = None
+        self.js_api = DesktopJsApi(self)
+
+    def ensure_backend_running(self) -> None:
+        if is_port_open(PORT):
+            logging.info("Existing BambuSpool backend detected on port %d — attaching desktop UI.", PORT)
+            return
+        self.owns_server = True
+        cfg = uvicorn.Config(fastapi_app, host="0.0.0.0", port=PORT, log_config=None, access_log=False)
+        self.uvicorn_server = uvicorn.Server(cfg)
+        t = threading.Thread(target=self.uvicorn_server.run, name="bambuspool-uvicorn", daemon=True)
+        t.start()
+        for _ in range(40):
+            if is_port_open(PORT):
+                break
+            time.sleep(0.2)
+
+    def load_tray_image(self) -> Image.Image:
+        for candidate in (
+            BUNDLE_DIR / "assets" / "bambuspool.png",
+            BUNDLE_DIR / "assets" / "bambuspool.ico",
+        ):
+            if candidate.is_file():
+                return Image.open(candidate).convert("RGBA").resize((64, 64))
+        return Image.new("RGBA", (64, 64), (0, 174, 66, 255))
+
+    def show_window(self, *_args) -> None:
+        if self.window is not None:
+            self.window.show()
+            self.window.restore()
+
+    def toggle_mini_hud(self, *_args) -> None:
+        if self.hud_window is None:
+            return
+        if self.hud_visible:
+            self.hud_window.hide()
+            self.hud_visible = False
+        else:
+            self.hud_window.show()
+            self.hud_window.restore()
+            target_h = 375 if self.hud_cam_open else 235
+            try:
+                self.hud_window.resize(375, target_h)
+            except Exception:
+                pass
+            self.hud_visible = True
+
+    def set_hud_camera_open(self, open_bool: bool) -> bool:
+        self.hud_cam_open = bool(open_bool)
+        if self.hud_window is None:
+            return False
+        target_h = 375 if self.hud_cam_open else 235
+        try:
+            self.hud_window.resize(375, target_h)
+            return True
+        except Exception:
+            return False
+
+    def reveal_in_explorer(self, raw_path: str) -> dict[str, Any]:
+        if not raw_path:
+            return {"ok": False, "error": "Empty path"}
+        try:
+            p = Path(str(raw_path)).expanduser().resolve()
+            if sys.platform == "win32":
+                if p.is_file():
+                    subprocess.Popen(["explorer.exe", f"/select,{p}"])
+                    return {"ok": True, "path": str(p)}
+                target_dir = p if p.is_dir() else p.parent
+                if target_dir.is_dir():
+                    os.startfile(str(target_dir))  # type: ignore[attr-defined]
+                    return {"ok": True, "path": str(target_dir)}
+            return {"ok": False, "error": f"Path not found: {p}"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def sync_cloud_now(self, *_args) -> None:
+        def _bg() -> None:
+            try:
+                httpx.post(f"{APP_URL}/api/cloud/sync", timeout=20.0)
+            except Exception:
+                pass
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def open_studio(self, *_args) -> None:
+        launch_bambu_studio(None)
+
+    def open_in_browser(self, *_args) -> None:
+        webbrowser.open(APP_URL)
+
+    def quit_app(self, *_args) -> None:
+        self.quitting = True
+        if self.tray is not None:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+        if self.owns_server and self.uvicorn_server is not None:
+            self.uvicorn_server.should_exit = True
+        for w in (self.hud_window, self.window):
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        os._exit(0)
+
+    def _tray_live_updater_loop(self) -> None:
+        time.sleep(3.0)
+        taskbar = WindowsTaskbarProgress(WINDOW_TITLE)
+        while not self.quitting:
+            try:
+                r = httpx.get(f"{APP_URL}/api/dashboard", timeout=4.0)
+                if r.status_code == 200:
+                    pr = r.json().get("printer") or {}
+                    st = (pr.get("gcode_state") or "IDLE").upper()
+                    pct = int(pr.get("progress_pct") or 0)
+                    bed = float(pr.get("bed_temp") or 0.0)
+                    noz = float(pr.get("nozzle_temp") or 0.0)
+                    eta = int(pr.get("remaining_minutes") or 0)
+                    taskbar.update(st, pct)
+                    if self.tray is not None and self.base_icon is not None:
+                        self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed)
+                        if st in ("RUNNING", "PREPARE", "PAUSE"):
+                            self.tray.title = f"BambuSpool: {pct}% (~{eta}m) | Stół {bed:.0f}°C"[:120]
+                        elif st == "FINISH" and bed > 36.0:
+                            self.tray.title = f"BambuSpool: Studzenie PEI ({bed:.0f}°C) | Dysza {noz:.0f}°C"[:120]
+                        else:
+                            self.tray.title = f"BambuSpool: Gotowa | Stół {bed:.0f}°C Dysza {noz:.0f}°C"[:120]
+            except Exception:
+                pass
+            time.sleep(8.0)
+
+    def start_tray(self) -> None:
+        self.base_icon = self.load_tray_image()
+        menu = pystray.Menu(
+            pystray.MenuItem("Otwórz BambuSpool Pro", self.show_window, default=True),
+            pystray.MenuItem("🪟 Pływający Mini-HUD (Zawsze na wierzchu)", self.toggle_mini_hud),
+            pystray.MenuItem("☁️ Synchronizuj Bambu Cloud", self.sync_cloud_now),
+            pystray.MenuItem("🚀 Uruchom Bambu Studio", self.open_studio),
+            pystray.MenuItem("🌐 Otwórz w przeglądarce", self.open_in_browser),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Zamknij całkowicie", self.quit_app),
+        )
+        self.tray = pystray.Icon("BambuSpool", self.base_icon, WINDOW_TITLE, menu)
+        threading.Thread(target=self.tray.run, name="bambuspool-tray", daemon=True).start()
+        threading.Thread(target=self._tray_live_updater_loop, name="bambuspool-tray-live", daemon=True).start()
+
+    def on_closing(self) -> bool:
+        if self.quitting:
+            return True
+        if self.window is not None:
+            self.window.hide()
+        return False
+
+    def on_hud_closing(self) -> bool:
+        if self.quitting:
+            return True
+        if self.hud_window is not None:
+            self.hud_window.hide()
+            self.hud_visible = False
+        return False
+
+    def on_hud_loaded(self) -> None:
+        """Ensure Mini-HUD never clips buttons and dynamically resizes on camera toggle."""
+        if self.hud_window is None:
+            return
+        try:
+            self.hud_window.evaluate_js(
+                """
+                (function() {
+                  try {
+                    document.body.style.overflowY = 'auto';
+                    if (typeof window.toggleCam === 'function' && !window.__bsHudWrapped) {
+                      window.__bsHudWrapped = true;
+                      const origToggleCam = window.toggleCam;
+                      window.toggleCam = function() {
+                        const res = origToggleCam.apply(this, arguments);
+                        const im = document.getElementById('cam');
+                        const isOpen = Boolean(im && im.style.display !== 'none');
+                        if (window.pywebview && window.pywebview.api && window.pywebview.api.set_hud_camera_open) {
+                          window.pywebview.api.set_hud_camera_open(isOpen);
+                        }
+                        return res;
+                      };
+                    }
+                  } catch (_) {}
+                })();
+                """
+            )
+        except Exception:
+            pass
+
+    def run(self) -> None:
+        setup_logging()
+        self.ensure_backend_running()
+        self.start_tray()
+
+        try:
+            webview.settings["ALLOW_DOWNLOADS"] = True
+        except Exception:
+            pass
+
+        self.window = webview.create_window(
+            title=WINDOW_TITLE,
+            url=APP_URL,
+            width=1460,
+            height=920,
+            min_size=(960, 620),
+            hidden=self.start_minimized,
+            background_color="#0a0e13",
+            text_select=True,
+            js_api=self.js_api,
+        )
+        self.hud_window = webview.create_window(
+            title="BambuSpool Mini-HUD",
+            url=MINI_HUD_URL,
+            width=375,
+            height=235,
+            min_size=(340, 215),
+            resizable=True,
+            on_top=True,
+            hidden=True,
+            background_color="#0a0e13",
+            js_api=self.js_api,
+        )
+        self.window.events.closing += self.on_closing
+        self.hud_window.events.closing += self.on_hud_closing
+        self.hud_window.events.loaded += self.on_hud_loaded
+        webview.start(gui="edgechromium")
+
+
+if __name__ == "__main__":
+    minimized = "--minimized" in sys.argv
+    DesktopController(start_minimized=minimized).run()

@@ -1,0 +1,586 @@
+"""SQLite database schema, safe migrations, and async helpers for BambuSpool v7.0.0 Ecosystem."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("BAMBUSPOOL_DATA_DIR", str(BASE_DIR / "data")))
+THUMBNAILS_DIR = DATA_DIR / "thumbnails"
+PHOTOS_DIR = DATA_DIR / "photos"
+ARCHIVES_DIR = DATA_DIR / "archives"
+DOWNLOADS_DIR = DATA_DIR / "downloads"
+LIBRARY_DIR = DATA_DIR / "library"
+TEMP_DIR = DATA_DIR / "temp"
+LOGS_DIR = DATA_DIR / "logs"
+BACKUPS_INTERNAL_DIR = DATA_DIR / "backups"
+DB_PATH = DATA_DIR / "bambuspool.db"
+
+
+def get_data_dir() -> Path:
+    env_override = os.environ.get("BAMBUSPOOL_DATA_DIR")
+    if env_override:
+        return Path(env_override)
+    return DATA_DIR
+
+
+def get_db_path() -> Path:
+    env_override = os.environ.get("BAMBUSPOOL_DATA_DIR")
+    if env_override:
+        return Path(env_override) / "bambuspool.db"
+    return DB_PATH
+
+
+def ensure_dirs() -> None:
+    dd = get_data_dir()
+    if dd != DATA_DIR:
+        for sub in ("", "thumbnails", "photos", "archives", "downloads", "library", "temp", "logs", "backups"):
+            (dd / sub if sub else dd).mkdir(parents=True, exist_ok=True)
+        return
+    for d in (
+        DATA_DIR,
+        THUMBNAILS_DIR,
+        PHOTOS_DIR,
+        ARCHIVES_DIR,
+        DOWNLOADS_DIR,
+        LIBRARY_DIR,
+        TEMP_DIR,
+        LOGS_DIR,
+        BACKUPS_INTERNAL_DIR,
+    ):
+        d.mkdir(parents=True, exist_ok=True)
+
+
+SCHEMA_SQL = """
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS printers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    serial_number TEXT NOT NULL UNIQUE,
+    ip_address TEXT NOT NULL,
+    access_code TEXT NOT NULL,
+    model TEXT DEFAULT 'A1 Mini',
+    ams_type TEXT DEFAULT 'ams_lite',
+    ams_count INTEGER DEFAULT 1,
+    ht_count INTEGER DEFAULT 0,
+    is_active INTEGER DEFAULT 1,
+    print_hours_offset REAL DEFAULT 0.0,
+    runtime_seconds INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS spools (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand TEXT DEFAULT 'Bambu Lab',
+    material TEXT NOT NULL,
+    subtype TEXT DEFAULT '',
+    color_name TEXT DEFAULT '',
+    rgba TEXT DEFAULT 'FFFFFFFF',
+    label_weight REAL DEFAULT 1000.0,
+    core_weight REAL DEFAULT 250.0,
+    weight_used REAL DEFAULT 0.0,
+    cost_per_kg REAL,
+    tag_uid TEXT,
+    tray_uuid TEXT,
+    is_rfid INTEGER DEFAULT 0,
+    notes TEXT,
+    archived INTEGER DEFAULT 0,
+    bambuddy_spool_id INTEGER,
+    last_used_at TEXT,
+    last_dried_at TEXT,
+    last_dried_temp INTEGER,
+    last_dried_hours REAL,
+    dry_interval_days INTEGER,
+    drying_snoozed_until TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_spools_tray_uuid ON spools(tray_uuid);
+CREATE INDEX IF NOT EXISTS idx_spools_tag_uid ON spools(tag_uid);
+
+CREATE TABLE IF NOT EXISTS slot_assignments (
+    printer_id INTEGER NOT NULL,
+    ams_id INTEGER NOT NULL,
+    slot_id INTEGER NOT NULL,
+    spool_id INTEGER NOT NULL,
+    manual_lock INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (printer_id, ams_id, slot_id),
+    FOREIGN KEY (spool_id) REFERENCES spools(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS prints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    printer_id INTEGER,
+    title TEXT NOT NULL,
+    filename TEXT DEFAULT '',
+    status TEXT DEFAULT 'completed',
+    source TEXT DEFAULT 'lan',
+    subtask_id TEXT,
+    cloud_task_id TEXT UNIQUE,
+    bambuddy_archive_id INTEGER UNIQUE,
+    plate_index INTEGER,
+    filament_grams REAL DEFAULT 0.0,
+    filament_type TEXT,
+    filament_color TEXT,
+    cost_pln REAL,
+    duration_seconds INTEGER,
+    thumbnail_file TEXT,
+    photo_file TEXT,
+    archive_3mf_path TEXT,
+    is_favorite INTEGER DEFAULT 0,
+    makerworld_url TEXT,
+    designer TEXT,
+    notes TEXT,
+    layer_height REAL,
+    total_layers INTEGER,
+    energy_kwh REAL,
+    energy_cost_pln REAL,
+    grams_deducted INTEGER DEFAULT 0,
+    slot_breakdown_json TEXT,
+    started_at TEXT,
+    completed_at TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_prints_subtask_id ON prints(subtask_id);
+CREATE INDEX IF NOT EXISTS idx_prints_started_at ON prints(started_at);
+
+CREATE TABLE IF NOT EXISTS spool_usage_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    spool_id INTEGER NOT NULL,
+    print_id INTEGER,
+    printer_id INTEGER,
+    print_title TEXT,
+    grams_used REAL NOT NULL,
+    cost_pln REAL,
+    status TEXT DEFAULT 'completed',
+    source TEXT DEFAULT 'lan',
+    bambuddy_log_id INTEGER UNIQUE,
+    created_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (spool_id) REFERENCES spools(id) ON DELETE CASCADE,
+    FOREIGN KEY (print_id) REFERENCES prints(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS spool_drying_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    spool_id INTEGER NOT NULL,
+    dried_at TEXT NOT NULL,
+    duration_hours REAL NOT NULL,
+    temp_c INTEGER,
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (spool_id) REFERENCES spools(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_drying_spool_id ON spool_drying_logs(spool_id);
+
+CREATE TABLE IF NOT EXISTS maintenance_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    printer_id INTEGER NOT NULL,
+    key_code TEXT,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    interval_hours REAL NOT NULL DEFAULT 50.0,
+    icon TEXT DEFAULT '🔧',
+    enabled INTEGER DEFAULT 1,
+    last_performed_at TEXT,
+    last_performed_hours REAL DEFAULT 0.0,
+    bambuddy_maint_id INTEGER UNIQUE,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    maintenance_item_id INTEGER NOT NULL,
+    printer_id INTEGER,
+    item_name TEXT NOT NULL,
+    performed_at TEXT NOT NULL,
+    hours_at_maintenance REAL NOT NULL,
+    notes TEXT,
+    bambuddy_hist_id INTEGER UNIQUE,
+    created_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (maintenance_item_id) REFERENCES maintenance_items(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS color_catalog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer TEXT NOT NULL,
+    material TEXT DEFAULT '',
+    color_name TEXT NOT NULL,
+    hex_color TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_color_catalog_mfr ON color_catalog(manufacturer);
+
+CREATE TABLE IF NOT EXISTS spool_catalog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    core_weight REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_guard_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    status TEXT NOT NULL,
+    engine TEXT DEFAULT 'cv',
+    spaghetti_score REAL DEFAULT 0.0,
+    blob_score REAL DEFAULT 0.0,
+    confidence REAL DEFAULT 0.0,
+    summary_pl TEXT NOT NULL,
+    photo_file TEXT,
+    layer_num INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS model_library (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    platform TEXT DEFAULT 'local',
+    source_url TEXT DEFAULT '',
+    file_path TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    file_ext TEXT NOT NULL,
+    size_bytes INTEGER DEFAULT 0,
+    thumbnail_url TEXT DEFAULT '',
+    dim_x_mm REAL DEFAULT 0.0,
+    dim_y_mm REAL DEFAULT 0.0,
+    dim_z_mm REAL DEFAULT 0.0,
+    volume_cm3 REAL DEFAULT 0.0,
+    triangles INTEGER DEFAULT 0,
+    fits_a1_mini TEXT DEFAULT 'ok',
+    estimated_grams REAL DEFAULT 0.0,
+    estimated_seconds INTEGER DEFAULT 0,
+    filament_type TEXT DEFAULT 'PLA',
+    tags TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    opened_in_studio_count INTEGER DEFAULT 0,
+    is_favorite INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_model_library_created ON model_library(created_at);
+
+CREATE TABLE IF NOT EXISTS print_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    platform TEXT DEFAULT 'local',
+    external_url TEXT DEFAULT '',
+    file_path TEXT DEFAULT '',
+    thumbnail_url TEXT DEFAULT '',
+    estimated_grams REAL DEFAULT 0.0,
+    estimated_seconds INTEGER DEFAULT 0,
+    filament_type TEXT DEFAULT 'PLA',
+    spool_id INTEGER,
+    library_model_id INTEGER,
+    client_name TEXT DEFAULT '',
+    quoted_price_pln REAL DEFAULT 0.0,
+    night_auto_off INTEGER DEFAULT 0,
+    priority INTEGER DEFAULT 0,
+    notes TEXT DEFAULT '',
+    status TEXT DEFAULT 'queued',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS client_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_name TEXT NOT NULL DEFAULT 'Znajomy / Klient',
+    title TEXT NOT NULL,
+    quantity INTEGER DEFAULT 1,
+    grams_total REAL DEFAULT 0.0,
+    print_seconds INTEGER DEFAULT 0,
+    cost_self_pln REAL DEFAULT 0.0,
+    price_charged_pln REAL NOT NULL DEFAULT 0.0,
+    profit_pln REAL DEFAULT 0.0,
+    spool_id INTEGER,
+    status TEXT DEFAULT 'wycenione', -- 'wycenione', 'w_druku', 'gotowe', 'rozliczone'
+    notes TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL,
+    severity TEXT DEFAULT 'info',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    is_read INTEGER DEFAULT 0,
+    meta_json TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+
+CREATE TABLE IF NOT EXISTS saved_models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT DEFAULT '',
+    thumbnail_url TEXT DEFAULT '',
+    web_url TEXT DEFAULT '',
+    weight_g REAL DEFAULT 0.0,
+    duration_sec INTEGER DEFAULT 0,
+    has_3mf INTEGER DEFAULT 0,
+    collection_name TEXT DEFAULT 'Ulubione',
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(platform, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_models_created ON saved_models(created_at);
+
+CREATE TABLE IF NOT EXISTS translation_cache (
+    src_text TEXT PRIMARY KEY,
+    en_text TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS model_meta_cache (
+    cache_key TEXT PRIMARY KEY,
+    weight_g REAL DEFAULT 0.0,
+    duration_sec INTEGER DEFAULT 0,
+    filaments_json TEXT DEFAULT '[]',
+    has_3mf INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS dismissed_recommendations (
+    model_key TEXT PRIMARY KEY,
+    platform TEXT DEFAULT '',
+    external_id TEXT DEFAULT '',
+    title TEXT DEFAULT '',
+    reason TEXT DEFAULT 'dismissed',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+"""
+
+TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "printers": [
+        ("ams_type", "TEXT DEFAULT 'ams_lite'"),
+        ("ams_count", "INTEGER DEFAULT 1"),
+        ("ht_count", "INTEGER DEFAULT 0"),
+        ("print_hours_offset", "REAL DEFAULT 0.0"),
+        ("runtime_seconds", "INTEGER DEFAULT 0"),
+        ("created_at", "TEXT"),
+        ("updated_at", "TEXT"),
+    ],
+    "spools": [
+        ("last_dried_at", "TEXT"),
+        ("last_dried_temp", "INTEGER"),
+        ("last_dried_hours", "REAL"),
+        ("dry_interval_days", "INTEGER"),
+        ("drying_snoozed_until", "TEXT"),
+    ],
+    "prints": [
+        ("photo_file", "TEXT"),
+        ("archive_3mf_path", "TEXT"),
+        ("is_favorite", "INTEGER DEFAULT 0"),
+        ("makerworld_url", "TEXT"),
+        ("designer", "TEXT"),
+        ("notes", "TEXT"),
+        ("layer_height", "REAL"),
+        ("total_layers", "INTEGER"),
+        ("energy_kwh", "REAL"),
+        ("energy_cost_pln", "REAL"),
+    ],
+    "print_queue": [
+        ("spool_id", "INTEGER"),
+        ("library_model_id", "INTEGER"),
+        ("client_name", "TEXT DEFAULT ''"),
+        ("quoted_price_pln", "REAL DEFAULT 0.0"),
+        ("night_auto_off", "INTEGER DEFAULT 0"),
+        ("priority", "INTEGER DEFAULT 0"),
+    ],
+}
+
+DEFAULT_SETTINGS: dict[str, str] = {
+    "language": "pl",
+    "default_cost_per_kg": "60.0",
+    "currency": "PLN",
+    "energy_cost_per_kwh": "1.15",
+    "energy_night_rate_kwh": "0.75",
+    "energy_night_tariff_enabled": "false",
+    "energy_night_start": "22:00",
+    "energy_night_end": "06:00",
+    "printer_avg_watts": "95",
+    "machine_depreciation_pln_h": "1.50",
+    "labor_rate_pln_h": "40.0",
+    "printer_purchase_price_pln": "899.0",
+    "voice_tts_enabled": "false",
+    "auto_finish_photo": "true",
+    "auto_clear_finished_after_cooldown": "true",
+    "prints_since_pei_wash": "0",
+    "low_spool_threshold_g": "100",
+    "notify_low_spool": "true",
+    "cloud_sync_enabled": "true",
+    "cloud_sync_interval_sec": "60",
+    "bambu_cloud_region": "global",
+    "auto_create_rfid_spools": "true",
+    # 3D Library & Bambu Studio Bridge + v6.5 Filament Preset Sync
+    "watch_windows_downloads": "true",
+    "auto_open_caught_in_studio": "false",
+    "studio_inject_ams_spools": "true",
+    "studio_auto_sync_spools": "true",
+    "studio_sync_interval_min": "15",
+    "studio_weight_in_preset_name": "true",
+    "last_studio_sync_at": "",
+    "last_studio_filament_sync_at": "",
+    "last_studio_sync_count": "0",
+    "last_studio_filament_sync_count": "0",
+    # Backups, Cloud Sync & CSV Export (v6.5)
+    "backup_auto_enabled": "true",
+    "backup_interval_hours": "24",
+    "backup_after_print": "true",
+    "backup_keep_count": "10",
+    "backup_include_thumbnails": "false",
+    "backup_local_dir": "",
+    "backup_sync_documents_local": "true",
+    "backup_sync_gdrive_local": "true",
+    "backup_sync_onedrive_local": "true",
+    "backup_sync_dropbox_local": "false",
+    "backup_sync_mega_local": "false",
+    "dropbox_access_token": "",
+    "webdav_url": "",
+    "webdav_user": "",
+    "webdav_password": "",
+    "last_backup_at": "",
+    "last_backup_path": "",
+    "csv_delimiter": ";",
+    # 6-Engine 3D Meta-Search & v7.0 Personalized Recommendations
+    "search_bilingual_enabled": "true",
+    "search_default_sort": "smart",
+    "thingiverse_api_token": "",
+    "rec_preferred_themes": "",
+    # AI Camera Guard
+    "ai_guard_enabled": "true",
+    "ai_guard_interval_sec": "150",
+    "ai_guard_sensitivity": "72",
+    "ai_guard_auto_pause": "false",
+    "ai_guard_auto_light": "true",
+    "gemini_api_key": "",
+    # Smart Plug Wi-Fi
+    "smart_plug_enabled": "false",
+    "smart_plug_type": "shelly",
+    "smart_plug_ip": "",
+    "smart_plug_user": "",
+    "smart_plug_password": "",
+    "smart_plug_device_id": "",
+    "smart_plug_local_key": "",
+    "smart_plug_auto_off_night": "false",
+    "smart_plug_off_nozzle_c": "50",
+    # Notifications, Quiet Hours & Alerts
+    "quiet_hours_enabled": "false",
+    "quiet_hours_start": "22:00",
+    "quiet_hours_end": "07:00",
+    "notify_windows_toast": "true",
+    "notify_browser": "true",
+    "notify_sound": "true",
+    "notify_print_finish": "true",
+    "notify_print_failed": "true",
+    "notify_stage_changes": "true",
+    "notify_progress_milestones": "true",
+    "notify_bed_cooled": "true",
+    "bed_cooled_temp_c": "35",
+    "notify_drying_reminder": "true",
+    "notify_maintenance_due": "true",
+    "dry_days_pla": "30",
+    "dry_days_petg_tpu": "14",
+    "ntfy_topic": "",
+    "discord_webhook_url": "",
+}
+
+
+async def get_db() -> aiosqlite.Connection:
+    ensure_dirs()
+    conn = await aiosqlite.connect(str(get_db_path()), timeout=15.0)
+    conn.row_factory = aiosqlite.Row
+    await conn.execute("PRAGMA journal_mode = WAL;")
+    await conn.execute("PRAGMA busy_timeout = 10000;")
+    await conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+async def init_db() -> None:
+    ensure_dirs()
+    conn = await get_db()
+    try:
+        await conn.executescript(SCHEMA_SQL)
+
+        for tbl, cols in TABLE_MIGRATIONS.items():
+            cur = await conn.execute(f"PRAGMA table_info({tbl})")
+            existing_cols = {r["name"] for r in await cur.fetchall()}
+            for col_name, col_def in cols:
+                if col_name not in existing_cols:
+                    await conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
+
+        for k, v in DEFAULT_SETTINGS.items():
+            await conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (k, v),
+            )
+
+        # v6.5.0 repair: fix truncated duration_seconds (< 60s) on completed prints caused by mid-print restart
+        await conn.execute(
+            """
+            UPDATE prints
+            SET duration_seconds = CAST(strftime('%s', completed_at) - strftime('%s', started_at) AS INTEGER)
+            WHERE status = 'completed'
+              AND COALESCE(duration_seconds, 0) < 60
+              AND started_at IS NOT NULL
+              AND completed_at IS NOT NULL
+              AND (strftime('%s', completed_at) - strftime('%s', started_at)) > 120
+            """
+        )
+        # v7.0.0 repair: clear any boolean-poisoned backup_local_dir value
+        await conn.execute(
+            """
+            UPDATE settings
+            SET value = ''
+            WHERE key = 'backup_local_dir'
+              AND lower(trim(COALESCE(value, ''))) IN ('true', 'false', '1', '0')
+            """
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+async def get_setting(conn: aiosqlite.Connection, key: str, default: str | None = None) -> str | None:
+    cur = await conn.execute("SELECT value FROM settings WHERE key = ?", (key,))
+    row = await cur.fetchone()
+    if row is None or row["value"] is None:
+        return default
+    return str(row["value"])
+
+
+async def set_setting(conn: aiosqlite.Connection, key: str, value: str | None) -> None:
+    if value is None:
+        await conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    else:
+        await conn.execute(
+            """
+            INSERT INTO settings (key, value, updated_at)
+            VALUES (?, ?, datetime('now'))
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+            """,
+            (key, str(value)),
+        )
+
+
+async def get_all_settings(conn: aiosqlite.Connection) -> dict[str, Any]:
+    cur = await conn.execute("SELECT key, value FROM settings")
+    rows = await cur.fetchall()
+    return {r["key"]: r["value"] for r in rows}

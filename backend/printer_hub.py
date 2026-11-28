@@ -1,0 +1,2070 @@
+"""Hybrid LAN + Cloud MQTT Printer Hub for Bambu Lab A1 Mini.
+
+Features:
+- Local LAN MQTT (<ip>:8883) + Cloud MQTT fallback (us.mqtt.bambulab.com:8883)
+- Auto Access Code refresh from Bambu Cloud API when switching LAN Only Mode ON/OFF
+- Live telemetry: Nozzle/Bed temps, Progress %, Layers, ETA, Fans, Speed Level, LED Light
+- Explicit user-triggered controls: LED Light ON/OFF, Speed Mode (Silent/Std/Sport/Ludicrous), Pause/Resume/Stop
+- Runtime hours (Motogodziny) tracking + Maintenance due alerts
+- Auto .3mf archive preservation + Auto Finish Camera Photo on completion
+- Real-time notifications: stages, milestones, layer 1, finish/fail, wet spool warning, PEI bed cooled sensor
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+import ssl
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import paho.mqtt.client as mqtt
+
+from .backup_sync import run_backup_now
+from .bambu_cloud import (
+    EXTERNAL_AMS_ID,
+    EXTERNAL_SLOT_ID,
+    _norm_title,
+    color_distance,
+    get_cloud_mqtt_host,
+    hex6,
+    normalize_rgba,
+    parse_iso,
+    refresh_printer_access_code_from_cloud,
+    resolve_spool_for_slot,
+    sync_cloud_tasks,
+)
+from .bambu_ftp import download_print_3mf
+from .bambu_hardware import (
+    AMS_HT_BASE_ID,
+    EXTERNAL_AMS_ID_2,
+    format_slot_label,
+    get_printer_spec,
+)
+from .camera_stream import camera_broadcaster
+from .db import ARCHIVES_DIR, TEMP_DIR, THUMBNAILS_DIR, ensure_dirs, get_all_settings, get_db, set_setting
+from .notifier import emit_notification, evaluate_spool_drying, get_effective_energy_rate
+from .smart_plug import smart_plug_manager
+from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
+
+logger = logging.getLogger(__name__)
+
+STATE_PL: dict[str, str] = {
+    "IDLE": "Gotowa",
+    "RUNNING": "Drukowanie",
+    "PAUSE": "Wstrzymano",
+    "PREPARE": "Przygotowanie",
+    "FINISH": "Zakończono",
+    "FAILED": "Przerwano / Błąd",
+    "SLICING": "Cięcie modelu",
+    "OFFLINE": "Rozłączona",
+}
+
+SPEED_LEVEL_PL: dict[int, str] = {
+    1: "Cichy (50%)",
+    2: "Standard (100%)",
+    3: "Sport (124%)",
+    4: "Szalony (166%)",
+}
+
+STAGE_PL: dict[int, str] = {
+    -1: "Bezczynna",
+    0: "Drukowanie",
+    1: "Autopoziomowanie stołu",
+    2: "Nagrzewanie stołu",
+    3: "Tłumienie drgań",
+    4: "Zmiana filamentu",
+    5: "Czyszczenie dyszy",
+    6: "Błąd czujnika filamentu",
+    7: "Nagrzewanie dyszy",
+    8: "Kalibracja przepływu",
+    13: "Bazowanie głowicy",
+    14: "Czyszczenie końcówki dyszy",
+    17: "Wstrzymano przez użytkownika",
+    22: "Rozładowywanie filamentu",
+    24: "Ładowanie filamentu",
+    255: "Gotowa",
+}
+
+NOTIFY_STAGE_MESSAGES: dict[int, tuple[str, str, str]] = {
+    1: ("📐 Poziomowanie stołu", "{printer} rozpoczęła autopoziomowanie stołu przed wydrukiem.", "info"),
+    4: ("🎨 Zmiana filamentu", "System AMS zmienia aktywną szpulę filamentu.", "info"),
+    6: ("⚠️ Problem z filamentem!", "Czujnik filamentu zgłosił problem (koniec szpuli lub splątanie).", "error"),
+    8: ("🧪 Kalibracja przepływu", "Trwa kalibracja Flow Dynamics — za chwilę ruszy pierwsza warstwa.", "info"),
+    17: ("⏸️ Wydruk wstrzymany", "Drukarka {printer} została wstrzymana (pauza).", "warning"),
+}
+
+BAMBU_COLOR_NAMES: dict[str, str] = {
+    "000000": "Black",
+    "FFFFFF": "Ivory White",
+    "DE4343": "Scarlet Red",
+    "9B9EA0": "Ash Gray",
+    "8E9089": "Gray",
+    "00AE42": "Bambu Green",
+    "F7D959": "Lemon Yellow",
+    "FF6A13": "Orange",
+    "0056B8": "Cobalt Blue",
+    "A3D8E1": "Ice Blue",
+    "E8AFCF": "Sakura Pink",
+    "AE835B": "Latte Brown",
+}
+
+
+def _is_real_rfid(val: str | None) -> bool:
+    if not val:
+        return False
+    s = val.strip().upper()
+    return len(s) >= 8 and any(ch != "0" for ch in s)
+
+
+def _guess_color_name(rgba: str) -> str:
+    h = normalize_rgba(rgba)[:6]
+    if h in BAMBU_COLOR_NAMES:
+        return BAMBU_COLOR_NAMES[h]
+    best_name = f"#{h}"
+    best_d = 999.0
+    for code, name in BAMBU_COLOR_NAMES.items():
+        d = color_distance(h, code)
+        if d < best_d:
+            best_d = d
+            best_name = name
+    return best_name if best_d < 38.0 else f"#{h}"
+
+
+def _fan_raw_to_pct(raw_val: Any) -> int:
+    try:
+        v = int(str(raw_val))
+        if v <= 15:
+            return min(100, round((v / 15.0) * 100))
+        return min(100, max(0, v))
+    except (ValueError, TypeError):
+        return 0
+
+
+def _int_or_none(val: Any) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        return int(float(str(val).strip()))
+    except (ValueError, TypeError):
+        return None
+
+
+def _float_or_none(val: Any) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        return round(float(str(val).strip()), 1)
+    except (ValueError, TypeError):
+        return None
+
+
+@dataclass
+class ActivePrintSession:
+    print_db_id: int | None = None
+    subtask_name: str = ""
+    gcode_file: str = ""
+    subtask_id: str = ""
+    started_at_iso: str = ""
+    started_monotonic: float = 0.0
+    max_layer: int = 0
+    total_layers: int = 0
+    max_progress: int = 0
+    slot_snapshot: dict[tuple[int, int], int] = field(default_factory=dict)
+    active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
+    parsed_3mf: Parsed3MF | None = None
+    path_3mf: Path | None = None
+    thumbnail_file: str | None = None
+    ftps_attempted: bool = False
+    finalized: bool = False
+    notified_layer1: bool = False
+    notified_milestones: set[int] = field(default_factory=set)
+    notified_stages: set[int] = field(default_factory=set)
+    wet_spool_checked: bool = False
+
+
+class PrinterHub:
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event = asyncio.Event()
+        self._task: asyncio.Task | None = None
+        self._ws_clients: set[Any] = set()
+        self._mqtt_client: mqtt.Client | None = None
+        self._seq_id: int = 1
+        self._initial_state_seen: bool = False
+        self._last_gcode_state: str = "OFFLINE"
+        self._active_session: ActivePrintSession | None = None
+        self._last_rfid_sig: dict[tuple[int, int], str] = {}
+        self._last_broadcast_mono: float = 0.0
+
+        # Runtime (motogodziny) tracking
+        self._last_running_tick_mono: float | None = None
+        self._unflushed_runtime_sec: float = 0.0
+
+        # Bed cooldown & plate clearance state
+        self._bed_cooldown_armed: bool = False
+        self._bed_cooldown_target_c: float = 35.0
+        self._bed_cooldown_title: str = ""
+        self._cleared_subtask: str = ""
+        self.on_spools_updated_cb: Any = None
+
+        # Cached notification preferences
+        self._notif_prefs: dict[str, str] = {}
+        self._prefs_loaded_mono: float = 0.0
+
+        self.state: dict[str, Any] = {
+            "printer_id": None,
+            "name": "Bambu Lab A1 Mini",
+            "serial_number": "",
+            "ip_address": "",
+            "model": "A1 Mini",
+            "ams_type": "ams_lite",
+            "ams_count": 1,
+            "ht_count": 0,
+            "printer_spec": get_printer_spec("A1 Mini"),
+            "firmware_version": "",
+            "lan_connected": False,
+            "cloud_mqtt_connected": False,
+            "connection_mode": "disconnected",
+            "last_message_at": None,
+            "wifi_signal": None,
+            "gcode_state": "OFFLINE",
+            "state_pl": "Rozłączona",
+            "stage_code": -1,
+            "stage_pl": "Oczekiwanie na połączenie",
+            "nozzle_temp": 0.0,
+            "nozzle_target": 0.0,
+            "nozzle_2_temp": None,
+            "nozzle_2_target": 0.0,
+            "dual_nozzle": False,
+            "bed_temp": 0.0,
+            "bed_target": 0.0,
+            "chamber_temp": None,
+            "chamber_target": 0.0,
+            "progress_pct": 0,
+            "remaining_minutes": 0,
+            "current_layer": 0,
+            "total_layers": 0,
+            "subtask_name": "",
+            "gcode_file": "",
+            "subtask_id": "",
+            "chamber_light": False,
+            "speed_level": 2,
+            "speed_label_pl": SPEED_LEVEL_PL[2],
+            "cooling_fan_pct": 0,
+            "heatbreak_fan_pct": 0,
+            "aux_fan_pct": 0,
+            "chamber_fan_pct": 0,
+            "hms_alerts": [],
+            "tray_now": None,
+            "active_slot": None,
+            "ams_trays": {},
+            "ams_units_info": {},
+            "bed_cooldown_waiting": False,
+            "bed_cooldown_target": 35.0,
+            "plate_cleared": False,
+            "finish_ready_to_clear": False,
+            "last_finished_title": "",
+            "prints_since_pei_wash": 0,
+        }
+
+    def _printer_label(self) -> str:
+        return str(self.state.get("name") or self.state.get("model") or "Bambu Lab")
+
+    def _apply_printer_row_to_state(self, printer: Any) -> dict[str, Any]:
+        keys = printer.keys() if hasattr(printer, "keys") else printer
+        new_id = int(printer["id"])
+        prev_id = self.state.get("printer_id")
+        if prev_id is not None and prev_id != new_id:
+            # Clear live telemetry from previous active printer when switching fleet target
+            self._initial_state_seen = False
+            self._last_gcode_state = "OFFLINE"
+            self._last_rfid_sig.clear()
+            self.state.update(
+                {
+                    "lan_connected": False,
+                    "cloud_mqtt_connected": False,
+                    "connection_mode": "disconnected",
+                    "gcode_state": "OFFLINE",
+                    "state_pl": "Rozłączona",
+                    "stage_code": -1,
+                    "stage_pl": "Przełączanie drukarki…",
+                    "nozzle_temp": 0.0,
+                    "nozzle_target": 0.0,
+                    "nozzle_2_temp": None,
+                    "nozzle_2_target": 0.0,
+                    "bed_temp": 0.0,
+                    "bed_target": 0.0,
+                    "chamber_temp": None,
+                    "chamber_target": 0.0,
+                    "aux_fan_pct": 0,
+                    "chamber_fan_pct": 0,
+                    "hms_alerts": [],
+                    "tray_now": None,
+                    "active_slot": None,
+                    "ams_trays": {},
+                    "ams_units_info": {},
+                }
+            )
+
+        raw_model = printer["model"] if ("model" in keys and printer["model"]) else "A1 Mini"
+        spec = get_printer_spec(raw_model)
+        model_name = spec["model"]
+        ams_type = (
+            printer["ams_type"]
+            if ("ams_type" in keys and printer["ams_type"])
+            else spec.get("default_ams_type", "ams_lite")
+        )
+        ams_count = int(printer["ams_count"]) if ("ams_count" in keys and printer["ams_count"] is not None) else 1
+        ht_count = int(printer["ht_count"]) if ("ht_count" in keys and printer["ht_count"] is not None) else 0
+        ip = str(printer["ip_address"] or "").strip()
+        access_code = str(printer["access_code"] or "").strip()
+
+        self.state["printer_id"] = new_id
+        self.state["name"] = printer["name"] or f"Bambu Lab {model_name}"
+        self.state["serial_number"] = str(printer["serial_number"] or "").strip()
+        self.state["ip_address"] = ip
+        self.state["model"] = model_name
+        self.state["ams_type"] = ams_type
+        self.state["ams_count"] = ams_count
+        self.state["ht_count"] = ht_count
+        self.state["printer_spec"] = spec
+        self.state["dual_nozzle"] = bool(spec.get("dual_nozzle", False))
+        camera_broadcaster.configure(ip, access_code, protocol=spec.get("camera_protocol", "tls_6000"))
+        return spec
+
+    async def reload_active_printer_meta(self) -> None:
+        conn = await get_db()
+        try:
+            cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+            printer = await cur.fetchone()
+        finally:
+            await conn.close()
+        if printer:
+            self._apply_printer_row_to_state(printer)
+
+    def register_ws(self, ws: Any) -> None:
+        self._ws_clients.add(ws)
+
+    def unregister_ws(self, ws: Any) -> None:
+        self._ws_clients.discard(ws)
+
+    async def broadcast_raw(self, obj: dict[str, Any]) -> None:
+        if not self._ws_clients:
+            return
+        payload = json.dumps(obj, ensure_ascii=False)
+        stale = []
+        for ws in list(self._ws_clients):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                stale.append(ws)
+        for ws in stale:
+            self._ws_clients.discard(ws)
+
+    async def broadcast(self, event_type: str = "state") -> None:
+        await self.broadcast_raw({"type": event_type, "printer": self.state})
+
+    async def refresh_prefs(self) -> dict[str, str]:
+        conn = await get_db()
+        try:
+            self._notif_prefs = await get_all_settings(conn)
+            self._prefs_loaded_mono = time.monotonic()
+            target_c = float(self._notif_prefs.get("bed_cooled_temp_c") or 35.0)
+            self._bed_cooldown_target_c = target_c
+            self.state["bed_cooldown_target"] = target_c
+            self.state["prints_since_pei_wash"] = max(
+                0, int(float(self._notif_prefs.get("prints_since_pei_wash") or 0))
+            )
+            return self._notif_prefs
+        finally:
+            await conn.close()
+
+    async def _get_prefs(self) -> dict[str, str]:
+        if not self._notif_prefs or (time.monotonic() - self._prefs_loaded_mono > 30.0):
+            await self.refresh_prefs()
+        return self._notif_prefs
+
+    async def set_bed_cooldown_watch(self, arm: bool, title: str = "") -> dict[str, Any]:
+        prefs = await self.refresh_prefs()
+        target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+        self._bed_cooldown_target_c = target_c
+        if arm:
+            self._bed_cooldown_armed = True
+            self._bed_cooldown_title = title or self.state.get("subtask_name") or "ostatni wydruk"
+        else:
+            self._bed_cooldown_armed = False
+        self.state["bed_cooldown_waiting"] = self._bed_cooldown_armed
+        self.state["bed_cooldown_target"] = target_c
+        await self.broadcast("state")
+        return {
+            "armed": self._bed_cooldown_armed,
+            "target_c": target_c,
+            "current_bed_c": self.state["bed_temp"],
+        }
+
+    async def acknowledge_plate_cleared(self, washed_pei: bool = False) -> dict[str, Any]:
+        """Marks the finished build plate as cleared, resetting progress/layer UI until a new print starts."""
+        cur_sub = str(self.state.get("subtask_name") or "").strip()
+        if cur_sub:
+            self.state["last_finished_title"] = cur_sub
+        self._cleared_subtask = cur_sub
+        self._bed_cooldown_armed = False
+        self.state["bed_cooldown_waiting"] = False
+        self.state["plate_cleared"] = True
+        self.state["finish_ready_to_clear"] = False
+        self.state["gcode_state"] = "IDLE"
+        self.state["state_pl"] = "Gotowa"
+        self.state["stage_pl"] = "Gotowa na kolejny wydruk"
+        self.state["progress_pct"] = 0
+        self.state["current_layer"] = 0
+        self.state["total_layers"] = 0
+        self.state["remaining_minutes"] = 0
+        self.state["cooling_fan_pct"] = 0
+        self.state["subtask_name"] = ""
+
+        if washed_pei:
+            self.state["prints_since_pei_wash"] = 0
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            conn = await get_db()
+            try:
+                await set_setting(conn, "prints_since_pei_wash", "0")
+                printer_id = self.state.get("printer_id")
+                if printer_id:
+                    cur_p = await conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,))
+                    pr = await cur_p.fetchone()
+                    total_h = (
+                        round(float(pr["print_hours_offset"] or 0.0) + float(pr["runtime_seconds"] or 0.0) / 3600.0, 2)
+                        if pr
+                        else 0.0
+                    )
+                    cur_m = await conn.execute(
+                        "SELECT id, name FROM maintenance_items WHERE printer_id = ? AND LOWER(name) LIKE '%pei%' LIMIT 1",
+                        (printer_id,),
+                    )
+                    pei_item = await cur_m.fetchone()
+                    if pei_item:
+                        await conn.execute(
+                            "UPDATE maintenance_items SET last_performed_at = ?, last_performed_hours = ? WHERE id = ?",
+                            (now_iso, total_h, int(pei_item["id"])),
+                        )
+                        await conn.execute(
+                            """
+                            INSERT INTO maintenance_logs (maintenance_item_id, printer_id, item_name, performed_at, hours_at_maintenance, notes)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                int(pei_item["id"]),
+                                printer_id,
+                                pei_item["name"],
+                                now_iso,
+                                total_h,
+                                "Umyto płytę stołu PEI przy zdejmowaniu wydruku",
+                            ),
+                        )
+                await conn.commit()
+            finally:
+                await conn.close()
+            if self._notif_prefs:
+                self._notif_prefs["prints_since_pei_wash"] = "0"
+
+        await self.broadcast("state")
+        await self.broadcast("refresh")
+        return {
+            "ok": True,
+            "plate_cleared": True,
+            "washed_pei": bool(washed_pei),
+            "prints_since_pei_wash": self.state["prints_since_pei_wash"],
+            "last_finished_title": self.state["last_finished_title"],
+        }
+
+    # --- Explicit User Printer Control Commands ---
+
+    def _publish_command(self, payload: dict[str, Any]) -> bool:
+        cl = self._mqtt_client
+        serial = self.state.get("serial_number")
+        if cl is None or not serial:
+            return False
+        try:
+            info = cl.publish(f"device/{serial}/request", json.dumps(payload), qos=1)
+            return info.rc == mqtt.MQTT_ERR_SUCCESS
+        except Exception as exc:
+            logger.warning("Failed to publish MQTT command: %s", exc)
+            return False
+
+    async def set_chamber_light(self, on: bool) -> bool:
+        ok = self._publish_command(
+            {
+                "system": {
+                    "sequence_id": self._next_seq(),
+                    "command": "ledctrl",
+                    "led_node": "chamber_light",
+                    "led_mode": "on" if on else "off",
+                    "led_on_time": 500,
+                    "led_off_time": 500,
+                    "loop_times": 0,
+                    "interval_time": 0,
+                }
+            }
+        )
+        if ok:
+            self.state["chamber_light"] = on
+            await self.broadcast("state")
+        return ok
+
+    async def set_speed_level(self, level: int) -> bool:
+        if level not in (1, 2, 3, 4):
+            return False
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "print_speed",
+                    "param": str(level),
+                }
+            }
+        )
+        if ok:
+            self.state["speed_level"] = level
+            self.state["speed_label_pl"] = SPEED_LEVEL_PL[level]
+            await self.broadcast("state")
+        return ok
+
+    async def send_print_action(self, action: str) -> bool:
+        if action not in ("pause", "resume", "stop"):
+            return False
+        return self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": action,
+                    "param": "",
+                }
+            }
+        )
+
+    async def send_workshop_preset(self, preset: str) -> dict[str, Any]:
+        """Safe workshop temperature / homing presets — strictly blocked during active printing!"""
+        if self.state.get("gcode_state") in ("RUNNING", "PREPARE"):
+            return {"ok": False, "error": "Zablokowano ze względów bezpieczeństwa: trwa aktywny wydruk!"}
+
+        gcodes = {
+            "preheat_pla": ("M104 S215\nM140 S60\n", "Rozgrzewanie pod PLA (Dysza 215°C / Stół 60°C)"),
+            "preheat_petg": ("M104 S240\nM140 S70\n", "Rozgrzewanie pod PETG (Dysza 240°C / Stół 70°C)"),
+            "cold_pull": ("M104 S220\n", "Rozgrzewanie dyszy do czyszczenia (220°C)"),
+            "bed_warm_60": ("M140 S60\n", "Podgrzewanie stołu PEI (60°C)"),
+            "cool_all": ("M104 S0\nM140 S0\nM106 P1 S0\n", "Wyłączono grzałki dyszy, stołu i nadmuch (0°C)"),
+            "fan_test_100": ("M106 P1 S255\n", "Włączono wentylator chłodzenia wydruku (100%)"),
+            "home_xyz": ("G28\n", "Bazowanie osi X / Y / Z (Auto-Home)"),
+        }
+        if preset not in gcodes:
+            return {"ok": False, "error": "Nieznana komenda warsztatowa"}
+
+        gcode_line, desc_pl = gcodes[preset]
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "gcode_line",
+                    "param": gcode_line,
+                }
+            }
+        )
+        if not ok:
+            return {"ok": False, "error": "Brak aktywnego połączenia MQTT z drukarką"}
+        return {"ok": True, "preset": preset, "message": desc_pl}
+
+    # --- Lifecycle ---
+
+    async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._stop_event.clear()
+        await self.refresh_prefs()
+        self._task = asyncio.create_task(self._connection_supervisor(), name="printer-hub-supervisor")
+
+    async def stop(self) -> None:
+        await self._flush_runtime_seconds()
+        self._stop_event.set()
+        self._disconnect_mqtt()
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+
+    async def force_reconnect(self) -> None:
+        self._disconnect_mqtt()
+
+    def _disconnect_mqtt(self) -> None:
+        client = self._mqtt_client
+        self._mqtt_client = None
+        if client is not None:
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+            try:
+                client.loop_stop()
+            except Exception:
+                pass
+
+    def _next_seq(self) -> str:
+        self._seq_id += 1
+        return str(self._seq_id)
+
+    def _request_initial_push(self, client: mqtt.Client, serial: str) -> None:
+        topic = f"device/{serial}/request"
+        try:
+            client.publish(
+                topic,
+                json.dumps({"pushing": {"sequence_id": self._next_seq(), "command": "pushall"}}),
+                qos=0,
+            )
+            client.publish(
+                topic,
+                json.dumps({"info": {"sequence_id": self._next_seq(), "command": "get_version"}}),
+                qos=0,
+            )
+        except Exception as exc:
+            logger.debug("Initial MQTT request publish error: %s", exc)
+
+    async def _connection_supervisor(self) -> None:
+        auth_fail_streak = 0
+        while not self._stop_event.is_set():
+            conn = await get_db()
+            try:
+                cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+                printer = await cur.fetchone()
+                settings = await get_all_settings(conn)
+                self._notif_prefs = settings
+                self._prefs_loaded_mono = time.monotonic()
+            finally:
+                await conn.close()
+
+            if not printer or not printer["serial_number"]:
+                await asyncio.sleep(5.0)
+                continue
+
+            self._apply_printer_row_to_state(printer)
+            ip = (printer["ip_address"] or "").strip()
+            access_code = (printer["access_code"] or "").strip()
+            serial = printer["serial_number"].strip()
+
+            if ip and access_code:
+                rc_reason = await self._run_single_mqtt_session(
+                    host=ip,
+                    port=8883,
+                    username="bblp",
+                    password=access_code,
+                    serial=serial,
+                    mode="lan",
+                )
+                if self._stop_event.is_set():
+                    break
+                if rc_reason == "auth_failed":
+                    auth_fail_streak += 1
+                    logger.warning("LAN MQTT auth rejected on %s — attempting Cloud Access Code refresh...", ip)
+                    refreshed = await refresh_printer_access_code_from_cloud()
+                    if refreshed.get("updated"):
+                        auth_fail_streak = 0
+                        continue
+                else:
+                    auth_fail_streak = 0
+
+            cloud_token = settings.get("bambu_cloud_token") or ""
+            cloud_uid = settings.get("bambu_cloud_uid") or ""
+            region = settings.get("bambu_cloud_region") or "global"
+            if cloud_token and cloud_uid and not self._stop_event.is_set():
+                await self._run_single_mqtt_session(
+                    host=get_cloud_mqtt_host(region),
+                    port=8883,
+                    username=f"u_{cloud_uid}",
+                    password=cloud_token,
+                    serial=serial,
+                    mode="cloud_mqtt",
+                    max_duration_sec=180.0 if ip else None,
+                )
+
+            if not self._stop_event.is_set():
+                await asyncio.sleep(5.0 if auth_fail_streak < 3 else 15.0)
+
+    async def _run_single_mqtt_session(
+        self,
+        host: str,
+        port: int,
+        username: str,
+        password: str,
+        serial: str,
+        mode: str,
+        max_duration_sec: float | None = None,
+    ) -> str:
+        disconnected_ev = asyncio.Event()
+        exit_reason = {"reason": "disconnected"}
+        loop = asyncio.get_running_loop()
+
+        client_id = f"bambuspool_{mode}_{int(time.time()) % 100000}"
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, protocol=mqtt.MQTTv311)
+        client.username_pw_set(username, password)
+
+        tls_ctx = ssl.create_default_context()
+        if mode == "lan":
+            tls_ctx.check_hostname = False
+            tls_ctx.verify_mode = ssl.CERT_NONE
+        client.tls_set_context(tls_ctx)
+
+        def on_connect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
+            rc_val = getattr(reason_code, "value", reason_code)
+            is_failure = getattr(reason_code, "is_failure", bool(rc_val != 0))
+            if is_failure:
+                rc_str = str(reason_code).lower()
+                if "not authorized" in rc_str or "bad user" in rc_str or rc_val in (4, 5, 134, 135):
+                    exit_reason["reason"] = "auth_failed"
+                else:
+                    exit_reason["reason"] = f"rc_{rc_val}"
+                loop.call_soon_threadsafe(disconnected_ev.set)
+                return
+
+            logger.info("Connected to printer %s via %s (%s:%d)", serial, mode.upper(), host, port)
+            cl.subscribe(f"device/{serial}/report", qos=0)
+            self._request_initial_push(cl, serial)
+            loop.call_soon_threadsafe(self._mark_connected, mode)
+
+        def on_disconnect(_cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
+            rc_str = str(reason_code).lower()
+            if "not authorized" in rc_str or "bad user" in rc_str:
+                exit_reason["reason"] = "auth_failed"
+            loop.call_soon_threadsafe(self._mark_disconnected)
+            loop.call_soon_threadsafe(disconnected_ev.set)
+
+        def on_message(_cl: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
+            try:
+                data = json.loads(msg.payload.decode("utf-8", errors="ignore"))
+            except Exception:
+                return
+            loop.call_soon_threadsafe(
+                lambda d=data: asyncio.create_task(self._handle_mqtt_payload(d))
+            )
+
+        client.on_connect = on_connect
+        client.on_disconnect = on_disconnect
+        client.on_message = on_message
+
+        self._mqtt_client = client
+        try:
+            await loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=30))
+            client.loop_start()
+        except Exception as exc:
+            logger.debug("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
+            self._disconnect_mqtt()
+            return "connect_error"
+
+        try:
+            wait_tasks = [
+                asyncio.create_task(disconnected_ev.wait()),
+                asyncio.create_task(self._stop_event.wait()),
+            ]
+            if max_duration_sec:
+                wait_tasks.append(asyncio.create_task(asyncio.sleep(max_duration_sec)))
+            _done, pending = await asyncio.wait(wait_tasks, return_when=asyncio.FIRST_COMPLETED)
+            for p in pending:
+                p.cancel()
+        finally:
+            self._disconnect_mqtt()
+            self._mark_disconnected()
+
+        return exit_reason["reason"]
+
+    def _mark_connected(self, mode: str) -> None:
+        self.state["lan_connected"] = mode == "lan"
+        self.state["cloud_mqtt_connected"] = mode == "cloud_mqtt"
+        self.state["connection_mode"] = mode
+        if self.state["gcode_state"] == "OFFLINE":
+            self.state["gcode_state"] = "IDLE"
+            self.state["state_pl"] = STATE_PL["IDLE"]
+            self.state["stage_pl"] = "Połączono"
+        asyncio.create_task(self.broadcast("state"))
+
+    def _mark_disconnected(self) -> None:
+        self.state["lan_connected"] = False
+        self.state["cloud_mqtt_connected"] = False
+        self.state["connection_mode"] = "disconnected"
+        self._last_running_tick_mono = None
+        asyncio.create_task(self.broadcast("state"))
+
+    async def _tick_runtime_counter(self) -> None:
+        mono = time.monotonic()
+        if self.state["gcode_state"] == "RUNNING":
+            if self._last_running_tick_mono is not None:
+                delta = mono - self._last_running_tick_mono
+                if 0 < delta < 120.0:
+                    self._unflushed_runtime_sec += delta
+            self._last_running_tick_mono = mono
+            if self._unflushed_runtime_sec >= 60.0:
+                await self._flush_runtime_seconds()
+        else:
+            self._last_running_tick_mono = None
+            if self._unflushed_runtime_sec >= 5.0:
+                await self._flush_runtime_seconds()
+
+    async def _flush_runtime_seconds(self) -> None:
+        sec_int = int(self._unflushed_runtime_sec)
+        if sec_int <= 0 or not self.state.get("printer_id"):
+            return
+        self._unflushed_runtime_sec -= sec_int
+        conn = await get_db()
+        try:
+            await conn.execute(
+                "UPDATE printers SET runtime_seconds = COALESCE(runtime_seconds, 0) + ?, updated_at = datetime('now') WHERE id = ?",
+                (sec_int, self.state["printer_id"]),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def _handle_mqtt_payload(self, data: dict[str, Any]) -> None:
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        self.state["last_message_at"] = now_iso
+
+        info_block = data.get("info")
+        if isinstance(info_block, dict) and info_block.get("command") == "get_version":
+            modules = info_block.get("module") or []
+            for mod in modules:
+                if isinstance(mod, dict) and mod.get("name") in ("ota", "ap", "mc"):
+                    sw = mod.get("sw_ver") or ""
+                    if sw:
+                        self.state["firmware_version"] = sw
+                        if mod.get("name") == "ota":
+                            break
+            await self.broadcast("state")
+            return
+
+        pr = data.get("print")
+        if not isinstance(pr, dict):
+            return
+
+        if "nozzle_temper" in pr:
+            self.state["nozzle_temp"] = round(float(pr.get("nozzle_temper") or 0.0), 1)
+        if "nozzle_target_temper" in pr:
+            self.state["nozzle_target"] = round(float(pr.get("nozzle_target_temper") or 0.0), 1)
+        if "bed_temper" in pr:
+            self.state["bed_temp"] = round(float(pr.get("bed_temper") or 0.0), 1)
+        if "bed_target_temper" in pr:
+            self.state["bed_target"] = round(float(pr.get("bed_target_temper") or 0.0), 1)
+        p_spec = self.state.get("printer_spec") or {}
+        has_real_chamber = bool(p_spec.get("enclosed") or p_spec.get("chamber_sensor") or p_spec.get("chamber_heater"))
+        if not has_real_chamber:
+            self.state["chamber_temp"] = None
+            self.state["chamber_target"] = 0.0
+        else:
+            if "chamber_temper" in pr and pr.get("chamber_temper") is not None:
+                try:
+                    ct_val = round(float(pr["chamber_temper"]), 1)
+                    if -20.0 <= ct_val <= 150.0:
+                        self.state["chamber_temp"] = ct_val
+                except (ValueError, TypeError):
+                    pass
+            if "chamber_target_temper" in pr or "ctt" in pr:
+                raw_ctt = pr.get("chamber_target_temper") if pr.get("chamber_target_temper") is not None else pr.get("ctt")
+                if raw_ctt is not None:
+                    try:
+                        self.state["chamber_target"] = round(float(raw_ctt), 1)
+                    except (ValueError, TypeError):
+                        pass
+
+        # Dual-nozzle extruder array (Bambu Lab H2D / H2D Laser)
+        if "extruder" in pr and isinstance(pr.get("extruder"), dict):
+            try:
+                ext_info = pr["extruder"].get("info")
+                if isinstance(ext_info, list):
+                    for ext_head in ext_info:
+                        if not isinstance(ext_head, dict):
+                            continue
+                        head_id = _int_or_none(ext_head.get("id"))
+                        raw_t = ext_head.get("temp")
+                        cur_t: float | None = None
+                        tar_t: float | None = None
+                        if isinstance(raw_t, int) and raw_t > 65535:
+                            cur_t = round(float(raw_t & 0xFFFF), 1)
+                            tar_t = round(float((raw_t >> 16) & 0xFFFF), 1)
+                        elif raw_t is not None:
+                            cur_t = round(float(raw_t), 1)
+                        for tk in ("target_temp", "temp_target", "tar"):
+                            if ext_head.get(tk) is not None:
+                                tar_t = round(float(ext_head[tk]), 1)
+                                break
+                        if head_id == 0 and "nozzle_temper" not in pr and cur_t is not None:
+                            self.state["nozzle_temp"] = cur_t
+                            if tar_t is not None and "nozzle_target_temper" not in pr:
+                                self.state["nozzle_target"] = tar_t
+                        elif head_id == 1:
+                            self.state["dual_nozzle"] = True
+                            if cur_t is not None:
+                                self.state["nozzle_2_temp"] = cur_t
+                            if tar_t is not None:
+                                self.state["nozzle_2_target"] = tar_t
+            except Exception as exc:
+                logger.debug("Dual extruder telemetry parse skipped: %s", exc)
+        incoming_gstate = str(pr.get("gcode_state") or "").upper() if pr.get("gcode_state") else ""
+        incoming_sub = str(pr.get("subtask_name") or "").strip() if pr.get("subtask_name") is not None else None
+
+        if self.state.get("plate_cleared"):
+            if incoming_gstate in ("PREPARE", "RUNNING", "PAUSE", "SLICING") or (
+                incoming_gstate == "FINISH" and incoming_sub and incoming_sub != self._cleared_subtask
+            ):
+                self.state["plate_cleared"] = False
+                self.state["finish_ready_to_clear"] = False
+                self._cleared_subtask = ""
+
+        # Immediately zero stale previous-print metrics when transitioning to a fresh print job
+        if (
+            incoming_gstate in ("PREPARE", "RUNNING")
+            and self._initial_state_seen
+            and self._last_gcode_state in ("IDLE", "FINISH", "FAILED", "OFFLINE")
+        ):
+            self.state["progress_pct"] = 0
+            self.state["current_layer"] = 0
+            self.state["total_layers"] = 0
+            self.state["remaining_minutes"] = 0
+            self.state["plate_cleared"] = False
+            self.state["finish_ready_to_clear"] = False
+            self._cleared_subtask = ""
+
+        eff_gstate_for_parse = incoming_gstate or self.state["gcode_state"]
+
+        if "wifi_signal" in pr:
+            self.state["wifi_signal"] = pr.get("wifi_signal")
+        if "mc_percent" in pr:
+            raw_pct = int(pr.get("mc_percent") or 0)
+            if eff_gstate_for_parse == "PREPARE" and raw_pct >= 99:
+                raw_pct = 0
+            self.state["progress_pct"] = raw_pct
+        if "mc_remaining_time" in pr:
+            self.state["remaining_minutes"] = int(pr.get("mc_remaining_time") or 0)
+        if "layer_num" in pr:
+            raw_layer = int(pr.get("layer_num") or 0)
+            if eff_gstate_for_parse == "PREPARE" and raw_layer > 1 and self.state["progress_pct"] == 0:
+                raw_layer = 0
+            self.state["current_layer"] = raw_layer
+        if "total_layer_num" in pr and int(pr.get("total_layer_num") or 0) > 0:
+            self.state["total_layers"] = int(pr.get("total_layer_num") or 0)
+        if "subtask_name" in pr and pr.get("subtask_name") is not None:
+            self.state["subtask_name"] = str(pr.get("subtask_name") or "").strip()
+        if "gcode_file" in pr and pr.get("gcode_file") is not None:
+            self.state["gcode_file"] = str(pr.get("gcode_file") or "").strip()
+        if "subtask_id" in pr and pr.get("subtask_id") is not None:
+            self.state["subtask_id"] = str(pr.get("subtask_id") or "").strip()
+
+        # Chamber LED light, Speed mode, and Fans
+        if isinstance(pr.get("lights_report"), list):
+            for lr in pr["lights_report"]:
+                if isinstance(lr, dict) and lr.get("node") == "chamber_light":
+                    self.state["chamber_light"] = str(lr.get("mode") or "").lower() == "on"
+        if "spd_lvl" in pr and pr["spd_lvl"] is not None:
+            try:
+                slvl = int(pr["spd_lvl"])
+                if slvl in SPEED_LEVEL_PL:
+                    self.state["speed_level"] = slvl
+                    self.state["speed_label_pl"] = SPEED_LEVEL_PL[slvl]
+            except (ValueError, TypeError):
+                pass
+        if "cooling_fan_speed" in pr:
+            self.state["cooling_fan_pct"] = _fan_raw_to_pct(pr.get("cooling_fan_speed"))
+        if "heatbreak_fan_speed" in pr:
+            self.state["heatbreak_fan_pct"] = _fan_raw_to_pct(pr.get("heatbreak_fan_speed"))
+        if "big_fan1_speed" in pr:
+            self.state["aux_fan_pct"] = _fan_raw_to_pct(pr.get("big_fan1_speed"))
+        if "big_fan2_speed" in pr:
+            self.state["chamber_fan_pct"] = _fan_raw_to_pct(pr.get("big_fan2_speed"))
+
+        if "hms" in pr and isinstance(pr["hms"], list):
+            hms_out = []
+            p_lbl = self._printer_label()
+            for h in pr["hms"][:8]:
+                if not isinstance(h, dict):
+                    continue
+                attr = int(h.get("attr") or 0)
+                code = int(h.get("code") or 0)
+                hex_code = f"{(attr >> 16) & 0xFFFF:04X}_{attr & 0xFFFF:04X}_{(code >> 16) & 0xFFFF:04X}_{code & 0xFFFF:04X}"
+                prefix = hex_code[:4]
+                desc = {
+                    "0700": "System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)",
+                    "1200": f"Czujnik filamentu / ekstruder lub obcinak w głowicy ({p_lbl})",
+                    "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
+                    "0500": "Komunikacja chmurowa / karta microSD",
+                }.get(prefix, f"Komunikat diagnostyczny HMS drukarki {p_lbl}")
+                hms_out.append(
+                    {
+                        "code": f"HMS_{hex_code.replace('_', '-')}",
+                        "description_pl": desc,
+                        "wiki_url": f"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/{hex_code}",
+                    }
+                )
+            self.state["hms_alerts"] = hms_out
+
+        stage_changed_to: int | None = None
+        if "stg_cur" in pr:
+            try:
+                stg = int(pr["stg_cur"])
+                if stg != self.state["stage_code"]:
+                    stage_changed_to = stg
+                self.state["stage_code"] = stg
+                self.state["stage_pl"] = STAGE_PL.get(stg, STATE_PL.get(self.state["gcode_state"], "Praca"))
+            except (ValueError, TypeError):
+                pass
+
+        await self._update_ams_and_trays(pr)
+
+        if incoming_gstate:
+            new_state = incoming_gstate
+            prev_state = self._last_gcode_state
+            self.state["gcode_state"] = new_state
+            self.state["state_pl"] = STATE_PL.get(new_state, new_state)
+            if new_state in ("FINISH", "IDLE", "FAILED"):
+                self.state["remaining_minutes"] = 0
+                self.state["cooling_fan_pct"] = 0
+            if new_state == "IDLE":
+                self.state["stage_pl"] = "Gotowa do druku"
+                self.state["finish_ready_to_clear"] = False
+            elif new_state == "FINISH":
+                if self.state.get("subtask_name"):
+                    self.state["last_finished_title"] = self.state["subtask_name"]
+                self.state["stage_pl"] = "Wydruk ukończony"
+            elif new_state == "FAILED":
+                self.state["stage_pl"] = "Wydruk przerwany"
+                self.state["finish_ready_to_clear"] = False
+
+            await self._on_gcode_state_update(prev_state, new_state)
+            self._last_gcode_state = new_state
+            self._initial_state_seen = True
+        elif self._active_session is not None:
+            await self._update_active_session_metrics()
+
+        await self._tick_runtime_counter()
+
+        if stage_changed_to is not None and self._active_session is not None and not self._active_session.finalized:
+            await self._check_stage_notification(stage_changed_to)
+
+        await self._check_bed_cooldown()
+
+        # Keep clean terminal state & plate_cleared view consistent across periodic MQTT reports
+        if self.state.get("plate_cleared"):
+            self.state["gcode_state"] = "IDLE"
+            self.state["state_pl"] = "Gotowa"
+            self.state["stage_pl"] = "Gotowa na kolejny wydruk"
+            self.state["progress_pct"] = 0
+            self.state["current_layer"] = 0
+            self.state["total_layers"] = 0
+            self.state["remaining_minutes"] = 0
+            self.state["cooling_fan_pct"] = 0
+            self.state["subtask_name"] = ""
+            self.state["finish_ready_to_clear"] = False
+        elif self.state["gcode_state"] in ("FINISH", "IDLE", "FAILED"):
+            self.state["remaining_minutes"] = 0
+            if self.state["gcode_state"] == "FINISH":
+                prefs_now = await self._get_prefs()
+                target_c_now = float(prefs_now.get("bed_cooled_temp_c") or 35.0)
+                auto_clr = (prefs_now.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
+                if self.state.get("subtask_name"):
+                    self.state["last_finished_title"] = self.state["subtask_name"]
+                if float(self.state.get("bed_temp") or 0.0) <= target_c_now:
+                    self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+                    self.state["finish_ready_to_clear"] = auto_clr
+                else:
+                    self.state["finish_ready_to_clear"] = False
+
+        mono = time.monotonic()
+        if mono - self._last_broadcast_mono >= 0.8 or "gcode_state" in pr:
+            self._last_broadcast_mono = mono
+            await self.broadcast("state")
+
+    async def _check_stage_notification(self, stg: int) -> None:
+        sess = self._active_session
+        if sess is None or stg in sess.notified_stages or stg not in NOTIFY_STAGE_MESSAGES:
+            return
+        prefs = await self._get_prefs()
+        if (prefs.get("notify_stage_changes") or "true").lower() != "true":
+            return
+
+        sess.notified_stages.add(stg)
+        title_short, msg_tpl, sev = NOTIFY_STAGE_MESSAGES[stg]
+        job = sess.subtask_name or "Aktywny wydruk"
+        await emit_notification(
+            category="stage",
+            severity=sev,
+            title=f"{title_short} — {job}",
+            body=msg_tpl.format(printer=self._printer_label()),
+            broadcast_ws_cb=self.broadcast_raw,
+        )
+
+    async def _check_bed_cooldown(self) -> None:
+        if self._bed_cooldown_armed and (
+            self.state["gcode_state"] in ("RUNNING", "PREPARE") or self.state["bed_target"] > 40.0
+        ):
+            self._bed_cooldown_armed = False
+            self.state["bed_cooldown_waiting"] = False
+            return
+
+        if not self._bed_cooldown_armed:
+            return
+
+        prefs = await self._get_prefs()
+        target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+        self._bed_cooldown_target_c = target_c
+        self.state["bed_cooldown_target"] = target_c
+
+        bed_c = float(self.state.get("bed_temp") or 0.0)
+        if 1.0 < bed_c <= target_c:
+            self._bed_cooldown_armed = False
+            self.state["bed_cooldown_waiting"] = False
+            if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
+                self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+                self.state["finish_ready_to_clear"] = (
+                    prefs.get("auto_clear_finished_after_cooldown") or "true"
+                ).lower() == "true"
+            if (prefs.get("notify_bed_cooled") or "true").lower() == "true":
+                job = self._bed_cooldown_title or self.state.get("last_finished_title") or "ostatni wydruk"
+                await emit_notification(
+                    category="bed_cooled",
+                    severity="success",
+                    title=f"❄️ Stół wystygł ({bed_c:.1f}°C)!",
+                    body=f"Możesz bezpiecznie zdjąć „{job}” z płyty PEI — model powinien sam lekko odejść.",
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+
+    async def _update_ams_and_trays(self, pr: dict[str, Any]) -> None:
+        ams_block = pr.get("ams")
+        trays_updated = False
+
+        if isinstance(ams_block, dict):
+            if "tray_now" in ams_block and ams_block["tray_now"] is not None:
+                self._apply_tray_now(ams_block["tray_now"])
+
+            ams_units = ams_block.get("ams")
+            if isinstance(ams_units, list):
+                for unit in ams_units:
+                    if not isinstance(unit, dict):
+                        continue
+                    try:
+                        ams_id = int(unit.get("id") or 0)
+                    except (ValueError, TypeError):
+                        ams_id = 0
+
+                    self.state["ams_units_info"][str(ams_id)] = {
+                        "id": ams_id,
+                        "humidity_idx": _int_or_none(unit.get("humidity")),
+                        "humidity_pct": _int_or_none(unit.get("humidity_raw")),
+                        "temp_c": _float_or_none(unit.get("temp")),
+                        "dry_time_min": int(_int_or_none(unit.get("dry_time")) or 0),
+                    }
+
+                    exist_mask = None
+                    if unit.get("tray_exist_bits") is not None:
+                        try:
+                            exist_mask = int(str(unit["tray_exist_bits"]), 16)
+                        except ValueError:
+                            exist_mask = None
+
+                    reported_slots: set[int] = set()
+                    for t in unit.get("tray") or []:
+                        if not isinstance(t, dict):
+                            continue
+                        try:
+                            slot_id = int(t.get("id") or 0)
+                        except (ValueError, TypeError):
+                            continue
+                        reported_slots.add(slot_id)
+                        present = True
+                        if exist_mask is not None:
+                            present = bool(exist_mask & (1 << slot_id))
+                        elif not t.get("tray_type") and not _is_real_rfid(t.get("tray_uuid")):
+                            present = False
+
+                        tray_info = self._build_tray_dict(ams_id, slot_id, t, present=present)
+                        self.state["ams_trays"][f"{ams_id}:{slot_id}"] = tray_info
+                        trays_updated = True
+                        await self._sync_rfid_slot(ams_id, slot_id, tray_info)
+
+                    if exist_mask is not None:
+                        unit_slots = 1 if ams_id >= AMS_HT_BASE_ID else 4
+                        for slot_id in range(unit_slots):
+                            if slot_id not in reported_slots and not (exist_mask & (1 << slot_id)):
+                                key = f"{ams_id}:{slot_id}"
+                                self.state["ams_trays"][key] = {
+                                    "ams_id": ams_id,
+                                    "slot_id": slot_id,
+                                    "present": False,
+                                    "tray_type": "",
+                                    "tray_sub_brands": "",
+                                    "rgba": "FFFFFFFF",
+                                    "hex": "#FFFFFF",
+                                    "tag_uid": "",
+                                    "tray_uuid": "",
+                                    "is_rfid": False,
+                                    "remain": -1,
+                                }
+
+        if "tray_now" in pr and pr["tray_now"] is not None:
+            self._apply_tray_now(pr["tray_now"])
+
+        vt = pr.get("vt_tray")
+        if isinstance(vt, dict):
+            has_type = bool((vt.get("tray_type") or "").strip())
+            ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt, present=has_type)
+            self.state["ams_trays"][f"{EXTERNAL_AMS_ID}:{EXTERNAL_SLOT_ID}"] = ext_info
+            trays_updated = True
+        elif isinstance(vt, list) and vt:
+            if isinstance(vt[0], dict):
+                has_type = bool((vt[0].get("tray_type") or "").strip())
+                ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt[0], present=has_type)
+                self.state["ams_trays"][f"{EXTERNAL_AMS_ID}:{EXTERNAL_SLOT_ID}"] = ext_info
+                trays_updated = True
+            if len(vt) >= 2 and isinstance(vt[1], dict):
+                has_type_2 = bool((vt[1].get("tray_type") or "").strip())
+                ext_info_2 = self._build_tray_dict(EXTERNAL_AMS_ID_2, 0, vt[1], present=has_type_2)
+                self.state["ams_trays"][f"{EXTERNAL_AMS_ID_2}:0"] = ext_info_2
+                trays_updated = True
+
+        if trays_updated and self._ws_clients:
+            await self.broadcast("slots_updated")
+
+    def _apply_tray_now(self, raw_val: Any) -> None:
+        try:
+            t_now = int(str(raw_val))
+        except (ValueError, TypeError):
+            return
+        self.state["tray_now"] = t_now
+        slot_pair: tuple[int, int] | None = None
+        if t_now == 255:
+            self.state["active_slot"] = None
+            return
+        if t_now == 254:
+            slot_pair = (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+        elif t_now == 253:
+            slot_pair = (EXTERNAL_AMS_ID_2, 0)
+        elif 0 <= t_now < 64:
+            slot_pair = (t_now // 4, t_now % 4)
+        elif AMS_HT_BASE_ID <= t_now < 253:
+            slot_pair = (t_now, 0)
+        elif t_now >= AMS_HT_BASE_ID * 4:
+            slot_pair = (t_now // 4, t_now % 4)
+
+        if slot_pair is not None:
+            self.state["active_slot"] = {"ams_id": slot_pair[0], "slot_id": slot_pair[1]}
+            if self._active_session and slot_pair not in self._active_session.active_trays_seen:
+                self._active_session.active_trays_seen.append(slot_pair)
+
+    def _build_tray_dict(self, ams_id: int, slot_id: int, raw: dict[str, Any], present: bool) -> dict[str, Any]:
+        rgba = normalize_rgba(raw.get("tray_color"))
+        tag_uid = str(raw.get("tag_uid") or "").strip().upper()
+        tray_uuid = str(raw.get("tray_uuid") or "").strip().upper()
+        is_rfid = _is_real_rfid(tray_uuid) or _is_real_rfid(tag_uid)
+        try:
+            remain = int(float(raw.get("remain") if raw.get("remain") is not None else -1))
+        except (ValueError, TypeError):
+            remain = -1
+        try:
+            tray_weight = float(raw.get("tray_weight") or 1000.0)
+            if tray_weight <= 0:
+                tray_weight = 1000.0
+        except (ValueError, TypeError):
+            tray_weight = 1000.0
+        return {
+            "ams_id": ams_id,
+            "slot_id": slot_id,
+            "present": present,
+            "tray_type": str(raw.get("tray_type") or "").strip(),
+            "tray_sub_brands": str(raw.get("tray_sub_brands") or "").strip(),
+            "rgba": rgba,
+            "hex": hex6(rgba),
+            "tag_uid": tag_uid if _is_real_rfid(tag_uid) else "",
+            "tray_uuid": tray_uuid if _is_real_rfid(tray_uuid) else "",
+            "is_rfid": is_rfid,
+            "remain": remain,
+            "tray_weight": tray_weight,
+        }
+
+    async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
+        printer_id = self.state.get("printer_id")
+        if not printer_id or not tray_info.get("is_rfid") or not tray_info.get("present"):
+            return
+
+        sig = f"{tray_info['tray_uuid']}|{tray_info['tag_uid']}"
+        if self._last_rfid_sig.get((ams_id, slot_id)) == sig:
+            return
+        self._last_rfid_sig[(ams_id, slot_id)] = sig
+
+        conn = await get_db()
+        try:
+            spool = None
+            if tray_info["tray_uuid"]:
+                cur = await conn.execute(
+                    "SELECT * FROM spools WHERE UPPER(tray_uuid) = ? AND archived = 0 LIMIT 1",
+                    (tray_info["tray_uuid"],),
+                )
+                spool = await cur.fetchone()
+            if spool is None and tray_info["tag_uid"]:
+                cur = await conn.execute(
+                    "SELECT * FROM spools WHERE UPPER(tag_uid) = ? AND archived = 0 LIMIT 1",
+                    (tray_info["tag_uid"],),
+                )
+                spool = await cur.fetchone()
+
+            if spool is None:
+                auto_create = await conn.execute(
+                    "SELECT value FROM settings WHERE key = 'auto_create_rfid_spools'"
+                )
+                row_ac = await auto_create.fetchone()
+                if row_ac is None or str(row_ac["value"]).lower() == "true":
+                    label_w = float(tray_info.get("tray_weight") or 1000.0)
+                    remain = int(tray_info.get("remain") or -1)
+                    used_w = round(max(0.0, (100 - remain) / 100.0 * label_w), 1) if 0 <= remain <= 100 else 0.0
+                    raw_sub = tray_info["tray_sub_brands"]
+                    material = tray_info["tray_type"] or "PLA"
+                    subtype = raw_sub.replace(material, "").strip() if raw_sub else ""
+                    color_name = _guess_color_name(tray_info["rgba"])
+                    cur = await conn.execute(
+                        """
+                        INSERT INTO spools (
+                            brand, material, subtype, color_name, rgba,
+                            label_weight, core_weight, weight_used,
+                            tag_uid, tray_uuid, is_rfid
+                        ) VALUES ('Bambu Lab', ?, ?, ?, ?, ?, 250.0, ?, ?, ?, 1)
+                        """,
+                        (
+                            material,
+                            subtype,
+                            color_name,
+                            tray_info["rgba"],
+                            label_w,
+                            used_w,
+                            tray_info["tag_uid"] or None,
+                            tray_info["tray_uuid"] or None,
+                        ),
+                    )
+                    spool_id = cur.lastrowid
+                else:
+                    return
+            else:
+                spool_id = spool["id"]
+
+            await conn.execute(
+                """
+                INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
+                VALUES (?, ?, ?, ?, 0, datetime('now'))
+                ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
+                SET spool_id = excluded.spool_id, manual_lock = 0, updated_at = datetime('now')
+                """,
+                (printer_id, ams_id, slot_id, spool_id),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def _update_active_session_metrics(self) -> None:
+        sess = self._active_session
+        if sess is None or sess.finalized:
+            return
+
+        cur_layer = int(self.state["current_layer"] or 0)
+        tot_layers = int(self.state["total_layers"] or 0)
+        pct = int(self.state["progress_pct"] or 0)
+
+        if cur_layer > sess.max_layer:
+            sess.max_layer = cur_layer
+        if tot_layers > sess.total_layers:
+            sess.total_layers = tot_layers
+        if pct > sess.max_progress:
+            sess.max_progress = pct
+        if self.state["subtask_name"] and not sess.subtask_name:
+            sess.subtask_name = self.state["subtask_name"]
+        if self.state["gcode_file"] and not sess.gcode_file:
+            sess.gcode_file = self.state["gcode_file"]
+        if self.state["subtask_id"] and not sess.subtask_id:
+            sess.subtask_id = self.state["subtask_id"]
+
+        if not sess.ftps_attempted and (sess.subtask_name or sess.gcode_file):
+            sess.ftps_attempted = True
+            asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
+
+        prefs = await self._get_prefs()
+        job = sess.subtask_name or "Wydruk"
+
+        if not sess.wet_spool_checked and self.state["active_slot"]:
+            sess.wet_spool_checked = True
+            if (prefs.get("notify_drying_reminder") or "true").lower() == "true":
+                await self._warn_if_active_spool_needs_drying(
+                    self.state["active_slot"]["ams_id"],
+                    self.state["active_slot"]["slot_id"],
+                    job,
+                    prefs,
+                )
+
+        if not sess.notified_layer1 and cur_layer == 1:
+            sess.notified_layer1 = True
+            if (prefs.get("notify_stage_changes") or "true").lower() == "true":
+                tot_txt = f"1 / {tot_layers}" if tot_layers > 0 else "1"
+                await emit_notification(
+                    category="stage",
+                    severity="info",
+                    title=f"🟢 Pierwsza warstwa — {job}",
+                    body=f"Rozpoczęto nakładanie warstwy {tot_txt}. Dobry moment, aby sprawdzić przyczepność do stołu!",
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+
+        if (prefs.get("notify_progress_milestones") or "true").lower() == "true":
+            for m in (25, 50, 75):
+                if pct >= m and m not in sess.notified_milestones:
+                    sess.notified_milestones.add(m)
+                    rem_min = int(self.state.get("remaining_minutes") or 0)
+                    eta_str = f", pozostało ok. {rem_min} min" if rem_min > 0 else ""
+                    layer_str = f"warstwa {cur_layer}/{tot_layers}" if tot_layers > 0 else f"postęp {pct}%"
+                    await emit_notification(
+                        category="stage",
+                        severity="info",
+                        title=f"⏳ Postęp wydruku: {m}% — {job}",
+                        body=f"Ukończono {pct}% ({layer_str}{eta_str}).",
+                        broadcast_ws_cb=self.broadcast_raw,
+                    )
+
+    async def _warn_if_active_spool_needs_drying(
+        self,
+        ams_id: int,
+        slot_id: int,
+        job_title: str,
+        prefs: dict[str, str],
+    ) -> None:
+        conn = await get_db()
+        try:
+            spool = await resolve_spool_for_slot(conn, self.state.get("printer_id"), ams_id, slot_id)
+        finally:
+            await conn.close()
+        if spool is None:
+            return
+        ev = evaluate_spool_drying(spool, prefs, is_mounted_in_ams=(ams_id not in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)))
+        if ev["needs_drying"]:
+            slot_lbl = format_slot_label(ams_id, slot_id, self.state.get("ams_type", "ams_lite"))
+            await emit_notification(
+                category="drying",
+                severity="warning",
+                title=f"💧 Szpula w {slot_lbl} może być wilgotna!",
+                body=(
+                    f"Drukujesz „{job_title}” z {spool['brand']} {spool['material']} {spool['color_name']} "
+                    f"({ev['label_pl']}). Zalecane suszenie: {ev['recommended_temp_c']}°C przez {ev['recommended_hours']:.0f} godz."
+                ),
+                broadcast_ws_cb=self.broadcast_raw,
+            )
+
+    async def _reconcile_orphaned_printing_rows(self, initial_state: str) -> None:
+        """Close orphaned `status = 'printing'` SQLite records found when connecting to an already IDLE/FINISH/FAILED printer."""
+        printer_id = self.state.get("printer_id")
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        cur_pct = int(self.state.get("progress_pct") or 0)
+
+        conn = await get_db()
+        closed_count = 0
+        try:
+            cur = await conn.execute(
+                "SELECT id, title, started_at, duration_seconds FROM prints WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                (printer_id,),
+            )
+            orphans = await cur.fetchall()
+            if not orphans:
+                return
+
+            resolved_status = "completed" if (initial_state == "FINISH" or cur_pct >= 99) else "failed"
+            for r in orphans:
+                dt_s = parse_iso(r["started_at"])
+                dur_s = int(r["duration_seconds"] or 0)
+                if dur_s < 60 and dt_s is not None:
+                    diff_s = int((now_dt - dt_s).total_seconds())
+                    if diff_s > 0:
+                        dur_s = min(172800, diff_s)
+                await conn.execute(
+                    """
+                    UPDATE prints
+                    SET status = ?,
+                        duration_seconds = CASE WHEN COALESCE(duration_seconds, 0) < 60 AND ? > 0 THEN ? ELSE duration_seconds END,
+                        completed_at = COALESCE(completed_at, ?)
+                    WHERE id = ?
+                    """,
+                    (resolved_status, dur_s, dur_s, now_iso, int(r["id"])),
+                )
+                closed_count += 1
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        if closed_count > 0:
+            logger.info("Reconciled %d orphaned 'printing' record(s) as '%s' on initial connect.", closed_count, resolved_status)
+            await self.broadcast("refresh")
+            asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
+
+    async def _on_gcode_state_update(self, prev_state: str, new_state: str) -> None:
+        active_states = {"RUNNING", "PAUSE", "PREPARE"}
+        terminal_states = {"FINISH", "FAILED", "IDLE"}
+
+        if new_state in active_states:
+            if self._active_session is None or self._active_session.finalized:
+                await self._start_print_session(attaching_mid_print=(not self._initial_state_seen))
+            else:
+                await self._update_active_session_metrics()
+            if new_state == "PAUSE" and prev_state != "PAUSE" and self._initial_state_seen:
+                prefs = await self._get_prefs()
+                if (prefs.get("notify_stage_changes") or "true").lower() == "true":
+                    job = (self._active_session.subtask_name if self._active_session else "") or "Wydruk"
+                    await emit_notification(
+                        category="stage",
+                        severity="warning",
+                        title=f"⏸️ Wstrzymano wydruk — {job}",
+                        body=f"Etap: {self.state['stage_pl']} (warstwa {self.state['current_layer']}/{self.state['total_layers']}).",
+                        broadcast_ws_cb=self.broadcast_raw,
+                    )
+        elif new_state in terminal_states:
+            if self._initial_state_seen and self._active_session is not None and not self._active_session.finalized:
+                outcome = "completed" if (new_state == "FINISH" or self._active_session.max_progress >= 99) else "failed"
+                await self._finalize_print_session(outcome)
+            elif not self._initial_state_seen:
+                await self._reconcile_orphaned_printing_rows(new_state)
+                if new_state == "FINISH":
+                    prefs = await self._get_prefs()
+                    target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+                    bed_c = float(self.state.get("bed_temp") or 0.0)
+                    if self.state.get("subtask_name"):
+                        self.state["last_finished_title"] = self.state["subtask_name"]
+                    if bed_c > target_c + 4.0:
+                        self._bed_cooldown_armed = True
+                        self._bed_cooldown_target_c = target_c
+                        self._bed_cooldown_title = self.state.get("subtask_name") or "ostatni wydruk"
+                        self.state["bed_cooldown_waiting"] = True
+                        self.state["bed_cooldown_target"] = target_c
+                        self.state["finish_ready_to_clear"] = False
+                    elif bed_c <= target_c:
+                        self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+                        self.state["finish_ready_to_clear"] = (
+                            prefs.get("auto_clear_finished_after_cooldown") or "true"
+                        ).lower() == "true"
+
+    async def _start_print_session(self, attaching_mid_print: bool = False) -> None:
+        if not attaching_mid_print:
+            # Zero out previous print values immediately so old 100% never triggers 25/50/75% or max_progress=100!
+            self.state["progress_pct"] = 0
+            self.state["current_layer"] = 0
+            self.state["total_layers"] = 0
+            self.state["remaining_minutes"] = 0
+            self.state["plate_cleared"] = False
+            self.state["finish_ready_to_clear"] = False
+            self._cleared_subtask = ""
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        existing_started_at: str | None = None
+        conn = await get_db()
+        try:
+            printer_id = self.state.get("printer_id")
+            cur = await conn.execute(
+                "SELECT ams_id, slot_id, spool_id FROM slot_assignments WHERE printer_id = ?",
+                (printer_id,),
+            )
+            rows = await cur.fetchall()
+            snapshot = {(int(r["ams_id"]), int(r["slot_id"])): int(r["spool_id"]) for r in rows}
+
+            title = self.state["subtask_name"] or self.state["gcode_file"] or "Aktywny wydruk"
+            subtask_id = self.state["subtask_id"] or None
+            cur_norm = _norm_title(self.state["subtask_name"]) or _norm_title(self.state["gcode_file"])
+
+            existing_id = None
+            existing_thumb = None
+            if subtask_id and subtask_id != "0":
+                cur2 = await conn.execute(
+                    "SELECT id, thumbnail_file, started_at, title, status FROM prints WHERE subtask_id = ? LIMIT 1",
+                    (subtask_id,),
+                )
+                r2 = await cur2.fetchone()
+                if r2 and (
+                    r2["status"] == "printing"
+                    or len(str(subtask_id)) >= 5
+                    or (attaching_mid_print and _norm_title(r2["title"]) == cur_norm)
+                ):
+                    existing_id = int(r2["id"])
+                    existing_thumb = r2["thumbnail_file"]
+                    existing_started_at = r2["started_at"]
+
+            # Inspect open 'printing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
+            cur_act = await conn.execute(
+                """
+                SELECT id, thumbnail_file, started_at, title, filename, filament_grams
+                FROM prints
+                WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)
+                ORDER BY id DESC
+                """,
+                (printer_id,),
+            )
+            open_rows = await cur_act.fetchall()
+            for r_act in open_rows:
+                rid = int(r_act["id"])
+                if existing_id == rid:
+                    continue
+                r_norm = _norm_title(r_act["title"]) or _norm_title(r_act["filename"])
+                same_job = bool(
+                    (cur_norm and r_norm and cur_norm == r_norm)
+                    or (attaching_mid_print and existing_id is None and (not cur_norm or r_act["title"] == "Aktywny wydruk"))
+                )
+                if existing_id is None and same_job:
+                    existing_id = rid
+                    existing_thumb = r_act["thumbnail_file"]
+                    existing_started_at = r_act["started_at"]
+                else:
+                    # Never overwrite an old 'printing' row belonging to another subtask_name!
+                    orphan_status = "completed" if float(r_act["filament_grams"] or 0.0) > 0 else "failed"
+                    await conn.execute(
+                        "UPDATE prints SET status = ?, completed_at = COALESCE(completed_at, ?) WHERE id = ?",
+                        (orphan_status, now_iso, rid),
+                    )
+
+            if existing_id is None:
+                cur3 = await conn.execute(
+                    """
+                    INSERT INTO prints (
+                        printer_id, title, filename, status, source, subtask_id,
+                        grams_deducted, started_at
+                    ) VALUES (?, ?, ?, 'printing', ?, ?, 0, ?)
+                    """,
+                    (
+                        printer_id,
+                        title,
+                        self.state["gcode_file"] or "",
+                        "lan" if self.state["lan_connected"] else "cloud",
+                        subtask_id if subtask_id != "0" else None,
+                        now_iso,
+                    ),
+                )
+                existing_id = cur3.lastrowid
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        cur_pct = int(self.state["progress_pct"] or 0) if attaching_mid_print else 0
+        cur_layer = int(self.state["current_layer"] or 0) if attaching_mid_print else 0
+        tot_layers = int(self.state["total_layers"] or 0) if attaching_mid_print else 0
+        already_passed = {m for m in (25, 50, 75) if cur_pct >= m} if attaching_mid_print else set()
+        sess_started_iso = str(existing_started_at) if existing_started_at else now_iso
+
+        sess = ActivePrintSession(
+            print_db_id=existing_id,
+            subtask_name=self.state["subtask_name"],
+            gcode_file=self.state["gcode_file"],
+            subtask_id=self.state["subtask_id"],
+            started_at_iso=sess_started_iso,
+            started_monotonic=time.monotonic(),
+            max_layer=cur_layer,
+            total_layers=tot_layers,
+            max_progress=cur_pct,
+            slot_snapshot=snapshot,
+            thumbnail_file=existing_thumb,
+            notified_layer1=(attaching_mid_print and cur_layer >= 1),
+            notified_milestones=already_passed,
+            wet_spool_checked=attaching_mid_print,
+        )
+        if self.state["active_slot"]:
+            sess.active_trays_seen.append(
+                (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
+            )
+        self._active_session = sess
+        self._bed_cooldown_armed = False
+        self.state["bed_cooldown_waiting"] = False
+        logger.info("Started tracking print session #%s: '%s'", existing_id, sess.subtask_name or sess.gcode_file)
+
+        if not attaching_mid_print:
+            prefs = await self._get_prefs()
+            if (prefs.get("notify_stage_changes") or "true").lower() == "true":
+                await emit_notification(
+                    category="stage",
+                    severity="info",
+                    title=f"🚀 Rozpoczęto zadanie — {sess.subtask_name or 'Nowy wydruk'}",
+                    body=f"Drukarka {self._printer_label()} rozpoczęła przygotowanie do druku.",
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+
+        if sess.subtask_name or sess.gcode_file:
+            sess.ftps_attempted = True
+            asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
+
+    async def _fetch_and_parse_active_3mf(self, sess: ActivePrintSession) -> None:
+        await asyncio.sleep(4.0)
+        conn = await get_db()
+        try:
+            cur = await conn.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (self.state["printer_id"],))
+            prow = await cur.fetchone()
+        finally:
+            await conn.close()
+        if not prow:
+            return
+
+        ensure_dirs()
+        dl_path = await download_print_3mf(
+            ip_address=prow["ip_address"],
+            access_code=prow["access_code"],
+            subtask_name=sess.subtask_name,
+            gcode_file=sess.gcode_file,
+            dest_dir=TEMP_DIR,
+        )
+        if dl_path is None or not dl_path.is_file():
+            logger.info("FTPS .3mf not available on SD card for '%s' — Cloud API sync will handle fallback.", sess.subtask_name)
+            return
+
+        parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, None)
+        sess.path_3mf = dl_path
+        sess.parsed_3mf = parsed
+
+        if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
+            thumb_name = f"lan_{sess.print_db_id}.png"
+            (THUMBNAILS_DIR / thumb_name).write_bytes(parsed.thumbnail_bytes)
+            sess.thumbnail_file = thumb_name
+
+        if sess.print_db_id:
+            conn = await get_db()
+            try:
+                clean_title = parsed.title or sess.subtask_name or "Wydruk"
+                await conn.execute(
+                    """
+                    UPDATE prints
+                    SET title = ?,
+                        plate_index = COALESCE(?, plate_index),
+                        total_layers = COALESCE(?, total_layers),
+                        filament_grams = CASE WHEN grams_deducted = 0 AND ? > 0 THEN ? ELSE filament_grams END,
+                        thumbnail_file = COALESCE(?, thumbnail_file)
+                    WHERE id = ?
+                    """,
+                    (
+                        clean_title,
+                        parsed.plate_index,
+                        parsed.total_layers,
+                        parsed.total_grams,
+                        parsed.total_grams,
+                        sess.thumbnail_file,
+                        sess.print_db_id,
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+            await self.broadcast("refresh")
+
+    async def _finalize_print_session(self, outcome: str) -> None:
+        sess = self._active_session
+        if sess is None or sess.finalized:
+            return
+        sess.finalized = True
+        await self._update_active_session_metrics()
+        await self._flush_runtime_seconds()
+
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        mono_dur = max(1, int(time.monotonic() - sess.started_monotonic))
+        dt_start = parse_iso(sess.started_at_iso)
+        if dt_start is not None:
+            wall_dur = int((now_dt - dt_start).total_seconds())
+            duration_sec = max(mono_dur, wall_dur) if wall_dur > 0 else mono_dur
+        else:
+            duration_sec = mono_dur
+        printer_id = self.state.get("printer_id")
+
+        if sess.parsed_3mf is None and (sess.subtask_name or sess.gcode_file):
+            await self._fetch_and_parse_active_3mf(sess)
+
+        # Preserve .3mf in ARCHIVES_DIR so user can re-download it later
+        saved_3mf_path: str | None = None
+        if sess.path_3mf and sess.path_3mf.is_file() and sess.print_db_id:
+            try:
+                ensure_dirs()
+                arch_dest = ARCHIVES_DIR / f"print_{sess.print_db_id}.gcode.3mf"
+                shutil.move(str(sess.path_3mf), str(arch_dest))
+                saved_3mf_path = str(arch_dest)
+                sess.path_3mf = None
+            except Exception:
+                pass
+
+        # Capture finish camera snapshot if enabled
+        finish_photo: str | None = None
+        prefs = await self._get_prefs()
+        if (prefs.get("auto_finish_photo") or "true").lower() == "true" and sess.print_db_id:
+            conn_p = await get_db()
+            try:
+                cur_p = await conn_p.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (printer_id,))
+                prow = await cur_p.fetchone()
+            finally:
+                await conn_p.close()
+            if prow and prow["ip_address"] and prow["access_code"]:
+                cam_proto = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
+                finish_photo = await camera_broadcaster.save_finish_photo(
+                    prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
+                )
+
+        total_g = 0.0
+        total_cost = 0.0
+        final_title = sess.subtask_name or "Wydruk"
+        low_spool_warnings: list[str] = []
+
+        conn = await get_db()
+        try:
+            settings = await get_all_settings(conn)
+            self._notif_prefs = settings
+            default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+            energy_rate = get_effective_energy_rate(settings)
+            avg_watts = float(settings.get("printer_avg_watts") or 95.0)
+            low_thresh_g = max(0.0, float(settings.get("low_spool_threshold_g") or 100.0))
+
+            cur_pr_row = await conn.execute(
+                "SELECT duration_seconds, started_at FROM prints WHERE id = ?",
+                (sess.print_db_id,),
+            )
+            existing_pr_row = await cur_pr_row.fetchone()
+            if existing_pr_row and existing_pr_row["started_at"] and dt_start is None:
+                dt_db_start = parse_iso(existing_pr_row["started_at"])
+                if dt_db_start is not None:
+                    duration_sec = max(duration_sec, int((now_dt - dt_db_start).total_seconds()))
+            prev_dur = int(existing_pr_row["duration_seconds"] or 0) if existing_pr_row else 0
+            eff_dur = max(prev_dur, duration_sec)
+            e_kwh = round((eff_dur / 3600.0) * (avg_watts / 1000.0), 3)
+            e_pln = round(e_kwh * energy_rate, 2)
+
+            if sess.parsed_3mf and sess.parsed_3mf.slots:
+                parsed = sess.parsed_3mf
+                if outcome == "completed":
+                    slot_grams = {s.slot_id: s.used_g for s in parsed.slots}
+                elif sess.max_layer == 0 and sess.max_progress <= 2:
+                    slot_grams = {s.slot_id: 0.0 for s in parsed.slots}
+                else:
+                    src_for_partial = Path(saved_3mf_path) if saved_3mf_path else (sess.path_3mf or Path(""))
+                    slot_grams = await asyncio.get_running_loop().run_in_executor(
+                        None,
+                        compute_partial_slot_grams,
+                        src_for_partial,
+                        parsed,
+                        sess.max_layer,
+                        float(sess.max_progress),
+                    )
+
+                breakdown: list[dict[str, Any]] = []
+                primary_type = None
+                primary_col = None
+
+                for s_est in parsed.slots:
+                    g = round(float(slot_grams.get(s_est.slot_id, 0.0)), 2)
+                    if primary_type is None and s_est.filament_type:
+                        primary_type = s_est.filament_type
+                    if primary_col is None and s_est.color_hex:
+                        primary_col = s_est.color_hex
+
+                    if len(parsed.slots) == 1 and sess.active_trays_seen:
+                        hw_ams, hw_slot = sess.active_trays_seen[-1]
+                    else:
+                        idx0 = max(0, s_est.slot_id - 1)
+                        hw_ams, hw_slot = idx0 // 4, idx0 % 4
+
+                    spool = await resolve_spool_for_slot(
+                        conn, printer_id, hw_ams, hw_slot, s_est.filament_type, s_est.color_hex
+                    )
+                    cost_kg = (
+                        float(spool["cost_per_kg"])
+                        if (spool is not None and spool["cost_per_kg"] is not None)
+                        else default_cost_kg
+                    )
+                    c_pln = round((g / 1000.0) * cost_kg, 2)
+                    total_g = round(total_g + g, 2)
+                    total_cost = round(total_cost + c_pln, 2)
+
+                    breakdown.append(
+                        {
+                            "ams_id": hw_ams,
+                            "slot_id": hw_slot,
+                            "slot_label": format_slot_label(hw_ams, hw_slot, self.state.get("ams_type", "ams_lite")),
+                            "grams": g,
+                            "filament_type": s_est.filament_type or (spool["material"] if spool else ""),
+                            "color": s_est.color_hex or (hex6(spool["rgba"]) if spool else "#CCCCCC"),
+                            "spool_id": spool["id"] if spool else None,
+                            "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                            if spool
+                            else "Nieprzypisana szpula",
+                            "cost_pln": c_pln,
+                        }
+                    )
+
+                final_title = parsed.title or sess.subtask_name or "Wydruk"
+                await conn.execute(
+                    """
+                    UPDATE prints
+                    SET title = ?,
+                        status = ?,
+                        filament_grams = ?,
+                        filament_type = ?,
+                        filament_color = ?,
+                        cost_pln = ?,
+                        duration_seconds = ?,
+                        energy_kwh = ?,
+                        energy_cost_pln = ?,
+                        thumbnail_file = COALESCE(?, thumbnail_file),
+                        photo_file = COALESCE(?, photo_file),
+                        archive_3mf_path = COALESCE(?, archive_3mf_path),
+                        grams_deducted = 1,
+                        slot_breakdown_json = ?,
+                        completed_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        final_title,
+                        outcome,
+                        total_g,
+                        primary_type,
+                        primary_col,
+                        total_cost,
+                        eff_dur,
+                        e_kwh,
+                        e_pln,
+                        sess.thumbnail_file,
+                        finish_photo,
+                        saved_3mf_path,
+                        json.dumps(breakdown, ensure_ascii=False),
+                        now_iso,
+                        sess.print_db_id,
+                    ),
+                )
+
+                for entry in breakdown:
+                    sp_id = entry.get("spool_id")
+                    g_used = float(entry.get("grams") or 0.0)
+                    if sp_id and g_used > 0:
+                        await conn.execute(
+                            """
+                            UPDATE spools
+                            SET weight_used = ROUND(weight_used + ?, 2),
+                                last_used_at = ?,
+                                updated_at = datetime('now')
+                            WHERE id = ?
+                            """,
+                            (g_used, now_iso, sp_id),
+                        )
+                        await conn.execute(
+                            """
+                            INSERT INTO spool_usage_logs (
+                                spool_id, print_id, printer_id, print_title,
+                                grams_used, cost_pln, status, source, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'lan', ?)
+                            """,
+                            (sp_id, sess.print_db_id, printer_id, final_title, g_used, entry["cost_pln"], outcome, now_iso),
+                        )
+                        if low_thresh_g > 0:
+                            cur_sp = await conn.execute(
+                                "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
+                                (sp_id,),
+                            )
+                            sp_after = await cur_sp.fetchone()
+                            if sp_after:
+                                rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
+                                if rem_after <= low_thresh_g:
+                                    low_spool_warnings.append(
+                                        f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
+                                    )
+                logger.info("Finalized LAN/FTPS print '%s' (%s): %.2fg, %.2f PLN", final_title, outcome, total_g, total_cost)
+            else:
+                await conn.execute(
+                    """
+                    UPDATE prints
+                    SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost_pln = ?,
+                        photo_file = COALESCE(?, photo_file), completed_at = ?
+                    WHERE id = ? AND grams_deducted = 0
+                    """,
+                    (outcome, eff_dur, e_kwh, e_pln, finish_photo, now_iso, sess.print_db_id),
+                )
+
+            if outcome == "completed":
+                new_pei = max(0, int(float(settings.get("prints_since_pei_wash") or 0))) + 1
+                await set_setting(conn, "prints_since_pei_wash", str(new_pei))
+                self.state["prints_since_pei_wash"] = new_pei
+
+            await conn.commit()
+        finally:
+            await conn.close()
+            if sess.path_3mf and sess.path_3mf.is_file():
+                sess.path_3mf.unlink(missing_ok=True)
+
+        self.state["last_finished_title"] = final_title
+        self.state["remaining_minutes"] = 0
+        self.state["cooling_fan_pct"] = 0
+
+        target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+        auto_clear = (prefs.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
+        bed_c = float(self.state.get("bed_temp") or 0.0)
+        bed_note = ""
+        if bed_c > target_c + 2.0:
+            self._bed_cooldown_armed = True
+            self._bed_cooldown_target_c = target_c
+            self._bed_cooldown_title = final_title
+            self.state["bed_cooldown_waiting"] = True
+            self.state["bed_cooldown_target"] = target_c
+            self.state["finish_ready_to_clear"] = False
+            bed_note = f" Stół ma {bed_c:.0f}°C — powiadomię Cię, gdy ostygnie do {target_c:.0f}°C."
+        elif self.state.get("gcode_state") == "FINISH" and bed_c <= target_c:
+            self.state["stage_pl"] = "Wydruk gotowy — zdejmij ze stołu"
+            self.state["finish_ready_to_clear"] = auto_clear
+
+        if outcome == "completed" and (prefs.get("notify_print_finish") or "true").lower() == "true":
+            grams_txt = f"Zużyto {total_g:.1f} g ({total_cost:.2f} zł)." if total_g > 0 else "Synchronizacja zużycia z chmurą…"
+            await emit_notification(
+                category="print_finish",
+                severity="success",
+                title=f"✅ Wydruk zakończony — {final_title}",
+                body=f"{grams_txt}{bed_note}",
+                broadcast_ws_cb=self.broadcast_raw,
+            )
+        elif outcome != "completed" and (prefs.get("notify_print_failed") or "true").lower() == "true":
+            await emit_notification(
+                category="print_failed",
+                severity="error",
+                title=f"❌ Wydruk przerwany — {final_title}",
+                body=f"Zatrzymano na {sess.max_progress}% (warstwa {sess.max_layer}/{sess.total_layers}).{bed_note}",
+                broadcast_ws_cb=self.broadcast_raw,
+            )
+
+        if low_spool_warnings and (prefs.get("notify_low_spool") or "true").lower() == "true":
+            await emit_notification(
+                category="spool",
+                severity="warning",
+                title="🧵 Końcówka filamentu na szpuli!",
+                body=f"Po wydruku pozostało mało materiału: {', '.join(low_spool_warnings)}.",
+                broadcast_ws_cb=self.broadcast_raw,
+            )
+
+        # v6.5.0 Post-print lifecycle hooks: Smart Plug Auto-Off, Studio Filament Sync & Auto-Backup
+        try:
+            await smart_plug_manager.check_night_auto_off(self, print_just_finished=True)
+        except Exception as exc:
+            logger.debug("Smart plug post-print check error: %s", exc)
+
+        if (prefs.get("studio_auto_sync_spools") or "true").lower() == "true" and self.on_spools_updated_cb is not None:
+            try:
+                cb_res = self.on_spools_updated_cb()
+                if asyncio.iscoroutine(cb_res):
+                    await cb_res
+            except Exception as exc:
+                logger.debug("Post-print Studio filament sync error: %s", exc)
+
+        if (prefs.get("backup_after_print") or "true").lower() == "true":
+            try:
+                await run_backup_now()
+            except Exception as exc:
+                logger.debug("Post-print auto-backup error: %s", exc)
+
+        await self.broadcast("refresh")
+        asyncio.create_task(self._delayed_cloud_sync())
+
+    async def _delayed_cloud_sync(self) -> None:
+        for wait_s in (15.0, 45.0):
+            await asyncio.sleep(wait_s)
+            await sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh"))

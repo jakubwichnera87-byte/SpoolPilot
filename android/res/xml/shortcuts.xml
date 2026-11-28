@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="sc_live"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_live"
+        android:shortcutLongLabel="@string/sc_live">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jakub.bambuspool"
+            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:data="bambuspool://tab/live" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_search"
+        android:shortcutLongLabel="@string/sc_search">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jakub.bambuspool"
+            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:data="bambuspool://tab/search" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_quote"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_quote"
+        android:shortcutLongLabel="@string/sc_quote">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jakub.bambuspool"
+            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:data="bambuspool://tab/quote" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_spools"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_spools"
+        android:shortcutLongLabel="@string/sc_spools">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jakub.bambuspool"
+            android:targetClass="com.jakub.bambuspool.MainActivity"
+            android:data="bambuspool://tab/spools" />
+    </shortcut>
+</shortcuts>
