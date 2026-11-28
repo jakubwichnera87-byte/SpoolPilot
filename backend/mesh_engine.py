@@ -597,22 +597,32 @@ def ingest_3d_file_or_zip(
                     n for n in names
                     if not n.endswith("/") and "__MACOSX" not in n and Path(n).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
                 ]
-                pack_slug = re.sub(r"[^A-Za-z0-9_-]", "_", src_path.stem)[:45]
-                pack_dir = LIBRARY_DIR / pack_slug
+                pack_slug = re.sub(r"[^A-Za-z0-9_-]", "_", src_path.stem)[:45] or "pack_3d"
+                pack_dir = (LIBRARY_DIR / pack_slug).resolve()
+                if LIBRARY_DIR.resolve() not in pack_dir.parents and pack_dir != LIBRARY_DIR.resolve():
+                    return []
                 pack_dir.mkdir(parents=True, exist_ok=True)
 
                 pack_thumb_url = ""
                 if img_members:
                     img_m = img_members[0]
-                    h_img = hashlib.md5(f"{src_path.name}:{img_m}".encode("utf-8")).hexdigest()[:12]
-                    ext_img = Path(img_m).suffix.lower()
-                    tpath = THUMBNAILS_DIR / f"lib_{h_img}{ext_img}"
-                    tpath.write_bytes(zf.read(img_m))
-                    pack_thumb_url = f"/thumbnails/{tpath.name}"
+                    if zf.getinfo(img_m).file_size <= 20 * 1024 * 1024:
+                        h_img = hashlib.md5(f"{src_path.name}:{img_m}".encode("utf-8")).hexdigest()[:12]
+                        ext_img = Path(img_m).suffix.lower()
+                        tpath = THUMBNAILS_DIR / f"lib_{h_img}{ext_img}"
+                        tpath.write_bytes(zf.read(img_m))
+                        pack_thumb_url = f"/thumbnails/{tpath.name}"
 
                 for mm in model_members[:25]:
-                    safe_fn = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(mm).name)
-                    dst = pack_dir / safe_fn
+                    minfo = zf.getinfo(mm)
+                    if minfo.file_size <= 0 or minfo.file_size > 150 * 1024 * 1024:
+                        continue
+                    safe_fn = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(mm).name).lstrip(".")
+                    if not safe_fn:
+                        continue
+                    dst = (pack_dir / safe_fn).resolve()
+                    if pack_dir not in dst.parents:
+                        continue
                     dst.write_bytes(zf.read(mm))
                     item = _build_ingested_record(
                         dst,

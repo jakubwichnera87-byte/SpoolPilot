@@ -48,8 +48,9 @@ if "BAMBUSPOOL_DATA_DIR" not in os.environ:
     _existing_portable = next((d for d in _portable_candidates if (d / "bambuspool.db").is_file()), None)
     os.environ["BAMBUSPOOL_DATA_DIR"] = str(_existing_portable if _existing_portable else (APP_HOME / "data"))
 
+from backend.backup_sync import reveal_path_in_windows_explorer  # noqa: E402
 from backend.bambu_studio import launch_bambu_studio  # noqa: E402
-from backend.db import LOGS_DIR, ensure_dirs  # noqa: E402
+from backend.db import LOGS_DIR, ensure_dirs, get_data_dir, get_db_path  # noqa: E402
 from backend.main import app as fastapi_app  # noqa: E402
 
 PORT = int(os.environ.get("BAMBUSPOOL_PORT", "8090"))
@@ -309,21 +310,7 @@ class DesktopController:
             return False
 
     def reveal_in_explorer(self, raw_path: str) -> dict[str, Any]:
-        if not raw_path:
-            return {"ok": False, "error": "Empty path"}
-        try:
-            p = Path(str(raw_path)).expanduser().resolve()
-            if sys.platform == "win32":
-                if p.is_file():
-                    subprocess.Popen(["explorer.exe", f"/select,{p}"])
-                    return {"ok": True, "path": str(p)}
-                target_dir = p if p.is_dir() else p.parent
-                if target_dir.is_dir():
-                    os.startfile(str(target_dir))  # type: ignore[attr-defined]
-                    return {"ok": True, "path": str(target_dir)}
-            return {"ok": False, "error": f"Path not found: {p}"}
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        return reveal_path_in_windows_explorer(raw_path)
 
     def sync_cloud_now(self, *_args) -> None:
         def _bg() -> None:
@@ -481,6 +468,91 @@ class DesktopController:
         webview.start(gui="edgechromium")
 
 
+def run_headless_smoke_test() -> int:
+    """Headless self-verification for compiled `BambuSpool.exe` on a clean isolated `BAMBUSPOOL_DATA_DIR`."""
+    import json
+    import sqlite3
+
+    setup_logging()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        test_port = s.getsockname()[1]
+
+    cfg = uvicorn.Config(fastapi_app, host="127.0.0.1", port=test_port, log_config=None, access_log=False)
+    srv = uvicorn.Server(cfg)
+    t = threading.Thread(target=srv.run, name="bambuspool-smoke-uvicorn", daemon=True)
+    t.start()
+
+    base = f"http://127.0.0.1:{test_port}"
+    result: dict[str, Any] = {
+        "ok": False,
+        "version": APP_VERSION,
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "bundle_dir": str(BUNDLE_DIR),
+        "data_dir": str(get_data_dir()),
+        "port": test_port,
+        "checks": {},
+    }
+    try:
+        ready = False
+        for _ in range(50):
+            if is_port_open(test_port):
+                ready = True
+                break
+            time.sleep(0.15)
+        if not ready:
+            raise RuntimeError("Uvicorn server did not bind within timeout")
+
+        with httpx.Client(timeout=10.0) as client:
+            r_html = client.get(f"{base}/")
+            r_dash = client.get(f"{base}/api/dashboard")
+            r_spools = client.get(f"{base}/api/spools")
+            r_studio = client.get(f"{base}/api/studio/sync-status")
+            r_bkp = client.get(f"{base}/api/backups/overview")
+
+        dash_json = r_dash.json()
+        ctrl = DesktopController(start_minimized=True)
+        icon = render_dynamic_tray_icon(ctrl.load_tray_image(), "RUNNING", 42, 60.0)
+
+        db_f = get_db_path()
+        con = sqlite3.connect(str(db_f))
+        try:
+            qc = con.execute("PRAGMA quick_check;").fetchone()[0]
+            cc = con.execute("SELECT COUNT(*) FROM color_catalog;").fetchone()[0]
+        finally:
+            con.close()
+
+        checks = {
+            "root_html_200": r_html.status_code == 200 and "BambuSpool" in r_html.text,
+            "dashboard_200": r_dash.status_code == 200 and isinstance(dash_json, dict),
+            "spools_200": r_spools.status_code == 200,
+            "studio_sync_status_200": r_studio.status_code == 200 and r_studio.json().get("ok") is True,
+            "backups_overview_200": r_bkp.status_code == 200 and r_bkp.json().get("ok") is True,
+            "tray_icon_rendered": icon.size == (64, 64),
+            "sqlite_quick_check_ok": qc == "ok",
+            "seeded_color_catalog": int(cc) >= 40,
+            "clean_empty_install": len(dash_json.get("spools") or []) == 0,
+        }
+        result["checks"] = checks
+        result["ok"] = all(checks.values())
+    except Exception as exc:
+        result["error"] = str(exc)
+    finally:
+        srv.should_exit = True
+        t.join(timeout=4.0)
+
+    out_file = get_data_dir() / "smoke_test_result.json"
+    out_file.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    if sys.stdout is not None:
+        try:
+            print("SMOKE_TEST_RESULT:", json.dumps(result, ensure_ascii=False), flush=True)
+        except Exception:
+            pass
+    return 0 if result.get("ok") else 1
+
+
 if __name__ == "__main__":
+    if "--smoke-test" in sys.argv:
+        sys.exit(run_headless_smoke_test())
     minimized = "--minimized" in sys.argv
     DesktopController(start_minimized=minimized).run()

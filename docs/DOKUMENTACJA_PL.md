@@ -64,12 +64,19 @@ Moduł `backend/ai_guard.py` realizuje **dwustopniową inspekcję wizyjną** kla
 
 ---
 
-## 4. Synchronizacja z Bambu Studio 2.07–2.09 (`backend/bambu_studio.py`)
+## 4. Synchronizacja z Bambu Studio 2.07–2.09 i Chmurowym Filament Managerem (`backend/bambu_cloud.py`, `backend/bambu_studio.py`)
 
-Bambu Studio 2.09 w bibliotece natywnej `BambuStudio.dll` (`PresetBundle::load_user_presets`) wymaga ścisłej pary plików `.json` + `.info` w katalogu `%APPDATA%\BambuStudio\user\<UID>\filament\`:
-- **Prawidłowy `base_id`:** BambuSpool skanuje zainstalowane profile systemowe BBL (`C:\Program Files\Bambu Studio\resources\profiles\BBL\filament`) i wpisuje w pliku `.info` dokładny `setting_id` profilu bazowego (np. `GFSA00_02` dla *Bambu PLA Basic @BBL A1M*, `GFSG02_06` dla *Bambu PETG HF @BBL A1M*, `GFSU01_00` dla *Bambu TPU 95A*).
-- **Stabilny `setting_id` (`GFUS<hash_id_szpuli>`):** identyfikator profilu zależy wyłącznie od ID szpuli w bazie, dzięki czemu zmiana wagi na `[410g]` po wydruku aktualizuje etykietę w slicerze bez psucia wcześniej zapisanych projektów `.3mf`!
-- **Zachowanie fabrycznych kalibracji BBL:** profil dziedziczy oryginalne temperatury stołu PEI (np. `65°C` dla PLA na płycie Textured PEI) oraz fabryczne `filament_flow_ratio` (np. `0.94` dla PETG HF), nadpisując jedynie kolor HEX, koszt `zł/kg`, producenta oraz opcjonalnie własną kalibrację Flow użytkownika z `BambuStudio.conf`.
+### 4.1. Prawdziwe Śledzenie Gramów dla AMS Lite w Bambu Studio 2.09 & Bambu Handy (`my/filament/v2`)
+Na drukarkach `A1` oraz `A1 Mini` z **AMS Lite** sprzęt czyta z tagu RFID wyłącznie typ i kolor szpuli, ale **nie zapisuje zużycia z powrotem na chip RFID** — przez co w zakładce **Filament Manager** w Bambu Studio 2.09 oraz w Bambu Handy pasek `Remain` stoi zamrożony na `1000 g / 1000 g`. BambuSpool rozwiązuje ten problem automatycznie i w 100% Plug & Play:
+- **`GET /v1/design-user-service/my/filament/v2?offset=0&limit=100`:** pobiera listę szpul z chmurowego Filament Managera użytkownika.
+- **3-etapowe dopasowanie bez duplikatów (`sync_cloud_filament_manager`):** łączy aktywne szpule po `RFID` (`tag_uid`/`tray_uuid` — szpule załadowane przez *Sync from AMS*), po zapamiętanym `cloud_spool_id` / znaczniku `note: "BambuSpool #<id>"`, a w trzecim kroku po `(filamentVendor, filamentType, filamentName, zbliżony kolor HEX)` bez scalania różnych fizycznych szpul RFID.
+- **Aktualizacja `Remain` (`PUT`) i dodawanie szpul z półki / zamienników (`POST`):** dla istniejących szpul wysyła `PUT` z dokładną wagą `netWeight = round(remaining_g)` i `totalNetWeight`, a brakujące szpule spoza AMS lub marek trzecich rejestruje przez `POST` (`createType: "manual"`, oficjalny katalog `filamentId` BBL/Generic) i zapisuje ich `cloud_spool_id` w bazie SQLite.
+- **Automatyczne wyzwalanie:** synchronizacja uruchamia się po każdym ukończonym wydruku (LAN i Cloud), po ważeniu kuchennym, po edycji szpuli, cyklicznie co 15 minut oraz na przycisk *„Synchronizuj teraz”* (całkowicie bezpiecznie przy braku tokenu lub trybie offline).
+
+### 4.2. Lokalne Profile Użytkownika (`User Presets` w `%APPDATA%\BambuStudio\user\<UID>\filament\`)
+Bambu Studio 2.09 w bibliotece natywnej `BambuStudio.dll` (`PresetBundle::load_user_presets`) wymaga ścisłej pary plików `.json` + `.info`:
+- **Dynamiczna wersja silnika (`02.09.*`) i `sync_info = create`:** BambuSpool odczytuje zainstalowaną wersję z `BBL.json` / `BambuStudio.conf` (np. `"02.09.02.62"` zamiast sztywnego `"2.0.0.0"`, które `BambuStudio.dll` odrzuca komunikatem *version mismatch with app version*) oraz ustawia `sync_info = create` w pliku `.info`.
+- **Prawidłowy `base_id` i stabilny `setting_id` (`GFUS<hash_id_szpuli>`):** skanuje profile systemowe BBL (`GFSA00_02`, `GFSG02_06`, `GFSU01_00` itd.), zachowując fabryczne temperatury stołu PEI i `filament_flow_ratio`, a aktualizując wagę `[g]`, kolor HEX oraz koszt `zł/kg` bez psucia zapisanych projektów `.3mf`.
 
 ---
 
@@ -89,7 +96,7 @@ Aplikacja w katalogu `android/` (`package app.bambuspool`) kompilowana jest skry
 | Tabela | Przeznaczenie |
 | :--- | :--- |
 | `printers` | Flota drukarek użytkownika (SN, IP, kod LAN, model z 16 wspieranych, konfiguracja AMS / AMS 2 Pro / AMS HT, offset motogodzin). |
-| `spools` | Magazyn szpul (marka, materiał, kolor RGBA, waga nominalna, tara pustej rolki, zużyte gramy, koszt/kg, dane suszenia, UID RFID/NFC). |
+| `spools` | Magazyn szpul (marka, materiał, kolor RGBA, waga nominalna, tara pustej rolki, zużyte gramy, koszt/kg, dane suszenia, UID RFID/NFC, `cloud_spool_id` z Filament Managera Bambu). |
 | `slot_assignments` | Przypisanie szpul do fizycznych slotów AMS oraz uchwytów zewnętrznych (`ams_id`, `slot_id`, blokada ręczna). |
 | `prints` | Pełna historia wydruków z LAN i Bambu Cloud (status, gramy, czas, koszt PLN filamentu i prądu, rozbicie wielokolorowe `slot_breakdown_json`, ścieżka `.3mf` i zdjęcia). |
 | `spool_usage_logs` / `spool_drying_logs` | Dzienniki rozchodu gramów na konkretne wydruki oraz historia cykli suszenia szpul. |

@@ -195,6 +195,7 @@ class PrinterHub:
         self._task: asyncio.Task | None = None
         self._ws_clients: set[Any] = set()
         self._mqtt_client: mqtt.Client | None = None
+        self._mqtt_payload_lock = asyncio.Lock()
         self._seq_id: int = 1
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
@@ -828,6 +829,15 @@ class PrinterHub:
             await conn.close()
 
     async def _handle_mqtt_payload(self, data: dict[str, Any]) -> None:
+        async with self._mqtt_payload_lock:
+            try:
+                await self._handle_mqtt_payload_locked(data)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("MQTT payload handler error: %s", exc)
+
+    async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         self.state["last_message_at"] = now_iso
 
@@ -2067,4 +2077,7 @@ class PrinterHub:
     async def _delayed_cloud_sync(self) -> None:
         for wait_s in (15.0, 45.0):
             await asyncio.sleep(wait_s)
-            await sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh"))
+            await sync_cloud_tasks(
+                broadcast_cb=lambda: self.broadcast("refresh"),
+                on_spools_deducted_cb=self.on_spools_updated_cb,
+            )

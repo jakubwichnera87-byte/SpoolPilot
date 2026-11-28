@@ -6,6 +6,7 @@ import base64
 import html
 import io
 import json
+import math
 import re
 import socket
 from typing import Any
@@ -45,6 +46,16 @@ def make_qr_data_uri(url: str) -> str:
     return "data:image/png;base64," + base64.b64encode(make_qr_png_bytes(url)).decode("ascii")
 
 
+def _finite_nonneg(val: Any, default: float = 0.0, cap: float = 10_000_000.0) -> float:
+    try:
+        f = float(val if val is not None else default)
+    except (ValueError, TypeError):
+        return default
+    if not math.isfinite(f) or f < 0.0:
+        return 0.0 if f < 0.0 else default
+    return min(f, cap)
+
+
 def calculate_print_quote(
     title: str,
     grams: float,
@@ -63,20 +74,20 @@ def calculate_print_quote(
     vat_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Calculate detailed Polish 3D print quote for both friends and commercial clients."""
-    qty = max(1, int(quantity or 1))
-    clamped_grams = max(0.0, float(grams or 0.0))
-    clamped_sec = max(0, int(print_seconds or 0))
-    fil_rate = max(0.0, float(filament_cost_per_kg or 0.0))
-    clamped_waste = max(0.0, float(waste_pct or 0.0))
-    en_rate = max(0.0, float(energy_rate_kwh or 0.0))
-    watts = max(0.0, float(avg_watts or 0.0))
-    depr_h = max(0.0, float(depreciation_pln_h or 0.0))
-    prep_m = max(0.0, float(prep_minutes or 0.0))
-    labor_h = max(0.0, float(labor_rate_pln_h or 0.0))
-    risk_pct = max(0.0, float(failure_risk_pct or 0.0))
-    f_markup = max(0.0, float(friend_markup_pct or 0.0))
-    c_markup = max(0.0, float(client_markup_pct or 0.0))
-    v_pct = max(0.0, float(vat_pct or 0.0))
+    qty = max(1, min(100_000, int(_finite_nonneg(quantity, default=1.0, cap=100_000.0) or 1)))
+    clamped_grams = _finite_nonneg(grams, default=0.0, cap=500_000.0)
+    clamped_sec = int(_finite_nonneg(print_seconds, default=0.0, cap=31_536_000.0))
+    fil_rate = _finite_nonneg(filament_cost_per_kg, default=60.0, cap=100_000.0)
+    clamped_waste = _finite_nonneg(waste_pct, default=8.0, cap=500.0)
+    en_rate = _finite_nonneg(energy_rate_kwh, default=1.15, cap=1_000.0)
+    watts = _finite_nonneg(avg_watts, default=95.0, cap=50_000.0)
+    depr_h = _finite_nonneg(depreciation_pln_h, default=1.50, cap=10_000.0)
+    prep_m = _finite_nonneg(prep_minutes, default=10.0, cap=10_000.0)
+    labor_h = _finite_nonneg(labor_rate_pln_h, default=40.0, cap=10_000.0)
+    risk_pct = _finite_nonneg(failure_risk_pct, default=10.0, cap=500.0)
+    f_markup = _finite_nonneg(friend_markup_pct, default=15.0, cap=5_000.0)
+    c_markup = _finite_nonneg(client_markup_pct, default=120.0, cap=5_000.0)
+    v_pct = _finite_nonneg(vat_pct, default=0.0, cap=100.0)
 
     hours = max(0.05, clamped_sec / 3600.0) if clamped_sec > 0 else max(0.1, (max(0.1, clamped_grams) / 18.0))
     eff_grams = max(0.1, clamped_grams) * (1.0 + clamped_waste / 100.0)

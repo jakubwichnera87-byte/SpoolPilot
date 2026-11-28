@@ -296,7 +296,27 @@ function esc(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function jsArg(val) {
+  return JSON.stringify(val ?? "")
+    .replace(/&/g, "\\u0026")
+    .replace(/'/g, "\\u0027")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function safeUrl(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s) || (s.startsWith("/") && !s.startsWith("//"))) {
+    return esc(s);
+  }
+  return "";
 }
 
 function fmtPln(val) {
@@ -426,7 +446,7 @@ function renderSavedPathsBanner(bannerEl, headingHtml, paths, extraHtml = "") {
   bannerEl.classList.remove("hidden");
   const rowsHtml = cleanPaths
     .map((p) => {
-      const safeJs = JSON.stringify(p).replace(/'/g, "&#39;");
+      const safeJs = jsArg(p);
       return `
         <div class="saved-path-row">
           <span class="saved-path-code">📄 ${esc(p)}</span>
@@ -963,7 +983,7 @@ function renderSingleSlotCard(slot) {
           <div class="slot-spool-info"><div class="slot-mat">${esc(slot.subtitle)}</div><div class="slot-color-txt">${hwHint}</div></div>
         </div>
         <div class="slot-actions">
-          <button class="btn btn-secondary btn-sm" style="width:100%" onclick="openAssignModal(${slot.ams_id}, ${slot.slot_id}, '${safeTitleArg}', null)">${esc(_t("slots.assign"))}</button>
+          <button class="btn btn-secondary btn-sm" style="width:100%" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slot.title)}, null)'>${esc(_t("slots.assign"))}</button>
         </div>
       </div>`;
   }
@@ -987,7 +1007,7 @@ function renderSingleSlotCard(slot) {
       </div>
       <div class="dry-pill ${esc(dr.status)}">${dr.needs_drying ? "💧" : "🔥"} ${esc(dr.label_pl)}</div>
       <div class="slot-actions">
-        <button class="btn btn-secondary btn-sm" style="flex:1" onclick="openAssignModal(${slot.ams_id}, ${slot.slot_id}, '${safeTitleArg}', ${sp.id})">${esc(_t("slots.change"))}</button>
+        <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slot.title)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
@@ -1389,7 +1409,7 @@ function renderDashboard(data) {
               <div class="print-mini-meta"><strong>${p.filament_grams.toFixed(1)} g</strong> • ${fmtPln(p.total_cost_pln)} • ${fmtDuration(p.duration_seconds)}</div>
               <div class="print-mini-meta" style="display:flex;justify-content:space-between;align-items:center">
                 <span><span class="source-pill ${esc(p.source)}">${esc(p.source)}</span> ${fmtDate(p.completed_at)}</span>
-                <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${JSON.stringify(p.title)}, ${p.filament_grams}, ${p.duration_seconds})'>💰</button>
+                <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)})'>💰</button>
               </div>
             </div>
           </div>`;
@@ -1793,10 +1813,10 @@ function renderSingleModelCardHtml(it, opts = {}) {
     })
   );
 
-  const safeTitleJson = JSON.stringify(it.title || "Model 3D").replace(/'/g, "&#39;");
-  const safePlatJson = JSON.stringify(plat).replace(/'/g, "&#39;");
-  const safeUrlJson = JSON.stringify(it.web_url || "").replace(/'/g, "&#39;");
-  const safeThumbJson = JSON.stringify(it.thumbnail_url || "").replace(/'/g, "&#39;");
+  const safeTitleJson = jsArg(it.title || "Model 3D");
+  const safePlatJson = jsArg(plat);
+  const safeUrlJson = jsArg(it.web_url || "");
+  const safeThumbJson = jsArg(it.thumbnail_url || "");
 
   let primaryBtnHtml = "";
   if (plat === "smithsonian") {
@@ -1804,8 +1824,8 @@ function renderSingleModelCardHtml(it, opts = {}) {
       const ext = String(it.download_ext || (String(it.download_url).toLowerCase().endsWith(".stl") ? ".stl" : ".zip"));
       const baseSlug = String(it.title || "smithsonian_cc0").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48);
       const fname = baseSlug.endsWith(ext) ? baseSlug : `${baseSlug}${ext}`;
-      const safeDlJson = JSON.stringify(it.download_url).replace(/'/g, "&#39;");
-      const safeFnJson = JSON.stringify(fname).replace(/'/g, "&#39;");
+      const safeDlJson = jsArg(it.download_url);
+      const safeFnJson = jsArg(fname);
       primaryBtnHtml = `
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "smithsonian", true)'>
           🚀 Pobierz prosto do Studio
@@ -1814,21 +1834,21 @@ function renderSingleModelCardHtml(it, opts = {}) {
       `;
     } else {
       primaryBtnHtml = `
-        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="inspectModelCard('smithsonian', '${esc(extId)}', '${encItem}')">
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='inspectModelCard("smithsonian", ${jsArg(extId)}, ${jsArg(encItem)})'>
           🏛️ Pobierz CC0 do Studio
         </button>
       `;
     }
   } else if (plat === "thangs") {
     primaryBtnHtml = `
-      <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="inspectModelCard('thangs', '${esc(extId)}', '${encItem}')">
+      <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='inspectModelCard("thangs", ${jsArg(extId)}, ${jsArg(encItem)})'>
         🔍 Części CAD i Studio
       </button>
     `;
   } else if (plat === "myminifactory" || plat === "mmf") {
     if (it.download_url) {
-      const safeDlJson = JSON.stringify(it.download_url).replace(/'/g, "&#39;");
-      const safeFnJson = JSON.stringify(`${String(it.title || "mmf_model").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 44)}.stl`).replace(/'/g, "&#39;");
+      const safeDlJson = jsArg(it.download_url);
+      const safeFnJson = jsArg(`${String(it.title || "mmf_model").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 44)}.stl`);
       primaryBtnHtml = `
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='downloadDirectToStudio(${safeDlJson}, ${safeFnJson}, "myminifactory", true)'>
           🚀 Pobierz do Studio
@@ -1843,7 +1863,7 @@ function renderSingleModelCardHtml(it, opts = {}) {
     }
   } else {
     primaryBtnHtml = `
-      <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="inspectModelCard('${esc(plat)}', '${esc(extId)}', '${encItem}')">
+      <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='inspectModelCard(${jsArg(plat)}, ${jsArg(extId)}, ${jsArg(encItem)})'>
         ${esc(_t("disc.open_files_studio", "🚀 Pliki 3D i Bambu Studio"))}
       </button>
     `;
@@ -1889,10 +1909,10 @@ function renderSingleModelCardHtml(it, opts = {}) {
       </div>
       <div class="btn-row wrap" style="margin-top:auto">
         ${primaryBtnHtml}
-        <button type="button" class="btn btn-secondary btn-sm bookmark-star-btn ${isSaved ? "saved" : ""}" data-bm-key="${esc(bmKey)}" title="${esc(isSaved ? _t("disc.bookmark_saved") : _t("disc.bookmark_save"))}" onclick="toggleModelBookmarkEnc('${encItem}', this)">${isSaved ? "⭐" : "☆"}</button>
+        <button type="button" class="btn btn-secondary btn-sm bookmark-star-btn ${isSaved ? "saved" : ""}" data-bm-key="${esc(bmKey)}" title="${esc(isSaved ? _t("disc.bookmark_saved") : _t("disc.bookmark_save"))}" onclick='toggleModelBookmarkEnc(${jsArg(encItem)}, this)'>${isSaved ? "⭐" : "☆"}</button>
         <button type="button" class="btn btn-secondary btn-sm" title="Dodaj do kolejki druku" onclick='addModelToQueue(${safeTitleJson}, ${safePlatJson}, ${safeUrlJson}, ${safeThumbJson}, ${grams}, ${queueSec})'>➕</button>
         ${dismissBtnHtml}
-        ${it.web_url ? `<a href="${esc(it.web_url)}" target="_blank" class="btn btn-ghost btn-sm" style="text-decoration:none" title="Otwórz stronę źródłową">↗</a>` : ""}
+        ${safeUrl(it.web_url) ? `<a href="${safeUrl(it.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" style="text-decoration:none" title="Otwórz stronę źródłową">↗</a>` : ""}
       </div>
     </div>`;
 }
@@ -1913,8 +1933,8 @@ function renderModelSearchCards(items, emptyMsg) {
 }
 
 function renderBlueprintCardHtml(bp, opts = {}) {
-  const safeQ = JSON.stringify(bp.query || bp.title || "bambu lab").replace(/'/g, "&#39;");
-  const safeTitle = JSON.stringify(bp.title || "Blueprint 3D").replace(/'/g, "&#39;");
+  const safeQ = jsArg(bp.query || bp.title || "bambu lab");
+  const safeTitle = jsArg(bp.title || "Blueprint 3D");
   const xpVal = Number(bp.xp || bp.xp_reward || 110);
   const costPln = Number(bp.estimated_cost_pln || 0);
   const reasonTxt = bp.reason_pl || (bp.theme_label ? `${bp.theme_icon || "💡"} ${bp.theme_label}` : "");
@@ -1988,7 +2008,7 @@ function renderDashboardHeroRecs(dashData) {
     const themeTagsHtml = topThemes
       .map((t) => {
         const exHint = Array.isArray(t.examples) && t.examples.length ? `Po wydrukach: ${t.examples.slice(0, 3).join(", ")}` : t.label || t.short;
-        return `<button type="button" class="taste-tag-mini ${t.pinned ? "pinned" : ""}" title="${esc(exHint)}" onclick="jumpToRecHubTheme('${esc(t.id)}')">
+        return `<button type="button" class="taste-tag-mini ${t.pinned ? "pinned" : ""}" title="${esc(exHint)}" onclick='jumpToRecHubTheme(${jsArg(t.id)})'>
           ${esc(t.icon || "🎯")} ${esc(t.short || t.label)}${t.pinned ? " 📌" : ""}
         </button>`;
       })
@@ -2182,7 +2202,7 @@ function renderRpgGamificationCard(g, lowSpoolTip = "") {
   if (bossEl) {
     const boss = g.weekly_boss;
     if (boss && boss.title) {
-      const safeBossQ = JSON.stringify(boss.query || "dummy 13 kit card").replace(/'/g, "&#39;");
+      const safeBossQ = jsArg(boss.query || "dummy 13 kit card");
       bossEl.classList.remove("hidden");
       bossEl.innerHTML = `
         <div style="flex:1;min-width:250px">
@@ -2213,7 +2233,7 @@ function renderRpgGamificationCard(g, lowSpoolTip = "") {
       .map((tr) => {
         const nodesHtml = (tr.nodes || [])
           .map((nd) => {
-            const safeNodeQ = JSON.stringify(nd.query || tr.title || "bambu lab").replace(/'/g, "&#39;");
+            const safeNodeQ = jsArg(nd.query || tr.title || "bambu lab");
             return `
               <div class="skill-node-box ${nd.done ? "unlocked" : ""}">
                 <div>
@@ -2256,7 +2276,7 @@ function renderRpgGamificationCard(g, lowSpoolTip = "") {
     chGrid.classList.toggle("hidden", !state.challengesExpanded);
     chGrid.innerHTML = (g.challenges || [])
       .map((ch) => {
-        const safeQ = JSON.stringify(ch.search_query || "bambu lab").replace(/'/g, "&#39;");
+        const safeQ = jsArg(ch.search_query || "bambu lab");
         return `
           <div class="challenge-card clickable-challenge ${ch.done ? "done" : ""}" onclick='quickSearchIdea(${safeQ})'>
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
@@ -2458,7 +2478,7 @@ function updateRecommendationCountersAndPills() {
       const shortLbl = REC_LANE_SHORT_LABELS[ln.id] || `${ln.icon || "🎯"} ${ln.title}`;
       const cnt = (ln.items || []).length;
       pills.push(`
-        <button type="button" class="rec-lane-pill ${state.recActiveLane === ln.id ? "active" : ""}" onclick="selectRecLane('${esc(ln.id)}')">
+        <button type="button" class="rec-lane-pill ${state.recActiveLane === ln.id ? "active" : ""}" onclick='selectRecLane(${jsArg(ln.id)})'>
           <span>${esc(shortLbl)}</span>
           <span class="rec-lane-cnt">${cnt}</span>
         </button>
@@ -2498,7 +2518,7 @@ function renderRecommendationsView() {
             : t.label;
         const cls = t.pinned ? "pinned" : t.affinity_pct > 0 ? "detected" : "";
         return `
-          <button type="button" class="theme-pref-pill ${cls}" title="${esc(exTip)}" onclick="togglePinnedTasteTheme('${esc(t.id)}')">
+          <button type="button" class="theme-pref-pill ${cls}" title="${esc(exTip)}" onclick='togglePinnedTasteTheme(${jsArg(t.id)})'>
             <span>${esc(t.icon)} ${esc(t.short || t.label)}</span>
             ${t.affinity_pct > 0 ? `<span class="theme-pct-mini">${t.affinity_pct}%</span>` : ""}
             ${t.pinned ? `<span>📌</span>` : ""}
@@ -2531,7 +2551,7 @@ function renderRecommendationsView() {
         ...allThemes.map((t) => {
           const c = bps.filter((b) => b.theme === t.id).length;
           return c > 0
-            ? `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === t.id ? "active" : ""}" onclick="filterRecBlueprintsByTheme('${esc(t.id)}')">${esc(t.icon)} ${esc(t.short)} (${c})</button>`
+            ? `<button type="button" class="chip-btn ${state.recBlueprintThemeFilter === t.id ? "active" : ""}" onclick='filterRecBlueprintsByTheme(${jsArg(t.id)})'>${esc(t.icon)} ${esc(t.short)} (${c})</button>`
             : "";
         }),
       ].join("");
@@ -2651,7 +2671,7 @@ window.dismissRecommendationModel = async (encodedPayload, btnEl) => {
     state.recDismissedCount = Number(res.dismissed_count ?? state.recDismissedCount + 1);
 
     updateRecommendationCountersAndPills();
-    const safeKeyJs = JSON.stringify(mKey).replace(/'/g, "&#39;");
+    const safeKeyJs = jsArg(mKey);
     toast(
       `${esc(_t("rec.dismissed_toast", { title: (info.title || "Model").slice(0, 44) }, `🙈 Ukryto propozycję: ${(info.title || "Model").slice(0, 44)}`))} <button type="button" class="link-btn" style="margin-left:6px" onclick='undoDismissSingleModel(${safeKeyJs})'>Cofnij</button>`
     );
@@ -2701,14 +2721,15 @@ function renderLiveContestsStrip(contests) {
     <div class="contests-cards-row">
       ${list
         .map((c) => {
-          const safeQ = JSON.stringify(c.search_query || c.query || c.title || "contest").replace(/'/g, "&#39;");
+          const safeQ = jsArg(c.search_query || c.query || c.title || "contest");
           const platIcon = String(c.platform || "").toLowerCase().includes("makerworld") ? "🟢" : "🟠";
           const metaTxt = c.entries_count ? ` (${c.entries_count} prac)` : c.deadline || c.ends_at ? ` • ${c.deadline || c.ends_at}` : "";
+          const cUrl = safeUrl(c.url || c.web_url);
           return `
             <div class="contest-card-pill">
               <span>${platIcon} <strong>${esc(c.title)}</strong><span class="muted-line">${esc(metaTxt)}</span></span>
               <button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px;font-size:0.71rem" onclick='quickSearchIdea(${safeQ})'>🔍 Podgląd</button>
-              ${c.url || c.web_url ? `<a href="${esc(c.url || c.web_url)}" target="_blank" class="mw-link">↗</a>` : ""}
+              ${cUrl ? `<a href="${cUrl}" target="_blank" rel="noopener noreferrer" class="mw-link">↗</a>` : ""}
             </div>`;
         })
         .join("")}
@@ -2771,7 +2792,7 @@ async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
       $("#disc-categories-bar").innerHTML = (d.categories || [])
         .map(
           (c) =>
-            `<button type="button" class="cat-pill ${c.id === d.active_category?.id ? "active" : ""}" onclick="loadDiscoverHub('${esc(c.id)}', true)">${esc(c.label)}</button>`
+            `<button type="button" class="cat-pill ${c.id === d.active_category?.id ? "active" : ""}" onclick='loadDiscoverHub(${jsArg(c.id)}, true)'>${esc(c.label)}</button>`
         )
         .join("");
     }
@@ -2820,8 +2841,8 @@ window.spinIdeaRoulette = () => {
   const box = $("#disc-roulette-box");
   if (!box) return;
   box.classList.remove("hidden");
-  const safeQ = JSON.stringify(pick.query || pick.title).replace(/'/g, "&#39;");
-  const safeTitle = JSON.stringify(pick.title).replace(/'/g, "&#39;");
+  const safeQ = jsArg(pick.query || pick.title);
+  const safeTitle = jsArg(pick.title);
   box.innerHTML = `
     <div style="flex:1;min-width:240px">
       <div style="font-size:0.75rem;color:#38bdf8;font-weight:800;text-transform:uppercase">${esc(_t("disc.roulette_badge", "🎲 Wylosowany pomysł na dziś"))} ${pick.xp ? `<span class="rec-xp-gold" style="margin-left:6px">+${pick.xp} XP</span>` : ""}</div>
@@ -3051,9 +3072,9 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                             <div class="muted-line">${pr.weight_grams} g • ${fmtDuration(pr.prediction_sec)} • Koszt własny: <strong style="color:#4ade80">${fmtPln(pr.total_cost_pln)}</strong></div>
                           </div>
                           <div class="btn-row wrap">
-                            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${JSON.stringify(d.title + " — " + pr.title)}, ${pr.weight_grams}, ${pr.prediction_sec})'>💰 Wyceń</button>
-                            <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchMakerWorld(${pr.instance_id}, false, ${JSON.stringify(d.title)})'>📥 Do Biblioteki</button>
-                            <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchMakerWorld(${pr.instance_id}, true, ${JSON.stringify(d.title)})'>🚀 Otwórz w Studio</button>
+                            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(d.title + " — " + pr.title)}, ${Number(pr.weight_grams || 0)}, ${Number(pr.prediction_sec || 0)})'>💰 Wyceń</button>
+                            <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, false, ${jsArg(d.title)})'>📥 Do Biblioteki</button>
+                            <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, true, ${jsArg(d.title)})'>🚀 Otwórz w Studio</button>
                           </div>
                         </div>
                         ${filChips ? `<div class="breakdown-chips" style="margin-top:8px">${filChips}</div>` : ""}
@@ -3090,8 +3111,8 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                    .map((pt) => {
                      const pname = pt.name || pt.filename || pt.title || "part.stl";
                      const dlUrl = pt.download_url || pt.url || "";
-                     const safeDl = JSON.stringify(dlUrl).replace(/'/g, "&#39;");
-                     const safeFn = JSON.stringify(pname).replace(/'/g, "&#39;");
+                     const safeDl = jsArg(dlUrl);
+                     const safeFn = jsArg(pname);
                      return `
                        <div class="log-item">
                          <div><strong>🧊 ${esc(pname)}</strong> ${pt.size_mb ? `<span class="muted-line">(${pt.size_mb} MB)</span>` : ""}</div>
@@ -3112,10 +3133,10 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
         <div class="btn-row wrap" style="margin-top:6px">
           ${
             d.download_url
-              ? `<button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${JSON.stringify(d.download_url).replace(/'/g, "&#39;")}, ${JSON.stringify((title || "thangs_model") + ".stl").replace(/'/g, "&#39;")}, "thangs", true)'>🚀 Pobierz bezpośrednio do Bambu Studio</button>`
+              ? `<button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${jsArg(d.download_url)}, ${jsArg((title || "thangs_model") + ".stl")}, "thangs", true)'>🚀 Pobierz bezpośrednio do Bambu Studio</button>`
               : ""
           }
-          <a href="${esc(webUrl)}" target="_blank" class="btn btn-primary" style="text-decoration:none">🌐 Otwórz stronę modelu na Thangs 3D (Pobierz z Auto-Strażnikiem) ↗</a>
+          ${safeUrl(webUrl) ? `<a href="${safeUrl(webUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none">🌐 Otwórz stronę modelu na Thangs 3D (Pobierz z Auto-Strażnikiem) ↗</a>` : ""}
         </div>
       `;
     } else if (platform === "smithsonian") {
@@ -3123,8 +3144,8 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
       const title = fallbackIt?.title || `Smithsonian #${modelId}`;
       const ext = dl && String(dl).toLowerCase().endsWith(".stl") ? ".stl" : ".zip";
       const scanFname = `${String(title).replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48) || "smithsonian_scan"}${ext}`;
-      const safeDl = JSON.stringify(dl).replace(/'/g, "&#39;");
-      const safeFn = JSON.stringify(scanFname).replace(/'/g, "&#39;");
+      const safeDl = jsArg(dl);
+      const safeFn = jsArg(scanFname);
       $("#inspect-modal-title").textContent = `🏛️ ${title}`;
       body.innerHTML = `
         <div class="calc-preview">🏛️ Oficjalny skan 3D <strong>Smithsonian Open Access (Domena Publiczna CC0)</strong>.</div>
@@ -3135,7 +3156,7 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                  <button type="button" class="btn btn-primary" onclick='downloadDirectToStudio(${safeDl}, ${safeFn}, "smithsonian", true)'>🚀 Pobierz i otwórz na stole ${esc(spec.model)} w Bambu Studio</button>`
               : ""
           }
-          ${fallbackIt?.web_url ? `<a href="${esc(fallbackIt.web_url)}" target="_blank" class="btn btn-secondary" style="text-decoration:none">Otwórz kartę muzeum Smithsonian ↗</a>` : ""}
+          ${safeUrl(fallbackIt?.web_url) ? `<a href="${safeUrl(fallbackIt.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none">Otwórz kartę muzeum Smithsonian ↗</a>` : ""}
         </div>
       `;
     } else if (platform === "github" || platform === "nasa") {
@@ -3144,7 +3165,7 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
       body.innerHTML = `
         <div>
           <div class="muted-line">${esc(d.description || "")} • ⭐ ${d.likes}</div>
-          <a href="${esc(d.web_url)}" target="_blank" class="mw-link">Otwórz repozytorium GitHub ↗</a>
+          ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Otwórz repozytorium GitHub ↗</a>` : ""}
         </div>
         <h4 style="font-size:0.9rem;margin-top:6px">Pliki 3D znalezione w repozytorium (.stl / .3mf / .step / .zip) — kliknij, aby pobrać z Twoimi szpulami do Bambu Studio:</h4>
         <div class="logs-list">
@@ -3156,8 +3177,8 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                   <div class="log-item">
                     <div style="min-width:0;flex:1"><strong style="word-break:break-all">🧊 ${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
                     <div class="btn-row">
-                      <button class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${JSON.stringify(f.download_url)}, ${JSON.stringify(f.filename)}, "github", false)'>📥 Biblioteka</button>
-                      <button class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${JSON.stringify(f.download_url)}, ${JSON.stringify(f.filename)}, "github", true)'>🚀 Do Studio</button>
+                      <button class="btn btn-secondary btn-sm" onclick='downloadDirectToStudio(${jsArg(f.download_url)}, ${jsArg(f.filename)}, "github", false)'>📥 Biblioteka</button>
+                      <button class="btn btn-primary btn-sm" onclick='downloadDirectToStudio(${jsArg(f.download_url)}, ${jsArg(f.filename)}, "github", true)'>🚀 Do Studio</button>
                     </div>
                   </div>`
                   )
@@ -3171,10 +3192,10 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
       $("#inspect-modal-title").textContent = `🟠 ${d.title}`;
       body.innerHTML = `
         <div style="display:flex;gap:14px;align-items:center">
-          ${d.cover_url ? `<img src="${esc(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
+          ${safeUrl(d.cover_url) ? `<img src="${safeUrl(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
           <div>
             <div class="muted-line">Autor: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
-            <a href="${esc(d.web_url)}" target="_blank" class="mw-link">Otwórz na Printables.com ↗</a>
+            ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Otwórz na Printables.com ↗</a>` : ""}
           </div>
         </div>
         <h4 style="font-size:0.9rem;margin-top:6px">Pliki modelu (.3mf / .stl / .step) — automatycznie wstrzyknie Twoje szpule AMS i wymiary ${esc(spec.model)}:</h4>
@@ -3185,8 +3206,8 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
               <div class="log-item">
                 <div><strong>🧊 ${esc(f.name)}</strong> <span class="muted-line">(${f.size_mb} MB)</span></div>
                 <div class="btn-row">
-                  <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchPrintables("${esc(d.id)}", "${esc(f.file_id)}", ${JSON.stringify(f.name)}, false)'>📥 Do Biblioteki</button>
-                  <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchPrintables("${esc(d.id)}", "${esc(f.file_id)}", ${JSON.stringify(f.name)}, true)'>🚀 Otwórz w Studio</button>
+                  <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchPrintables(${jsArg(d.id)}, ${jsArg(f.file_id)}, ${jsArg(f.name)}, false)'>📥 Do Biblioteki</button>
+                  <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchPrintables(${jsArg(d.id)}, ${jsArg(f.file_id)}, ${jsArg(f.name)}, true)'>🚀 Otwórz w Studio</button>
                 </div>
               </div>`
             )
@@ -3312,8 +3333,8 @@ function renderProjectCard(proj) {
           : ""
       }
       <div class="btn-row wrap">
-        ${proj.path ? `<button class="btn btn-primary btn-sm" style="flex:1" onclick="openProjectInStudio(${JSON.stringify(proj.path).replace(/"/g, "&quot;")})">🚀 Otwórz w Bambu Studio</button>` : ""}
-        ${proj.is_sliced ? `<button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${JSON.stringify(proj.title)}, ${proj.total_grams}, ${proj.estimated_time_sec})'>💰 Wyceń</button>` : ""}
+        ${proj.path ? `<button class="btn btn-primary btn-sm" style="flex:1" onclick='openProjectInStudio(${jsArg(proj.path)})'>🚀 Otwórz w Bambu Studio</button>` : ""}
+        ${proj.is_sliced ? `<button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(proj.title)}, ${Number(proj.total_grams || 0)}, ${Number(proj.estimated_time_sec || 0)})'>💰 Wyceń</button>` : ""}
       </div>
     </div>`;
 }
@@ -3417,8 +3438,8 @@ function renderLibraryGrid(items) {
             ${m.triangles > 0 ? `<button class="btn btn-secondary btn-sm" onclick="open3DViewer(${m.id})">🧊 3D</button>` : ""}
             <button class="btn btn-primary btn-sm" onclick="openLibraryModelsInStudio([${m.id}])">🚀 Studio</button>
             <button class="btn ${inBasket ? "btn-primary" : "btn-secondary"} btn-sm" onclick="togglePlateBasket(${m.id})">${esc(inBasket ? _t("studio.on_plate") : _t("studio.add_plate"))}</button>
-            <button class="btn btn-secondary btn-sm" onclick='addModelToQueue(${JSON.stringify(m.title)}, "${esc(m.platform)}", "${esc(m.source_url || "")}", "${esc(m.thumbnail_url || "")}", ${m.estimated_grams}, ${m.estimated_seconds}, ${m.id}, ${JSON.stringify(m.file_path)})'>📋</button>
-            <button class="btn btn-ghost btn-sm" onclick='openQuoteModal(${JSON.stringify(m.title)}, ${m.estimated_grams}, ${m.estimated_seconds || 3600})'>💰</button>
+            <button class="btn btn-secondary btn-sm" onclick='addModelToQueue(${jsArg(m.title)}, ${jsArg(m.platform)}, ${jsArg(m.source_url || "")}, ${jsArg(m.thumbnail_url || "")}, ${Number(m.estimated_grams || 0)}, ${Number(m.estimated_seconds || 0)}, ${Number(m.id)}, ${jsArg(m.file_path)})'>📋</button>
+            <button class="btn btn-ghost btn-sm" onclick='openQuoteModal(${jsArg(m.title)}, ${Number(m.estimated_grams || 0)}, ${Number(m.estimated_seconds || 3600)})'>💰</button>
             <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="deleteLibraryModel(${m.id})">🗑️</button>
           </div>
         </div>`;
@@ -3650,7 +3671,12 @@ async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
         studio_weight_in_preset_name: weightInName,
       }),
     });
-    toast(`✅ Wyeksportowano ${res.exported_count ?? 0} profili szpul prosto do Bambu Studio!`);
+    const cfm = res.cloud_filament_manager || {};
+    if (cfm.ok) {
+      toast(`✅ Zsynchronizowano ${res.exported_count ?? 0} profili lokalnych + ${cfm.synced_total ?? 0} szpul w Chmurze Filament Managera Bambu!`);
+    } else {
+      toast(`✅ Wyeksportowano ${res.exported_count ?? 0} profili szpul prosto do Bambu Studio!`);
+    }
   } else {
     toast("💾 Zapisano ustawienia automatycznej synchronizacji z Bambu Studio!");
   }
@@ -3847,9 +3873,9 @@ async function loadPrints() {
               <strong>${esc(p.title)}</strong>
               <span class="source-pill ${esc(p.source)}">${esc(p.source)}</span>
               <span class="state-badge ${statusCls}" style="font-size:0.65rem;padding:2px 7px">${esc(statusLbl)}</span>
-              ${p.makerworld_url ? `<a href="${esc(p.makerworld_url)}" target="_blank" class="mw-link">🌐 MakerWorld ↗</a>` : ""}
-              ${p.photo_url ? `<a href="${esc(p.photo_url)}" target="_blank" class="mw-link">📸 Photo ↗</a>` : ""}
-              ${p.has_3mf ? `<a href="/api/prints/${p.id}/download-3mf" class="mw-link">📥 .3mf</a>` : ""}
+              ${safeUrl(p.makerworld_url) ? `<a href="${safeUrl(p.makerworld_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">🌐 MakerWorld ↗</a>` : ""}
+              ${safeUrl(p.photo_url) ? `<a href="${safeUrl(p.photo_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">📸 Photo ↗</a>` : ""}
+              ${p.has_3mf ? `<a href="/api/prints/${Number(p.id)}/download-3mf" class="mw-link">📥 .3mf</a>` : ""}
             </div>
             <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
             ${bdHtml ? `<div class="breakdown-chips">${bdHtml}</div>` : ""}
@@ -3859,8 +3885,8 @@ async function loadPrints() {
             <div class="print-row-cost">${fmtPln(p.total_cost_pln)}</div>
           </div>
           <div class="btn-row">
-            ${(p.has_3mf || p.makerworld_url) ? `<button class="btn btn-primary btn-sm" onclick="reopenPrintInStudio(${p.id})">📐 Studio</button>` : ""}
-            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${JSON.stringify(p.title)}, ${p.filament_grams}, ${p.duration_seconds})'>${esc(_t("prints.quote_btn"))}</button>
+            ${(p.has_3mf || p.makerworld_url) ? `<button class="btn btn-primary btn-sm" onclick="reopenPrintInStudio(${Number(p.id)})">📐 Studio</button>` : ""}
+            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)})'>${esc(_t("prints.quote_btn"))}</button>
             <button class="btn btn-ghost btn-sm" onclick="removePrint(${p.id})">🗑️</button>
           </div>
         </div>`;
@@ -4163,7 +4189,7 @@ function renderBackupsOverviewData(ov) {
             const bName = b.filename || b.name || (bPath ? bPath.split(/[\\/]/).pop() : "backup.zip");
             const bSize = b.size_mb ?? (b.size_bytes ? (Number(b.size_bytes) / (1024 * 1024)).toFixed(2) : "");
             const bWhen = b.created_at || b.modified_at || "";
-            const safePathJs = JSON.stringify(bPath).replace(/'/g, "&#39;");
+            const safePathJs = jsArg(bPath);
             return `
               <div class="log-item">
                 <div style="min-width:0;flex:1">
@@ -4229,7 +4255,7 @@ window.exportCsvToDiskAndReveal = async (kind = "all", bannerId = "backup-action
       extraLinks.join(" ")
     );
     if (paths[0]) {
-      const safeFirst = JSON.stringify(paths[0]).replace(/'/g, "&#39;");
+      const safeFirst = jsArg(paths[0]);
       toast(
         `📊 Zapisano CSV: <code style="font-size:0.74rem">${esc(paths[0])}</code> <div style="margin-top:6px"><button type="button" class="btn btn-primary btn-sm" onclick='revealPathOnDisk(${safeFirst})'>📂 Pokaż w Eksploratorze</button></div>`
       );

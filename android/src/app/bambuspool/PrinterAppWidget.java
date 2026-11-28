@@ -30,15 +30,17 @@ public class PrinterAppWidget extends AppWidgetProvider {
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         if (intent != null && ACTION_WIDGET_REFRESH.equals(intent.getAction())) {
-            try {
-                Intent svc = new Intent(context, PrintProgressService.class);
-                svc.setAction(PrintProgressService.ACTION_PUSHALL);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(svc);
-                } else {
-                    context.startService(svc);
-                }
-            } catch (Exception ignored) {}
+            if (!PrintProgressService.requestPushAllStatic()) {
+                try {
+                    Intent svc = new Intent(context, PrintProgressService.class);
+                    svc.setAction(PrintProgressService.ACTION_PUSHALL);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(svc);
+                    } else {
+                        context.startService(svc);
+                    }
+                } catch (Exception ignored) {}
+            }
             updateAllWidgets(context);
         }
     }

@@ -4,12 +4,15 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.nfc.NdefMessage;
@@ -93,22 +96,41 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
     }
 
+    private static Intent resolveBambuHandyLaunchIntent(PackageManager pm) {
+        if (pm == null) return null;
+        String[] pkgs = new String[]{BAMBU_HANDY_PKG, BAMBU_HANDY_ALT_PKG};
+        for (String pkg : pkgs) {
+            try {
+                Intent direct = pm.getLaunchIntentForPackage(pkg);
+                if (direct != null) {
+                    direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    return direct;
+                }
+                Intent probe = new Intent(Intent.ACTION_MAIN);
+                probe.addCategory(Intent.CATEGORY_LAUNCHER);
+                probe.setPackage(pkg);
+                java.util.List<ResolveInfo> acts = pm.queryIntentActivities(probe, 0);
+                if (acts != null && !acts.isEmpty() && acts.get(0).activityInfo != null) {
+                    Intent explicit = new Intent(Intent.ACTION_MAIN);
+                    explicit.addCategory(Intent.CATEGORY_LAUNCHER);
+                    explicit.setComponent(new ComponentName(pkg, acts.get(0).activityInfo.name));
+                    explicit.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    return explicit;
+                }
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
     /**
      * Builds an Intent that launches official Bambu Handy (`bbl.intl.bambulab.com`),
      * or falls back to Google Play Store if not installed.
      */
     public static Intent buildBambuHandyOrStoreIntent(Context ctx) {
         if (ctx != null) {
-            PackageManager pm = ctx.getPackageManager();
-            if (pm != null) {
-                Intent launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_PKG);
-                if (launch == null) {
-                    launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_ALT_PKG);
-                }
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    return launch;
-                }
+            Intent launch = resolveBambuHandyLaunchIntent(ctx.getPackageManager());
+            if (launch != null) {
+                return launch;
             }
         }
         Intent webFallback = new Intent(
@@ -119,32 +141,46 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         return webFallback;
     }
 
-    public static boolean launchBambuHandyApp(Context ctx) {
+    public static boolean launchBambuHandyApp(final Context ctx) {
         if (ctx == null) return false;
         try {
-            PackageManager pm = ctx.getPackageManager();
-            if (pm != null) {
-                Intent launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_PKG);
-                if (launch == null) {
-                    launch = pm.getLaunchIntentForPackage(BAMBU_HANDY_ALT_PKG);
-                }
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            final Intent launch = resolveBambuHandyLaunchIntent(ctx.getPackageManager());
+            if (launch != null) {
+                if (ctx instanceof Activity) {
+                    ((Activity) ctx).runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try { ctx.startActivity(launch); } catch (Exception ignored) {}
+                        }
+                    });
+                } else {
                     ctx.startActivity(launch);
-                    return true;
                 }
+                return true;
             }
-            try {
-                Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + BAMBU_HANDY_PKG));
-                market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(market);
-            } catch (Exception e) {
-                Intent web = new Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=" + BAMBU_HANDY_PKG)
-                );
-                web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(web);
+            Runnable fallbackRunner = new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + BAMBU_HANDY_PKG));
+                        market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(market);
+                    } catch (Exception e) {
+                        try {
+                            Intent web = new Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://play.google.com/store/apps/details?id=" + BAMBU_HANDY_PKG)
+                            );
+                            web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(web);
+                        } catch (Exception ignored) {}
+                    }
+                }
+            };
+            if (ctx instanceof Activity) {
+                ((Activity) ctx).runOnUiThread(fallbackRunner);
+            } else {
+                fallbackRunner.run();
             }
         } catch (Exception ignored) {}
         return false;
@@ -570,7 +606,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             }
         }
 
-        Parcelable[] rawMsgs = intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES);
+        @SuppressWarnings("deprecation")
+        Parcelable[] rawMsgs = (Build.VERSION.SDK_INT >= 33)
+            ? intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, Parcelable.class)
+            : intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES);
         if (rawMsgs != null) {
             for (Parcelable p : rawMsgs) {
                 if (p instanceof NdefMessage) {
@@ -667,6 +706,14 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
+            Intent openIntent = new Intent(MainActivity.this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent openPi = PendingIntent.getActivity(
+                MainActivity.this,
+                20,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
             Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 ? new Notification.Builder(MainActivity.this, CHANNEL_ID)
                 : new Notification.Builder(MainActivity.this);
@@ -675,6 +722,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(openPi)
                 .setAutoCancel(true);
             nm.notify(notifCounter++, b.build());
         } catch (Exception ignored) {}
@@ -991,11 +1039,23 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
 
         @JavascriptInterface
-        public void openExternalUrl(String url) {
-            try {
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                startActivity(i);
-            } catch (Exception ignored) {}
+        public void openExternalUrl(final String url) {
+            if (url == null) return;
+            final String trimmed = url.trim();
+            String low = trimmed.toLowerCase(Locale.ROOT);
+            if (!low.startsWith("https://") && !low.startsWith("http://") && !low.startsWith("market://")) {
+                return;
+            }
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception ignored) {}
+                }
+            });
         }
 
         @JavascriptInterface

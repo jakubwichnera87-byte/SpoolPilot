@@ -14,6 +14,13 @@ $jdkDir = @(
     Get-ChildItem "$env:LOCALAPPDATA\Programs\Microsoft\jdk-17*" -ErrorAction SilentlyContinue
 ) | Select-Object -First 1 -ExpandProperty FullName
 
+if (-not $jdkDir -or -not (Test-Path "$jdkDir\bin\javac.exe")) {
+    throw "JDK 17 not found! Install Microsoft OpenJDK 17."
+}
+if (-not (Test-Path $androidJar)) {
+    throw "Android SDK 34 android.jar not found at $androidJar"
+}
+
 $env:JAVA_HOME = $jdkDir
 $env:PATH = "$jdkDir\bin;$bt;$env:PATH"
 
@@ -103,10 +110,14 @@ async def export_seed():
 
 asyncio.run(export_seed())
 '@ | & "$appDir\.venv\Scripts\python.exe" -
+$step1Exit = $LASTEXITCODE
 Remove-Item Env:BAMBUSPOOL_DATA_DIR -ErrorAction SilentlyContinue
+if ($step1Exit -ne 0) { throw "Step 1 failed: seed_bundle.json export exited with code $step1Exit" }
 
 # 2. Compile resources & link base APK + R.java via aapt2
 & "$bt\aapt2.exe" compile --dir "$appDir\android\res" -o "$work\res.zip"
+if ($LASTEXITCODE -ne 0) { throw "Step 2a failed: aapt2 compile exited with code $LASTEXITCODE" }
+
 & "$bt\aapt2.exe" link `
     -o "$work\unaligned.apk" `
     -I "$androidJar" `
@@ -115,6 +126,7 @@ Remove-Item Env:BAMBUSPOOL_DATA_DIR -ErrorAction SilentlyContinue
     --java "$work\gen" `
     --auto-add-overlay `
     "$work\res.zip"
+if ($LASTEXITCODE -ne 0) { throw "Step 2b failed: aapt2 link exited with code $LASTEXITCODE" }
 
 # 3. Compile Java sources against android-34
 $javaFiles = @(
@@ -122,23 +134,29 @@ $javaFiles = @(
     Get-ChildItem "$appDir\android\src" -Recurse -Filter "*.java" | Select-Object -ExpandProperty FullName
 )
 & "$jdkDir\bin\javac.exe" --release 11 -encoding UTF-8 -cp "$androidJar" -d "$work\classes" $javaFiles
+if ($LASTEXITCODE -ne 0) { throw "Step 3 failed: javac exited with code $LASTEXITCODE" }
 
 # 4. Dex all compiled classes via d8
 $classFiles = Get-ChildItem "$work\classes" -Recurse -Filter "*.class" | Select-Object -ExpandProperty FullName
 & "$bt\d8.bat" --lib "$androidJar" --min-api 26 --output "$work\dex" $classFiles
+if ($LASTEXITCODE -ne 0) { throw "Step 4 failed: d8 exited with code $LASTEXITCODE" }
+if (-not (Test-Path "$work\dex\classes.dex")) { throw "Step 4 failed: classes.dex was not generated!" }
 
 # 5. Add classes.dex to root of unaligned.apk
 @'
 import os, zipfile
 from pathlib import Path
 work = Path(os.environ["PYTHONPATH"]).resolve() / "build" / "apk"
+dex_file = work / "dex" / "classes.dex"
+assert dex_file.is_file() and dex_file.stat().st_size > 4096, "classes.dex missing or too small"
 with zipfile.ZipFile(work / "unaligned.apk", "a", compression=zipfile.ZIP_DEFLATED) as zf:
-    zf.write(work / "dex" / "classes.dex", arcname="classes.dex")
+    zf.write(dex_file, arcname="classes.dex")
 '@ | & "$appDir\.venv\Scripts\python.exe" -
-if ($LASTEXITCODE -ne 0) { throw "Failed to append classes.dex to unaligned.apk" }
+if ($LASTEXITCODE -ne 0) { throw "Step 5 failed: appending classes.dex to unaligned.apk exited with code $LASTEXITCODE" }
 
 # 6. Align on 4-byte boundary via zipalign
 & "$bt\zipalign.exe" -f -p 4 "$work\unaligned.apk" "$work\aligned.apk"
+if ($LASTEXITCODE -ne 0) { throw "Step 6 failed: zipalign exited with code $LASTEXITCODE" }
 
 # 7. Sign APK (Scheme v1 + v2 + v3) via apksigner
 $keystore = "$appDir\build_tools\bambuspool-release.keystore"
@@ -150,6 +168,7 @@ if (-not (Test-Path $keystore)) {
         -alias "bambuspool" `
         -keyalg RSA -keysize 2048 -validity 10000 `
         -dname "CN=BambuSpool, OU=Hybrid, O=BambuSpool, L=PL, S=PL, C=PL"
+    if ($LASTEXITCODE -ne 0) { throw "Step 7a failed: keytool exited with code $LASTEXITCODE" }
 }
 
 $outApk = "$appDir\dist\BambuSpool-Android.apk"
@@ -159,7 +178,33 @@ $outApk = "$appDir\dist\BambuSpool-Android.apk"
     --key-pass "pass:bambuspool123" `
     --out "$outApk" `
     "$work\aligned.apk"
+if ($LASTEXITCODE -ne 0) { throw "Step 7b failed: apksigner sign exited with code $LASTEXITCODE" }
 
 $verifyLines = & "$bt\apksigner.bat" verify --verbose "$outApk"
+if ($LASTEXITCODE -ne 0) { throw "Step 7c failed: apksigner verify failed with code $LASTEXITCODE" }
 $verifyLines | Select-Object -First 8
+
+# 8. Final structural & privacy assertion on signed APK (classes.dex + sanitized seed_bundle.json)
+@'
+import json, os, zipfile
+from pathlib import Path
+app_dir = Path(os.environ["PYTHONPATH"]).resolve()
+apk_path = app_dir / "dist" / "BambuSpool-Android.apk"
+embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
+with zipfile.ZipFile(apk_path, "r") as zf:
+    names = set(zf.namelist())
+    assert "classes.dex" in names, "CRITICAL: classes.dex missing from signed APK!"
+    assert zf.getinfo("classes.dex").file_size > 10000, "CRITICAL: classes.dex unexpectedly small!"
+    assert "AndroidManifest.xml" in names, "AndroidManifest.xml missing!"
+    assert "assets/www/index.html" in names, "assets/www/index.html missing!"
+    assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
+    if not embed_creds:
+        seed = json.loads(zf.read("assets/www/seed_bundle.json").decode("utf-8"))
+        assert not (seed.get("cloud") or {}).get("token"), "LEAK: cloud.token present in dist APK!"
+        assert not (seed.get("printer") or {}).get("access_code"), "LEAK: printer.access_code present in dist APK!"
+        assert not (seed.get("printer") or {}).get("ip_address"), "LEAK: printer.ip_address present in dist APK!"
+print(f"APK_INTEGRITY_VERIFIED: classes.dex={zf.getinfo('classes.dex').file_size}B, entries={len(names)}")
+'@ | & "$appDir\.venv\Scripts\python.exe" -
+if ($LASTEXITCODE -ne 0) { throw "Step 8 failed: final APK integrity/privacy assertion failed!" }
+
 Get-Item "$outApk" | Select-Object FullName, @{N="SizeMB";E={[math]::Round($_.Length/1MB, 2)}}

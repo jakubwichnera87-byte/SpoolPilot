@@ -66,7 +66,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
             names = set(zf.namelist())
 
             # 1. Parse Metadata/slice_info.config
-            if "Metadata/slice_info.config" in names:
+            if "Metadata/slice_info.config" in names and zf.getinfo("Metadata/slice_info.config").file_size <= 16 * 1024 * 1024:
                 xml_text = zf.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
                 root = ET.fromstring(xml_text)
                 plates = root.findall(".//plate")
@@ -193,7 +193,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                 "Auxiliaries/.thumbnails/thumbnail_3mf.png",
             ]
             for tc in thumb_candidates:
-                if tc in names:
+                if tc in names and zf.getinfo(tc).file_size <= 16 * 1024 * 1024:
                     out.thumbnail_bytes = zf.read(tc)
                     break
 

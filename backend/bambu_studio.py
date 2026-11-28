@@ -53,8 +53,9 @@ def get_bambu_studio_appdata_dir() -> Path:
     return Path(os.environ.get("APPDATA", "")) / "BambuStudio"
 
 
-def _read_studio_conf() -> dict[str, Any]:
-    conf_path = get_bambu_studio_appdata_dir() / "BambuStudio.conf"
+def _read_studio_conf(appdata_override: Path | None = None) -> dict[str, Any]:
+    studio_root = appdata_override if appdata_override is not None else get_bambu_studio_appdata_dir()
+    conf_path = studio_root / "BambuStudio.conf"
     if not conf_path.is_file():
         return {}
     try:
@@ -66,6 +67,58 @@ def _read_studio_conf() -> dict[str, Any]:
     except Exception as exc:
         logger.debug("Failed to parse BambuStudio.conf: %s", exc)
         return {}
+
+
+def detect_bambu_studio_preset_version(appdata_override: Path | None = None) -> str:
+    """Dynamically detect installed Bambu Studio version from `BBL.json` / `BambuStudio.conf`
+    so `BambuStudio.dll` 2.09+ never rejects user presets with `version mismatch with app version`.
+    """
+    studio_root = appdata_override if appdata_override is not None else get_bambu_studio_appdata_dir()
+    found_versions: list[tuple[tuple[int, ...], str]] = []
+
+    def _consider(raw_ver: Any) -> None:
+        v_str = str(raw_ver or "").strip()
+        if not re.match(r"^\d+\.\d+\.\d+\.\d+$", v_str):
+            return
+        try:
+            parts = tuple(int(x) for x in v_str.split("."))
+            if parts[0] >= 1:
+                found_versions.append((parts, v_str))
+        except ValueError:
+            pass
+
+    # 1. Check BambuStudio.conf `app.version` (exact running app version, e.g. "02.09.02.62")
+    conf = _read_studio_conf(appdata_override=appdata_override)
+    app_block = conf.get("app")
+    if isinstance(app_block, dict):
+        _consider(app_block.get("version"))
+    _consider(conf.get("version"))
+
+    # 2. Check `%APPDATA%\BambuStudio\system\BBL.json` and installed `resources\profiles\BBL.json`
+    bbl_candidates: list[Path] = [studio_root / "system" / "BBL.json"]
+    if appdata_override is None:
+        bbl_candidates.extend(
+            [
+                Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL.json"),
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Bambu Studio" / "resources" / "profiles" / "BBL.json",
+                Path(r"C:\Program Files (x86)\Bambu Studio\resources\profiles\BBL.json"),
+            ]
+        )
+    for bbl_p in bbl_candidates:
+        if bbl_p.is_file():
+            try:
+                raw = bbl_p.read_text(encoding="utf-8", errors="ignore").lstrip()
+                if raw:
+                    data, _ = json.JSONDecoder().raw_decode(raw)
+                    if isinstance(data, dict):
+                        _consider(data.get("version"))
+            except Exception:
+                continue
+
+    if found_versions:
+        found_versions.sort(key=lambda item: item[0], reverse=True)
+        return found_versions[0][1]
+    return "02.09.00.89"
 
 
 def _parse_flush_matrix(raw_matrix: str | None, colors_csv: str | None) -> list[list[float]]:
@@ -296,8 +349,11 @@ def launch_bambu_studio(project_path: str | None = None) -> dict[str, Any]:
         return {"ok": False, "error": "Nie znaleziono zainstalowanego programu Bambu Studio."}
     args = [str(exe)]
     if project_path:
-        p = Path(project_path).resolve()
-        if not p.is_file() or p.suffix.lower() not in STUDIO_OPEN_EXTS:
+        raw_p = str(project_path).strip()
+        if any(ch in raw_p for ch in ("\x00", "\r", "\n")):
+            return {"ok": False, "error": "Nieprawidłowe znaki w ścieżce projektu."}
+        p = Path(raw_p).resolve()
+        if p.name.startswith("-") or not p.is_file() or p.suffix.lower() not in STUDIO_OPEN_EXTS:
             return {"ok": False, "error": f"Plik modelu nie istnieje lub ma nieobsługiwane rozszerzenie: {project_path}"}
         args.append(str(p))
     try:
@@ -327,8 +383,11 @@ def launch_bambu_studio_smart_plate(
 
     valid: list[Path] = []
     for fp in file_paths:
-        p = Path(fp).resolve()
-        if p.is_file() and p.suffix.lower() in STUDIO_OPEN_EXTS:
+        raw_fp = str(fp or "").strip()
+        if not raw_fp or any(ch in raw_fp for ch in ("\x00", "\r", "\n")):
+            continue
+        p = Path(raw_fp).resolve()
+        if not p.name.startswith("-") and p.is_file() and p.suffix.lower() in STUDIO_OPEN_EXTS:
             valid.append(p)
 
     if not valid:
@@ -422,11 +481,11 @@ def _load_system_filament_index() -> dict[str, dict[str, Any]]:
 _FALLBACK_FILAMENT_BASE_CODES: dict[tuple[bool, str], tuple[str, str, str]] = {
     # (is_bambu_brand, material) -> (default_preset_prefix, filament_id, parent_setting_base_id)
     (True, "PLA"): ("Bambu PLA Basic", "GFA00", "GFSA00_02"),
-    (False, "PLA"): ("Generic PLA", "GFSL99", "GFSL99_02"),
+    (False, "PLA"): ("Generic PLA", "GFL99", "GFSL99_02"),
     (True, "PETG"): ("Bambu PETG HF", "GFG02", "GFSG02_06"),
-    (False, "PETG"): ("Generic PETG", "GFSG99", "GFSG99_02"),
+    (False, "PETG"): ("Generic PETG", "GFG99", "GFSG99_02"),
     (True, "TPU"): ("Bambu TPU 95A", "GFU01", "GFSU01_00"),
-    (False, "TPU"): ("Generic TPU", "GFSU99", "GFSU99_02"),
+    (False, "TPU"): ("Generic TPU", "GFU99", "GFSU99_02"),
     (True, "ABS"): ("Bambu ABS", "GFB00", "GFSB00_00"),
     (False, "ABS"): ("Generic ABS", "GFB99", "GFSB99_00"),
     (True, "ASA"): ("Bambu ASA", "GFB01", "GFSB01_00"),
@@ -435,7 +494,7 @@ _FALLBACK_FILAMENT_BASE_CODES: dict[tuple[bool, str], tuple[str, str, str]] = {
     (False, "PC"): ("Generic PC", "GFC99", "GFSC99_00"),
     (True, "PA"): ("Bambu PAHT-CF", "GFN04", "GFSN04_00"),
     (False, "PA"): ("Generic PA", "GFN99", "GFSN99_00"),
-    (True, "PVA"): ("Bambu Support For PLA", "GFS00", "GFSS00_00"),
+    (True, "PVA"): ("Bambu Support For PLA", "GFS02", "GFSS02_00"),
     (False, "PVA"): ("Generic PVA", "GFS99", "GFSS99_00"),
 }
 
@@ -482,7 +541,7 @@ def detect_bambu_studio_user_targets(
     """Detect `(uid_str, filament_dir, account_dir)` targets under `%APPDATA%\\BambuStudio\\user\\`."""
     studio_root = appdata_override if appdata_override is not None else get_bambu_studio_appdata_dir()
     user_root = studio_root / "user"
-    conf = _read_studio_conf() if appdata_override is None else {}
+    conf = _read_studio_conf(appdata_override=appdata_override)
     conf_uid = str(((conf.get("user_info") or {}).get("uid") if isinstance(conf.get("user_info"), dict) else "") or "").strip()
 
     seen_fdirs: set[str] = set()
@@ -505,7 +564,7 @@ def detect_bambu_studio_user_targets(
         _add_uid(conf_uid)
 
     if user_root.is_dir():
-        # Prioritize real numeric Bambu account folders (e.g. 3625213121) first!
+        # Prioritize real numeric Bambu account folders (e.g. 1234567890) first!
         subs = sorted(
             [s for s in user_root.iterdir() if s.is_dir()],
             key=lambda p: (0 if p.name.isdigit() else (1 if p.name.lower() == "default" else 2), p.name),
@@ -617,8 +676,9 @@ def export_spools_to_bambu_studio_presets(
     """
     targets = detect_bambu_studio_user_targets(bambu_uid=bambu_uid, appdata_override=appdata_override)
     sys_index = _load_system_filament_index()
+    preset_version = detect_bambu_studio_preset_version(appdata_override=appdata_override)
 
-    conf = _read_studio_conf() if appdata_override is None else {}
+    conf = _read_studio_conf(appdata_override=appdata_override)
     cali_map: dict[str, str] = {}
     for cal in (conf.get("calis") or []):
         if isinstance(cal, dict) and cal.get("flow_ratio"):
@@ -673,14 +733,17 @@ def export_spools_to_bambu_studio_presets(
         sid = int(sp["id"])
         raw_mat = str(sp.get("material") or "PLA").strip()
         mat = _normalize_studio_material(raw_mat)
-        brand = str(sp.get("brand") or "Generic").strip() or "Generic"
+        raw_brand = re.sub(r"[\x00-\x1f]+", " ", str(sp.get("brand") or "Generic")).strip() or "Generic"
+        brand = raw_brand[:36].strip() or "Generic"
         is_bambu = "bambu" in brand.lower()
-        col_name = str(sp.get("color_name") or "Kolor").strip() or "Kolor"
+        raw_col_name = re.sub(r"[\x00-\x1f]+", " ", str(sp.get("color_name") or "Kolor")).strip() or "Kolor"
+        col_name = raw_col_name[:40].strip() or "Kolor"
         rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
 
         grams_tag = f" [{rem_g}g]" if include_grams_in_name else ""
-        profile_name = f"BambuSpool #{sid} {brand} {mat} {col_name}{grams_tag}".strip()
-        safe_stem = re.sub(r'[<>:"/\\|?*]', "_", profile_name)
+        base_label = f"BambuSpool #{sid} {brand} {mat} {col_name}"[:96].rstrip()
+        profile_name = f"{base_label}{grams_tag}".strip()
+        safe_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", profile_name)[:110].rstrip(". ") or f"BambuSpool #{sid}"
 
         inherits_name, setting_base_code, parent_base_id, compat_printers = _resolve_parent_filament_preset(
             mat_family=mat,
@@ -708,7 +771,7 @@ def export_spools_to_bambu_studio_presets(
         preset_data: dict[str, Any] = {
             "type": "filament",
             "name": profile_name,
-            "version": "2.0.0.0",
+            "version": preset_version,
             "from": "User",
             "instantiation": "true",
             "filament_settings_id": [profile_name],
@@ -729,7 +792,7 @@ def export_spools_to_bambu_studio_presets(
             # `user\default\filament\*.info` requires empty `user_id = `, while numeric account folders get `uid_str`
             eff_uid = uid_str if uid_str.isdigit() else ""
             info_text = (
-                "sync_info = \n"
+                "sync_info = create\n"
                 f"user_id = {eff_uid}\n"
                 f"setting_id = {user_setting_id}\n"
                 f"base_id = {parent_base_id}\n"
@@ -771,11 +834,15 @@ def export_spools_to_bambu_studio_presets(
 
     inventory_paths: list[str] = []
     try:
-        ensure_dirs()
-        local_snap = TEMP_DIR.parent / "studio_synced_spools.json"
+        if appdata_override is not None:
+            local_snap = appdata_override / "studio_synced_spools.json"
+        else:
+            ensure_dirs()
+            local_snap = TEMP_DIR.parent / "studio_synced_spools.json"
         inv_payload = {
             "app": "BambuSpool Ultimate",
             "version": "7.0.0",
+            "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),
             "spools": inventory_records,
@@ -787,6 +854,7 @@ def export_spools_to_bambu_studio_presets(
 
     return {
         "ok": True,
+        "preset_version": preset_version,
         "exported_count": exported,
         "removed_orphans": removed_orphans,
         "synced_at": now_iso,
@@ -804,11 +872,30 @@ def analyze_uploaded_3mf_bytes(
     energy_rate_kwh: float = 1.15,
     avg_watts: float = 95.0,
 ) -> dict[str, Any]:
+    import zipfile
+
+    if not content or len(content) < 64 or content[:2] != b"PK":
+        raise ValueError("Przesłany plik nie jest prawidłowym archiwum .3mf (uszkodzony nagłówek ZIP).")
     ensure_dirs()
-    safe_name = Path(filename or "projekt.3mf").name
-    tmp_path = TEMP_DIR / f"upload_{safe_name}"
+    raw_leaf = Path(filename or "projekt.3mf").name
+    safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", raw_leaf) or "projekt.3mf"
+    if not safe_name.lower().endswith(".3mf"):
+        safe_name += ".3mf"
+    tmp_path = TEMP_DIR / f"upload_{os.getpid()}_{int(time.time() * 1000) % 1000000}_{safe_name}"
     tmp_path.write_bytes(content)
     try:
+        try:
+            with zipfile.ZipFile(tmp_path, "r") as zf:
+                names = zf.namelist()
+                has_3mf_struct = any(
+                    n.lower().endswith((".model", ".gcode", "slice_info.config", "project_settings.config"))
+                    for n in names
+                )
+                if not has_3mf_struct:
+                    raise ValueError("Archiwum nie zawiera geometrii ani metadanych projektu .3mf.")
+        except zipfile.BadZipFile as zexc:
+            raise ValueError(f"Uszkodzone archiwum .3mf: {zexc}") from zexc
+
         res = inspect_3mf_with_spools(
             tmp_path,
             spools,

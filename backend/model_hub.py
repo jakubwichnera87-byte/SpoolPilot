@@ -1858,6 +1858,49 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
     }
 
 
+def _is_safe_public_http_url(raw_url: str) -> tuple[bool, str]:
+    """Validate HTTP(S) scheme and block SSRF to loopback, link-local, RFC1918 private, or local files."""
+    import ipaddress
+    import socket as _sock
+
+    if not raw_url or any(ch in raw_url for ch in ("\r", "\n", "\x00")):
+        return False, "Nieprawidłowy adres URL."
+    p = urlparse(raw_url.strip())
+    if p.scheme.lower() not in ("http", "https") or not p.hostname:
+        return False, "Dozwolone są wyłącznie publiczne adresy http:// oraz https://."
+    host = p.hostname.strip().lower()
+    if host in ("localhost", "0.0.0.0") or host.endswith((".local", ".lan", ".internal")):
+        return False, "Zablokowano adres lokalny / wewnętrzny (ochrona SSRF)."
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if (
+            ip_obj.is_loopback
+            or ip_obj.is_private
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+            or ip_obj.is_reserved
+        ):
+            return False, "Zablokowano prywatny lub lokalny adres IP (ochrona SSRF)."
+    except ValueError:
+        try:
+            infos = _sock.getaddrinfo(host, p.port or (443 if p.scheme.lower() == "https" else 80))
+            for fam, _st, _pr, _cn, sockaddr in infos:
+                if fam in (_sock.AF_INET, _sock.AF_INET6):
+                    ip_r = ipaddress.ip_address(sockaddr[0])
+                    if (
+                        ip_r.is_loopback
+                        or ip_r.is_private
+                        or ip_r.is_link_local
+                        or ip_r.is_multicast
+                        or ip_r.is_unspecified
+                    ):
+                        return False, "Domena wskazuje na adres wewnętrzny / lokalny (ochrona SSRF)."
+        except Exception:
+            pass
+    return True, ""
+
+
 async def download_direct_3d_url(
     url: str,
     filename_hint: str = "",
@@ -1871,28 +1914,47 @@ async def download_direct_3d_url(
     saves into `model_library`, and optionally launches on a Smart Plate in Bambu Studio!
     """
     ensure_dirs()
-    clean_url = url.strip()
+    clean_url = (url or "").strip()
+    ok_url, url_err = _is_safe_public_http_url(clean_url)
+    if not ok_url:
+        return {"ok": False, "error": url_err}
+
     gh_blob = re.match(r"^https?://github\.com/([^/]+/[^/]+)/blob/(.+)$", clean_url, re.IGNORECASE)
     if gh_blob:
         clean_url = f"https://raw.githubusercontent.com/{gh_blob.group(1)}/{gh_blob.group(2)}"
 
     parsed_u = urlparse(clean_url)
     guessed_name = Path(unquote(parsed_u.path)).name or filename_hint or "model_pobrany.stl"
-    safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", guessed_name)
+    safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", guessed_name).lstrip(".") or "model_pobrany.stl"
 
     headers = {
         "User-Agent": _BROWSER_UA,
         "Accept": "*/*",
     }
-    async with httpx.AsyncClient(timeout=40.0, follow_redirects=True, headers=headers) as client:
-        resp = await client.get(clean_url)
-        resp.raise_for_status()
-        cd = resp.headers.get("content-disposition") or ""
-        m_cd = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', cd, re.IGNORECASE)
-        if m_cd:
-            safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", unquote(m_cd.group(1).strip()))
-
-        content = resp.content
+    max_dl_bytes = 150 * 1024 * 1024
+    try:
+        async with httpx.AsyncClient(timeout=40.0, follow_redirects=True, headers=headers) as client:
+            async with client.stream("GET", clean_url) as resp:
+                ok_fin, fin_err = _is_safe_public_http_url(str(resp.url))
+                if not ok_fin:
+                    return {"ok": False, "error": fin_err}
+                resp.raise_for_status()
+                cd = resp.headers.get("content-disposition") or ""
+                m_cd = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', cd, re.IGNORECASE)
+                if m_cd:
+                    cand_cd = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(unquote(m_cd.group(1).strip())).name).lstrip(".")
+                    if cand_cd:
+                        safe_name = cand_cd
+                chunks: list[bytes] = []
+                total_read = 0
+                async for chunk in resp.aiter_bytes(65536):
+                    total_read += len(chunk)
+                    if total_read > max_dl_bytes:
+                        return {"ok": False, "error": "Przekroczono maksymalny dozwolony rozmiar pobieranego pliku (150 MB)."}
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+    except Exception as exc:
+        return {"ok": False, "error": f"Nie udało się pobrać pliku z podanego adresu URL: {exc}"}
 
     if Path(safe_name).suffix.lower() not in (SUPPORTED_3D_EXTS | {".zip"}):
         if content[:2] == b"PK":

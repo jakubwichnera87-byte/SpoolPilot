@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS spools (
     notes TEXT,
     archived INTEGER DEFAULT 0,
     bambuddy_spool_id INTEGER,
+    cloud_spool_id INTEGER,
     last_used_at TEXT,
     last_dried_at TEXT,
     last_dried_temp INTEGER,
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS spools (
 
 CREATE INDEX IF NOT EXISTS idx_spools_tray_uuid ON spools(tray_uuid);
 CREATE INDEX IF NOT EXISTS idx_spools_tag_uid ON spools(tag_uid);
+CREATE INDEX IF NOT EXISTS idx_spools_cloud_id ON spools(cloud_spool_id);
 
 CREATE TABLE IF NOT EXISTS slot_assignments (
     printer_id INTEGER NOT NULL,
@@ -378,6 +380,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("updated_at", "TEXT"),
     ],
     "spools": [
+        ("cloud_spool_id", "INTEGER"),
         ("last_dried_at", "TEXT"),
         ("last_dried_temp", "INTEGER"),
         ("last_dried_hours", "REAL"),

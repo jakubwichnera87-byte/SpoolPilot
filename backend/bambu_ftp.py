@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import ftplib
 import logging
+import posixpath
+import re
 import socket
 import ssl
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +27,22 @@ _ftp_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bambuspool-ftp
 _working_skip_ssl_cache: dict[str, bool] = {}
 
 SEARCH_DIRS = ("/", "/cache/", "/model/", "/data/")
+ALLOWED_LIST_FOLDERS = {"all", "timelapse", "/", "/cache", "/model", "/data"}
+
+
+def sanitize_sdcard_remote_path(raw_path: str) -> str | None:
+    """Validate and normalize an SD card path against traversal, backslashes, and FTP CRLF injection."""
+    if not raw_path or not isinstance(raw_path, str):
+        return None
+    if any(ch in raw_path for ch in ("\r", "\n", "\x00", "\\")):
+        return None
+    s = raw_path.strip()
+    if not s.startswith("/") or ".." in s.split("/"):
+        return None
+    norm = posixpath.normpath(s)
+    if not norm.startswith("/") or norm in ("/", "/.", "/..") or ".." in norm.split("/"):
+        return None
+    return norm
 
 
 class ImplicitBambuFTPS(FTP_TLS):
@@ -347,12 +365,16 @@ async def download_print_3mf(
 async def list_sdcard_files(ip_address: str, access_code: str, folder: str = "all") -> list[dict[str, Any]]:
     if not ip_address or not access_code:
         return []
+    clean_folder = (folder or "all").strip()
+    if clean_folder not in ALLOWED_LIST_FOLDERS:
+        return []
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_ftp_pool, _list_sdcard_sync, ip_address, access_code, folder)
+    return await loop.run_in_executor(_ftp_pool, _list_sdcard_sync, ip_address, access_code, clean_folder)
 
 
 async def download_sdcard_file(ip_address: str, access_code: str, remote_path: str, dest_file: Path) -> bool:
-    if not ip_address or not access_code or not remote_path.startswith("/"):
+    safe_remote = sanitize_sdcard_remote_path(remote_path)
+    if not ip_address or not access_code or not safe_remote:
         return False
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_ftp_pool, _download_arbitrary_sync, ip_address, access_code, remote_path, dest_file)
+    return await loop.run_in_executor(_ftp_pool, _download_arbitrary_sync, ip_address, access_code, safe_remote, dest_file)

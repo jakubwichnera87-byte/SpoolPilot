@@ -37,18 +37,20 @@ from .bambu_cloud import (
     EXTERNAL_SLOT_ID,
     get_bound_devices,
     get_cloud_slicer_settings,
+    get_last_filament_manager_sync_info,
     get_last_sync_info,
     hex6,
     login_request,
     normalize_rgba,
     parse_iso,
     refresh_printer_access_code_from_cloud,
+    sync_cloud_filament_manager,
     sync_cloud_tasks,
     validate_and_get_uid,
     verify_email_code,
     verify_totp_code,
 )
-from .bambu_ftp import download_sdcard_file, list_sdcard_files
+from .bambu_ftp import ALLOWED_LIST_FOLDERS, download_sdcard_file, list_sdcard_files, sanitize_sdcard_remote_path
 from .bambu_hardware import (
     AMS_TYPES,
     EXTERNAL_AMS_ID_2,
@@ -142,7 +144,10 @@ _studio_sync_lock = asyncio.Lock()
 
 
 async def _run_studio_filament_sync(force: bool = False) -> dict[str, Any]:
-    """Synchronizes active BambuSpool spools into Bambu Studio 2.07–2.09 user filament presets + inventory JSON."""
+    """Synchronizes active BambuSpool spools into:
+    1) Bambu Studio 2.07–2.09 local user filament presets (`user/<uid>/filament/*.json + .info`), AND
+    2) Official Bambu Cloud Filament Manager (`PUT/POST /v1/design-user-service/my/filament/v2`) for AMS Lite & Bambu Handy!
+    """
     async with _studio_sync_lock:
         conn = await get_db()
         try:
@@ -152,6 +157,7 @@ async def _run_studio_filament_sync(force: bool = False) -> dict[str, Any]:
                 return {"ok": False, "skipped": True}
             uid = settings.get("bambu_cloud_uid")
             inc_grams = _bool_set(settings, "studio_weight_in_preset_name", True)
+            has_cloud_tok = bool((settings.get("bambu_cloud_token") or "").strip())
             cur_p = await conn.execute("SELECT model FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
             pr = await cur_p.fetchone()
             active_spec = get_printer_spec(pr["model"] if pr else "A1 Mini")
@@ -159,16 +165,30 @@ async def _run_studio_filament_sync(force: bool = False) -> dict[str, Any]:
             await conn.close()
 
         loop = asyncio.get_running_loop()
-        res = await loop.run_in_executor(
-            None,
-            lambda: export_spools_to_bambu_studio_presets(
-                all_spools,
-                bambu_uid=uid,
-                printer_spec=active_spec,
-                include_grams_in_name=inc_grams,
-            ),
-        )
-        if res.get("ok"):
+        try:
+            res = await loop.run_in_executor(
+                None,
+                lambda: export_spools_to_bambu_studio_presets(
+                    all_spools,
+                    bambu_uid=uid,
+                    printer_spec=active_spec,
+                    include_grams_in_name=inc_grams,
+                ),
+            )
+        except Exception as exc:
+            logger.warning("Local Bambu Studio preset export error: %s", exc)
+            res = {"ok": False, "error": str(exc), "exported_count": 0}
+
+        cloud_fm_res: dict[str, Any] = {"ok": False, "skipped": True, "reason": "no_token"}
+        if has_cloud_tok:
+            try:
+                cloud_fm_res = await sync_cloud_filament_manager(force=force)
+            except Exception as exc:
+                logger.debug("Cloud Filament Manager sync error inside Studio sync: %s", exc)
+                cloud_fm_res = {"ok": False, "error": str(exc)}
+        res["cloud_filament_manager"] = cloud_fm_res
+
+        if res.get("ok") or cloud_fm_res.get("ok"):
             conn2 = await get_db()
             try:
                 synced_at = str(res.get("synced_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
@@ -199,43 +219,52 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
     last_reminder_check = 0.0
     last_studio_sync_mono = 0.0
     while not stop_ev.is_set():
-        conn = await get_db()
+        interval = 60
         try:
-            settings = await get_all_settings(conn)
-            enabled = (settings.get("cloud_sync_enabled") or "true").lower() == "true"
-            interval = max(20, int(float(settings.get("cloud_sync_interval_sec") or 60)))
-            has_token = bool(settings.get("bambu_cloud_token"))
-            studio_auto = (settings.get("studio_auto_sync_spools") or "true").lower() == "true"
-            studio_interval_sec = max(60.0, float(settings.get("studio_sync_interval_min") or 15.0) * 60.0)
-            backup_auto = (settings.get("backup_auto_enabled") or "true").lower() == "true"
-            backup_interval_h = max(1.0, float(settings.get("backup_interval_hours") or 24.0))
-            last_bkp_iso = settings.get("last_backup_at") or ""
-        finally:
-            await conn.close()
-
-        if enabled and has_token:
-            await sync_cloud_tasks(broadcast_cb=lambda: hub.broadcast("refresh"))
-
-        now_m = asyncio.get_running_loop().time()
-        if studio_auto and (last_studio_sync_mono == 0.0 or (now_m - last_studio_sync_mono >= studio_interval_sec)):
-            last_studio_sync_mono = now_m
+            conn = await get_db()
             try:
-                await _run_studio_filament_sync(force=False)
-            except Exception as exc:
-                logger.debug("Periodic Studio filament sync error: %s", exc)
+                settings = await get_all_settings(conn)
+                enabled = (settings.get("cloud_sync_enabled") or "true").lower() == "true"
+                interval = max(20, int(float(settings.get("cloud_sync_interval_sec") or 60)))
+                has_token = bool(settings.get("bambu_cloud_token"))
+                studio_auto = (settings.get("studio_auto_sync_spools") or "true").lower() == "true"
+                studio_interval_sec = max(60.0, float(settings.get("studio_sync_interval_min") or 15.0) * 60.0)
+                backup_auto = (settings.get("backup_auto_enabled") or "true").lower() == "true"
+                backup_interval_h = max(1.0, float(settings.get("backup_interval_hours") or 24.0))
+                last_bkp_iso = settings.get("last_backup_at") or ""
+            finally:
+                await conn.close()
 
-        if backup_auto:
-            dt_bkp = parse_iso(last_bkp_iso)
-            due_bkp = dt_bkp is None or ((datetime.now(timezone.utc) - dt_bkp).total_seconds() >= backup_interval_h * 3600.0)
-            if due_bkp:
+            if enabled and has_token:
+                await sync_cloud_tasks(
+                    broadcast_cb=lambda: hub.broadcast("refresh"),
+                    on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
+                )
+
+            now_m = asyncio.get_running_loop().time()
+            if studio_auto and (last_studio_sync_mono == 0.0 or (now_m - last_studio_sync_mono >= studio_interval_sec)):
+                last_studio_sync_mono = now_m
                 try:
-                    await run_backup_now()
+                    await _run_studio_filament_sync(force=False)
                 except Exception as exc:
-                    logger.debug("Scheduled auto-backup error: %s", exc)
+                    logger.debug("Periodic Studio filament sync error: %s", exc)
 
-        if now_m - last_reminder_check > 1800.0:
-            last_reminder_check = now_m
-            await check_daily_drying_reminders(broadcast_ws_cb=hub.broadcast_raw)
+            if backup_auto:
+                dt_bkp = parse_iso(last_bkp_iso)
+                due_bkp = dt_bkp is None or ((datetime.now(timezone.utc) - dt_bkp).total_seconds() >= backup_interval_h * 3600.0)
+                if due_bkp:
+                    try:
+                        await run_backup_now()
+                    except Exception as exc:
+                        logger.debug("Scheduled auto-backup error: %s", exc)
+
+            if now_m - last_reminder_check > 1800.0:
+                last_reminder_check = now_m
+                await check_daily_drying_reminders(broadcast_ws_cb=hub.broadcast_raw)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Background cloud/reminders loop error: %s", exc)
 
         try:
             await asyncio.wait_for(stop_ev.wait(), timeout=float(interval))
@@ -801,6 +830,7 @@ def _serialize_spool(
         "is_rfid": bool(row["is_rfid"]),
         "tag_uid": row["tag_uid"],
         "tray_uuid": row["tray_uuid"],
+        "cloud_spool_id": int(row["cloud_spool_id"]) if ("cloud_spool_id" in row.keys() and row["cloud_spool_id"] is not None) else None,
         "notes": row["notes"] or "",
         "archived": bool(row["archived"]),
         "last_used_at": row["last_used_at"],
@@ -1648,23 +1678,34 @@ async def get_catalogs():
 
 @app.get("/api/sdcard/files")
 async def get_sdcard_files(folder: str = "all"):
+    clean_folder = (folder or "all").strip()
+    if clean_folder not in ALLOWED_LIST_FOLDERS:
+        raise HTTPException(status_code=400, detail="Nieprawidłowy katalog karty SD")
     ip, code, _ = await _get_active_printer_creds()
     if not ip or not code:
         raise HTTPException(status_code=400, detail="Brak skonfigurowanej drukarki")
-    files = await list_sdcard_files(ip, code, folder=folder)
+    files = await list_sdcard_files(ip, code, folder=clean_folder)
     return {"files": files}
 
 
 @app.get("/api/sdcard/download")
 async def download_from_sdcard(path: str):
-    if not path.startswith("/") or ".." in path:
+    import re as _re
+
+    safe_remote = sanitize_sdcard_remote_path(path)
+    if not safe_remote:
         raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka pliku")
+    safe_name = _re.sub(r"[^A-Za-z0-9._ -]", "_", Path(safe_remote).name).lstrip(".")
+    if not safe_name or safe_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="Nieprawidłowa nazwa pliku")
+    ensure_dirs()
+    dest = (TEMP_DIR / f"sd_{safe_name}").resolve()
+    if TEMP_DIR.resolve() not in dest.parents:
+        raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka docelowa")
     ip, code, _ = await _get_active_printer_creds()
     if not ip or not code:
         raise HTTPException(status_code=400, detail="Brak skonfigurowanej drukarki")
-    safe_name = Path(path).name
-    dest = TEMP_DIR / f"sd_{safe_name}"
-    ok = await download_sdcard_file(ip, code, path, dest)
+    ok = await download_sdcard_file(ip, code, safe_remote, dest)
     if not ok or not dest.is_file():
         raise HTTPException(status_code=404, detail="Nie udało się pobrać pliku z karty SD drukarki")
     return FileResponse(dest, filename=safe_name)
@@ -2449,13 +2490,21 @@ async def send_test_notification():
 
 @app.post("/api/cloud/sync")
 async def trigger_cloud_sync():
-    return await sync_cloud_tasks(broadcast_cb=lambda: hub.broadcast("refresh"), full_history=False)
+    return await sync_cloud_tasks(
+        broadcast_cb=lambda: hub.broadcast("refresh"),
+        full_history=False,
+        on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
+    )
 
 
 @app.post("/api/cloud/import-full-history")
 async def trigger_full_cloud_history_import():
     """Paginate through ALL Bambu Cloud tasks (all pages), importing rich metadata & S3 covers."""
-    return await sync_cloud_tasks(broadcast_cb=lambda: hub.broadcast("refresh"), full_history=True)
+    return await sync_cloud_tasks(
+        broadcast_cb=lambda: hub.broadcast("refresh"),
+        full_history=True,
+        on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
+    )
 
 
 @app.get("/api/cloud/slicer-settings")
@@ -2530,6 +2579,7 @@ async def studio_filament_sync_status():
         "last_studio_sync_count": last_cnt,
         "last_studio_filament_sync_count": last_cnt,
         "target_folders": [str(f_dir) for _, f_dir, _ in targets],
+        "cloud_filament_manager": get_last_filament_manager_sync_info(),
     }
 
 
@@ -2544,8 +2594,10 @@ async def studio_open(payload: StudioOpenRequest):
 @app.post("/api/studio/analyze-3mf")
 async def studio_analyze_3mf(file: UploadFile = File(...)):
     content = await file.read()
-    if not content or len(content) < 100:
+    if not content or len(content) < 64:
         raise HTTPException(status_code=400, detail="Pusty lub uszkodzony plik .3mf")
+    if len(content) > 120 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Plik .3mf przekracza dozwolony limit 120 MB")
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -2557,23 +2609,28 @@ async def studio_analyze_3mf(file: UploadFile = File(...)):
     finally:
         await conn.close()
 
-    return await asyncio.get_running_loop().run_in_executor(
-        None,
-        analyze_uploaded_3mf_bytes,
-        content,
-        file.filename or "projekt.3mf",
-        spools,
-        default_cost_kg,
-        energy_rate,
-        avg_watts,
-    )
+    try:
+        return await asyncio.get_running_loop().run_in_executor(
+            None,
+            analyze_uploaded_3mf_bytes,
+            content,
+            file.filename or "projekt.3mf",
+            spools,
+            default_cost_kg,
+            energy_rate,
+            avg_watts,
+        )
+    except ValueError as vexc:
+        raise HTTPException(status_code=400, detail=str(vexc)) from vexc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Nie udało się przeanalizować pliku .3mf: {exc}") from exc
 
 
 # --- Standalone Mobile APK Sync & Installers Download Routes ---
 
 
 class MobilePendingOp(BaseModel):
-    kind: str  # "dry" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_delete" | "dry_snooze" | "queue_del"
+    kind: str  # "dry" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del"
     spool_id: int = 0
     maint_id: int | None = None
     queue_id: int | None = None
@@ -2585,7 +2642,11 @@ class MobilePendingOp(BaseModel):
     ams_id: int | None = None
     slot_id: int | None = None
     notes: str | None = None
+    permanent: bool = False
     spool_data: dict[str, Any] | None = None
+    bookmark_data: dict[str, Any] | None = None
+    platform: str | None = None
+    external_id: str | None = None
 
 
 class MobileSyncOpsPayload(BaseModel):
@@ -2594,7 +2655,7 @@ class MobileSyncOpsPayload(BaseModel):
 
 @app.post("/api/mobile/sync-ops")
 async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
-    """Applies drying, weighing, slot, spool CRUD, queue, and maintenance actions recorded on the phone."""
+    """Applies drying, weighing, slot, spool CRUD, bookmark, queue, and maintenance actions recorded on the phone."""
     applied = 0
     for op in payload.ops:
         try:
@@ -2603,6 +2664,9 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
                     op.spool_id,
                     SpoolDryRequest(duration_hours=float(op.duration_hours), temp_c=int(op.temp_c or 55), notes="Zapisano z telefonu Android"),
                 )
+                applied += 1
+            elif op.kind == "dry_snooze" and op.spool_id:
+                await snooze_spool_drying(op.spool_id, SpoolSnoozeDryingRequest(days=max(1, int(op.snooze_days or 3))))
                 applied += 1
             elif op.kind == "weigh" and op.measured_gross_g is not None and op.spool_id:
                 await weigh_spool(
@@ -2630,6 +2694,21 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
             elif op.kind == "spool_update" and op.spool_id and isinstance(op.spool_data, dict):
                 await update_spool(op.spool_id, SpoolUpdate(**{k: v for k, v in op.spool_data.items() if k in SpoolUpdate.model_fields}))
                 applied += 1
+            elif op.kind == "spool_delete" and op.spool_id:
+                await delete_spool(op.spool_id, permanent=bool(op.permanent))
+                applied += 1
+            elif op.kind == "bookmark_add" and isinstance(op.bookmark_data, dict):
+                await save_model_bookmark(
+                    ModelBookmarkPayload(**{k: v for k, v in op.bookmark_data.items() if k in ModelBookmarkPayload.model_fields})
+                )
+                applied += 1
+            elif op.kind == "bookmark_del":
+                bm = op.bookmark_data if isinstance(op.bookmark_data, dict) else {}
+                plat_v = str(op.platform or bm.get("platform") or "").strip()
+                ext_v = str(op.external_id or bm.get("external_id") or bm.get("id") or "").strip()
+                if ext_v:
+                    await delete_model_bookmark(ext_v, platform=plat_v, model_id=ext_v)
+                    applied += 1
             elif op.kind == "queue_del" and op.queue_id:
                 await delete_from_print_queue(int(op.queue_id))
                 applied += 1

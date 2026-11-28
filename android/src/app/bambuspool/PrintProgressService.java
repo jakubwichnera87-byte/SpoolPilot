@@ -101,6 +101,33 @@ public class PrintProgressService extends Service {
         return svc.publishRequest(serialNum, payloadJson);
     }
 
+    public static boolean requestPushAllStatic() {
+        PrintProgressService svc = instance;
+        if (svc == null || !svc.running || svc.serial.isEmpty()) return false;
+        return svc.publishRequest(svc.serial, "{\"pushing\":{\"sequence_id\":\"9\",\"command\":\"pushall\"}}");
+    }
+
+    public static void dismissFromNotificationStatic(Context ctx) {
+        PrintProgressService svc = instance;
+        if (svc != null) {
+            svc.previewForced = false;
+            svc.bedCooldownArmed = false;
+            if (uiListener == null) {
+                svc.stopMqttLoop();
+                try { svc.stopForeground(true); } catch (Exception ignored) {}
+                try { svc.stopSelf(); } catch (Exception ignored) {}
+            } else {
+                svc.refreshLockScreenNotification(true);
+            }
+        }
+        if (ctx != null && uiListener == null) {
+            try {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(NOTIF_PROGRESS_ID);
+            } catch (Exception ignored) {}
+        }
+    }
+
     public static void clearFinishedStateStatic(Context ctx) {
         try {
             JSONObject snap = MqttHelper.loadLiveSnapshot(ctx);

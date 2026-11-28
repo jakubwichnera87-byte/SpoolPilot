@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -867,34 +868,56 @@ def _restore_db_sync(
         restored_media_files = 0
         zip_media_blobs: list[tuple[Path, bytes]] = []
         if magic[:2] == b"PK":
-            with zipfile.ZipFile(staged_input, "r") as zf:
-                names = zf.namelist()
-                db_member = next(
-                    (n for n in names if Path(n).name == "bambuspool.db"),
-                    next((n for n in names if n.lower().endswith((".db", ".sqlite"))), None),
-                )
-                if not db_member:
-                    return {"ok": False, "error": "Archiwum .zip nie zawiera bazy danych bambuspool.db."}
-                staged_db.write_bytes(zf.read(db_member))
-                if "manifest.json" in names:
-                    try:
-                        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                        expected_sha = manifest.get("db_sha256")
-                        if expected_sha and _sha256_file(staged_db) != expected_sha:
-                            return {"ok": False, "error": "Suma kontrolna SHA-256 bazy w archiwum jest nieprawidłowa!"}
-                    except Exception:
-                        pass
-                # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
-                data_root = live_db_path.parent
-                for mname in names:
-                    norm_m = mname.replace("\\", "/").lstrip("/")
-                    if norm_m.endswith("/"):
-                        continue
-                    for folder_prefix in ("thumbnails/", "photos/"):
-                        if norm_m.startswith(folder_prefix):
-                            leaf = Path(norm_m[len(folder_prefix):]).name
-                            if leaf and not leaf.startswith("."):
-                                zip_media_blobs.append((data_root / folder_prefix.rstrip("/") / leaf, zf.read(mname)))
+            try:
+                with zipfile.ZipFile(staged_input, "r") as zf:
+                    names = zf.namelist()
+                    # Explicit Zip Slip & traversal rejection on every archive entry
+                    for entry_name in names:
+                        norm_chk = entry_name.replace("\\", "/")
+                        if ".." in norm_chk.split("/") or norm_chk.startswith(("/", "~")) or ":" in norm_chk:
+                            return {
+                                "ok": False,
+                                "error": f"Zablokowano niebezpieczną ścieżkę w archiwum .zip (Zip Slip): {entry_name}",
+                            }
+
+                    db_member = next(
+                        (n for n in names if Path(n).name == "bambuspool.db"),
+                        next((n for n in names if n.lower().endswith((".db", ".sqlite"))), None),
+                    )
+                    if not db_member:
+                        return {"ok": False, "error": "Archiwum .zip nie zawiera bazy danych bambuspool.db."}
+                    db_info = zf.getinfo(db_member)
+                    if db_info.file_size <= 0 or db_info.file_size > 256 * 1024 * 1024:
+                        return {"ok": False, "error": "Nieprawidłowy rozmiar bazy danych wewnątrz archiwum .zip."}
+                    staged_db.write_bytes(zf.read(db_member))
+                    if "manifest.json" in names:
+                        try:
+                            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                            expected_sha = manifest.get("db_sha256")
+                            if expected_sha and _sha256_file(staged_db) != expected_sha:
+                                return {"ok": False, "error": "Suma kontrolna SHA-256 bazy w archiwum jest nieprawidłowa!"}
+                        except Exception:
+                            pass
+                    # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
+                    data_root = live_db_path.parent.resolve()
+                    allowed_media_roots = [(data_root / "thumbnails").resolve(), (data_root / "photos").resolve()]
+                    for mname in names:
+                        norm_m = mname.replace("\\", "/").lstrip("/")
+                        if norm_m.endswith("/"):
+                            continue
+                        for folder_prefix in ("thumbnails/", "photos/"):
+                            if norm_m.startswith(folder_prefix):
+                                sub_rel = norm_m[len(folder_prefix) :]
+                                if "/" in sub_rel or ".." in sub_rel:
+                                    continue
+                                leaf = Path(sub_rel).name
+                                minfo = zf.getinfo(mname)
+                                if leaf and not leaf.startswith(".") and 0 < minfo.file_size <= 25 * 1024 * 1024:
+                                    cand_dst = (data_root / folder_prefix.rstrip("/") / leaf).resolve()
+                                    if is_path_within_allowed_roots(cand_dst, allowed_media_roots):
+                                        zip_media_blobs.append((cand_dst, zf.read(mname)))
+            except (zipfile.BadZipFile, zlib.error, EOFError, KeyError) as zerr:
+                return {"ok": False, "error": f"Uszkodzone archiwum kopii zapasowej (.zip): {zerr}"}
         elif magic.startswith(b"SQLite format 3"):
             shutil.copy2(str(staged_input), str(staged_db))
         else:
@@ -1015,8 +1038,11 @@ def reveal_path_in_windows_explorer(raw_path: str, settings: dict[str, Any] | No
     """Safely reveals an existing file or folder inside BambuSpool's whitelisted directories in Windows Explorer."""
     if not raw_path or not str(raw_path).strip():
         return {"ok": False, "status_code": 400, "error": "Nie podano ścieżki pliku lub folderu."}
+    raw_str = str(raw_path).strip()
+    if any(ch in raw_str for ch in ("\x00", "\r", "\n")):
+        return {"ok": False, "status_code": 400, "error": "Nieprawidłowe znaki w ścieżce systemowej."}
 
-    p = Path(str(raw_path).strip())
+    p = Path(raw_str)
     try:
         rp = p.resolve()
     except Exception:

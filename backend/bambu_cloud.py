@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -57,15 +58,15 @@ def get_last_sync_info() -> dict[str, Any]:
 
 
 def _api_base(region: str = "global") -> str:
-    return "https://api.bambulab.cn" if region == "china" else "https://api.bambulab.com"
+    return "https://api.bambulab.cn" if str(region or "").strip().lower() in ("china", "cn") else "https://api.bambulab.com"
 
 
 def _web_base(region: str = "global") -> str:
-    return "https://bambulab.cn" if region == "china" else "https://bambulab.com"
+    return "https://bambulab.cn" if str(region or "").strip().lower() in ("china", "cn") else "https://bambulab.com"
 
 
 def get_cloud_mqtt_host(region: str = "global") -> str:
-    return "cn.mqtt.bambulab.com" if region == "china" else "us.mqtt.bambulab.com"
+    return "cn.mqtt.bambulab.com" if str(region or "").strip().lower() in ("china", "cn") else "us.mqtt.bambulab.com"
 
 
 def _headers(token: str | None = None) -> dict[str, str]:
@@ -577,6 +578,7 @@ async def sync_cloud_tasks(
     conn: aiosqlite.Connection | None = None,
     broadcast_cb: Callable[[], Any] | None = None,
     full_history: bool = False,
+    on_spools_deducted_cb: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Synchronize Bambu Cloud tasks.
 
@@ -588,12 +590,11 @@ async def sync_cloud_tasks(
     """
     async with _cloud_sync_lock:
         own_conn = False
-        if conn is None:
-            conn = await get_db()
-            own_conn = True
-
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         try:
+            if conn is None:
+                conn = await get_db()
+                own_conn = True
             settings = await get_all_settings(conn)
             token = settings.get("bambu_cloud_token") or ""
             if not token:
@@ -675,6 +676,7 @@ async def sync_cloud_tasks(
 
             imported_count = 0
             linked_count = 0
+            spools_deducted_any = False
 
             for h in terminal_hits:
                 tid_int = int(h["id"])
@@ -994,6 +996,7 @@ async def sync_cloud_tasks(
                         sp_id = entry.get("spool_id")
                         g_used = float(entry.get("grams") or 0.0)
                         if sp_id and g_used > 0:
+                            spools_deducted_any = True
                             await conn.execute(
                                 """
                                 UPDATE spools
@@ -1037,6 +1040,14 @@ async def sync_cloud_tasks(
                     "error": None,
                 }
             )
+            if spools_deducted_any and on_spools_deducted_cb is not None:
+                try:
+                    cb_res = on_spools_deducted_cb()
+                    if asyncio.iscoroutine(cb_res):
+                        await cb_res
+                except Exception as exc:
+                    logger.debug("Post-cloud-deduction filament sync callback error: %s", exc)
+
             if (imported_count > 0 or linked_count > 0) and broadcast_cb is not None:
                 try:
                     res = broadcast_cb()
@@ -1049,6 +1060,7 @@ async def sync_cloud_tasks(
                 "ok": True,
                 "imported": imported_count,
                 "linked": linked_count,
+                "spools_deducted": spools_deducted_any,
                 "checked": len(terminal_hits),
                 "total_cloud_tasks": _last_sync_info.get("total_cloud_tasks", len(hits)),
                 "last_sync_at": now_iso,
@@ -1058,5 +1070,500 @@ async def sync_cloud_tasks(
             _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": str(exc)})
             return {"ok": False, "error": str(exc)}
         finally:
-            if own_conn:
+            if own_conn and conn is not None:
+                await conn.close()
+
+
+_cloud_filament_lock = asyncio.Lock()
+_last_filament_manager_sync: dict[str, Any] = {
+    "last_sync_at": None,
+    "last_ok": None,
+    "updated_count": 0,
+    "created_count": 0,
+    "unchanged_count": 0,
+    "total_cloud_spools": 0,
+    "error": None,
+}
+
+
+def get_last_filament_manager_sync_info() -> dict[str, Any]:
+    return dict(_last_filament_manager_sync)
+
+
+def _clean_cloud_rfid(val: Any) -> str:
+    if not val:
+        return ""
+    s = str(val).strip().upper()
+    if len(s) < 8 or all(ch == "0" for ch in s):
+        return ""
+    return s
+
+
+def _normalize_cloud_filament_type(raw_mat: Any) -> str:
+    m = str(raw_mat or "PLA").strip().upper().split()[0] if str(raw_mat or "").strip() else "PLA"
+    if m.startswith("NYLON") or m in ("PA6", "PA12", "PAHT", "PA-CF", "PAHT-CF"):
+        return "PA"
+    for fam in ("PLA", "PETG", "TPU", "ABS", "ASA", "PC", "PVA", "PET", "PPA", "PPS"):
+        if m == fam or m.startswith(f"{fam}-") or m.startswith(f"{fam}+"):
+            return fam
+    if m.startswith("PLA"):
+        return "PLA"
+    if m.startswith("PETG"):
+        return "PETG"
+    if m.startswith("TPU"):
+        return "TPU"
+    return m or "PLA"
+
+
+_CLOUD_BAMBU_FILAMENT_IDS: dict[str, str] = {
+    "PLA BASIC": "GFA00",
+    "PLA MATTE": "GFA01",
+    "PLA METAL": "GFA02",
+    "PLA SILK": "GFA05",
+    "PLA SILK+": "GFA06",
+    "PLA MARBLE": "GFA07",
+    "PLA SPARKLE": "GFA08",
+    "PLA TOUGH": "GFA09",
+    "PLA TOUGH+": "GFA10",
+    "PLA AERO": "GFA11",
+    "PLA GLOW": "GFA12",
+    "PLA DYNAMIC": "GFA13",
+    "PLA GALAXY": "GFA15",
+    "PLA WOOD": "GFA16",
+    "PLA TRANSLUCENT": "GFA17",
+    "PLA LITE": "GFA18",
+    "PLA PURE": "GFA19",
+    "PLA-CF": "GFA50",
+    "PETG BASIC": "GFG00",
+    "PETG TRANSLUCENT": "GFG01",
+    "PETG HF": "GFG02",
+    "PETG MATTE": "GFG03",
+    "PETG-CF": "GFG50",
+    "ABS": "GFB00",
+    "ABS BASIC": "GFB00",
+    "ABS-GF": "GFB50",
+    "ASA": "GFB01",
+    "ASA BASIC": "GFB01",
+    "ASA-AERO": "GFB02",
+    "ASA-CF": "GFB51",
+    "TPU 95A HF": "GFU00",
+    "TPU 95A": "GFU01",
+    "TPU BASIC": "GFU01",
+    "TPU FOR AMS": "GFU02",
+    "TPU 90A": "GFU03",
+    "TPU 85A": "GFU04",
+    "PC": "GFC00",
+    "PC BASIC": "GFC00",
+    "PC FR": "GFC01",
+    "PA-CF": "GFN03",
+    "PAHT-CF": "GFN04",
+    "PA6-CF": "GFN05",
+    "PPA-CF": "GFN06",
+    "PA6-GF": "GFN08",
+    "PET-CF": "GFT01",
+    "PPS-CF": "GFT02",
+    "PVA": "GFS04",
+    "PVA BASIC": "GFS04",
+    "SUPPORT FOR PLA": "GFS02",
+    "SUPPORT FOR PLA/PETG": "GFS05",
+}
+
+_CLOUD_GENERIC_FILAMENT_IDS: dict[str, str] = {
+    "PLA": "GFL99",
+    "PLA-CF": "GFL98",
+    "PETG": "GFG99",
+    "PETG-CF": "GFG98",
+    "TPU": "GFU99",
+    "ABS": "GFB99",
+    "ASA": "GFB98",
+    "PC": "GFC99",
+    "PA": "GFN99",
+    "PA-CF": "GFN98",
+    "PVA": "GFS99",
+    "PET": "GFT97",
+    "PPA": "GFN97",
+    "PPS": "GFT97",
+}
+
+
+def _resolve_cloud_filament_id(vendor: str, fil_type: str, fil_name: str) -> str:
+    v_low = vendor.strip().lower()
+    fn_up = fil_name.strip().upper()
+    ft_up = fil_type.strip().upper()
+    if "bambu" in v_low:
+        if fn_up in _CLOUD_BAMBU_FILAMENT_IDS:
+            return _CLOUD_BAMBU_FILAMENT_IDS[fn_up]
+        for k, code in _CLOUD_BAMBU_FILAMENT_IDS.items():
+            if k in fn_up:
+                return code
+        return {
+            "PLA": "GFA00",
+            "PETG": "GFG02",
+            "ABS": "GFB00",
+            "ASA": "GFB01",
+            "TPU": "GFU01",
+            "PC": "GFC00",
+            "PA": "GFN04",
+            "PVA": "GFS04",
+        }.get(ft_up, "GFA00")
+    if "polymaker" in v_low:
+        if "POLYTERRA" in fn_up:
+            return "GFL01"
+        if ft_up == "PLA":
+            return "GFL00"
+        if ft_up == "PETG":
+            return "GFG60"
+        if ft_up == "ABS":
+            return "GFB60"
+        if ft_up == "ASA":
+            return "GFB61"
+    if "esun" in v_low and ft_up == "PLA":
+        return "GFL03"
+    if "overture" in v_low and ft_up == "PLA":
+        return "GFL05" if "MATTE" in fn_up else "GFL04"
+    if "sunlu" in v_low:
+        if ft_up == "PETG":
+            return "GFSNL08"
+        if "MATTE" in fn_up:
+            return "GFSNL02"
+        if "SILK" in fn_up:
+            return "GFSNL05"
+        if ft_up == "PLA":
+            return "GFSNL03"
+    if "SILK" in fn_up and ft_up == "PLA":
+        return "GFL96"
+    return _CLOUD_GENERIC_FILAMENT_IDS.get(ft_up, "GFL99")
+
+
+def _build_cloud_filament_fields(spool_row: Any) -> tuple[str, str, str, str, str]:
+    """Return `(filamentVendor, filamentType, filamentName, filamentId, color_hex)` for Bambu Filament Manager v2."""
+    keys = spool_row.keys() if hasattr(spool_row, "keys") else spool_row
+    brand = str((spool_row["brand"] if "brand" in keys else "") or "Generic").strip() or "Generic"
+    raw_mat = str((spool_row["material"] if "material" in keys else "") or "PLA").strip() or "PLA"
+    fil_type = _normalize_cloud_filament_type(raw_mat)
+    sub = str((spool_row["subtype"] if "subtype" in keys else "") or "").strip()
+    if sub:
+        if sub.upper().startswith(fil_type.upper()):
+            fil_name = sub
+        elif fil_type.upper() in sub.upper().split():
+            fil_name = sub
+        else:
+            fil_name = f"{fil_type} {sub}"
+    else:
+        fil_name = f"{fil_type} Basic" if "bambu" in brand.lower() else fil_type
+    # Non-Bambu vendors in Bambu Cloud use Genericvendor or known third-party vendor name
+    known_vendors = {"bambu lab", "polymaker", "esun", "overture", "sunlu", "generic"}
+    cloud_vendor = brand if brand.lower() in known_vendors else "Generic"
+    if cloud_vendor == "Generic" and brand.lower() not in ("generic", ""):
+        fil_id = _resolve_cloud_filament_id("Generic", fil_type, fil_name)
+    else:
+        fil_id = _resolve_cloud_filament_id(cloud_vendor, fil_type, fil_name)
+    raw_col = (
+        spool_row["rgba"]
+        if ("rgba" in keys and spool_row["rgba"])
+        else (spool_row["hex"] if "hex" in keys else "#FFFFFF")
+    )
+    col_hex = hex6(str(raw_col or "#FFFFFF")).upper()
+    return cloud_vendor, fil_type, fil_name, fil_id, col_hex
+
+
+async def fetch_cloud_filament_v2(
+    token: str,
+    region: str = "global",
+    client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch all spools from Bambu Cloud Filament Manager (`GET /v1/design-user-service/my/filament/v2`)."""
+    if not token:
+        return []
+    url = f"{_api_base(region)}/v1/design-user-service/my/filament/v2"
+    all_hits: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    own_client = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=20.0)
+        own_client = True
+    try:
+        offset = 0
+        limit = 100
+        while offset < 500:
+            resp = await client.get(url, headers=_headers(token), params={"offset": offset, "limit": limit})
+            resp.raise_for_status()
+            data = resp.json() if resp.content else {}
+            hits = data.get("hits") if isinstance(data, dict) else []
+            if not isinstance(hits, list) or not hits:
+                break
+            added = 0
+            for h in hits:
+                if not isinstance(h, dict):
+                    continue
+                try:
+                    hid = int(h.get("id") or 0)
+                except (ValueError, TypeError):
+                    continue
+                if hid > 0 and hid not in seen_ids:
+                    seen_ids.add(hid)
+                    all_hits.append(h)
+                    added += 1
+            if len(hits) < limit or added == 0:
+                break
+            offset += len(hits)
+        return all_hits
+    finally:
+        if own_client:
+            await client.aclose()
+
+
+async def sync_cloud_filament_manager(
+    conn: aiosqlite.Connection | None = None,
+    force: bool = False,
+    token_override: str | None = None,
+    region_override: str | None = None,
+) -> dict[str, Any]:
+    """Synchronize active BambuSpool spools with official Bambu Studio 2.09 / Bambu Handy Cloud Filament Manager!
+
+    Solves AMS Lite's frozen `1000 g / 1000 g` problem by pushing real remaining grams (`netWeight`)
+    calculated by BambuSpool to `/v1/design-user-service/my/filament/v2` (`PUT` for matched spools,
+    `POST` for shelf/non-RFID spools not yet in Cloud, with strict zero-duplicate 3-pass matching).
+    """
+    async with _cloud_filament_lock:
+        own_conn = False
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            if conn is None:
+                conn = await get_db()
+                own_conn = True
+
+            # Ensure `cloud_spool_id` column exists safely even on pre-migration connections
+            cur_cols = await conn.execute("PRAGMA table_info(spools)")
+            spool_cols = {r["name"] for r in await cur_cols.fetchall()}
+            if "cloud_spool_id" not in spool_cols:
+                await conn.execute("ALTER TABLE spools ADD COLUMN cloud_spool_id INTEGER")
+                await conn.commit()
+
+            token = (
+                token_override
+                if token_override is not None
+                else (await get_setting(conn, "bambu_cloud_token") or "")
+            ).strip()
+            if not token:
+                return {"ok": False, "skipped": True, "reason": "no_token"}
+
+            region = (
+                region_override
+                if region_override is not None
+                else (await get_setting(conn, "bambu_cloud_region", "global") or "global")
+            ).strip() or "global"
+
+            cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
+            active_spools = await cur_s.fetchall()
+            if not active_spools:
+                return {"ok": True, "updated": 0, "created": 0, "unchanged": 0, "total_cloud_spools": 0}
+
+            url = f"{_api_base(region)}/v1/design-user-service/my/filament/v2"
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                cloud_hits = await fetch_cloud_filament_v2(token, region=region, client=client)
+                hits_by_id: dict[int, dict[str, Any]] = {int(h["id"]): h for h in cloud_hits if h.get("id")}
+                claimed_cloud_ids: set[int] = set()
+                matched_by_local_id: dict[int, dict[str, Any]] = {}
+
+                # Pass 1: Exact RFID match (`tray_uuid` or `tag_uid` == `RFID`, ignoring empty / 0000000000000000)
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    local_rfids = {
+                        r
+                        for r in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"]))
+                        if r
+                    }
+                    if not local_rfids:
+                        continue
+                    for h in cloud_hits:
+                        cid = int(h["id"])
+                        if cid in claimed_cloud_ids:
+                            continue
+                        h_rfid = _clean_cloud_rfid(h.get("RFID"))
+                        if h_rfid and h_rfid in local_rfids:
+                            matched_by_local_id[sid] = h
+                            claimed_cloud_ids.add(cid)
+                            break
+
+                # Pass 2: Saved `cloud_spool_id` or `"BambuSpool #<id>"` note tag
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
+                    saved_cid = int(sp["cloud_spool_id"]) if sp["cloud_spool_id"] is not None else 0
+                    local_tray = _clean_cloud_rfid(sp["tray_uuid"])
+                    if saved_cid > 0 and saved_cid in hits_by_id and saved_cid not in claimed_cloud_ids:
+                        cand_h = hits_by_id[saved_cid]
+                        cand_rfid = _clean_cloud_rfid(cand_h.get("RFID"))
+                        if not (cand_rfid and local_tray and cand_rfid != local_tray):
+                            matched_by_local_id[sid] = cand_h
+                            claimed_cloud_ids.add(saved_cid)
+                            continue
+                    note_pat = re.compile(rf"\bBambuSpool\s*#{sid}\b", re.IGNORECASE)
+                    for h in cloud_hits:
+                        cid = int(h["id"])
+                        if cid in claimed_cloud_ids:
+                            continue
+                        if note_pat.search(str(h.get("note") or "")):
+                            matched_by_local_id[sid] = h
+                            claimed_cloud_ids.add(cid)
+                            break
+
+                # Pass 3: `(filamentVendor, filamentType, subtype/filamentName, close HEX color)`
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
+                    vendor, fil_type, exp_fname, _fil_id, sp_hex = _build_cloud_filament_fields(sp)
+                    sub = str(sp["subtype"] or "").strip().lower()
+                    local_rfids = {
+                        r
+                        for r in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"]))
+                        if r
+                    }
+                    best_h: dict[str, Any] | None = None
+                    best_dist = 999.0
+                    for h in cloud_hits:
+                        cid = int(h["id"])
+                        if cid in claimed_cloud_ids:
+                            continue
+                        h_rfid = _clean_cloud_rfid(h.get("RFID"))
+                        # Never merge two distinct physical RFID spools of the same color!
+                        if h_rfid and local_rfids and h_rfid not in local_rfids:
+                            continue
+                        h_vendor = str(h.get("filamentVendor") or "").strip().lower()
+                        if h_vendor != vendor.lower():
+                            continue
+                        h_type = _normalize_cloud_filament_type(h.get("filamentType"))
+                        if h_type != fil_type:
+                            continue
+                        h_fname = str(h.get("filamentName") or "").strip().lower()
+                        if sub and sub not in h_fname and h_fname != exp_fname.lower():
+                            continue
+                        dist = color_distance(sp_hex, h.get("color"))
+                        if dist <= 28.0 and dist < best_dist:
+                            best_dist = dist
+                            best_h = h
+                    if best_h is not None:
+                        matched_by_local_id[sid] = best_h
+                        claimed_cloud_ids.add(int(best_h["id"]))
+
+                updated_count = 0
+                unchanged_count = 0
+                created_local_ids: list[int] = []
+                db_id_updates: list[tuple[int, int]] = []
+                errors: list[str] = []
+
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    label_w = float(sp["label_weight"] or 1000.0)
+                    used_w = float(sp["weight_used"] or 0.0)
+                    rem_g_int = max(0, int(round(max(0.0, label_w - used_w))))
+                    tot_g_int = max(rem_g_int, max(1, int(round(label_w))))
+                    vendor, fil_type, exp_fname, fil_id, sp_hex = _build_cloud_filament_fields(sp)
+
+                    matched_h = matched_by_local_id.get(sid)
+                    if matched_h is not None:
+                        cid = int(matched_h["id"])
+                        if sp["cloud_spool_id"] != cid:
+                            db_id_updates.append((cid, sid))
+                        cur_net = matched_h.get("netWeight")
+                        cur_tot = matched_h.get("totalNetWeight")
+                        exact_fname = str(matched_h.get("filamentName") or exp_fname)
+                        if not force and cur_net == rem_g_int and cur_tot == tot_g_int:
+                            unchanged_count += 1
+                            continue
+                        put_body = {
+                            "id": cid,
+                            "filamentName": exact_fname,
+                            "netWeight": rem_g_int,
+                            "totalNetWeight": tot_g_int,
+                        }
+                        r_put = await client.put(url, headers=_headers(token), json=put_body)
+                        if 200 <= r_put.status_code < 300:
+                            updated_count += 1
+                        else:
+                            errors.append(f"PUT #{sid} (cloud {cid}): HTTP {r_put.status_code} {r_put.text[:140]}")
+                    else:
+                        is_sup = ("support" in exp_fname.lower()) or (fil_type == "PVA")
+                        orig_brand = str(sp["brand"] or "").strip()
+                        note_txt = f"BambuSpool #{sid}" + (f" ({orig_brand})" if orig_brand and orig_brand.lower() != vendor.lower() else "")
+                        post_body: dict[str, Any] = {
+                            "createType": "manual",
+                            "filamentVendor": vendor,
+                            "filamentType": fil_type,
+                            "filamentName": exp_fname,
+                            "filamentId": fil_id,
+                            "color": sp_hex,
+                            "colorType": 2,
+                            "isSupport": is_sup,
+                            "netWeight": rem_g_int,
+                            "totalNetWeight": tot_g_int,
+                            "note": note_txt,
+                        }
+                        r_post = await client.post(url, headers=_headers(token), json=post_body)
+                        if 200 <= r_post.status_code < 300:
+                            created_local_ids.append(sid)
+                            # Check if POST directly returned the new cloud ID
+                            try:
+                                p_data = r_post.json() if r_post.content else {}
+                                direct_id = int(p_data.get("id") or (p_data.get("data") or {}).get("id") or 0) if isinstance(p_data, dict) else 0
+                                if direct_id > 0:
+                                    db_id_updates.append((direct_id, sid))
+                            except Exception:
+                                pass
+                        else:
+                            errors.append(f"POST #{sid}: HTTP {r_post.status_code} {r_post.text[:140]}")
+
+                # Follow-up GET after POST to resolve & persist `cloud_spool_id` for all newly created spools!
+                if created_local_ids:
+                    refreshed_hits = await fetch_cloud_filament_v2(token, region=region, client=client)
+                    cloud_hits = refreshed_hits
+                    already_mapped = {sid_u for _cid_u, sid_u in db_id_updates}
+                    for sid in created_local_ids:
+                        if sid in already_mapped:
+                            continue
+                        note_pat = re.compile(rf"\bBambuSpool\s*#{sid}\b", re.IGNORECASE)
+                        for h in refreshed_hits:
+                            cid = int(h.get("id") or 0)
+                            if cid > 0 and note_pat.search(str(h.get("note") or "")):
+                                db_id_updates.append((cid, sid))
+                                break
+
+            if db_id_updates:
+                for cid, sid in db_id_updates:
+                    await conn.execute("UPDATE spools SET cloud_spool_id = ? WHERE id = ?", (cid, sid))
+                await conn.commit()
+
+            ok = len(errors) == 0 or (updated_count + len(created_local_ids) > 0)
+            _last_filament_manager_sync.update(
+                {
+                    "last_sync_at": now_iso,
+                    "last_ok": ok,
+                    "updated_count": updated_count,
+                    "created_count": len(created_local_ids),
+                    "unchanged_count": unchanged_count,
+                    "total_cloud_spools": len(cloud_hits),
+                    "error": "; ".join(errors) if errors else None,
+                }
+            )
+            return {
+                "ok": ok,
+                "synced_at": now_iso,
+                "updated": updated_count,
+                "created": len(created_local_ids),
+                "unchanged": unchanged_count,
+                "synced_total": updated_count + len(created_local_ids) + unchanged_count,
+                "total_cloud_spools": len(cloud_hits),
+                "errors": errors,
+            }
+        except Exception as exc:
+            logger.debug("Cloud Filament Manager v2 sync skipped/failed: %s", exc)
+            _last_filament_manager_sync.update(
+                {"last_sync_at": now_iso, "last_ok": False, "error": str(exc)}
+            )
+            return {"ok": False, "error": str(exc)}
+        finally:
+            if own_conn and conn is not None:
                 await conn.close()
