@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import configparser
 import json
+import math
 import os
 import re
 import shutil
@@ -48,7 +49,13 @@ MATERIAL_SLICER_DEFAULTS: dict[str, dict[str, Any]] = {
 
 
 def _safe_filename_part(raw: str) -> str:
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(raw or "")).strip()
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(raw or ""))
+    cleaned = cleaned.replace("..", " ").strip()
+    return re.sub(r"\s+", " ", cleaned) or "Generic"
+
+
+def _safe_ini_part(raw: str) -> str:
+    cleaned = re.sub(r"[\r\n\[\]\x00-\x1f]+", " ", str(raw or "")).strip()
     return re.sub(r"\s+", " ", cleaned) or "Generic"
 
 SLICER_DEFINITIONS: dict[str, dict[str, Any]] = {
@@ -225,26 +232,57 @@ def _build_json_filament_preset(
     version_str: str = "2.2.0.0",
     include_remaining_in_name: bool = True,
 ) -> tuple[str, dict[str, Any], str]:
-    mat = str(sp.get("material") or "PLA").upper().strip()
-    base_key = mat.split("-")[0].split()[0]
-    m_def = MATERIAL_SLICER_DEFAULTS.get(mat) or MATERIAL_SLICER_DEFAULTS.get(base_key) or MATERIAL_SLICER_DEFAULTS["PLA"]
+    mat_raw = str(sp.get("material") or "PLA").upper().strip()
+    mat = _safe_filename_part(mat_raw)
+    base_key = _safe_filename_part(mat.split("-")[0].split()[0])
+    m_def = (
+        MATERIAL_SLICER_DEFAULTS.get(mat_raw)
+        or MATERIAL_SLICER_DEFAULTS.get(mat)
+        or MATERIAL_SLICER_DEFAULTS.get(base_key)
+        or MATERIAL_SLICER_DEFAULTS["PLA"]
+    )
 
     brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
     color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
     rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
     weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
-    preset_name = f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"
+    preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}")
     preset_id = f"SP_FIL_{int(sp.get('id') or 0):04d}"
 
     color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
     cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
     density = get_material_density(mat)
-    flow_ratio = float(sp.get("flow_ratio") or 0.98)
-    if not (0.70 <= flow_ratio <= 1.30):
-        flow_ratio = 0.98
+    raw_flow = sp.get("flow_ratio")
+    flow_ratio = 0.98
+    if raw_flow is not None:
+        try:
+            fv = float(raw_flow)
+            if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                flow_ratio = fv
+        except (ValueError, TypeError):
+            pass
 
-    nozzle_t = str(int(sp.get("nozzle_temp_opt") or m_def["nozzle"]))
-    bed_t = str(int(sp.get("bed_temp_opt") or m_def["bed"]))
+    raw_nozzle = sp.get("nozzle_temp") if sp.get("nozzle_temp") is not None else sp.get("nozzle_temp_opt")
+    nozzle_val = int(m_def["nozzle"])
+    if raw_nozzle is not None:
+        try:
+            nt = int(raw_nozzle)
+            if 150 <= nt <= 500:
+                nozzle_val = nt
+        except (ValueError, TypeError):
+            pass
+    nozzle_t = str(nozzle_val)
+
+    raw_bed = sp.get("bed_temp") if sp.get("bed_temp") is not None else sp.get("bed_temp_opt")
+    bed_val = int(m_def["bed"])
+    if raw_bed is not None:
+        try:
+            bt = int(raw_bed)
+            if 0 <= bt <= 200:
+                bed_val = bt
+        except (ValueError, TypeError):
+            pass
+    bed_t = str(bed_val)
 
     payload = {
         "type": "filament",
@@ -269,6 +307,15 @@ def _build_json_filament_preset(
         "textured_plate_temp_initial_layer": [bed_t],
         "version": version_str,
     }
+    raw_pa = sp.get("pa_k")
+    if raw_pa is not None:
+        try:
+            pa_val = float(raw_pa)
+            if math.isfinite(pa_val) and 0.0 <= pa_val <= 2.0:
+                payload["enable_pressure_advance"] = ["1"]
+                payload["pressure_advance"] = [f"{pa_val:.4f}"]
+        except (ValueError, TypeError):
+            pass
     now_ts = int(time.time())
     info_text = (
         "sync_info = create\n"
@@ -396,23 +443,53 @@ def export_spools_to_prusaslicer(
     written = 0
 
     for sp in active_spools:
-        mat = str(sp.get("material") or "PLA").upper().strip()
-        base_key = mat.split("-")[0].split()[0]
-        m_def = MATERIAL_SLICER_DEFAULTS.get(mat) or MATERIAL_SLICER_DEFAULTS.get(base_key) or MATERIAL_SLICER_DEFAULTS["PLA"]
-        brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
-        color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
+        mat_raw = str(sp.get("material") or "PLA").upper().strip()
+        mat = _safe_ini_part(_safe_filename_part(mat_raw))
+        base_key = _safe_ini_part(_safe_filename_part(mat.split("-")[0].split()[0]))
+        m_def = (
+            MATERIAL_SLICER_DEFAULTS.get(mat_raw)
+            or MATERIAL_SLICER_DEFAULTS.get(mat)
+            or MATERIAL_SLICER_DEFAULTS.get(base_key)
+            or MATERIAL_SLICER_DEFAULTS["PLA"]
+        )
+        brand = _safe_ini_part(_safe_filename_part(str(sp.get("brand") or "Generic")))
+        color_name = _safe_ini_part(_safe_filename_part(str(sp.get("color_name") or "Color")))
         rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
         weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
-        preset_name = f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"
+        preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"))
 
         color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
         cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
         density = get_material_density(mat)
-        flow_ratio = float(sp.get("flow_ratio") or 0.98)
-        if not (0.70 <= flow_ratio <= 1.30):
-            flow_ratio = 0.98
-        nozzle_t = int(sp.get("nozzle_temp_opt") or m_def["nozzle"])
-        bed_t = int(sp.get("bed_temp_opt") or m_def["bed"])
+        raw_flow = sp.get("flow_ratio")
+        flow_ratio = 0.98
+        if raw_flow is not None:
+            try:
+                fv = float(raw_flow)
+                if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                    flow_ratio = fv
+            except (ValueError, TypeError):
+                pass
+
+        raw_nozzle = sp.get("nozzle_temp") if sp.get("nozzle_temp") is not None else sp.get("nozzle_temp_opt")
+        nozzle_t = int(m_def["nozzle"])
+        if raw_nozzle is not None:
+            try:
+                nt = int(raw_nozzle)
+                if 150 <= nt <= 500:
+                    nozzle_t = nt
+            except (ValueError, TypeError):
+                pass
+
+        raw_bed = sp.get("bed_temp") if sp.get("bed_temp") is not None else sp.get("bed_temp_opt")
+        bed_t = int(m_def["bed"])
+        if raw_bed is not None:
+            try:
+                bt = int(raw_bed)
+                if 0 <= bt <= 200:
+                    bed_t = bt
+            except (ValueError, TypeError):
+                pass
 
         kv_lines = [
             f"filament_type = {base_key}",
@@ -428,6 +505,14 @@ def export_spools_to_prusaslicer(
             f"first_layer_bed_temperature = {bed_t}",
             f'filament_notes = "Synced from SpoolPilot spool #{sp.get("id")} ({rem_g}g remaining)"',
         ]
+        raw_pa = sp.get("pa_k")
+        if raw_pa is not None:
+            try:
+                pa_val = float(raw_pa)
+                if math.isfinite(pa_val) and 0.0 <= pa_val <= 2.0:
+                    kv_lines.append(f'start_filament_gcode = "M900 K{pa_val:.4f} ; SpoolPilot PA K-factor"')
+            except (ValueError, TypeError):
+                pass
         ini_text = "# generated by SpoolPilot v8.0.0\n" + "\n".join(kv_lines) + "\n"
         (fil_dir / f"{preset_name}.ini").write_text(ini_text, encoding="utf-8")
 

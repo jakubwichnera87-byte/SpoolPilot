@@ -184,12 +184,10 @@ body {
 
 .status-pill.online .dot {
   background: var(--accent);
-  box-shadow: 0 0 10px var(--accent);
 }
 
 .status-pill.cloud-ok .dot {
   background: var(--cloud);
-  box-shadow: 0 0 10px var(--cloud);
 }
 
 .status-pill.offline .dot {
@@ -614,7 +612,7 @@ body {
 
 .slot-card.active-extruder {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px rgba(0, 174, 66, 0.4), 0 6px 20px rgba(0, 174, 66, 0.15);
+  background: rgba(0, 174, 66, 0.05);
 }
 
 .slot-card.needs-drying {
@@ -904,8 +902,7 @@ body {
 
 .app-dl-box {
   background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 16px;
 }
 
@@ -1280,8 +1277,7 @@ label {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(4, 7, 11, 0.76);
-  backdrop-filter: blur(4px);
+  background: rgba(6, 10, 15, 0.82);
   display: grid;
   place-items: center;
   z-index: 100;
@@ -1452,8 +1448,8 @@ label {
 
 /* v5.2 Trending Radar, Idea Roulette & Gamified Print Challenges */
 .xp-hero-card {
-  background: linear-gradient(135deg, rgba(0, 174, 66, 0.11) 0%, rgba(19, 26, 36, 0.96) 55%, rgba(168, 85, 247, 0.09) 100%);
-  border-color: rgba(0, 174, 66, 0.42);
+  background: var(--bg-card);
+  border-color: rgba(0, 174, 66, 0.38);
 }
 .xp-bar-wrap {
   display: flex;
@@ -1471,7 +1467,7 @@ label {
 }
 .xp-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #00ae42, #4ade80, #38bdf8);
+  background: var(--accent);
   border-radius: 99px;
   transition: width 0.35s ease;
 }
@@ -1667,17 +1663,11 @@ select.status-pill option {
   background: rgba(56, 189, 248, 0.11);
 }
 
-@keyframes amsDryPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
-  50% { box-shadow: 0 0 12px 2px rgba(245, 158, 11, 0.35); }
-}
-
 .ams-badge.drying-active {
-  border-color: rgba(245, 158, 11, 0.75);
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.24), rgba(239, 68, 68, 0.2));
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.16);
   color: #fde68a;
   font-weight: 700;
-  animation: amsDryPulse 2s infinite ease-in-out;
 }
 
 .fleet-printer-row {
@@ -1880,9 +1870,9 @@ select.status-pill option {
 .contests-strip {
   margin-bottom: 12px;
   padding: 10px 12px;
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.12), rgba(168, 85, 247, 0.09));
-  border: 1px solid rgba(245, 158, 11, 0.38);
-  border-radius: 11px;
+  background: var(--bg-elev);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1925,7 +1915,7 @@ select.status-pill option {
 .plat-pill.makerworld { background: rgba(0, 174, 66, 0.18); color: #4ade80; border: 1px solid rgba(0, 174, 66, 0.35); }
 .plat-pill.printables { background: rgba(249, 115, 22, 0.18); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.35); }
 .plat-pill.thangs { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
-.plat-pill.myminifactory { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.38); }
+.plat-pill.myminifactory { background: rgba(20, 184, 166, 0.18); color: #5eead4; border: 1px solid rgba(20, 184, 166, 0.38); }
 .plat-pill.github { background: rgba(148, 163, 184, 0.18); color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.35); }
 .plat-pill.smithsonian { background: rgba(234, 179, 8, 0.18); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.38); }
 
@@ -1938,8 +1928,7 @@ select.status-pill option {
 /* Backup Center, Cloud Folders & CSV Saved Banner */
 .db-live-path-bar {
   background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: 10px;
   padding: 11px 14px;
   display: flex;
   justify-content: space-between;
@@ -2030,15 +2019,13 @@ select.status-pill option {
    ========================================================================= */
 
 .dash-rec-hero-card {
-  border-color: rgba(0, 174, 66, 0.52);
-  background: linear-gradient(145deg, rgba(0, 174, 66, 0.1) 0%, rgba(18, 24, 33, 0.98) 52%, rgba(56, 189, 248, 0.08) 100%);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
+  border-color: rgba(0, 174, 66, 0.42);
+  background: var(--bg-card);
 }
 
 .dash-rpg-taste-strip {
-  background: rgba(10, 14, 19, 0.68);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  background: var(--bg-elev);
+  border-radius: 10px;
   padding: 11px 14px;
   margin-bottom: 14px;
   display: flex;
@@ -2067,7 +2054,7 @@ select.status-pill option {
 
 .dash-rpg-bar-mini > div {
   height: 100%;
-  background: linear-gradient(90deg, #00ae42, #4ade80, #38bdf8);
+  background: var(--accent);
   border-radius: 99px;
 }
 
@@ -2090,13 +2077,12 @@ select.status-pill option {
   border: 1px solid rgba(56, 189, 248, 0.35);
   color: #e2e8f0;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
 .taste-tag-mini:hover {
   border-color: var(--accent);
   color: #4ade80;
-  transform: translateY(-1px);
 }
 
 .taste-tag-mini.pinned {
@@ -2125,9 +2111,9 @@ select.status-pill option {
 .weekly-boss-banner {
   margin-top: 12px;
   padding: 13px 16px;
-  border-radius: 12px;
-  background: linear-gradient(95deg, rgba(245, 158, 11, 0.18) 0%, rgba(168, 85, 247, 0.15) 60%, rgba(18, 24, 33, 0.95) 100%);
-  border: 1.5px solid rgba(245, 158, 11, 0.55);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid rgba(245, 158, 11, 0.48);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2143,9 +2129,8 @@ select.status-pill option {
   border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 800;
-  background: linear-gradient(90deg, #f59e0b, #eab308);
+  background: #f59e0b;
   color: #0b0f14;
-  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
 }
 
 /* 4 RPG Skill Trees (16 Nodes) */
@@ -2224,12 +2209,11 @@ select.status-pill option {
 /* Clickable Challenge Cards & Ranks Ladder */
 .challenge-card.clickable-challenge {
   cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .challenge-card.clickable-challenge:hover {
   border-color: var(--accent);
-  transform: translateY(-2px);
 }
 
 .ranks-ladder-grid {
@@ -2250,26 +2234,24 @@ select.status-pill option {
 
 .rank-step-card.unlocked {
   opacity: 1;
-  border-color: rgba(0, 174, 66, 0.5);
-  background: linear-gradient(90deg, rgba(0, 174, 66, 0.12), var(--bg-elev));
+  border-color: rgba(0, 174, 66, 0.48);
+  background: rgba(0, 174, 66, 0.08);
 }
 
 .rank-step-card.current-rank {
   border-width: 1.5px;
   border-color: #f59e0b;
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
 }
 
 /* Main Recommendation Center (200+ Models / Page) */
 .rec-mega-card {
-  border-color: rgba(56, 189, 248, 0.45);
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.07) 0%, rgba(0, 174, 66, 0.05) 35%, var(--bg-card) 100%);
+  border-color: var(--border);
+  background: var(--bg-card);
 }
 
 .rec-taste-box {
-  background: rgba(10, 14, 19, 0.72);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  background: var(--bg-elev);
+  border-radius: 10px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -2304,12 +2286,11 @@ select.status-pill option {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .theme-pref-pill:hover {
   border-color: var(--cloud);
-  transform: translateY(-1px);
 }
 
 .theme-pref-pill.detected {
@@ -2317,10 +2298,9 @@ select.status-pill option {
 }
 
 .theme-pref-pill.pinned {
-  background: linear-gradient(90deg, rgba(0, 174, 66, 0.25), rgba(16, 185, 129, 0.16));
+  background: rgba(0, 174, 66, 0.18);
   border-color: #00ae42;
   color: #bbf7d0;
-  box-shadow: 0 2px 10px rgba(0, 174, 66, 0.22);
 }
 
 .theme-pct-mini {
@@ -2436,9 +2416,9 @@ select.status-pill option {
   align-items: center;
   gap: 6px;
   padding: 6px 9px;
-  border-radius: 9px;
-  background: linear-gradient(90deg, rgba(0, 174, 66, 0.16), rgba(56, 189, 248, 0.12));
-  border: 1px solid rgba(0, 174, 66, 0.38);
+  border-radius: 8px;
+  background: rgba(0, 174, 66, 0.1);
+  border: 1px solid rgba(0, 174, 66, 0.32);
   font-size: 0.73rem;
   line-height: 1.28;
 }
@@ -2482,8 +2462,7 @@ select.status-pill option {
   padding: 12px 26px;
   font-size: 0.92rem;
   font-weight: 800;
-  border-radius: 12px;
-  box-shadow: 0 6px 20px rgba(0, 174, 66, 0.28);
+  border-radius: 10px;
 }
 
 /* =========================================================================
@@ -2697,16 +2676,14 @@ select.status-pill option {
 }
 
 .adv-settings-box {
-  background: rgba(12, 17, 24, 0.75);
-  border: 1px solid var(--border);
+  background: var(--bg-elev);
   border-radius: 10px;
   padding: 10px 13px;
-  transition: border-color 0.15s ease;
 }
 
 .adv-settings-box:hover,
 .adv-settings-box[open] {
-  border-color: var(--border-hover);
+  background: rgba(24, 32, 44, 0.85);
 }
 
 .adv-settings-box summary {
@@ -2748,38 +2725,37 @@ html[lang="cs"] .adv-settings-box[open] summary::after { content: "▴ Sbalit"; 
 
 /* First-Run Clean Start Onboarding Card & Rich Empty States */
 .onboarding-card {
-  border-color: rgba(0, 174, 66, 0.6);
-  background: linear-gradient(135deg, rgba(0, 174, 66, 0.14) 0%, rgba(18, 26, 37, 0.98) 55%, rgba(56, 189, 248, 0.1) 100%);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  border-color: rgba(0, 174, 66, 0.45);
+  background: var(--bg-card);
 }
 
 .onboarding-steps-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   margin-top: 12px;
-}
-
-@media (max-width: 960px) {
-  .onboarding-steps-grid {
-    grid-template-columns: 1fr;
-  }
+  background: var(--bg-elev);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .onboarding-step-box {
-  background: rgba(10, 14, 20, 0.72);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px;
+  padding: 12px 14px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.onboarding-step-box:last-child {
+  border-bottom: none;
 }
 
 .onboarding-step-box.done {
-  border-color: rgba(0, 174, 66, 0.55);
-  background: linear-gradient(180deg, rgba(0, 174, 66, 0.12), rgba(10, 14, 20, 0.75));
+  background: rgba(0, 174, 66, 0.08);
 }
 
 .empty-state-box {
@@ -2962,9 +2938,9 @@ body.gamification-off [data-lane-id="xp_quests"] {
 }
 
 .ams-match-tag {
-  background: rgba(192, 132, 252, 0.16) !important;
-  border-color: rgba(192, 132, 252, 0.45) !important;
-  color: #e9d5ff !important;
+  background: rgba(0, 174, 66, 0.14) !important;
+  border-color: rgba(0, 174, 66, 0.42) !important;
+  color: #bbf7d0 !important;
 }
 
 .plate-filler-strip {
@@ -2974,9 +2950,6 @@ body.gamification-off [data-lane-id="xp_quests"] {
   background: rgba(56, 189, 248, 0.08);
   border: 1px dashed rgba(56, 189, 248, 0.42);
 }
-
-
-
 
 /* =========================================================================
    SpoolPilot v8.0 — Universal Multi-Vendor Drivers, Mounted Spool & Wizard
@@ -3019,10 +2992,9 @@ body.gamification-off [data-lane-id="xp_quests"] {
   flex-direction: column;
   gap: 12px;
   padding: 16px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(19, 32, 48, 0.85));
+  border-radius: 12px;
+  background: var(--bg-elev);
   border: 1px solid rgba(56, 189, 248, 0.36);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 .mounted-spool-select-row {
@@ -3064,7 +3036,7 @@ body.gamification-off [data-lane-id="xp_quests"] {
   color: #fecaca;
 }
 
-/* --- v8.2.0 Auto-Updater Banner, AI Label Scanner, Pre-Flight & Quick-Deduct --- */
+/* --- v8.2.0 / Alpha Auto-Updater Banner, Channel Switch, AI Label Scanner, Pre-Flight & Quick-Deduct --- */
 .updater-banner {
   display: flex;
   align-items: center;
@@ -3073,16 +3045,51 @@ body.gamification-off [data-lane-id="xp_quests"] {
   flex-wrap: wrap;
   padding: 10px 16px;
   margin-bottom: 14px;
-  border-radius: 12px;
-  background: linear-gradient(90deg, rgba(0, 174, 66, 0.18), rgba(56, 189, 248, 0.14));
-  border: 1px solid rgba(74, 222, 128, 0.45);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid rgba(0, 174, 66, 0.45);
   font-size: 0.86rem;
   font-weight: 600;
+}
+.updater-banner.is-alpha {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.08);
+}
+.updater-alpha-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  white-space: nowrap;
+}
+.updater-channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.updater-channel-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
 }
 .updater-banner-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   flex: 1;
   min-width: 220px;
@@ -3097,7 +3104,7 @@ body.gamification-off [data-lane-id="xp_quests"] {
 }
 .updater-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #00ae42, #38bdf8);
+  background: var(--accent);
   transition: width 0.25s ease;
 }
 .scan-label-strip {
@@ -3141,3 +3148,141 @@ body.gamification-off [data-lane-id="xp_quests"] {
 .preflight-row.ok { border-color: rgba(74, 222, 128, 0.45); }
 .preflight-row.swap_needed { border-color: rgba(245, 158, 11, 0.55); }
 .preflight-row.shortage { border-color: rgba(248, 113, 113, 0.6); background: rgba(248, 113, 113, 0.08); }
+
+/* Cycle 2: 4-State Moisture Pills, Active Dryer Bar, Calibration Profile & Waste Strip */
+.dry-pill.dry {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+.dry-pill.drying {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+.dry-pill.wet {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.dry-pill.soon {
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.dryer-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.cal-summary-line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cal-fieldset {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.cal-fieldset summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.cal-fieldset summary::-webkit-details-marker {
+  display: none;
+}
+.cal-fieldset summary::after {
+  content: "▾";
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.cal-fieldset[open] summary::after {
+  content: "▴";
+}
+.cal-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 640px) {
+  .cal-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.waste-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--elev, rgba(255, 255, 255, 0.03));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.waste-kpi-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.waste-kpi-lbl {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.waste-kpi-val {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .waste-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.preflight-moisture-bar {
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  font-size: 0.8rem;
+  color: #fde68a;
+  line-height: 1.4;
+}
+

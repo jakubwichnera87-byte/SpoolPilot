@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.2.0 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,36 +19,36 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.2.0 Universal</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.0 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
 
       <nav class="nav-tabs" role="tablist">
-        <button class="nav-tab active" data-tab="dashboard" data-i18n="nav.dashboard">Dashboard &amp; AI</button>
-        <button class="nav-tab" data-tab="models" data-i18n="nav.models">🎯 250+ Picks &amp; 3D Models</button>
-        <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">📐 Library &amp; Slicers</button>
-        <button class="nav-tab" data-tab="spools"><span data-i18n="nav.spools">🧵 Spools &amp; QR/NFC</span> <span id="nav-spools-count" class="tab-count">0</span></button>
-        <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">📜 History</span> <span id="nav-prints-count" class="tab-count">0</span></button>
-        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">💼 Orders, ROI &amp; Service</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
-        <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">⚙️ Printers / Slicers / AI</button>
+        <button class="nav-tab active" data-tab="dashboard" data-i18n="nav.dashboard">Dashboard</button>
+        <button class="nav-tab" data-tab="models" data-i18n="nav.models">Models &amp; Picks</button>
+        <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">Library &amp; Slicers</button>
+        <button class="nav-tab" data-tab="spools"><span data-i18n="nav.spools">Spools</span> <span id="nav-spools-count" class="tab-count">0</span></button>
+        <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">History</span> <span id="nav-prints-count" class="tab-count">0</span></button>
+        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Orders &amp; Service</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
+        <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">Settings</button>
       </nav>
 
       <div class="status-pills">
         <button id="btn-open-pair-phone" class="status-pill cloud-btn" onclick="openPairPhoneModal()" data-i18n-title="topbar.pair_phone_title" title="Pair SpoolPilot Android Companion via QR Code">
-          <span data-i18n="topbar.pair_phone">📱 Pair Phone QR</span>
+          <span data-i18n="topbar.pair_phone">Pair Phone</span>
         </button>
         <button id="btn-open-minihud" class="status-pill cloud-btn" data-i18n-title="topbar.minihud_title" title="Open floating Always-on-Top Mini-HUD">
-          <span data-i18n="topbar.minihud">🪟 Mini-HUD</span>
+          <span data-i18n="topbar.minihud">Mini-HUD</span>
         </button>
         <button id="btn-toggle-tts" class="status-pill cloud-btn" data-i18n-title="topbar.tts_title" title="Voice notification assistant (TTS)">
-          <span id="tts-pill-lbl">🔇 Voice</span>
+          <span id="tts-pill-lbl">Voice</span>
         </button>
         <button id="btn-open-quote-top" class="status-pill cloud-btn" data-i18n-title="topbar.quote_title" title="Print pricing calculator for friends or clients">
-          <span data-i18n="topbar.quote">💰 Quote Print</span>
+          <span data-i18n="topbar.quote">Quote</span>
         </button>
         <select id="sel-active-printer" class="status-pill cloud-btn" data-i18n-title="topbar.switch_printer_title" title="Switch active 3D printer">
-          <option value="">🖨️ 3D Printer</option>
+          <option value="">3D Printer</option>
         </select>
         <div id="pill-printer" class="status-pill offline">
           <span class="dot"></span>
@@ -77,14 +77,15 @@
       <!-- v8.2.0 Dismissible Auto-Updater Top Banner -->
       <div id="updater-top-banner" class="updater-banner hidden">
         <div class="updater-banner-left">
-          <span id="updater-banner-text">✨ SpoolPilot update is available!</span>
+          <span id="updater-channel-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
+          <span id="updater-banner-text">SpoolPilot update is available.</span>
           <div id="updater-banner-prog-wrap" class="updater-progress-track hidden">
             <div id="updater-banner-prog-fill" class="updater-progress-fill" style="width:0%"></div>
           </div>
         </div>
         <div class="btn-row">
-          <button type="button" id="btn-updater-whats-new" class="btn btn-secondary btn-sm" data-i18n="updater.whats_new">📋 What's New</button>
-          <button type="button" id="btn-updater-install-banner" class="btn btn-primary btn-sm" data-i18n="updater.update_now">⬇️ Update Now</button>
+          <button type="button" id="btn-updater-whats-new" class="btn btn-secondary btn-sm" data-i18n="updater.whats_new">What's New</button>
+          <button type="button" id="btn-updater-install-banner" class="btn btn-primary btn-sm" data-i18n="updater.update_now">Update Now</button>
           <button type="button" id="btn-updater-dismiss" class="btn btn-ghost btn-sm" title="Dismiss">✕</button>
         </div>
       </div>
@@ -242,19 +243,19 @@
             <div class="card-header" style="margin-bottom:10px">
               <div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <h2>🤖 AI Spaghetti Guard</h2>
-                  <span id="ai-guard-badge" class="state-badge running">Czuwa w tle</span>
+                  <h2>AI Spaghetti Guard</h2>
+                  <span id="ai-guard-badge" class="state-badge running" data-i18n="live.ai_watching_bg">Monitoring</span>
                 </div>
-                <div class="muted-line" data-i18n="live.ai_card_sub">Lokalna analiza klatek LAN (CV Sobel + Gemini Vision) — darmowa ochrona także dla A1 Mini, A1 i P1S (brak w Bambu Handy!)</div>
+                <div class="muted-line" data-i18n="live.ai_card_sub">Local LAN frame analysis (CV Sobel + Gemini Vision) — free protection for A1 Mini, A1 &amp; P1S</div>
               </div>
               <div class="btn-row">
                 <button type="button" id="btn-ai-toggle-dash" class="btn btn-secondary btn-sm">🟢 ON</button>
-                <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" data-i18n-title="live.ai_check_tip" title="Pobierz pojedynczą klatkę LAN i przeanalizuj pod kątem Spaghetti i Bloba">🔍 Skanuj klatkę</button>
+                <button id="btn-ai-check-now" class="btn btn-primary btn-sm" data-i18n="live.ai_check" data-i18n-title="live.ai_check_tip" title="Capture a single LAN frame and inspect for Spaghetti &amp; Blob">Scan Frame</button>
               </div>
             </div>
 
             <div id="ai-guard-mini-status" class="ai-mini-bar">
-              🤖 <strong data-i18n="live.ai_guard_label">Status AI:</strong> <span id="ai-guard-status-txt">Czuwa w tle</span>
+              <strong data-i18n="live.ai_guard_label">AI Status:</strong> <span id="ai-guard-status-txt" data-i18n="live.ai_watching_bg">Monitoring</span>
             </div>
 
             <div class="ai-guard-meta-pills">
@@ -347,12 +348,12 @@
 
           <!-- Clean RPG Sub-View Switcher -->
           <div class="rpg-subtabs-bar" id="rpg-subtabs-bar">
-            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">🔥 Blisko 100%</button>
-            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')">🌳 16 Drzewek (0/96)</button>
-            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')">🏅 60 Wyzwań (0/60)</button>
-            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">👑 50 Rang &amp; 10 Lig</button>
-            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">🎖️ 12 Odznak Sezonowych</button>
-            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Zwiń panel</button>
+            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">Near 100%</button>
+            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')" data-i18n="rpg.trees_btn_default">16 Skill Trees (0/96)</button>
+            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')" data-i18n="rpg.challenges_btn_default">60 Challenges (0/60)</button>
+            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">50 Ranks &amp; 10 Leagues</button>
+            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">12 Seasonal Badges</button>
+            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Collapse</button>
           </div>
 
           <!-- Sub-view 1: Near 100% Completion -->
@@ -614,8 +615,8 @@
                 </label>
 
                 <label>
-                  <span data-i18n="disc.flt_max_pln">💰 Maks. koszt własny (PLN)</span>
-                  <input type="number" id="inp-filter-max-pln" class="input select-sm" min="0" step="0.5" placeholder="np. 10" />
+                  <span data-i18n="disc.flt_max_pln">Max Cost</span>
+                  <input type="number" id="inp-filter-max-pln" class="input select-sm" min="0" step="0.5" data-i18n-placeholder="disc.flt_max_pln_ph" placeholder="e.g. 10" />
                   <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">
                     <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="1">&lt;1</button>
                     <button type="button" class="chip-btn btn-sm js-pln-preset" data-pln="3">&lt;3</button>
@@ -626,9 +627,9 @@
                 </label>
 
                 <label>
-                  <span data-i18n="disc.flt_material">🧪 Materiał docelowy</span>
+                  <span data-i18n="disc.flt_material">Target Material</span>
                   <select id="sel-filter-material" class="input select-sm">
-                    <option value="" data-i18n="disc.flt_mat_any">Dowolny materiał</option>
+                    <option value="" data-i18n="disc.flt_mat_any">Any material</option>
                     <option value="PLA">PLA</option>
                     <option value="PETG">PETG</option>
                     <option value="TPU">TPU (95A)</option>
@@ -639,38 +640,38 @@
                 </label>
 
                 <label>
-                  <span data-i18n="rec.spool_lbl">🧵 Konkretna szpula</span>
+                  <span data-i18n="rec.spool_lbl">Specific Spool</span>
                   <select id="sel-filter-spool" class="input select-sm">
-                    <option value="0" data-i18n="rec.spool_all">Wszystkie szpule</option>
+                    <option value="0" data-i18n="rec.spool_all">All spools</option>
                   </select>
                 </label>
 
                 <label>
-                  <span data-i18n="disc.flt_community">⭐ Min. ocena / Pobrania / ❤️</span>
+                  <span data-i18n="disc.flt_community">Min Rating / Downloads / Likes</span>
                   <div style="display:flex;gap:5px">
                     <select id="sel-flt-min-rating" class="input select-sm" style="width:38%">
-                      <option value="0">⭐ All</option>
-                      <option value="4.0">⭐ ≥4.0</option>
-                      <option value="4.5">⭐ ≥4.5</option>
+                      <option value="0">All</option>
+                      <option value="4.0">≥4.0</option>
+                      <option value="4.5">≥4.5</option>
                     </select>
-                    <input type="number" id="inp-flt-min-downloads" class="input select-sm" min="0" step="50" placeholder="⬇️ Min" style="width:31%" />
-                    <input type="number" id="inp-flt-min-likes" class="input select-sm" min="0" step="10" placeholder="❤️ Min" style="width:31%" />
+                    <input type="number" id="inp-flt-min-downloads" class="input select-sm" min="0" step="50" placeholder="Min DL" style="width:31%" />
+                    <input type="number" id="inp-flt-min-likes" class="input select-sm" min="0" step="10" placeholder="Min Likes" style="width:31%" />
                   </div>
                 </label>
               </div>
 
               <div class="pro-checks-wrap">
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-no-supports" /><span data-i18n="disc.flt_no_supports">🚫 Bez podpór</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-no-hardware" /><span data-i18n="disc.flt_no_hardware">🔩 Bez śrub / 100% 3D</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-multicolor" /><span data-i18n="disc.flt_multicolor">🌈 Wielokolor AMS</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-singlecolor" /><span data-i18n="disc.flt_singlecolor">1️⃣ Jednokolorowe</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-vasemode" /><span data-i18n="disc.flt_vasemode">🏺 Tryb wazy</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-fits-bed" /><span data-i18n="disc.flt_fits_bed">📐 Mieści się na stole</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-hide-printed" /><span data-i18n="disc.flt_hide_printed">🙈 Ukryj już wydrukowane</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-bookmarked" /><span data-i18n="disc.flt_bookmarked">⭐ Tylko w zakładkach</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-can-inspect" /><span data-i18n="disc.flt_can_inspect">🚀 Bezpośrednie otwarcie Studio</span></label>
-                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-open-license" /><span data-i18n="disc.flt_open_license">🔓 Otwarta licencja / CC0</span></label>
-                <button type="button" id="btn-clear-pro-filters" class="btn btn-ghost btn-sm" style="margin-left:auto" data-i18n="disc.clear_filters_btn">🧹 Wyczyść wszystkie filtry</button>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-no-supports" /><span data-i18n="disc.flt_no_supports">No supports</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-no-hardware" /><span data-i18n="disc.flt_no_hardware">No hardware / 100% 3D</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-multicolor" /><span data-i18n="disc.flt_multicolor">AMS Multicolor</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-singlecolor" /><span data-i18n="disc.flt_singlecolor">Single color</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-vasemode" /><span data-i18n="disc.flt_vasemode">Vase mode</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-fits-bed" /><span data-i18n="disc.flt_fits_bed">Fits print bed</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-hide-printed" /><span data-i18n="disc.flt_hide_printed">Hide printed</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-bookmarked" /><span data-i18n="disc.flt_bookmarked">Bookmarked only</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-can-inspect" /><span data-i18n="disc.flt_can_inspect">Direct Studio open</span></label>
+                <label class="filter-toggle-pill"><input type="checkbox" id="chk-flt-open-license" /><span data-i18n="disc.flt_open_license">Open license / CC0</span></label>
+                <button type="button" id="btn-clear-pro-filters" class="btn btn-ghost btn-sm" style="margin-left:auto" data-i18n="disc.clear_filters_btn">Clear filters</button>
               </div>
             </div>
           </details>
@@ -925,6 +926,7 @@
           </div>
         </div>
         <div id="prints-csv-banner" class="csv-saved-banner hidden"></div>
+        <div id="prints-waste-strip" class="waste-kpi-strip"></div>
         <div id="prints-list" class="prints-list"></div>
       </section>
 
@@ -954,8 +956,8 @@
                 <div class="muted-line" data-i18n="maint.service_sub">Licznik motogodzin oraz harmonogram smarowania prowadnic, mycia PEI i przeglądu głowicy</div>
               </div>
               <div class="btn-row">
-                <span class="state-badge running" id="maint-total-hours-badge">Przebieg: 0.0 godz.</span>
-                <button id="btn-add-maint" class="btn btn-secondary btn-sm" data-i18n="maint.custom_task">+ Własne zadanie</button>
+                <span class="state-badge running" id="maint-total-hours-badge" data-i18n="maint.total_hours_default">Runtime: 0.0 h</span>
+                <button id="btn-add-maint" class="btn btn-secondary btn-sm" data-i18n="maint.custom_task">+ Custom Task</button>
               </div>
             </div>
             <div id="maint-items-grid" class="spools-grid"></div>
@@ -970,6 +972,7 @@
                 <div class="muted-line" id="analytics-summary-line" data-i18n="maint.daily_sub">Skuteczność i średnie zużycie</div>
               </div>
             </div>
+            <div id="analytics-waste-strip" class="waste-kpi-strip" style="margin-bottom:10px"></div>
             <div id="chart-daily-bars" class="bar-chart"></div>
           </div>
 
@@ -1016,36 +1019,32 @@
           <div class="card highlight-card backup-hero-card" style="grid-column: 1 / -1">
             <div class="card-header" style="margin-bottom:12px">
               <div>
-                <h2 data-i18n="backup.card_title">💾 Kopie Zapasowe, Chmura (Google Drive / Dropbox / OneDrive) i Eksport CSV do Excela</h2>
-                <div class="muted-line" data-i18n="backup.card_sub">Zabezpiecz całą bazę szpul, wydruków, zleceń ROI i ustawień w paczkach .zip (z gotowymi arkuszami CSV dla MS Excel) — lokalnie i w chmurze!</div>
+                <h2 data-i18n="backup.card_title">Backups, Cloud &amp; CSV Export</h2>
+                <div class="muted-line" data-i18n="backup.card_sub">Protect spools, print history, ROI orders &amp; settings in .zip archives with Excel-ready CSVs.</div>
               </div>
-              <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm" data-i18n="backup.refresh_btn">🔄 Odśwież stan dysku</button>
+              <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm" data-i18n="backup.refresh_btn">Refresh</button>
             </div>
 
             <!-- Live SQLite DB Path & Size Bar -->
             <div class="db-live-path-bar">
               <div style="min-width:0;flex:1">
-                <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700" data-i18n="backup.db_active_lbl">🗄️ Aktywna baza danych SQLite na dysku (DB_PATH)</div>
+                <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700" data-i18n="backup.db_active_lbl">Active SQLite Database (DB_PATH)</div>
                 <div class="db-path-mono" id="backup-db-path">…</div>
-                <div class="muted-line"><span data-i18n="backup.db_size_lbl">Rozmiar bazy:</span> <strong id="backup-db-size">— MB</strong> • <span data-i18n="backup.last_run_lbl">Ostatnia kopia:</span> <strong id="backup-last-run">—</strong></div>
+                <div class="muted-line"><span data-i18n="backup.db_size_lbl">Database size:</span> <strong id="backup-db-size">— MB</strong> • <span data-i18n="backup.last_run_lbl">Last backup:</span> <strong id="backup-last-run">—</strong></div>
               </div>
               <div class="btn-row wrap">
-                <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">📂 Pokaż bazę na dysku</button>
-                <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">⬇️ Pobierz surowy .db</a>
-                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none">📦 Export JSON (PC ↔ Android)</a>
+                <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">Show on Disk</button>
+                <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">Download .db</a>
+                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none">Export JSON (PC ↔ Android)</a>
               </div>
             </div>
 
             <!-- Immediate 1-Click Backup, Excel CSV & Restore Actions -->
             <div class="backup-instant-actions">
-              <button type="button" id="btn-backup-run-now" class="btn btn-primary" data-i18n="backup.run_now_btn">
-                💾 Utwórz pełną kopię zapasową TERAZ (.zip: baza + ustawienia + 3 arkusze CSV)
-              </button>
-              <button type="button" id="btn-backup-export-csv" class="btn btn-secondary" data-i18n="backup.export_csv_btn">
-                📊 Zapisz arkusze CSV dla polskiego Excela (Wydruki + Szpule + Zlecenia)
-              </button>
+              <button type="button" id="btn-backup-run-now" class="btn btn-primary" data-i18n="backup.run_now_btn">Create Full Backup (.zip)</button>
+              <button type="button" id="btn-backup-export-csv" class="btn btn-secondary" data-i18n="backup.export_csv_btn">Export Excel CSVs</button>
               <label class="btn btn-secondary" style="cursor:pointer">
-                <span data-i18n="backup.restore_btn">♻️ Import Database / Backup (.db / .zip / .json)</span>
+                <span data-i18n="backup.restore_btn">Import Backup (.db/.zip/.json)</span>
                 <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3,.json,application/json" class="hidden" />
               </label>
             </div>
@@ -1115,21 +1114,34 @@
             </div>
           </div>
 
-          <!-- v8.2.0 Updates & Version Card (1-Click GitHub Auto-Updater + Spoolman Migration) -->
+          <!-- v8.2.0 Updates & Version Card (1-Click GitHub Auto-Updater + Channel Switch + Spoolman Migration) -->
           <div class="card highlight-card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="updater.card_title">🚀 Updates &amp; Version (GitHub Auto-Updater)</h2>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.2.0 • Ready to check GitHub Releases.</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
+                  <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
+                </div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.0 • Ready to check GitHub Releases.</div>
+                <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
-                <button type="button" id="btn-updater-check-now" class="btn btn-secondary btn-sm" data-i18n="updater.check_btn">🔄 Check for Updates</button>
-                <button type="button" id="btn-updater-install-set" class="btn btn-primary btn-sm hidden" data-i18n="updater.update_now">⬇️ Update Now</button>
-                <button type="button" id="btn-updater-streamdeck" class="btn btn-secondary btn-sm" data-i18n="updater.sd_btn">🎛️ Update Stream Deck Plugin</button>
-                <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">📥 Import Spoolman</button>
+                <button type="button" id="btn-updater-check-now" class="btn btn-secondary btn-sm" data-i18n="updater.check_btn">Check Updates</button>
+                <button type="button" id="btn-updater-install-set" class="btn btn-primary btn-sm hidden" data-i18n="updater.update_now">Update Now</button>
+                <button type="button" id="btn-updater-switch-stable" class="btn btn-secondary btn-sm hidden" data-i18n="updater.switch_stable_btn">Switch back to Stable</button>
+                <button type="button" id="btn-updater-streamdeck" class="btn btn-secondary btn-sm" data-i18n="updater.sd_btn">Stream Deck Plugin</button>
+                <a id="btn-updater-apk" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden" style="text-decoration:none" data-i18n="updater.apk_btn">Download Android APK</a>
+                <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">Import Spoolman</button>
               </div>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+            <div class="updater-channel-row">
+              <label class="updater-channel-picker">
+                <span data-i18n="updater.channel_lbl">Update Channel</span>
+                <select id="sel-update-channel" class="input select-sm" style="width:auto;min-width:190px">
+                  <option value="stable" data-i18n="updater.channel_stable">Stable (Recommended)</option>
+                  <option value="alpha" data-i18n="updater.channel_alpha">Alpha (Pre-release)</option>
+                </select>
+              </label>
               <label class="checkbox-row">
                 <input type="checkbox" id="chk-auto-check-updates" checked />
                 <span data-i18n="updater.auto_chk">Automatically check GitHub Releases for new SpoolPilot updates (every 6h)</span>
@@ -1144,27 +1156,27 @@
           <div class="card highlight-card" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.dl_title">📱 Download Windows Installer (.exe) &amp; Android Companion v8.2 (.apk)</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.2 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard!</div>
+                <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.3 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard.</div>
               </div>
             </div>
             <div class="apps-download-grid">
               <div class="app-dl-box">
-                <h3 data-i18n="set.win_title">🖥️ Windows Desktop + Live System Tray + Taskbar Progress (v8.2)</h3>
+                <h3 data-i18n="set.win_title">Windows Desktop &amp; Tray (v8.3)</h3>
                 <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress, Mini-HUD &amp; installer.</p>
                 <div class="btn-row wrap" style="margin-top:10px">
-                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">💿 Download SpoolPilot_Setup_v8.2.0.exe</a>
-                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">💾 Database Backup (.db)</a>
+                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">Download Windows Setup</a>
+                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">Backup DB (.db)</a>
                 </div>
               </div>
               <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
                 <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0;cursor:pointer" onclick="openPairPhoneModal()" alt="QR Pair" title="Click to enlarge QR Pairing &amp; APK modal" />
                 <div>
-                  <h3 data-i18n="set.apk_title">🤖 SpoolPilot Android v8.2 (120Hz • 4 Widgets • AI Scanner • Wi-Fi / Tailscale / 4G LTE)</h3>
+                  <h3 data-i18n="set.apk_title">Android Companion v8.3</h3>
                   <p class="muted-line">LAN / QR: <strong id="apk-lan-url">http://localhost:8090</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
-                    <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">📱 Pair Phone via QR</button>
-                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">📲 Download SpoolPilot-v8.2.0.apk</a>
+                    <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">Pair Phone via QR</button>
+                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">Download Android APK</a>
                   </div>
                 </div>
               </div>
@@ -1294,8 +1306,8 @@
                     </label>
                   </div>
                   <div class="form-row two-col">
-                    <label><span data-i18n="set.plug_user_lbl">Login e-mail Tapo</span>
-                      <input type="text" id="inp-plug-user" class="input" placeholder="E-mail TP-Link" />
+                    <label><span data-i18n="set.plug_user_lbl">Tapo E-mail Login</span>
+                      <input type="text" id="inp-plug-user" class="input" data-i18n-placeholder="set.plug_user_ph" placeholder="TP-Link E-mail" />
                     </label>
                     <label><span data-i18n="set.plug_pass_lbl">Hasło Tapo</span>
                       <input type="password" id="inp-plug-pass" class="input" placeholder="••••••••" />
@@ -1690,12 +1702,22 @@
         <h3 id="dry-modal-title" data-i18n="modal.dry_title">🔥 Suszenie filamentu</h3>
         <button class="modal-close" data-close-modal="modal-dry">✕</button>
       </div>
+      <div id="dry-active-banner" class="dryer-active-bar hidden">
+        <div>
+          <strong data-i18n="dry.active_timer_hdr">Active Dryer Timer</strong>
+          <div id="dry-active-countdown" class="muted-line" style="color:#7dd3fc;font-weight:600"></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-stop-dryer-complete" class="btn btn-primary btn-sm" data-i18n="dry.stop_btn">Stop &amp; Complete</button>
+          <button type="button" id="btn-stop-dryer-cancel" class="btn btn-ghost btn-sm" data-i18n="dry.cancel_btn">Cancel Timer</button>
+        </div>
+      </div>
       <form id="form-dry" class="form-stack">
         <input type="hidden" id="dry-spool-id" />
         <div id="dry-recommendation-hint" class="calc-preview"></div>
         <div class="form-row two-col">
           <label><span data-i18n="modal.dry_when">Kiedy wykonano suszenie?</span><input type="datetime-local" id="dry-when" class="input" required /></label>
-          <label><span data-i18n="modal.dry_hrs">Jak długo suszono? (godz.)</span><input type="number" step="0.5" min="0.5" max="72" id="dry-hours" class="input input-lg" value="6" required /></label>
+          <label><span data-i18n="modal.dry_hrs">Jak długo suszono? (godz.)</span><input type="number" step="0.25" min="0.25" max="72" id="dry-hours" class="input input-lg" value="6" required /></label>
         </div>
         <div class="preset-chips-row">
           <span class="muted-line" data-i18n="modal.dry_quick">Szybki wybór:</span>
@@ -1705,7 +1727,7 @@
           <button type="button" class="chip-btn" data-dry-hrs="12">12 h</button>
         </div>
         <div class="form-row two-col">
-          <label><span data-i18n="modal.dry_temp">Temperatura (°C)</span><input type="number" id="dry-temp" class="input" value="55" required /></label>
+          <label><span data-i18n="modal.dry_temp">Temperatura (°C)</span><input type="number" min="30" max="150" id="dry-temp" class="input" value="55" required /></label>
           <label><span data-i18n="modal.dry_remind">Przypomnij za (dni, 0 = wyłącz)</span><input type="number" id="dry-interval-days" class="input" placeholder="Auto" /></label>
         </div>
         <label><span data-i18n="modal.notes">Notatka</span><input type="text" id="dry-notes" class="input" placeholder="Sunlu S2 — 16% RH" /></label>
@@ -1713,6 +1735,7 @@
           <button type="button" id="btn-snooze-drying-modal" class="btn btn-ghost" data-i18n="banner.snooze_3d">Wycisz (3 dni)</button>
           <div class="btn-row">
             <button type="button" class="btn btn-ghost" data-close-modal="modal-dry" data-i18n="modal.cancel">Anuluj</button>
+            <button type="button" id="btn-start-dryer-timer" class="btn btn-secondary" data-i18n="dry.start_btn">Start Dryer</button>
             <button type="submit" class="btn btn-primary" data-i18n="modal.dry_save">🔥 Zapisz suszenie</button>
           </div>
         </div>
@@ -1797,6 +1820,15 @@
           <label><span data-i18n="modal.sp_core_w">Waga pustej rolki — tara (g)</span><input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
           <label><span data-i18n="modal.sp_cost_kg">Cena za 1 kg</span><input type="number" min="0" step="0.5" id="spool-cost" class="input" placeholder="Auto" /></label>
         </div>
+        <details id="spool-cal-details" class="cal-fieldset">
+          <summary data-i18n="cal.section_title">Calibration Profile (Optional)</summary>
+          <div class="cal-grid-4">
+            <label><span data-i18n="cal.flow_ratio">Flow Ratio</span><input type="number" step="0.005" min="0.5" max="1.5" id="spool-flow-ratio" class="input" placeholder="0.98" /></label>
+            <label><span data-i18n="cal.pa_k">PA K-Factor</span><input type="number" step="0.001" min="0" max="2" id="spool-pa-k" class="input" placeholder="0.025" /></label>
+            <label><span data-i18n="cal.nozzle_temp">Nozzle (°C)</span><input type="number" step="1" min="150" max="500" id="spool-nozzle-temp" class="input" placeholder="220" /></label>
+            <label><span data-i18n="cal.bed_temp">Bed (°C)</span><input type="number" step="1" min="0" max="200" id="spool-bed-temp" class="input" placeholder="60" /></label>
+          </div>
+        </details>
         <label><span data-i18n="modal.notes">Notatki</span><input type="text" id="spool-notes" class="input" /></label>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-spool" data-i18n="modal.cancel">Anuluj</button>
@@ -2021,7 +2053,7 @@
           <button type="button" id="btn-3d-autorotate" class="btn btn-secondary btn-sm" data-i18n="viewer.autorotate">🔄 Auto-obrót</button>
         </div>
         <div class="btn-row">
-          <button type="button" id="btn-3d-open-studio" class="btn btn-primary btn-sm">🚀 Otwórz w Bambu Studio</button>
+          <button type="button" id="btn-3d-open-studio" class="btn btn-primary btn-sm" data-i18n="viewer.default_open">Open in Studio</button>
           <button type="button" class="btn btn-ghost btn-sm" data-close-modal="modal-3d-viewer" data-i18n="viewer.close">Zamknij</button>
         </div>
       </div>

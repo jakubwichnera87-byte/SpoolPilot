@@ -1,0 +1,311 @@
+name: SpoolPilot Alpha Cloud Build Factory (auto-alpha)
+
+on:
+  push:
+    branches: ["auto-alpha"]
+  workflow_dispatch:
+
+concurrency:
+  group: alpha-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  verify-alpha:
+    name: Verify, Test & Package Stream Deck Alpha
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Security Gate — Verify zero tracked secrets, DBs, keystores, or agent metadata
+        run: |
+          set -e
+          FORBIDDEN=$(git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/|^\.agents/)' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "::error::Forbidden database, keystore, seed_bundle.json, or .agents/ file detected in git index!"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend & test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python syntax check
+        run: |
+          python -m py_compile run_server.py backend/*.py backend/drivers/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
+
+      - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
+        run: |
+          node --check frontend/app.js
+          node --check frontend/i18n.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
+          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
+          python - << 'EOF'
+          import re, subprocess, tempfile
+          from pathlib import Path
+          html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
+          assert scripts, "No <script> block found in Android index.html"
+          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+              tf.write("\n;\n".join(scripts))
+              tmp_js = tf.name
+          subprocess.run(["node", "--check", tmp_js], check=True)
+          print("Android inline JS validated cleanly!")
+          EOF
+
+      - name: Static Zero-Polish-Leak EN Gate
+        run: |
+          if [ -f "scripts/qa_browser_audit.py" ]; then
+            python scripts/qa_browser_audit.py --static-only
+          else
+            python - << 'EOF'
+          import re
+          from pathlib import Path
+          html = Path("frontend/index.html").read_text(encoding="utf-8")
+          # Exclude language option label "Polski"
+          cleaned = html.replace("Polski", "")
+          diacritics = re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", cleaned)
+          print(f"Static EN check (frontend/index.html): diacritics={len(diacritics)}")
+          assert len(diacritics) == 0, f"Polish diacritic leak in frontend/index.html: {diacritics[:10]}"
+          EOF
+          fi
+
+      - name: Run Full Pytest Suite (isolated temp SPOOLPILOT_DATA_DIR)
+        env:
+          PYTHONPATH: .
+          SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_alpha_pytest_data
+          BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_alpha_pytest_data
+        run: |
+          python -m pytest tests/ -v
+
+      - name: Build Stream Deck Alpha Plugin
+        run: |
+          python integrations/streamdeck/build_plugin.py --alpha
+          test -f dist/SpoolPilot-StreamDeck-alpha.streamDeckPlugin
+
+      - name: Upload Stream Deck Alpha Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: streamdeck-alpha
+          path: dist/SpoolPilot-StreamDeck-alpha.streamDeckPlugin
+          if-no-files-found: error
+
+  build-windows-exe:
+    name: Build Windows Alpha Installer (.exe)
+    needs: verify-alpha
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Windows runtime & PyInstaller dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Write alpha build_info.json metadata
+        shell: pwsh
+        run: |
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $meta = @{
+            version = "8.3.0"
+            channel = "alpha"
+            commit_sha = $shortSha
+            built_at = $builtAt
+          } | ConvertTo-Json
+          Set-Content -Path "build_info.json" -Value $meta -Encoding UTF8
+          Get-Content "build_info.json"
+
+      - name: Build PyInstaller bundle
+        run: |
+          pyinstaller --noconfirm build/SpoolPilot.spec
+
+      - name: Compile Inno Setup Alpha Installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command iscc -ErrorAction Stop).Source
+          }
+          & $iscc "/DOutputBaseFilename=SpoolPilot_Setup_alpha" "/DAppVersion=8.3.0-alpha" "installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify SpoolPilot_Setup_alpha.exe (> 10 MB)
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist\SpoolPilot_Setup_alpha.exe"
+          $mb = [math]::Round($exe.Length / 1MB, 2)
+          Write-Host "Built Windows Alpha Installer: $($exe.FullName) ($mb MB)"
+          if ($exe.Length -lt 10485760) {
+            Write-Error "SpoolPilot_Setup_alpha.exe is unexpectedly small ($mb MB < 10 MB)!"
+            exit 1
+          }
+
+      - name: Upload Windows Alpha Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-alpha
+          path: dist/SpoolPilot_Setup_alpha.exe
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build Signed Android Alpha APK (.apk)
+    needs: verify-alpha
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies for sanitized seed export
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Build, Sign & Verify SpoolPilot-alpha.apk
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -eo pipefail
+          trap 'rm -f /tmp/spoolpilot-alpha.keystore' EXIT
+          KS_ARGS=()
+          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/spoolpilot-alpha.keystore
+            chmod 600 /tmp/spoolpilot-alpha.keystore
+            KS_ARGS+=(--keystore /tmp/spoolpilot-alpha.keystore)
+            if [ -n "${ANDROID_KEYSTORE_PASS:-}" ]; then
+              KS_ARGS+=(--ks-pass "$ANDROID_KEYSTORE_PASS")
+            fi
+            if [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
+              KS_ARGS+=(--key-alias "$ANDROID_KEY_ALIAS")
+            fi
+          fi
+          python scripts/build_apk_linux.py --output dist/SpoolPilot-alpha.apk "${KS_ARGS[@]}"
+          test -f dist/SpoolPilot-alpha.apk
+
+      - name: Upload Android Alpha APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-alpha
+          path: dist/SpoolPilot-alpha.apk
+          if-no-files-found: error
+
+  publish-alpha-prerelease:
+    name: Publish Rolling alpha-latest Pre-release
+    needs: [verify-alpha, build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (with commit history for changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Download all 3 cloud-built alpha artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ./release_assets
+          merge-multiple: true
+
+      - name: Verify all 3 alpha artifacts are present
+        run: |
+          ls -lh ./release_assets/
+          test -f ./release_assets/SpoolPilot_Setup_alpha.exe
+          test -f ./release_assets/SpoolPilot-alpha.apk
+          test -f ./release_assets/SpoolPilot-StreamDeck-alpha.streamDeckPlugin
+
+      - name: Update rolling alpha-latest tag & GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          python3 - << 'PYEOF'
+          import os, subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          sha = os.environ["GITHUB_SHA"][:7]
+          built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          changelog = subprocess.check_output(["git", "log", "-n", "15", "--oneline"], text=True).strip()
+          notes = (
+              f"# SpoolPilot Rolling Alpha Build (`{sha}`)\n\n"
+              "> **Pre-release channel (`auto-alpha`).** Built automatically in GitHub Actions without touching `main` or stable `Latest`.\n\n"
+              f"- **Build SHA:** `{sha}`\n"
+              f"- **Built at:** `{built_at}`\n"
+              "- **Branch:** `auto-alpha`\n\n"
+              "### Recent Commits\n"
+              "```\n"
+              f"{changelog}\n"
+              "```\n\n"
+              "### Attached Artifacts\n"
+              "- `SpoolPilot_Setup_alpha.exe` — Windows 10/11 Inno Setup Installer\n"
+              "- `SpoolPilot-alpha.apk` — Signed Android Companion APK (SDK 34, verified `classes.dex`, zero personal leaks)\n"
+              "- `SpoolPilot-StreamDeck-alpha.streamDeckPlugin` — Elgato Stream Deck SDK v2 Plugin\n"
+          )
+          Path("/tmp/alpha_release_notes.md").write_text(notes, encoding="utf-8")
+          PYEOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f alpha-latest "$GITHUB_SHA"
+          git push -f origin alpha-latest
+
+          if gh release view alpha-latest >/dev/null 2>&1; then
+            gh release edit alpha-latest \
+              --title "SpoolPilot Alpha (${SHORT_SHA})" \
+              --notes-file /tmp/alpha_release_notes.md \
+              --prerelease \
+              --latest=false \
+              --target "$GITHUB_SHA"
+            gh release upload alpha-latest \
+              ./release_assets/SpoolPilot_Setup_alpha.exe \
+              ./release_assets/SpoolPilot-alpha.apk \
+              ./release_assets/SpoolPilot-StreamDeck-alpha.streamDeckPlugin \
+              --clobber
+          else
+            gh release create alpha-latest \
+              ./release_assets/SpoolPilot_Setup_alpha.exe \
+              ./release_assets/SpoolPilot-alpha.apk \
+              ./release_assets/SpoolPilot-StreamDeck-alpha.streamDeckPlugin \
+              --title "SpoolPilot Alpha (${SHORT_SHA})" \
+              --notes-file /tmp/alpha_release_notes.md \
+              --prerelease \
+              --latest=false \
+              --target "$GITHUB_SHA"
+          fi

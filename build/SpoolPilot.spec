@@ -7,12 +7,15 @@ datas_list = [
     (os.path.join(ROOT_DIR, 'frontend'), 'frontend'),
     (os.path.join(ROOT_DIR, 'assets'), 'assets'),
 ]
-for _cand_apk in ('SpoolPilot-v8.2.0.apk', 'SpoolPilot-v8.1.1.apk', 'SpoolPilot-v8.1.0.apk', 'SpoolPilot-v8.0.0.apk'):
+_build_info_path = os.path.join(ROOT_DIR, 'build_info.json')
+if os.path.isfile(_build_info_path):
+    datas_list.append((_build_info_path, '.'))
+for _cand_apk in ('SpoolPilot-alpha.apk', 'SpoolPilot-v8.2.0.apk', 'SpoolPilot-v8.1.1.apk', 'SpoolPilot-v8.1.0.apk', 'SpoolPilot-v8.0.0.apk'):
     _apk_path = os.path.join(ROOT_DIR, 'dist', _cand_apk)
     if os.path.isfile(_apk_path):
         datas_list.append((_apk_path, 'dist'))
         break
-for _cand_sd in ('SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin'):
+for _cand_sd in ('SpoolPilot-StreamDeck-alpha.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin'):
     sd_plugin_pkg = os.path.join(ROOT_DIR, 'dist', _cand_sd)
     if os.path.isfile(sd_plugin_pkg):
         datas_list.append((sd_plugin_pkg, 'dist'))
@@ -44,7 +47,7 @@ a = Analysis(
         'backend.categories_catalog',
         'backend.printer_presets',
         'backend.slicer_bridge',
-        'backend.discovery',
+        'backend.lan_discovery',
         'backend.updater',
         'backend.label_scanner',
         'backend.preflight_and_spoolman',

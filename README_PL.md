@@ -1,8 +1,8 @@
-# 🟢 SpoolPilot v8.2.0 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
+# 🟢 SpoolPilot v8.3.0 (dawniej BambuSpool) — Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Szpul i Elgato Stream Deck
 
 > 🌐 **Języki:** 🇬🇧 **[English README (Default)](README.md)** | 🇵🇱 **Polski Przewodnik** | 📖 **[Pełna Dokumentacja Techniczna (docs/DOKUMENTACJA_PL.md)](docs/DOKUMENTACJA_PL.md)**
 
-**SpoolPilot v8.2.0** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Nowości w **v8.2.0**:
+**SpoolPilot v8.3.0** to otwartoźródłowe centrum dowodzenia warsztatem druku 3D dla systemu **Windows 11**, przeglądarki **Web**, kontrolerów **Elgato Stream Deck** oraz aplikacji mobilnej **Android**. Nowości w **v8.3.0**:
 - **⚡ Przebudowa Androida pod 120 Hz (Zero Lagów):** 100% asynchroniczne zapytania sieciowe (`ExecutorService` + `httpAsync`, 0 synchronicznych blokad UI), debounced `saveStateAsync`, leniwe renderowanie zakładek, paginacja list (25 + „Załaduj więcej”), 5-ikonowy dolny pasek nawigacji, pływający przycisk `📷` FAB oraz Pull-to-Refresh!
 - **🔒 Kuloodporna 4-Kierunkowa Synchronizacja Szpul (Zero Podwójnego Odliczania):** Jedna księga gramów (`grams_deducted = 1`), dopasowanie wyłącznie po twardych ID (`cloud_spool_id`, `RFID`, `spoolman_id`, `client_uuid`), dwukierunkowy import nowych szpul z **Bambu Handy**, tombstony usuniętych szpul, 1-klik `[25%][50%][75%][Własne g]` dla przerwanych wydruków oraz idempotentna kolejka offline (`op_id` + strażnik znaczników czasu).
 - **🚀 Wbudowany 1-Klik Auto-Updater GitHub (PC + Android + Stream Deck):** Bezpieczna biała lista domen, blokada podczas aktywnego druku, automatyczny backup `.zip` bazy przed aktualizacją oraz cichy instalator Windows.

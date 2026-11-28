@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import logging
+import math
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -14,10 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from .ai_guard import ai_camera_guard
 from .label_scanner import scan_spool_label_with_gemini
@@ -32,8 +34,10 @@ from .preflight_and_spoolman import (
 from .updater import (
     check_for_updates,
     download_streamdeck_update,
+    get_installed_build_info,
     get_updater_status,
     install_windows_update,
+    normalize_channel,
 )
 from .backup_sync import (
     detect_cloud_and_local_targets,
@@ -142,9 +146,11 @@ from .model_hub import (
     search_similar_models,
 )
 from .notifier import (
+    _parse_dt as _parse_drying_dt,
     check_daily_drying_reminders,
     emit_notification,
     evaluate_spool_drying,
+    get_material_drying_preset,
 )
 from .printer_hub import PrinterHub
 from .printer_presets import (
@@ -553,13 +559,30 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.2.0", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _sanitize_json_obj(obj: Any) -> Any:
+    if isinstance(obj, float):
+        return str(obj) if not math.isfinite(obj) else obj
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in obj]
+    if isinstance(obj, BaseException):
+        return str(obj)
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(_request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": _sanitize_json_obj(exc.errors())})
 
 ensure_dirs()
 THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
@@ -571,6 +594,32 @@ if FRONTEND_DIR.is_dir():
 
 
 # --- Pydantic Schemas ---
+
+
+def _check_finite_float(v: float | None, lo: float, hi: float, name: str) -> float | None:
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        raise ValueError(f"{name} must be a finite number")
+    fv = float(v)
+    if not math.isfinite(fv):
+        raise ValueError(f"{name} must be a finite number")
+    if fv < lo or fv > hi:
+        raise ValueError(f"{name} must be between {lo} and {hi}")
+    return fv
+
+
+def _check_int_bounds(v: int | float | None, lo: int, hi: int, name: str) -> int | None:
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        raise ValueError(f"{name} must be a finite integer")
+    if isinstance(v, float) and not math.isfinite(v):
+        raise ValueError(f"{name} must be a finite integer")
+    iv = int(v)
+    if iv < lo or iv > hi:
+        raise ValueError(f"{name} must be between {lo} and {hi}")
+    return iv
 
 
 class SpoolCreate(BaseModel):
@@ -595,8 +644,61 @@ class SpoolCreate(BaseModel):
     ean_barcode: str | None = None
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
+    nozzle_temp: int | None = None
     bed_temp: int | None = None
+    flow_ratio: float | None = None
+    pa_k: float | None = None
     diameter_mm: float | None = None
+
+    @field_validator("label_weight")
+    @classmethod
+    def _val_label_weight(cls, v: float) -> float:
+        return float(_check_finite_float(v, 1.0, 50000.0, "label_weight"))
+
+    @field_validator("core_weight")
+    @classmethod
+    def _val_core_weight(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 10000.0, "core_weight"))
+
+    @field_validator("weight_used")
+    @classmethod
+    def _val_weight_used(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.0, 50000.0, "weight_used"))
+
+    @field_validator("remaining_grams", "remaining_g")
+    @classmethod
+    def _val_remaining(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 50000.0, "remaining_g")
+
+    @field_validator("cost_per_kg")
+    @classmethod
+    def _val_cost(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100000.0, "cost_per_kg")
+
+    @field_validator("dry_interval_days")
+    @classmethod
+    def _val_dry_days(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 365, "dry_interval_days")
+
+    @field_validator("flow_ratio")
+    @classmethod
+    def _val_flow_ratio(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.50, 1.50, "flow_ratio")
+
+    @field_validator("pa_k")
+    @classmethod
+    def _val_pa_k(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 2.0, "pa_k")
+
+    @field_validator("nozzle_temp")
+    @classmethod
+    def _val_nozzle_temp(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 150, 500, "nozzle_temp")
+
+    @field_validator("bed_temp")
+    @classmethod
+    def _val_bed_temp(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 200, "bed_temp")
 
 
 class SpoolUpdate(BaseModel):
@@ -621,8 +723,59 @@ class SpoolUpdate(BaseModel):
     ean_barcode: str | None = None
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
+    nozzle_temp: int | None = None
     bed_temp: int | None = None
+    flow_ratio: float | None = None
+    pa_k: float | None = None
+    clear_calibration: bool = False
     diameter_mm: float | None = None
+
+    @field_validator("label_weight")
+    @classmethod
+    def _val_label_weight(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 1.0, 50000.0, "label_weight")
+
+    @field_validator("core_weight")
+    @classmethod
+    def _val_core_weight(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 10000.0, "core_weight")
+
+    @field_validator("weight_used", "remaining_grams", "remaining_g")
+    @classmethod
+    def _val_weights(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 50000.0, "weight")
+
+    @field_validator("cost_per_kg")
+    @classmethod
+    def _val_cost(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100000.0, "cost_per_kg")
+
+    @field_validator("dry_interval_days")
+    @classmethod
+    def _val_dry_days(cls, v: float | None) -> float | None:
+        if v is None:
+            return None
+        return float(_check_int_bounds(v, 0, 365, "dry_interval_days"))
+
+    @field_validator("flow_ratio")
+    @classmethod
+    def _val_flow_ratio(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.50, 1.50, "flow_ratio")
+
+    @field_validator("pa_k")
+    @classmethod
+    def _val_pa_k(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 2.0, "pa_k")
+
+    @field_validator("nozzle_temp")
+    @classmethod
+    def _val_nozzle_temp(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 150, 500, "nozzle_temp")
+
+    @field_validator("bed_temp")
+    @classmethod
+    def _val_bed_temp(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 200, "bed_temp")
 
 
 class SpoolWeighRequest(BaseModel):
@@ -636,6 +789,42 @@ class SpoolDryRequest(BaseModel):
     temp_c: int | None = None
     dried_at: str | None = None
     dry_interval_days: int | None = None
+    notes: str | None = None
+
+    @field_validator("duration_hours")
+    @classmethod
+    def _val_duration(cls, v: float) -> float:
+        return float(_check_finite_float(v, 0.1, 72.0, "duration_hours"))
+
+    @field_validator("temp_c")
+    @classmethod
+    def _val_temp(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 30, 150, "temp_c")
+
+    @field_validator("dry_interval_days")
+    @classmethod
+    def _val_dry_days(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 365, "dry_interval_days")
+
+
+class SpoolDryerStartRequest(BaseModel):
+    duration_hours: float | None = None
+    temp_c: int | None = None
+    notes: str | None = None
+
+    @field_validator("duration_hours")
+    @classmethod
+    def _val_duration(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.25, 72.0, "duration_hours")
+
+    @field_validator("temp_c")
+    @classmethod
+    def _val_temp(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 30, 150, "temp_c")
+
+
+class SpoolDryerStopRequest(BaseModel):
+    complete: bool = True
     notes: str | None = None
 
 
@@ -677,6 +866,12 @@ class PrintPatchRequest(BaseModel):
     notes: str | None = None
     makerworld_url: str | None = None
     title: str | None = None
+    purge_grams: float | None = None
+
+    @field_validator("purge_grams")
+    @classmethod
+    def _val_purge_grams(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 50000.0, "purge_grams")
 
 
 class MaintenancePerformRequest(BaseModel):
@@ -1020,6 +1215,12 @@ def _serialize_spool(
     drying_info = evaluate_spool_drying(row, settings, is_mounted_in_ams=in_ams)
     low_thresh = max(0.0, float((settings or {}).get("low_spool_threshold_g") or 100.0))
 
+    row_keys = set(row.keys())
+    nozzle_temp_val = int(row["nozzle_temp"]) if ("nozzle_temp" in row_keys and row["nozzle_temp"] is not None) else None
+    bed_temp_val = int(row["bed_temp"]) if ("bed_temp" in row_keys and row["bed_temp"] is not None) else None
+    flow_ratio_val = round(float(row["flow_ratio"]), 3) if ("flow_ratio" in row_keys and row["flow_ratio"] is not None) else None
+    pa_k_val = round(float(row["pa_k"]), 4) if ("pa_k" in row_keys and row["pa_k"] is not None) else None
+
     return {
         "id": sid,
         "brand": row["brand"] or "Bambu Lab",
@@ -1041,20 +1242,137 @@ def _serialize_spool(
         "is_rfid": bool(row["is_rfid"]),
         "tag_uid": row["tag_uid"],
         "tray_uuid": row["tray_uuid"],
-        "cloud_spool_id": int(row["cloud_spool_id"]) if ("cloud_spool_id" in row.keys() and row["cloud_spool_id"] is not None) else None,
-        "spoolman_id": int(row["spoolman_id"]) if ("spoolman_id" in row.keys() and row["spoolman_id"] is not None) else None,
-        "client_uuid": row["client_uuid"] if "client_uuid" in row.keys() else None,
-        "ean_barcode": (row["ean_barcode"] or "") if "ean_barcode" in row.keys() else "",
-        "nozzle_temp_min": row["nozzle_temp_min"] if "nozzle_temp_min" in row.keys() else None,
-        "nozzle_temp_max": row["nozzle_temp_max"] if "nozzle_temp_max" in row.keys() else None,
-        "bed_temp": row["bed_temp"] if "bed_temp" in row.keys() else None,
-        "diameter_mm": float(row["diameter_mm"]) if ("diameter_mm" in row.keys() and row["diameter_mm"] is not None) else 1.75,
-        "updated_at": row["updated_at"] if "updated_at" in row.keys() else None,
+        "cloud_spool_id": int(row["cloud_spool_id"]) if ("cloud_spool_id" in row_keys and row["cloud_spool_id"] is not None) else None,
+        "spoolman_id": int(row["spoolman_id"]) if ("spoolman_id" in row_keys and row["spoolman_id"] is not None) else None,
+        "client_uuid": row["client_uuid"] if "client_uuid" in row_keys else None,
+        "ean_barcode": (row["ean_barcode"] or "") if "ean_barcode" in row_keys else "",
+        "nozzle_temp_min": row["nozzle_temp_min"] if "nozzle_temp_min" in row_keys else None,
+        "nozzle_temp_max": row["nozzle_temp_max"] if "nozzle_temp_max" in row_keys else None,
+        "nozzle_temp": nozzle_temp_val,
+        "nozzle_temp_opt": nozzle_temp_val,
+        "bed_temp": bed_temp_val,
+        "bed_temp_opt": bed_temp_val,
+        "flow_ratio": flow_ratio_val,
+        "pa_k": pa_k_val,
+        "diameter_mm": float(row["diameter_mm"]) if ("diameter_mm" in row_keys and row["diameter_mm"] is not None) else 1.75,
+        "updated_at": row["updated_at"] if "updated_at" in row_keys else None,
         "notes": row["notes"] or "",
         "archived": bool(row["archived"]),
         "last_used_at": row["last_used_at"],
         "assigned_slots": assigned,
         "drying": drying_info,
+    }
+
+
+async def _auto_complete_expired_dryers(conn: Any) -> int:
+    """Persist completion for any active spool dryer timers whose drying_until <= now UTC."""
+    cur = await conn.execute(
+        "SELECT id, material, drying_started_at, drying_until, drying_target_temp, last_dried_at FROM spools WHERE drying_until IS NOT NULL"
+    )
+    rows = await cur.fetchall()
+    if not rows:
+        return 0
+    now = datetime.now(timezone.utc)
+    completed_count = 0
+    for r in rows:
+        dt_until = _parse_drying_dt(r["drying_until"])
+        if dt_until is None or dt_until > now:
+            continue
+        dt_started = _parse_drying_dt(r["drying_started_at"])
+        preset = get_material_drying_preset(r["material"])
+        if dt_started is not None and dt_until > dt_started:
+            hrs = round(max(0.1, min(72.0, (dt_until - dt_started).total_seconds() / 3600.0)), 1)
+        else:
+            hrs = round(float(preset["hours"]), 1)
+        temp_c = int(r["drying_target_temp"]) if r["drying_target_temp"] is not None else int(preset["temp_c"])
+        dried_iso = dt_until.strftime("%Y-%m-%d %H:%M:%S")
+        upd_cur = await conn.execute(
+            """
+            UPDATE spools
+            SET last_dried_at = ?,
+                last_dried_hours = ?,
+                last_dried_temp = ?,
+                drying_started_at = NULL,
+                drying_until = NULL,
+                drying_target_temp = NULL,
+                drying_snoozed_until = NULL,
+                updated_at = datetime('now')
+            WHERE id = ? AND drying_until IS NOT NULL
+            """,
+            (dried_iso, hrs, temp_c, int(r["id"])),
+        )
+        if upd_cur.rowcount == 1:
+            await conn.execute(
+                """
+                INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c, notes)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (int(r["id"]), dried_iso, hrs, temp_c, "Auto-completed dryer timer"),
+            )
+            completed_count += 1
+    if completed_count:
+        await conn.commit()
+    return completed_count
+
+
+async def _compute_waste_summary(conn: Any) -> dict[str, Any]:
+    """Compute non-overlapping purge/flush + failed-print scrap waste metrics (zero-division safe)."""
+    cur = await conn.execute(
+        """
+        SELECT
+            COALESCE(SUM(COALESCE(filament_grams, 0.0)), 0.0) AS total_filament_grams,
+            COALESCE(SUM(COALESCE(purge_grams, 0.0)), 0.0) AS total_purge_grams,
+            COALESCE(SUM(CASE
+                WHEN status = 'completed'
+                THEN MIN(COALESCE(filament_grams, 0.0), COALESCE(purge_grams, 0.0))
+                ELSE 0.0
+            END), 0.0) AS completed_purge_grams,
+            COALESCE(SUM(CASE
+                WHEN status IN ('failed', 'cancelled', 'aborted')
+                THEN COALESCE(filament_grams, 0.0)
+                ELSE 0.0
+            END), 0.0) AS failed_scrap_grams,
+            COALESCE(SUM(CASE
+                WHEN status IN ('failed', 'cancelled', 'aborted')
+                THEN 1
+                ELSE 0
+            END), 0) AS failed_prints_count,
+            COALESCE(SUM(CASE
+                WHEN status IN ('failed', 'cancelled', 'aborted')
+                THEN COALESCE(cost_pln, 0.0) + COALESCE(energy_cost_pln, 0.0)
+                ELSE 0.0
+            END), 0.0) AS failed_scrap_cost_pln,
+            COALESCE(SUM(CASE
+                WHEN status = 'completed' AND COALESCE(filament_grams, 0.0) > 0
+                THEN COALESCE(cost_pln, 0.0) * MIN(1.0, COALESCE(purge_grams, 0.0) / filament_grams)
+                ELSE 0.0
+            END), 0.0) AS purge_cost_pln
+        FROM prints
+        WHERE status != 'printing'
+        """
+    )
+    row = await cur.fetchone()
+    total_fil = round(max(0.0, float(row["total_filament_grams"] or 0.0)), 1)
+    total_purge = round(max(0.0, float(row["total_purge_grams"] or 0.0)), 1)
+    comp_purge = round(max(0.0, float(row["completed_purge_grams"] or 0.0)), 1)
+    failed_scrap = round(max(0.0, float(row["failed_scrap_grams"] or 0.0)), 1)
+    failed_cnt = int(row["failed_prints_count"] or 0)
+    total_waste = round(min(total_fil, comp_purge + failed_scrap) if total_fil > 0 else 0.0, 1)
+    waste_pct = round(max(0.0, min(100.0, (total_waste / total_fil) * 100.0)), 1) if total_fil > 0 else 0.0
+    purge_cost = round(max(0.0, float(row["purge_cost_pln"] or 0.0)), 2)
+    failed_cost = round(max(0.0, float(row["failed_scrap_cost_pln"] or 0.0)), 2)
+    total_waste_cost = round(purge_cost + failed_cost, 2)
+    return {
+        "total_filament_grams": total_fil,
+        "total_purge_grams": total_purge,
+        "completed_purge_grams": comp_purge,
+        "failed_scrap_grams": failed_scrap,
+        "failed_prints_count": failed_cnt,
+        "total_waste_grams": total_waste,
+        "waste_pct": waste_pct,
+        "purge_cost_pln": purge_cost,
+        "failed_scrap_cost_pln": failed_cost,
+        "total_waste_cost_pln": total_waste_cost,
     }
 
 
@@ -1071,6 +1389,7 @@ def _serialize_print(row: Any) -> dict[str, Any]:
     has_3mf = bool(arch_path and Path(arch_path).is_file())
     fil_cost = round(float(row["cost_pln"] or 0.0), 2)
     en_cost = round(float(row["energy_cost_pln"] or 0.0), 2)
+    row_keys = set(row.keys())
     return {
         "id": int(row["id"]),
         "title": row["title"],
@@ -1081,7 +1400,8 @@ def _serialize_print(row: Any) -> dict[str, Any]:
         "cloud_task_id": row["cloud_task_id"],
         "plate_index": row["plate_index"],
         "filament_grams": round(float(row["filament_grams"] or 0.0), 2),
-        "planned_grams": round(float(row["planned_grams"] or 0.0), 2) if "planned_grams" in row.keys() else 0.0,
+        "planned_grams": round(float(row["planned_grams"] or 0.0), 2) if "planned_grams" in row_keys else 0.0,
+        "purge_grams": round(float(row["purge_grams"] or 0.0), 2) if "purge_grams" in row_keys else 0.0,
         "filament_type": row["filament_type"] or "",
         "filament_color": row["filament_color"] or "#00AE42",
         "cost_pln": fil_cost,
@@ -1914,6 +2234,7 @@ async def get_analytics():
 
         all_spools_an, _, settings_an = await _load_serialized_spools(conn)
         shopping_list_an = await enrich_spools_with_burn_rate(conn, all_spools_an, settings_an)
+        waste = await _compute_waste_summary(conn)
 
         return {
             "by_material": by_material,
@@ -1925,6 +2246,7 @@ async def get_analytics():
             "filament_shopping_list": shopping_list_an,
             "daily_14d": daily_14d,
             "monthly": monthly,
+            "waste": waste,
             "summary": {
                 "success_rate_pct": success_rate,
                 "avg_grams_per_print": float(tot["avg_grams"] or 0.0),
@@ -1933,6 +2255,11 @@ async def get_analytics():
                 "energy_cost_pln": float(tot["en_pln"] or 0.0),
                 "energy_kwh": float(tot["en_kwh"] or 0.0),
                 "combined_cost_pln": round(float(tot["fil_pln"] or 0.0) + float(tot["en_pln"] or 0.0), 2),
+                "total_waste_grams": waste["total_waste_grams"],
+                "waste_pct": waste["waste_pct"],
+                "total_waste_cost_pln": waste["total_waste_cost_pln"],
+                "failed_scrap_grams": waste["failed_scrap_grams"],
+                "completed_purge_grams": waste["completed_purge_grams"],
             },
         }
     finally:
@@ -2212,6 +2539,7 @@ async def api_system_reveal_path(payload: RevealPathPayload):
 async def list_spools(include_archived: bool = False):
     conn = await get_db()
     try:
+        await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
         default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
@@ -2237,7 +2565,7 @@ async def create_spool(payload: SpoolCreate):
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
-        label_w = max(50.0, float(payload.label_weight))
+        label_w = max(1.0, float(payload.label_weight))
         used_w = float(payload.weight_used)
         eff_rem = payload.remaining_grams if payload.remaining_grams is not None else payload.remaining_g
         if eff_rem is not None:
@@ -2254,8 +2582,9 @@ async def create_spool(payload: SpoolCreate):
                 label_weight, core_weight, weight_used, cost_per_kg,
                 dry_interval_days, is_rfid, notes,
                 cloud_spool_id, spoolman_id, client_uuid,
-                ean_barcode, nozzle_temp_min, nozzle_temp_max, bed_temp, diameter_mm
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ean_barcode, nozzle_temp_min, nozzle_temp_max, nozzle_temp,
+                bed_temp, flow_ratio, pa_k, diameter_mm
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.brand.strip() or "Generic",
@@ -2275,7 +2604,10 @@ async def create_spool(payload: SpoolCreate):
                 (payload.ean_barcode or "").strip() or None,
                 payload.nozzle_temp_min,
                 payload.nozzle_temp_max,
+                payload.nozzle_temp,
                 payload.bed_temp,
+                payload.flow_ratio,
+                payload.pa_k,
                 float(payload.diameter_mm) if payload.diameter_mm is not None else 1.75,
             ),
         )
@@ -2299,7 +2631,7 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
         cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono szpuli")
+            raise HTTPException(status_code=404, detail="Spool not found")
 
         label_w = float(payload.label_weight) if payload.label_weight is not None else float(row["label_weight"])
         used_w = float(payload.weight_used) if payload.weight_used is not None else float(row["weight_used"])
@@ -2319,6 +2651,18 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
         eff_hex = payload.color_hex or payload.hex or payload.rgba
         rgba = normalize_rgba(eff_hex) if eff_hex is not None else row["rgba"]
 
+        fset = payload.model_fields_set
+        if payload.clear_calibration:
+            flow_val = None
+            pa_k_val = None
+            nozzle_val = None
+            bed_val = None
+        else:
+            flow_val = payload.flow_ratio if "flow_ratio" in fset else row["flow_ratio"]
+            pa_k_val = payload.pa_k if "pa_k" in fset else row["pa_k"]
+            nozzle_val = payload.nozzle_temp if "nozzle_temp" in fset else row["nozzle_temp"]
+            bed_val = payload.bed_temp if "bed_temp" in fset else row["bed_temp"]
+
         await conn.execute(
             """
             UPDATE spools
@@ -2334,6 +2678,10 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 dry_interval_days = ?,
                 notes = ?,
                 archived = ?,
+                nozzle_temp = ?,
+                bed_temp = ?,
+                flow_ratio = ?,
+                pa_k = ?,
                 updated_at = datetime('now')
             WHERE id = ?
             """,
@@ -2350,6 +2698,10 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 dry_int_val,
                 payload.notes if payload.notes is not None else row["notes"],
                 payload.archived if payload.archived is not None else row["archived"],
+                nozzle_val,
+                bed_val,
+                flow_val,
+                pa_k_val,
                 spool_id,
             ),
         )
@@ -2443,6 +2795,9 @@ async def record_spool_drying(spool_id: int, payload: SpoolDryRequest):
                 last_dried_temp = ?,
                 dry_interval_days = ?,
                 drying_snoozed_until = NULL,
+                drying_started_at = NULL,
+                drying_until = NULL,
+                drying_target_temp = NULL,
                 updated_at = datetime('now')
             WHERE id = ?
             """,
@@ -2453,6 +2808,115 @@ async def record_spool_drying(spool_id: int, payload: SpoolDryRequest):
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         _trigger_studio_filament_autosync()
+        await hub.broadcast("refresh")
+        return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
+    finally:
+        await conn.close()
+
+
+@app.post("/api/spools/{spool_id}/dryer/start")
+async def start_spool_dryer(spool_id: int, payload: SpoolDryerStartRequest):
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Spool not found")
+
+        preset = get_material_drying_preset(row["material"], settings)
+        duration_h = float(payload.duration_hours) if payload.duration_hours is not None else float(preset["hours"])
+        temp_c = int(payload.temp_c) if payload.temp_c is not None else int(preset["temp_c"])
+
+        now = datetime.now(timezone.utc)
+        started_iso = now.strftime("%Y-%m-%d %H:%M:%S")
+        until_iso = (now + timedelta(hours=duration_h)).strftime("%Y-%m-%d %H:%M:%S")
+
+        await conn.execute(
+            """
+            UPDATE spools
+            SET drying_started_at = ?,
+                drying_until = ?,
+                drying_target_temp = ?,
+                drying_snoozed_until = NULL,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (started_iso, until_iso, temp_c, spool_id),
+        )
+        await conn.commit()
+
+        cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+        await hub.broadcast("refresh")
+        return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
+    finally:
+        await conn.close()
+
+
+@app.post("/api/spools/{spool_id}/dryer/stop")
+async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Spool not found")
+
+        now = datetime.now(timezone.utc)
+        preset = get_material_drying_preset(row["material"], settings)
+
+        if payload.complete:
+            dt_started = _parse_drying_dt(row["drying_started_at"])
+            dt_until = _parse_drying_dt(row["drying_until"])
+            if dt_started is not None:
+                end_dt = min(now, dt_until) if (dt_until is not None and dt_until <= now) else now
+                hrs = round(max(0.1, min(72.0, (end_dt - dt_started).total_seconds() / 3600.0)), 1)
+            elif dt_until is not None:
+                hrs = round(float(preset["hours"]), 1)
+            else:
+                hrs = round(float(preset["hours"]), 1)
+            temp_c = int(row["drying_target_temp"]) if row["drying_target_temp"] is not None else int(preset["temp_c"])
+            dried_iso = now.strftime("%Y-%m-%d %H:%M:%S")
+            await conn.execute(
+                """
+                INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c, notes)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (spool_id, dried_iso, hrs, temp_c, (payload.notes or "").strip() or None),
+            )
+            await conn.execute(
+                """
+                UPDATE spools
+                SET last_dried_at = ?,
+                    last_dried_hours = ?,
+                    last_dried_temp = ?,
+                    drying_started_at = NULL,
+                    drying_until = NULL,
+                    drying_target_temp = NULL,
+                    drying_snoozed_until = NULL,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (dried_iso, hrs, temp_c, spool_id),
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE spools
+                SET drying_started_at = NULL,
+                    drying_until = NULL,
+                    drying_target_temp = NULL,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (spool_id,),
+            )
+
+        await conn.commit()
+        cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+        default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
     finally:
@@ -2703,14 +3167,20 @@ async def patch_print(print_id: int, payload: PrintPatchRequest):
         cur = await conn.execute("SELECT * FROM prints WHERE id = ?", (print_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono wydruku")
+            raise HTTPException(status_code=404, detail="Print not found")
+        purge_val = (
+            round(float(payload.purge_grams), 2)
+            if payload.purge_grams is not None
+            else (row["purge_grams"] if "purge_grams" in row.keys() else 0.0)
+        )
         await conn.execute(
             """
             UPDATE prints
             SET is_favorite = ?,
                 notes = ?,
                 makerworld_url = ?,
-                title = ?
+                title = ?,
+                purge_grams = ?
             WHERE id = ?
             """,
             (
@@ -2718,6 +3188,7 @@ async def patch_print(print_id: int, payload: PrintPatchRequest):
                 payload.notes if payload.notes is not None else row["notes"],
                 payload.makerworld_url if payload.makerworld_url is not None else row["makerworld_url"],
                 payload.title.strip() if payload.title else row["title"],
+                purge_val,
                 print_id,
             ),
         )
@@ -3462,6 +3933,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
     """Export complete state so the Android APK works 100% standalone when PC is powered OFF."""
     conn = await get_db()
     try:
+        await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
         default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
@@ -3472,6 +3944,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
         cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
         filament_shopping_list = await enrich_spools_with_burn_rate(conn, spools, settings)
+        waste_summary = await _compute_waste_summary(conn)
         cur_pr = await conn.execute(
             "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC LIMIT 120"
         )
@@ -3542,6 +4015,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             },
             "settings": {
                 "language": settings.get("language") or "en",
+                "auto_check_updates": _bool_set(settings, "auto_check_updates", True),
+                "update_channel": normalize_channel(settings.get("update_channel")),
                 "preferred_slicer": settings.get("preferred_slicer") or "auto",
                 "export_all_slicers": _bool_set(settings, "export_all_slicers", True),
                 "default_cost_per_kg": default_cost_kg,
@@ -3571,6 +4046,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
                 "gamification_enabled": gamif_on,
                 "reorder_lead_days": int(float(settings.get("reorder_lead_days") or 5)),
                 "bed_cooled_temp_c": float(settings.get("bed_cooled_temp_c") or 35.0),
+                "dry_days_pa_tpu": int(float(settings.get("dry_days_pa_tpu") or 3)),
+                "dry_days_petg_abs": int(float(settings.get("dry_days_petg_abs") or 7)),
                 "dry_days_pla": int(float(settings.get("dry_days_pla") or 30)),
                 "dry_days_petg_tpu": int(float(settings.get("dry_days_petg_tpu") or 14)),
             },
@@ -3590,6 +4067,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             ],
             "spools": spools,
             "filament_shopping_list": filament_shopping_list,
+            "waste_summary": waste_summary,
             "prints": prints,
             "queue": queue_items,
             "library": lib_enriched,
@@ -3677,7 +4155,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -3767,10 +4245,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -3804,24 +4282,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.2.0.apk",
+        filename="SpoolPilot-v8.3.0.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.2.0.exe",
+        filename="SpoolPilot_Setup_v8.3.0.exe",
         media_type="application/octet-stream",
     )
 
@@ -4577,6 +5055,8 @@ async def reconnect_printer():
 async def patch_settings(payload: dict[str, Any]):
     allowed = {
         "language",
+        "auto_check_updates",
+        "update_channel",
         "preferred_slicer",
         "export_all_slicers",
         "default_cost_per_kg",
@@ -4682,11 +5162,15 @@ async def patch_settings(payload: dict[str, Any]):
                 if k in secret_non_empty_keys and str(v).strip() == "":
                     continue
                 if isinstance(v, bool):
-                    await set_setting(conn, k, "true" if v else "false")
+                    val_str = normalize_channel(str(v)) if k == "update_channel" else ("true" if v else "false")
+                    await set_setting(conn, k, val_str)
                     if k == "ai_guard_enabled":
                         ai_guard_toggled = v
                 else:
-                    val_str = str(v).strip() if k == "gemini_api_key" else str(v)
+                    if k == "update_channel":
+                        val_str = normalize_channel(str(v))
+                    else:
+                        val_str = str(v).strip() if k == "gemini_api_key" else str(v)
                     await set_setting(conn, k, val_str)
                     if k == "ai_guard_enabled":
                         ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
@@ -5312,6 +5796,7 @@ async def api_inspect_makerworld(design_id: str):
 
 
 async def _load_serialized_spools(conn) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    await _auto_complete_expired_dryers(conn)
     settings = await get_all_settings(conn)
     default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
     cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
@@ -6500,34 +6985,61 @@ async def api_save_recommendation_preferences(payload: RecommendationPrefsPayloa
 class UpdaterInstallRequest(BaseModel):
     download_url: str | None = None
     dry_run: bool = False
+    channel: str | None = None
 
 
 @app.get("/api/updater/check")
-async def api_updater_check(force: bool = False):
+async def api_updater_check(force: bool = False, channel: str | None = None):
     conn = await get_db()
     try:
         auto_chk = (await get_setting(conn, "auto_check_updates", "true") or "true").lower() == "true"
+        db_channel = await get_setting(conn, "update_channel", "stable")
     finally:
         await conn.close()
+    active_channel = normalize_channel(channel if channel is not None else db_channel)
+    build_info = get_installed_build_info(app.version)
     if not force and not auto_chk:
         return {
             "ok": True,
             "current_version": app.version,
             "latest_version": app.version,
             "update_available": False,
+            "update_channel": active_channel,
+            "is_prerelease": False,
+            "build_sha": "",
+            "installed_sha": build_info["commit_sha"],
+            "installed_channel": build_info["channel"],
+            "switch_to_stable_available": False,
             "auto_check_updates": False,
             "skipped": True,
         }
-    res = await check_for_updates(current_version=app.version, force=force)
+    res = await check_for_updates(
+        current_version=app.version,
+        force=force,
+        channel=active_channel,
+        installed_sha=build_info["commit_sha"],
+        installed_built_at=build_info["built_at"],
+        installed_channel=build_info["channel"],
+    )
     res["auto_check_updates"] = auto_chk
     return res
 
 
 @app.get("/api/updater/status")
 async def api_updater_status():
+    conn = await get_db()
+    try:
+        db_channel = await get_setting(conn, "update_channel", "stable")
+    finally:
+        await conn.close()
+    build_info = get_installed_build_info(app.version)
     return {
         "ok": True,
         "current_version": app.version,
+        "update_channel": normalize_channel(db_channel),
+        "installed_channel": build_info["channel"],
+        "installed_sha": build_info["commit_sha"],
+        "build_info": build_info,
         **get_updater_status(),
     }
 
@@ -6535,12 +7047,21 @@ async def api_updater_status():
 @app.post("/api/updater/install-windows")
 async def api_updater_install_windows(payload: UpdaterInstallRequest | None = None):
     req = payload or UpdaterInstallRequest()
+    if req.channel is not None:
+        active_channel = normalize_channel(req.channel)
+    else:
+        conn = await get_db()
+        try:
+            active_channel = normalize_channel(await get_setting(conn, "update_channel", "stable"))
+        finally:
+            await conn.close()
     p_state = str(hub.state.get("gcode_state") or "IDLE")
     res = await install_windows_update(
         current_version=app.version,
         printer_gcode_state=p_state,
         force_download_url=req.download_url,
         dry_run=req.dry_run,
+        channel=active_channel,
     )
     if not res.get("ok"):
         code = 409 if res.get("printing_active") else (400 if res.get("blocked") else 502)
@@ -6551,9 +7072,18 @@ async def api_updater_install_windows(payload: UpdaterInstallRequest | None = No
 @app.post("/api/updater/download-streamdeck")
 async def api_updater_download_streamdeck(payload: UpdaterInstallRequest | None = None):
     req = payload or UpdaterInstallRequest()
+    if req.channel is not None:
+        active_channel = normalize_channel(req.channel)
+    else:
+        conn = await get_db()
+        try:
+            active_channel = normalize_channel(await get_setting(conn, "update_channel", "stable"))
+        finally:
+            await conn.close()
     res = await download_streamdeck_update(
         current_version=app.version,
         force_download_url=req.download_url,
+        channel=active_channel,
     )
     if not res.get("ok"):
         code = 400 if res.get("blocked") else 502
@@ -6618,6 +7148,7 @@ async def api_preflight_check_3mf(
 ):
     conn = await get_db()
     try:
+        await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
         default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
