@@ -456,3 +456,44 @@ def test_background_watcher_reads_its_own_printer(env):
         assert main.state["name"] == "A"
 
     asyncio.run(scenario())
+
+
+def test_upload_to_printer_storage_is_opt_in_and_requires_sliced_file(env, monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    _, db_mod, main_mod = env
+    sliced = tmp_path / "cube.gcode.3mf"
+    unsliced = tmp_path / "raw.3mf"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("3D/3dmodel.model", "<model/>")
+    unsliced.write_bytes(buf.getvalue())
+    buf2 = io.BytesIO()
+    with zipfile.ZipFile(buf2, "w") as zf:
+        zf.writestr("Metadata/plate_1.gcode", "G28")
+    sliced.write_bytes(buf2.getvalue())
+
+    uploaded: list[str] = []
+
+    async def fake_upload(ip, code, local, remote_name=None):
+        uploaded.append(local.name)
+        return local.name
+
+    monkeypatch.setattr(main_mod, "upload_file_to_sdcard", fake_upload)
+
+    async def seed():
+        await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active) VALUES ('A1M', 'U_840', '1.1.1.1', 'code', 'A1 Mini', 1)")
+        a = await _exec(db_mod, "INSERT INTO model_library (title, file_path, filename, file_ext) VALUES ('Cube', ?, 'cube.gcode.3mf', '.3mf')", (str(sliced),))
+        b = await _exec(db_mod, "INSERT INTO model_library (title, file_path, filename, file_ext) VALUES ('Raw', ?, 'raw.3mf', '.3mf')", (str(unsliced),))
+        return a, b
+
+    lib_ok, lib_raw = asyncio.run(seed())
+    with TestClient(main_mod.app) as client:
+        assert client.post("/api/printers/sdcard/upload", json={"source": "library", "item_id": lib_ok}).status_code == 403
+        client.patch("/api/settings", json={"experimental_bambu_commands": True})
+        r = client.post("/api/printers/sdcard/upload", json={"source": "library", "item_id": lib_ok})
+        assert r.status_code == 200 and r.json()["remote_name"] == "cube.gcode.3mf"
+        r2 = client.post("/api/printers/sdcard/upload", json={"source": "library", "item_id": lib_raw})
+        assert r2.status_code == 400 and "not sliced" in r2.json()["detail"]
+    assert uploaded == ["cube.gcode.3mf"]

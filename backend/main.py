@@ -8,6 +8,7 @@ import html
 import io
 import json
 import hmac
+import zipfile
 import logging
 import math
 import re
@@ -74,7 +75,14 @@ from .bambu_cloud import (
     verify_email_code,
     verify_totp_code,
 )
-from .bambu_ftp import ALLOWED_LIST_FOLDERS, SDCardUnreachableError, download_sdcard_file, list_sdcard_files, sanitize_sdcard_remote_path
+from .bambu_ftp import (
+    ALLOWED_LIST_FOLDERS,
+    SDCardUnreachableError,
+    download_sdcard_file,
+    list_sdcard_files,
+    sanitize_sdcard_remote_path,
+    upload_file_to_sdcard,
+)
 from .bambu_hardware import (
     AMS_TYPES,
     EXTERNAL_AMS_ID_2,
@@ -8383,6 +8391,46 @@ async def get_integrations_summary(request: Request):
         "spools_low": sum(1 for sp in spools if float(sp.get("remaining_g") or 0.0) < low_thr),
         "prints_needing_review": needs_review,
     }
+
+
+class SdUploadRequest(BaseModel):
+    source: Literal["library", "queue"]
+    item_id: int
+
+
+@app.post("/api/printers/sdcard/upload")
+async def upload_to_printer_sdcard(payload: SdUploadRequest):
+    """EXPERIMENTAL (off by default): copy a sliced .3mf / .gcode from the Library or the Queue to the active Bambu
+    printer's storage, so it can be started from the printer screen or Bambu Handy. Does NOT start a print."""
+    table = "model_library" if payload.source == "library" else "print_queue"
+    conn = await get_db()
+    try:
+        enabled = ((await get_setting(conn, "experimental_bambu_commands", "false")) or "false").lower() == "true"
+        cur = await conn.execute(f"SELECT file_path, title FROM {table} WHERE id = ?", (payload.item_id,))
+        item = await cur.fetchone()
+        prow = await hub._fetch_tracked_printer_row(conn)
+    finally:
+        await conn.close()
+    if not enabled:
+        raise HTTPException(status_code=403, detail="Experimental printer commands are disabled in Settings.")
+    if item is None or not str(item["file_path"] or "").strip():
+        raise HTTPException(status_code=404, detail="No file attached to this item.")
+    if prow is None or str(prow["driver_type"] or "bambu").lower() != "bambu":
+        raise HTTPException(status_code=400, detail="Uploading to printer storage is only available for Bambu Lab printers.")
+    local = Path(str(item["file_path"]))
+    if not local.is_file() or local.suffix.lower() not in (".3mf", ".gcode"):
+        raise HTTPException(status_code=400, detail="Only an existing sliced .3mf or .gcode file can be uploaded.")
+    if local.suffix.lower() == ".3mf" and not local.name.lower().endswith(".gcode.3mf"):
+        try:
+            with zipfile.ZipFile(local) as zf:
+                if not any(n.startswith("Metadata/plate_") and n.endswith(".gcode") for n in zf.namelist()):
+                    raise HTTPException(status_code=400, detail="This .3mf is not sliced (no G-code inside). Slice it first.")
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="Invalid .3mf file.")
+    remote = await upload_file_to_sdcard(str(prow["ip_address"] or ""), str(prow["access_code"] or ""), local)
+    if not remote:
+        raise HTTPException(status_code=503, detail="Upload failed: printer storage unreachable (check LAN mode, SD card and access code).")
+    return {"ok": True, "remote_name": remote}
 
 
 @app.get("/api/fleet/watchers")

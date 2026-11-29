@@ -4962,6 +4962,7 @@ function renderLibraryGrid(items) {
             <button class="btn ${inBasket ? "btn-primary" : "btn-secondary"} btn-sm" onclick="togglePlateBasket(${m.id})">${esc(inBasket ? _t("studio.on_plate") : _t("studio.add_plate"))}</button>
             <button class="btn btn-secondary btn-sm" onclick='addModelToQueue(${jsArg(m.title)}, ${jsArg(m.platform)}, ${jsArg(m.source_url || "")}, ${jsArg(m.thumbnail_url || "")}, ${Number(m.estimated_grams || 0)}, ${Number(m.estimated_seconds || 0)}, ${Number(m.id)}, ${jsArg(m.file_path)})'>📋</button>
             <button class="btn btn-ghost btn-sm" onclick='openQuoteModal(${jsArg(m.title)}, ${Number(m.estimated_grams || 0)}, ${Number(m.estimated_seconds || 3600)})'>💰</button>
+            ${state.dashboard?.settings?.experimental_bambu_commands && /\.(3mf|gcode)$/i.test(String(m.file_path || "")) ? `<button class="btn btn-ghost btn-sm" title="${pl ? "Wyślij plik na kartę drukarki (eksperymentalne)" : "Send file to printer storage (experimental)"}" onclick="uploadToPrinterSd('library', ${Number(m.id)})">📤</button>` : ""}
             <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="deleteLibraryModel(${m.id})">🗑️</button>
           </div>
         </div>`;
@@ -5266,6 +5267,7 @@ async function loadBambuStudioTab() {
             </div>
             <div class="btn-row">
               ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Otwórz w Studio" : "🚀 Open in Studio"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
+              ${state.dashboard?.settings?.experimental_bambu_commands && /\.(3mf|gcode)$/i.test(String(q.file_path || "")) ? `<button class="btn btn-ghost btn-sm" title="${pl ? "Wyślij plik na kartę drukarki (eksperymentalne)" : "Send file to printer storage (experimental)"}" onclick="uploadToPrinterSd('queue', ${Number(q.id)})">📤</button>` : ""}
               <button class="btn btn-danger-ghost btn-sm" onclick="removeQueueItem(${q.id})">🗑️</button>
             </div>
           </div>`
@@ -5330,6 +5332,17 @@ window.launchQueueJob = async (id) => {
     );
     loadBambuStudioTab();
     loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.uploadToPrinterSd = async (source, itemId) => {
+  const pl = isPlLang();
+  toast(pl ? "📤 Wysyłanie na kartę drukarki…" : "📤 Uploading to printer storage…");
+  try {
+    const res = await api("/api/printers/sdcard/upload", { method: "POST", body: JSON.stringify({ source, item_id: itemId }) });
+    toast(pl ? `✅ Na karcie drukarki: ${res.remote_name}. Uruchom z ekranu drukarki lub Bambu Handy.` : `✅ On printer storage: ${res.remote_name}. Start it from the printer screen or Bambu Handy.`);
   } catch (err) {
     toast(err.message, "error");
   }

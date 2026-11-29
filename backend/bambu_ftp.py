@@ -366,6 +366,54 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
     return False
 
 
+def _upload_file_sync(ip_address: str, access_code: str, local_file: Path, remote_name: str) -> bool:
+    """Upload a local file to the root of the printer's SD card / internal storage over implicit FTPS."""
+    for skip_data_ssl in _modes_for_ip(ip_address):
+        ftp: ImplicitBambuFTPS | None = None
+        control_ready = False
+        try:
+            ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
+            ftp.connect(ip_address, 990, timeout=30.0)
+            ftp.login("bblp", access_code)
+            control_ready = True
+            if skip_data_ssl:
+                ftp.prot_c()
+            else:
+                ftp.prot_p()
+            ftp.set_pasv(True)
+            with local_file.open("rb") as rf:
+                ftp.storbinary(f"STOR /{remote_name}", rf, blocksize=65536)
+            _working_skip_ssl_cache[ip_address] = skip_data_ssl
+            return True
+        except Exception as exc:
+            logger.debug("FTPS upload failed (%s): %s", remote_name, exc)
+            if not control_ready:
+                break
+            continue
+        finally:
+            if ftp is not None:
+                try:
+                    ftp.quit()
+                except Exception:
+                    try:
+                        ftp.close()
+                    except Exception:
+                        pass
+    return False
+
+
+async def upload_file_to_sdcard(ip_address: str, access_code: str, local_file: Path, remote_name: str | None = None) -> str | None:
+    """Upload a .3mf / .gcode to the printer storage root; returns the remote file name or None."""
+    if not ip_address or not access_code or not local_file.is_file():
+        return None
+    name = _safe_local_filename(remote_name or local_file.name)
+    if not name.lower().endswith((".3mf", ".gcode")):
+        return None
+    loop = asyncio.get_running_loop()
+    ok = await loop.run_in_executor(_ftp_pool, _upload_file_sync, ip_address, access_code, local_file, name)
+    return name if ok else None
+
+
 async def download_print_3mf(
     ip_address: str,
     access_code: str,
