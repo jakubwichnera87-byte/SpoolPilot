@@ -385,7 +385,8 @@ public class PrintProgressService extends Service {
             etaEndMs = 0L;
             return 0L;
         }
-        if (etaMin != etaEndForMin) {
+        // Paused: remaining minutes do not decrease, so keep the end time moving with the clock.
+        if (etaMin != etaEndForMin || "PAUSE".equals(gcodeState)) {
             etaEndForMin = etaMin;
             etaEndMs = System.currentTimeMillis() + etaMin * 60000L;
         }

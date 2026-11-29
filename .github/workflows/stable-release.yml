@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v8.3.4)"
+        description: "Release tag (e.g. v8.3.5)"
         required: true
         type: string
 
@@ -243,7 +243,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 30
+          fetch-depth: 0
 
       - name: Download all 3 cloud-built stable artifacts
         uses: actions/download-artifact@v4
@@ -270,41 +270,53 @@ jobs:
           import os, subprocess
           from pathlib import Path
           tag = os.environ["TAG"]
-          ver = os.environ["VER"]
           sha = os.environ["GITHUB_SHA"][:7]
-          changelog = subprocess.check_output(["git", "log", "-n", "12", "--oneline"], text=True).strip()
-          notes = (
-              f"# SpoolPilot {tag} — Stability, Reliability & Maker Upgrade Release\n\n"
-              f"- **Release:** `{tag}` (Stable / Latest)\n"
-              f"- **Build SHA:** `{sha}`\n\n"
-              "### Highlights\n"
-              "- **AMS / Dry-Box Humidity History Sparkline:** Automatic telemetry logging (`ams_humidity_history`) with compact 44x14px OLED SVG trend sparklines in the Dashboard (EN & PL).\n"
-              "- **Bulletproof Backend & Driver Stability:** Hardened MJPEG camera streaming, OctoPrint idle/FINISH state logic, 3MF/STL/OBJ mesh & metadata parsing, AI Guard, Notifier, Backup/Sync FK cleanup, Spoolman BOM/CSV import, strict finite float (`NaN`/`Inf`) validation across all API endpoints, and corrupt-setting resilience.\n"
-              "- **Android Companion & Widgets Polish:** Synchronized `STORE_LOCK` persistence, full 10-modal Back button handling, camera cancel callback, `PrintProgressService` reconnect/state fixes, Home Screen Widget dark-color legibility, NFC/Deep-Link/Share Sheet & offline `pending_ops` race fixes.\n"
-              "- **Elgato Stream Deck SDK v2 Hardening:** Fixed IP-literal TLS SNI, WebSocket reconnect/close races, timer leaks, `label_weight` % calculations, and PI input validation.\n"
-              "- **Verified Quality Gate:** 70/70 pytest tests passing, 0 EN Polish leaks, 0 JS errors, 0 HTTP >=400 across Desktop & Mobile viewports.\n\n"
-              "### Recent Commits\n"
-              "```\n"
-              f"{changelog}\n"
-              "```\n\n"
-              "### Attached Installers & Packages\n"
-              f"- `SpoolPilot_Setup_{tag}.exe` — Windows 10/11 Installer\n"
-              f"- `SpoolPilot-{tag}.apk` — Signed Android Companion APK (SDK 34, verified `classes.dex`)\n"
-              f"- `SpoolPilot-StreamDeck-{tag}.streamDeckPlugin` — Elgato Stream Deck SDK v2 Plugin\n"
+          # Hand-written notes for this tag win (docs/releases/<tag>.md); otherwise list the commits since the
+          # previous tag instead of a stale hard-coded "highlights" block.
+          custom = Path("docs/releases") / f"{tag}.md"
+          downloads = (
+              "\n\n### Downloads\n"
+              f"- `SpoolPilot_Setup_{tag}.exe` — Windows 10/11 installer\n"
+              f"- `SpoolPilot-{tag}.apk` — Android companion app (SDK 34)\n"
+              f"- `SpoolPilot-StreamDeck-{tag}.streamDeckPlugin` — Elgato Stream Deck plugin\n"
           )
+          if custom.is_file():
+              body = custom.read_text(encoding="utf-8").strip()
+              notes = body.replace("{BUILD_SHA}", sha)
+              if "### Downloads" not in notes:
+                  notes += downloads
+          else:
+              try:
+                  prev = subprocess.check_output(["git", "describe", "--tags", "--abbrev=0", "HEAD^"], text=True, stderr=subprocess.DEVNULL).strip()
+                  rng = f"{prev}..HEAD"
+              except subprocess.CalledProcessError:
+                  prev, rng = "", "-n 15"
+              log_args = ["git", "log", "--pretty=format:- %s (%h)"] + (rng.split() if rng.startswith("-n") else [rng])
+              changelog = subprocess.check_output(log_args, text=True).strip() or "- (no commits)"
+              notes = (
+                  f"- **Build SHA:** `{sha}`\n\n"
+                  f"### Changes{(' since ' + prev) if prev else ''}\n{changelog}" + downloads
+              )
+          title = f"SpoolPilot {tag}"
+          first = notes.splitlines()[0].strip() if notes.strip() else ""
+          if custom.is_file() and first.startswith("# "):
+              title = first[2:].strip()
+              notes = "\n".join(notes.splitlines()[1:]).lstrip("\n")
           Path("/tmp/stable_release_notes.md").write_text(notes, encoding="utf-8")
+          Path("/tmp/stable_release_title.txt").write_text(title, encoding="utf-8")
           PYEOF
+          REL_TITLE="$(cat /tmp/stable_release_title.txt)"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" \
-              --title "SpoolPilot ${TAG} — AMS Humidity Sparkline, Deep Stability & Multi-Platform Fixes" \
+              --title "$REL_TITLE" \
               --notes-file /tmp/stable_release_notes.md \
               --prerelease=false \
               --latest
             gh release upload "$TAG" "$EXE" "$APK" "$SD" --clobber
           else
             gh release create "$TAG" "$EXE" "$APK" "$SD" \
-              --title "SpoolPilot ${TAG} — AMS Humidity Sparkline, Deep Stability & Multi-Platform Fixes" \
+              --title "$REL_TITLE" \
               --notes-file /tmp/stable_release_notes.md \
               --latest
           fi

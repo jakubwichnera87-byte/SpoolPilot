@@ -204,9 +204,12 @@ def _int_or_none(val: Any) -> int | None:
     if val is None or val == "":
         return None
     try:
-        return int(float(str(val).strip()))
+        fv = float(str(val).strip())
     except (ValueError, TypeError):
         return None
+    if not math.isfinite(fv):
+        return None
+    return int(fv)
 
 
 def _float_or_none(val: Any) -> float | None:
@@ -237,6 +240,7 @@ class ActivePrintSession:
     slot_snapshot: dict[tuple[int, int], int] = field(default_factory=dict)
     active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
     parsed_3mf: Parsed3MF | None = None
+    late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
     thumbnail_file: str | None = None
     ftps_attempted: bool = False
@@ -1773,11 +1777,11 @@ class PrinterHub:
         is_rfid = _is_real_rfid(tray_uuid) or _is_real_rfid(tag_uid)
         try:
             remain = int(float(raw.get("remain") if raw.get("remain") is not None else -1))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             remain = -1
         try:
             tray_weight = float(raw.get("tray_weight") or 1000.0)
-            if tray_weight <= 0:
+            if not math.isfinite(tray_weight) or tray_weight <= 0 or tray_weight > 20000:
                 tray_weight = 1000.0
         except (ValueError, TypeError):
             tray_weight = 1000.0
@@ -1853,6 +1857,9 @@ class PrinterHub:
                 row_ac = await auto_create.fetchone()
                 if row_ac is None or str(row_ac["value"]).lower() == "true":
                     label_w = float(tray_info.get("tray_weight") or 1000.0)
+                    # remain == 0 is deliberately treated as "unknown": AMS Lite and AMS units with the
+                    # "Update remaining capacity" option off do not estimate it, and a brand-new spool must not
+                    # be created as empty.
                     remain = int(tray_info.get("remain") or -1)
                     used_w = round(max(0.0, (100 - remain) / 100.0 * label_w), 1) if 0 <= remain <= 100 else 0.0
                     raw_sub = tray_info["tray_sub_brands"]
@@ -2045,6 +2052,28 @@ class PrinterHub:
                 broadcast_ws_cb=self.broadcast_raw,
             )
 
+    async def _has_orphan_print_for_current_job(self) -> bool:
+        """True when an open 'printing' record matches the job the printer reports right now (by subtask_id or title)."""
+        printer_id = self.state.get("printer_id")
+        cur_norm = _norm_title(self.state.get("subtask_name")) or _norm_title(self.state.get("gcode_file"))
+        sub_id = str(self.state.get("subtask_id") or "").strip()
+        conn = await get_db()
+        try:
+            cur = await conn.execute(
+                "SELECT title, filename, subtask_id FROM prints WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                (printer_id,),
+            )
+            rows = await cur.fetchall()
+        finally:
+            await conn.close()
+        for r in rows:
+            if sub_id and sub_id != "0" and str(r["subtask_id"] or "") == sub_id:
+                return True
+            r_norm = _norm_title(r["title"]) or _norm_title(r["filename"])
+            if cur_norm and r_norm and r_norm == cur_norm:
+                return True
+        return False
+
     async def _reconcile_orphaned_printing_rows(self, initial_state: str) -> None:
         """Close orphaned `status = 'printing'` SQLite records found when connecting to an already IDLE/FINISH/FAILED printer."""
         printer_id = self.state.get("printer_id")
@@ -2121,6 +2150,19 @@ class PrinterHub:
                 outcome = "completed" if (new_state == "FINISH" or self._active_session.max_progress >= 99) else "failed"
                 await self._finalize_print_session(outcome)
             elif not self._initial_state_seen:
+                if new_state in ("FINISH", "FAILED") and await self._has_orphan_print_for_current_job():
+                    # The print ended while SpoolPilot was not watching (PC restart, app closed, other printer
+                    # active). Attach to its open record and run the normal finalization so grams ARE deducted,
+                    # instead of only flipping the status (which left grams_deducted = 0 forever).
+                    await self._start_print_session(attaching_mid_print=True)
+                    sess_late = self._active_session
+                    if sess_late is not None and not sess_late.finalized:
+                        sess_late.late_finalize = True
+                        if new_state == "FINISH":
+                            sess_late.max_progress = max(sess_late.max_progress, 100)
+                        late_outcome = "completed" if (new_state == "FINISH" or sess_late.max_progress >= 99) else "failed"
+                        logger.info("Late-finalizing print '%s' that ended while offline (%s).", sess_late.subtask_name, late_outcome)
+                        await self._finalize_print_session(late_outcome)
                 await self._reconcile_orphaned_printing_rows(new_state)
                 if new_state == "FINISH":
                     prefs = await self._get_prefs()
@@ -2186,11 +2228,15 @@ class PrinterHub:
             existing_thumb = None
             if subtask_id and subtask_id != "0":
                 cur2 = await conn.execute(
-                    "SELECT id, thumbnail_file, started_at, title, status FROM prints WHERE subtask_id = ? LIMIT 1",
+                    "SELECT id, thumbnail_file, started_at, title, status, grams_deducted FROM prints "
+                    "WHERE subtask_id = ? ORDER BY id DESC LIMIT 1",
                     (subtask_id,),
                 )
                 r2 = await cur2.fetchone()
-                if r2 and (
+                # Never re-attach to a finished record whose grams were already deducted: a repeated subtask_id
+                # (e.g. a reprint from the printer's history) would otherwise be silently skipped at finalize.
+                r2_reusable = bool(r2) and (r2["status"] == "printing" or not int(r2["grams_deducted"] or 0))
+                if r2 and r2_reusable and (
                     r2["status"] == "printing"
                     or len(str(subtask_id)) >= 5
                     or (attaching_mid_print and _norm_title(r2["title"]) == cur_norm)
@@ -2429,7 +2475,22 @@ class PrinterHub:
 
         drv_type = str(sess.driver_type or self.state.get("driver_type") or "bambu").lower()
         if drv_type == "bambu" and sess.parsed_3mf is None and (sess.subtask_name or sess.gcode_file):
-            await self._fetch_and_parse_active_3mf(sess)
+            # A fetch started at session start may still be running (e.g. late finalization right after
+            # attaching): calling again would return immediately because of the in-flight guard, and the print
+            # would then be finalized with 0 g. Wait for it (bounded) before deciding.
+            waited = 0.0
+            while sess.ftps_in_flight and waited < 90.0:
+                await asyncio.sleep(0.5)
+                waited += 0.5
+            if sess.parsed_3mf is None:
+                await self._fetch_and_parse_active_3mf(sess)
+
+        if sess.late_finalize:
+            # Wall-clock "now - start" also counts the hours the printer sat finished while we were offline,
+            # which would inflate duration & energy cost. Cap it by the sliced estimate (+25 %) when known.
+            est_sec = int(getattr(sess.parsed_3mf, "estimated_time_sec", 0) or 0) if sess.parsed_3mf else 0
+            if est_sec > 0:
+                duration_sec = min(duration_sec, int(est_sec * 1.25))
 
         # Preserve .3mf in dynamic archives dir so user can re-download it later
         saved_3mf_path: str | None = None
@@ -2476,6 +2537,11 @@ class PrinterHub:
         total_cost = 0.0
         final_title = sess.subtask_name or ("Wydruk" if is_pl else "Print job")
         low_spool_warnings: list[str] = []
+        grams_unknown = False
+        unassigned_labels: list[str] = []
+        unassigned_g = 0.0
+        unassigned_fixable_in_history = True
+        claimed_row = False
 
         conn = await get_db()
         try:
@@ -2667,6 +2733,14 @@ class PrinterHub:
 
                 final_title = parsed.title or sess.subtask_name or ("Wydruk" if is_pl else "Print job")
                 planned_3mf_g = round(sum(float(s.used_g or 0.0) for s in parsed.slots), 2)
+                used_entries = [b for b in breakdown if float(b.get("grams") or 0.0) > 0.0]
+                unassigned_entries = [b for b in used_entries if not b.get("spool_id")]
+                unassigned_labels = [str(b.get("slot_label") or "") for b in unassigned_entries]
+                unassigned_g = round(sum(float(b.get("grams") or 0.0) for b in unassigned_entries), 1)
+                # If NO used slot maps to a spool, nothing will be deducted: keep grams_deducted = 0 so History
+                # still offers the manual deduct buttons instead of a record that looks done but moved no grams.
+                deducted_flag = 0 if (used_entries and len(unassigned_entries) == len(used_entries)) else 1
+                unassigned_fixable_in_history = deducted_flag == 0
                 cur_claim = await conn.execute(
                     """
                     UPDATE prints
@@ -2683,7 +2757,7 @@ class PrinterHub:
                         thumbnail_file = COALESCE(?, thumbnail_file),
                         photo_file = COALESCE(?, photo_file),
                         archive_3mf_path = COALESCE(?, archive_3mf_path),
-                        grams_deducted = 1,
+                        grams_deducted = ?,
                         slot_breakdown_json = ?,
                         completed_at = ?
                     WHERE id = ? AND grams_deducted = 0
@@ -2702,12 +2776,14 @@ class PrinterHub:
                         sess.thumbnail_file,
                         finish_photo,
                         saved_3mf_path,
+                        deducted_flag,
                         json.dumps(breakdown, ensure_ascii=False),
                         now_iso,
                         sess.print_db_id,
                     ),
                 )
 
+                claimed_row = cur_claim.rowcount > 0
                 if cur_claim.rowcount > 0:
                     for entry in breakdown:
                         sp_id = entry.get("spool_id")
@@ -2812,7 +2888,7 @@ class PrinterHub:
                             thumbnail_file = COALESCE(?, thumbnail_file),
                             photo_file = COALESCE(?, photo_file),
                             archive_3mf_path = COALESCE(?, archive_3mf_path),
-                            grams_deducted = 1,
+                            grams_deducted = ?,
                             slot_breakdown_json = ?,
                             completed_at = ?
                         WHERE id = ? AND grams_deducted = 0
@@ -2831,11 +2907,16 @@ class PrinterHub:
                             sess.thumbnail_file,
                             finish_photo,
                             saved_3mf_path,
+                            1 if spool is not None else 0,
                             json.dumps(breakdown_single, ensure_ascii=False),
                             now_iso,
                             sess.print_db_id,
                         ),
                     )
+                    claimed_row = cur_claim_single.rowcount > 0
+                    if spool is None:
+                        unassigned_labels = ["Zamontowana szpula" if is_pl else "Mounted spool"]
+                        unassigned_g = round(g_used, 1)
                     if spool is not None and cur_claim_single.rowcount > 0:
                         sp_id = int(spool["id"])
                         await conn.execute(
@@ -2889,7 +2970,7 @@ class PrinterHub:
                         mat_type,
                     )
                 else:
-                    await conn.execute(
+                    cur_unknown = await conn.execute(
                         """
                         UPDATE prints
                         SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost_pln = ?,
@@ -2911,6 +2992,9 @@ class PrinterHub:
                             sess.print_db_id,
                         ),
                     )
+                    grams_unknown = cur_unknown.rowcount > 0 and (
+                        outcome == "completed" or sess.max_progress > 2 or sess.max_layer > 0
+                    )
 
             if outcome == "completed":
                 new_pei = max(0, int(float(settings.get("prints_since_pei_wash") or 0))) + 1
@@ -2926,6 +3010,53 @@ class PrinterHub:
         self.state["last_finished_title"] = final_title
         self.state["remaining_minutes"] = 0
         self.state["cooling_fan_pct"] = 0
+
+        if claimed_row and unassigned_labels and unassigned_g > 0:
+            slots_txt = ", ".join(lbl for lbl in unassigned_labels if lbl) or "?"
+            try:
+                await emit_notification(
+                    category="print_finish",
+                    severity="warning",
+                    title=(f"🧵 Brak przypisanej szpuli — {final_title}" if is_pl else f"🧵 No spool assigned — {final_title}"),
+                    body=(
+                        f"{unassigned_g:.1f} g z: {slots_txt} nie zostało odjęte, bo do tego slotu nie przypisano szpuli. "
+                        + (
+                            "Przypisz szpulę do slotu, a ten wydruk odlicz ręcznie w Historii."
+                            if unassigned_fixable_in_history
+                            else "Przypisz szpulę do slotu i zważ ją albo popraw jej wagę ręcznie (pozostałe sloty odjęto)."
+                        )
+                        if is_pl
+                        else f"{unassigned_g:.1f} g from: {slots_txt} was not deducted because no spool is assigned to that slot. "
+                        + (
+                            "Assign a spool to the slot and deduct this print from History."
+                            if unassigned_fixable_in_history
+                            else "Assign a spool to the slot and weigh it or correct its weight (the other slots were deducted)."
+                        )
+                    ),
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            except Exception as exc:
+                logger.debug("Unassigned-spool notification failed: %s", exc)
+
+        if grams_unknown:
+            # No 3MF (FTP unreachable / no SD card) and no extrusion telemetry: nothing was deducted. Say so,
+            # so the user can confirm the grams from History instead of the inventory silently drifting.
+            try:
+                await emit_notification(
+                    category="print_finish",
+                    severity="warning",
+                    title=(f"⚖️ Nie ustalono zużycia — {final_title}" if is_pl else f"⚖️ Filament usage unknown — {final_title}"),
+                    body=(
+                        "Nie udało się odczytać pliku wydruku ani zużycia z drukarki, więc nic nie odjęto ze szpuli. "
+                        "Potwierdź gramy w Historii (25/50/75/100% lub własne g)."
+                        if is_pl
+                        else "Could not read the print file or extrusion data, so nothing was deducted from any spool. "
+                        "Confirm the grams in History (25/50/75/100% or custom g)."
+                    ),
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            except Exception as exc:
+                logger.debug("Unknown-grams notification failed: %s", exc)
 
         target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
         auto_clear = (prefs.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"

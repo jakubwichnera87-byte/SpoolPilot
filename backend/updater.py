@@ -2,9 +2,11 @@
 
 Security & Print-Safety Guardrails:
 - Strict HTTPS download allowlist: ONLY allows GitHub release URLs from
-  `https://github.com/jakubwichnera87-byte/SpoolPilot/` and
-  `https://objects.githubusercontent.com/`.
-- Never interrupts an active RUNNING/PREPARE print.
+  `https://github.com/jakubwichnera87-byte/SpoolPilot/releases/`. GitHub's asset CDN hosts
+  (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`) are accepted ONLY as
+  redirect targets of such a URL, never as a caller-supplied starting URL (they serve every repo's assets).
+- Verifies the asset's SHA-256 against the `digest` GitHub publishes for it, when available.
+- Never interrupts an active RUNNING/PREPARE/PAUSE print.
 - Creates a verified `.zip` safety backup of `bambuspool.db` BEFORE downloading/launching any installer.
 - Strict semantic version comparison (`8.10.0 > 8.2.0 > 8.1.1`).
 """
@@ -12,6 +14,7 @@ Security & Print-Safety Guardrails:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -41,7 +44,10 @@ CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
 ALLOWED_URL_PREFIXES = (
     f"https://github.com/{GITHUB_REPO}/",
     "https://objects.githubusercontent.com/",
+    "https://release-assets.githubusercontent.com/",
 )
+GITHUB_ASSET_CDN_HOSTS = ("objects.githubusercontent.com", "release-assets.githubusercontent.com")
+ACTIVE_PRINT_STATES = ("RUNNING", "PREPARE", "PAUSE", "SLICING")
 
 _release_cache: dict[str, dict[str, Any]] = {
     "stable": {"fetched_at": 0.0, "data": None},
@@ -159,7 +165,11 @@ def is_newer_version(latest: str | None, current: str | None) -> bool:
 
 
 def is_allowed_download_url(url: str | None) -> bool:
-    """Strictly allow ONLY official SpoolPilot GitHub release URLs and objects.githubusercontent.com."""
+    """Allow official SpoolPilot GitHub release URLs and GitHub's asset CDN (valid as a redirect target only).
+
+    Use `is_allowed_initial_download_url` for any URL that starts a download: the CDN hosts serve assets of
+    EVERY GitHub repository, so they must only be reached by following a redirect from this repo's release URL.
+    """
     if not url or not isinstance(url, str):
         return False
     clean = url.strip()
@@ -180,7 +190,7 @@ def is_allowed_download_url(url: str | None) -> bool:
         return False
 
     host = (parsed.hostname or "").lower()
-    if host not in ("github.com", "objects.githubusercontent.com"):
+    if host != "github.com" and host not in GITHUB_ASSET_CDN_HOSTS:
         return False
     if parsed.netloc.lower() != host:
         return False
@@ -208,8 +218,23 @@ def is_allowed_download_url(url: str | None) -> bool:
         required_prefix = f"/{GITHUB_REPO}/releases/"
         return norm_path.startswith(required_prefix) and len(norm_path) > len(required_prefix)
 
-    # host == "objects.githubusercontent.com"
+    # host is one of GITHUB_ASSET_CDN_HOSTS
     return len(norm_path) > 1
+
+
+def is_allowed_initial_download_url(url: str | None) -> bool:
+    """Strict check for a URL that STARTS a download: only this repo's `github.com/.../releases/` paths."""
+    if not is_allowed_download_url(url):
+        return False
+    return (urlparse(str(url).strip()).hostname or "").lower() == "github.com"
+
+
+def _parse_sha256_digest(raw: Any) -> str:
+    """Return a lowercase hex SHA-256 from GitHub's asset `digest` ("sha256:<hex>"), or "" when absent/invalid."""
+    val = str(raw or "").strip().lower()
+    if val.startswith("sha256:"):
+        val = val[len("sha256:"):]
+    return val if re.fullmatch(r"[0-9a-f]{64}", val) else ""
 
 
 def _resolve_download_target(dl_dir: Path, raw_name: str | None) -> tuple[str, Path]:
@@ -315,13 +340,14 @@ def _extract_release_assets(
             or "\x00" in name
             or name in (".", "..")
             or Path(name).name != name
-            or not is_allowed_download_url(dl_url)
+            or not is_allowed_initial_download_url(dl_url)
         ):
             continue
         low = name.lower()
         entry = {
             "name": name,
             "url": dl_url,
+            "sha256": _parse_sha256_digest(a.get("digest")),
             "size_bytes": size_b,
             "size_mb": round(size_b / (1024 * 1024), 2) if size_b > 0 else 0.0,
         }
@@ -600,9 +626,12 @@ async def _stream_verified_download(
     dest_path: Path,
     current_version: str,
     http_client: httpx.AsyncClient | None = None,
+    expected_sha256: str = "",
 ) -> Path:
-    if not is_allowed_download_url(download_url):
+    if not is_allowed_initial_download_url(download_url):
         raise ValueError(f"Blocked untrusted download URL (outside GitHub allowlist): {download_url}")
+    want_sha = _parse_sha256_digest(expected_sha256)
+    hasher = hashlib.sha256()
 
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
@@ -636,6 +665,7 @@ async def _stream_verified_download(
                         if not chunk:
                             continue
                         fh.write(chunk)
+                        hasher.update(chunk)
                         downloaded += len(chunk)
                         pct = round((downloaded / total) * 100.0, 1) if total > 0 else 0.0
                         _set_status(
@@ -649,6 +679,8 @@ async def _stream_verified_download(
                 break
         if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
             raise RuntimeError("Downloaded update file is empty.")
+        if want_sha and hasher.hexdigest() != want_sha:
+            raise RuntimeError("SHA-256 of the downloaded file does not match the digest published on GitHub.")
         tmp_path.replace(dest_path)
         return dest_path
     except Exception:
@@ -671,19 +703,20 @@ async def install_windows_update(
     """Safely back up DB, download SpoolPilot_Setup_*.exe from allowlisted GitHub, and launch silent Inno upgrade."""
     norm_ch = normalize_channel(channel)
     p_state = str(printer_gcode_state or "IDLE").upper()
-    if p_state in ("RUNNING", "PREPARE"):
+    if p_state in ACTIVE_PRINT_STATES:
         msg = "Active print in progress! Wait until the print finishes before installing an update."
         _set_status(status="error", error=msg, message=msg)
         return {"ok": False, "printing_active": True, "error": msg}
 
     if force_download_url:
         dl_url = force_download_url.strip()
-        if not is_allowed_download_url(dl_url):
+        if not is_allowed_initial_download_url(dl_url):
             msg = "Blocked untrusted update URL (strict GitHub allowlist)."
             _set_status(status="error", error=msg, message=msg)
             return {"ok": False, "blocked": True, "error": msg}
         asset_name = Path(unquote(urlparse(dl_url).path)).name or "SpoolPilot_Setup_update.exe"
         target_ver = ""
+        expected_sha = ""
     else:
         info = await check_for_updates(current_version, force=True, channel=norm_ch, http_client=http_client)
         if not info.get("ok"):
@@ -694,6 +727,7 @@ async def install_windows_update(
         dl_url = exe_asset["url"]
         asset_name = exe_asset["name"]
         target_ver = info.get("latest_version") or ""
+        expected_sha = str(exe_asset.get("sha256") or "")
 
     dl_dir = get_data_dir() / "downloads"
     try:
@@ -718,7 +752,10 @@ async def install_windows_update(
             backup_path=str(backup_path),
             message=f"Downloading {asset_name}…",
         )
-        await _stream_verified_download(dl_url, dest_exe, current_version, http_client=http_client)
+        dl_kwargs: dict[str, Any] = {"http_client": http_client}
+        if expected_sha:
+            dl_kwargs["expected_sha256"] = expected_sha
+        await _stream_verified_download(dl_url, dest_exe, current_version, **dl_kwargs)
 
         launch_cmd = [str(dest_exe), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
         if dry_run or os.environ.get("PYTEST_CURRENT_TEST"):
@@ -768,10 +805,11 @@ async def download_streamdeck_update(
     norm_ch = normalize_channel(channel)
     if force_download_url:
         dl_url = force_download_url.strip()
-        if not is_allowed_download_url(dl_url):
+        if not is_allowed_initial_download_url(dl_url):
             return {"ok": False, "blocked": True, "error": "Blocked untrusted download URL (strict GitHub allowlist)."}
         asset_name = Path(unquote(urlparse(dl_url).path)).name or "SpoolPilot-StreamDeck.streamDeckPlugin"
         target_ver = ""
+        expected_sha = ""
     else:
         info = await check_for_updates(current_version, force=True, channel=norm_ch, http_client=http_client)
         if not info.get("ok"):
@@ -782,6 +820,7 @@ async def download_streamdeck_update(
         dl_url = sd_asset["url"]
         asset_name = sd_asset["name"]
         target_ver = info.get("latest_version") or ""
+        expected_sha = str(sd_asset.get("sha256") or "")
 
     dl_dir = get_data_dir() / "downloads"
     try:
@@ -792,7 +831,10 @@ async def download_streamdeck_update(
         return {"ok": False, "blocked": True, "error": msg}
 
     try:
-        await _stream_verified_download(dl_url, dest_file, current_version, http_client=http_client)
+        dl_kwargs: dict[str, Any] = {"http_client": http_client}
+        if expected_sha:
+            dl_kwargs["expected_sha256"] = expected_sha
+        await _stream_verified_download(dl_url, dest_file, current_version, **dl_kwargs)
         _set_status(
             status="ready",
             progress_pct=100.0,

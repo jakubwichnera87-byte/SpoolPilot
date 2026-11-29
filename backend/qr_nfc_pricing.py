@@ -195,7 +195,7 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
         esc_url = html.escape(quick_url, quote=True)
         esc_deep = html.escape(deep_uri, quote=True)
         safe_hex = _safe_hex_color(sp.get("hex"))
-        core_w = float(sp.get("core_weight") or 250.0)
+        core_w = (float(sp.get("core_weight")) if sp.get("core_weight") is not None else 250.0)
         rec_c = int(dr.get("recommended_temp_c") or 55)
         rec_h = float(dr.get("recommended_hours") or 6.0)
         tare_lbl = "Tara pustej rolki" if is_pl else "Empty spool tare"
@@ -287,7 +287,7 @@ def render_quick_spool_nfc_page(
     esc_dry_lbl = html.escape(str((dr.get("label_pl") if is_pl else dr.get("label")) or dr.get("label_pl") or ""), quote=True)
     safe_hex = _safe_hex_color(spool.get("hex"))
     rem_g = float(spool.get("remaining_g") or 0.0)
-    core_w = float(spool.get("core_weight") or 250.0)
+    core_w = (float(spool.get("core_weight")) if spool.get("core_weight") is not None else 250.0)
     gross_est = round(float(spool.get("gross_estimate_g") or (rem_g + core_w)))
     rec_h = float(dr.get("recommended_hours") or 8.0)
     rec_c = int(dr.get("recommended_temp_c") or 65)

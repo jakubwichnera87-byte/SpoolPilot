@@ -532,6 +532,21 @@ def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
     return (ams_id, slot_id)
 
 
+def material_family(raw: str | None) -> str:
+    """Normalise a material label to its base family for matching: "PLA Matte" / "PLA+" / "pla basic" -> "PLA",
+    "PETG-CF" -> "PETG-CF" (fibre-filled grades stay distinct), "PET-G" -> "PETG"."""
+    val = re.sub(r"\s+", " ", str(raw or "").strip().upper())
+    if not val:
+        return ""
+    val = val.replace("PET-G", "PETG")
+    head = val.split(" ")[0]
+    head = head.rstrip("+")
+    for suffix in ("-HF", "-BASIC", "-MATTE", "-SILK", "-PRO"):
+        if head.endswith(suffix):
+            head = head[: -len(suffix)]
+    return head
+
+
 async def resolve_spool_for_slot(
     conn: aiosqlite.Connection,
     printer_id: int | None,
@@ -554,15 +569,30 @@ async def resolve_spool_for_slot(
         if assigned is not None:
             return assigned
 
-    if filament_type or color_rgba:
-        cur = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY last_used_at DESC, id ASC")
+    if (filament_type or color_rgba) and printer_id is not None:
+        # Fallback ONLY among spools that are physically on THIS printer (assigned to one of its slots or
+        # mounted on it). Matching against the whole inventory used to deduct grams from a spool sitting on a
+        # shelf or loaded on another printer, just because its colour looked similar.
+        cur = await conn.execute(
+            """
+            SELECT DISTINCT s.*
+            FROM spools s
+            WHERE s.archived = 0
+              AND (
+                s.id IN (SELECT spool_id FROM slot_assignments WHERE printer_id = ?)
+                OR s.id = (SELECT mounted_spool_id FROM printers WHERE id = ?)
+              )
+            ORDER BY s.last_used_at DESC, s.id ASC
+            """,
+            (printer_id, printer_id),
+        )
         candidates = await cur.fetchall()
-        wanted_mat = (filament_type or "").strip().upper().split()[0] if filament_type else ""
+        wanted_mat = material_family(filament_type)
         best_row = None
         best_dist = 999.0
         for row in candidates:
-            row_mat = (row["material"] or "").strip().upper()
-            if wanted_mat and row_mat and wanted_mat != row_mat and not wanted_mat.startswith(row_mat):
+            row_mat = material_family(row["material"])
+            if wanted_mat and row_mat and wanted_mat != row_mat:
                 continue
             dist = color_distance(row["rgba"], color_rgba) if color_rgba else 0.0
             if dist < best_dist:
@@ -1099,7 +1129,7 @@ async def sync_cloud_tasks(
                     )
                     eff_e_kwh = round((eff_cloud_dur / 3600.0) * (task_avg_watts / 1000.0), 3) if eff_cloud_dur > 0 else e_kwh
                     eff_e_pln = round(eff_e_kwh * energy_rate, 2) if eff_e_kwh > 0 else e_pln
-                    await conn.execute(
+                    cur_claim_cloud = await conn.execute(
                         """
                         UPDATE prints
                         SET title = ?,
@@ -1123,7 +1153,7 @@ async def sync_cloud_tasks(
                             slot_breakdown_json = ?,
                             started_at = COALESCE(started_at, ?),
                             completed_at = ?
-                        WHERE id = ?
+                        WHERE id = ? AND COALESCE(grams_deducted, 0) = 0
                         """,
                         (
                             title,
@@ -1149,6 +1179,11 @@ async def sync_cloud_tasks(
                             print_id,
                         ),
                     )
+                    if cur_claim_cloud.rowcount == 0:
+                        # The LAN finalizer claimed this print between our read and this write: it has already
+                        # been deducted, so deducting again here would double-count it.
+                        linked_count += 1
+                        continue
                 else:
                     cur = await conn.execute(
                         """
