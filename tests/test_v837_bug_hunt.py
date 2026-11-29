@@ -144,3 +144,54 @@ def test_deleting_print_removes_only_its_own_files(isolated_client, tmp_path) ->
     assert client.delete(f"/api/prints/{pid}").status_code == 200
     assert not any(f.exists() for f in own)
     assert all(f.exists() for f in other)
+
+
+# --- logic: stale progress during PREPARE, HMS language, printer delete guard ------------------------------------
+
+
+def test_prepare_ignores_previous_jobs_progress(isolated_client) -> None:
+    client, main_mod = isolated_client
+    from backend.printer_hub import ActivePrintSession
+
+    hub = main_mod.hub
+    prev_sess, prev_state = hub._active_session, dict(hub.state)
+    sess = ActivePrintSession()
+    try:
+        hub._active_session = sess
+        hub.state.update(gcode_state="PREPARE", progress_pct=100, current_layer=250, total_layers=250, subtask_name="", gcode_file="")
+        client.portal.call(hub._update_active_session_metrics)
+        assert sess.max_progress == 0 and sess.max_layer == 0 and not sess.notified_milestones
+        hub.state.update(gcode_state="RUNNING", progress_pct=30, current_layer=40)
+        client.portal.call(hub._update_active_session_metrics)
+        assert sess.max_progress == 30 and sess.max_layer == 40 and sess.notified_milestones == {25}
+    finally:
+        hub._active_session = prev_sess
+        hub.state.clear()
+        hub.state.update(prev_state)
+
+
+def test_hms_description_follows_language(isolated_client) -> None:
+    client, main_mod = isolated_client
+    hub = main_mod.hub
+    client.portal.call(hub._handle_mqtt_payload, {"print": {"hms": [{"attr": 0x07002000, "code": 0x00020001}]}})
+    alert = hub.state["hms_alerts"][0]
+    assert alert["description"].startswith("AMS")  # fresh install language is English
+    assert "podajnik" in alert["description_pl"]
+
+
+def test_active_printer_cannot_be_deleted_mid_print(isolated_client) -> None:
+    client, main_mod = isolated_client
+    for i, serial in enumerate(("01P00A000000001", "01P00A000000002")):
+        r = client.post(
+            "/api/printers",
+            json={"name": f"P{i}", "brand": "Bambu Lab", "driver_type": "bambu", "model": "P1S", "ip_address": "192.0.2.10",
+                  "access_code": "12345678", "serial_number": serial, "set_active": i == 0},
+        )
+        assert r.status_code == 200, r.text
+    active_id = next(p["id"] for p in client.get("/api/printers").json()["items"] if p.get("is_active"))
+    prev = main_mod.hub.state.get("gcode_state")
+    main_mod.hub.state["gcode_state"] = "RUNNING"
+    try:
+        assert client.delete(f"/api/printers/{active_id}").status_code == 409
+    finally:
+        main_mod.hub.state["gcode_state"] = prev

@@ -5702,6 +5702,9 @@ async def delete_printer_from_fleet(printer_id: int):
         if not row:
             raise HTTPException(status_code=404, detail="Printer not found.")
         was_active = bool(row["is_active"])
+        if was_active and str(hub.state.get("gcode_state") or "").upper() in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+            # Its running print could never be finalized afterwards and would stay "printing" forever.
+            raise HTTPException(status_code=409, detail="This printer is printing right now. Delete it after the print has finished.")
 
         await conn.execute("DELETE FROM slot_assignments WHERE printer_id = ?", (printer_id,))
         await conn.execute("DELETE FROM maintenance_items WHERE printer_id = ?", (printer_id,))

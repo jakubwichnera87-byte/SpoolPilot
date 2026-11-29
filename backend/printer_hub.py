@@ -1456,9 +1456,17 @@ class PrinterHub:
                     "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
                     "0500": "Komunikacja chmurowa / karta microSD",
                 }.get(prefix, f"Komunikat diagnostyczny HMS drukarki {p_lbl}")
+                desc_en = {
+                    "0700": "AMS / filament feeder (check for a tangled spool or the PTFE tube)",
+                    "1200": f"Filament sensor / extruder or cutter in the toolhead ({p_lbl})",
+                    "0300": "Nozzle or bed heating, or X/Y/Z motion system",
+                    "0500": "Cloud communication / microSD card",
+                }.get(prefix, f"HMS diagnostic message from {p_lbl}")
                 hms_out.append(
                     {
                         "code": f"HMS_{hex_code.replace('_', '-')}",
+                        # The UI shows `description` first: it must follow the app language, not always Polish.
+                        "description": desc if self._is_pl() else desc_en,
                         "description_pl": desc,
                         "wiki_url": f"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/{hex_code}",
                     }
@@ -1928,6 +1936,12 @@ class PrinterHub:
         pct = int(self.state["progress_pct"] or 0)
         cur_mm = float(self.state.get("filament_used_mm") or 0.0)
         cur_g = float(self.state.get("filament_used_g") or 0.0)
+        if str(self.state.get("gcode_state") or "").upper() == "PREPARE":
+            # While heating / levelling nothing has been printed yet, but the printer can still report the PREVIOUS
+            # job's progress and layer (100 %, 250/250) for a few messages. Recording those as maxima fired the
+            # 25/50/75 % notifications at once and turned an early failure into "completed" (full grams deducted).
+            pct = 0
+            cur_layer = 0
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer
