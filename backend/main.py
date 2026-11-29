@@ -193,6 +193,71 @@ logger = logging.getLogger(__name__)
 
 FRONTEND_DIR = BASE_DIR / "frontend"
 hub = PrinterHub()
+
+
+class FleetWatcher:
+    """Opt-in ("track_all_printers"): one background PrinterHub per NON-active printer, so prints on every printer
+    are tracked and deducted, not only on the one shown in the UI. The main `hub` keeps following the active printer.
+    A printer is never followed by two hubs at once: the watcher for the newly activated printer is stopped first."""
+
+    def __init__(self) -> None:
+        self.watchers: dict[int, PrinterHub] = {}
+        self._lock = asyncio.Lock()
+
+    async def rebalance(self, exclude_printer_id: int | None = None) -> dict[str, Any]:
+        async with self._lock:
+            conn = await get_db()
+            try:
+                enabled = ((await get_setting(conn, "track_all_printers", "false")) or "false").lower() == "true"
+                cur = await conn.execute("SELECT id, is_active FROM printers ORDER BY id")
+                rows = await cur.fetchall()
+            finally:
+                await conn.close()
+            active_ids = {int(r["id"]) for r in rows if int(r["is_active"] or 0) == 1}
+            if exclude_printer_id is not None:
+                active_ids.add(int(exclude_printer_id))
+            want = {int(r["id"]) for r in rows if int(r["id"]) not in active_ids} if enabled else set()
+            for pid in list(self.watchers):
+                if pid not in want:
+                    w = self.watchers.pop(pid)
+                    try:
+                        await w.stop()
+                    except Exception as exc:
+                        logger.debug("Stopping fleet watcher %s failed: %s", pid, exc)
+            for pid in sorted(want - set(self.watchers)):
+                w = PrinterHub(fixed_printer_id=pid)
+                self.watchers[pid] = w
+                await w.start()
+            return {"enabled": enabled, "watching": sorted(self.watchers)}
+
+    async def stop_all(self) -> None:
+        async with self._lock:
+            for pid in list(self.watchers):
+                w = self.watchers.pop(pid)
+                try:
+                    await w.stop()
+                except Exception:
+                    pass
+
+    def status(self) -> list[dict[str, Any]]:
+        out = []
+        for pid, w in sorted(self.watchers.items()):
+            st = w.state
+            out.append(
+                {
+                    "printer_id": pid,
+                    "name": st.get("name"),
+                    "connected": bool(st.get("connected")),
+                    "gcode_state": st.get("gcode_state"),
+                    "progress_pct": st.get("progress_pct"),
+                    "remaining_minutes": st.get("remaining_minutes"),
+                    "subtask_name": st.get("subtask_name"),
+                }
+            )
+        return out
+
+
+fleet = FleetWatcher()
 _studio_sync_locks: dict[int, asyncio.Lock] = {}
 
 
@@ -345,6 +410,11 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
             if now_m - last_reminder_check > 1800.0:
                 last_reminder_check = now_m
                 await check_daily_drying_reminders(broadcast_ws_cb=hub.broadcast_raw)
+
+            try:
+                await fleet.rebalance()  # printers added/removed, or "track all printers" toggled
+            except Exception as exc:
+                logger.debug("Fleet rebalance error: %s", exc)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -553,6 +623,10 @@ async def lifespan(_app: FastAPI):
 
     stop_ev = asyncio.Event()
     await hub.start()
+    try:
+        await fleet.rebalance()
+    except Exception as exc:
+        logger.warning("Fleet watcher start failed: %s", exc)
     sync_task = asyncio.create_task(_cloud_and_reminders_loop(stop_ev), name="cloud-sync-loop")
     guard_task = asyncio.create_task(_ai_guard_and_plug_loop(stop_ev), name="ai-plug-loop")
     try:
@@ -561,6 +635,7 @@ async def lifespan(_app: FastAPI):
         stop_ev.set()
         sync_task.cancel()
         guard_task.cancel()
+        await fleet.stop_all()
         await hub.stop()
 
 
@@ -2111,6 +2186,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "voice_tts_enabled": _bool_set(settings, "voice_tts_enabled", False),
                 "auto_finish_photo": _bool_set(settings, "auto_finish_photo", True),
                 "experimental_bambu_commands": _bool_set(settings, "experimental_bambu_commands", False),
+                "track_all_printers": _bool_set(settings, "track_all_printers", False),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
                 "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
@@ -5459,6 +5535,8 @@ async def create_or_upsert_printer(payload: PrinterCreatePayload):
 @app.post("/api/printers/{printer_id}/activate")
 async def activate_printer_in_fleet(printer_id: int):
     await hub._flush_runtime_seconds()
+    # Stop a background watcher for the printer about to become active BEFORE the main hub connects to it.
+    await fleet.rebalance(exclude_printer_id=printer_id)
     conn = await get_db()
     try:
         cur = await conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,))
@@ -5481,6 +5559,7 @@ async def activate_printer_in_fleet(printer_id: int):
 
     await hub.reload_active_printer_meta()
     await hub.force_reconnect()
+    await fleet.rebalance()  # the previously active printer gets its background watcher (if enabled)
     await hub.broadcast("refresh")
     return {"ok": True, "active_printer_id": printer_id, "printer": serialized}
 
@@ -5929,6 +6008,7 @@ async def patch_settings(payload: dict[str, Any]):
     allowed = {
         "language",
         "experimental_bambu_commands",
+        "track_all_printers",
         "auto_check_updates",
         "update_channel",
         "preferred_slicer",
@@ -6146,6 +6226,11 @@ async def patch_settings(payload: dict[str, Any]):
     await smart_plug_manager.poll_status()
     if studio_keys_touched:
         _trigger_studio_filament_autosync()
+    if "track_all_printers" in payload:
+        try:
+            await fleet.rebalance()
+        except Exception as exc:
+            logger.warning("Fleet rebalance after settings change failed: %s", exc)
     await hub.broadcast("refresh")
     return {"ok": True}
 
@@ -8298,6 +8383,13 @@ async def get_integrations_summary(request: Request):
         "spools_low": sum(1 for sp in spools if float(sp.get("remaining_g") or 0.0) < low_thr),
         "prints_needing_review": needs_review,
     }
+
+
+@app.get("/api/fleet/watchers")
+async def get_fleet_watchers():
+    """Background tracking of non-active printers (Settings: track all printers)."""
+    res = await fleet.rebalance()
+    return {**res, "watchers": fleet.status()}
 
 
 @app.get("/api/hms/history")

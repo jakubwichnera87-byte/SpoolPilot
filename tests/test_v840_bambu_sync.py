@@ -399,3 +399,60 @@ def test_generic_webhook_receives_json(monkeypatch):
     args, kwargs = post.await_args
     assert args[0] == "http://ha.local:8123/api/webhook/x"
     assert kwargs["json"]["source"] == "SpoolPilot" and kwargs["json"]["category"] == "print_finish" and kwargs["json"]["severity"] == "warning"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Part 3: track all printers (opt-in background watchers)
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def test_fleet_watchers_follow_non_active_printers_only_when_enabled(env, monkeypatch):
+    _, db_mod, main_mod = env
+    from backend.printer_hub import PrinterHub
+
+    started: list[int] = []
+    stopped: list[int] = []
+
+    async def fake_start(self):
+        started.append(self.fixed_printer_id)
+
+    async def fake_stop(self):
+        stopped.append(self.fixed_printer_id)
+
+    monkeypatch.setattr(PrinterHub, "start", fake_start)
+    monkeypatch.setattr(PrinterHub, "stop", fake_stop)
+
+    async def scenario():
+        a = await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active) VALUES ('A', 'FA', '1.1.1.1', 'x', 'A1 Mini', 1)")
+        b = await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, driver_type, is_active) VALUES ('B', 'FB', '1.1.1.2', '', 'Voron', 'moonraker', 0)")
+        fleet = main_mod.FleetWatcher()
+        assert (await fleet.rebalance())["watching"] == []  # off by default
+        await _exec(db_mod, "INSERT OR REPLACE INTO settings (key, value) VALUES ('track_all_printers', 'true')")
+        assert (await fleet.rebalance())["watching"] == [b]
+        assert fleet.watchers[b].fixed_printer_id == b and fleet.watchers[b]._own_rows_sql() == "(printer_id = ?)"
+        # Switching the active printer to B: B's watcher stops first, then A gets one.
+        assert (await fleet.rebalance(exclude_printer_id=b))["watching"] == []
+        await _exec(db_mod, "UPDATE printers SET is_active = CASE WHEN id = ? THEN 1 ELSE 0 END", (b,))
+        assert (await fleet.rebalance())["watching"] == [a]
+        await fleet.stop_all()
+        return a, b
+
+    a, b = asyncio.run(scenario())
+    assert started == [b, a] and stopped == [b, a]
+
+
+def test_background_watcher_reads_its_own_printer(env):
+    _, db_mod, _ = env
+    from backend.printer_hub import PrinterHub
+
+    async def scenario():
+        await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active) VALUES ('A', 'WA', '1.1.1.1', 'x', 'A1 Mini', 1)")
+        b = await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, driver_type, is_active) VALUES ('Bee', 'WB', '1.1.1.2', '', 'Voron', 'moonraker', 0)")
+        w = PrinterHub(fixed_printer_id=b)
+        await w.reload_active_printer_meta()
+        assert w.state["printer_id"] == b and w.state["name"] == "Bee" and w.state["driver_type"] == "moonraker"
+        main = PrinterHub()
+        await main.reload_active_printer_meta()
+        assert main.state["name"] == "A"
+
+    asyncio.run(scenario())

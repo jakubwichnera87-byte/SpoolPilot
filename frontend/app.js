@@ -2200,6 +2200,7 @@ function renderDashboard(data) {
     if ($("#chk-auto-clear-plate")) $("#chk-auto-clear-plate").checked = Boolean(s.auto_clear_finished_after_cooldown);
     $("#chk-finish-photo").checked = s.auto_finish_photo;
     if ($("#chk-experimental-bambu")) $("#chk-experimental-bambu").checked = Boolean(s.experimental_bambu_commands);
+    if ($("#chk-track-all-printers")) $("#chk-track-all-printers").checked = Boolean(s.track_all_printers);
     if ($("#chk-watch-downloads")) $("#chk-watch-downloads").checked = Boolean(s.watch_windows_downloads);
     if ($("#chk-auto-open-studio")) $("#chk-auto-open-studio").checked = Boolean(s.auto_open_caught_in_studio);
     if ($("#chk-inject-spools")) $("#chk-inject-spools").checked = Boolean(s.studio_inject_ams_spools);
@@ -8088,6 +8089,7 @@ window.reopenPrintInStudio = async (printId) => {
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
           auto_finish_photo: $("#chk-finish-photo").checked,
           experimental_bambu_commands: Boolean($("#chk-experimental-bambu")?.checked),
+          track_all_printers: Boolean($("#chk-track-all-printers")?.checked),
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
           studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,

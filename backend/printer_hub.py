@@ -304,7 +304,10 @@ def decode_tray_index(raw: Any) -> tuple[int, int] | None:
 
 
 class PrinterHub:
-    def __init__(self) -> None:
+    def __init__(self, fixed_printer_id: int | None = None) -> None:
+        # None = the main hub following the ACTIVE printer (drives the UI). An id = a background watcher that only
+        # tracks print sessions / filament for that one non-active printer (opt-in "track all printers").
+        self.fixed_printer_id: int | None = fixed_printer_id
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event = asyncio.Event()
         self._reconnect_event = asyncio.Event()
@@ -605,12 +608,24 @@ class PrinterHub:
             camera_broadcaster.configure(ip, access_code, protocol=spec.get("camera_protocol", "tls_6000"))
         return spec
 
+    def _own_rows_sql(self) -> str:
+        """SQL filter (one `?` = printer_id) for print rows owned by this hub. Legacy rows without a printer_id are
+        only ever handled by the main hub, never by a background watcher for another printer."""
+        return "(printer_id = ? OR printer_id IS NULL)" if self.fixed_printer_id is None else "(printer_id = ?)"
+
+    async def _fetch_tracked_printer_row(self, conn: Any) -> Any:
+        """The printer this hub follows: the active printer, or the fixed one for a background watcher."""
+        if self.fixed_printer_id is not None:
+            cur = await conn.execute("SELECT * FROM printers WHERE id = ?", (int(self.fixed_printer_id),))
+        else:
+            cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        return await cur.fetchone()
+
     async def reload_active_printer_meta(self) -> None:
         conn = await get_db()
         mat_hint = "PLA"
         try:
-            cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-            printer = await cur.fetchone()
+            printer = await self._fetch_tracked_printer_row(conn)
             if printer:
                 p_keys = printer.keys()
                 msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
@@ -1003,8 +1018,7 @@ class PrinterHub:
             conn = await get_db()
             mat_hint = "PLA"
             try:
-                cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-                printer = await cur.fetchone()
+                printer = await self._fetch_tracked_printer_row(conn)
                 settings = await get_all_settings(conn)
                 self._notif_prefs = settings
                 self._prefs_loaded_mono = time.monotonic()
@@ -1054,7 +1068,9 @@ class PrinterHub:
                     break
                 if self._reconnect_event.is_set():
                     continue
-                if rc_reason == "auth_failed":
+                if rc_reason == "auth_failed" and self.fixed_printer_id is not None:
+                    auth_fail_streak += 1  # background watcher: never refresh codes (that targets the active printer)
+                elif rc_reason == "auth_failed":
                     auth_fail_streak += 1
                     logger.warning("LAN MQTT auth rejected on %s — attempting Cloud Access Code refresh...", ip)
                     refreshed = await refresh_printer_access_code_from_cloud()
@@ -1103,8 +1119,7 @@ class PrinterHub:
         # Refresh mounted spool material hint before querying mm->g math
         conn = await get_db()
         try:
-            cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-            prow = await cur_p.fetchone()
+            prow = await self._fetch_tracked_printer_row(conn)
             if prow:
                 p_keys = prow.keys()
                 msid = prow["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
@@ -2263,7 +2278,7 @@ class PrinterHub:
         conn = await get_db()
         try:
             cur = await conn.execute(
-                "SELECT title, filename, subtask_id FROM prints WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                "SELECT title, filename, subtask_id FROM prints WHERE status = 'printing' AND " + self._own_rows_sql(),
                 (printer_id,),
             )
             rows = await cur.fetchall()
@@ -2288,7 +2303,7 @@ class PrinterHub:
         closed_count = 0
         try:
             cur = await conn.execute(
-                "SELECT id, title, started_at, duration_seconds FROM prints WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                "SELECT id, title, started_at, duration_seconds FROM prints WHERE status = 'printing' AND " + self._own_rows_sql(),
                 (printer_id,),
             )
             orphans = await cur.fetchall()
@@ -2450,12 +2465,8 @@ class PrinterHub:
 
             # Inspect open 'printing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
             cur_act = await conn.execute(
-                """
-                SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted
-                FROM prints
-                WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)
-                ORDER BY id DESC
-                """,
+                "SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted "
+                "FROM prints WHERE status = 'printing' AND " + self._own_rows_sql() + " ORDER BY id DESC",
                 (printer_id,),
             )
             open_rows = await cur_act.fetchall()
