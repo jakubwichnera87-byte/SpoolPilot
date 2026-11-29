@@ -407,6 +407,7 @@ public class PrintProgressService extends Service {
             snap.put("noz", nozzleTemp);
             snap.put("bed", bedTemp);
             snap.put("bedTargetCooldownC", bedTargetCooldownC);
+            snap.put("savedAtMs", System.currentTimeMillis());
             MqttHelper.saveLiveSnapshot(this, snap);
             PrinterAppWidget.updateAllWidgets(this);
         } catch (Exception ignored) {}

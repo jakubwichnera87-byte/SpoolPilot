@@ -188,6 +188,15 @@ public class PrinterAppWidget extends AppWidgetProvider {
             d.meta = d.pl ? "Brak aktywnego druku" : "No active print";
         }
 
+        // Stale data: if Android stopped the background service, the snapshot can be hours old. Say so instead of
+        // showing "PRINT 42%" as if it were live (old snapshots without savedAtMs are left as they were).
+        long savedAtMs = snap.optLong("savedAtMs", 0L);
+        boolean activeState = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
+        if (activeState && savedAtMs > 0L && System.currentTimeMillis() - savedAtMs > 10L * 60000L) {
+            String asOf = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(savedAtMs));
+            d.meta = (d.meta == null ? "" : d.meta + " · ") + (d.pl ? "⏱ dane z " : "⏱ as of ") + asOf;
+        }
+
         // AI Spaghetti Guard status from synced PC store
         JSONObject aiObj = store.optJSONObject("ai_guard");
         String aiStatus = aiObj != null ? aiObj.optString("status", "ok").toLowerCase(Locale.ROOT) : "ok";
