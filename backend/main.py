@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import html
 import io
 import json
 import logging
 import math
+import re
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -559,7 +562,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.1", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.2", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -587,8 +590,33 @@ async def _validation_exception_handler(_request: Request, exc: RequestValidatio
 ensure_dirs()
 THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/thumbnails", StaticFiles(directory=str(THUMBNAILS_DIR)), name="thumbnails")
-app.mount("/photos", StaticFiles(directory=str(PHOTOS_DIR)), name="photos")
+
+
+def _resolve_media_file(subdir: str, filename: str, fallback_dir: Path) -> Path:
+    raw = (filename or "").strip().lstrip("/\\")
+    if not raw or "\x00" in raw:
+        raise HTTPException(status_code=404, detail="File not found")
+    for base in (get_data_dir() / subdir, fallback_dir):
+        try:
+            root = base.resolve()
+            cand = (root / raw).resolve()
+            if (cand == root or root in cand.parents) and cand.is_file():
+                return cand
+        except Exception:
+            continue
+    raise HTTPException(status_code=404, detail="File not found")
+
+
+@app.api_route("/thumbnails/{filename:path}", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_thumbnail_file(filename: str):
+    return FileResponse(_resolve_media_file("thumbnails", filename, THUMBNAILS_DIR))
+
+
+@app.api_route("/photos/{filename:path}", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_photo_file(filename: str):
+    return FileResponse(_resolve_media_file("photos", filename, PHOTOS_DIR))
+
+
 if FRONTEND_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
@@ -700,6 +728,16 @@ class SpoolCreate(BaseModel):
     def _val_bed_temp(cls, v: int | None) -> int | None:
         return _check_int_bounds(v, 0, 200, "bed_temp")
 
+    @field_validator("nozzle_temp_min", "nozzle_temp_max")
+    @classmethod
+    def _val_nozzle_temp_bounds(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 500, "nozzle_temp_range")
+
+    @field_validator("diameter_mm")
+    @classmethod
+    def _val_diameter_mm(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 1.0, 3.5, "diameter_mm")
+
 
 class SpoolUpdate(BaseModel):
     brand: str | None = None
@@ -776,6 +814,16 @@ class SpoolUpdate(BaseModel):
     @classmethod
     def _val_bed_temp(cls, v: int | None) -> int | None:
         return _check_int_bounds(v, 0, 200, "bed_temp")
+
+    @field_validator("nozzle_temp_min", "nozzle_temp_max")
+    @classmethod
+    def _val_nozzle_temp_bounds(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 500, "nozzle_temp_range")
+
+    @field_validator("diameter_mm")
+    @classmethod
+    def _val_diameter_mm(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 1.0, 3.5, "diameter_mm")
 
 
 class SpoolWeighRequest(BaseModel):
@@ -1686,19 +1734,24 @@ async def _get_active_printer_creds() -> tuple[str, str, int | None]:
         await conn.close()
 
 
-async def _get_active_printer_camera_info() -> tuple[str, str, str, int | None]:
+async def _get_active_printer_camera_info() -> tuple[str, str, str, int | None, str, str]:
     conn = await get_db()
     try:
-        cur = await conn.execute("SELECT id, ip_address, access_code, model FROM printers WHERE is_active = 1 LIMIT 1")
+        cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         row = await cur.fetchone()
         if not row:
-            return ("", "", "tls_6000", None)
-        spec = get_printer_spec(row["model"] or "A1 Mini")
+            return ("", "", "tls_6000", None, "bambu", "")
+        keys = row.keys()
+        drv = normalize_driver_type(row["driver_type"] if "driver_type" in keys else "bambu")
+        cam_url = str((row["camera_url"] if "camera_url" in keys else "") or "").strip()
+        spec = get_printer_spec(row["model"] or "A1 Mini") if drv == "bambu" else {"camera_protocol": "http"}
         return (
-            str(row["ip_address"] or ""),
-            str(row["access_code"] or ""),
+            str(row["ip_address"] or "").strip(),
+            str(row["access_code"] or "").strip(),
             str(spec.get("camera_protocol") or "tls_6000"),
             int(row["id"]),
+            drv,
+            cam_url,
         )
     finally:
         await conn.close()
@@ -1772,6 +1825,7 @@ async def get_ams_humidity_history(ams_id: int | None = None, limit: int = 48):
 async def get_dashboard(request: Request, lang: str = ""):
     conn = await get_db()
     try:
+        await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
 
@@ -2036,6 +2090,8 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "bed_cooled_temp_c": _float_set(settings, "bed_cooled_temp_c", 35.0),
                 "notify_drying_reminder": _bool_set(settings, "notify_drying_reminder", True),
                 "notify_maintenance_due": _bool_set(settings, "notify_maintenance_due", True),
+                "dry_days_pa_tpu": _int_set(settings, "dry_days_pa_tpu", 3),
+                "dry_days_petg_abs": _int_set(settings, "dry_days_petg_abs", 7),
                 "dry_days_pla": _int_set(settings, "dry_days_pla", 30),
                 "dry_days_petg_tpu": _int_set(settings, "dry_days_petg_tpu", 14),
                 "ntfy_topic": settings.get("ntfy_topic") or "",
@@ -2056,9 +2112,40 @@ async def get_dashboard(request: Request, lang: str = ""):
 # --- Camera Stream & Snapshot Routes ---
 
 
+async def _stream_hub_mjpeg(request: Request):
+    misses = 0
+    while not await request.is_disconnected():
+        jpeg = await hub.get_camera_snapshot()
+        if jpeg:
+            misses = 0
+            yield (
+                b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                + str(len(jpeg)).encode("ascii")
+                + b"\r\n\r\n"
+                + jpeg
+                + b"\r\n"
+            )
+            await asyncio.sleep(0.5)
+        else:
+            misses += 1
+            if misses >= 3:
+                break
+            await asyncio.sleep(0.5)
+
+
 @app.get("/api/camera/stream")
-async def camera_mjpeg_stream():
-    ip, code, cam_proto, _ = await _get_active_printer_camera_info()
+async def camera_mjpeg_stream(request: Request):
+    ip, code, cam_proto, pid, drv, cam_url = await _get_active_printer_camera_info()
+    if pid is None:
+        raise HTTPException(status_code=400, detail="No active printer configured")
+    if drv != "bambu" or (cam_url and not code):
+        if not ip and not cam_url:
+            raise HTTPException(status_code=400, detail="Printer IP or camera URL is not configured")
+        return StreamingResponse(
+            _stream_hub_mjpeg(request),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
     if not ip or not code:
         raise HTTPException(status_code=400, detail="Brak adresu IP lub Access Code drukarki")
     return StreamingResponse(
@@ -2070,7 +2157,22 @@ async def camera_mjpeg_stream():
 
 @app.get("/api/camera/snapshot")
 async def camera_snapshot():
-    ip, code, cam_proto, _ = await _get_active_printer_camera_info()
+    ip, code, cam_proto, pid, drv, cam_url = await _get_active_printer_camera_info()
+    if pid is None:
+        raise HTTPException(status_code=400, detail="No active printer configured")
+    if drv != "bambu" or cam_url:
+        if not ip and not cam_url:
+            raise HTTPException(status_code=400, detail="Printer IP or camera URL is not configured")
+        jpeg = await hub.get_camera_snapshot()
+        if not jpeg and drv == "bambu" and ip and code:
+            jpeg = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=cam_proto)
+        if not jpeg:
+            raise HTTPException(status_code=503, detail="Kamera drukarki nie odpowiedziała")
+        return Response(
+            content=jpeg,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
     if not ip or not code:
         raise HTTPException(status_code=400, detail="Brak adresu IP lub Access Code drukarki")
     jpeg = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=cam_proto)
@@ -2513,6 +2615,18 @@ async def get_backups_overview():
 async def trigger_backup_now(payload: BackupRunPayload | None = None):
     inc = payload.include_thumbnails if payload is not None else None
     cdir = payload.custom_dir if payload is not None else None
+    if cdir and str(cdir).strip():
+        conn = await get_db()
+        try:
+            settings = await get_all_settings(conn)
+        finally:
+            await conn.close()
+        allowed_roots = get_allowed_reveal_roots(settings)
+        if not is_path_within_allowed_roots(Path(str(cdir).strip()), allowed_roots):
+            raise HTTPException(
+                status_code=403,
+                detail="Custom backup directory is outside allowed SpoolPilot folders.",
+            )
     res = await run_backup_now(include_thumbnails=inc, custom_dir=cdir)
     if not res.get("ok"):
         raise HTTPException(status_code=500, detail="Nie udało się zapisać kopii zapasowej w żadnej lokalizacji.")
@@ -2758,6 +2872,7 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
         rgba = normalize_rgba(eff_hex) if eff_hex is not None else row["rgba"]
 
         fset = payload.model_fields_set
+        row_keys = set(row.keys())
         if payload.clear_calibration:
             flow_val = None
             pa_k_val = None
@@ -2768,6 +2883,27 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
             pa_k_val = payload.pa_k if "pa_k" in fset else row["pa_k"]
             nozzle_val = payload.nozzle_temp if "nozzle_temp" in fset else row["nozzle_temp"]
             bed_val = payload.bed_temp if "bed_temp" in fset else row["bed_temp"]
+
+        ean_val = (
+            ((payload.ean_barcode.strip() or None) if payload.ean_barcode is not None else None)
+            if "ean_barcode" in fset
+            else (row["ean_barcode"] if "ean_barcode" in row_keys else None)
+        )
+        nozzle_min_val = (
+            payload.nozzle_temp_min
+            if "nozzle_temp_min" in fset
+            else (row["nozzle_temp_min"] if "nozzle_temp_min" in row_keys else None)
+        )
+        nozzle_max_val = (
+            payload.nozzle_temp_max
+            if "nozzle_temp_max" in fset
+            else (row["nozzle_temp_max"] if "nozzle_temp_max" in row_keys else None)
+        )
+        diam_val = (
+            float(payload.diameter_mm)
+            if ("diameter_mm" in fset and payload.diameter_mm is not None)
+            else (float(row["diameter_mm"]) if ("diameter_mm" in row_keys and row["diameter_mm"] is not None) else 1.75)
+        )
 
         await conn.execute(
             """
@@ -2784,10 +2920,14 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 dry_interval_days = ?,
                 notes = ?,
                 archived = ?,
+                ean_barcode = ?,
+                nozzle_temp_min = ?,
+                nozzle_temp_max = ?,
                 nozzle_temp = ?,
                 bed_temp = ?,
                 flow_ratio = ?,
                 pa_k = ?,
+                diameter_mm = ?,
                 updated_at = datetime('now')
             WHERE id = ?
             """,
@@ -2804,10 +2944,14 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 dry_int_val,
                 payload.notes if payload.notes is not None else row["notes"],
                 payload.archived if payload.archived is not None else row["archived"],
+                ean_val,
+                nozzle_min_val,
+                nozzle_max_val,
                 nozzle_val,
                 bed_val,
                 flow_val,
                 pa_k_val,
+                diam_val,
                 spool_id,
             ),
         )
@@ -3113,17 +3257,20 @@ async def delete_spool(spool_id: int, permanent: bool = False):
                 "INSERT OR IGNORE INTO deleted_cloud_spools (cloud_spool_id) VALUES (?)",
                 (int(row_cid["cloud_spool_id"]),),
             )
+        await conn.execute("DELETE FROM slot_assignments WHERE spool_id = ?", (spool_id,))
+        await conn.execute("UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE mounted_spool_id = ?", (spool_id,))
+        await conn.execute("UPDATE print_queue SET spool_id = NULL WHERE spool_id = ?", (spool_id,))
         if permanent:
             await conn.execute("DELETE FROM spools WHERE id = ?", (spool_id,))
         else:
             await conn.execute("UPDATE spools SET archived = 1, updated_at = datetime('now') WHERE id = ?", (spool_id,))
-            await conn.execute("DELETE FROM slot_assignments WHERE spool_id = ?", (spool_id,))
         await conn.commit()
-        _trigger_studio_filament_autosync()
-        await hub.broadcast("refresh")
-        return {"ok": True}
     finally:
         await conn.close()
+    await hub.reload_active_printer_meta()
+    _trigger_studio_filament_autosync()
+    await hub.broadcast("refresh")
+    return {"ok": True}
 
 
 @app.get("/api/spools/{spool_id}/logs")
@@ -3141,13 +3288,19 @@ async def get_spool_logs(spool_id: int):
 
 @app.post("/api/slots/assign")
 async def assign_slot(payload: SlotAssignRequest):
+    is_ext_slot = (int(payload.ams_id), int(payload.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
     conn = await get_db()
     try:
+        cur_s = await conn.execute("SELECT id, archived FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
+        if await cur_s.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Spool not found")
+
         cur_p = await conn.execute("SELECT id FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur_p.fetchone()
         if not pr:
             raise HTTPException(status_code=400, detail="Brak skonfigurowanej drukarki")
 
+        pr_id = int(pr["id"])
         await conn.execute(
             """
             INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
@@ -3155,31 +3308,49 @@ async def assign_slot(payload: SlotAssignRequest):
             ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
             SET spool_id = excluded.spool_id, manual_lock = excluded.manual_lock, updated_at = datetime('now')
             """,
-            (int(pr["id"]), payload.ams_id, payload.slot_id, payload.spool_id, 1 if payload.manual_lock else 0),
+            (pr_id, payload.ams_id, payload.slot_id, payload.spool_id, 1 if payload.manual_lock else 0),
         )
+        if is_ext_slot:
+            await conn.execute(
+                "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
+                (int(payload.spool_id), pr_id),
+            )
         await conn.commit()
-        await hub.broadcast("refresh")
-        return {"ok": True}
     finally:
         await conn.close()
+    if is_ext_slot:
+        await hub.reload_active_printer_meta()
+    await hub.broadcast("refresh")
+    return {"ok": True}
 
 
 @app.post("/api/slots/unassign")
 async def unassign_slot(payload: SlotUnassignRequest):
+    is_ext_slot = (int(payload.ams_id), int(payload.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+    had_pr = False
     conn = await get_db()
     try:
         cur_p = await conn.execute("SELECT id FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur_p.fetchone()
         if pr:
+            had_pr = True
+            pr_id = int(pr["id"])
             await conn.execute(
                 "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
-                (int(pr["id"]), payload.ams_id, payload.slot_id),
+                (pr_id, payload.ams_id, payload.slot_id),
             )
+            if is_ext_slot:
+                await conn.execute(
+                    "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE id = ?",
+                    (pr_id,),
+                )
             await conn.commit()
-        await hub.broadcast("refresh")
-        return {"ok": True}
     finally:
         await conn.close()
+    if had_pr and is_ext_slot:
+        await hub.reload_active_printer_meta()
+    await hub.broadcast("refresh")
+    return {"ok": True}
 
 
 # --- Prints History, Favorites, .3mf Download & CSV Export ---
@@ -3380,10 +3551,105 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
                 detail="Deducted amount must be greater than 0g (specify custom grams if planned grams is unknown).",
             )
 
+        selected_spool_row = None
         if payload.spool_id is not None:
-            cur_chk_sp = await conn.execute("SELECT id FROM spools WHERE id = ?", (int(payload.spool_id),))
-            if await cur_chk_sp.fetchone() is None:
+            cur_chk_sp = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
+            selected_spool_row = await cur_chk_sp.fetchone()
+            if selected_spool_row is None:
                 raise HTTPException(status_code=404, detail="Selected spool not found.")
+
+        updated_breakdown: list[dict[str, Any]] = []
+        total_cost = 0.0
+        deducted_entries: list[tuple[int, float, float]] = []
+
+        if breakdown and payload.spool_id is None:
+            plan_sum = sum(float(b.get("planned_grams") or b.get("grams") or 0.0) for b in breakdown)
+            for b in breakdown:
+                b_copy = dict(b)
+                b_plan = float(b.get("planned_grams") or b.get("grams") or 0.0)
+                ratio = (b_plan / plan_sum) if plan_sum > 0 else (1.0 / len(breakdown))
+                g_part = round(target_total_g * ratio, 2)
+                sp_id = b.get("spool_id")
+                sr = None
+                if sp_id:
+                    cur_s = await conn.execute("SELECT id, cost_per_kg FROM spools WHERE id = ? AND archived = 0", (int(sp_id),))
+                    sr = await cur_s.fetchone()
+                cost_kg = float(sr["cost_per_kg"]) if (sr and sr["cost_per_kg"] is not None) else default_cost_kg
+                c_part = round((g_part / 1000.0) * cost_kg, 2)
+                b_copy["grams"] = g_part
+                b_copy["cost_pln"] = c_part
+                updated_breakdown.append(b_copy)
+                total_cost = round(total_cost + c_part, 2)
+                if sr and g_part > 0:
+                    deducted_entries.append((int(sr["id"]), g_part, c_part))
+
+        if not deducted_entries:
+            updated_breakdown = []
+            total_cost = 0.0
+            spool_row = selected_spool_row
+            eff_printer_id = row["printer_id"]
+            if not eff_printer_id:
+                cur_act_p = await conn.execute("SELECT id, mounted_spool_id FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+                act_p = await cur_act_p.fetchone()
+                if act_p:
+                    eff_printer_id = int(act_p["id"])
+
+            if spool_row is None and eff_printer_id:
+                cur_p = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (eff_printer_id,))
+                pr = await cur_p.fetchone()
+                if pr and pr["mounted_spool_id"]:
+                    cur_s = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(pr["mounted_spool_id"]),))
+                    spool_row = await cur_s.fetchone()
+
+            if spool_row is None and eff_printer_id:
+                cur_sa = await conn.execute(
+                    """
+                    SELECT s.*, sa.ams_id, sa.slot_id
+                    FROM slot_assignments sa
+                    JOIN spools s ON s.id = sa.spool_id
+                    WHERE sa.printer_id = ? AND s.archived = 0
+                    ORDER BY sa.ams_id ASC, sa.slot_id ASC
+                    """,
+                    (eff_printer_id,),
+                )
+                sa_rows = await cur_sa.fetchall()
+                want_mat = str(row["filament_type"] or "").strip().upper().split()[0] if row["filament_type"] else ""
+                if want_mat:
+                    spool_row = next(
+                        (
+                            sr
+                            for sr in sa_rows
+                            if str(sr["material"] or "").strip().upper().split()[0] == want_mat
+                        ),
+                        None,
+                    )
+                if spool_row is None and len(sa_rows) == 1:
+                    spool_row = sa_rows[0]
+
+            if spool_row is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No mounted or assigned spool found to deduct from — select a spool first.",
+                )
+
+            cost_kg = float(spool_row["cost_per_kg"]) if spool_row["cost_per_kg"] is not None else default_cost_kg
+            total_cost = round((target_total_g / 1000.0) * cost_kg, 2)
+            updated_breakdown = [
+                {
+                    "ams_id": EXTERNAL_AMS_ID,
+                    "slot_id": EXTERNAL_SLOT_ID,
+                    "slot_label": "Quick Deduct",
+                    "grams": target_total_g,
+                    "planned_grams": planned_g,
+                    "filament_type": spool_row["material"] or (row["filament_type"] or "PLA"),
+                    "color": hex6(spool_row["rgba"]),
+                    "spool_id": int(spool_row["id"]),
+                    "spool_name": f"{spool_row['brand']} {spool_row['material']} {spool_row['color_name']}".strip(),
+                    "cost_pln": total_cost,
+                }
+            ]
+            if target_total_g > 0:
+                deducted_entries.append((int(spool_row["id"]), target_total_g, total_cost))
 
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         cur_claim = await conn.execute(
@@ -3393,61 +3659,6 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
         if cur_claim.rowcount == 0:
             cur_ref = await conn.execute("SELECT * FROM prints WHERE id = ?", (print_id,))
             return {"ok": True, "already_deducted": True, "print": _serialize_print(await cur_ref.fetchone())}
-
-        updated_breakdown: list[dict[str, Any]] = []
-        total_cost = 0.0
-        deducted_entries: list[tuple[int, float, float]] = []
-
-        if breakdown and not payload.spool_id:
-            plan_sum = sum(float(b.get("planned_grams") or b.get("grams") or 0.0) for b in breakdown)
-            for b in breakdown:
-                b_copy = dict(b)
-                b_plan = float(b.get("planned_grams") or b.get("grams") or 0.0)
-                ratio = (b_plan / plan_sum) if plan_sum > 0 else (1.0 / len(breakdown))
-                g_part = round(target_total_g * ratio, 2)
-                sp_id = b.get("spool_id")
-                cost_kg = default_cost_kg
-                if sp_id:
-                    cur_s = await conn.execute("SELECT cost_per_kg FROM spools WHERE id = ?", (int(sp_id),))
-                    sr = await cur_s.fetchone()
-                    if sr and sr["cost_per_kg"] is not None:
-                        cost_kg = float(sr["cost_per_kg"])
-                c_part = round((g_part / 1000.0) * cost_kg, 2)
-                b_copy["grams"] = g_part
-                b_copy["cost_pln"] = c_part
-                updated_breakdown.append(b_copy)
-                total_cost = round(total_cost + c_part, 2)
-                if sp_id and g_part > 0:
-                    deducted_entries.append((int(sp_id), g_part, c_part))
-        else:
-            sp_id = payload.spool_id
-            if not sp_id:
-                cur_p = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (row["printer_id"],))
-                pr = await cur_p.fetchone()
-                if pr and pr["mounted_spool_id"]:
-                    sp_id = int(pr["mounted_spool_id"])
-            spool_row = None
-            if sp_id:
-                cur_s = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(sp_id),))
-                spool_row = await cur_s.fetchone()
-            cost_kg = float(spool_row["cost_per_kg"]) if (spool_row and spool_row["cost_per_kg"] is not None) else default_cost_kg
-            total_cost = round((target_total_g / 1000.0) * cost_kg, 2)
-            updated_breakdown = [
-                {
-                    "ams_id": EXTERNAL_AMS_ID,
-                    "slot_id": EXTERNAL_SLOT_ID,
-                    "slot_label": "Quick Deduct",
-                    "grams": target_total_g,
-                    "planned_grams": planned_g,
-                    "filament_type": (spool_row["material"] if spool_row else (row["filament_type"] or "PLA")),
-                    "color": (hex6(spool_row["rgba"]) if spool_row else (row["filament_color"] or "#00AE42")),
-                    "spool_id": int(spool_row["id"]) if spool_row else None,
-                    "spool_name": f"{spool_row['brand']} {spool_row['material']} {spool_row['color_name']}".strip() if spool_row else "Unassigned spool",
-                    "cost_pln": total_cost,
-                }
-            ]
-            if spool_row and target_total_g > 0:
-                deducted_entries.append((int(spool_row["id"]), target_total_g, total_cost))
 
         for sp_id_d, g_used_d, c_used_d in deducted_entries:
             await conn.execute(
@@ -3500,6 +3711,13 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
 async def delete_print(print_id: int, restore_grams: bool = False):
     conn = await get_db()
     try:
+        cur_ct = await conn.execute("SELECT cloud_task_id FROM prints WHERE id = ?", (print_id,))
+        row_ct = await cur_ct.fetchone()
+        if row_ct and row_ct["cloud_task_id"] and str(row_ct["cloud_task_id"]).strip():
+            await conn.execute(
+                "INSERT OR REPLACE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)",
+                (str(row_ct["cloud_task_id"]).strip(),),
+            )
         if restore_grams:
             cur = await conn.execute("SELECT spool_id, grams_used FROM spool_usage_logs WHERE print_id = ?", (print_id,))
             for r in await cur.fetchall():
@@ -3802,8 +4020,9 @@ async def studio_analyze_3mf(file: UploadFile = File(...)):
 class MobilePendingOp(BaseModel):
     op_id: str | None = None
     ts: str | int | float | None = None
-    kind: str  # "dry" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del" | "print_quick_deduct" | "mount_spool" | "clear_plate"
-    spool_id: int = 0
+    kind: str  # "dry" | "dryer_start" | "dryer_stop" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del" | "print_quick_deduct" | "mount_spool" | "clear_plate"
+    spool_id: int | None = 0
+    printer_id: int | None = None
     client_temp_id: int | None = None
     client_uuid: str | None = None
     cloud_spool_id: int | None = None
@@ -3815,6 +4034,8 @@ class MobilePendingOp(BaseModel):
     queue_id: int | None = None
     duration_hours: float | None = None
     temp_c: float | None = None
+    target_temp_c: int | None = None
+    complete: bool | None = None
     measured_gross_g: float | None = None
     core_weight_g: float | None = None
     snooze_days: int | None = None
@@ -3852,6 +4073,11 @@ class MobilePendingOp(BaseModel):
     def _val_temp_c(cls, v: float | None) -> float | None:
         return _check_finite_float(v, 0.0, 150.0, "temp_c")
 
+    @field_validator("target_temp_c")
+    @classmethod
+    def _val_target_temp_c(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 150, "target_temp_c")
+
 
 class MobileSyncOpsPayload(BaseModel):
     ops: list[MobilePendingOp] = []
@@ -3882,6 +4108,16 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
     skipped_duplicates = 0
     skipped_stale = 0
     temp_id_map: dict[int, int] = {}
+    batch_touched_spools: set[int] = set()
+    unapplied_op_ids: list[str] = []
+
+    c_init = await get_db()
+    try:
+        cur_ap = await c_init.execute("SELECT id FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        row_ap = await cur_ap.fetchone()
+        active_printer_id: int | None = int(row_ap["id"]) if row_ap else None
+    finally:
+        await c_init.close()
 
     async def _is_op_processed(oid: str) -> bool:
         c = await get_db()
@@ -3902,6 +4138,8 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
             await c.close()
 
     async def _is_stale_spool_write(sid: int, op_ts_raw: Any) -> bool:
+        if sid in batch_touched_spools:
+            return False
         op_dt = _parse_mobile_op_ts(op_ts_raw)
         if op_dt is None or sid <= 0:
             return False
@@ -3927,36 +4165,142 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
                 continue
 
             # Remap any client_temp_id created earlier in this same batch!
-            eff_spool_id = temp_id_map.get(op.spool_id, op.spool_id)
+            eff_spool_id = temp_id_map.get(op.spool_id, op.spool_id) if op.spool_id is not None else None
+            eff_temp_val = op.target_temp_c if op.target_temp_c is not None else (int(op.temp_c) if op.temp_c is not None else None)
+            op_dt = _parse_mobile_op_ts(op.ts)
 
-            if op.kind == "dry" and op.duration_hours and eff_spool_id:
+            if op.kind == "dry" and op.duration_hours and eff_spool_id and eff_spool_id > 0:
                 await record_spool_drying(
-                    eff_spool_id,
-                    SpoolDryRequest(duration_hours=float(op.duration_hours), temp_c=int(op.temp_c or 55), notes="Recorded from Android Companion"),
+                    int(eff_spool_id),
+                    SpoolDryRequest(
+                        duration_hours=float(op.duration_hours),
+                        temp_c=int(eff_temp_val or 55),
+                        dried_at=op_dt.strftime("%Y-%m-%d %H:%M:%S") if op_dt else None,
+                        notes=op.notes or "Recorded from Android Companion",
+                    ),
                 )
+                batch_touched_spools.add(int(eff_spool_id))
                 applied += 1
-            elif op.kind == "dry_snooze" and eff_spool_id:
-                await snooze_spool_drying(eff_spool_id, SpoolSnoozeDryingRequest(days=max(1, min(3650, int(op.snooze_days or 3)))))
+            elif op.kind == "dryer_start" and eff_spool_id and eff_spool_id > 0:
+                c_ds = await get_db()
+                did_start = False
+                try:
+                    settings_ds = await get_all_settings(c_ds)
+                    cur_sp = await c_ds.execute("SELECT id, material FROM spools WHERE id = ?", (int(eff_spool_id),))
+                    sp_r = await cur_sp.fetchone()
+                    if sp_r:
+                        preset = get_material_drying_preset(sp_r["material"], settings_ds)
+                        dur_h = float(op.duration_hours) if op.duration_hours is not None else float(preset["hours"])
+                        t_c = int(eff_temp_val) if eff_temp_val is not None else int(preset["temp_c"])
+                        base_dt = op_dt or datetime.now(timezone.utc)
+                        started_iso = base_dt.strftime("%Y-%m-%d %H:%M:%S")
+                        until_iso = (base_dt + timedelta(hours=dur_h)).strftime("%Y-%m-%d %H:%M:%S")
+                        await c_ds.execute(
+                            """
+                            UPDATE spools
+                            SET drying_started_at = ?,
+                                drying_until = ?,
+                                drying_target_temp = ?,
+                                drying_snoozed_until = NULL,
+                                updated_at = datetime('now')
+                            WHERE id = ?
+                            """,
+                            (started_iso, until_iso, t_c, int(eff_spool_id)),
+                        )
+                        await _auto_complete_expired_dryers(c_ds)
+                        await c_ds.commit()
+                        did_start = True
+                finally:
+                    await c_ds.close()
+                if did_start:
+                    batch_touched_spools.add(int(eff_spool_id))
+                    applied += 1
+                    await hub.broadcast("refresh")
+            elif op.kind == "dryer_stop" and eff_spool_id and eff_spool_id > 0:
+                comp_flag = True if op.complete is None else bool(op.complete)
+                await stop_spool_dryer(
+                    int(eff_spool_id),
+                    SpoolDryerStopRequest(complete=comp_flag, notes=op.notes or "Completed on Android Companion"),
+                )
+                batch_touched_spools.add(int(eff_spool_id))
                 applied += 1
-            elif op.kind == "weigh" and op.measured_gross_g is not None and eff_spool_id:
-                if await _is_stale_spool_write(eff_spool_id, op.ts):
+            elif op.kind == "dry_snooze" and eff_spool_id and eff_spool_id > 0:
+                await snooze_spool_drying(int(eff_spool_id), SpoolSnoozeDryingRequest(days=max(1, min(3650, int(op.snooze_days or 3)))))
+                batch_touched_spools.add(int(eff_spool_id))
+                applied += 1
+            elif op.kind == "weigh" and op.measured_gross_g is not None and eff_spool_id and eff_spool_id > 0:
+                if await _is_stale_spool_write(int(eff_spool_id), op.ts):
                     skipped_stale += 1
                 else:
                     await weigh_spool(
-                        eff_spool_id,
+                        int(eff_spool_id),
                         SpoolWeighRequest(
                             gross_weight_g=float(op.measured_gross_g),
                             core_weight_g=float(op.core_weight_g) if op.core_weight_g is not None else None,
                         ),
                     )
+                    batch_touched_spools.add(int(eff_spool_id))
                     applied += 1
-            elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None and eff_spool_id:
-                await assign_slot(
-                    SlotAssignRequest(ams_id=op.ams_id, slot_id=op.slot_id, spool_id=eff_spool_id, manual_lock=True)
-                )
-                applied += 1
+            elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None:
+                target_pr_id = op.printer_id or active_printer_id
+                is_ext_slot = (int(op.ams_id), int(op.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+                if eff_spool_id and eff_spool_id > 0:
+                    if op.printer_id and op.printer_id != active_printer_id:
+                        c_sl = await get_db()
+                        try:
+                            cur_s_chk = await c_sl.execute("SELECT id FROM spools WHERE id = ? AND archived = 0", (int(eff_spool_id),))
+                            if await cur_s_chk.fetchone() is not None:
+                                await c_sl.execute(
+                                    """
+                                    INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
+                                    VALUES (?, ?, ?, ?, 1, datetime('now'))
+                                    ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
+                                    SET spool_id = excluded.spool_id, manual_lock = 1, updated_at = datetime('now')
+                                    """,
+                                    (int(op.printer_id), int(op.ams_id), int(op.slot_id), int(eff_spool_id)),
+                                )
+                                if is_ext_slot:
+                                    await c_sl.execute(
+                                        "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
+                                        (int(eff_spool_id), int(op.printer_id)),
+                                    )
+                                await c_sl.commit()
+                                applied += 1
+                                batch_touched_spools.add(int(eff_spool_id))
+                        finally:
+                            await c_sl.close()
+                        await hub.broadcast("refresh")
+                    else:
+                        await assign_slot(
+                            SlotAssignRequest(ams_id=op.ams_id, slot_id=op.slot_id, spool_id=int(eff_spool_id), manual_lock=True)
+                        )
+                        batch_touched_spools.add(int(eff_spool_id))
+                        applied += 1
+                elif target_pr_id is not None:
+                    c_un = await get_db()
+                    try:
+                        await c_un.execute(
+                            "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                            (int(target_pr_id), int(op.ams_id), int(op.slot_id)),
+                        )
+                        if is_ext_slot:
+                            await c_un.execute(
+                                "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE id = ?",
+                                (int(target_pr_id),),
+                            )
+                        await c_un.commit()
+                    finally:
+                        await c_un.close()
+                    if is_ext_slot and target_pr_id == active_printer_id:
+                        await hub.reload_active_printer_meta()
+                    await hub.broadcast("refresh")
+                    applied += 1
             elif op.kind == "mount_spool":
-                await mount_active_printer_spool(MountSpoolPayload(spool_id=eff_spool_id if eff_spool_id else None))
+                target_pr_id = op.printer_id or active_printer_id
+                mount_sid = int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None
+                await _set_printer_mounted_spool(target_pr_id, mount_sid)
+                if mount_sid:
+                    batch_touched_spools.add(mount_sid)
                 applied += 1
             elif op.kind == "maint_done" and op.maint_id:
                 await perform_maintenance_item(op.maint_id, MaintenancePerformRequest(notes=op.notes or "Completed on Android Companion"))
@@ -3996,17 +4340,19 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
                     created = await create_spool(SpoolCreate(**{k: v for k, v in sdata.items() if k in SpoolCreate.model_fields}))
                     real_id = int(created["id"])
                     applied += 1
+                batch_touched_spools.add(real_id)
                 if op.client_temp_id is not None:
                     temp_id_map[int(op.client_temp_id)] = real_id
                 if op.spool_id and op.spool_id != real_id:
                     temp_id_map[int(op.spool_id)] = real_id
-            elif op.kind == "spool_update" and eff_spool_id and isinstance(op.spool_data, dict):
+            elif op.kind == "spool_update" and eff_spool_id and eff_spool_id > 0 and isinstance(op.spool_data, dict):
                 sdata = dict(op.spool_data)
                 weight_keys = {"weight_used", "remaining_grams", "remaining_g", "label_weight"}
-                if (weight_keys & set(sdata.keys())) and await _is_stale_spool_write(eff_spool_id, op.ts):
+                if (weight_keys & set(sdata.keys())) and await _is_stale_spool_write(int(eff_spool_id), op.ts):
                     skipped_stale += 1
                 else:
-                    await update_spool(eff_spool_id, SpoolUpdate(**{k: v for k, v in sdata.items() if k in SpoolUpdate.model_fields}))
+                    await update_spool(int(eff_spool_id), SpoolUpdate(**{k: v for k, v in sdata.items() if k in SpoolUpdate.model_fields}))
+                    batch_touched_spools.add(int(eff_spool_id))
                     applied += 1
             elif op.kind == "spool_delete" and (eff_spool_id or op.cloud_spool_id):
                 if op.cloud_spool_id:
@@ -4016,30 +4362,40 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
                         await c_t.commit()
                     finally:
                         await c_t.close()
-                if eff_spool_id:
-                    await delete_spool(eff_spool_id, permanent=bool(op.permanent))
+                if eff_spool_id and eff_spool_id > 0:
+                    await delete_spool(int(eff_spool_id), permanent=bool(op.permanent))
                 applied += 1
             elif op.kind == "print_quick_deduct" and (op.print_id or op.cloud_task_id):
-                target_pid = op.print_id
-                if not target_pid and op.cloud_task_id:
-                    c_p = await get_db()
-                    try:
+                target_pid: int | None = None
+                c_p = await get_db()
+                try:
+                    if op.print_id:
+                        cur_pid = await c_p.execute("SELECT id FROM prints WHERE id = ? LIMIT 1", (int(op.print_id),))
+                        r_pid = await cur_pid.fetchone()
+                        if r_pid:
+                            target_pid = int(r_pid["id"])
+                    if target_pid is None and op.cloud_task_id:
                         cur_pr = await c_p.execute("SELECT id FROM prints WHERE cloud_task_id = ? LIMIT 1", (str(op.cloud_task_id),))
                         r_pr = await cur_pr.fetchone()
                         if r_pr:
                             target_pid = int(r_pr["id"])
-                    finally:
-                        await c_p.close()
-                if target_pid:
-                    await quick_deduct_cancelled_print(
-                        int(target_pid),
-                        QuickDeductPrintRequest(
-                            percent=op.deduct_percent,
-                            grams=op.deduct_grams,
-                            spool_id=eff_spool_id if eff_spool_id else None,
-                        ),
-                    )
-                    applied += 1
+                finally:
+                    await c_p.close()
+                if target_pid is None:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                await quick_deduct_cancelled_print(
+                    int(target_pid),
+                    QuickDeductPrintRequest(
+                        percent=op.deduct_percent,
+                        grams=op.deduct_grams,
+                        spool_id=int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None,
+                    ),
+                )
+                if eff_spool_id and eff_spool_id > 0:
+                    batch_touched_spools.add(int(eff_spool_id))
+                applied += 1
             elif op.kind == "bookmark_add" and isinstance(op.bookmark_data, dict):
                 await save_model_bookmark(
                     ModelBookmarkPayload(**{k: v for k, v in op.bookmark_data.items() if k in ModelBookmarkPayload.model_fields})
@@ -4065,6 +4421,7 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
         "applied": applied,
         "skipped_duplicates": skipped_duplicates,
         "skipped_stale": skipped_stale,
+        "unapplied_op_ids": unapplied_op_ids,
         "id_map": temp_id_map,
     }
 
@@ -4133,6 +4490,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
         dis_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
         cur_del_cs = await conn.execute("SELECT cloud_spool_id FROM deleted_cloud_spools")
         deleted_cloud_spool_ids = [int(r["cloud_spool_id"]) for r in await cur_del_cs.fetchall() if r["cloud_spool_id"]]
+        cur_del_ct = await conn.execute("SELECT cloud_task_id FROM deleted_cloud_tasks")
+        deleted_cloud_task_ids = [str(r["cloud_task_id"]) for r in await cur_del_ct.fetchall() if r["cloud_task_id"]]
         off_rec = build_offline_curated_recommendations(
             spools=spools,
             prints=prints,
@@ -4152,6 +4511,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             "lan_base_url": f"http://{get_local_lan_ip()}:{port}",
             "has_configured_printer": pr is not None,
             "deleted_cloud_spool_ids": deleted_cloud_spool_ids,
+            "deleted_cloud_task_ids": deleted_cloud_task_ids,
             "printer": active_printer_cfg,
             "active_print_filament": active_print_filament,
             "ai_guard": ai_camera_guard.last_result,
@@ -4168,6 +4528,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             },
             "settings": {
                 "language": settings.get("language") or "en",
+                "currency": settings.get("currency") or "PLN",
                 "auto_check_updates": _bool_set(settings, "auto_check_updates", True),
                 "update_channel": normalize_channel(settings.get("update_channel")),
                 "preferred_slicer": settings.get("preferred_slicer") or "auto",
@@ -4186,6 +4547,12 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",
+                "ai_guard_enabled": _bool_set(settings, "ai_guard_enabled", True),
+                "ai_guard_auto_pause": _bool_set(settings, "ai_guard_auto_pause", False),
+                "smart_plug_enabled": _bool_set(settings, "smart_plug_enabled", False),
+                "smart_plug_type": settings.get("smart_plug_type") or "shelly",
+                "smart_plug_ip": settings.get("smart_plug_ip") or "",
+                "studio_inject_ams_spools": _bool_set(settings, "studio_inject_ams_spools", True),
                 "studio_auto_sync_spools": _bool_set(settings, "studio_auto_sync_spools", True),
                 "studio_sync_interval_min": _int_set(settings, "studio_sync_interval_min", 15),
                 "studio_weight_in_preset_name": _bool_set(settings, "studio_weight_in_preset_name", True),
@@ -4308,7 +4675,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -4398,10 +4765,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -4435,24 +4802,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.1.apk",
+        filename="SpoolPilot-v8.3.2.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.1.exe",
+        filename="SpoolPilot_Setup_v8.3.2.exe",
         media_type="application/octet-stream",
     )
 
@@ -5119,9 +5486,11 @@ async def update_printer_config(payload: PrinterConfigUpdate):
     try:
         cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur.fetchone()
+        p_keys = pr.keys() if pr else ()
+        eff_drv = normalize_driver_type(payload.driver_type or (pr["driver_type"] if (pr and "driver_type" in p_keys) else "bambu"))
         clean_model: str | None = None
         if payload.model is not None and payload.model.strip():
-            clean_model = get_printer_spec(payload.model)["model"]
+            clean_model = get_printer_spec(payload.model)["model"] if eff_drv == "bambu" else payload.model.strip()
         clean_ams_type: str | None = None
         if payload.ams_type is not None:
             cand_ams = payload.ams_type.strip().lower()
@@ -5136,15 +5505,35 @@ async def update_printer_config(payload: PrinterConfigUpdate):
             max(0, min(8, int(payload.ht_count))) if payload.ht_count is not None else None
         )
 
+        fset = payload.model_fields_set
+        clear_mounted = 0
+        mounted_val: int | None = None
+        if "mounted_spool_id" in fset:
+            if payload.mounted_spool_id is None or int(payload.mounted_spool_id) <= 0:
+                clear_mounted = 1
+            else:
+                mounted_val = int(payload.mounted_spool_id)
+
         if pr:
+            pr_id = int(pr["id"])
             await conn.execute(
                 """
                 UPDATE printers
-                SET name = COALESCE(?, name),
-                    ip_address = COALESCE(?, ip_address),
-                    access_code = COALESCE(?, access_code),
-                    serial_number = COALESCE(?, serial_number),
+                SET name = COALESCE(NULLIF(?, ''), name),
+                    brand = COALESCE(NULLIF(?, ''), brand),
+                    driver_type = COALESCE(NULLIF(?, ''), driver_type),
+                    ip_address = COALESCE(NULLIF(?, ''), ip_address),
+                    port = COALESCE(?, port),
+                    api_key = COALESCE(?, api_key),
+                    camera_url = COALESCE(?, camera_url),
+                    access_code = COALESCE(NULLIF(?, ''), access_code),
+                    serial_number = COALESCE(NULLIF(?, ''), serial_number),
                     model = COALESCE(?, model),
+                    bed_x = COALESCE(?, bed_x),
+                    bed_y = COALESCE(?, bed_y),
+                    bed_z = COALESCE(?, bed_z),
+                    avg_watts = COALESCE(?, avg_watts),
+                    mounted_spool_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, mounted_spool_id) END,
                     ams_type = COALESCE(?, ams_type),
                     ams_count = COALESCE(?, ams_count),
                     ht_count = COALESCE(?, ht_count),
@@ -5152,37 +5541,100 @@ async def update_printer_config(payload: PrinterConfigUpdate):
                 WHERE id = ?
                 """,
                 (
-                    payload.name.strip() if payload.name else None,
-                    payload.ip_address.strip() if payload.ip_address else None,
-                    payload.access_code.strip() if payload.access_code else None,
-                    payload.serial_number.strip() if payload.serial_number else None,
+                    payload.name.strip() if payload.name is not None else None,
+                    payload.brand.strip() if payload.brand is not None else None,
+                    eff_drv if payload.driver_type is not None else None,
+                    payload.ip_address.strip() if payload.ip_address is not None else None,
+                    int(payload.port) if payload.port is not None else None,
+                    payload.api_key.strip() if payload.api_key is not None else None,
+                    payload.camera_url.strip() if payload.camera_url is not None else None,
+                    payload.access_code.strip() if payload.access_code is not None else None,
+                    payload.serial_number.strip() if payload.serial_number is not None else None,
                     clean_model,
+                    int(payload.bed_x) if payload.bed_x is not None else None,
+                    int(payload.bed_y) if payload.bed_y is not None else None,
+                    int(payload.bed_z) if payload.bed_z is not None else None,
+                    int(payload.avg_watts) if payload.avg_watts is not None else None,
+                    clear_mounted,
+                    mounted_val,
                     clean_ams_type,
                     clean_ams_count,
                     clean_ht_count,
-                    int(pr["id"]),
+                    pr_id,
                 ),
             )
+            if "mounted_spool_id" in fset:
+                if mounted_val is not None:
+                    await conn.execute(
+                        """
+                        INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
+                        VALUES (?, ?, ?, ?, 1, datetime('now'))
+                        ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
+                        SET spool_id = excluded.spool_id, manual_lock = 1, updated_at = datetime('now')
+                        """,
+                        (pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, mounted_val),
+                    )
+                else:
+                    await conn.execute(
+                        "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                        (pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID),
+                    )
             if clean_model:
-                await _seed_default_maintenance_if_empty(conn, int(pr["id"]), clean_model, _compute_printer_total_hours(pr))
-        elif payload.serial_number:
-            ins_model = clean_model or "A1 Mini"
-            ins_spec = get_printer_spec(ins_model)
-            ins_ams = clean_ams_type or ins_spec.get("default_ams_type", "ams_lite")
-            ins_ams_cnt = clean_ams_count if clean_ams_count is not None else 1
-            ins_ht_cnt = clean_ht_count if clean_ht_count is not None else 0
+                await _seed_default_maintenance_if_empty(conn, pr_id, clean_model, _compute_printer_total_hours(pr))
+        elif payload.serial_number or (eff_drv != "bambu" and payload.ip_address):
+            ins_ip = (payload.ip_address or "").strip()
+            ins_port = int(payload.port) if payload.port is not None else (8883 if eff_drv == "bambu" else (7125 if eff_drv == "moonraker" else 80))
+            ins_serial = (payload.serial_number or "").strip()
+            if not ins_serial:
+                host_slug = (ins_ip or "local").replace("http://", "").replace("https://", "").replace(".", "_").replace(":", "_").strip("/")
+                ins_serial = f"{eff_drv}_{host_slug}_{ins_port}"
+            if eff_drv == "bambu":
+                ins_model = clean_model or "A1 Mini"
+                ins_spec = get_printer_spec(ins_model)
+                ins_brand = (payload.brand or "Bambu Lab").strip() or "Bambu Lab"
+                ins_ams = clean_ams_type or ins_spec.get("default_ams_type", "ams_lite")
+                ins_ams_cnt = clean_ams_count if clean_ams_count is not None else 1
+                ins_ht_cnt = clean_ht_count if clean_ht_count is not None else 0
+                ins_bx = int(payload.bed_x or ins_spec.get("bed_x", 180))
+                ins_by = int(payload.bed_y or ins_spec.get("bed_y", 180))
+                ins_bz = int(payload.bed_z or ins_spec.get("bed_z", 180))
+                ins_watts = int(payload.avg_watts or ins_spec.get("avg_watts", 95))
+                def_name = f"Bambu Lab {ins_model}"
+            else:
+                ins_model = clean_model or eff_drv.title()
+                ins_brand = (payload.brand or eff_drv.title()).strip()
+                ins_ams = "none"
+                ins_ams_cnt = 0
+                ins_ht_cnt = 0
+                ins_bx = int(payload.bed_x or 220)
+                ins_by = int(payload.bed_y or 220)
+                ins_bz = int(payload.bed_z or 250)
+                ins_watts = int(payload.avg_watts or 140)
+                def_name = ins_model
             cur_ins = await conn.execute(
                 """
                 INSERT INTO printers (
-                    name, serial_number, ip_address, access_code, model, ams_type, ams_count, ht_count, is_active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    name, brand, driver_type, serial_number, ip_address, port, api_key, camera_url, access_code,
+                    model, bed_x, bed_y, bed_z, avg_watts, mounted_spool_id,
+                    ams_type, ams_count, ht_count, is_active
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
-                    (payload.name or "").strip() or f"Bambu Lab {ins_model}",
-                    payload.serial_number.strip(),
-                    (payload.ip_address or "").strip(),
+                    (payload.name or "").strip() or def_name,
+                    ins_brand,
+                    eff_drv,
+                    ins_serial,
+                    ins_ip,
+                    ins_port,
+                    (payload.api_key or "").strip(),
+                    (payload.camera_url or "").strip(),
                     (payload.access_code or "").strip(),
                     ins_model,
+                    ins_bx,
+                    ins_by,
+                    ins_bz,
+                    ins_watts,
+                    mounted_val,
                     ins_ams,
                     ins_ams_cnt,
                     ins_ht_cnt,
@@ -5290,6 +5742,8 @@ async def patch_settings(payload: dict[str, Any]):
         "bed_cooled_temp_c",
         "notify_drying_reminder",
         "notify_maintenance_due",
+        "dry_days_pa_tpu",
+        "dry_days_petg_abs",
         "dry_days_pla",
         "dry_days_petg_tpu",
         "ntfy_topic",
@@ -5321,6 +5775,8 @@ async def patch_settings(payload: dict[str, Any]):
         "reorder_lead_days": (0.0, 365.0, True),
         "cloud_sync_interval_sec": (5.0, 86400.0, True),
         "ai_guard_interval_sec": (5.0, 3600.0, True),
+        "dry_days_pa_tpu": (0.0, 3650.0, True),
+        "dry_days_petg_abs": (0.0, 3650.0, True),
         "dry_days_pla": (0.0, 3650.0, True),
         "dry_days_petg_tpu": (0.0, 3650.0, True),
     }
@@ -5332,6 +5788,40 @@ async def patch_settings(payload: dict[str, Any]):
         if k not in allowed or v is None:
             continue
         if k in secret_non_empty_keys and str(v).strip() == "":
+            continue
+        if k == "cloud_baseline_task_id":
+            if isinstance(v, bool):
+                raise HTTPException(status_code=422, detail="Setting 'cloud_baseline_task_id' must be a non-negative integer.")
+            if isinstance(v, float):
+                if not math.isfinite(v) or not v.is_integer() or int(v) < 0:
+                    raise HTTPException(status_code=422, detail="Setting 'cloud_baseline_task_id' must be a non-negative integer.")
+                validated_updates.append((k, str(int(v))))
+                continue
+            raw_tid = str(v).strip()
+            if raw_tid != "":
+                try:
+                    iv = int(raw_tid)
+                except ValueError:
+                    raise HTTPException(status_code=422, detail="Setting 'cloud_baseline_task_id' must be a non-negative integer.")
+                if iv < 0:
+                    raise HTTPException(status_code=422, detail="Setting 'cloud_baseline_task_id' must be a non-negative integer.")
+                raw_tid = str(iv)
+            validated_updates.append((k, raw_tid))
+            continue
+        if k == "backup_local_dir":
+            if isinstance(v, bool):
+                raise HTTPException(status_code=400, detail="Invalid backup_local_dir.")
+            raw_bdir = str(v).strip()
+            if raw_bdir != "":
+                if "\x00" in raw_bdir or raw_bdir.rstrip("/\\") == "" or re.match(r"^[A-Za-z]:[/\\]*$", raw_bdir):
+                    raise HTTPException(status_code=400, detail="Backup directory cannot be a bare filesystem root.")
+                try:
+                    p_res = Path(raw_bdir).resolve()
+                except Exception:
+                    raise HTTPException(status_code=400, detail="Invalid backup directory path.")
+                if p_res.parent == p_res:
+                    raise HTTPException(status_code=400, detail="Backup directory cannot be a bare filesystem root.")
+            validated_updates.append((k, raw_bdir))
             continue
         if k in numeric_setting_bounds:
             lo, hi, is_int = numeric_setting_bounds[k]
@@ -5851,14 +6341,31 @@ async def api_search_3d_models(
     )
 
 
+def _map_upstream_model_error(exc: Exception, label: str) -> HTTPException:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code in (400, 404):
+            return HTTPException(status_code=404, detail=f"{label} unavailable: {code}")
+        if code in (401, 403, 429):
+            return HTTPException(status_code=code, detail=f"{label} upstream rejected ({code})")
+        return HTTPException(status_code=502, detail=f"{label} unavailable: {code}")
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, httpx.HTTPError):
+        return HTTPException(status_code=502, detail=f"{label} network error: {exc}")
+    return HTTPException(status_code=502, detail=f"{label} lookup error: {exc}")
+
+
 @app.get("/api/models/thangs/{model_id}")
 async def api_inspect_thangs(model_id: str):
     try:
         return await inspect_thangs_model(model_id)
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=404 if exc.response.status_code in (400, 404) else 502, detail=f"Thangs model unavailable: {exc.response.status_code}")
+    except HTTPException:
+        raise
+    except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
+        raise _map_upstream_model_error(exc, "Thangs model") from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Thangs lookup error: {exc}")
+        raise HTTPException(status_code=502, detail=f"Thangs lookup error: {exc}") from exc
 
 
 class ModelBookmarkPayload(BaseModel):
@@ -6010,10 +6517,12 @@ async def api_inspect_makerworld(design_id: str):
         await conn.close()
     try:
         return await inspect_makerworld_design(design_id, token, spools, default_cost_kg, energy_rate, avg_watts)
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=404 if exc.response.status_code in (400, 404) else 502, detail=f"MakerWorld design unavailable: {exc.response.status_code}")
+    except HTTPException:
+        raise
+    except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
+        raise _map_upstream_model_error(exc, "MakerWorld design") from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"MakerWorld lookup error: {exc}")
+        raise HTTPException(status_code=502, detail=f"MakerWorld lookup error: {exc}") from exc
 
 
 async def _load_serialized_spools(conn) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
@@ -6066,7 +6575,14 @@ async def api_open_makerworld_in_studio(payload: MakerWorldOpenPayload):
 
 @app.get("/api/models/printables/{model_id}")
 async def api_inspect_printables(model_id: str):
-    return await inspect_printables_model(model_id)
+    try:
+        return await inspect_printables_model(model_id)
+    except HTTPException:
+        raise
+    except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
+        raise _map_upstream_model_error(exc, "Printables model") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Printables lookup error: {exc}") from exc
 
 
 class PrintablesOpenPayload(BaseModel):
@@ -6099,10 +6615,12 @@ async def api_open_printables_in_studio(payload: PrintablesOpenPayload):
 async def api_inspect_github_repo(owner: str, repo: str):
     try:
         return await inspect_github_3d_repo(f"{owner}/{repo}")
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=404 if exc.response.status_code in (400, 404) else 502, detail=f"GitHub repo unavailable: {exc.response.status_code}")
+    except HTTPException:
+        raise
+    except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
+        raise _map_upstream_model_error(exc, "GitHub repo") from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"GitHub lookup error: {exc}")
+        raise HTTPException(status_code=502, detail=f"GitHub lookup error: {exc}") from exc
 
 
 class DirectDownloadOpenPayload(BaseModel):
@@ -6153,9 +6671,16 @@ async def api_import_any_3d_url(payload: ImportAnyUrlPayload):
         inj = payload.inject_spools if payload.inject_spools is not None else _bool_set(settings, "studio_inject_ams_spools", True)
     finally:
         await conn.close()
-    res = await import_from_any_3d_url(
-        payload.url, token, all_spools, open_studio=payload.open_studio, inject_spools=inj
-    )
+    try:
+        res = await import_from_any_3d_url(
+            payload.url, token, all_spools, open_studio=payload.open_studio, inject_spools=inj
+        )
+    except HTTPException:
+        raise
+    except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
+        raise _map_upstream_model_error(exc, "3D URL import") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"3D URL import error: {exc}") from exc
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Nie udało się zaimportować linku 3D")
     saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
@@ -6251,7 +6776,8 @@ def _enrich_library_item(
     fil_rate = float(best_sp["effective_cost_per_kg"]) if best_sp else _float_set(settings, "default_cost_per_kg", 60.0)
     avail_g = float(best_sp.get("free_after_queue_g", best_sp["remaining_g"])) if best_sp else 0.0
     enough = bool(best_sp and avail_g >= grams)
-    wet = bool(best_sp and (best_sp.get("drying") or {}).get("is_due"))
+    dr = (best_sp.get("drying") or {}) if best_sp else {}
+    wet = bool(dr.get("needs_drying") or dr.get("is_due"))
 
     quote = calculate_print_quote(
         title=row["title"],
@@ -6515,24 +7041,29 @@ async def api_browser_bookmarklet_catch(url: str = "", title: str = "Model z prz
     finally:
         await conn.close()
 
-    msg = "Dodano link do Kolejki SpoolPilot!"
+    safe_title = (title or "").strip()[:120] or "Model 3D"
+    msg = html.escape("Dodano link do Kolejki SpoolPilot!", quote=True)
     try:
         res = await import_from_any_3d_url(url, token, all_spools, open_studio=True, inject_spools=True)
         if res.get("ok"):
             await _upsert_ingested_to_library(res.get("ingested_items") or [])
-            msg = f"🚀 Pobrano „{res.get('filename')}” i otwarto w Bambu Studio!"
+            esc_fn = html.escape(str(res.get("filename") or safe_title), quote=True)
+            msg = f"🚀 Pobrano „{esc_fn}” i otwarto w Bambu Studio!"
         else:
-            raise ValueError(res.get("error"))
-    except Exception:
+            raise ValueError(str(res.get("error") or "Import failed"))
+    except Exception as exc:
         conn2 = await get_db()
         try:
             await conn2.execute(
                 "INSERT INTO print_queue (title, platform, external_url, status) VALUES (?, 'web', ?, 'queued')",
-                (title[:120] or "Model 3D", url),
+                (safe_title, url),
             )
             await conn2.commit()
         finally:
             await conn2.close()
+        esc_title = html.escape(safe_title, quote=True)
+        esc_err = html.escape(str(exc), quote=True)
+        msg = f"📋 Dodano „{esc_title}” do Kolejki SpoolPilot ({esc_err})"
     await hub.broadcast("refresh")
     return HTMLResponse(
         f"""<!DOCTYPE html><html lang="pl"><body style="background:#0a0e13;color:#eef2f7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center">
@@ -6579,7 +7110,8 @@ async def get_print_queue():
             d = dict(r)
             sp = sp_map.get(d.get("spool_id")) if d.get("spool_id") else None
             d["spool_label"] = f"#{sp['id']} {sp['material']} {sp['color_name']} ({sp['remaining_g']:.0f}g)" if sp else ""
-            d["spool_drying_due"] = bool(sp and (sp.get("drying") or {}).get("is_due"))
+            dr = (sp.get("drying") or {}) if sp else {}
+            d["spool_drying_due"] = bool(dr.get("needs_drying") or dr.get("is_due"))
             items.append(d)
         return {"items": items}
     finally:
@@ -6631,12 +7163,17 @@ async def add_to_print_queue(payload: QueueAddPayload):
 
 @app.post("/api/queue/{item_id}/launch")
 async def launch_queue_item_ecosystem(item_id: int):
-    """Launches a queued job into Bambu Studio AND automatically arms Night Auto-Off + AI Guard if requested!"""
+    """Launches a queued job into Slicer / Bambu Studio AND automatically arms Night Auto-Off + AI Guard if requested!"""
     conn = await get_db()
     try:
         all_spools, ams_spools, settings = await _load_serialized_spools(conn)
         token = settings.get("bambu_cloud_token")
         inj = _bool_set(settings, "studio_inject_ams_spools", True)
+        pref_slicer = settings.get("preferred_slicer") or "auto"
+        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        pr = await cur_p.fetchone()
+        p_ser = _serialize_printer_row(pr)
+        active_spec = p_ser["spec"]
         cur = await conn.execute("SELECT * FROM print_queue WHERE id = ?", (item_id,))
         row = await cur.fetchone()
         if not row:
@@ -6645,17 +7182,44 @@ async def launch_queue_item_ecosystem(item_id: int):
     finally:
         await conn.close()
 
-    if item.get("night_auto_off"):
-        await smart_plug_manager.set_auto_off_armed(True)
-
+    use_bambu_direct = (pref_slicer == "bambu_studio") or (pref_slicer == "auto" and p_ser["driver_type"] == "bambu")
     if item.get("file_path") and Path(item["file_path"]).is_file():
-        res = launch_bambu_studio_smart_plate([item["file_path"]], ams_spools, inject_spools=inj)
+        if use_bambu_direct:
+            res = launch_bambu_studio_smart_plate([item["file_path"]], ams_spools, inject_spools=inj, printer_spec=active_spec)
+        else:
+            res = open_in_slicer(
+                [item["file_path"]],
+                slicer_id=pref_slicer,
+                active_driver_type=p_ser["driver_type"],
+                active_spools=ams_spools,
+                inject_spools=inj,
+                printer_spec=active_spec,
+            )
     elif item.get("external_url"):
-        res = await import_from_any_3d_url(item["external_url"], token, all_spools, open_studio=True, inject_spools=inj)
+        try:
+            res = await import_from_any_3d_url(item["external_url"], token, all_spools, open_studio=True, inject_spools=inj)
+        except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
+            raise _map_upstream_model_error(exc, "Queue URL launch") from exc
         if res.get("ok"):
             await _upsert_ingested_to_library(res.get("ingested_items") or [])
     else:
-        res = launch_bambu_studio(None)
+        if use_bambu_direct:
+            res = launch_bambu_studio(None)
+        else:
+            res = open_in_slicer(
+                [],
+                slicer_id=pref_slicer,
+                active_driver_type=p_ser["driver_type"],
+                active_spools=ams_spools,
+                inject_spools=inj,
+                printer_spec=active_spec,
+            )
+
+    if not res or not res.get("ok"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error") or "Failed to launch item in slicer")
+
+    if item.get("night_auto_off"):
+        await smart_plug_manager.set_auto_off_armed(True)
 
     conn2 = await get_db()
     try:
@@ -6729,20 +7293,32 @@ async def desktop_mini_hud_page():
     <span id="ai" class="badge">🤖 AI Guard: OK</span>
   </div>
 <script>
+  let curLang = "en";
+  const STAGE_EN_MAP = {
+    "-1": "Idle", "0": "Printing", "1": "Auto bed leveling", "2": "Heating build plate",
+    "3": "Vibration resonance check", "4": "Changing filament", "5": "Cleaning nozzle",
+    "6": "Filament sensor alert", "7": "Heating nozzle", "8": "Flow calibration",
+    "13": "Homing toolhead", "14": "Wiping nozzle tip", "17": "Paused",
+    "22": "Unloading filament", "24": "Loading filament", "255": "Ready"
+  };
   function apply(p, ai, fil, lang) {
     if (!p) return;
-    const isPl = String(lang || "en").toLowerCase().startsWith("pl");
+    if (lang) curLang = String(lang);
+    const isPl = String(curLang || "en").toLowerCase().startsWith("pl");
     document.getElementById("laylbl").textContent = isPl ? "Warstwa" : "Layer";
     const curState = (p.gcode_state || "IDLE").toUpperCase();
     document.getElementById("pname").textContent = "🟢 " + (p.model || "Printer") + " Live";
     const stEl = document.getElementById("st");
-    stEl.textContent = p.state_pl || curState;
+    stEl.textContent = isPl ? (p.state_pl || curState) : curState;
     stEl.className = "badge" + (curState === "FAILED" || curState === "OFFLINE" ? " err" : (curState === "PAUSE" ? " warn" : ""));
-    document.getElementById("job").textContent = p.subtask_name || p.stage_pl || (isPl ? "Gotowa na wydruk" : "Ready for next print");
+    const enStage = (p.stage_code !== undefined && p.stage_code !== null && STAGE_EN_MAP[String(p.stage_code)])
+      ? STAGE_EN_MAP[String(p.stage_code)]
+      : (curState === "OFFLINE" ? "Waiting for connection" : "Ready for next print");
+    document.getElementById("job").textContent = p.subtask_name || (isPl ? (p.stage_pl || "Gotowa na wydruk") : enStage);
     document.getElementById("pct").textContent = (p.progress_pct || 0) + "%";
     document.getElementById("fill").style.width = (p.progress_pct || 0) + "%";
     document.getElementById("lay").textContent = (p.current_layer || 0) + "/" + (p.total_layers || 0);
-    document.getElementById("eta").textContent = p.remaining_minutes > 0 ? ("ETA ~" + p.remaining_minutes + " min") : (curState === "FINISH" && p.bed_temp > 35 ? "❄️ Cooling Bed" : "ETA —");
+    document.getElementById("eta").textContent = p.remaining_minutes > 0 ? ("ETA ~" + p.remaining_minutes + " min") : (curState === "FINISH" && p.bed_temp > 35 ? (isPl ? "❄️ Studzenie stołu" : "❄️ Cooling Bed") : "ETA —");
     document.getElementById("noz").textContent = Number(p.nozzle_temp || 0).toFixed(1);
     document.getElementById("bed").textContent = Number(p.bed_temp || 0).toFixed(1);
     const f = fil || p.active_print_filament;
@@ -6759,7 +7335,10 @@ async def desktop_mini_hud_page():
     }
   }
   function refreshHud() {
-    fetch("/api/dashboard").then(r => r.json()).then(d => apply(d.printer, d.ai_guard, d.active_print_filament, d.settings?.language)).catch(()=>{});
+    fetch("/api/dashboard").then(r => r.json()).then(d => {
+      if (d.settings && d.settings.language) curLang = d.settings.language;
+      apply(d.printer, d.ai_guard, d.active_print_filament, curLang);
+    }).catch(()=>{});
   }
   function connect() {
     refreshHud();
@@ -6767,7 +7346,7 @@ async def desktop_mini_hud_page():
     ws.onmessage = e => {
       try {
         const m = JSON.parse(e.data);
-        if (m.printer) apply(m.printer, null, m.printer.active_print_filament);
+        if (m.printer) apply(m.printer, null, m.printer.active_print_filament, curLang);
         else refreshHud();
       } catch(_){}
     };
@@ -6922,14 +7501,15 @@ async def delete_client_order(order_id: int):
 
 @app.get("/quote/sheet", response_class=HTMLResponse)
 async def printable_quote_pdf_sheet(
-    title: str = "Wydruk 3D",
-    client: str = "Klient",
+    title: str = "",
+    client: str = "",
     grams: float = 50.0,
     minutes: int = 90,
     qty: int = 1,
     mode: str = "client",
     margin: float = 120.0,
     vat: float = 0.0,
+    lang: str = "",
 ):
     conn = await get_db()
     try:
@@ -6938,10 +7518,14 @@ async def printable_quote_pdf_sheet(
         pr = await cur_p.fetchone()
     finally:
         await conn.close()
+    eff_lang = (lang or settings.get("language") or "en").strip()
+    is_pl = eff_lang.lower().startswith("pl")
+    eff_title = title.strip() or ("Wydruk 3D" if is_pl else "3D Print")
+    eff_client = client.strip() or ("Klient" if is_pl else "Client")
     active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
     printer_full_name = (pr["name"] if (pr and pr["name"]) else active_spec.get("full_name")) or "3D Printer"
     q = calculate_print_quote(
-        title=title,
+        title=eff_title,
         grams=grams,
         print_seconds=minutes * 60,
         filament_cost_per_kg=_float_set(settings, "default_cost_per_kg", 60.0),
@@ -6953,7 +7537,15 @@ async def printable_quote_pdf_sheet(
         quantity=qty,
         vat_pct=vat,
     )
-    return HTMLResponse(render_printable_quote_sheet_html(q, client_name=client, mode=mode, printer_name=printer_full_name))
+    return HTMLResponse(
+        render_printable_quote_sheet_html(
+            q,
+            client_name=eff_client,
+            mode=mode,
+            printer_name=printer_full_name,
+            lang=eff_lang,
+        )
+    )
 
 
 
@@ -7505,7 +8097,7 @@ async def api_import_spoolman(
     try:
         settings = await get_all_settings(conn)
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        cur_existing = await conn.execute("SELECT spoolman_id FROM spools WHERE spoolman_id IS NOT NULL")
+        cur_existing = await conn.execute("SELECT spoolman_id FROM spools WHERE spoolman_id IS NOT NULL AND archived = 0")
         existing_sm_ids: set[int] = {int(r["spoolman_id"]) for r in await cur_existing.fetchall()}
 
         imported_spools: list[dict[str, Any]] = []

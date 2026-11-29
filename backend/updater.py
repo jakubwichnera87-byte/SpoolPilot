@@ -562,18 +562,31 @@ async def check_for_updates(
 
 
 def create_pre_update_zip_backup() -> Path:
-    """Create a verified `.zip` safety backup of the SQLite DB before launching any installer."""
+    """Create a verified, WAL-consistent `.zip` safety backup of the SQLite DB before launching any installer."""
+    import sqlite3
+
     ensure_dirs()
     db_file = get_db_path()
     backup_dir = get_data_dir() / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     zip_path = backup_dir / f"pre_update_backup_{stamp}.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        if db_file.is_file():
-            zf.write(db_file, arcname="bambuspool.db")
-        else:
-            zf.writestr("EMPTY_DB_MARKER.txt", "Created pre-update safety archive before first DB write.")
+    snap_tmp = backup_dir / f".pre_update_snap_{os.getpid()}_{time.time_ns()}.db"
+    try:
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            if db_file.is_file() and db_file.stat().st_size > 0:
+                src_conn = sqlite3.connect(str(db_file), timeout=15.0)
+                dst_conn = sqlite3.connect(str(snap_tmp), timeout=15.0)
+                try:
+                    src_conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+                    src_conn.close()
+                zf.write(snap_tmp, arcname="bambuspool.db")
+            else:
+                zf.writestr("EMPTY_DB_MARKER.txt", "Created pre-update safety archive before first DB write.")
+    finally:
+        snap_tmp.unlink(missing_ok=True)
     # Verify zip integrity before returning!
     with zipfile.ZipFile(zip_path, "r") as zf:
         bad = zf.testzip()

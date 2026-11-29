@@ -12,6 +12,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Looper;
 
 import org.json.JSONObject;
 
@@ -35,6 +36,7 @@ public class PrintProgressService extends Service {
     public static final String CHANNEL_PROGRESS = "bambuspool_live_progress";
     public static final String CHANNEL_ALERTS = "bambuspool_alerts";
     public static final int NOTIF_PROGRESS_ID = 8090;
+    public static final String PUSHALL_PAYLOAD = "{\"pushing\":{\"sequence_id\":\"9\",\"command\":\"pushall\"}}";
 
     public static final String ACTION_START_OR_RECONNECT = "app.bambuspool.START_OR_RECONNECT";
     public static final String ACTION_PREVIEW_LOCKSCREEN = "app.bambuspool.PREVIEW_LOCKSCREEN";
@@ -49,6 +51,7 @@ public class PrintProgressService extends Service {
 
     private static volatile UiTelemetryListener uiListener;
     private static volatile PrintProgressService instance;
+    private static volatile boolean lockBarSuppressed = false;
 
     private volatile SSLSocket mqttSocket;
     private volatile Thread workerThread;
@@ -77,15 +80,31 @@ public class PrintProgressService extends Service {
         uiListener = l;
     }
 
+    public static boolean isBambuConfigured(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(ctx));
+            JSONObject pr = store.optJSONObject("printer");
+            if (pr == null) return true;
+            return "bambu".equalsIgnoreCase(pr.optString("driver_type", "bambu"));
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     public static void onUiDetached() {
         PrintProgressService svc = instance;
         if (svc == null) return;
         boolean isActivePrint = "RUNNING".equals(svc.gcodeState) || "PREPARE".equals(svc.gcodeState) || "PAUSE".equals(svc.gcodeState);
         boolean isCoolingAfterPrint = ("FINISH".equals(svc.gcodeState) || "IDLE".equals(svc.gcodeState))
             && svc.bedCooldownArmed && svc.bedTemp > svc.bedTargetCooldownC;
-        if (!isActivePrint && !isCoolingAfterPrint && !svc.previewForced) {
+        if (lockBarSuppressed || (!isActivePrint && !isCoolingAfterPrint && !svc.previewForced)) {
             svc.stopMqttLoop();
             try { svc.stopForeground(true); } catch (Exception ignored) {}
+            try {
+                NotificationManager nm = (NotificationManager) svc.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(NOTIF_PROGRESS_ID);
+            } catch (Exception ignored) {}
             try { svc.stopSelf(); } catch (Exception ignored) {}
         }
     }
@@ -102,27 +121,30 @@ public class PrintProgressService extends Service {
     }
 
     public static boolean requestPushAllStatic() {
-        PrintProgressService svc = instance;
+        final PrintProgressService svc = instance;
         if (svc == null || !svc.running || svc.serial.isEmpty()) return false;
-        return svc.publishRequest(svc.serial, "{\"pushing\":{\"sequence_id\":\"9\",\"command\":\"pushall\"}}");
+        SSLSocket s = svc.mqttSocket;
+        if (s == null || s.isClosed()) return false;
+        svc.publishRequestAsync(svc.serial, PUSHALL_PAYLOAD);
+        return true;
     }
 
     public static void dismissFromNotificationStatic(Context ctx) {
+        lockBarSuppressed = true;
         PrintProgressService svc = instance;
         if (svc != null) {
             svc.previewForced = false;
             svc.bedCooldownArmed = false;
+            try { svc.stopForeground(true); } catch (Exception ignored) {}
             if (uiListener == null) {
                 svc.stopMqttLoop();
-                try { svc.stopForeground(true); } catch (Exception ignored) {}
                 try { svc.stopSelf(); } catch (Exception ignored) {}
-            } else {
-                svc.refreshLockScreenNotification(true);
             }
         }
-        if (ctx != null && uiListener == null) {
+        Context effCtx = ctx != null ? ctx : svc;
+        if (effCtx != null) {
             try {
-                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                NotificationManager nm = (NotificationManager) effCtx.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm != null) nm.cancel(NOTIF_PROGRESS_ID);
             } catch (Exception ignored) {}
         }
@@ -152,6 +174,13 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private void cancelProgressNotif() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(NOTIF_PROGRESS_ID);
+        } catch (Exception ignored) {}
+    }
+
     private void applyClearFinishedInternal() {
         gcodeState = "IDLE";
         lastState = "IDLE";
@@ -166,7 +195,11 @@ public class PrintProgressService extends Service {
         if (uiListener == null) {
             stopMqttLoop();
             try { stopForeground(true); } catch (Exception ignored) {}
+            cancelProgressNotif();
             try { stopSelf(); } catch (Exception ignored) {}
+        } else if (lockBarSuppressed) {
+            try { stopForeground(true); } catch (Exception ignored) {}
+            cancelProgressNotif();
         } else {
             refreshLockScreenNotification(true);
         }
@@ -216,20 +249,35 @@ public class PrintProgressService extends Service {
         ensureChannels();
         String act = intent != null ? intent.getAction() : null;
 
+        if (ACTION_PREVIEW_LOCKSCREEN.equals(act)) {
+            lockBarSuppressed = false;
+            previewForced = true;
+            promoteForeground(buildProgressNotification());
+            refreshLockScreenNotification(true);
+            if (isBambuConfigured(this) && !running) {
+                startMqttBackground();
+            }
+            return START_STICKY;
+        }
+
         promoteForeground(buildProgressNotification());
 
         if (NotificationActionReceiver.ACTION_DISMISS_BAR.equals(act) || ACTION_STOP.equals(act)) {
-            previewForced = false;
-            bedCooldownArmed = false;
-            if (uiListener == null) {
-                stopMqttLoop();
-                stopForeground(true);
-                stopSelf();
-                return START_NOT_STICKY;
-            } else {
-                refreshLockScreenNotification(true);
-                return START_STICKY;
-            }
+            dismissFromNotificationStatic(this);
+            return uiListener == null ? START_NOT_STICKY : START_STICKY;
+        }
+
+        if (!isBambuConfigured(this)) {
+            stopMqttLoop();
+            try { stopForeground(true); } catch (Exception ignored) {}
+            cancelProgressNotif();
+            try { stopSelf(); } catch (Exception ignored) {}
+            return START_NOT_STICKY;
+        }
+
+        if (lockBarSuppressed && !previewForced) {
+            try { stopForeground(true); } catch (Exception ignored) {}
+            cancelProgressNotif();
         }
 
         if (ACTION_CLEAR_FINISHED.equals(act)) {
@@ -237,16 +285,9 @@ public class PrintProgressService extends Service {
             return uiListener == null ? START_NOT_STICKY : START_STICKY;
         }
 
-        if (ACTION_PREVIEW_LOCKSCREEN.equals(act)) {
-            previewForced = true;
-            refreshLockScreenNotification(true);
-            if (!running) startMqttBackground();
-            return START_STICKY;
-        }
-
         if (ACTION_PUSHALL.equals(act)) {
             if (running && !serial.isEmpty()) {
-                publishRequest(serial, "{\"pushing\":{\"sequence_id\":\"9\",\"command\":\"pushall\"}}");
+                publishRequestAsync(serial, PUSHALL_PAYLOAD);
             } else {
                 startMqttBackground();
             }
@@ -256,7 +297,7 @@ public class PrintProgressService extends Service {
         if (ACTION_START_OR_RECONNECT.equals(act) || !running) {
             startMqttBackground();
         } else if (!serial.isEmpty()) {
-            publishRequest(serial, "{\"pushing\":{\"sequence_id\":\"2\",\"command\":\"pushall\"}}");
+            publishRequestAsync(serial, PUSHALL_PAYLOAD);
         }
         return START_STICKY;
     }
@@ -364,6 +405,18 @@ public class PrintProgressService extends Service {
                 if (st != null) {
                     bedTargetCooldownC = st.optDouble("bed_cooled_temp_c", 35.0);
                 }
+
+                if (pr != null && !"bambu".equalsIgnoreCase(pr.optString("driver_type", "bambu"))) {
+                    serial = "";
+                    running = false;
+                    if (!previewForced) {
+                        try { stopForeground(true); } catch (Exception ignored) {}
+                        cancelProgressNotif();
+                        try { stopSelf(); } catch (Exception ignored) {}
+                    }
+                    break;
+                }
+
                 String ip = pr != null ? pr.optString("ip_address", "").trim() : "";
                 String code = pr != null ? pr.optString("access_code", "").trim() : "";
                 String nextSerial = pr != null ? pr.optString("serial_number", "").trim() : "";
@@ -392,6 +445,7 @@ public class PrintProgressService extends Service {
                     if (uiListener == null && !previewForced) {
                         running = false;
                         try { stopForeground(true); } catch (Exception ignored) {}
+                        cancelProgressNotif();
                         try { stopSelf(); } catch (Exception ignored) {}
                         break;
                     }
@@ -500,7 +554,26 @@ public class PrintProgressService extends Service {
         }
     }
 
-    public boolean publishRequest(String sn, String commandJson) {
+    public void publishRequestAsync(final String sn, final String commandJson) {
+        if (sn == null || sn.isEmpty() || commandJson == null) return;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                publishRequest(sn, commandJson);
+            }
+        }, "bambuspool-mqtt-pub");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public boolean publishRequest(final String sn, final String commandJson) {
+        if (sn == null || sn.isEmpty() || commandJson == null) return false;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            SSLSocket s = mqttSocket;
+            if (s == null || s.isClosed()) return false;
+            publishRequestAsync(sn, commandJson);
+            return true;
+        }
         try {
             SSLSocket s = mqttSocket;
             if (s == null || s.isClosed()) return false;
@@ -542,11 +615,16 @@ public class PrintProgressService extends Service {
                     if (!ns.equals(lastState)) {
                         stateJustChanged = true;
                     }
+                    boolean wasActivePrint = "RUNNING".equals(lastState) || "PREPARE".equals(lastState) || "PAUSE".equals(lastState);
                     gcodeState = ns;
                     if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
                         bedCooldownArmed = true;
+                        if (!wasActivePrint && lockBarSuppressed) {
+                            lockBarSuppressed = false;
+                            promoteForeground(buildProgressNotification());
+                        }
                     }
-                    if (("RUNNING".equals(lastState) || "PREPARE".equals(lastState) || "PAUSE".equals(lastState)) && "FINISH".equals(ns)) {
+                    if (wasActivePrint && "FINISH".equals(ns)) {
                         pct = 100;
                         etaMin = 0;
                         bedCooldownArmed = true;
@@ -557,7 +635,7 @@ public class PrintProgressService extends Service {
                                 ? ((jobName.isEmpty() ? "Model" : jobName) + " gotowy. Czekam aż stół ostygnie poniżej " + Math.round(bedTargetCooldownC) + "°C.")
                                 : ((jobName.isEmpty() ? "Model" : jobName) + " finished. Waiting for build plate to cool ≤ " + Math.round(bedTargetCooldownC) + "°C.")
                         );
-                    } else if (("RUNNING".equals(lastState) || "PREPARE".equals(lastState) || "PAUSE".equals(lastState)) && "FAILED".equals(ns)) {
+                    } else if (wasActivePrint && "FAILED".equals(ns)) {
                         etaMin = 0;
                         boolean pl = isPolishPref();
                         fireHighAlert(
@@ -607,6 +685,7 @@ public class PrintProgressService extends Service {
                 if (uiListener == null) {
                     stopMqttLoop();
                     stopForeground(true);
+                    cancelProgressNotif();
                     stopSelf();
                 } else {
                     refreshLockScreenNotification(true);
@@ -620,6 +699,7 @@ public class PrintProgressService extends Service {
                 if (uiListener == null) {
                     stopMqttLoop();
                     stopForeground(true);
+                    cancelProgressNotif();
                     stopSelf();
                 } else {
                     refreshLockScreenNotification(true);
@@ -629,6 +709,10 @@ public class PrintProgressService extends Service {
     }
 
     private void refreshLockScreenNotification(boolean forceNow) {
+        if (lockBarSuppressed && !previewForced) {
+            cancelProgressNotif();
+            return;
+        }
         long now = System.currentTimeMillis();
         if (!forceNow && (now - lastUiNotifMs) < 2500) return;
         lastUiNotifMs = now;

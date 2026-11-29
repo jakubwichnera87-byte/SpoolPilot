@@ -142,9 +142,9 @@ def calculate_print_quote(
     client_total_gross = round(client_unit_gross * qty, 2)
     profit_total = round((client_unit_net - base_unit_cost) * qty, 2)
 
-    hrs_int = int(hours)
-    mins_int = int(round((hours - hrs_int) * 60))
-    time_str = f"{hrs_int}h {mins_int}m" if hrs_int > 0 else f"{max(1, mins_int)} min"
+    total_mins = max(1, int(round(hours * 60)))
+    hrs_int, mins_int = divmod(total_mins, 60)
+    time_str = f"{hrs_int}h {mins_int}m" if hrs_int > 0 else f"{mins_int} min"
 
     clean_title = str(title or "Wydruk 3D").strip() or "Wydruk 3D"
     share_text = (
@@ -391,31 +391,64 @@ const recC = {rec_c};
 const coreW = {core_w};
 
 async function justDried() {{
-  const r = await fetch(`/api/spools/${{sid}}/dry`, {{
-    method: 'POST', headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{ duration_hours: recH, temp_c: recC, notes: 'QR/NFC Quick Action' }})
-  }}).then(x => x.json());
-  document.getElementById('dry-lbl').textContent = (r.drying && (r.drying.label || r.drying.label_pl)) || '';
-  document.getElementById('msg').textContent = {json.dumps(txt_dried_ok)};
+  const msgEl = document.getElementById('msg');
+  try {{
+    const resp = await fetch(`/api/spools/${{sid}}/dry`, {{
+      method: 'POST', headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{ duration_hours: recH, temp_c: recC, notes: 'QR/NFC Quick Action' }})
+    }});
+    const r = await resp.json().catch(() => ({{}}));
+    if (!resp.ok) throw new Error(r.detail || ('HTTP ' + resp.status));
+    document.getElementById('dry-lbl').textContent = (r.drying && (r.drying.label || r.drying.label_pl)) || '';
+    msgEl.style.color = '#4ade80';
+    msgEl.textContent = {json.dumps(txt_dried_ok)};
+  }} catch (err) {{
+    msgEl.style.color = '#f87171';
+    msgEl.textContent = '⚠️ ' + (err.message || String(err));
+  }}
 }}
 
 async function weighNow() {{
-  const g = prompt({json.dumps(txt_weigh_prompt)}, '{gross_est}');
-  if (!g) return;
-  const r = await fetch(`/api/spools/${{sid}}/weigh`, {{
-    method: 'POST', headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{ gross_weight_g: Number(g), core_weight_g: coreW }})
-  }}).then(x => x.json());
-  document.getElementById('rem-val').textContent = Math.round(r.remaining_g) + ' g';
-  document.getElementById('msg').textContent = {json.dumps(txt_weigh_ok)} + ' ' + r.remaining_g.toFixed(1) + ' g!';
+  const gRaw = prompt({json.dumps(txt_weigh_prompt)}, '{gross_est}');
+  if (!gRaw) return;
+  const parsed = Number(String(gRaw).trim().replace(',', '.').replace(/[^0-9.-]/g, ''));
+  const msgEl = document.getElementById('msg');
+  if (!Number.isFinite(parsed) || parsed < 0) {{
+    msgEl.style.color = '#f87171';
+    msgEl.textContent = {'"⚠️ Wpisz poprawną wagę w gramach (np. 850)." ' if is_pl else '"⚠️ Enter a valid weight in grams (e.g. 850)."'};
+    return;
+  }}
+  try {{
+    const resp = await fetch(`/api/spools/${{sid}}/weigh`, {{
+      method: 'POST', headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{ gross_weight_g: parsed, core_weight_g: coreW }})
+    }});
+    const r = await resp.json().catch(() => ({{}}));
+    if (!resp.ok || typeof r.remaining_g !== 'number') throw new Error(r.detail || ('HTTP ' + resp.status));
+    document.getElementById('rem-val').textContent = Math.round(r.remaining_g) + ' g';
+    msgEl.style.color = '#4ade80';
+    msgEl.textContent = {json.dumps(txt_weigh_ok)} + ' ' + r.remaining_g.toFixed(1) + ' g!';
+  }} catch (err) {{
+    msgEl.style.color = '#f87171';
+    msgEl.textContent = '⚠️ ' + (err.message || String(err));
+  }}
 }}
 
 async function assignTo(amsId, slotId, label) {{
-  await fetch('/api/slots/assign', {{
-    method: 'POST', headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{ ams_id: amsId, slot_id: slotId, spool_id: sid, manual_lock: {'false' if spool.get('is_rfid') else 'true'} }})
-  }});
-  document.getElementById('msg').textContent = {json.dumps(txt_assign_ok)} + ' ' + label + '!';
+  const msgEl = document.getElementById('msg');
+  try {{
+    const resp = await fetch('/api/slots/assign', {{
+      method: 'POST', headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{ ams_id: amsId, slot_id: slotId, spool_id: sid, manual_lock: {'false' if spool.get('is_rfid') else 'true'} }})
+    }});
+    const r = await resp.json().catch(() => ({{}}));
+    if (!resp.ok) throw new Error(r.detail || ('HTTP ' + resp.status));
+    msgEl.style.color = '#4ade80';
+    msgEl.textContent = {json.dumps(txt_assign_ok)} + ' ' + label + '!';
+  }} catch (err) {{
+    msgEl.style.color = '#f87171';
+    msgEl.textContent = '⚠️ ' + (err.message || String(err));
+  }}
 }}
 </script>
 </body>
@@ -508,14 +541,16 @@ def render_mobile_pair_landing_page(
 
 def render_printable_quote_sheet_html(
     quote: dict[str, Any],
-    client_name: str = "Klient",
+    client_name: str = "Client",
     mode: str = "client",
-    printer_name: str = "Bambu Lab A1 Mini",
+    printer_name: str = "3D Printer",
+    lang: str = "en",
 ) -> str:
-    """Renders a clean A4/PDF printable Polish Quote & Order Specification sheet."""
-    title = html.escape(str(quote.get("title") or "Wydruk 3D"), quote=True)
-    cname = html.escape(str(client_name or "Klient"), quote=True)
-    pname = html.escape(str(printer_name or "Bambu Lab A1 Mini"), quote=True)
+    """Renders a clean A4/PDF printable EN/PL Quote & Order Specification sheet."""
+    is_pl = str(lang or "en").strip().lower() == "pl"
+    title = html.escape(str(quote.get("title") or ("Wydruk 3D" if is_pl else "3D Print")), quote=True)
+    cname = html.escape(str(client_name or ("Klient" if is_pl else "Client")), quote=True)
+    pname = html.escape(str(printer_name or "3D Printer"), quote=True)
     qty = max(1, int(quote.get("quantity") or 1))
     hrs = max(0.0, float(quote.get("hours_per_unit") or 0.0))
     grams = max(0.0, float(quote.get("effective_grams_per_unit") or 0.0))
@@ -523,11 +558,38 @@ def render_printable_quote_sheet_html(
     unit_pln = quote.get("friend_unit_pln") if mode == "friend" else quote.get("client_unit_gross_pln")
     b = quote.get("breakdown_unit") or {}
 
+    lbl_doc_title = f"Wycena druku 3D — {title}" if is_pl else f"3D Print Quote — {title}"
+    lbl_print_btn = "🖨️ Drukuj / Zapisz jako PDF" if is_pl else "🖨️ Print / Save as PDF"
+    lbl_brand = "🟢 SpoolPilot — Specyfikacja i Wycena Druku 3D" if is_pl else "🟢 SpoolPilot — 3D Print Specification & Quote"
+    lbl_sub = (
+        f"Drukarka: {pname} (FDM) • Przygotowano dla: <strong>{cname}</strong>"
+        if is_pl
+        else f"Printer: {pname} (FDM) • Prepared for: <strong>{cname}</strong>"
+    )
+    lbl_spec = (
+        f"Ilość sztuk: <strong>{qty} szt.</strong> • Szacowany czas druku 1 szt.: <strong>{hrs:.1f} godz.</strong> • Zużycie materiału z podporami: <strong>{grams:.1f} g / szt.</strong>"
+        if is_pl
+        else f"Quantity: <strong>{qty} pcs</strong> • Est. print time (1 pc): <strong>{hrs:.1f} h</strong> • Material incl. supports: <strong>{grams:.1f} g / pc</strong>"
+    )
+    th_item = "Pozycja kalkulacji" if is_pl else "Cost Item"
+    th_unit = "Wartość (1 szt.)" if is_pl else "Unit (1 pc)"
+    th_tot = f"Razem ({qty} szt.)" if is_pl else f"Total ({qty} pcs)"
+    r_mat = "Materiał termoplastyczny 3D (z naddatkiem technologicznym)" if is_pl else "3D thermoplastic filament (incl. support/purge allowance)"
+    r_en = (
+        f"Energia elektryczna i praca maszyny ({float(b.get('energy_kwh') or 0):.2f} kWh/szt.)"
+        if is_pl
+        else f"Electricity & machine runtime ({float(b.get('energy_kwh') or 0):.2f} kWh/pc)"
+    )
+    r_lab = "Przygotowanie w slicerze, kalibracja, kontrola jakości i wykończenie" if is_pl else "Slicing setup, calibration, QC & post-processing"
+    r_sum = ("Podsumowanie wyceny brutto" if qty > 1 else "Cena jednostkowa brutto") if is_pl else ("Gross Quote Summary" if qty > 1 else "Gross Unit Price")
+    u_sfx = "szt." if is_pl else "pc"
+    lbl_total = "DO ZAPŁATY" if is_pl else "TOTAL DUE"
+
     return f"""<!DOCTYPE html>
-<html lang="pl">
+<html lang="{'pl' if is_pl else 'en'}">
 <head>
 <meta charset="UTF-8" />
-<title>Wycena druku 3D — {title}</title>
+<title>{lbl_doc_title}</title>
 <style>
   body {{ font-family: Segoe UI, Roboto, sans-serif; max-width: 760px; margin: 28px auto; padding: 24px; color: #111827; }}
   .top {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #00ae42; padding-bottom: 14px; }}
@@ -543,27 +605,27 @@ def render_printable_quote_sheet_html(
 </head>
 <body>
   <div class="noprint">
-    <button onclick="window.print()" style="background:#00ae42;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:700;cursor:pointer">🖨️ Drukuj / Zapisz jako PDF</button>
+    <button onclick="window.print()" style="background:#00ae42;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:700;cursor:pointer">{lbl_print_btn}</button>
   </div>
   <div class="top">
     <div>
-      <div class="brand">🟢 SpoolPilot — Specyfikacja i Wycena Druku 3D</div>
-      <div style="color:#64748b;font-size:0.9rem;margin-top:4px">Drukarka: {pname} (FDM) • Przygotowano dla: <strong>{cname}</strong></div>
+      <div class="brand">{lbl_brand}</div>
+      <div style="color:#64748b;font-size:0.9rem;margin-top:4px">{lbl_sub}</div>
     </div>
   </div>
   <div class="box">
     <h2 style="margin:0 0 6px">{title}</h2>
-    <div style="color:#475569">Ilość sztuk: <strong>{qty} szt.</strong> • Szacowany czas druku 1 szt.: <strong>{hrs:.1f} godz.</strong> • Zużycie materiału z podporami: <strong>{grams:.1f} g / szt.</strong></div>
+    <div style="color:#475569">{lbl_spec}</div>
   </div>
   <table>
-    <thead><tr><th>Pozycja kalkulacji</th><th>Wartość (1 szt.)</th><th>Razem ({qty} szt.)</th></tr></thead>
+    <thead><tr><th>{th_item}</th><th>{th_unit}</th><th>{th_tot}</th></tr></thead>
     <tbody>
-      <tr><td>Materiał termoplastyczny 3D (z naddatkiem technologicznym)</td><td>{float(b.get('filament_pln') or 0):.2f} PLN</td><td>{float(b.get('filament_pln') or 0) * qty:.2f} PLN</td></tr>
-      <tr><td>Energia elektryczna i praca maszyny ({float(b.get('energy_kwh') or 0):.2f} kWh/szt.)</td><td>{float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0):.2f} PLN</td><td>{(float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0)) * qty:.2f} PLN</td></tr>
-      <tr><td>Przygotowanie w slicerze, kalibracja, kontrola jakości i wykończenie</td><td>{max(0.0, float(unit_pln or 0) - float(b.get('filament_pln') or 0) - float(b.get('energy_pln') or 0) - float(b.get('machine_wear_pln') or 0)):.2f} PLN</td><td>{max(0.0, float(total_pln or 0) - (float(b.get('filament_pln') or 0) + float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0)) * qty):.2f} PLN</td></tr>
-      <tr><td><strong>{'Podsumowanie wyceny brutto' if qty > 1 else 'Cena jednostkowa brutto'}</strong></td><td><strong>{float(unit_pln or 0):.2f} PLN / szt.</strong></td><td><strong>{float(total_pln or 0):.2f} PLN</strong></td></tr>
+      <tr><td>{r_mat}</td><td>{float(b.get('filament_pln') or 0):.2f} PLN</td><td>{float(b.get('filament_pln') or 0) * qty:.2f} PLN</td></tr>
+      <tr><td>{r_en}</td><td>{float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0):.2f} PLN</td><td>{(float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0)) * qty:.2f} PLN</td></tr>
+      <tr><td>{r_lab}</td><td>{max(0.0, float(unit_pln or 0) - float(b.get('filament_pln') or 0) - float(b.get('energy_pln') or 0) - float(b.get('machine_wear_pln') or 0)):.2f} PLN</td><td>{max(0.0, float(total_pln or 0) - (float(b.get('filament_pln') or 0) + float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0)) * qty):.2f} PLN</td></tr>
+      <tr><td><strong>{r_sum}</strong></td><td><strong>{float(unit_pln or 0):.2f} PLN / {u_sfx}</strong></td><td><strong>{float(total_pln or 0):.2f} PLN</strong></td></tr>
     </tbody>
   </table>
-  <div class="sum">DO ZAPŁATY: {float(total_pln or 0):.2f} PLN</div>
+  <div class="sum">{lbl_total}: {float(total_pln or 0):.2f} PLN</div>
 </body>
 </html>"""

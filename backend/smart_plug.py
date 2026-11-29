@@ -64,11 +64,18 @@ class SmartPlugManager:
         ptype = (settings.get("smart_plug_type") or "shelly").strip().lower()
         ip = (settings.get("smart_plug_ip") or "").strip()
         self._auto_off_armed = (settings.get("smart_plug_auto_off_night") or "false").lower() == "true"
+        try:
+            off_noz = float(settings.get("smart_plug_off_nozzle_c") or 50.0)
+            if not (20.0 <= off_noz <= 120.0):
+                off_noz = 50.0
+        except (ValueError, TypeError):
+            off_noz = 50.0
 
         self.state["enabled"] = enabled
         self.state["plug_type"] = ptype
         self.state["ip"] = ip
         self.state["auto_off_armed"] = self._auto_off_armed
+        self.state["off_nozzle_c"] = off_noz
 
         if not enabled or not ip:
             self.state["reachable"] = False
@@ -182,15 +189,25 @@ class SmartPlugManager:
         if gstate != "FINISH" and not print_just_finished and self._cooldown_reached_mono is None:
             return
 
+        # Hardware safety: NEVER cut AC power if printer telemetry is disconnected or reading 0°C (uninitialized sensor),
+        # otherwise cutting power while the hotend is still at 200-260°C stops the hotend fan and causes heat-creep jams!
+        is_online = bool(hub.state.get("connected") or hub.state.get("lan_connected") or hub.state.get("cloud_connected"))
         nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
         bed_c = float(hub.state.get("bed_temp") or 0.0)
+        if not is_online or gstate == "OFFLINE" or (nozzle_c <= 5.0 and bed_c <= 5.0):
+            self._cooldown_reached_mono = None
+            self.state["countdown_sec"] = None
+            self.state["auto_off_status_pl"] = "⚠️ Oczekiwanie na ważną telemetrię temperatury drukarki przed wyłączeniem…"
+            return
+
+        target_noz_c = float(self.state.get("off_nozzle_c") or 50.0)
         target_bed_c = float(hub.state.get("bed_cooldown_target") or 35.0)
 
-        if nozzle_c > 50.0 or bed_c > target_bed_c:
+        if nozzle_c > target_noz_c or bed_c > target_bed_c:
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
             self.state["auto_off_status_pl"] = (
-                f"🌙 Czekam na ostygnięcie przed odcięciem prądu (Dysza {nozzle_c:.0f}°C→<50°C, Stół {bed_c:.0f}°C→≤{target_bed_c:.0f}°C)"
+                f"🌙 Czekam na ostygnięcie przed odcięciem prądu (Dysza {nozzle_c:.0f}°C→<{target_noz_c:.0f}°C, Stół {bed_c:.0f}°C→≤{target_bed_c:.0f}°C)"
             )
             return
 

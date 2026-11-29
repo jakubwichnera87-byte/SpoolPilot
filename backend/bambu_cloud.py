@@ -29,9 +29,9 @@ from .bambu_hardware import (
     format_slot_label,
 )
 from .db import (
-    THUMBNAILS_DIR,
     ensure_dirs,
     get_all_settings,
+    get_data_dir,
     get_db,
     get_setting,
     set_setting,
@@ -285,76 +285,95 @@ async def fetch_all_cloud_tasks_paginated(
 
 async def login_request(email: str, password: str, region: str = "global") -> dict[str, Any]:
     base = _api_base(region)
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            f"{base}/v1/user-service/user/login",
-            headers=_headers(),
-            json={"account": email.strip(), "password": password, "apiError": ""},
-        )
-        data = resp.json() if resp.content else {}
-        token = data.get("accessToken") or ""
-        if token:
-            return {"status": "ok", "access_token": token}
-        login_type = data.get("loginType") or ""
-        if login_type == "verifyCode":
-            await client.post(
-                f"{base}/v1/user-service/user/sendemail/code",
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{base}/v1/user-service/user/login",
                 headers=_headers(),
-                json={"email": email.strip(), "type": "codeLogin"},
+                json={"account": email.strip(), "password": password, "apiError": ""},
             )
-            return {
-                "status": "verify_code",
-                "message": "Kod weryfikacyjny został wysłany na Twój e-mail.",
-            }
-        if login_type == "tfa":
-            return {
-                "status": "tfa",
-                "tfa_key": data.get("tfaKey") or "",
-                "message": "Wpisz 6-cyfrowy kod 2FA z aplikacji uwierzytelniającej.",
-            }
-        err = data.get("message") or data.get("error") or f"Błąd logowania (HTTP {resp.status_code})"
-        return {"status": "error", "message": err}
+            data = resp.json() if resp.content else {}
+            if not isinstance(data, dict):
+                data = {}
+            token = data.get("accessToken") or ""
+            if token:
+                return {"status": "ok", "access_token": token}
+            login_type = data.get("loginType") or ""
+            if login_type == "verifyCode":
+                await client.post(
+                    f"{base}/v1/user-service/user/sendemail/code",
+                    headers=_headers(),
+                    json={"email": email.strip(), "type": "codeLogin"},
+                )
+                return {
+                    "status": "verify_code",
+                    "message": "Kod weryfikacyjny został wysłany na Twój e-mail.",
+                }
+            if login_type == "tfa":
+                return {
+                    "status": "tfa",
+                    "tfa_key": data.get("tfaKey") or "",
+                    "message": "Wpisz 6-cyfrowy kod 2FA z aplikacji uwierzytelniającej.",
+                }
+            err = data.get("message") or data.get("error") or f"Błąd logowania (HTTP {resp.status_code})"
+            return {"status": "error", "error": err, "message": err}
+    except Exception as exc:
+        return {"status": "error", "error": str(exc), "message": str(exc)}
 
 
 async def verify_email_code(email: str, code: str, region: str = "global") -> dict[str, Any]:
     base = _api_base(region)
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            f"{base}/v1/user-service/user/login",
-            headers=_headers(),
-            json={"account": email.strip(), "code": code.strip()},
-        )
-        data = resp.json() if resp.content else {}
-        token = data.get("accessToken") or ""
-        if token:
-            return {"status": "ok", "access_token": token}
-        return {"status": "error", "message": data.get("message") or "Nieprawidłowy kod e-mail."}
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{base}/v1/user-service/user/login",
+                headers=_headers(),
+                json={"account": email.strip(), "code": code.strip()},
+            )
+            data = resp.json() if resp.content else {}
+            if not isinstance(data, dict):
+                data = {}
+            token = data.get("accessToken") or ""
+            if token:
+                return {"status": "ok", "access_token": token}
+            err = data.get("message") or data.get("error") or "Nieprawidłowy kod e-mail."
+            return {"status": "error", "error": err, "message": err}
+    except Exception as exc:
+        return {"status": "error", "error": str(exc), "message": str(exc)}
 
 
 async def verify_totp_code(tfa_key: str, code: str, region: str = "global") -> dict[str, Any]:
     web = _web_base(region)
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        csrf_resp = await client.get(f"{web}/api/csrf", headers={"User-Agent": "BambuSpool/2.0"})
-        csrf_token = (csrf_resp.json() if csrf_resp.content else {}).get("csrfToken") or ""
-        headers = {
-            "User-Agent": "BambuSpool/2.0",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        if csrf_token:
-            headers["X-CSRF-Token"] = csrf_token
-        resp = await client.post(
-            f"{web}/api/sign-in/tfa",
-            headers=headers,
-            json={"tfaKey": tfa_key, "tfaCode": code.strip()},
-        )
-        token = client.cookies.get("token") or ""
-        if not token and resp.content:
-            body = resp.json()
-            token = body.get("token") or body.get("accessToken") or ""
-        if token:
-            return {"status": "ok", "access_token": token}
-        return {"status": "error", "message": "Nieprawidłowy kod 2FA."}
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            csrf_resp = await client.get(f"{web}/api/csrf", headers={"User-Agent": "BambuSpool/2.0"})
+            csrf_data = csrf_resp.json() if csrf_resp.content else {}
+            csrf_token = (csrf_data.get("csrfToken") if isinstance(csrf_data, dict) else "") or ""
+            headers = {
+                "User-Agent": "BambuSpool/2.0",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            if csrf_token:
+                headers["X-CSRF-Token"] = csrf_token
+            resp = await client.post(
+                f"{web}/api/sign-in/tfa",
+                headers=headers,
+                json={"tfaKey": tfa_key, "tfaCode": code.strip()},
+            )
+            token = client.cookies.get("token") or ""
+            body: dict[str, Any] = {}
+            if not token and resp.content:
+                parsed_body = resp.json()
+                if isinstance(parsed_body, dict):
+                    body = parsed_body
+                token = body.get("token") or body.get("accessToken") or ""
+            if token:
+                return {"status": "ok", "access_token": token}
+            err = body.get("message") or body.get("error") or "Nieprawidłowy kod 2FA."
+            return {"status": "error", "error": err, "message": err}
+    except Exception as exc:
+        return {"status": "error", "error": str(exc), "message": str(exc)}
 
 
 async def refresh_printer_access_code_from_cloud(conn: aiosqlite.Connection | None = None) -> dict[str, Any]:
@@ -375,12 +394,20 @@ async def refresh_printer_access_code_from_cloud(conn: aiosqlite.Connection | No
         cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         printer = await cur.fetchone()
         matched_dev = None
-        if printer:
+        printer_serial = str(printer["serial_number"] or "").strip() if printer else ""
+        if printer_serial:
             for d in devices:
-                if str(d.get("dev_id") or "") == printer["serial_number"]:
+                if str(d.get("dev_id") or "").strip().upper() == printer_serial.upper():
                     matched_dev = d
                     break
-        if matched_dev is None:
+            if matched_dev is None:
+                return {
+                    "ok": False,
+                    "updated": False,
+                    "message": f"Drukarka {printer_serial} nie została znaleziona na koncie Bambu Cloud.",
+                    "devices_count": len(devices),
+                }
+        else:
             matched_dev = devices[0]
 
         new_code = str(matched_dev.get("dev_access_code") or "").strip()
@@ -421,8 +448,10 @@ async def download_cover_thumbnail(
     if not cover_url or not cover_url.startswith("http"):
         return None
     ensure_dirs()
+    thumbs_dir = get_data_dir() / "thumbnails"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{file_stem}.png"
-    dest = THUMBNAILS_DIR / filename
+    dest = thumbs_dir / filename
     if dest.is_file() and dest.stat().st_size > 100:
         return filename
     try:
@@ -460,16 +489,21 @@ def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
     except (ValueError, TypeError):
         slot_id_int = None
 
-    if ams_int == 253 or ams_id_int == 253 or slot_id_int == 253:
-        return (EXTERNAL_AMS_ID_2, EXTERNAL_SLOT_ID)
-
-    if ams_int in (254, 255) or ams_id_int in (254, 255) or slot_id_int in (254, 255):
+    if ams_int == 255 or ams_id_int == 255 or slot_id_int == 255:
         return (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
 
+    if ams_int in (253, 254) or ams_id_int in (253, 254) or slot_id_int in (253, 254):
+        return (EXTERNAL_AMS_ID_2, EXTERNAL_SLOT_ID)
+
+    if slot_id_int is not None and slot_id_int >= 512:
+        return (AMS_HT_BASE_ID + ((slot_id_int - 512) // 4), (slot_id_int - 512) % 4)
+    if ams_int is not None and ams_int >= 512:
+        return (AMS_HT_BASE_ID + ((ams_int - 512) // 4), (ams_int - 512) % 4)
+
     if ams_id_int is not None and AMS_HT_BASE_ID <= ams_id_int < 253:
-        return (ams_id_int, 0)
+        return (ams_id_int, slot_id_int if (slot_id_int is not None and 0 <= slot_id_int < 4) else 0)
     if ams_int is not None and AMS_HT_BASE_ID <= ams_int < 253:
-        return (ams_int, 0)
+        return (ams_int, slot_id_int if (slot_id_int is not None and 0 <= slot_id_int < 4) else 0)
 
     if ams_id_int is not None and 0 <= ams_id_int < 16:
         ams_id = ams_id_int
@@ -627,20 +661,90 @@ async def sync_cloud_tasks(
 
             cur_all_p = await conn.execute("SELECT * FROM printers ORDER BY is_active DESC, id ASC")
             all_printers = await cur_all_p.fetchall()
-            printer = next((p for p in all_printers if p["is_active"]), all_printers[0] if all_printers else None)
-            printers_by_serial = {str(p["serial_number"]): p for p in all_printers if p["serial_number"]}
-            printer_id = printer["id"] if printer else None
-            printer_serial = printer["serial_number"] if printer else None
+            printers_by_serial = {
+                str(p["serial_number"]).strip().upper(): p
+                for p in all_printers
+                if p["serial_number"] and str(p["serial_number"]).strip()
+            }
+            bambu_printers = [
+                p
+                for p in all_printers
+                if str((p["driver_type"] if "driver_type" in p.keys() else None) or "bambu").strip().lower() == "bambu"
+            ]
+            bambu_printers_by_serial = {
+                str(p["serial_number"]).strip().upper(): p
+                for p in bambu_printers
+                if p["serial_number"] and str(p["serial_number"]).strip()
+            }
+            bambu_default_printer = next(
+                (p for p in bambu_printers if p["is_active"]),
+                bambu_printers[0] if bambu_printers else None,
+            )
+
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS deleted_cloud_tasks (cloud_task_id TEXT PRIMARY KEY, deleted_at TEXT DEFAULT (datetime('now')))"
+            )
+            cur_del_tasks = await conn.execute("SELECT cloud_task_id FROM deleted_cloud_tasks")
+            deleted_task_ids: set[str] = {
+                str(r["cloud_task_id"]).strip()
+                for r in await cur_del_tasks.fetchall()
+                if r["cloud_task_id"] and str(r["cloud_task_id"]).strip()
+            }
+
+            baseline_raw = settings.get("cloud_baseline_task_id")
+            baseline_id = 0
+            if baseline_raw is not None:
+                try:
+                    baseline_id = int(float(baseline_raw or 0))
+                except (ValueError, TypeError):
+                    baseline_id = 0
+
+            def _safe_tid(item_dict: dict[str, Any]) -> int:
+                try:
+                    return int(item_dict.get("id") or 0)
+                except (ValueError, TypeError):
+                    return 0
 
             if full_history:
                 hits = await fetch_all_cloud_tasks_paginated(token, region, max_tasks=600)
             else:
                 data = await fetch_cloud_tasks(token, region, limit=30)
-                hits = data.get("hits") or []
+                first_page_hits = list(data.get("hits") or [])
+                hits = list(first_page_hits)
+                if baseline_raw is not None and len(first_page_hits) >= 30:
+                    cur_known = await conn.execute(
+                        "SELECT cloud_task_id, subtask_id FROM prints WHERE cloud_task_id IS NOT NULL OR subtask_id IS NOT NULL"
+                    )
+                    known_task_ids: set[str] = set(deleted_task_ids)
+                    for kr in await cur_known.fetchall():
+                        if kr["cloud_task_id"]:
+                            known_task_ids.add(str(kr["cloud_task_id"]).strip())
+                        if kr["subtask_id"]:
+                            known_task_ids.add(str(kr["subtask_id"]).strip())
 
-            baseline_raw = settings.get("cloud_baseline_task_id")
+                    seen_page_tids: set[int] = {_safe_tid(h) for h in hits if _safe_tid(h) > 0}
+                    prev_page = first_page_hits
+                    for next_offset in (30, 60):
+                        if len(prev_page) < 30:
+                            break
+                        all_newer_and_unknown = all(
+                            (_safe_tid(ph) > baseline_id) and (str(_safe_tid(ph)) not in known_task_ids)
+                            for ph in prev_page
+                        )
+                        if not all_newer_and_unknown:
+                            break
+                        nxt_data = await fetch_cloud_tasks(token, region, limit=30, offset=next_offset)
+                        prev_page = list(nxt_data.get("hits") or [])
+                        if not prev_page:
+                            break
+                        for ph in prev_page:
+                            ptid = _safe_tid(ph)
+                            if ptid > 0 and ptid not in seen_page_tids:
+                                seen_page_tids.add(ptid)
+                                hits.append(ph)
+
             if baseline_raw is None:
-                max_existing_id = max((int(h.get("id") or 0) for h in hits), default=0)
+                max_existing_id = max((_safe_tid(h) for h in hits), default=0)
                 await set_setting(conn, "cloud_baseline_task_id", str(max_existing_id))
                 await conn.commit()
                 baseline_id = max_existing_id
@@ -649,26 +753,25 @@ async def sync_cloud_tasks(
                         {"last_sync_at": now_iso, "last_ok": True, "imported_count": 0, "linked_count": 0, "error": None}
                     )
                     return {"ok": True, "baseline_initialized": max_existing_id, "imported": 0, "linked": 0}
-            else:
-                baseline_id = int(baseline_raw or 0)
 
             terminal_hits = []
             for h in hits:
-                try:
-                    tid = int(h.get("id") or 0)
-                except (ValueError, TypeError):
+                tid = _safe_tid(h)
+                if tid <= 0:
+                    continue
+                if str(tid) in deleted_task_ids:
                     continue
                 if not full_history and tid <= baseline_id:
                     continue
                 status_code = int(h.get("status") or 0)
                 if status_code not in (2, 3):
                     continue
-                dev_id = str(h.get("deviceId") or "")
-                if printers_by_serial and dev_id and dev_id not in printers_by_serial:
+                dev_id = str(h.get("deviceId") or "").strip().upper()
+                if bambu_printers and bambu_printers_by_serial and dev_id and dev_id not in bambu_printers_by_serial:
                     continue
                 terminal_hits.append(h)
 
-            terminal_hits.sort(key=lambda x: int(x.get("id") or 0))
+            terminal_hits.sort(key=_safe_tid)
 
             # Pre-download S3 cover thumbnails in parallel batches for snappy full-history import!
             sem = asyncio.Semaphore(8)
@@ -676,7 +779,7 @@ async def sync_cloud_tasks(
 
             async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as dl_client:
                 async def _grab_cover(hit_item: dict[str, Any]) -> None:
-                    t_str = str(hit_item["id"])
+                    t_str = str(_safe_tid(hit_item))
                     c_url = hit_item.get("cover")
                     if not c_url:
                         return
@@ -690,16 +793,22 @@ async def sync_cloud_tasks(
             spools_deducted_any = False
 
             for h in terminal_hits:
-                tid_int = int(h["id"])
+                tid_int = _safe_tid(h)
                 tid_str = str(tid_int)
+                if tid_str in deleted_task_ids:
+                    continue
                 should_deduct_spools = tid_int > baseline_id
-                dev_id = str(h.get("deviceId") or "")
-                task_printer = printers_by_serial.get(dev_id) or printer
-                task_printer_id = task_printer["id"] if task_printer else printer_id
+                dev_id = str(h.get("deviceId") or "").strip().upper()
+                task_printer = bambu_printers_by_serial.get(dev_id) or printers_by_serial.get(dev_id) or bambu_default_printer
+                task_printer_id = task_printer["id"] if task_printer else None
                 task_ams_type = (
                     task_printer["ams_type"]
                     if (task_printer and "ams_type" in task_printer.keys() and task_printer["ams_type"])
                     else "ams_lite"
+                )
+                task_avg_watts = float(
+                    (task_printer["avg_watts"] if (task_printer and "avg_watts" in task_printer.keys() and task_printer["avg_watts"]) else 0)
+                    or avg_watts
                 )
 
                 title, mw_url, auto_notes = _extract_cloud_task_rich_fields(h)
@@ -719,21 +828,23 @@ async def sync_cloud_tasks(
                 )
                 existing = await cur.fetchone()
 
-                # 2. Fuzzy match against LAN-recorded print within +-15 minutes
+                # 2. Fuzzy match against LAN-recorded print within +-15 minutes (excluding active 'printing' rows)
                 if existing is None and start_str:
                     dt_cloud = _parse_iso(start_str)
                     if dt_cloud is not None:
                         if task_printer_id is not None:
                             cur = await conn.execute(
-                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND (printer_id = ? OR printer_id IS NULL)",
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') != 'printing' AND (printer_id = ? OR printer_id IS NULL)",
                                 (task_printer_id,),
                             )
                         else:
                             cur = await conn.execute(
-                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL"
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') != 'printing'"
                             )
                         cand_rows = await cur.fetchall()
                         wanted_norm = _norm_title(title)
+                        wanted_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", (title or "").lower())}
+                        generic_norms = {"aktywnywydruk", "activeprint", "wydruk", "printjob"}
                         for r in cand_rows:
                             dt_lan = _parse_iso(r["started_at"] or r["created_at"])
                             if dt_lan is None:
@@ -741,7 +852,19 @@ async def sync_cloud_tasks(
                             diff_sec = abs((dt_cloud - dt_lan).total_seconds())
                             if diff_sec <= 900:
                                 r_norm = _norm_title(r["title"]) or _norm_title(r["filename"])
-                                if (wanted_norm and r_norm and (wanted_norm in r_norm or r_norm in wanted_norm)) or diff_sec <= 180:
+                                r_tokens = {
+                                    w
+                                    for w in re.findall(r"[a-z0-9]{3,}", f"{r['title'] or ''} {r['filename'] or ''}".lower())
+                                    if w not in {"gcode", "3mf", "plate"}
+                                }
+                                has_title_overlap = bool(
+                                    wanted_norm
+                                    and r_norm
+                                    and r_norm not in generic_norms
+                                    and (wanted_norm in r_norm or r_norm in wanted_norm or bool(wanted_tokens & r_tokens))
+                                )
+                                is_untitled_lan = (not r_norm) or (r_norm in generic_norms)
+                                if has_title_overlap or (is_untitled_lan and diff_sec <= 180):
                                     existing = r
                                     break
 
@@ -770,7 +893,7 @@ async def sync_cloud_tasks(
                         new_source = "hybrid" if existing["source"] == "lan" else existing["source"]
                         upd_dur = cost_time if needs_dur_fix else local_dur
                         upd_kwh = (
-                            round((cost_time / 3600.0) * (avg_watts / 1000.0), 3)
+                            round((cost_time / 3600.0) * (task_avg_watts / 1000.0), 3)
                             if needs_dur_fix
                             else float(existing["energy_kwh"] or 0.0)
                         )
@@ -813,10 +936,9 @@ async def sync_cloud_tasks(
 
                 ams_details = h.get("amsDetailMapping") or []
                 est_total = float(h.get("weight") or 0.0)
-                if ams_details:
-                    detail_sum = sum(float(d.get("weight") or 0.0) for d in ams_details)
-                    if detail_sum > 0:
-                        est_total = detail_sum
+                detail_sum = sum(float(d.get("weight") or 0.0) for d in ams_details) if ams_details else 0.0
+                if detail_sum > 0:
+                    est_total = detail_sum
 
                 # v8.2.0 Strict Single-Ledger Rule:
                 # When PC was OFF and Bambu Cloud reports status == 3 (Cancelled/Failed), Bambu Cloud lacks exact failure %.
@@ -835,7 +957,7 @@ async def sync_cloud_tasks(
                 primary_color = None
                 planned_total_g = round(max(0.0, est_total), 2)
 
-                if ams_details:
+                if ams_details and detail_sum > 0:
                     aggregated: dict[tuple[int, int], dict[str, Any]] = {}
                     for item in ams_details:
                         raw_w = float(item.get("weight") or 0.0)
@@ -865,11 +987,24 @@ async def sync_cloud_tasks(
                         if primary_color is None and fcol:
                             primary_color = hex6(fcol)
 
-                        spool = (
-                            await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
-                            if (should_deduct_spools or is_cancelled_cloud)
-                            else None
-                        )
+                        spool = None
+                        if should_deduct_spools or is_cancelled_cloud:
+                            spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
+                            if (
+                                spool is None
+                                and (ams_id, slot_id) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+                                and task_printer is not None
+                                and "mounted_spool_id" in task_printer.keys()
+                                and task_printer["mounted_spool_id"]
+                            ):
+                                cur_ms = await conn.execute(
+                                    "SELECT * FROM spools WHERE id = ? AND archived = 0",
+                                    (int(task_printer["mounted_spool_id"]),),
+                                )
+                                spool = await cur_ms.fetchone()
+                            if spool is None:
+                                spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
+
                         spool_cost_kg = (
                             float(spool["cost_per_kg"])
                             if (spool is not None and spool["cost_per_kg"] is not None)
@@ -945,7 +1080,7 @@ async def sync_cloud_tasks(
                 dt_end_iso = (
                     _parse_iso(end_str).strftime("%Y-%m-%d %H:%M:%S") if _parse_iso(end_str) else now_iso
                 )
-                e_kwh = round((cost_time / 3600.0) * (avg_watts / 1000.0), 3) if cost_time > 0 else 0.0
+                e_kwh = round((cost_time / 3600.0) * (task_avg_watts / 1000.0), 3) if cost_time > 0 else 0.0
                 e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
                 mark_deducted_flag = 0 if is_cancelled_cloud else 1
 
@@ -956,7 +1091,7 @@ async def sync_cloud_tasks(
                         if cost_time > 90
                         else max(int(existing["duration_seconds"] or 0), cost_time)
                     )
-                    eff_e_kwh = round((eff_cloud_dur / 3600.0) * (avg_watts / 1000.0), 3) if eff_cloud_dur > 0 else e_kwh
+                    eff_e_kwh = round((eff_cloud_dur / 3600.0) * (task_avg_watts / 1000.0), 3) if eff_cloud_dur > 0 else e_kwh
                     eff_e_pln = round(eff_e_kwh * energy_rate, 2) if eff_e_kwh > 0 else e_pln
                     await conn.execute(
                         """
@@ -1544,6 +1679,8 @@ async def sync_cloud_filament_manager(
 
                 # Bidirectional Import: Import NEW spools added in Bambu Handy / Bambu Studio Cloud
                 # (ONLY unclaimed cloud_spool_id NOT in tombstones; NEVER overwrite already-tracked local spools!)
+                active_spool_ids: set[int] = {int(sp["id"]) for sp in active_spools}
+                orphaned_tag_pat = re.compile(r"\b(?:SpoolPilot|BambuSpool)\s*#(\d+)\b", re.IGNORECASE)
                 imported_from_cloud = 0
                 for h in cloud_hits:
                     cid = int(h.get("id") or 0)
@@ -1552,7 +1689,12 @@ async def sync_cloud_filament_manager(
                     h_rfid = _clean_cloud_rfid(h.get("RFID"))
                     if h_rfid and h_rfid in archived_rfids:
                         continue
-                    # Do not import an orphaned note tag pointing to a deleted local spool ID if already claimed
+                    # Do not import an orphaned note tag pointing to a deleted/archived local spool ID (or duplicate tag)
+                    m_orphan = orphaned_tag_pat.search(str(h.get("note") or ""))
+                    if m_orphan:
+                        tagged_id = int(m_orphan.group(1))
+                        if tagged_id not in active_spool_ids or tagged_id in matched_by_local_id:
+                            continue
                     h_vendor = str(h.get("filamentVendor") or "Bambu Lab").strip() or "Bambu Lab"
                     h_type = _normalize_cloud_filament_type(h.get("filamentType") or "PLA")
                     h_fname = str(h.get("filamentName") or "").strip()

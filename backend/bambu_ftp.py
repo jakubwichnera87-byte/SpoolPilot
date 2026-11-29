@@ -83,24 +83,31 @@ def _modes_for_ip(ip_address: str) -> list[bool]:
     return [cached, not cached] if cached is not None else [False, True]
 
 
+def _safe_local_filename(name: str) -> str:
+    """Sanitize a remote SD filename so it is safe to create on Windows NTFS and POSIX."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(name or "")).strip(" .")
+    return cleaned or "print_job.3mf"
+
+
 def build_candidate_3mf_names(subtask_name: str | None, gcode_file: str | None) -> list[str]:
     """Generate candidate .3mf filenames including Cloud '2f' slash escaping."""
     candidates: list[str] = []
 
     raw_inputs: list[str] = []
     if subtask_name:
-        s = subtask_name.strip()
-        raw_inputs.append(s)
-        if "/" in s:
-            raw_inputs.append(s.replace("/", "2f"))
+        s = re.sub(r"[\r\n\x00]+", "", subtask_name).strip()
+        if s:
+            raw_inputs.append(s)
+            if "/" in s:
+                raw_inputs.append(s.replace("/", "2f"))
     if gcode_file:
-        base = gcode_file.strip().rsplit("/", 1)[-1]
+        base = re.sub(r"[\r\n\x00]+", "", gcode_file).strip().rsplit("/", 1)[-1]
         if base and not base.lower().startswith("plate_"):
             raw_inputs.append(base)
 
     for item in raw_inputs:
         clean = item.replace("\\", "_").strip()
-        if not clean or clean in (".", ".."):
+        if not clean or clean in (".", "..") or ".." in clean.split("/"):
             continue
         lower = clean.lower()
         if lower.endswith(".gcode.3mf"):
@@ -121,7 +128,7 @@ def build_candidate_3mf_names(subtask_name: str | None, gcode_file: str | None) 
     seen: set[str] = set()
     unique: list[str] = []
     for c in candidates:
-        if c not in seen and "/" not in c:
+        if c not in seen and "/" not in c and not any(ch in c for ch in ("\r", "\n", "\x00")):
             seen.add(c)
             unique.append(c)
     return unique
@@ -162,7 +169,7 @@ def _download_3mf_sync(
                     except Exception:
                         pass
 
-                    local_path = dest_dir / name
+                    local_path = dest_dir / _safe_local_filename(name)
                     try:
                         with local_path.open("wb") as wf:
                             ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
@@ -179,6 +186,10 @@ def _download_3mf_sync(
                         local_path.unlink(missing_ok=True)
                         if str(perm_err).startswith("550"):
                             continue
+                    except OSError as os_err:
+                        local_path.unlink(missing_ok=True)
+                        logger.debug("FTPS transfer/IO error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, os_err)
+                        break
                     except Exception as dl_err:
                         local_path.unlink(missing_ok=True)
                         logger.debug("FTPS transfer error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, dl_err)
@@ -202,13 +213,12 @@ def _download_3mf_sync(
                         if len(parts) < 9 or parts[0].startswith("d"):
                             continue
                         fname = parts[8].strip()
-                        if not fname.lower().endswith(".3mf"):
+                        if not fname.lower().endswith(".3mf") or any(ch in fname for ch in ("\r", "\n", "\x00", "/")):
                             continue
                         fl = fname.lower()
                         if any(st in fl for st in stems if st):
                             remote_path = f"{directory.rstrip('/')}/{fname}"
-                            safe_local = fname.replace("/", "_").replace("\\", "_")
-                            local_path = dest_dir / safe_local
+                            local_path = dest_dir / _safe_local_filename(fname)
                             try:
                                 with local_path.open("wb") as wf:
                                     ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)

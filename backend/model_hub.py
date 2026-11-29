@@ -5,21 +5,24 @@ MakerWorld / Printables / Thangs / MyMiniFactory / GitHub+NASA / Smithsonian 3D 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
+import os
 import random
 import re
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus, unquote, urlparse
+from urllib.parse import quote, quote_plus, unquote, urljoin, urlparse
 
 import httpx
 
 from .bambu_cloud import color_distance, hex6
 from .bambu_studio import launch_bambu_studio_smart_plate
-from .db import DOWNLOADS_DIR, TEMP_DIR, ensure_dirs, get_db
+from .db import ensure_dirs, get_data_dir, get_db
 from .mesh_engine import SUPPORTED_3D_EXTS, ingest_3d_file_or_zip
 
 logger = logging.getLogger(__name__)
@@ -479,7 +482,7 @@ async def _enrich_makerworld_items_meta(items: list[dict[str, Any]], token: str 
     for it in items:
         ck = f"mw:{it['id']}"
         c_row = cached_map.get(ck)
-        if c_row is not None:
+        if c_row is not None and float(c_row.get("weight_g") or 0.0) > 0:
             it["weight_g"] = round(float(c_row.get("weight_g") or 0.0), 1)
             it["duration_sec"] = int(c_row.get("duration_sec") or 0)
             it["has_3mf"] = bool(c_row.get("has_3mf"))
@@ -490,7 +493,7 @@ async def _enrich_makerworld_items_meta(items: list[dict[str, Any]], token: str 
         elif float(it.get("weight_g") or 0.0) <= 0:
             uncached.append(it)
 
-    to_fetch = uncached[:10]
+    to_fetch = uncached[:14]
     if not to_fetch:
         return
 
@@ -511,9 +514,8 @@ async def _enrich_makerworld_items_meta(items: list[dict[str, Any]], token: str 
                     d = resp.json()
                     insts = d.get("instances") or []
                     if not insts:
-                        new_cache_rows.append((f"mw:{did}", 0.0, 0, "[]", 0))
                         return
-                    inst0 = insts[0]
+                    inst0 = next((ix for ix in insts if float(ix.get("weight") or 0.0) > 0), insts[0])
                     wg = round(float(inst0.get("weight") or 0.0), 1)
                     dsec = int(float(inst0.get("prediction") or 0))
                     fils = [
@@ -524,6 +526,10 @@ async def _enrich_makerworld_items_meta(items: list[dict[str, Any]], token: str 
                         }
                         for f in (inst0.get("instanceFilaments") or [])
                     ]
+                    if wg <= 0 and fils:
+                        wg = round(sum(float(f["grams"]) for f in fils), 1)
+                    if wg <= 0:
+                        return
                     card["weight_g"] = wg
                     card["duration_sec"] = dsec
                     card["has_3mf"] = True
@@ -1062,7 +1068,7 @@ async def _search_nasa_3d_resources(query: str, limit: int = 8) -> list[dict[str
         p_str = str(node.get("path") or "")
         p_low = p_str.lower()
         if any(term in p_low for term in search_terms):
-            enc = "/".join(quote_plus(seg) for seg in p_str.split("/"))
+            enc = "/".join(quote(seg, safe="") for seg in p_str.split("/"))
             raw_url = f"https://raw.githubusercontent.com/nasa/NASA-3D-Resources/master/{enc}"
             fname = Path(p_str).name
             pretty = Path(p_str).stem.replace("_", " ").replace("-", " ")
@@ -1277,6 +1283,23 @@ def _sync_unified_model_card_fields(item: dict[str, Any]) -> None:
     item["enough_filament"] = item.get("spool_match_status") != "insufficient"
 
 
+_MODEL_PA_FAMILY = {"NYLON", "PA", "PA6", "PA12", "PAHT", "PA-CF", "PA6-CF", "PA12-CF", "PAHT-CF", "PA6-GF"}
+
+
+def _model_materials_compatible(req_mat: str, spool_mat: str) -> bool:
+    a = (req_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
+    b = (spool_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if a in _MODEL_PA_FAMILY and b in _MODEL_PA_FAMILY:
+        return True
+    if a.startswith(f"{b}-") or a.startswith(f"{b}+") or b.startswith(f"{a}-") or b.startswith(f"{a}+"):
+        return True
+    return False
+
+
 def match_model_against_spools(
     item: dict[str, Any],
     spools: list[dict[str, Any]],
@@ -1299,10 +1322,11 @@ def match_model_against_spools(
         _sync_unified_model_card_fields(item)
         return
 
-    if not spools:
+    active_spools = [sp for sp in spools if not sp.get("archived")]
+    if not active_spools:
         en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
         fil_pln = round((wg / 1000.0) * default_cost_kg, 2) if wg > 0 else 0.0
-        item["spool_match_status"] = "insufficient" if wg > 0 else "unknown"
+        item["spool_match_status"] = "insufficient" if (wg > 0 or fils) else "unknown"
         item["estimated_cost_pln"] = round(fil_pln + en_pln, 2)
         item["matched_spool_label"] = ""
         _sync_unified_model_card_fields(item)
@@ -1313,14 +1337,20 @@ def match_model_against_spools(
         all_color_close = True
         fil_cost = 0.0
         primary_label = ""
+        allocated_by_spool: dict[int, float] = {}
+
+        def _avail(sp: dict[str, Any]) -> float:
+            base_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
+            return max(0.0, base_av - allocated_by_spool.get(int(sp["id"]), 0.0))
+
         for f in fils:
-            fg = float(f.get("grams") or 0.0)
-            want_mat = str(f.get("type") or "PLA").upper().split()[0]
+            fg = max(0.0, float(f.get("grams") or 0.0))
+            want_mat = str(f.get("type") or "PLA").strip()
             want_col = str(f.get("color") or "")
             mat_spools = [
-                sp for sp in spools
-                if (sp.get("material") or "").upper().split()[0] == want_mat
-                and float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0)) >= max(1.0, fg)
+                sp for sp in active_spools
+                if _model_materials_compatible(want_mat, str(sp.get("material") or ""))
+                and _avail(sp) >= (fg if fg > 0 else 1.0)
             ]
             if not mat_spools:
                 all_enough = False
@@ -1329,17 +1359,21 @@ def match_model_against_spools(
             best_sp = min(
                 mat_spools,
                 key=lambda sp: (
-                    color_distance(sp.get("hex") or "#FFFFFF", want_col) if want_col else 0.0
-                ) - (12.0 if sp.get("assigned_slots") else 0.0),
+                    (color_distance(sp.get("hex") or sp.get("rgba") or "#FFFFFF", want_col) if want_col else 0.0)
+                    - (12.0 if sp.get("assigned_slots") else 0.0),
+                    -_avail(sp),
+                ),
             )
-            dist = color_distance(best_sp.get("hex") or "#FFFFFF", want_col) if want_col else 0.0
+            avail_before = _avail(best_sp)
+            if fg > 0:
+                allocated_by_spool[int(best_sp["id"])] = allocated_by_spool.get(int(best_sp["id"]), 0.0) + fg
+            dist = color_distance(best_sp.get("hex") or best_sp.get("rgba") or "#FFFFFF", want_col) if want_col else 0.0
             if want_col and dist > 85.0:
                 all_color_close = False
-            rate = float(best_sp.get("effective_cost_per_kg") or default_cost_kg)
+            rate = float(best_sp.get("effective_cost_per_kg") or best_sp.get("cost_per_kg") or default_cost_kg)
             fil_cost += (fg / 1000.0) * rate
             if not primary_label:
-                avail = float(best_sp.get("free_after_queue_g", best_sp.get("remaining_g") or 0.0))
-                primary_label = f"{best_sp['brand']} {best_sp['material']} {best_sp['color_name']} ({avail:.0f}g)".strip()
+                primary_label = f"{best_sp.get('brand', '')} {best_sp.get('material', '')} {best_sp.get('color_name', '')} ({avail_before:.0f}g)".strip()
 
         en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
         item["estimated_cost_pln"] = round(fil_cost + en_pln, 2)
@@ -1350,10 +1384,12 @@ def match_model_against_spools(
         _sync_unified_model_card_fields(item)
         return
 
-    # Single weight_g known without explicit color requirement (e.g. Printables)
+    # Single weight_g known without explicit color requirement (e.g. Printables / local library)
+    req_single_mat = str(item.get("filament_type") or item.get("material") or "").strip()
     suff_spools = [
-        sp for sp in spools
+        sp for sp in active_spools
         if float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0)) >= wg
+        and (not req_single_mat or _model_materials_compatible(req_single_mat, str(sp.get("material") or "")))
     ]
     if not suff_spools:
         en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
@@ -1369,15 +1405,15 @@ def match_model_against_spools(
         key=lambda sp: (
             0 if sp.get("assigned_slots") else 1,
             0 if (sp.get("material") or "").upper() == "PLA" else 1,
-            -float(sp.get("remaining_g") or 0.0),
+            -float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0)),
         ),
     )[0]
-    rate = float(best_sp.get("effective_cost_per_kg") or default_cost_kg)
+    rate = float(best_sp.get("effective_cost_per_kg") or best_sp.get("cost_per_kg") or default_cost_kg)
     en_pln = round(((dsec / 3600.0) * (avg_watts / 1000.0)) * energy_rate_kwh, 2) if dsec > 0 else 0.0
     avail = float(best_sp.get("free_after_queue_g", best_sp.get("remaining_g") or 0.0))
     item["spool_match_status"] = "ready"
     item["estimated_cost_pln"] = round((wg / 1000.0) * rate + en_pln, 2)
-    item["matched_spool_label"] = f"{best_sp['brand']} {best_sp['material']} {best_sp['color_name']} ({avail:.0f}g)".strip()
+    item["matched_spool_label"] = f"{best_sp.get('brand', '')} {best_sp.get('material', '')} {best_sp.get('color_name', '')} ({avail:.0f}g)".strip()
     _sync_unified_model_card_fields(item)
 
 
@@ -2099,11 +2135,17 @@ async def search_all_3d_platforms(
                         merged_list.append(item)
             by_plat[plat] = merged_list
         if "makerworld" in by_plat and by_plat["makerworld"]:
-            await _enrich_makerworld_items_meta(by_plat["makerworld"][:12], bambu_token)
+            unenriched_mw = [it for it in by_plat["makerworld"] if not it.get("weight_g")][:14]
+            if unenriched_mw:
+                await _enrich_makerworld_items_meta(unenriched_mw, bambu_token)
     else:
         by_plat = await _run_engines_for_single_query(
             primary_q, enabled_platforms, bambu_token, page, per_source, engine_sort, only_3mf, thingiverse_token, enrich_mw=True
         )
+        if "makerworld" in by_plat and by_plat["makerworld"]:
+            unenriched_mw = [it for it in by_plat["makerworld"] if not it.get("weight_g")][:14]
+            if unenriched_mw:
+                await _enrich_makerworld_items_meta(unenriched_mw, bambu_token)
 
     spools_list = spools or []
     selected_sp = next((s for s in spools_list if int(s["id"]) == int(spool_id)), None) if spool_id else None
@@ -2231,6 +2273,34 @@ async def search_all_3d_platforms(
     }
 
 
+def _disambiguate_download_dest(directory: Path, filename: str, payload: bytes) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    candidate = directory / filename
+    if not candidate.exists():
+        return candidate
+
+    incoming_hash = hashlib.sha256(payload).hexdigest()
+    if candidate.is_file() and hashlib.sha256(candidate.read_bytes()).hexdigest() == incoming_hash:
+        return candidate
+
+    low = filename.lower()
+    if low.endswith(".gcode.3mf"):
+        stem = filename[:-10]
+        ext = filename[-10:]
+    else:
+        p = Path(filename)
+        stem = p.stem
+        ext = p.suffix
+
+    for idx in range(2, 10000):
+        alt = directory / f"{stem}_{idx}{ext}"
+        if not alt.exists():
+            return alt
+        if alt.is_file() and hashlib.sha256(alt.read_bytes()).hexdigest() == incoming_hash:
+            return alt
+    return directory / f"{stem}_{time.time_ns()}{ext}"
+
+
 async def inspect_makerworld_design(
     design_id: str | int,
     token: str | None,
@@ -2245,6 +2315,7 @@ async def inspect_makerworld_design(
         resp.raise_for_status()
         d = resp.json()
 
+    active_spools = [sp for sp in spools if not sp.get("archived")]
     profiles: list[dict[str, Any]] = []
     for inst in (d.get("instances") or [])[:12]:
         iid = inst.get("id")
@@ -2253,33 +2324,48 @@ async def inspect_makerworld_design(
         fils = inst.get("instanceFilaments") or []
 
         slot_checks = []
+        allocated_by_spool: dict[int, float] = {}
         fil_cost = 0.0
         all_ok = True
         any_wet = False
 
+        def _avail_g(sp: dict[str, Any]) -> float:
+            raw_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
+            return max(0.0, raw_av - allocated_by_spool.get(int(sp["id"]), 0.0))
+
         for f in fils:
-            fg = float(f.get("usedG") or 0.0)
+            fg = max(0.0, float(f.get("usedG") or 0.0))
             ftype = (f.get("type") or "PLA").strip()
             fcol = hex6(f.get("color") or "#00AE42")
 
-            best_sp = None
-            best_score = 9999.0
-            for sp in spools:
-                mat_pen = 0.0 if sp["material"].upper() == ftype.upper().split()[0] else 220.0
-                score = mat_pen + color_distance(sp["hex"], fcol) - (15.0 if sp.get("assigned_slots") else 0.0)
-                if score < best_score:
-                    best_score = score
-                    best_sp = sp
+            compat_spools = [
+                sp for sp in active_spools
+                if _model_materials_compatible(ftype, str(sp.get("material") or ""))
+            ]
+            best_sp: dict[str, Any] | None = None
+            if compat_spools:
+                best_sp = min(
+                    compat_spools,
+                    key=lambda sp: (
+                        0 if _avail_g(sp) >= fg else 1,
+                        color_distance(sp.get("hex") or sp.get("rgba") or "#FFFFFF", fcol)
+                        - (15.0 if sp.get("assigned_slots") else 0.0),
+                        -_avail_g(sp),
+                    ),
+                )
 
-            rate = float(best_sp["effective_cost_per_kg"]) if best_sp else default_cost_kg
+            rate = float(best_sp.get("effective_cost_per_kg") or best_sp.get("cost_per_kg") or default_cost_kg) if best_sp else default_cost_kg
             scost = round((fg / 1000.0) * rate, 2)
             fil_cost = round(fil_cost + scost, 2)
-            avail_g = float(best_sp.get("free_after_queue_g", best_sp["remaining_g"])) if best_sp else 0.0
-            enough = bool(best_sp and avail_g >= fg)
-            is_wet = bool(best_sp and (best_sp.get("drying") or {}).get("is_due"))
+            avail_g = _avail_g(best_sp) if best_sp else 0.0
+            enough = bool(best_sp is not None and avail_g >= fg)
+            if best_sp is not None and fg > 0:
+                allocated_by_spool[int(best_sp["id"])] = allocated_by_spool.get(int(best_sp["id"]), 0.0) + min(avail_g, fg)
+            drying_meta = (best_sp.get("drying") or {}) if best_sp else {}
+            is_wet = bool(best_sp and (drying_meta.get("is_due") or drying_meta.get("needs_drying")))
             if is_wet:
                 any_wet = True
-            if not enough and fg > 0:
+            if best_sp is None or (not enough and fg > 0):
                 all_ok = False
             slot_checks.append(
                 {
@@ -2287,7 +2373,7 @@ async def inspect_makerworld_design(
                     "color": fcol,
                     "grams": fg,
                     "matched_spool_id": best_sp["id"] if best_sp else None,
-                    "matched_spool": f"{best_sp['material']} {best_sp['color_name']} (wolne: {avail_g:.0f}g)"
+                    "matched_spool": f"{best_sp.get('material', '')} {best_sp.get('color_name', '')} (wolne: {avail_g:.0f}g)".strip()
                     if best_sp
                     else "Brak pasującej szpuli",
                     "enough": enough,
@@ -2297,6 +2383,12 @@ async def inspect_makerworld_design(
 
         if not fils and weight_g > 0:
             fil_cost = round((weight_g / 1000.0) * default_cost_kg, 2)
+            has_any_suff = any(
+                float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0)) >= weight_g
+                for sp in active_spools
+            )
+            if not has_any_suff:
+                all_ok = False
 
         en_kwh = round((pred_sec / 3600.0) * (avg_watts / 1000.0), 3) if pred_sec > 0 else 0.0
         en_pln = round(en_kwh * energy_rate_kwh, 2)
@@ -2340,6 +2432,7 @@ async def download_and_open_makerworld_instance(
     if not token:
         return {"ok": False, "error": "Zaloguj konto Bambu Cloud, aby pobierać profile .3mf bezpośrednio z MakerWorld."}
     ensure_dirs()
+    downloads_dir = get_data_dir() / "downloads"
     url = f"https://api.bambulab.com/v1/design-service/instance/{instance_id}/f3mf"
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
         r = await client.get(url, params={"type": "download"}, headers=_bambu_headers(token))
@@ -2355,7 +2448,8 @@ async def download_and_open_makerworld_instance(
 
         file_resp = await client.get(dl_url)
         file_resp.raise_for_status()
-        dest = DOWNLOADS_DIR / fname
+        dest = _disambiguate_download_dest(downloads_dir, fname, file_resp.content)
+        fname = dest.name
         dest.write_bytes(file_resp.content)
 
     ingested = ingest_3d_file_or_zip(
@@ -2445,6 +2539,7 @@ async def download_and_open_printables_file(
     active_spools: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     ensure_dirs()
+    downloads_dir = get_data_dir() / "downloads"
     gql = {
         "query": """
         mutation GetLink($id: ID!, $modelId: ID!) {
@@ -2468,9 +2563,10 @@ async def download_and_open_printables_file(
             return {"ok": False, "error": "Printables nie zwrócił bezpośredniego linku pobierania."}
 
         safe_name = Path(filename or f"printables_{file_id}.stl").name
-        dest = DOWNLOADS_DIR / safe_name
         fr = await client.get(dl_url)
         fr.raise_for_status()
+        dest = _disambiguate_download_dest(downloads_dir, safe_name, fr.content)
+        safe_name = dest.name
         dest.write_bytes(fr.content)
 
     ingested = ingest_3d_file_or_zip(
@@ -2537,7 +2633,7 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
             p_str = node.get("path") or ""
             ext = Path(p_str).suffix.lower()
             if ext in SUPPORTED_3D_EXTS:
-                encoded_path = "/".join(quote_plus(seg) for seg in p_str.split("/"))
+                encoded_path = "/".join(quote(seg, safe="") for seg in p_str.split("/"))
                 files.append(
                     {
                         "name": p_str,
@@ -2596,6 +2692,7 @@ def _is_safe_public_http_url(raw_url: str) -> tuple[bool, str]:
                         or ip_r.is_link_local
                         or ip_r.is_multicast
                         or ip_r.is_unspecified
+                        or ip_r.is_reserved
                     ):
                         return False, "Domena wskazuje na adres wewnętrzny / lokalny (ochrona SSRF)."
         except Exception:
@@ -2616,6 +2713,12 @@ async def download_direct_3d_url(
     saves into `model_library`, and optionally launches on a Smart Plate in Bambu Studio!
     """
     ensure_dirs()
+    data_dir = get_data_dir()
+    downloads_dir = data_dir / "downloads"
+    temp_dir = data_dir / "temp"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
     clean_url = (url or "").strip()
     ok_url, url_err = _is_safe_public_http_url(clean_url)
     if not ok_url:
@@ -2623,7 +2726,8 @@ async def download_direct_3d_url(
 
     gh_blob = re.match(r"^https?://github\.com/([^/]+/[^/]+)/blob/(.+)$", clean_url, re.IGNORECASE)
     if gh_blob:
-        clean_url = f"https://raw.githubusercontent.com/{gh_blob.group(1)}/{gh_blob.group(2)}"
+        enc_blob_rest = "/".join(quote(unquote(seg), safe="") for seg in gh_blob.group(2).split("/"))
+        clean_url = f"https://raw.githubusercontent.com/{gh_blob.group(1)}/{enc_blob_rest}"
 
     parsed_u = urlparse(clean_url)
     guessed_name = Path(unquote(parsed_u.path)).name or filename_hint or "model_pobrany.stl"
@@ -2634,33 +2738,68 @@ async def download_direct_3d_url(
         "Accept": "*/*",
     }
     max_dl_bytes = 150 * 1024 * 1024
+    max_redirects = 5
+    current_url = clean_url
+    resp_content_type = ""
+    content = b""
+
     try:
-        async with httpx.AsyncClient(timeout=40.0, follow_redirects=True, headers=headers) as client:
-            async with client.stream("GET", clean_url) as resp:
-                ok_fin, fin_err = _is_safe_public_http_url(str(resp.url))
-                if not ok_fin:
-                    return {"ok": False, "error": fin_err}
-                resp.raise_for_status()
-                cd = resp.headers.get("content-disposition") or ""
-                m_cd = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', cd, re.IGNORECASE)
-                if m_cd:
-                    cand_cd = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(unquote(m_cd.group(1).strip())).name).lstrip(".")
-                    if cand_cd:
-                        safe_name = cand_cd
-                chunks: list[bytes] = []
-                total_read = 0
-                async for chunk in resp.aiter_bytes(65536):
-                    total_read += len(chunk)
-                    if total_read > max_dl_bytes:
-                        return {"ok": False, "error": "Przekroczono maksymalny dozwolony rozmiar pobieranego pliku (150 MB)."}
-                    chunks.append(chunk)
-                content = b"".join(chunks)
+        async with httpx.AsyncClient(timeout=40.0, follow_redirects=False, headers=headers) as client:
+            for hop in range(max_redirects + 1):
+                ok_hop, hop_err = _is_safe_public_http_url(current_url)
+                if not ok_hop:
+                    return {"ok": False, "error": hop_err}
+                async with client.stream("GET", current_url) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = (resp.headers.get("location") or "").strip()
+                        if not loc:
+                            return {"ok": False, "error": "Serwer zwrócił przekierowanie bez nagłówka Location."}
+                        if hop >= max_redirects:
+                            return {"ok": False, "error": "Zbyt wiele przekierowań HTTP (limit: 5)."}
+                        next_url = urljoin(str(resp.url), loc)
+                        ok_next, next_err = _is_safe_public_http_url(next_url)
+                        if not ok_next:
+                            return {"ok": False, "error": next_err}
+                        current_url = next_url
+                        continue
+
+                    resp.raise_for_status()
+                    resp_content_type = (resp.headers.get("content-type") or "").lower()
+                    cd = resp.headers.get("content-disposition") or ""
+                    m_cd = re.search(r'filename\*?=(?:UTF-8\'\')?["\']?([^"\';]+)', cd, re.IGNORECASE)
+                    if m_cd:
+                        cand_cd = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(unquote(m_cd.group(1).strip())).name).lstrip(".")
+                        if cand_cd:
+                            safe_name = cand_cd
+                    chunks: list[bytes] = []
+                    total_read = 0
+                    async for chunk in resp.aiter_bytes(65536):
+                        total_read += len(chunk)
+                        if total_read > max_dl_bytes:
+                            return {"ok": False, "error": "Przekroczono maksymalny dozwolony rozmiar pobieranego pliku (150 MB)."}
+                        chunks.append(chunk)
+                    content = b"".join(chunks)
+                    break
     except Exception as exc:
         return {"ok": False, "error": f"Nie udało się pobrać pliku z podanego adresu URL: {exc}"}
 
+    if not content:
+        return {"ok": False, "error": "Pobrany plik jest pusty (0 bajtów)."}
+
+    head_sample = content[:512].lstrip().lower()
+    if (
+        "text/html" in resp_content_type
+        or "application/xhtml+xml" in resp_content_type
+        or head_sample.startswith((b"<!doctype html", b"<html", b'<?xml version="1.0"?><!doctype html'))
+    ):
+        return {
+            "ok": False,
+            "error": "Podany adres URL zwraca stronę HTML zamiast bezpośredniego pliku modelu 3D (.stl / .3mf / .step / .obj / .zip).",
+        }
+
     if Path(safe_name).suffix.lower() not in (SUPPORTED_3D_EXTS | {".zip"}):
         if content[:2] == b"PK":
-            tmp_probe = TEMP_DIR / "probe_pkg.zip"
+            tmp_probe = temp_dir / f"probe_pkg_{os.getpid()}_{time.time_ns()}.zip"
             tmp_probe.write_bytes(content)
             import zipfile as zf_mod
 
@@ -2675,7 +2814,8 @@ async def download_direct_3d_url(
         else:
             safe_name += ".stl"
 
-    dest = DOWNLOADS_DIR / safe_name
+    dest = _disambiguate_download_dest(downloads_dir, safe_name, content)
+    safe_name = dest.name
     dest.write_bytes(content)
 
     ingested = ingest_3d_file_or_zip(
@@ -2715,69 +2855,72 @@ async def import_from_any_3d_url(
     """Universal 1-Click URL Importer:
     Automatically detects MakerWorld, Printables, GitHub repo/blob, Smithsonian CC0, or direct .stl/.3mf/.step/.obj/.zip URLs!
     """
-    u = url.strip()
+    u = (url or "").strip()
     if not u:
         return {"ok": False, "error": "Wklej adres URL modelu 3D."}
 
-    # 1. MakerWorld Design URL
-    mw = re.search(r"makerworld\.com/(?:[a-z-]+/)?models/(\d+)", u, re.IGNORECASE)
-    if mw:
-        design_id = mw.group(1)
-        info = await inspect_makerworld_design(design_id, bambu_token, active_spools)
-        profs = info.get("profiles") or []
-        if not profs:
-            return {"ok": False, "error": "Ten model MakerWorld nie zawiera profilu .3mf — otwórz stronę i pobierz surowe STL."}
-        return await download_and_open_makerworld_instance(
-            profs[0]["instance_id"],
-            bambu_token,
-            open_studio=open_studio,
-            active_spools=active_spools,
-            design_title=info.get("title") or "",
-        )
+    try:
+        # 1. MakerWorld Design URL
+        mw = re.search(r"makerworld\.com/(?:[a-z-]+/)?models/(\d+)", u, re.IGNORECASE)
+        if mw:
+            design_id = mw.group(1)
+            info = await inspect_makerworld_design(design_id, bambu_token, active_spools)
+            profs = info.get("profiles") or []
+            if not profs:
+                return {"ok": False, "error": "Ten model MakerWorld nie zawiera profilu .3mf — otwórz stronę i pobierz surowe STL."}
+            return await download_and_open_makerworld_instance(
+                profs[0]["instance_id"],
+                bambu_token,
+                open_studio=open_studio,
+                active_spools=active_spools,
+                design_title=info.get("title") or "",
+            )
 
-    # 2. Printables Model URL
-    pr = re.search(r"printables\.com/model/(\d+)", u, re.IGNORECASE)
-    if pr:
-        pid = pr.group(1)
-        info = await inspect_printables_model(pid)
-        files = info.get("files") or []
-        if not files:
-            return {"ok": False, "error": "Nie znaleziono plików .stl/.3mf w tym modelu Printables."}
-        chosen = next((f for f in files if f["name"].lower().endswith(".3mf")), files[0])
-        return await download_and_open_printables_file(
-            pid,
-            chosen["file_id"],
-            chosen["name"],
-            open_studio=open_studio,
-            inject_spools=inject_spools,
-            active_spools=active_spools,
-        )
+        # 2. Printables Model URL
+        pr = re.search(r"printables\.com/model/(\d+)", u, re.IGNORECASE)
+        if pr:
+            pid = pr.group(1)
+            info = await inspect_printables_model(pid)
+            files = info.get("files") or []
+            if not files:
+                return {"ok": False, "error": "Nie znaleziono plików .stl/.3mf w tym modelu Printables."}
+            chosen = next((f for f in files if f["name"].lower().endswith(".3mf")), files[0])
+            return await download_and_open_printables_file(
+                pid,
+                chosen["file_id"],
+                chosen["name"],
+                open_studio=open_studio,
+                inject_spools=inject_spools,
+                active_spools=active_spools,
+            )
 
-    # 3. GitHub Repository Root URL
-    gh_repo = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?(?:\?.*|#.*)?$", u, re.IGNORECASE)
-    if gh_repo:
-        info = await inspect_github_3d_repo(gh_repo.group(1))
-        files = info.get("files") or []
-        if not files:
-            return {"ok": False, "error": "W tym repozytorium GitHub nie znaleziono plików .stl / .3mf / .step."}
-        chosen = next((f for f in files if f["filename"].lower().endswith(".3mf")), files[0])
+        # 3. GitHub Repository Root URL
+        gh_repo = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?(?:\?.*|#.*)?$", u, re.IGNORECASE)
+        if gh_repo:
+            info = await inspect_github_3d_repo(gh_repo.group(1))
+            files = info.get("files") or []
+            if not files:
+                return {"ok": False, "error": "W tym repozytorium GitHub nie znaleziono plików .stl / .3mf / .step."}
+            chosen = next((f for f in files if f["filename"].lower().endswith(".3mf")), files[0])
+            return await download_direct_3d_url(
+                chosen["download_url"],
+                filename_hint=chosen["filename"],
+                platform="github",
+                source_page=u,
+                open_studio=open_studio,
+                inject_spools=inject_spools,
+                active_spools=active_spools,
+            )
+
+        # 4. Direct .stl / .3mf / .step / .obj / .zip link (including Smithsonian CC0 & GitHub blob/release links!)
+        plat = "smithsonian" if "si.edu" in u.lower() else ("github" if "github" in u.lower() else "url")
         return await download_direct_3d_url(
-            chosen["download_url"],
-            filename_hint=chosen["filename"],
-            platform="github",
+            u,
+            platform=plat,
             source_page=u,
             open_studio=open_studio,
             inject_spools=inject_spools,
             active_spools=active_spools,
         )
-
-    # 4. Direct .stl / .3mf / .step / .obj / .zip link (including Smithsonian CC0 & GitHub blob/release links!)
-    plat = "smithsonian" if "si.edu" in u.lower() else ("github" if "github" in u.lower() else "url")
-    return await download_direct_3d_url(
-        u,
-        platform=plat,
-        source_page=u,
-        open_studio=open_studio,
-        inject_spools=inject_spools,
-        active_spools=active_spools,
-    )
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"ok": False, "error": f"Nie udało się pobrać modelu z podanego adresu URL: {exc}"}

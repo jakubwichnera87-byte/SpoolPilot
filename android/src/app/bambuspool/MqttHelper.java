@@ -30,7 +30,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
@@ -257,12 +259,24 @@ public final class MqttHelper {
         boolean isLocalOrVpn = isDirectOverlayOrLanHost(host);
         String targetIp = host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$") ? host : resolveHostSmart(ctx, host, false);
         Network bestNet = isLocalOrVpn ? null : findBestValidatedInternetNetwork(ctx);
-        Socket raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
-        raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
-        SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
-        ssl.setSoTimeout(40000);
-        ssl.startHandshake();
-        return ssl;
+        Socket raw = null;
+        SSLSocket ssl = null;
+        try {
+            raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
+            raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
+            ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+            ssl.setSoTimeout(40000);
+            ssl.startHandshake();
+            return ssl;
+        } catch (Exception e) {
+            if (ssl != null) {
+                try { ssl.close(); } catch (Exception ignored) {}
+            }
+            if (raw != null) {
+                try { raw.close(); } catch (Exception ignored) {}
+            }
+            throw e;
+        }
     }
 
     public static SSLSocket connectTlsWithSni(String host, int port, int timeoutMs) throws Exception {
@@ -281,15 +295,20 @@ public final class MqttHelper {
         int port = url.getPort() > 0 ? url.getPort() : 443;
         String resolvedIp = resolveHostSmart(ctx, host, forceDoh);
 
-        SSLSocketFactory factory = buildPermissiveSslFactory();
+        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
         Network bestNet = findBestValidatedInternetNetwork(ctx);
-        Socket raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
-        raw.connect(new InetSocketAddress(resolvedIp, port), 8000);
-        SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
-        ssl.setSoTimeout(16000);
-        ssl.startHandshake();
-
+        Socket raw = null;
+        SSLSocket ssl = null;
         try {
+            raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
+            raw.connect(new InetSocketAddress(resolvedIp, port), 8000);
+            ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+            ssl.setSoTimeout(16000);
+            ssl.startHandshake();
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
+                throw new SSLHandshakeException("Hostname verification failed for " + host);
+            }
+
             String pathAndQuery = url.getFile();
             if (pathAndQuery == null || pathAndQuery.isEmpty()) pathAndQuery = "/";
             byte[] bodyBytes = (bodyJson != null && !bodyJson.isEmpty())
@@ -299,12 +318,19 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.0\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.2\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
             if (bearerToken != null && !bearerToken.isEmpty()) {
-                req.append("Authorization: Bearer ").append(bearerToken).append("\r\n");
+                if (bearerToken.regionMatches(true, 0, "X-Api-Key:", 0, 10)) {
+                    String apiKeyVal = bearerToken.substring(10).trim();
+                    if (!apiKeyVal.isEmpty()) {
+                        req.append("X-Api-Key: ").append(apiKeyVal).append("\r\n");
+                    }
+                } else {
+                    req.append("Authorization: Bearer ").append(bearerToken).append("\r\n");
+                }
             }
             if (bodyBytes.length > 0) {
                 req.append("Content-Type: application/json; charset=utf-8\r\n");
@@ -362,7 +388,12 @@ public final class MqttHelper {
             }
             return new HttpsRawResult(statusCode, new String(bos.toByteArray(), StandardCharsets.UTF_8));
         } finally {
-            try { ssl.close(); } catch (Exception ignored) {}
+            if (ssl != null) {
+                try { ssl.close(); } catch (Exception ignored) {}
+            }
+            if (raw != null) {
+                try { raw.close(); } catch (Exception ignored) {}
+            }
         }
     }
 
@@ -533,27 +564,45 @@ public final class MqttHelper {
         }
     }
 
+    private static final Object LIVE_LOCK = new Object();
+
     public static void saveLiveSnapshot(Context ctx, JSONObject snap) {
-        try {
-            File dst = new File(ctx.getFilesDir(), "bambuspool_live_cache.json");
-            FileOutputStream fos = new FileOutputStream(dst);
-            fos.write(snap.toString().getBytes(StandardCharsets.UTF_8));
-            fos.flush();
-            fos.close();
-        } catch (Exception ignored) {}
+        if (ctx == null || snap == null) return;
+        synchronized (LIVE_LOCK) {
+            try {
+                File tmp = new File(ctx.getFilesDir(), "bambuspool_live_cache.tmp");
+                File dst = new File(ctx.getFilesDir(), "bambuspool_live_cache.json");
+                byte[] bytes = snap.toString().getBytes(StandardCharsets.UTF_8);
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                if (!tmp.renameTo(dst)) {
+                    try (FileOutputStream fos2 = new FileOutputStream(dst)) {
+                        fos2.write(bytes);
+                        fos2.flush();
+                    }
+                    tmp.delete();
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     public static JSONObject loadLiveSnapshot(Context ctx) {
-        try {
-            File dst = new File(ctx.getFilesDir(), "bambuspool_live_cache.json");
-            if (dst.exists() && dst.length() > 2) {
-                FileInputStream fis = new FileInputStream(dst);
-                byte[] data = new byte[(int) dst.length()];
-                int r = fis.read(data);
-                fis.close();
-                if (r > 0) return new JSONObject(new String(data, 0, r, StandardCharsets.UTF_8));
-            }
-        } catch (Exception ignored) {}
-        return new JSONObject();
+        if (ctx == null) return new JSONObject();
+        synchronized (LIVE_LOCK) {
+            try {
+                File dst = new File(ctx.getFilesDir(), "bambuspool_live_cache.json");
+                if (dst.exists() && dst.length() > 2) {
+                    try (FileInputStream fis = new FileInputStream(dst)) {
+                        String content = readStreamUtf8(fis);
+                        if (!content.isEmpty()) {
+                            return new JSONObject(content);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return new JSONObject();
+        }
     }
 }

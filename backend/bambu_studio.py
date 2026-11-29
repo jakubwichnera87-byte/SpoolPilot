@@ -17,45 +17,69 @@ import logging
 import math
 import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .bambu_cloud import color_distance, hex6
-from .db import DOWNLOADS_DIR, LIBRARY_DIR, TEMP_DIR, THUMBNAILS_DIR, ensure_dirs
+from .db import ensure_dirs, get_data_dir
 from .mesh_engine import SUPPORTED_3D_EXTS, build_smart_studio_3mf
 from .threemf import parse_3mf_file
 
 logger = logging.getLogger(__name__)
 
+_PROJECT_CACHE_MAX = 128
 _project_cache: dict[tuple[str, float], dict[str, Any]] = {}
 _sys_filament_index_cache: dict[str, dict[str, Any]] | None = None
 STUDIO_OPEN_EXTS = {".3mf", ".stl", ".step", ".stp", ".obj", ".amf", ".svg"}
 
 
 def find_bambu_studio_exe() -> Path | None:
-    candidates = [
+    candidates: list[Path] = [
         Path(r"C:\Program Files\Bambu Studio\bambu-studio.exe"),
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Bambu Studio" / "bambu-studio.exe",
-        Path(r"C:\Program Files (x86)\Bambu Studio\bambu-studio.exe"),
     ]
+    local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
+    if local_app:
+        candidates.append(Path(local_app) / "Programs" / "Bambu Studio" / "bambu-studio.exe")
+    candidates.extend(
+        [
+            Path(r"C:\Program Files (x86)\Bambu Studio\bambu-studio.exe"),
+            Path("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"),
+        ]
+    )
     for c in candidates:
         if c.is_file():
             return c
+    for wname in ("bambu-studio", "BambuStudio"):
+        found = shutil.which(wname)
+        if found:
+            return Path(found)
     return None
 
 
-def get_bambu_studio_appdata_dir() -> Path:
-    env_dir = os.environ.get("BAMBUSPOOL_STUDIO_APPDATA_DIR")
+def get_bambu_studio_appdata_dir() -> Path | None:
+    env_dir = (os.environ.get("BAMBUSPOOL_STUDIO_APPDATA_DIR") or "").strip()
     if env_dir:
         return Path(env_dir)
-    return Path(os.environ.get("APPDATA", "")) / "BambuStudio"
+    appdata = (os.environ.get("APPDATA") or "").strip()
+    if appdata:
+        return Path(appdata) / "BambuStudio"
+    if sys.platform == "darwin":
+        mac_dir = Path.home() / "Library" / "Application Support" / "BambuStudio"
+        return mac_dir if mac_dir.exists() else None
+    xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    linux_dir = (Path(xdg) if xdg else (Path.home() / ".config")) / "BambuStudio"
+    return linux_dir if linux_dir.exists() else None
 
 
 def _read_studio_conf(appdata_override: Path | None = None) -> dict[str, Any]:
     studio_root = appdata_override if appdata_override is not None else get_bambu_studio_appdata_dir()
+    if studio_root is None:
+        return {}
     conf_path = studio_root / "BambuStudio.conf"
     if not conf_path.is_file():
         return {}
@@ -96,15 +120,13 @@ def detect_bambu_studio_preset_version(appdata_override: Path | None = None) -> 
     _consider(conf.get("version"))
 
     # 2. Check `%APPDATA%\BambuStudio\system\BBL.json` and installed `resources\profiles\BBL.json`
-    bbl_candidates: list[Path] = [studio_root / "system" / "BBL.json"]
+    bbl_candidates: list[Path] = [studio_root / "system" / "BBL.json"] if studio_root is not None else []
     if appdata_override is None:
-        bbl_candidates.extend(
-            [
-                Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL.json"),
-                Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Bambu Studio" / "resources" / "profiles" / "BBL.json",
-                Path(r"C:\Program Files (x86)\Bambu Studio\resources\profiles\BBL.json"),
-            ]
-        )
+        bbl_candidates.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL.json"))
+        local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
+        if local_app:
+            bbl_candidates.append(Path(local_app) / "Programs" / "Bambu Studio" / "resources" / "profiles" / "BBL.json")
+        bbl_candidates.append(Path(r"C:\Program Files (x86)\Bambu Studio\resources\profiles\BBL.json"))
     for bbl_p in bbl_candidates:
         if bbl_p.is_file():
             try:
@@ -135,6 +157,23 @@ def _parse_flush_matrix(raw_matrix: str | None, colors_csv: str | None) -> list[
     return []
 
 
+_STUDIO_PA_FAMILY = {"NYLON", "PA", "PA6", "PA12", "PAHT", "PA-CF", "PA6-CF", "PA12-CF", "PAHT-CF", "PA6-GF"}
+
+
+def _studio_materials_compatible(req_mat: str, spool_mat: str) -> bool:
+    a = (req_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
+    b = (spool_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if a in _STUDIO_PA_FAMILY and b in _STUDIO_PA_FAMILY:
+        return True
+    if a.startswith(f"{b}-") or a.startswith(f"{b}+") or b.startswith(f"{a}-") or b.startswith(f"{a}+"):
+        return True
+    return False
+
+
 def inspect_3mf_with_spools(
     file_path: Path,
     spools: list[dict[str, Any]],
@@ -142,21 +181,26 @@ def inspect_3mf_with_spools(
     energy_rate_kwh: float = 1.15,
     avg_watts: float = 95.0,
     display_filename: str | None = None,
+    ephemeral: bool = False,
 ) -> dict[str, Any]:
     """Parse a .3mf file and match each required filament slot against user's spools + drying state."""
     ensure_dirs()
+    data_dir = get_data_dir()
     stat = file_path.stat()
+    is_ephemeral = ephemeral or file_path.name.startswith("upload_")
     cache_key = (str(file_path), round(stat.st_mtime, 2))
 
-    if cache_key in _project_cache:
+    if not is_ephemeral and cache_key in _project_cache:
         base = dict(_project_cache[cache_key])
     else:
         parsed = parse_3mf_file(file_path)
         thumb_url = None
-        if parsed.thumbnail_bytes:
+        if parsed.thumbnail_bytes and not is_ephemeral:
             h = hashlib.md5(str(file_path).encode("utf-8")).hexdigest()[:12]
             tname = f"bs_{h}.png"
-            tpath = THUMBNAILS_DIR / tname
+            thumbs_dir = data_dir / "thumbnails"
+            thumbs_dir.mkdir(parents=True, exist_ok=True)
+            tpath = thumbs_dir / tname
             if not tpath.is_file():
                 tpath.write_bytes(parsed.thumbnail_bytes)
             thumb_url = f"/thumbnails/{tname}"
@@ -185,39 +229,57 @@ def inspect_3mf_with_spools(
                 for s in parsed.slots
             ],
         }
-        _project_cache[cache_key] = dict(base)
+        if not is_ephemeral:
+            while len(_project_cache) >= _PROJECT_CACHE_MAX:
+                oldest_k = next(iter(_project_cache))
+                _project_cache.pop(oldest_k, None)
+            _project_cache[cache_key] = dict(base)
 
     slot_checks: list[dict[str, Any]] = []
+    allocated_by_spool: dict[int, float] = {}
     filament_cost_pln = 0.0
     all_sufficient = True
     any_drying_due = False
 
+    def _avail_g(sp: dict[str, Any]) -> float:
+        raw_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
+        return max(0.0, raw_av - allocated_by_spool.get(int(sp["id"]), 0.0))
+
     for rs in base["raw_slots"]:
-        wanted_mat = (rs["filament_type"] or "PLA").upper().split()[0]
+        wanted_mat = (rs["filament_type"] or "PLA").strip()
         wanted_col = rs["color_hex"]
-        best_sp = None
-        best_score = 9999.0
+        req_g = max(0.0, float(rs.get("used_g") or 0.0))
 
-        for sp in spools:
-            sp_mat = (sp.get("material") or "").upper()
-            mat_penalty = 0.0 if (sp_mat == wanted_mat or wanted_mat.startswith(sp_mat)) else 220.0
-            dist = color_distance(sp.get("hex") or "#FFFFFF", wanted_col)
-            ams_bonus = -15.0 if sp.get("assigned_slots") else 0.0
-            score = mat_penalty + dist + ams_bonus
-            if score < best_score:
-                best_score = score
-                best_sp = sp
+        compat_spools = [
+            sp for sp in spools
+            if not sp.get("archived") and _studio_materials_compatible(wanted_mat, str(sp.get("material") or ""))
+        ]
+        best_sp: dict[str, Any] | None = None
+        if compat_spools:
+            best_sp = min(
+                compat_spools,
+                key=lambda sp: (
+                    0 if _avail_g(sp) >= req_g else 1,
+                    color_distance(sp.get("hex") or sp.get("rgba") or "#FFFFFF", wanted_col)
+                    + (-15.0 if sp.get("assigned_slots") else 0.0),
+                    -_avail_g(sp),
+                ),
+            )
 
-        eff_rate = float(best_sp["effective_cost_per_kg"]) if best_sp else default_cost_kg
-        scost = round((rs["used_g"] / 1000.0) * eff_rate, 2)
+        eff_rate = float(best_sp.get("effective_cost_per_kg") or best_sp.get("cost_per_kg") or default_cost_kg) if best_sp else default_cost_kg
+        scost = round((req_g / 1000.0) * eff_rate, 2)
         filament_cost_pln = round(filament_cost_pln + scost, 2)
 
-        rem_g = float(best_sp.get("free_after_queue_g", best_sp["remaining_g"])) if best_sp else 0.0
-        enough = bool(best_sp and rem_g >= rs["used_g"])
-        dry_due = bool(best_sp and (best_sp.get("drying") or {}).get("is_due"))
+        rem_g = _avail_g(best_sp) if best_sp else 0.0
+        enough = bool(best_sp is not None and rem_g >= req_g)
+        if best_sp is not None and req_g > 0:
+            allocated_by_spool[int(best_sp["id"])] = allocated_by_spool.get(int(best_sp["id"]), 0.0) + min(rem_g, req_g)
+
+        drying_meta = (best_sp.get("drying") or {}) if best_sp else {}
+        dry_due = bool(best_sp and (drying_meta.get("needs_drying") or drying_meta.get("is_due")))
         if dry_due:
             any_drying_due = True
-        if not enough and rs["used_g"] > 0:
+        if best_sp is None or (not enough and req_g > 0):
             all_sufficient = False
 
         slot_checks.append(
@@ -225,7 +287,7 @@ def inspect_3mf_with_spools(
                 **rs,
                 "matched_spool_id": best_sp["id"] if best_sp else None,
                 "matched_spool_name": (
-                    f"{best_sp['brand']} {best_sp['material']} {best_sp['subtype']} — {best_sp['color_name']}".strip()
+                    f"{best_sp.get('brand', '')} {best_sp.get('material', '')} {best_sp.get('subtype', '')} — {best_sp.get('color_name', '')}".strip()
                     if best_sp
                     else "Brak pasującej szpuli"
                 ),
@@ -281,7 +343,10 @@ def get_bambu_studio_overview(
                     candidate_paths.append(p)
 
     ensure_dirs()
-    for folder in (DOWNLOADS_DIR, LIBRARY_DIR):
+    data_dir = get_data_dir()
+    for folder in (data_dir / "downloads", data_dir / "library"):
+        if not folder.is_dir():
+            continue
         for dl_f in sorted(folder.glob("*.3mf"), key=lambda x: x.stat().st_mtime, reverse=True)[:12]:
             if str(dl_f).lower() not in seen_lower:
                 seen_lower.add(str(dl_f).lower())
@@ -308,8 +373,9 @@ def get_bambu_studio_overview(
     ams_filament_ids = conf.get("ams_filament_ids") or {}
 
     custom_profiles: list[dict[str, str]] = []
-    user_dir = get_bambu_studio_appdata_dir() / "user"
-    if user_dir.is_dir():
+    studio_root = get_bambu_studio_appdata_dir()
+    user_dir = (studio_root / "user") if studio_root is not None else None
+    if user_dir is not None and user_dir.is_dir():
         for sub in user_dir.iterdir():
             if not sub.is_dir():
                 continue
@@ -425,11 +491,13 @@ def _load_system_filament_index() -> dict[str, dict[str, Any]]:
 
     index: dict[str, dict[str, Any]] = {}
     raw_by_stem: dict[str, dict[str, Any]] = {}
-    cand_dirs = [
+    cand_dirs: list[Path] = [
         Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\filament"),
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Bambu Studio" / "resources" / "profiles" / "BBL" / "filament",
-        Path(r"C:\Program Files (x86)\Bambu Studio\resources\profiles\BBL\filament"),
     ]
+    local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
+    if local_app:
+        cand_dirs.append(Path(local_app) / "Programs" / "Bambu Studio" / "resources" / "profiles" / "BBL" / "filament")
+    cand_dirs.append(Path(r"C:\Program Files (x86)\Bambu Studio\resources\profiles\BBL\filament"))
     prof_dir = next((d for d in cand_dirs if d.is_dir()), None)
     if prof_dir is not None:
         try:
@@ -485,16 +553,28 @@ _FALLBACK_FILAMENT_BASE_CODES: dict[tuple[bool, str], tuple[str, str, str]] = {
     (False, "PLA"): ("Generic PLA", "GFL99", "GFSL99_02"),
     (True, "PETG"): ("Bambu PETG HF", "GFG02", "GFSG02_06"),
     (False, "PETG"): ("Generic PETG", "GFG99", "GFSG99_02"),
+    (True, "PCTG"): ("Generic PCTG", "GFG97", "GFSG97_00"),
+    (False, "PCTG"): ("Generic PCTG", "GFG97", "GFSG97_00"),
     (True, "TPU"): ("Bambu TPU 95A", "GFU01", "GFSU01_00"),
     (False, "TPU"): ("Generic TPU", "GFU99", "GFSU99_02"),
     (True, "ABS"): ("Bambu ABS", "GFB00", "GFSB00_00"),
     (False, "ABS"): ("Generic ABS", "GFB99", "GFSB99_00"),
     (True, "ASA"): ("Bambu ASA", "GFB01", "GFSB01_00"),
     (False, "ASA"): ("Generic ASA", "GFB98", "GFSB98_00"),
+    (True, "HIPS"): ("Generic HIPS", "GFS98", "GFSS98_00"),
+    (False, "HIPS"): ("Generic HIPS", "GFS98", "GFSS98_00"),
     (True, "PC"): ("Bambu PC", "GFC00", "GFSC00_00"),
     (False, "PC"): ("Generic PC", "GFC99", "GFSC99_00"),
     (True, "PA"): ("Bambu PAHT-CF", "GFN04", "GFSN04_00"),
     (False, "PA"): ("Generic PA", "GFN99", "GFSN99_00"),
+    (True, "PPA-CF"): ("Bambu PPA-CF", "GFN06", "GFSN06_00"),
+    (False, "PPA-CF"): ("Generic PPA-CF", "GFN97", "GFSN97_00"),
+    (True, "PPS-CF"): ("Bambu PPS-CF", "GFT02", "GFST02_00"),
+    (False, "PPS-CF"): ("Generic PPS-CF", "GFT98", "GFST98_00"),
+    (True, "PET-CF"): ("Bambu PET-CF", "GFT01", "GFST01_00"),
+    (False, "PET-CF"): ("Generic PET-CF", "GFT99", "GFST99_00"),
+    (True, "PP"): ("Generic PP", "GFP99", "GFSP99_00"),
+    (False, "PP"): ("Generic PP", "GFP99", "GFSP99_00"),
     (True, "PVA"): ("Bambu Support For PLA", "GFS02", "GFSS02_00"),
     (False, "PVA"): ("Generic PVA", "GFS99", "GFSS99_00"),
 }
@@ -503,26 +583,57 @@ _MATERIAL_DEFAULT_TEMPS: dict[str, tuple[int, int]] = {
     # material -> (nozzle_c, bed_c)
     "PLA": (220, 60),
     "PETG": (240, 70),
+    "PCTG": (260, 75),
     "TPU": (230, 45),
     "PVA": (215, 55),
     "ABS": (260, 90),
     "ASA": (260, 90),
+    "HIPS": (240, 95),
+    "PP": (230, 85),
     "PC": (270, 100),
     "PA": (280, 100),
+    "PET-CF": (280, 90),
+    "PPA-CF": (300, 100),
+    "PPS-CF": (320, 110),
 }
 
-_HIGH_TEMP_ENCLOSED_MATERIALS = {"ABS", "ASA", "PC", "PA", "PA-CF", "PAHT-CF", "PPA-CF", "PET-CF"}
+_HIGH_TEMP_ENCLOSED_MATERIALS = {
+    "ABS",
+    "ASA",
+    "HIPS",
+    "PP",
+    "PC",
+    "PA",
+    "PA-CF",
+    "PAHT-CF",
+    "PPA-CF",
+    "PPS-CF",
+    "PET-CF",
+}
 
 
 def _normalize_studio_material(raw_mat: str) -> str:
-    m = (raw_mat or "PLA").strip().upper().split()[0]
-    if m.startswith("NYLON") or m in ("PA6", "PA12", "PAHT", "PA-CF", "PAHT-CF"):
+    norm_full = " ".join((raw_mat or "PLA").strip().upper().replace("_", "-").split())
+    m = norm_full.split()[0] if norm_full else "PLA"
+    if m in ("PPA-CF", "PPA-GF", "PPA") or norm_full.startswith("PPA"):
+        return "PPA-CF"
+    if m in ("PPS-CF", "PPS-GF", "PPS") or norm_full.startswith("PPS"):
+        return "PPS-CF"
+    if m in ("PET-CF", "PET-GF") or norm_full.startswith("PET-CF"):
+        return "PET-CF"
+    if m.startswith("PCTG"):
+        return "PCTG"
+    if m == "PP" or m.startswith(("PP-", "PP+")) or m == "POLYPROPYLENE":
+        return "PP"
+    if m.startswith("HIPS"):
+        return "HIPS"
+    if m.startswith("NYLON") or m in ("PA6", "PA12", "PAHT", "PA-CF", "PAHT-CF", "PA6-CF", "PA6-GF"):
         return "PA"
     if m.startswith("PLA"):
         return "PLA"
-    if m.startswith("PETG"):
+    if m.startswith("PETG") or m.startswith("PET-G"):
         return "PETG"
-    if m.startswith("TPU"):
+    if m.startswith("TPU") or m.startswith("TPE"):
         return "TPU"
     if m.startswith("ABS"):
         return "ABS"
@@ -530,7 +641,7 @@ def _normalize_studio_material(raw_mat: str) -> str:
         return "ASA"
     if m.startswith("PC"):
         return "PC"
-    if m.startswith("PVA"):
+    if m.startswith("PVA") or m.startswith("BVOH"):
         return "PVA"
     return m or "PLA"
 
@@ -541,6 +652,8 @@ def detect_bambu_studio_user_targets(
 ) -> list[tuple[str, Path, Path]]:
     """Detect `(uid_str, filament_dir, account_dir)` targets under `%APPDATA%\\BambuStudio\\user\\`."""
     studio_root = appdata_override if appdata_override is not None else get_bambu_studio_appdata_dir()
+    if studio_root is None:
+        return []
     user_root = studio_root / "user"
     conf = _read_studio_conf(appdata_override=appdata_override)
     conf_uid = str(((conf.get("user_info") or {}).get("uid") if isinstance(conf.get("user_info"), dict) else "") or "").strip()
@@ -600,10 +713,10 @@ def _resolve_parent_filament_preset(
 
     pref_vendor, fallback_fil_code, fallback_setting_base = _FALLBACK_FILAMENT_BASE_CODES.get(
         (is_bambu_brand, mat_family),
-        _FALLBACK_FILAMENT_BASE_CODES.get((False, mat_family), ("Generic PLA", "GFSL99", "GFSL99_02")),
+        _FALLBACK_FILAMENT_BASE_CODES.get((False, mat_family), ("Generic PLA", "GFL99", "GFSL99_02")),
     )
     gen_vendor, gen_fil_code, gen_setting_base = _FALLBACK_FILAMENT_BASE_CODES.get(
-        (False, mat_family), ("Generic PLA", "GFSL99", "GFSL99_02")
+        (False, mat_family), ("Generic PLA", "GFL99", "GFSL99_02")
     )
 
     candidates: list[str] = [
@@ -675,9 +788,23 @@ def export_spools_to_bambu_studio_presets(
     """Exports all active BambuSpool spools into Bambu Studio 2.07–2.09 User Filament Presets
     with full C++ `BambuStudio.dll` `.json` + `.info` pairs, orphan cleanup, and `bambuspool_inventory.json`!
     """
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     targets = detect_bambu_studio_user_targets(bambu_uid=bambu_uid, appdata_override=appdata_override)
-    sys_index = _load_system_filament_index()
     preset_version = detect_bambu_studio_preset_version(appdata_override=appdata_override)
+    if not targets:
+        return {
+            "ok": False,
+            "preset_version": preset_version,
+            "exported_count": 0,
+            "removed_orphans": 0,
+            "synced_at": now_iso,
+            "target_folders": [],
+            "inventory_files": [],
+            "profiles": [],
+            "error": "Bambu Studio user directory not found",
+        }
+
+    sys_index = _load_system_filament_index()
 
     conf = _read_studio_conf(appdata_override=appdata_override)
     cali_map: dict[str, str] = {}
@@ -726,7 +853,6 @@ def export_spools_to_bambu_studio_presets(
     written_names: list[str] = []
     inventory_records: list[dict[str, Any]] = []
     now_epoch = int(time.time())
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
     active_spools = [sp for sp in spools if not sp.get("archived")]
 
@@ -824,6 +950,8 @@ def export_spools_to_bambu_studio_presets(
             try:
                 bt = int(raw_bed)
                 if 0 <= bt <= 200:
+                    if max_bed_c > 0:
+                        bt = min(bt, max_bed_c)
                     preset_data["hot_plate_temp"] = [str(bt)]
                     preset_data["hot_plate_temp_initial_layer"] = [str(bt)]
                     preset_data["textured_plate_temp"] = [str(bt)]
@@ -848,6 +976,7 @@ def export_spools_to_bambu_studio_presets(
 
         exported += 1
         written_names.append(profile_name)
+        drying_meta = sp.get("drying") or {}
         inventory_records.append(
             {
                 "spool_id": sid,
@@ -864,7 +993,7 @@ def export_spools_to_bambu_studio_presets(
                 "remaining_g": round(float(sp.get("remaining_g") or 0.0), 1),
                 "cost_per_kg_pln": cost_kg,
                 "assigned_slots": sp.get("assigned_slots") or [],
-                "needs_drying": bool((sp.get("drying") or {}).get("needs_drying")),
+                "needs_drying": bool(drying_meta.get("needs_drying") or drying_meta.get("is_due")),
             }
         )
 
@@ -883,7 +1012,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = appdata_override / "studio_synced_spools.json"
         else:
             ensure_dirs()
-            local_snap = TEMP_DIR.parent / "studio_synced_spools.json"
+            local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "BambuSpool Ultimate",
             "version": "7.0.0",
@@ -926,7 +1055,9 @@ def analyze_uploaded_3mf_bytes(
     safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", raw_leaf) or "projekt.3mf"
     if not safe_name.lower().endswith(".3mf"):
         safe_name += ".3mf"
-    tmp_path = TEMP_DIR / f"upload_{os.getpid()}_{int(time.time() * 1000) % 1000000}_{safe_name}"
+    temp_dir = get_data_dir() / "temp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = temp_dir / f"upload_{os.getpid()}_{time.time_ns()}_{safe_name}"
     tmp_path.write_bytes(content)
     try:
         try:
@@ -948,6 +1079,7 @@ def analyze_uploaded_3mf_bytes(
             energy_rate_kwh,
             avg_watts,
             display_filename=safe_name,
+            ephemeral=True,
         )
         res["path"] = None
         return res

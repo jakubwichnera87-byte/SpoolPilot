@@ -209,7 +209,56 @@ asyncio.run(export_seed())
         print(res.stdout.strip())
 
 
+def _read_manifest_version_name() -> str:
+    manifest_path = REPO_ROOT / "android" / "AndroidManifest.xml"
+    raw = manifest_path.read_text(encoding="utf-8")
+    m = re.search(r'android:versionName="([^"]+)"', raw)
+    return m.group(1).strip() if m else "8.3.2"
+
+
+def _resolve_git_short_sha() -> str:
+    env_sha = (os.environ.get("GITHUB_SHA") or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{7,40}", env_sha):
+        return env_sha[:7].lower()
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--short=7", "HEAD"],
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        cand = res.stdout.strip()
+        if res.returncode == 0 and re.fullmatch(r"[0-9a-fA-F]{7,40}", cand):
+            return cand[:7].lower()
+    except Exception:
+        pass
+    return ""
+
+
+def _inject_build_meta_into_staged_html(staged_html_path: Path) -> tuple[str, str]:
+    manifest_ver = _read_manifest_version_name()
+    short_sha = _resolve_git_short_sha()
+    html_src = staged_html_path.read_text(encoding="utf-8")
+    updated, n_ver = re.subn(
+        r'(const\s+MOB_APP_VERSION\s*=\s*[^;\n]*?)"[0-9]+\.[0-9]+\.[0-9]+[^"]*"',
+        lambda m: f'{m.group(1)}"{manifest_ver}"',
+        html_src,
+        count=1,
+    )
+    updated, n_sha = re.subn(
+        r'const\s+MOB_BUILD_SHA\s*=\s*"[^"]*";',
+        f'const MOB_BUILD_SHA = "{short_sha}";',
+        updated,
+        count=1,
+    )
+    assert n_ver == 1, "Failed to inject MOB_APP_VERSION into staged assets/www/index.html!"
+    assert n_sha == 1, "Failed to inject MOB_BUILD_SHA into staged assets/www/index.html!"
+    staged_html_path.write_text(updated, encoding="utf-8")
+    return manifest_ver, short_sha
+
+
 def _verify_apk_integrity_and_privacy(apk_path: Path) -> None:
+    expected_ver = _read_manifest_version_name()
     with zipfile.ZipFile(apk_path, "r") as zf:
         names = set(zf.namelist())
         assert "classes.dex" in names, "CRITICAL: classes.dex missing from signed APK!"
@@ -218,6 +267,11 @@ def _verify_apk_integrity_and_privacy(apk_path: Path) -> None:
         assert "AndroidManifest.xml" in names, "AndroidManifest.xml missing!"
         assert "assets/www/index.html" in names, "assets/www/index.html missing!"
         assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
+
+        raw_html = zf.read("assets/www/index.html").decode("utf-8")
+        assert f'"{expected_ver}"' in raw_html, (
+            f"Expected MOB_APP_VERSION '{expected_ver}' in packaged assets/www/index.html!"
+        )
 
         raw_seed = zf.read("assets/www/seed_bundle.json").decode("utf-8")
         seed = json.loads(raw_seed)
@@ -235,7 +289,7 @@ def _verify_apk_integrity_and_privacy(apk_path: Path) -> None:
             "LEAK: settings.gemini_api_key present in dist APK!"
         )
         assert "AIza" not in raw_seed, "LEAK: Google API key pattern (AIza...) detected in seed_bundle.json!"
-        print(f"APK_INTEGRITY_VERIFIED: classes.dex={dex_size}B, entries={len(names)}, leaks=0")
+        print(f"APK_INTEGRITY_VERIFIED: classes.dex={dex_size}B, entries={len(names)}, ver={expected_ver}, leaks=0")
 
 
 def build_apk_linux(
@@ -279,12 +333,16 @@ def build_apk_linux(
         shutil.copytree(REPO_ROOT / "android" / "assets", staged_assets)
 
         try:
-            # Step 1: Ensure 192x192 ic_launcher.png (in staged res) & export sanitized seed_bundle.json
+            # Step 1: Ensure 192x192 ic_launcher.png (in staged res), inject version/SHA, & export sanitized seed_bundle.json
             launcher_dst = staged_res / "drawable" / "ic_launcher.png"
             brand_src = REPO_ROOT / "assets" / "bambuspool.png"
             if brand_src.is_file():
                 launcher_dst.parent.mkdir(parents=True, exist_ok=True)
                 Image.open(brand_src).resize((192, 192), Image.Resampling.LANCZOS).save(launcher_dst, format="PNG")
+
+            staged_html = staged_assets / "www" / "index.html"
+            inj_ver, inj_sha = _inject_build_meta_into_staged_html(staged_html)
+            print(f"Injected build metadata into staged index.html: MOB_APP_VERSION={inj_ver!r}, MOB_BUILD_SHA={inj_sha!r}")
 
             staged_seed = staged_assets / "www" / "seed_bundle.json"
             _export_sanitized_seed_bundle(clean_db_dir, staged_seed)

@@ -112,16 +112,24 @@ class BambuPrinterDriver(BasePrinterDriver):
 
         client.on_connect = on_connect
         try:
-            client.connect(self.host, self.port or 8883, keepalive=10)
+            client.connect_async(self.host, self.port or 8883, keepalive=10)
             client.loop_start()
             import time
 
             deadline = time.monotonic() + self.timeout_sec
             while not result_box["done"] and time.monotonic() < deadline:
                 time.sleep(0.08)
-            client.loop_stop()
         except Exception as exc:
             return False, f"Bambu LAN MQTT connection failed: {exc}"
+        finally:
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+            try:
+                client.loop_stop()
+            except Exception:
+                pass
 
         if not result_box["done"]:
             return False, f"Timed out connecting to {self.host}:{self.port or 8883} (is LAN Live / Developer Mode reachable?)"

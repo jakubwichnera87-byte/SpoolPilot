@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 
-from .db import PHOTOS_DIR, ensure_dirs
+from .db import ensure_dirs, get_data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,11 @@ class CameraBroadcaster:
                 self._frame_mono = 0.0
             self._ip = ip_address
             self._code = access_code
-        if protocol:
+        if protocol and protocol != self._protocol:
+            self._frame = None
+            self._frame_mono = 0.0
+            self._protocol = protocol
+        elif protocol:
             self._protocol = protocol
 
     def _resolve_protocol(self, ip_address: str, protocol: str | None) -> str:
@@ -109,8 +113,10 @@ class CameraBroadcaster:
         if not frame:
             return None
         ensure_dirs()
+        photos_dir = get_data_dir() / "photos"
+        photos_dir.mkdir(parents=True, exist_ok=True)
         fname = f"finish_{print_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
-        dest: Path = PHOTOS_DIR / fname
+        dest: Path = photos_dir / fname
         dest.write_bytes(frame)
         logger.info("Saved finish photo %s (%d bytes)", fname, len(frame))
         return fname
@@ -186,10 +192,14 @@ class CameraBroadcaster:
                 await asyncio.sleep(2.0)
                 continue
 
-            if self._protocol == "rtsps_322":
+            conn_ip = self._ip
+            conn_code = self._code
+            conn_proto = self._protocol
+
+            if conn_proto == "rtsps_322":
                 try:
-                    jpeg = await self._capture_rtsps_frame(self._ip, self._code, timeout=6.0)
-                    if jpeg:
+                    jpeg = await self._capture_rtsps_frame(conn_ip, conn_code, timeout=6.0)
+                    if jpeg and self._ip == conn_ip:
                         self._publish_frame(jpeg)
                         await asyncio.sleep(0.35)
                     else:
@@ -197,21 +207,24 @@ class CameraBroadcaster:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    logger.debug("RTSPS camera worker poll error (%s): %s", self._ip, exc)
+                    logger.debug("RTSPS camera worker poll error (%s): %s", conn_ip, exc)
                     await asyncio.sleep(3.0)
                 continue
 
             writer = None
             try:
                 reader, writer = await asyncio.wait_for(
-                    asyncio.open_connection(self._ip, 6000, ssl=_ssl_ctx()),
+                    asyncio.open_connection(conn_ip, 6000, ssl=_ssl_ctx()),
                     timeout=10.0,
                 )
-                writer.write(_build_auth_packet(self._code))
+                writer.write(_build_auth_packet(conn_code))
                 await writer.drain()
-                logger.info("Opened live camera stream from A1 Mini (%s:6000)", self._ip)
+                logger.info("Opened live camera stream from A1 Mini (%s:6000)", conn_ip)
 
                 while True:
+                    if self._ip != conn_ip or self._code != conn_code or self._protocol != conn_proto:
+                        logger.info("Camera target changed (%s -> %s) — reconnecting stream.", conn_ip, self._ip)
+                        break
                     if self._viewers <= 0:
                         if idle_since is None:
                             idle_since = time.monotonic()
@@ -225,7 +238,7 @@ class CameraBroadcaster:
                     if payload_size <= 0 or payload_size > 10_000_000:
                         break
                     jpeg = await asyncio.wait_for(reader.readexactly(payload_size), timeout=12.0)
-                    if jpeg.startswith(JPEG_START):
+                    if jpeg.startswith(JPEG_START) and self._ip == conn_ip:
                         self._publish_frame(jpeg)
             except asyncio.CancelledError:
                 raise

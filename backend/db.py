@@ -404,6 +404,11 @@ CREATE TABLE IF NOT EXISTS deleted_cloud_spools (
     deleted_at TEXT DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS deleted_cloud_tasks (
+    cloud_task_id TEXT PRIMARY KEY,
+    deleted_at TEXT DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS ams_humidity_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ams_id INTEGER NOT NULL DEFAULT 0,

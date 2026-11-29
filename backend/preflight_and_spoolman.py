@@ -96,14 +96,20 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
     return parsed
 
 
+_PA_FAMILY = {"NYLON", "PA", "PA6", "PA12", "PAHT", "PA-CF", "PA6-CF", "PA12-CF", "PAHT-CF", "PA6-GF"}
+_MAX_CROSS_SLOT_COLOR_DIST = 85.0
+
+
 def _materials_compatible(req_mat: str, spool_mat: str) -> bool:
-    a = (req_mat or "").strip().upper().split()[0] if (req_mat or "").strip() else ""
-    b = (spool_mat or "").strip().upper().split()[0] if (spool_mat or "").strip() else ""
+    a = (req_mat or "").strip().upper().split()[0].replace("PET-G", "PETG") if (req_mat or "").strip() else ""
+    b = (spool_mat or "").strip().upper().split()[0].replace("PET-G", "PETG") if (spool_mat or "").strip() else ""
     if not a or not b:
         return True
     if a == b:
         return True
-    if a.startswith(b) or b.startswith(a):
+    if a in _PA_FAMILY and b in _PA_FAMILY:
+        return True
+    if a.startswith(f"{b}-") or a.startswith(f"{b}+") or b.startswith(f"{a}-") or b.startswith(f"{a}+"):
         return True
     return False
 
@@ -114,15 +120,17 @@ def _pick_best_replacement_spool(
     req_grams: float,
     spools: list[dict[str, Any]],
     exclude_ids: set[int],
+    claimed_grams: dict[int, float] | None = None,
 ) -> dict[str, Any] | None:
     """Suggest the closest matching shelf spool by material compatibility + RGB/ΔE color distance."""
+    claimed = claimed_grams or {}
     best: dict[str, Any] | None = None
     best_key: tuple[int, int, float, float] | None = None
     for sp in spools:
         sid = int(sp["id"])
         if sid in exclude_ids:
             continue
-        rem = float(sp.get("remaining_g") or 0.0)
+        rem = max(0.0, float(sp.get("remaining_g") or 0.0) - claimed.get(sid, 0.0))
         mat_ok = 0 if _materials_compatible(req_mat, sp.get("material") or "") else 1
         enough = 0 if rem >= req_grams else 1
         dist = color_distance(req_hex, sp.get("hex") or sp.get("rgba")) if req_hex else 50.0
@@ -160,15 +168,24 @@ def run_preflight_check_3mf(
     spools_by_id = {int(s["id"]): s for s in spools}
     # Map 1-based slicer slot_id -> loaded spool (from AMS slots or mounted_spool_id)
     loaded_by_index: dict[int, dict[str, Any]] = {}
+    ext_loaded_sp: dict[str, Any] | None = None
     for idx, sl in enumerate(slots_view):
         sp = sl.get("spool")
         if sp and sp.get("id"):
+            if sl.get("is_external"):
+                ext_loaded_sp = sp
             loaded_by_index[idx + 1] = sp
-    if not loaded_by_index and mounted_spool_id and int(mounted_spool_id) in spools_by_id:
+    if 1 not in loaded_by_index and len(parsed.slots) == 1:
+        if mounted_spool_id and int(mounted_spool_id) in spools_by_id:
+            loaded_by_index[1] = spools_by_id[int(mounted_spool_id)]
+        elif ext_loaded_sp is not None:
+            loaded_by_index[1] = ext_loaded_sp
+    elif not loaded_by_index and mounted_spool_id and int(mounted_spool_id) in spools_by_id:
         loaded_by_index[1] = spools_by_id[int(mounted_spool_id)]
 
     results: list[dict[str, Any]] = []
     moisture_warnings: list[dict[str, Any]] = []
+    claimed_grams_by_spool: dict[int, float] = {}
     shortage_count = 0
     swap_needed_count = 0
     ok_count = 0
@@ -179,34 +196,43 @@ def run_preflight_check_3mf(
         req_hex = f_slot.color_hex or "#CCCCCC"
 
         loaded = loaded_by_index.get(f_slot.slot_id)
-        # If loaded slot doesn't match material/color, also check if ANY loaded AMS slot matches cleanly
         matched_loaded = loaded
-        matched_slot_num = f_slot.slot_id if loaded else None
+        matched_slot_num: int | None = f_slot.slot_id if loaded else None
+        matched_from_other_slot = False
+
         if loaded is None or not _materials_compatible(req_mat, loaded.get("material") or ""):
             best_loaded = None
-            best_loaded_dist = 999.0
+            best_loaded_dist = _MAX_CROSS_SLOT_COLOR_DIST + 0.001
             best_loaded_num = None
             for l_idx, l_sp in loaded_by_index.items():
+                if l_idx == f_slot.slot_id:
+                    continue
                 if not _materials_compatible(req_mat, l_sp.get("material") or ""):
                     continue
-                d = color_distance(req_hex, l_sp.get("hex") or l_sp.get("rgba"))
-                if d < best_loaded_dist:
+                l_avail = max(0.0, float(l_sp.get("remaining_g") or 0.0) - claimed_grams_by_spool.get(int(l_sp["id"]), 0.0))
+                if l_avail < req_g:
+                    continue
+                d = color_distance(req_hex, l_sp.get("hex") or l_sp.get("rgba")) if req_hex else 0.0
+                if d <= _MAX_CROSS_SLOT_COLOR_DIST and d < best_loaded_dist:
                     best_loaded_dist = d
                     best_loaded = l_sp
                     best_loaded_num = l_idx
             if best_loaded is not None:
                 matched_loaded = best_loaded
                 matched_slot_num = best_loaded_num
+                matched_from_other_slot = True
 
         loaded_info = None
         exclude_ids: set[int] = set()
+        if loaded is not None and loaded.get("id"):
+            exclude_ids.add(int(loaded["id"]))
         if matched_loaded is not None:
             lid = int(matched_loaded["id"])
             exclude_ids.add(lid)
-            l_rem = float(matched_loaded.get("remaining_g") or 0.0)
+            l_rem = max(0.0, float(matched_loaded.get("remaining_g") or 0.0) - claimed_grams_by_spool.get(lid, 0.0))
             l_mat_ok = _materials_compatible(req_mat, matched_loaded.get("material") or "")
             dr_meta = matched_loaded.get("drying") if isinstance(matched_loaded.get("drying"), dict) else {}
-            m_needs = bool(dr_meta.get("needs_drying"))
+            m_needs = bool(dr_meta.get("needs_drying") or dr_meta.get("is_due"))
             m_state = str(dr_meta.get("moisture_state") or ("wet" if m_needs else "dry"))
             d_label = str(dr_meta.get("label") or "")
             loaded_info = {
@@ -234,21 +260,40 @@ def run_preflight_check_3mf(
                     }
                 )
 
-        replacement = _pick_best_replacement_spool(req_mat, req_hex, req_g, spools, exclude_ids)
+        replacement = _pick_best_replacement_spool(req_mat, req_hex, req_g, spools, exclude_ids, claimed_grams_by_spool)
 
-        if loaded_info and loaded_info["material_match"] and loaded_info["remaining_g"] >= req_g:
+        if loaded_info and not matched_from_other_slot and loaded_info["material_match"] and loaded_info["remaining_g"] >= req_g:
             status = "ok"
             shortage_g = 0.0
             ok_count += 1
+            claimed_grams_by_spool[loaded_info["spool_id"]] = claimed_grams_by_spool.get(loaded_info["spool_id"], 0.0) + req_g
+        elif loaded_info and matched_from_other_slot and loaded_info["material_match"] and loaded_info["remaining_g"] >= req_g:
+            status = "swap_needed"
+            shortage_g = 0.0
+            swap_needed_count += 1
+            claimed_grams_by_spool[loaded_info["spool_id"]] = claimed_grams_by_spool.get(loaded_info["spool_id"], 0.0) + req_g
         elif replacement and replacement["material_match"] and replacement["has_enough"]:
             status = "swap_needed"
-            shortage_g = round(max(0.0, req_g - (loaded_info["remaining_g"] if loaded_info else 0.0)), 1)
+            direct_avail = (
+                loaded_info["remaining_g"]
+                if (loaded_info and not matched_from_other_slot and loaded_info["material_match"])
+                else 0.0
+            )
+            shortage_g = round(max(0.0, req_g - direct_avail), 1)
             swap_needed_count += 1
+            rep_sid = int(replacement["spool_id"])
+            claimed_grams_by_spool[rep_sid] = claimed_grams_by_spool.get(rep_sid, 0.0) + req_g
         else:
             status = "shortage"
-            avail = loaded_info["remaining_g"] if (loaded_info and loaded_info["material_match"]) else 0.0
+            avail = (
+                loaded_info["remaining_g"]
+                if (loaded_info and not matched_from_other_slot and loaded_info["material_match"])
+                else 0.0
+            )
             shortage_g = round(max(0.0, req_g - avail), 1)
             shortage_count += 1
+            if loaded_info and not matched_from_other_slot and loaded_info["material_match"] and avail > 0:
+                claimed_grams_by_spool[loaded_info["spool_id"]] = claimed_grams_by_spool.get(loaded_info["spool_id"], 0.0) + avail
 
         results.append(
             {
@@ -461,16 +506,31 @@ async def fetch_spoolman_live_spools(
     base_url: str,
     http_client: httpx.AsyncClient | None = None,
 ) -> list[dict[str, Any]]:
+    from urllib.parse import urlparse
+
     clean_base = (base_url or "").strip().rstrip("/")
-    if not clean_base:
-        raise ValueError("Provide a Spoolman server URL (e.g. http://192.168.1.50:7912).")
-    if not clean_base.startswith(("http://", "https://")):
+    if not clean_base or any(ch in clean_base for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Provide a valid Spoolman server URL (e.g. http://192.168.1.50:7912).")
+    if "://" in clean_base:
+        scheme_prefix = clean_base.split("://", 1)[0].lower()
+        if scheme_prefix not in ("http", "https"):
+            raise ValueError("Spoolman URL must use http:// or https:// scheme.")
+    elif re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", clean_base) and not re.match(r"^[A-Za-z0-9.-]+:\d+(?:/.*)?$", clean_base):
+        raise ValueError("Spoolman URL must use http:// or https:// scheme.")
+    else:
         clean_base = f"http://{clean_base}"
+
+    parsed_u = urlparse(clean_base)
+    if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.hostname:
+        raise ValueError("Spoolman URL must be a valid http:// or https:// URL.")
+    if parsed_u.username is not None or parsed_u.password is not None or "@" in (parsed_u.netloc or ""):
+        raise ValueError("Spoolman URL must not contain embedded credentials.")
+
     api_url = clean_base if clean_base.endswith("/api/v1/spool") else f"{clean_base}/api/v1/spool"
 
     own_client = http_client is None
     if own_client:
-        http_client = httpx.AsyncClient(timeout=15.0, follow_redirects=True)
+        http_client = httpx.AsyncClient(timeout=15.0, follow_redirects=False)
     try:
         resp = await http_client.get(api_url, headers={"Accept": "application/json"})
         resp.raise_for_status()

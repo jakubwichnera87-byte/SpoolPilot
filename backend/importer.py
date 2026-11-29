@@ -25,9 +25,8 @@ from .bambu_cloud import (
     validate_and_get_uid,
 )
 from .db import (
-    PHOTOS_DIR,
-    THUMBNAILS_DIR,
     ensure_dirs,
+    get_data_dir,
     get_db,
     get_setting,
     set_setting,
@@ -318,7 +317,7 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
             src_photo = _find_bambuddy_photo(bambuddy_data_dir, pa)
             if src_photo is not None:
                 photo_filename = f"bb_photo_{bb_arch_id}{src_photo.suffix.lower() or '.jpg'}"
-                dst_photo = PHOTOS_DIR / photo_filename
+                dst_photo = (get_data_dir() / "photos") / photo_filename
                 if not dst_photo.is_file():
                     shutil.copy2(src_photo, dst_photo)
                     stats["photos_copied"] += 1
@@ -380,7 +379,7 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                 src_thumb = cand1 if cand1.is_file() else (cand2 if cand2.is_file() else None)
                 if src_thumb is not None:
                     thumb_filename = f"bb_{bb_arch_id}.png"
-                    dst_thumb = THUMBNAILS_DIR / thumb_filename
+                    dst_thumb = (get_data_dir() / "thumbnails") / thumb_filename
                     if not dst_thumb.is_file():
                         shutil.copy2(src_thumb, dst_thumb)
                         stats["thumbnails_copied"] += 1

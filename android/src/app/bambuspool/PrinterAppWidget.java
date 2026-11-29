@@ -300,7 +300,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
             try {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(context));
                 JSONObject pr = store.optJSONObject("printer");
-                hasPrinter = pr != null && !pr.optString("serial_number", "").trim().isEmpty();
+                hasPrinter = pr != null
+                    && "bambu".equalsIgnoreCase(pr.optString("driver_type", "bambu"))
+                    && !pr.optString("serial_number", "").trim().isEmpty();
             } catch (Exception ignored) {}
             if (hasPrinter) {
                 try {
@@ -360,7 +362,10 @@ public class PrinterAppWidget extends AppWidgetProvider {
 
             for (int k = 0; k < 4; k++) {
                 if (k < d.rackSpools.size()) {
-                    rv.setTextColor(dotIds[k], d.rackSpools.get(k).colorInt);
+                    rv.setTextColor(
+                        dotIds[k],
+                        PrinterAppWidget.safeReadableTextColor(d.rackSpools.get(k).colorInt, Color.parseColor("#64748B"))
+                    );
                     rv.setTextViewText(dotIds[k], "●");
                 } else {
                     rv.setTextColor(dotIds[k], Color.parseColor("#334155"));

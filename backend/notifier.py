@@ -74,23 +74,42 @@ def _format_remaining_hm(remaining_sec: int) -> str:
     return "<1m"
 
 
+def _safe_pos_days(val: Any, default: int) -> int:
+    if val is None or val == "":
+        return default
+    try:
+        fv = float(val)
+        if math.isfinite(fv) and fv >= 1.0:
+            return int(fv)
+    except (ValueError, TypeError):
+        pass
+    return default
+
+
 def get_material_drying_preset(material: str | None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     mat_key = (material or "PLA").strip().upper().split()[0]
+    matched_prefix = ""
     for prefix, info in DRYING_PRESETS.items():
         if mat_key.startswith(prefix):
             preset = dict(info)
+            matched_prefix = prefix
             break
     else:
         preset = {"temp_c": 55, "hours": 6.0, "hygroscopic": False, "tier": "low"}
 
     s = settings or {}
     tier = preset.get("tier") or ("high" if preset.get("hygroscopic") else "low")
-    if tier == "high":
-        preset["default_days"] = max(1, int(float(s.get("dry_days_pa_tpu") or 3)))
+    raw_petg_tpu = s.get("dry_days_petg_tpu")
+    if matched_prefix == "TPU" and raw_petg_tpu not in (None, ""):
+        preset["default_days"] = _safe_pos_days(raw_petg_tpu, _safe_pos_days(s.get("dry_days_pa_tpu"), 3))
+    elif matched_prefix in ("PETG", "PET-G") and raw_petg_tpu not in (None, ""):
+        preset["default_days"] = _safe_pos_days(raw_petg_tpu, _safe_pos_days(s.get("dry_days_petg_abs"), 7))
+    elif tier == "high":
+        preset["default_days"] = _safe_pos_days(s.get("dry_days_pa_tpu"), 3)
     elif tier == "medium":
-        preset["default_days"] = max(1, int(float(s.get("dry_days_petg_abs") or 7)))
+        preset["default_days"] = _safe_pos_days(s.get("dry_days_petg_abs"), 7)
     else:
-        preset["default_days"] = max(1, int(float(s.get("dry_days_pla") or 30)))
+        preset["default_days"] = _safe_pos_days(s.get("dry_days_pla"), 30)
     return preset
 
 
@@ -259,6 +278,7 @@ def evaluate_spool_drying(
         "recommended_temp_c": preset["temp_c"],
         "recommended_hours": preset["hours"],
         "needs_drying": needs_drying,
+        "is_due": bool(needs_drying),
         "status": status,
         "moisture_state": moisture_state,
         "is_drying": is_drying,

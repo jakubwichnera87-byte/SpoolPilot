@@ -51,7 +51,11 @@ public class SpoolRackWidget extends AppWidgetProvider {
             for (int k = 0; k < 4; k++) {
                 if (k < d.rackSpools.size()) {
                     PrinterAppWidget.SpoolSlotSnap sp = d.rackSpools.get(k);
-                    rv.setInt(barIds[k], "setBackgroundColor", sp.colorInt);
+                    rv.setInt(
+                        barIds[k],
+                        "setBackgroundColor",
+                        PrinterAppWidget.safeReadableTextColor(sp.colorInt, Color.parseColor("#64748B"))
+                    );
                     rv.setTextViewText(matIds[k], sp.material);
                     String gTxt = (sp.low ? "⚠️ " : "") + sp.remainingGrams + "g";
                     rv.setTextViewText(gIds[k], gTxt);

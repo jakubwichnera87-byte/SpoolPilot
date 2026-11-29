@@ -25,6 +25,7 @@ from typing import Any
 
 from .bambu_cloud import hex6
 from .bambu_studio import (
+    STUDIO_OPEN_EXTS,
     export_spools_to_bambu_studio_presets,
     find_bambu_studio_exe,
     launch_bambu_studio,
@@ -38,11 +39,17 @@ MATERIAL_SLICER_DEFAULTS: dict[str, dict[str, Any]] = {
     "PLA-CF": {"nozzle": 225, "bed": 60, "inherits": "Generic PLA-CF"},
     "PETG": {"nozzle": 245, "bed": 70, "inherits": "Generic PETG"},
     "PETG-CF": {"nozzle": 255, "bed": 70, "inherits": "Generic PETG-CF"},
+    "PCTG": {"nozzle": 260, "bed": 75, "inherits": "Generic PCTG"},
+    "PET-CF": {"nozzle": 280, "bed": 90, "inherits": "Generic PET-CF"},
     "TPU": {"nozzle": 230, "bed": 45, "inherits": "Generic TPU"},
     "ABS": {"nozzle": 260, "bed": 95, "inherits": "Generic ABS"},
     "ASA": {"nozzle": 260, "bed": 95, "inherits": "Generic ASA"},
+    "HIPS": {"nozzle": 240, "bed": 95, "inherits": "Generic HIPS"},
+    "PP": {"nozzle": 230, "bed": 85, "inherits": "Generic PP"},
     "PA": {"nozzle": 275, "bed": 90, "inherits": "Generic PA"},
     "PA-CF": {"nozzle": 285, "bed": 90, "inherits": "Generic PA-CF"},
+    "PPA-CF": {"nozzle": 300, "bed": 100, "inherits": "Generic PPA-CF"},
+    "PPS-CF": {"nozzle": 320, "bed": 110, "inherits": "Generic PPS-CF"},
     "PC": {"nozzle": 275, "bed": 100, "inherits": "Generic PC"},
     "PVA": {"nozzle": 215, "bed": 60, "inherits": "Generic PVA"},
 }
@@ -182,7 +189,38 @@ def open_in_slicer(
 ) -> dict[str, Any]:
     """Launch 1 or N 3D model files (or empty slicer window) in the resolved desktop slicer."""
     chosen = resolve_preferred_slicer(slicer_id, active_driver_type)
-    paths = [Path(p) for p in (model_paths or []) if p and Path(p).is_file()]
+    slicer_name = SLICER_DEFINITIONS.get(chosen, {}).get("name", chosen)
+
+    raw_inputs = [p for p in (model_paths or []) if p is not None and str(p).strip()]
+    paths: list[Path] = []
+    for raw_p in raw_inputs:
+        s_raw = str(raw_p).strip()
+        if any(ch in s_raw for ch in ("\x00", "\r", "\n")) or s_raw.startswith("-"):
+            return {
+                "ok": False,
+                "slicer_id": chosen,
+                "slicer_name": slicer_name,
+                "error": f"Invalid model path rejected: {s_raw}",
+            }
+        cand = Path(s_raw)
+        if cand.name.startswith("-"):
+            return {
+                "ok": False,
+                "slicer_id": chosen,
+                "slicer_name": slicer_name,
+                "error": f"CLI flag-like filename rejected: {cand.name}",
+            }
+        rp = cand.resolve()
+        if not rp.name.startswith("-") and rp.is_file() and rp.suffix.lower() in STUDIO_OPEN_EXTS:
+            paths.append(rp)
+
+    if raw_inputs and not paths:
+        return {
+            "ok": False,
+            "slicer_id": chosen,
+            "slicer_name": slicer_name,
+            "error": "No existing files with supported 3D extensions (.3mf, .stl, .step, .stp, .obj, .amf, .svg).",
+        }
 
     if chosen == "bambu_studio":
         if paths:
@@ -197,7 +235,6 @@ def open_in_slicer(
         return {**res, "slicer_id": "bambu_studio", "slicer_name": "Bambu Studio"}
 
     exe = find_slicer_exe(chosen)
-    slicer_name = SLICER_DEFINITIONS.get(chosen, {}).get("name", chosen)
     if exe is None:
         return {
             "ok": False,
@@ -206,7 +243,7 @@ def open_in_slicer(
             "error": f"{slicer_name} was not found on this PC. Install {slicer_name} or choose another slicer in Settings.",
         }
 
-    cmd = [str(exe)] + [str(p.resolve()) for p in paths]
+    cmd = [str(exe)] + [str(p) for p in paths]
     creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     try:
         subprocess.Popen(
@@ -392,24 +429,30 @@ def export_spools_to_creality_print(
         return {"ok": False, "slicer": "creality_print", "written": 0, "error": "APPDATA not set"}
 
     creality_root = base_appdata / "Creality" / "Creality Print"
-    target_dirs: list[Path] = []
+    target_entries: list[tuple[Path, str]] = []
     if creality_root.is_dir():
-        for ver_dir in sorted(creality_root.iterdir(), reverse=True):
-            if ver_dir.is_dir() and re.match(r"^\d+(\.\d+)?$", ver_dir.name):
-                target_dirs.append(ver_dir / "user" / "default" / "filament")
-                break
-    if not target_dirs:
-        target_dirs.append(creality_root / "6.0" / "user" / "default" / "filament")
+        ver_dirs = [
+            d for d in creality_root.iterdir()
+            if d.is_dir() and re.match(r"^\d+(?:\.\d+)*$", d.name)
+        ]
+        ver_dirs.sort(key=lambda d: tuple(int(part) for part in d.name.split(".")), reverse=True)
+        if ver_dirs:
+            best_ver = ver_dirs[0]
+            ver_parts = best_ver.name.split(".")
+            ver_str = ".".join((ver_parts + ["0", "0", "0", "0"])[:4])
+            target_entries.append((best_ver / "user" / "default" / "filament", ver_str))
+    if not target_entries:
+        target_entries.append((creality_root / "6.0" / "user" / "default" / "filament", "6.0.0.0"))
 
     active_spools = [s for s in spools if not s.get("archived")]
     written = 0
-    for f_dir in target_dirs:
+    for f_dir, ver_str in target_entries:
         f_dir.mkdir(parents=True, exist_ok=True)
         for old in f_dir.glob("SpoolPilot #*.json"):
             old.unlink(missing_ok=True)
         for sp in active_spools:
             p_name, data, _ = _build_json_filament_preset(
-                sp, app_prefix="SpoolPilot", version_str="6.0.0.0", include_remaining_in_name=include_remaining_in_name
+                sp, app_prefix="SpoolPilot", version_str=ver_str, include_remaining_in_name=include_remaining_in_name
             )
             data["inherits"] = f"Generic {data['filament_type'][0]}"
             (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -420,7 +463,7 @@ def export_spools_to_creality_print(
         "slicer": "creality_print",
         "written": written,
         "spools_count": len(active_spools),
-        "target_folders": [str(d) for d in target_dirs],
+        "target_folders": [str(d) for d, _ in target_entries],
     }
 
 
@@ -433,8 +476,10 @@ def export_spools_to_prusaslicer(
     if base_appdata is None:
         return {"ok": False, "slicer": "prusaslicer", "written": 0, "error": "APPDATA not set"}
 
-    fil_dir = base_appdata / "PrusaSlicer" / "filament"
+    cfg_dir = base_appdata / "PrusaSlicer"
+    fil_dir = cfg_dir / "filament"
     fil_dir.mkdir(parents=True, exist_ok=True)
+    (fil_dir / "SpoolPilot_Config_Bundle.ini").unlink(missing_ok=True)
     for old in fil_dir.glob("SpoolPilot #*.ini"):
         old.unlink(missing_ok=True)
 
@@ -461,6 +506,17 @@ def export_spools_to_prusaslicer(
         color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
         cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
         density = get_material_density(mat)
+
+        raw_diam = sp.get("diameter_mm")
+        diam_val = 1.75
+        if raw_diam is not None:
+            try:
+                dv = float(raw_diam)
+                if math.isfinite(dv) and 0.5 <= dv <= 5.0:
+                    diam_val = dv
+            except (ValueError, TypeError):
+                pass
+
         raw_flow = sp.get("flow_ratio")
         flow_ratio = 0.98
         if raw_flow is not None:
@@ -495,7 +551,7 @@ def export_spools_to_prusaslicer(
             f"filament_type = {base_key}",
             f"filament_vendor = {brand}",
             f"filament_colour = {color_hex}",
-            "filament_diameter = 1.75",
+            f"filament_diameter = {diam_val:.2f}",
             f"filament_density = {density:.2f}",
             f"filament_cost = {cost_val:.2f}",
             f"extrusion_multiplier = {flow_ratio:.3f}",
@@ -521,7 +577,7 @@ def export_spools_to_prusaslicer(
         bundle_lines.append("")
         written += 1
 
-    bundle_path = fil_dir / "SpoolPilot_Config_Bundle.ini"
+    bundle_path = cfg_dir / "SpoolPilot_Config_Bundle.ini"
     bundle_path.write_text("\n".join(bundle_lines), encoding="utf-8")
 
     return {
@@ -554,7 +610,11 @@ def export_spools_to_all_slicers(
             include_grams_in_name=include_remaining_in_name,
         )
         results["bambu_studio"] = bs_res
-        bs_written = int(bs_res.get("presets_written") or 0)
+        bs_written = int(
+            bs_res.get("exported_count")
+            if bs_res.get("exported_count") is not None
+            else (bs_res.get("presets_written") or 0)
+        )
         counts_by_slicer["bambu_studio"] = bs_written
         total_written += bs_written
 

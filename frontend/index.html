@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.1 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.2 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.1 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.2 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
@@ -1122,7 +1122,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.1 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.2 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1547,6 +1547,7 @@
                       </select>
                     </label>
                   </div>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-energy-night-enabled" /><span id="lbl-energy-night-enabled">🌙 Enable Night Tariff electricity rate</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Automatycznie czyść kartę zakończonego wydruku po wystygnięciu stołu PEI</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span data-i18n="set.chk_finish_photo">📸 Zdjęcie z kamery po ukończonym wydruku</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span data-i18n="set.chk_watch_dl">📥 Auto-przechwytuj modele 3D (.stl/.3mf/.zip) pobierane do folderu Pobrane</span></label>
@@ -1770,6 +1771,10 @@
       </div>
       <form id="form-spool" class="form-stack">
         <input type="hidden" id="spool-id" />
+        <input type="hidden" id="spool-ean-barcode" />
+        <input type="hidden" id="spool-nozzle-temp-min" />
+        <input type="hidden" id="spool-nozzle-temp-max" />
+        <input type="hidden" id="spool-diameter-mm" />
         <div class="scan-label-strip" id="spool-scan-dropzone">
           <div>
             <strong data-i18n="scanner.strip_title">📷 AI Spool Label &amp; Barcode Scanner (Gemini 3 Flash)</strong>

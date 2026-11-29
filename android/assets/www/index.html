@@ -1532,13 +1532,22 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
+      getAppVersion: () => "8.3.2",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
+      updateLiveWidgetSnapshot: () => {},
       getNetworkMode: () => "wifi",
       httpRequestAsync: function(cbId, method, urlStr, bodyJson, bearerToken) {
         const headers = { "Accept": "application/json" };
-        if (bearerToken) headers["Authorization"] = "Bearer " + bearerToken;
+        if (bearerToken) {
+          if (/^X-Api-Key:/i.test(bearerToken)) {
+            const kVal = bearerToken.slice(10).trim();
+            if (kVal) headers["X-Api-Key"] = kVal;
+          } else {
+            headers["Authorization"] = "Bearer " + bearerToken;
+          }
+        }
         if (bodyJson) headers["Content-Type"] = "application/json; charset=utf-8";
         fetch(urlStr, {
           method: method || "GET",
@@ -2484,12 +2493,16 @@
         default_cost_per_kg: 65,
         energy_cost_per_kwh: 1.15,
         night_energy_cost_per_kwh: 0.72,
+        energy_night_rate_kwh: 0.72,
         printer_avg_watts: 95,
         machine_depreciation_pln_h: 1.5,
         labor_rate_pln_h: 40,
         printer_purchase_price_pln: 899,
         bed_cooled_temp_c: 35,
         low_spool_grams: 150,
+        low_spool_threshold_g: 150,
+        dry_days_pa_tpu: 3,
+        dry_days_petg_abs: 7,
         dry_days_petg_tpu: 14,
         dry_days_pla: 30,
         auto_daily_backup: true,
@@ -2498,6 +2511,7 @@
         studio_inject_ams_spools: true,
         ai_guard_enabled: true,
         ai_guard_auto_pause: false,
+        smart_plug_enabled: false,
         smart_plug_type: "shelly",
         smart_plug_ip: ""
       },
@@ -2774,11 +2788,15 @@
         return {
           model: mLabel,
           label: p.name || mLabel,
+          bed: [bx, by, bz],
+          bed2d: bx + "×" + by,
           dims: [bx, by, bz],
           dimShort: `${bx}×${by}`,
           enclosed: Boolean(p.spec?.enclosed),
           dual_nozzle: false,
+          def_ams: "none",
           defaultAms: "none",
+          max_ams: 0,
           driver_type: drv,
           support_badge: p.support_badge || "Beta",
         };
@@ -2974,8 +2992,8 @@
       const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
       if (pref === "wifi_lan") return lan || "";
       if (pref === "tailscale") return rem || "";
+      if (isOnMobileData()) return rem || "";
       if (lastActiveConnMode === "tailscale" && rem) return rem;
-      if (isOnMobileData() && rem) return rem;
       return lan || rem || "";
     }
 
@@ -3069,8 +3087,8 @@
         const snapshotOps = store.pending_ops.slice();
         const queuedIds = new Set(snapshotOps.map(o => o.op_id).filter(Boolean));
         const batchKinds = new Set([
-          "dry", "dry_snooze", "weigh", "slot", "maint_done", "spool_delete",
-          "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct"
+          "dry", "dry_snooze", "dryer_start", "dryer_stop", "weigh", "slot", "maint_done", "spool_delete",
+          "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct", "queue_del"
         ]);
         const batchOps = [];
         const customOps = [];
@@ -3090,6 +3108,34 @@
 
         const failedOps = [];
         const idMap = {};
+        const remapOpWithIdMap = (opObj) => {
+          if (!opObj || !Object.keys(idMap).length) return;
+          if (opObj.spool_id != null && idMap[String(opObj.spool_id)]) {
+            opObj.spool_id = Number(idMap[String(opObj.spool_id)]);
+          }
+          if (typeof opObj._path === "string" && opObj._path.includes("/api/spools/")) {
+            opObj._path = opObj._path.replace(/(\/api\/spools\/)(\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
+              return idMap[String(oldId)] ? `${pfx}${idMap[String(oldId)]}` : full;
+            });
+          }
+          for (const bk of ["_payload", "_body"]) {
+            const bVal = opObj[bk];
+            if (bVal && typeof bVal === "object") {
+              if (bVal.spool_id != null && idMap[String(bVal.spool_id)]) {
+                bVal.spool_id = Number(idMap[String(bVal.spool_id)]);
+              }
+            } else if (typeof bVal === "string" && bVal.trim().startsWith("{")) {
+              try {
+                const parsedB = JSON.parse(bVal);
+                if (parsedB && parsedB.spool_id != null && idMap[String(parsedB.spool_id)]) {
+                  parsedB.spool_id = Number(idMap[String(parsedB.spool_id)]);
+                  opObj[bk] = JSON.stringify(parsedB);
+                }
+              } catch (_) {}
+            }
+          }
+        };
+
         if (batchOps.length) {
           const rb = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps }, { force });
           if (!rb || !rb.ok) {
@@ -3116,10 +3162,16 @@
           }
         }
         for (const cop of customOps) {
+          remapOpWithIdMap(cop);
           const m = cop._method || "POST";
           const p = cop._path || "";
           if (!p) continue;
-          const rc = await callPcIfReachable(m, p, cop._payload || null, { force });
+          const bodyObj = cop._payload !== undefined
+            ? cop._payload
+            : (typeof cop._body === "string"
+              ? (() => { try { return JSON.parse(cop._body); } catch (_) { return null; } })()
+              : (cop._body || null));
+          const rc = await callPcIfReachable(m, p, bodyObj, { force });
           if (!rc || (!rc.ok && rc.status !== 404 && rc.status !== 400 && rc.status !== 422)) {
             failedOps.push(cop);
           }
@@ -3128,11 +3180,7 @@
         const newlyAdded = (store.pending_ops || []).filter(o => o.op_id && !queuedIds.has(o.op_id));
         const combined = [...failedOps, ...newlyAdded];
         if (Object.keys(idMap).length) {
-          combined.forEach(op => {
-            if (op.spool_id != null && idMap[String(op.spool_id)]) {
-              op.spool_id = Number(idMap[String(op.spool_id)]);
-            }
-          });
+          combined.forEach(op => remapOpWithIdMap(op));
         }
         store.pending_ops = combined;
         persist();
@@ -3232,13 +3280,26 @@
       const prevOrders = Array.isArray(store.orders) ? store.orders : [];
       const prevQueue = Array.isArray(store.queue) ? store.queue : [];
 
+      const prevSt = store.settings || {};
       const localCustomSettings = {
-        night_energy_cost_per_kwh: store.settings?.night_energy_cost_per_kwh ?? 0.72,
-        low_spool_grams: store.settings?.low_spool_grams ?? 150,
-        auto_daily_backup: store.settings?.auto_daily_backup ?? true,
-        haptic_enabled: store.settings?.haptic_enabled ?? true,
-        quiet_hours_enabled: store.settings?.quiet_hours_enabled ?? false,
-        preferred_conn_mode: store.settings?.preferred_conn_mode || "auto"
+        currency: prevSt.currency || "PLN",
+        ai_guard_enabled: prevSt.ai_guard_enabled ?? true,
+        ai_guard_auto_pause: prevSt.ai_guard_auto_pause ?? false,
+        smart_plug_enabled: prevSt.smart_plug_enabled ?? Boolean(prevSt.smart_plug_ip),
+        smart_plug_type: prevSt.smart_plug_type || "shelly",
+        smart_plug_ip: prevSt.smart_plug_ip || "",
+        studio_inject_ams_spools: prevSt.studio_inject_ams_spools ?? true,
+        dry_days_petg_tpu: prevSt.dry_days_petg_tpu ?? 14,
+        dry_days_pa_tpu: prevSt.dry_days_pa_tpu ?? 3,
+        dry_days_petg_abs: prevSt.dry_days_petg_abs ?? 7,
+        low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 150,
+        low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 150,
+        energy_night_rate_kwh: prevSt.energy_night_rate_kwh ?? prevSt.night_energy_cost_per_kwh ?? 0.72,
+        night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.72,
+        auto_daily_backup: prevSt.auto_daily_backup ?? true,
+        haptic_enabled: prevSt.haptic_enabled ?? true,
+        quiet_hours_enabled: prevSt.quiet_hours_enabled ?? false,
+        preferred_conn_mode: prevSt.preferred_conn_mode || "auto"
       };
 
       // HIGH #8: Synchronize PC bookmarks (`bundle.bookmarks || bundle.saved_models`) mapping external_id -> id!
@@ -3259,10 +3320,15 @@
       }
 
       const incomingList = bundle.printers_list || bundle.printers || store.printers_list;
+      const maxBaselineTaskId = Math.max(
+        Number(store.cloud?.baseline_task_id || 0) || 0,
+        Number(bundle.cloud?.baseline_task_id || 0) || 0
+      );
       const mergedCloud = { ...prevCloud, ...(bundle.cloud || {}) };
       if (!mergedCloud.token && prevCloud.token) mergedCloud.token = prevCloud.token;
       if (!mergedCloud.uid && prevCloud.uid) mergedCloud.uid = prevCloud.uid;
       if (!mergedCloud.email && prevCloud.email) mergedCloud.email = prevCloud.email;
+      mergedCloud.baseline_task_id = String(maxBaselineTaskId);
 
       const mergedPrinter = { ...prevPrinter, ...(bundle.printer || {}) };
       if (!mergedPrinter.ip_address && prevPrinter.ip_address) mergedPrinter.ip_address = prevPrinter.ip_address;
@@ -3302,7 +3368,26 @@
         pending_ops: prevPendingOps,
         printers_list: Array.isArray(incomingList) ? incomingList : store.printers_list
       };
-      store.settings = { ...localCustomSettings, ...(bundle.settings || {}) };
+      const incSt = bundle.settings || {};
+      store.settings = { ...localCustomSettings, ...incSt };
+      const syncedLowSpool = incSt.low_spool_threshold_g !== undefined
+        ? Number(incSt.low_spool_threshold_g)
+        : (incSt.low_spool_grams !== undefined
+          ? Number(incSt.low_spool_grams)
+          : Number(localCustomSettings.low_spool_threshold_g ?? 150));
+      if (Number.isFinite(syncedLowSpool) && syncedLowSpool > 0) {
+        store.settings.low_spool_threshold_g = syncedLowSpool;
+        store.settings.low_spool_grams = syncedLowSpool;
+      }
+      const syncedNightRate = incSt.energy_night_rate_kwh !== undefined
+        ? Number(incSt.energy_night_rate_kwh)
+        : (incSt.night_energy_cost_per_kwh !== undefined
+          ? Number(incSt.night_energy_cost_per_kwh)
+          : Number(localCustomSettings.energy_night_rate_kwh ?? 0.72));
+      if (Number.isFinite(syncedNightRate) && syncedNightRate >= 0) {
+        store.settings.energy_night_rate_kwh = syncedNightRate;
+        store.settings.night_energy_cost_per_kwh = syncedNightRate;
+      }
       if (store.settings.gamification_enabled === undefined || store.settings.gamification_enabled === null) {
         store.settings.gamification_enabled = true;
       } else {
@@ -3495,12 +3580,13 @@
           return;
         } catch (_) {}
       }
+      const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
       if (drv === "moonraker") {
-        const r = await httpAsync("GET", `http://${ip}:${port}/printer/info`, "", "");
+        const r = await httpAsync("GET", `http://${ip}:${port}/printer/info`, "", xApiKey);
         alert(r.ok ? `✅ Moonraker OK (${ip}:${port})` : `⚠️ Moonraker unreachable at ${ip}:${port}`);
       } else if (drv === "prusalink" || drv === "octoprint") {
         const path = drv === "prusalink" ? "/api/v1/info" : "/api/version";
-        const r = await httpAsync("GET", `http://${ip}:${port}${path}`, "", apiKey);
+        const r = await httpAsync("GET", `http://${ip}:${port}${path}`, "", xApiKey);
         alert(r.ok ? `✅ ${drv.toUpperCase()} OK (${ip}:${port})` : `⚠️ ${drv} unreachable (${r.error || r.status || "check IP / API key"})`);
       } else {
         alert(pl ? "ℹ️ Test Bambu TLS MQTT uruchomi się po zapisaniu ustawień." : "ℹ️ Bambu TLS MQTT test runs upon saving settings.");
@@ -3786,7 +3872,7 @@
       live.eta = 0;
       live.fan = 0;
       live.stage = tM("ready_job");
-      callPcIfReachable("POST", "/api/printer/clear-plate", {});
+      queueOrPushOp({ kind: "clear_plate" }, "POST", "/api/printer/clear-plate", {});
       if (Bridge.clearFinishedPrintState) Bridge.clearFinishedPrintState();
       vibrateIfEnabled();
       renderLive();
@@ -3794,7 +3880,8 @@
 
     let lastSdFilesCache = [];
     async function loadSdTimelapseMobile() {
-      const box = document.getElementById("mob-sd-box");
+      const box = document.getElementById("mob-sd-box") || document.getElementById("mob-sd-full-list");
+      if (!box) return;
       box.classList.remove("hidden");
       box.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
       const r = await callPcIfReachable("GET", "/api/sdcard/files?folder=timelapse", null, { force: true });
@@ -3985,6 +4072,7 @@
 
     async function browseSdFolderMobile(folder) {
       const box = document.getElementById("mob-sd-full-list");
+      if (!box) return;
       box.innerHTML = `<div class="muted">${isMobPl() ? "Łączenie z kartą microSD" : "Connecting to microSD"} (/${escM(folder)})…</div>`;
       const r = await callPcIfReachable("GET", `/api/sdcard/files?folder=${encodeURIComponent(folder)}`, null, { force: true });
       if (!r.ok) {
@@ -4139,9 +4227,54 @@
       return parts.join(" · ");
     }
 
+    function autoCompleteExpiredDryerSpool(sp) {
+      if (!sp || typeof sp !== "object") return false;
+      const untilIso = sp.drying?.drying_until || sp.drying_until;
+      if (!untilIso) return false;
+      const untilMs = parseMobUtcMs(untilIso);
+      if (!Number.isFinite(untilMs) || untilMs > Date.now()) return false;
+      const startIso = sp.drying?.drying_started_at || sp.drying_started_at;
+      const startMs = parseMobUtcMs(startIso);
+      const targetTemp = Number(sp.drying?.drying_target_temp || sp.drying_target_temp || 55) || 55;
+      if (Number.isFinite(startMs) && untilMs > startMs) {
+        sp.last_dried_hours = Number(Math.max(0.1, Math.min(72, (untilMs - startMs) / 3600000)).toFixed(1));
+      }
+      sp.last_dried_at = untilIso;
+      sp.last_dried_temp = targetTemp;
+      sp.drying_started_at = null;
+      sp.drying_until = null;
+      sp.drying_target_temp = null;
+      if (sp.drying && typeof sp.drying === "object") {
+        sp.drying.last_dried_at = untilIso;
+        sp.drying.last_dried_temp = targetTemp;
+        if (sp.last_dried_hours) sp.drying.last_dried_hours = sp.last_dried_hours;
+        sp.drying.is_drying = false;
+        sp.drying.drying_started_at = null;
+        sp.drying.drying_until = null;
+        sp.drying.drying_target_temp = null;
+        sp.drying.status = "ok";
+        sp.drying.moisture_state = "dry";
+        sp.drying.needs_drying = false;
+      }
+      return true;
+    }
+
+    function autoCompleteExpiredDryersInStore() {
+      if (!Array.isArray(store.spools) || !store.spools.length) return false;
+      let changed = false;
+      for (const sp of store.spools) {
+        if (autoCompleteExpiredDryerSpool(sp)) changed = true;
+      }
+      if (changed) persist();
+      return changed;
+    }
+
     // --- 4-State Moisture & 3-Tier Hygroscopic Decay (3d PA/TPU, 7d PETG/ABS/ASA/PC, 30d PLA) ---
     function evalDrying(sp) {
       if (!sp) return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
+      if (autoCompleteExpiredDryerSpool(sp)) {
+        persist();
+      }
       const untilIso = sp.drying?.drying_until || sp.drying_until;
       if (untilIso) {
         const untilMs = parseMobUtcMs(untilIso);
@@ -4169,13 +4302,18 @@
       }
 
       const matUp = String(sp.material || "").toUpperCase();
+      const isPetgOrTpu = ["PETG", "PET-G", "PCTG", "TPU"].some(x => matUp.includes(x));
       const tierHigh = ["PA", "NYLON", "PA-CF", "PAHT", "PA6", "PPA", "TPU", "PVA", "BVOH"].some(x => matUp.includes(x));
       const tierMed = !tierHigh && ["PETG", "PET-G", "PCTG", "ABS", "ASA", "PC"].some(x => matUp.includes(x));
-      const defaultDays = tierHigh
-        ? Number(store.settings?.dry_days_pa_tpu || 3)
+      const petgTpuVal = store.settings?.dry_days_petg_tpu;
+      const hasPetgTpuVal = petgTpuVal !== undefined && petgTpuVal !== null && petgTpuVal !== "";
+      const defaultDays = (isPetgOrTpu && hasPetgTpuVal)
+        ? Number(petgTpuVal)
+        : tierHigh
+        ? Number(store.settings?.dry_days_pa_tpu ?? (hasPetgTpuVal ? petgTpuVal : 3))
         : tierMed
-        ? Number(store.settings?.dry_days_petg_abs || 7)
-        : Number(store.settings?.dry_days_pla || 30);
+        ? Number(store.settings?.dry_days_petg_abs ?? (hasPetgTpuVal ? petgTpuVal : 7))
+        : Number(store.settings?.dry_days_pla ?? 30);
       const customLim = sp.dry_interval_days ?? sp.drying?.custom_interval_days;
       const daysLim = customLim !== null && customLim !== undefined ? Number(customLim) : defaultDays;
       if (daysLim === 0) return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
@@ -4220,10 +4358,20 @@
     window.mountSpoolMobile = function(spoolIdRaw) {
       const sid = spoolIdRaw ? Number(spoolIdRaw) : null;
       if (store.printer) store.printer.mounted_spool_id = sid;
+      if (Array.isArray(store.printers_list) && store.printer?.id) {
+        const pEntry = store.printers_list.find(x => String(x.id) === String(store.printer.id));
+        if (pEntry) pEntry.mounted_spool_id = sid;
+      }
       const extSlot = (store.slots || []).find(s => Number(s.ams_id) === 255 || Number(s.ams_id) === 254);
       if (extSlot) extSlot.spool_id = sid;
       persist();
-      queueOrPushOp({ kind: "mount_spool", spool_id: sid, printer_id: store.printer?.id }, "POST", "/api/printer/mount-spool", { spool_id: sid });
+      const prId = store.printer?.id || null;
+      queueOrPushOp(
+        { kind: "mount_spool", spool_id: sid || 0, printer_id: prId },
+        "POST",
+        "/api/printer/mount-spool",
+        { spool_id: sid || 0, printer_id: prId }
+      );
       vibrateIfEnabled();
       renderAll();
     };
@@ -4493,11 +4641,12 @@
     }
 
     function renderSpoolsInventory() {
+      autoCompleteExpiredDryersInStore();
       const pl = isMobPl();
       const all = (store.spools || []).filter(s => !s.archived);
       renderMobShoppingListCard(all);
       document.getElementById("spools-cnt").textContent = all.length;
-      const lowThr = Number(store.settings?.low_spool_grams || 150);
+      const lowThr = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 150);
       const lowBtn = document.getElementById("sf-low-btn");
       if (lowBtn) lowBtn.textContent = pl ? `♻️ Końcówki <${lowThr}g` : `♻️ Low <${lowThr}g`;
 
@@ -4851,7 +5000,7 @@
       document.getElementById("sm-weigh-net-out").textContent = `${net.toFixed(1)} g`;
     }
 
-    function submitSpoolWeighForm() {
+    async function submitSpoolWeighForm() {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
       const gross = Math.max(0, Number(document.getElementById("sm-weigh-gross").value || 0));
@@ -4863,13 +5012,13 @@
       sp.remaining_g = Number(net.toFixed(1));
       sp.remaining_grams = sp.remaining_g;
       persist();
-      const weighRes = queueOrPushOp(
+      const weighRes = await queueOrPushOp(
         { kind: "weigh", spool_id: sp.id, measured_gross_g: gross, core_weight_g: tare },
         "POST",
         `/api/spools/${encodeURIComponent(sp.id)}/weigh`,
         { gross_weight_g: gross, core_weight_g: tare }
       );
-      if (!weighRes.ok) {
+      if (!weighRes || !weighRes.ok) {
         pushSpoolWeightToBambuCloud(sp, { force: true });
       }
       vibrateIfEnabled();
@@ -4943,10 +5092,10 @@
         sp.drying.needs_drying = false;
         persist();
         await queueOrPushOp(
-          { kind: "dryer_start", spool_id: sp.id, duration_hours: hrs, temp_c: temp },
+          { kind: "dryer_start", spool_id: Number(sp.id) || 0, duration_hours: hrs, target_temp_c: temp, temp_c: temp },
           "POST",
           `/api/spools/${encodeURIComponent(sp.id)}/dryer/start`,
-          { duration_hours: hrs, temp_c: temp }
+          { duration_hours: hrs, temp_c: temp, target_temp_c: temp }
         );
         vibrateIfEnabled();
         closeSpoolSheet();
@@ -4983,7 +5132,7 @@
         }
         persist();
         await queueOrPushOp(
-          { kind: "dryer_stop", spool_id: sp.id, complete: Boolean(complete) },
+          { kind: "dryer_stop", spool_id: Number(sp.id) || 0, complete: Boolean(complete) },
           "POST",
           `/api/spools/${encodeURIComponent(sp.id)}/dryer/stop`,
           { complete: Boolean(complete) }
@@ -5358,50 +5507,99 @@
       const p = lastFilteredPrints[printIdx];
       if (!p || p.grams_deducted) return;
       const pl = isMobPl();
+      const hasMultiSlot = Array.isArray(p.slot_breakdown) && p.slot_breakdown.length > 1;
+      const breakdownPlanSum = Array.isArray(p.slot_breakdown)
+        ? p.slot_breakdown.reduce((acc, b) => acc + Number(b?.planned_grams ?? b?.grams ?? 0), 0)
+        : 0;
+      const planned = Number(p.planned_grams || 0) || breakdownPlanSum;
+      let useCustom = Boolean(askCustom);
       let targetG = 0;
-      const planned = Number(p.planned_grams || 0);
-      if (askCustom) {
+      if (!useCustom) {
+        targetG = Number((planned * (Number(pct) / 100)).toFixed(2));
+        if (!(targetG > 0)) {
+          useCustom = true;
+        }
+      }
+      if (useCustom) {
         const raw = prompt(pl ? "Ile gramów filamentu poszło na ten przerwany wydruk?" : "How many grams of filament were used?", "15");
         if (raw === null) return;
         targetG = Number(String(raw).replace(",", "."));
-        if (!Number.isFinite(targetG) || targetG < 0) return;
-      } else {
-        targetG = Number((planned * (Number(pct) / 100)).toFixed(2));
       }
-      targetG = Number(Math.max(0, targetG).toFixed(2));
+      if (!Number.isFinite(targetG) || targetG <= 0) {
+        showMobToast(
+          pl ? "⚠️ Podaj zużycie większe niż 0 g, aby odjąć filament." : "⚠️ Enter filament usage greater than 0g to deduct.",
+          "warn"
+        );
+        return;
+      }
+      targetG = Number(targetG.toFixed(2));
       p.filament_grams = targetG;
       p.grams_deducted = true;
-      // Deduct from matched spool locally
+
       let targetSpool = null;
-      const firstSlotSpId = Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]?.spool_id ? Number(p.slot_breakdown[0].spool_id) : null;
-      if (firstSlotSpId) targetSpool = (store.spools || []).find(s => Number(s.id) === firstSlotSpId);
-      if (!targetSpool && store.printer?.mounted_spool_id) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(store.printer.mounted_spool_id));
-      if (!targetSpool) {
-        const firstAssigned = (store.slots || []).find(sl => sl.spool_id);
-        if (firstAssigned) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(firstAssigned.spool_id));
-      }
-      if (targetSpool && targetG > 0) {
-        targetSpool.weight_used = Number((Number(targetSpool.weight_used || 0) + targetG).toFixed(2));
-        const lw = Math.max(50, Number(targetSpool.label_weight || 1000));
-        targetSpool.remaining_g = Number(Math.max(0, lw - targetSpool.weight_used).toFixed(1));
-        targetSpool.remaining_grams = targetSpool.remaining_g;
-        pushSpoolWeightToBambuCloud(targetSpool);
+      const defCostKg = Number(store.settings?.default_cost_per_kg || 65);
+      if (hasMultiSlot) {
+        const planSum = p.slot_breakdown.reduce((acc, b) => acc + Number(b?.planned_grams ?? b?.grams ?? 0), 0);
+        let totalCost = 0;
+        p.slot_breakdown = p.slot_breakdown.map(b => {
+          const bPlan = Number(b?.planned_grams ?? b?.grams ?? 0);
+          const ratio = planSum > 0 ? (bPlan / planSum) : (1 / p.slot_breakdown.length);
+          const gPart = Number((targetG * ratio).toFixed(2));
+          const sp = b?.spool_id ? (store.spools || []).find(s => Number(s.id) === Number(b.spool_id)) : null;
+          const costKg = Number(sp?.cost_per_kg || defCostKg);
+          const cPart = Number(((gPart / 1000) * costKg).toFixed(2));
+          totalCost = Number((totalCost + cPart).toFixed(2));
+          if (sp && gPart > 0) {
+            sp.weight_used = Number((Number(sp.weight_used || 0) + gPart).toFixed(2));
+            const lw = Math.max(50, Number(sp.label_weight || 1000));
+            sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
+            sp.remaining_grams = sp.remaining_g;
+            pushSpoolWeightToBambuCloud(sp);
+          }
+          return { ...b, grams: gPart, cost_pln: cPart };
+        });
+        if (totalCost > 0) p.cost_pln = totalCost;
+      } else {
+        const firstSlotSpId = Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]?.spool_id ? Number(p.slot_breakdown[0].spool_id) : null;
+        if (firstSlotSpId) targetSpool = (store.spools || []).find(s => Number(s.id) === firstSlotSpId);
+        if (!targetSpool && store.printer?.mounted_spool_id) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(store.printer.mounted_spool_id));
+        if (!targetSpool) {
+          const firstAssigned = (store.slots || []).find(sl => sl.spool_id);
+          if (firstAssigned) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(firstAssigned.spool_id));
+        }
+        if (targetSpool && targetG > 0) {
+          targetSpool.weight_used = Number((Number(targetSpool.weight_used || 0) + targetG).toFixed(2));
+          const lw = Math.max(50, Number(targetSpool.label_weight || 1000));
+          targetSpool.remaining_g = Number(Math.max(0, lw - targetSpool.weight_used).toFixed(1));
+          targetSpool.remaining_grams = targetSpool.remaining_g;
+          const costKg = Number(targetSpool.cost_per_kg || defCostKg);
+          p.cost_pln = Number(((targetG / 1000) * costKg).toFixed(2));
+          if (Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]) {
+            p.slot_breakdown[0] = { ...p.slot_breakdown[0], grams: targetG, cost_pln: p.cost_pln };
+          }
+          pushSpoolWeightToBambuCloud(targetSpool);
+        }
       }
       persist();
       renderPrintsHistoryList();
       vibrateIfEnabled();
+      const deductOp = {
+        kind: "print_quick_deduct",
+        print_id: Number(p.id) || null,
+        cloud_task_id: p.cloud_task_id ? String(p.cloud_task_id) : null,
+        deduct_percent: useCustom ? null : Number(pct),
+        deduct_grams: useCustom ? targetG : null
+      };
+      const deductPayload = useCustom ? { grams: targetG } : { percent: Number(pct) };
+      if (!hasMultiSlot && targetSpool) {
+        deductOp.spool_id = Number(targetSpool.id);
+        deductPayload.spool_id = Number(targetSpool.id);
+      }
       queueOrPushOp(
-        {
-          kind: "print_quick_deduct",
-          print_id: Number(p.id) || null,
-          cloud_task_id: p.cloud_task_id ? String(p.cloud_task_id) : null,
-          deduct_percent: askCustom ? null : Number(pct),
-          deduct_grams: askCustom ? targetG : null,
-          spool_id: targetSpool ? Number(targetSpool.id) : 0
-        },
+        deductOp,
         "POST",
         `/api/prints/${encodeURIComponent(p.id)}/quick-deduct`,
-        askCustom ? { grams: targetG, spool_id: targetSpool ? Number(targetSpool.id) : null } : { percent: Number(pct), spool_id: targetSpool ? Number(targetSpool.id) : null }
+        deductPayload
       );
     }
 
@@ -5578,7 +5776,7 @@
     function calcQuoteMobile() {
       const pl = isMobPl();
       const cur = getCurrencySuffix();
-      const nightRate = Number(store.settings?.night_energy_cost_per_kwh ?? 0.72);
+      const nightRate = Number(store.settings?.energy_night_rate_kwh ?? store.settings?.night_energy_cost_per_kwh ?? 0.72);
       const dayRate = Number(store.settings?.energy_cost_per_kwh ?? 1.15);
       const nightLbl = document.getElementById("q-night-rate-lbl");
       if (nightLbl) nightLbl.textContent = `${nightRate.toFixed(2)} ${cur}`;
@@ -5897,14 +6095,14 @@
       document.getElementById("st-cost-kg").value = st.default_cost_per_kg ?? 65;
       document.getElementById("st-currency").value = st.currency || "PLN";
       document.getElementById("st-kwh-day").value = st.energy_cost_per_kwh ?? 1.15;
-      document.getElementById("st-kwh-night").value = st.night_energy_cost_per_kwh ?? 0.72;
+      document.getElementById("st-kwh-night").value = st.energy_night_rate_kwh ?? st.night_energy_cost_per_kwh ?? 0.72;
       document.getElementById("st-watts").value = st.printer_avg_watts ?? 95;
       document.getElementById("st-depr").value = st.machine_depreciation_pln_h ?? 1.5;
       document.getElementById("st-labor").value = st.labor_rate_pln_h ?? 40;
       document.getElementById("st-pr-price").value = st.printer_purchase_price_pln ?? 899;
 
       document.getElementById("st-bed-cool").value = st.bed_cooled_temp_c ?? 35;
-      document.getElementById("st-low-spool").value = st.low_spool_grams ?? 150;
+      document.getElementById("st-low-spool").value = st.low_spool_threshold_g ?? st.low_spool_grams ?? 150;
       const reoInp = document.getElementById("st-reorder-days");
       if (reoInp) reoInp.value = Math.max(1, Number(st.reorder_lead_days ?? 5) || 5);
       const gamInp = document.getElementById("st-gamif-on");
@@ -5978,16 +6176,20 @@
       s.currency = document.getElementById("st-currency").value || "PLN";
       s.energy_cost_per_kwh = Math.max(0.01, Number(document.getElementById("st-kwh-day").value || 1.15));
       s.night_energy_cost_per_kwh = Math.max(0.01, Number(document.getElementById("st-kwh-night").value || 0.72));
+      s.energy_night_rate_kwh = s.night_energy_cost_per_kwh;
       s.printer_avg_watts = Math.max(10, Number(document.getElementById("st-watts").value || 95));
       s.machine_depreciation_pln_h = Math.max(0, Number(document.getElementById("st-depr").value || 1.5));
       s.labor_rate_pln_h = Math.max(0, Number(document.getElementById("st-labor").value || 40));
       s.printer_purchase_price_pln = Math.max(50, Number(document.getElementById("st-pr-price").value || 899));
       s.bed_cooled_temp_c = Math.max(20, Math.min(60, Number(document.getElementById("st-bed-cool").value || 35)));
       s.low_spool_grams = Math.max(20, Number(document.getElementById("st-low-spool").value || 150));
+      s.low_spool_threshold_g = s.low_spool_grams;
       s.reorder_lead_days = Math.max(1, Math.min(30, Number(document.getElementById("st-reorder-days")?.value || 5)));
       s.gamification_enabled = document.getElementById("st-gamif-on") ? Boolean(document.getElementById("st-gamif-on").checked) : true;
-      s.dry_days_petg_tpu = Math.max(0, Number(document.getElementById("st-dry-petg").value || 14));
-      s.dry_days_pla = Math.max(0, Number(document.getElementById("st-dry-pla").value || 30));
+      const rawDryPetg = document.getElementById("st-dry-petg").value;
+      const rawDryPla = document.getElementById("st-dry-pla").value;
+      s.dry_days_petg_tpu = Math.max(0, Number(rawDryPetg !== "" ? rawDryPetg : 14));
+      s.dry_days_pla = Math.max(0, Number(rawDryPla !== "" ? rawDryPla : 30));
       s.haptic_enabled = document.getElementById("st-haptic").checked;
       s.quiet_hours_enabled = document.getElementById("st-quiet-night").checked;
       s.studio_inject_ams_spools = document.getElementById("st-studio-sync").checked;
@@ -6008,11 +6210,14 @@
         gamification_enabled: s.gamification_enabled,
         reorder_lead_days: s.reorder_lead_days,
         energy_cost_per_kwh: s.energy_cost_per_kwh,
+        energy_night_rate_kwh: s.energy_night_rate_kwh,
         printer_avg_watts: s.printer_avg_watts,
         machine_depreciation_pln_h: s.machine_depreciation_pln_h,
         labor_rate_pln_h: s.labor_rate_pln_h,
         printer_purchase_price_pln: s.printer_purchase_price_pln,
         bed_cooled_temp_c: s.bed_cooled_temp_c,
+        low_spool_threshold_g: s.low_spool_threshold_g,
+        quiet_hours_enabled: s.quiet_hours_enabled,
         dry_days_petg_tpu: s.dry_days_petg_tpu,
         dry_days_pla: s.dry_days_pla,
         studio_inject_ams_spools: s.studio_inject_ams_spools,
@@ -8490,7 +8695,7 @@
     function applySearchSortAndFilters() {
       readMobProFiltersFromDom();
       const sortMode = document.getElementById("m-sort-sel")?.value || "smart_match";
-      const lowLim = Number(store.settings?.low_spool_grams || 150);
+      const lowLim = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 150);
       const costKg = Number(store.settings?.default_cost_per_kg || 65);
       const activeSpools = (store.spools || []).filter(s => !s.archived).map(s => ({
         ...s,
@@ -9220,17 +9425,19 @@
       });
     }
 
-    async function pullSilentBundleFromPc() {
-      const allFlushed = await flushPendingOpsToPc();
-      if (!allFlushed) return;
-      const res = await callPcIfReachable("GET", "/api/mobile/bundle", null);
+    async function pullSilentBundleFromPc(force = false) {
+      const allFlushed = await flushPendingOpsToPc(force);
+      if (!allFlushed) return false;
+      const res = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force });
       if (res && res.ok) {
         try {
           mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
           persist();
           renderAll();
+          return true;
         } catch (_) {}
       }
+      return false;
     }
 
     let prevStateForTransition = "IDLE";
@@ -9393,6 +9600,7 @@
     };
 
     function connectMqttAuto() {
+      if (String(store.printer?.driver_type || "bambu").toLowerCase() !== "bambu") return;
       Bridge.startMqtt(store.printer.ip_address || "", 8883, "bblp", store.printer.access_code || "", store.printer.serial_number || "", "Auto");
     }
 
@@ -9428,10 +9636,12 @@
     async function syncBambuCloudNow(full = false, manualClick = false) {
       const pl = isMobPl();
       if (!store.cloud?.token) {
-        const pcOnly = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: manualClick });
+        const allFlushed = await flushPendingOpsToPc(manualClick);
+        const pcOnly = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: manualClick });
         if (pcOnly && pcOnly.ok) {
-          await flushPendingOpsToPc(true);
-          mergeBundleIntoStore(JSON.parse(pcOnly.body || "{}"), { fromPc: true });
+          if (allFlushed || !store.pending_ops?.length) {
+            mergeBundleIntoStore(JSON.parse(pcOnly.body || "{}"), { fromPc: true });
+          }
           persist();
           applyMobLang(getMobLang());
           if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", pl ? "Zsynchronizowano z domowym serwerem PC." : "Synced with home PC server.");
@@ -9440,15 +9650,26 @@
         if (manualClick) openSettingsModal();
         return;
       }
+
+      // Also flush pending_ops and pull /api/mobile/bundle whenever PC is reachable!
+      let syncedWithPc = false;
+      const flushedOk = await flushPendingOpsToPc(manualClick);
+      if (flushedOk) {
+        const pcBundle = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: manualClick });
+        if (pcBundle && pcBundle.ok) {
+          try {
+            mergeBundleIntoStore(JSON.parse(pcBundle.body || "{}"), { fromPc: true });
+            syncedWithPc = true;
+          } catch (_) {}
+        }
+      }
+
       const region = String(store.cloud?.region || "global").trim().toLowerCase();
       const baseHost = region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
       const limit = full ? 100 : 30;
       const raw = await httpAsync("GET", `${baseHost}/v1/user-service/my/tasks?limit=${limit}&offset=0`, "", store.cloud.token);
       if (!raw || !raw.ok) {
-        await flushPendingOpsToPc(manualClick);
-        const pcRelay = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: manualClick });
-        if (pcRelay && pcRelay.ok) {
-          mergeBundleIntoStore(JSON.parse(pcRelay.body || "{}"), { fromPc: true });
+        if (syncedWithPc) {
           persist();
           applyMobLang(getMobLang());
           if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", pl ? "Zsynchronizowano z PC po Wi-Fi." : "Synced with PC over Wi-Fi.");
@@ -9524,6 +9745,27 @@
           }
           baseline = Math.max(baseline, tid);
           store.cloud.baseline_task_id = String(baseline);
+        } else if (isCancelled && details.length > 0) {
+          details.forEach(d => {
+            const w = Number(d.weight || 0);
+            if (w <= 0) return;
+            const sl = resolveCloudAmsSlot(d, effSlots);
+            const sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
+            if (sl || sp) {
+              breakdown.push({
+                ams_id: sl ? sl.ams_id : 0,
+                slot_id: sl ? sl.slot_id : 0,
+                slot_label: sl ? formatSlotDisplayTitle(sl) : "AMS",
+                grams: 0,
+                planned_grams: Number(w.toFixed(1)),
+                filament_type: sp?.material || d.filamentType || "PLA",
+                color: sp?.hex || "",
+                spool_id: sp ? sp.id : null,
+                spool_name: sp ? `${sp.brand} ${sp.material} ${sp.color_name}` : "",
+                cost_pln: 0
+              });
+            }
+          });
         }
         store.prints.unshift({
           id: Math.floor(Date.now() / 10) + Math.floor(Math.random() * 999),
@@ -9542,9 +9784,10 @@
       });
       store.sanitized_seed = false;
       persist(true);
-      renderAll();
+      if (syncedWithPc) applyMobLang(getMobLang());
+      else renderAll();
       // Autonomous Filament Manager v2 Sync when PC is unreachable!
-      if (deductedSpoolsMap.size > 0 && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
+      if (deductedSpoolsMap.size > 0 && !syncedWithPc && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
         deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
       }
       if (manualClick) { vibrateIfEnabled(); Bridge.notifyUser("☁️ Bambu Cloud", pl ? "Zsynchronizowano historię i zużycie szpul!" : "Synced print history & spool usage!"); }
@@ -9624,8 +9867,10 @@
         }
         if (hasDetector) {
           const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+          let qrDetectBusy = false;
           qrScanTimer = setInterval(async () => {
-            if (!vid || vid.readyState < 2) return;
+            if (qrDetectBusy || !vid || vid.readyState < 2) return;
+            qrDetectBusy = true;
             try {
               const codes = await detector.detect(vid);
               if (codes && codes.length > 0 && codes[0].rawValue) {
@@ -9635,7 +9880,10 @@
                   handleScannedQrPayload(rawVal);
                 }
               }
-            } catch (_) {}
+            } catch (_) {
+            } finally {
+              qrDetectBusy = false;
+            }
           }, 180);
         }
       } catch (err) {
@@ -9781,6 +10029,25 @@
       return false;
     }
 
+    function pushMultiVendorLiveWidgetSnapshot() {
+      try {
+        if (typeof Bridge.updateLiveWidgetSnapshot === "function") {
+          Bridge.updateLiveWidgetSnapshot(JSON.stringify({
+            printerName: store.printer?.name || getActivePrinterShortName(),
+            state: String(live.state || "IDLE").toUpperCase(),
+            job: String(live.job || ""),
+            pct: Math.max(0, Math.min(100, Math.round(Number(live.pct || 0)))),
+            layer: Math.max(0, Math.round(Number(live.layer || 0))),
+            totLayers: Math.max(0, Math.round(Number(live.totLayers || 0))),
+            eta: Math.max(0, Math.round(Number(live.eta || 0))),
+            noz: Number(live.noz || 0),
+            bed: Number(live.bed || 0),
+            bedTargetCooldownC: Number(store.settings?.bed_cooled_temp_c || 35)
+          }));
+        }
+      } catch (_) {}
+    }
+
     // 100% Non-Blocking Async Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint!
     async function pollDirectMultiVendorLan() {
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
@@ -9801,6 +10068,7 @@
             live.bedTarget = Number(d.printer.bed_target || 0);
             live.mode = `PC • ${drv.toUpperCase()}`;
             renderLive();
+            if (drv !== "bambu") pushMultiVendorLiveWidgetSnapshot();
             return;
           }
         } catch (_) {}
@@ -9810,10 +10078,11 @@
       if (!ip) return;
       const port = Number(store.printer?.port || (drv === "moonraker" ? 7125 : 80));
       const apiKey = String(store.printer?.api_key || "").trim();
+      const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
 
       try {
         if (drv === "moonraker") {
-          const r = await httpAsync("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status`, "", "");
+          const r = await httpAsync("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status`, "", xApiKey);
           if (r && r.ok) {
             const st = (JSON.parse(r.body || "{}").result || {}).status || {};
             const pst = String(st.print_stats?.state || "standby").toLowerCase();
@@ -9828,9 +10097,10 @@
             live.totLayers = Number(st.print_stats?.info?.total_layer || 0);
             live.mode = `LAN • MOONRAKER`;
             renderLive();
+            pushMultiVendorLiveWidgetSnapshot();
           }
         } else if (drv === "prusalink") {
-          const r = await httpAsync("GET", `http://${ip}:${port}/api/v1/status`, "", apiKey);
+          const r = await httpAsync("GET", `http://${ip}:${port}/api/v1/status`, "", xApiKey);
           if (r && r.ok) {
             const d = JSON.parse(r.body || "{}");
             const pst = String(d.printer?.state || "IDLE").toUpperCase();
@@ -9843,11 +10113,12 @@
             live.bedTarget = Number(d.printer?.target_bed || 0);
             live.mode = `LAN • PRUSALINK`;
             renderLive();
+            pushMultiVendorLiveWidgetSnapshot();
           }
         } else if (drv === "octoprint") {
           const [r1, r2] = await Promise.all([
-            httpAsync("GET", `http://${ip}:${port}/api/printer`, "", apiKey),
-            httpAsync("GET", `http://${ip}:${port}/api/job`, "", apiKey)
+            httpAsync("GET", `http://${ip}:${port}/api/printer`, "", xApiKey),
+            httpAsync("GET", `http://${ip}:${port}/api/job`, "", xApiKey)
           ]);
           if (r1 && r1.ok && r2 && r2.ok) {
             const p = JSON.parse(r1.body || "{}");
@@ -9863,6 +10134,7 @@
             live.bedTarget = Number(p.temperature?.bed?.target || 0);
             live.mode = `LAN • OCTOPRINT`;
             renderLive();
+            pushMultiVendorLiveWidgetSnapshot();
           }
         }
       } catch (_) {}
@@ -9899,7 +10171,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = "8.3.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.2";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -10102,17 +10374,26 @@
         const gemKey = String(store.paired_gemini_api_key || "").trim();
         const pcBase = getReachablePcBase();
 
-        // Path 1: Try PC /api/spools/scan-label when reachable
+        // Path 1: Try PC /api/spools/scan-label when reachable (10s AbortController timeout!)
         if (pcBase && getPreferredConnMode() !== "standalone") {
+          const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+          const abortTimer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 10000) : null;
           try {
             const fd = new FormData();
             fd.append("file", origFile || base64ToJpegBlob(b64), "spool_label.jpg");
-            const resp = await fetch(pcBase + "/api/spools/scan-label", { method: "POST", body: fd });
+            const resp = await fetch(pcBase + "/api/spools/scan-label", {
+              method: "POST",
+              body: fd,
+              signal: ctrl ? ctrl.signal : undefined
+            });
             if (resp.ok) {
               const d = await resp.json();
               if (d.ok && d.spool) scanned = d.spool;
             }
-          } catch (_) {}
+          } catch (_) {
+          } finally {
+            if (abortTimer) clearTimeout(abortTimer);
+          }
         }
 
         // Path 2: Standalone 4G/5G Direct Gemini 3 Flash (works in a store with PC OFF!)
@@ -10146,16 +10427,19 @@
         const setV = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
         setV("se-brand", scanned.brand || "Generic");
         setV("se-mat", scanned.material || "PLA");
-        setV("se-sub", scanned.subtype || "");
-        setV("se-col-name", scanned.color_name || "");
+        setV("se-subtype", scanned.subtype || "");
+        setV("se-color-name", scanned.color_name || "");
         if (scanned.color_hex) {
-          const hx = String(scanned.color_hex).startsWith("#") ? scanned.color_hex : ("#" + scanned.color_hex);
-          setV("se-col-hex", hx);
+          const rawHx = String(scanned.color_hex).trim().replace(/^#/, "").slice(0, 6);
+          const hx = /^[0-9a-fA-F]{6}$/.test(rawHx) ? ("#" + rawHx.toLowerCase()) : (String(scanned.color_hex).startsWith("#") ? scanned.color_hex : ("#" + scanned.color_hex));
+          setV("se-hex", hx);
+          setV("se-color-picker", hx);
+          if (typeof renderPaletteSwatches === "function") renderPaletteSwatches(hx);
         }
         const initG = Number(scanned.initial_grams || 1000) || 1000;
         setV("se-label-w", initG);
         setV("se-rem-w", initG);
-        if (scanned.spool_tare_grams) setV("se-core-w", Number(scanned.spool_tare_grams));
+        if (scanned.spool_tare_grams) setV("se-tare-w", Number(scanned.spool_tare_grams));
         const noteBits = [];
         if (scanned.nozzle_temp_min && scanned.nozzle_temp_max) noteBits.push(`Nozzle ${scanned.nozzle_temp_min}-${scanned.nozzle_temp_max}°C`);
         if (scanned.bed_temp) noteBits.push(`Bed ${scanned.bed_temp}°C`);
@@ -10218,9 +10502,16 @@
           ind.classList.remove("show");
           vibrateIfEnabled();
           resetPcReachableBackoff();
-          pollDirectMultiVendorLan();
-          pollPcExtras();
-          if (store.cloud?.token) syncBambuCloudNow(false, false);
+          (async () => {
+            await flushPendingOpsToPc(true);
+            if (store.cloud?.token) {
+              await syncBambuCloudNow(false, false);
+            } else {
+              await pullSilentBundleFromPc(true);
+            }
+            pollDirectMultiVendorLan();
+            pollPcExtras();
+          })();
         }
         pulling = false;
       }, { passive: true });

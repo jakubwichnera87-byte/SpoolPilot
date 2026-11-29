@@ -142,10 +142,10 @@ class PrusaLinkDriver(BasePrinterDriver):
 
             if fil_mm <= 0.0 and meta_mm > 0.0 and scale > 0.0:
                 fil_mm = round(meta_mm * scale, 2)
-            if fil_mm > 0.0:
-                fil_g = finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
-            elif fil_g <= 0.0 and meta_g > 0.0 and scale > 0.0:
+            if fil_g <= 0.0 and meta_g > 0.0 and scale > 0.0:
                 fil_g = round(meta_g * scale, 2)
+            elif fil_g <= 0.0 and fil_mm > 0.0:
+                fil_g = finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
 
             tot_layers = safe_int(meta.get("layer_count") or meta.get("total_layer_count") or j_data.get("total_layers"), 0)
             cur_layer = safe_int(j_data.get("current_layer") or st_job.get("current_layer"), 0)
@@ -193,6 +193,9 @@ class PrusaLinkDriver(BasePrinterDriver):
 
     async def _resolve_active_job_id(self, client: httpx.AsyncClient) -> int | None:
         resp = await self._request(client, "GET", "/api/v1/job")
+        if resp.status_code == 204:
+            self._last_job_id = None
+            return None
         if resp.status_code == 200 and resp.content:
             jid = as_dict(resp.json()).get("id")
             if jid is not None:

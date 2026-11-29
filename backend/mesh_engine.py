@@ -32,7 +32,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from .db import LIBRARY_DIR, TEMP_DIR, THUMBNAILS_DIR, ensure_dirs
+from .db import ensure_dirs, get_data_dir
 from .threemf import parse_3mf_file
 
 logger = logging.getLogger(__name__)
@@ -574,7 +574,9 @@ def build_smart_studio_3mf(
     safe_out = re.sub(r'[^A-Za-z0-9._ -]', "_", output_name)
     if not safe_out.lower().endswith(".3mf"):
         safe_out += ".3mf"
-    out_path = TEMP_DIR / safe_out
+    temp_dir = get_data_dir() / "temp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    out_path = temp_dir / safe_out
 
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", content_types_xml)
@@ -586,6 +588,57 @@ def build_smart_studio_3mf(
     return out_path
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _disambiguate_library_dest(
+    directory: Path,
+    filename: str,
+    payload_bytes: bytes | None = None,
+    src_file: Path | None = None,
+) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    candidate = directory / filename
+    if not candidate.exists():
+        return candidate
+
+    incoming_hash: str | None = None
+    if payload_bytes is not None:
+        incoming_hash = hashlib.sha256(payload_bytes).hexdigest()
+    elif src_file is not None and src_file.is_file():
+        if candidate.resolve() == src_file.resolve():
+            return candidate
+        incoming_hash = _file_sha256(src_file)
+
+    if incoming_hash is not None and candidate.is_file() and _file_sha256(candidate) == incoming_hash:
+        return candidate
+
+    low = filename.lower()
+    if low.endswith(".gcode.3mf"):
+        stem = filename[:-10]
+        ext = filename[-10:]
+    else:
+        p = Path(filename)
+        stem = p.stem
+        ext = p.suffix
+
+    for idx in range(2, 10000):
+        alt = directory / f"{stem}_{idx}{ext}"
+        if not alt.exists():
+            return alt
+        if incoming_hash is not None and alt.is_file() and _file_sha256(alt) == incoming_hash:
+            return alt
+    return directory / f"{stem}_{hashlib.md5((incoming_hash or filename).encode('utf-8')).hexdigest()[:8]}{ext}"
+
+
 def ingest_3d_file_or_zip(
     src_path: Path,
     platform: str = "local",
@@ -594,9 +647,14 @@ def ingest_3d_file_or_zip(
     copy_into_library: bool = True,
 ) -> list[dict[str, Any]]:
     """Ingests a single .stl/.3mf/.step/.obj OR unpacks a 3D .zip bundle (like Thingiverse/Cults3D packs)
-    into LIBRARY_DIR, renders isometric 3D thumbnails, and returns metadata dicts ready for `model_library`!
+    into library/, renders isometric 3D thumbnails, and returns metadata dicts ready for `model_library`!
     """
     ensure_dirs()
+    data_dir = get_data_dir()
+    lib_dir = data_dir / "library"
+    thumbs_dir = data_dir / "thumbnails"
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
     results: list[dict[str, Any]] = []
     ext = src_path.suffix.lower()
 
@@ -615,8 +673,8 @@ def ingest_3d_file_or_zip(
                     if not n.endswith("/") and "__MACOSX" not in n and Path(n).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
                 ]
                 pack_slug = re.sub(r"[^A-Za-z0-9_-]", "_", src_path.stem)[:45] or "pack_3d"
-                pack_dir = (LIBRARY_DIR / pack_slug).resolve()
-                if LIBRARY_DIR.resolve() not in pack_dir.parents and pack_dir != LIBRARY_DIR.resolve():
+                pack_dir = (lib_dir / pack_slug).resolve()
+                if lib_dir.resolve() not in pack_dir.parents and pack_dir != lib_dir.resolve():
                     return []
                 pack_dir.mkdir(parents=True, exist_ok=True)
 
@@ -624,10 +682,11 @@ def ingest_3d_file_or_zip(
                 if img_members:
                     img_m = img_members[0]
                     if zf.getinfo(img_m).file_size <= 20 * 1024 * 1024:
-                        h_img = hashlib.md5(f"{src_path.name}:{img_m}".encode("utf-8")).hexdigest()[:12]
+                        img_bytes = zf.read(img_m)
+                        h_img = hashlib.sha256(img_bytes).hexdigest()[:12]
                         ext_img = Path(img_m).suffix.lower()
-                        tpath = THUMBNAILS_DIR / f"lib_{h_img}{ext_img}"
-                        tpath.write_bytes(zf.read(img_m))
+                        tpath = thumbs_dir / f"lib_{h_img}{ext_img}"
+                        tpath.write_bytes(img_bytes)
                         pack_thumb_url = f"/thumbnails/{tpath.name}"
 
                 for mm in model_members[:25]:
@@ -637,10 +696,12 @@ def ingest_3d_file_or_zip(
                     safe_fn = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(mm).name).lstrip(".")
                     if not safe_fn:
                         continue
-                    dst = (pack_dir / safe_fn).resolve()
+                    member_bytes = zf.read(mm)
+                    dst = _disambiguate_library_dest(pack_dir, safe_fn, payload_bytes=member_bytes).resolve()
                     if pack_dir not in dst.parents:
                         continue
-                    dst.write_bytes(zf.read(mm))
+                    if not dst.is_file():
+                        dst.write_bytes(member_bytes)
                     item = _build_ingested_record(
                         dst,
                         platform=platform,
@@ -657,10 +718,10 @@ def ingest_3d_file_or_zip(
         return []
 
     dst = src_path
-    if copy_into_library and src_path.parent.resolve() != LIBRARY_DIR.resolve():
+    if copy_into_library and src_path.parent.resolve() != lib_dir.resolve():
         safe_fn = re.sub(r"[^A-Za-z0-9._ -]", "_", src_path.name)
-        dst = LIBRARY_DIR / safe_fn
-        if dst.resolve() != src_path.resolve():
+        dst = _disambiguate_library_dest(lib_dir, safe_fn, src_file=src_path)
+        if dst.resolve() != src_path.resolve() and not dst.is_file():
             shutil.copy2(src_path, dst)
 
     results.append(
@@ -681,6 +742,8 @@ def _build_ingested_record(
     preferred_title: str,
     fallback_thumb_url: str = "",
 ) -> dict[str, Any]:
+    thumbs_dir = get_data_dir() / "thumbnails"
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
     stats = compute_mesh_stats(file_path)
     h = hashlib.md5(str(file_path).encode("utf-8")).hexdigest()[:12]
     thumb_url = fallback_thumb_url
@@ -690,14 +753,14 @@ def _build_ingested_record(
         try:
             p3 = parse_3mf_file(file_path)
             if p3.thumbnail_bytes:
-                tp = THUMBNAILS_DIR / f"lib3mf_{h}.png"
+                tp = thumbs_dir / f"lib3mf_{h}.png"
                 tp.write_bytes(p3.thumbnail_bytes)
                 thumb_url = f"/thumbnails/{tp.name}"
         except Exception:
             pass
 
     if not thumb_url and stats.triangles > 0:
-        tp = THUMBNAILS_DIR / f"mesh_{h}.png"
+        tp = thumbs_dir / f"mesh_{h}.png"
         if tp.is_file() or render_isometric_mesh_thumbnail(file_path, tp):
             thumb_url = f"/thumbnails/{tp.name}"
 

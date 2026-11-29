@@ -9,6 +9,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ComponentName;
+import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -16,9 +17,13 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.util.Base64;
 import android.nfc.NdefMessage;
@@ -30,6 +35,7 @@ import android.nfc.tech.NdefFormatable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.Parcelable;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -50,6 +56,8 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -367,7 +375,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     protected void onStart() {
         super.onStart();
         PrintProgressService.setUiListener(this);
-        if (pageLoaded && !PrintProgressService.isServiceRunning()) {
+        if (pageLoaded && !PrintProgressService.isServiceRunning() && PrintProgressService.isBambuConfigured(this)) {
             startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
         }
     }
@@ -516,23 +524,218 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
     }
 
+    public static final class CacheFileProvider extends ContentProvider {
+        public static final String AUTHORITY = "app.bambuspool.cacheprovider";
+
+        private File resolveSafeCacheFile(Uri uri) {
+            Context ctx = getContext();
+            if (ctx == null || uri == null) return null;
+            String seg = uri.getLastPathSegment();
+            if (seg == null || !seg.matches("^spoolpilot_scan_[0-9]+\\.jpg$")) return null;
+            return new File(ctx.getCacheDir(), seg);
+        }
+
+        @Override
+        public boolean onCreate() {
+            return true;
+        }
+
+        @Override
+        public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+            File f = resolveSafeCacheFile(uri);
+            if (f == null || !f.exists()) return null;
+            String[] cols = (projection != null && projection.length > 0)
+                ? projection
+                : new String[]{MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE};
+            MatrixCursor mc = new MatrixCursor(cols, 1);
+            Object[] row = new Object[cols.length];
+            for (int i = 0; i < cols.length; i++) {
+                if (MediaStore.MediaColumns.DISPLAY_NAME.equals(cols[i])) row[i] = f.getName();
+                else if (MediaStore.MediaColumns.SIZE.equals(cols[i])) row[i] = f.length();
+                else row[i] = null;
+            }
+            mc.addRow(row);
+            return mc;
+        }
+
+        @Override
+        public String getType(Uri uri) {
+            return "image/jpeg";
+        }
+
+        @Override
+        public Uri insert(Uri uri, ContentValues values) {
+            return null;
+        }
+
+        @Override
+        public int delete(Uri uri, String selection, String[] selectionArgs) {
+            File f = resolveSafeCacheFile(uri);
+            return (f != null && f.exists() && f.delete()) ? 1 : 0;
+        }
+
+        @Override
+        public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+            return 0;
+        }
+
+        @Override
+        public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            File f = resolveSafeCacheFile(uri);
+            if (f == null) throw new FileNotFoundException("Invalid cache URI");
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode));
+        }
+    }
+
     private Uri createTempMediaImageUri() {
+        String fname = "spoolpilot_scan_" + System.currentTimeMillis() + ".jpg";
         try {
             ContentValues cv = new ContentValues();
-            cv.put(MediaStore.Images.Media.DISPLAY_NAME, "spoolpilot_scan_" + System.currentTimeMillis() + ".jpg");
+            cv.put(MediaStore.Images.Media.DISPLAY_NAME, fname);
             cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SpoolPilotTemp");
             }
-            return getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+            Uri mediaUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+            if (mediaUri != null) return mediaUri;
+        } catch (Exception ignored) {}
+        try {
+            File cacheFile = new File(getCacheDir(), fname);
+            if (!cacheFile.exists()) cacheFile.createNewFile();
+            return Uri.parse("content://" + CacheFileProvider.AUTHORITY + "/" + cacheFile.getName());
         } catch (Exception ignored) {
             return null;
         }
     }
 
+    private InputStream openImageUriStream(Uri uri) throws Exception {
+        if (uri == null) return null;
+        if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
+            return new FileInputStream(new File(uri.getPath()));
+        }
+        return getContentResolver().openInputStream(uri);
+    }
+
     private void cleanupTempMediaUri(Uri uri) {
         if (uri == null) return;
-        try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) {}
+        try {
+            if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
+                new File(uri.getPath()).delete();
+                return;
+            }
+            getContentResolver().delete(uri, null, null);
+        } catch (Exception ignored) {}
+    }
+
+    private static int parseJpegExifTag0112(byte[] data, int length) {
+        if (data == null || length < 14 || (data[0] & 0xFF) != 0xFF || (data[1] & 0xFF) != 0xD8) {
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+        int pos = 2;
+        while (pos + 4 < length && (data[pos] & 0xFF) == 0xFF) {
+            int marker = data[pos + 1] & 0xFF;
+            if (marker == 0xDA || marker == 0xD9) break;
+            int segLen = ((data[pos + 2] & 0xFF) << 8) | (data[pos + 3] & 0xFF);
+            if (segLen < 2 || pos + 2 + segLen > length) break;
+            if (marker == 0xE1 && segLen >= 14
+                && data[pos + 4] == 'E' && data[pos + 5] == 'x'
+                && data[pos + 6] == 'i' && data[pos + 7] == 'f'
+                && data[pos + 8] == 0 && data[pos + 9] == 0) {
+                int tiff = pos + 10;
+                boolean little = (data[tiff] == 'I' && data[tiff + 1] == 'I');
+                int ifdOff = readExifInt32(data, tiff + 4, little);
+                int ifd = tiff + ifdOff;
+                if (ifd + 2 <= pos + 2 + segLen) {
+                    int count = readExifUint16(data, ifd, little);
+                    int entry = ifd + 2;
+                    for (int i = 0; i < count && entry + 12 <= pos + 2 + segLen; i++, entry += 12) {
+                        int tag = readExifUint16(data, entry, little);
+                        if (tag == 0x0112) {
+                            return readExifUint16(data, entry + 8, little);
+                        }
+                    }
+                }
+                break;
+            }
+            pos += 2 + segLen;
+        }
+        return ExifInterface.ORIENTATION_NORMAL;
+    }
+
+    private static int readExifUint16(byte[] b, int off, boolean little) {
+        return little
+            ? ((b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8))
+            : (((b[off] & 0xFF) << 8) | (b[off + 1] & 0xFF));
+    }
+
+    private static int readExifInt32(byte[] b, int off, boolean little) {
+        return little
+            ? ((b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8) | ((b[off + 2] & 0xFF) << 16) | ((b[off + 3] & 0xFF) << 24))
+            : (((b[off] & 0xFF) << 24) | ((b[off + 1] & 0xFF) << 16) | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF));
+    }
+
+    private int readJpegExifOrientation(Uri uri) {
+        try (InputStream is = openImageUriStream(uri)) {
+            if (is != null) {
+                ExifInterface exif = new ExifInterface(is);
+                int ori = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED);
+                if (ori != ExifInterface.ORIENTATION_UNDEFINED) return ori;
+            }
+        } catch (Exception ignored) {}
+        try (InputStream is = openImageUriStream(uri)) {
+            if (is != null) {
+                byte[] hdr = new byte[65536];
+                int total = 0;
+                while (total < hdr.length) {
+                    int n = is.read(hdr, total, hdr.length - total);
+                    if (n <= 0) break;
+                    total += n;
+                }
+                return parseJpegExifTag0112(hdr, total);
+            }
+        } catch (Exception ignored) {}
+        return ExifInterface.ORIENTATION_NORMAL;
+    }
+
+    private static Bitmap applyExifOrientation(Bitmap bmp, int orientation) {
+        if (bmp == null || orientation <= ExifInterface.ORIENTATION_NORMAL) return bmp;
+        Matrix m = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                m.setScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_180:
+                m.setRotate(180f);
+                break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                m.setRotate(180f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+                m.setRotate(90f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_90:
+                m.setRotate(90f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                m.setRotate(-90f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_270:
+                m.setRotate(270f);
+                break;
+            default:
+                return bmp;
+        }
+        try {
+            Bitmap rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+            if (rotated != null && rotated != bmp) {
+                bmp.recycle();
+                return rotated;
+            }
+        } catch (OutOfMemoryError | Exception ignored) {}
+        return bmp;
     }
 
     private void launchNativeLabelCamera() {
@@ -572,9 +775,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             @Override
             public void run() {
                 try {
+                    int exifOrient = readJpegExifOrientation(uri);
                     BitmapFactory.Options bounds = new BitmapFactory.Options();
                     bounds.inJustDecodeBounds = true;
-                    try (InputStream is1 = getContentResolver().openInputStream(uri)) {
+                    try (InputStream is1 = openImageUriStream(uri)) {
                         if (is1 != null) BitmapFactory.decodeStream(is1, null, bounds);
                     }
                     int maxOrig = Math.max(bounds.outWidth, bounds.outHeight);
@@ -583,7 +787,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     BitmapFactory.Options opts = new BitmapFactory.Options();
                     opts.inSampleSize = sample;
                     Bitmap bmp = null;
-                    try (InputStream is2 = getContentResolver().openInputStream(uri)) {
+                    try (InputStream is2 = openImageUriStream(uri)) {
                         if (is2 != null) bmp = BitmapFactory.decodeStream(is2, null, opts);
                     }
                     if (deleteAfter) cleanupTempMediaUri(uri);
@@ -591,6 +795,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'Could not decode image')");
                         return;
                     }
+                    bmp = applyExifOrientation(bmp, exifOrient);
                     processLabelBitmapNow(bmp);
                 } catch (Exception e) {
                     if (deleteAfter) cleanupTempMediaUri(uri);
@@ -1100,8 +1305,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 case '\n': sb.append("\\n"); break;
                 case '\r': sb.append("\\r"); break;
                 case '\t': sb.append("\\t"); break;
+                case '\u2028': sb.append("\\u2028"); break;
+                case '\u2029': sb.append("\\u2029"); break;
                 default:
-                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    if (c < 0x20) sb.append(String.format(Locale.US, "\\u%04x", (int) c));
                     else sb.append(c);
             }
         }
@@ -1110,6 +1317,15 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     public class NativeBridge {
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                if (vn != null && !vn.trim().isEmpty()) return vn.trim();
+            } catch (Exception ignored) {}
+            return "8.3.2";
+        }
 
         @JavascriptInterface
         public String loadState() {
@@ -1141,6 +1357,21 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
 
         @JavascriptInterface
+        public void updateLiveWidgetSnapshot(final String snapJson) {
+            if (snapJson == null || snapJson.isEmpty()) return;
+            ioPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        JSONObject snap = new JSONObject(snapJson);
+                        MqttHelper.saveLiveSnapshot(MainActivity.this, snap);
+                        PrinterAppWidget.updateAllWidgets(MainActivity.this);
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String getNetworkMode() {
             return MqttHelper.getNetworkTransportName(MainActivity.this);
         }
@@ -1164,11 +1395,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
-                conn.setReadTimeout(isLan ? 6000 : 16000);
-                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.3.0");
+                conn.setReadTimeout(isLan ? 18000 : 18000);
+                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.3.2");
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
-                    conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+                    if (bearerToken.regionMatches(true, 0, "X-Api-Key:", 0, 10)) {
+                        String apiKeyVal = bearerToken.substring(10).trim();
+                        if (!apiKeyVal.isEmpty()) {
+                            conn.setRequestProperty("X-Api-Key", apiKeyVal);
+                        }
+                    } else {
+                        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+                    }
                 }
                 if (bodyJson != null && !bodyJson.isEmpty()) {
                     conn.setDoOutput(true);
@@ -1189,7 +1427,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 }
                 return "{\"ok\":" + (code >= 200 && code < 300) + ",\"status\":" + code + ",\"body\":" + jsQuote(sb.toString().trim()) + "}";
             } catch (Exception primaryErr) {
-                if (!isLocalOrVpn && parsedUrl != null && "https".equalsIgnoreCase(parsedUrl.getProtocol())) {
+                if (primaryErr instanceof java.net.UnknownHostException
+                        && !isLocalOrVpn
+                        && parsedUrl != null
+                        && "https".equalsIgnoreCase(parsedUrl.getProtocol())) {
                     try {
                         MqttHelper.HttpsRawResult rescued = MqttHelper.httpsViaDirectIpSni(
                             MainActivity.this, method, parsedUrl, bodyJson, bearerToken, true
@@ -1382,6 +1623,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public void startMqtt(String host, int port, String user, String pass, String serial, String modeLabel) {
+            if (!PrintProgressService.isBambuConfigured(MainActivity.this)) return;
             startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
         }
 
@@ -1410,7 +1652,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public void stopLockScreenBar() {
-            startProgressServiceInternal(PrintProgressService.ACTION_STOP);
+            PrintProgressService.dismissFromNotificationStatic(MainActivity.this);
         }
 
         @JavascriptInterface

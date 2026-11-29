@@ -1269,6 +1269,18 @@ async def restore_backup_from_bytes_or_path(
     return res
 
 
+def _is_filesystem_root_str(raw_p: str) -> bool:
+    s = raw_p.strip()
+    if not s:
+        return True
+    stripped = s.rstrip("/\\")
+    if stripped == "":
+        return True
+    if len(stripped) == 2 and stripped[0].isalpha() and stripped[1] == ":":
+        return True
+    return False
+
+
 def get_allowed_reveal_roots(settings: dict[str, Any] | None = None) -> list[Path]:
     s = settings or {}
     roots: list[Path] = [
@@ -1276,22 +1288,31 @@ def get_allowed_reveal_roots(settings: dict[str, Any] | None = None) -> list[Pat
         BASE_DIR / "dist",
         get_default_backups_dir(),
         get_default_exports_dir(),
-        get_bambu_studio_appdata_dir() / "user",
     ]
+    bs_appdata = get_bambu_studio_appdata_dir()
+    if bs_appdata is not None:
+        roots.append(bs_appdata / "user")
+
     cfg_local = (s.get("backup_local_dir") or "").strip()
-    if cfg_local:
+    if cfg_local and not _is_filesystem_root_str(cfg_local):
         roots.append(Path(cfg_local))
 
     for t in detect_cloud_and_local_targets()["targets"]:
-        if t.get("detected") and t.get("backup_dir"):
-            roots.append(Path(t["backup_dir"]))
+        bdir = str(t.get("backup_dir") or "").strip()
+        if t.get("detected") and bdir and not _is_filesystem_root_str(bdir):
+            roots.append(Path(bdir))
 
     resolved_roots: list[Path] = []
     for r in roots:
+        if _is_filesystem_root_str(str(r)):
+            continue
         try:
-            resolved_roots.append(r.resolve())
+            rp = r.resolve()
         except Exception:
             continue
+        if rp == rp.parent or _is_filesystem_root_str(str(rp)):
+            continue
+        resolved_roots.append(rp)
     return resolved_roots
 
 

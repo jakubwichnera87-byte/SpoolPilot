@@ -82,6 +82,11 @@ class MoonrakerDriver(BasePrinterDriver):
 
         try:
             status_obj = as_dict(as_dict(payload.get("result")).get("status"))
+            if not status_obj:
+                tel.online = False
+                tel.state = "OFFLINE"
+                tel.error_message = "Moonraker reachable, but Klippy MCU is not ready or powered off."
+                return tel
             p_stats = as_dict(status_obj.get("print_stats"))
             extruder = as_dict(status_obj.get("extruder"))
             bed = as_dict(status_obj.get("heater_bed"))

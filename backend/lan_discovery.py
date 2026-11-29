@@ -346,7 +346,12 @@ def _ssdp_scan_bambu_sync(timeout_sec: float = 1.4) -> list[dict[str, Any]]:
                     m_ip = re.search(r"(\d+\.\d+\.\d+\.\d+)", loc_ip)
                     if m_ip:
                         loc_ip = m_ip.group(1)
-                sn = hdrs.get("usn") or ""
+                raw_sn = (hdrs.get("usn") or "").strip()
+                if "::" in raw_sn:
+                    raw_sn = raw_sn.split("::", 1)[0]
+                if raw_sn.lower().startswith("uuid:"):
+                    raw_sn = raw_sn[5:]
+                sn = raw_sn.strip()
                 dev_name = hdrs.get("devname.bambu.com") or ""
                 dev_model_code = hdrs.get("devmodel.bambu.com") or ""
                 model, preset_id, bx, by, bz, watts = _BAMBU_MODEL_MAP.get(
@@ -426,9 +431,14 @@ async def discover_lan_printers(
         ssdp_fut = loop.run_in_executor(None, _ssdp_scan_bambu_sync, min(1.5, timeout_sec))
 
         try:
-            net = ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
-            hosts = [str(h) for h in net.hosts() if str(h) != local_ip]
-            subnet_label = str(net)
+            ip_obj = ipaddress.IPv4Address(local_ip)
+            if ip_obj.is_loopback or ip_obj.is_unspecified:
+                hosts = []
+                subnet_label = "loopback_offline"
+            else:
+                net = ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
+                hosts = [str(h) for h in net.hosts() if str(h) != local_ip]
+                subnet_label = str(net)
         except Exception:
             hosts = []
             subnet_label = "unknown"
