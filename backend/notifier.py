@@ -10,7 +10,7 @@ import logging
 import math
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 import httpx
@@ -87,7 +87,7 @@ def _safe_pos_days(val: Any, default: int) -> int:
 
 
 def get_material_drying_preset(material: str | None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
-    mat_key = (material or "PLA").strip().upper().split()[0]
+    mat_key = (material or "PLA").strip().upper().strip().partition(" ")[0]
     matched_prefix = ""
     for prefix, info in DRYING_PRESETS.items():
         if mat_key.startswith(prefix):
@@ -443,6 +443,31 @@ def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime 
     return night_rate if _is_hhmm_in_window(now_m, start_s, end_s) else day_rate
 
 
+def get_average_energy_rate(settings: dict[str, Any] | None, duration_sec: float, end_dt: datetime | None = None) -> float:
+    """Average electricity rate over a print that ran for `duration_sec` and ended at `end_dt` (local time).
+
+    A print spanning the day/night tariff boundary is charged proportionally, instead of entirely at the rate that
+    happened to apply at the moment it finished."""
+    end_local = end_dt or datetime.now()
+    try:
+        dur = float(duration_sec or 0.0)
+    except (TypeError, ValueError):
+        dur = 0.0
+    if not math.isfinite(dur):
+        dur = 0.0
+    total_min = int(max(0.0, dur) // 60)
+    if total_min <= 0:
+        return get_effective_energy_rate(settings, end_local)
+    total_min = min(total_min, 14 * 24 * 60)
+    step = 5 if total_min > 600 else 1
+    samples = 0
+    acc = 0.0
+    for m in range(0, total_min, step):
+        acc += get_effective_energy_rate(settings, end_local - timedelta(minutes=total_min - m))
+        samples += 1
+    return round(acc / samples, 4) if samples else get_effective_energy_rate(settings, end_local)
+
+
 async def emit_notification(
     category: str,
     title: str,
@@ -524,7 +549,7 @@ async def check_daily_drying_reminders(
         if (settings.get("notify_drying_reminder") or "true").lower() != "true":
             return 0
 
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today_str = datetime.now().strftime("%Y-%m-%d")  # once per LOCAL calendar day
         if settings.get("last_drying_reminder_date") == today_str:
             return 0
 

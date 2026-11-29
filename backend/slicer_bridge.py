@@ -271,7 +271,7 @@ def _build_json_filament_preset(
 ) -> tuple[str, dict[str, Any], str]:
     mat_raw = str(sp.get("material") or "PLA").upper().strip()
     mat = _safe_filename_part(mat_raw)
-    base_key = _safe_filename_part(mat.split("-")[0].split()[0])
+    base_key = _safe_filename_part(mat.split("-")[0].strip().partition(" ")[0])
     m_def = (
         MATERIAL_SLICER_DEFAULTS.get(mat_raw)
         or MATERIAL_SLICER_DEFAULTS.get(mat)
@@ -490,7 +490,7 @@ def export_spools_to_prusaslicer(
     for sp in active_spools:
         mat_raw = str(sp.get("material") or "PLA").upper().strip()
         mat = _safe_ini_part(_safe_filename_part(mat_raw))
-        base_key = _safe_ini_part(_safe_filename_part(mat.split("-")[0].split()[0]))
+        base_key = _safe_ini_part(_safe_filename_part(mat.split("-")[0].strip().partition(" ")[0]))
         m_def = (
             MATERIAL_SLICER_DEFAULTS.get(mat_raw)
             or MATERIAL_SLICER_DEFAULTS.get(mat)

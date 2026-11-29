@@ -1000,6 +1000,27 @@ body {
   flex-wrap: wrap;
 }
 
+.spools-toolbar {
+  margin: 0 0 12px;
+}
+.spools-toolbar #spools-search {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+.spool-filter-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.spool-filter-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+.spool-card-archived {
+  opacity: 0.85;
+}
+
 .prints-list {
   display: flex;
   flex-direction: column;

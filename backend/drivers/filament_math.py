@@ -56,7 +56,7 @@ def get_material_density(material: str | None) -> float:
     for key in sorted(MATERIAL_DENSITY_G_CM3.keys(), key=len, reverse=True):
         if key in norm:
             return MATERIAL_DENSITY_G_CM3[key]
-    first = norm.split()[0].split("-")[0]
+    first = norm.partition(" ")[0].split("-")[0]
     return MATERIAL_DENSITY_G_CM3.get(first, 1.24)
 
 

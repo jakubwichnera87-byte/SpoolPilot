@@ -191,7 +191,9 @@ class SmartPlugManager:
 
         # Hardware safety: NEVER cut AC power if printer telemetry is disconnected or reading 0°C (uninitialized sensor),
         # otherwise cutting power while the hotend is still at 200-260°C stops the hotend fan and causes heat-creep jams!
-        is_online = bool(hub.state.get("connected") or hub.state.get("lan_connected") or hub.state.get("cloud_connected"))
+        is_online = bool(
+            hub.state.get("connected") or hub.state.get("lan_connected") or hub.state.get("cloud_mqtt_connected") or hub.state.get("cloud_connected")
+        )
         nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
         bed_c = float(hub.state.get("bed_temp") or 0.0)
         if not is_online or gstate == "OFFLINE" or (nozzle_c <= 5.0 and bed_c <= 5.0):
@@ -227,11 +229,17 @@ class SmartPlugManager:
             await self.set_auto_off_armed(False)
             sw = await self.switch_power(False)
             if sw.get("ok"):
+                prefs = getattr(hub, "_notif_prefs", None) or {}
+                is_pl = str(prefs.get("language") or "en").strip().lower() == "pl"
                 await emit_notification(
                     category="system",
                     severity="success",
-                    title="🌙 Auto-Off: Wyłączono zasilanie drukarki!",
-                    body=f"Dysza ({nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko.",
+                    title="🌙 Auto-Off: Wyłączono zasilanie drukarki!" if is_pl else "🌙 Auto-Off: printer power switched off",
+                    body=(
+                        f"Dysza ({nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko."
+                        if is_pl
+                        else f"Nozzle ({nozzle_c:.1f}°C) and bed ({bed_c:.1f}°C) cooled down safely — the smart plug was switched off."
+                    ),
                     broadcast_ws_cb=hub.broadcast_raw,
                 )
 
@@ -312,8 +320,13 @@ class SmartPlugManager:
         st = d.status()
         dps = st.get("dps") or {}
         is_on = bool(dps.get("1", dps.get("20", True)))
-        raw_p = float(dps.get("19", dps.get("5", 0.0)) or 0.0)
-        watts = raw_p / 10.0 if raw_p > 400 else raw_p
+        # Tuya DPS 19 ("cur_power") is always in 0.1 W units; older v3.1 plugs report power on DPS 5 (also 0.1 W on
+        # most models). The previous "> 400 means deciwatts" guess turned an idle 10 W printer (raw 100) into 100 W.
+        if dps.get("19") is not None:
+            watts = float(dps.get("19") or 0.0) / 10.0
+        else:
+            raw_p = float(dps.get("5", 0.0) or 0.0)
+            watts = raw_p / 10.0 if raw_p > 400 else raw_p
         return {
             "reachable": True,
             "is_on": is_on,

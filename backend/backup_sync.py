@@ -255,6 +255,18 @@ def _open_sync_sqlite(conn_or_db_path: sqlite3.Connection | Path | str | None) -
     return c, True
 
 
+def _csv_cell_safe(val: Any) -> Any:
+    """Neutralise spreadsheet formula injection: text from print titles, MakerWorld/cloud names or notes that starts
+    with = + - @ (or a tab / CR) would be executed as a formula by Excel / LibreOffice / Google Sheets."""
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
+
+
+def _safe_writerow(writer: Any, row: Any) -> None:
+    writer.writerow([_csv_cell_safe(v) for v in row])
+
+
 def generate_csv_bytes(
     conn_or_db_path: sqlite3.Connection | Path | str | None = None,
     kind: str = "prints",
@@ -272,7 +284,8 @@ def generate_csv_bytes(
             rows = conn.execute(
                 "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC"
             ).fetchall()
-            writer.writerow(
+            _safe_writerow(
+                writer,
                 [
                     "ID",
                     "Data",
@@ -297,7 +310,8 @@ def generate_csv_bytes(
                 fil_c = round(float(r["cost_pln"] or 0.0), 2)
                 en_c = round(float(r["energy_cost_pln"] or 0.0), 2)
                 dur_s = int(r["duration_seconds"] or 0)
-                writer.writerow(
+                _safe_writerow(
+                writer,
                     [
                         r["id"],
                         r["completed_at"] or r["started_at"] or r["created_at"] or "",
@@ -324,7 +338,8 @@ def generate_csv_bytes(
             def_row = conn.execute("SELECT value FROM settings WHERE key = 'default_cost_per_kg'").fetchone()
             default_cost_kg = float((def_row["value"] if def_row else None) or 60.0)
             rows = conn.execute("SELECT * FROM spools ORDER BY archived ASC, id ASC").fetchall()
-            writer.writerow(
+            _safe_writerow(
+                writer,
                 [
                     "ID",
                     "Producent",
@@ -352,7 +367,8 @@ def generate_csv_bytes(
                 used_w = round(float(r["weight_used"] or 0.0), 2)
                 rem_g = round(max(0.0, label_w - used_w), 1)
                 eff_c = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
-                writer.writerow(
+                _safe_writerow(
+                writer,
                     [
                         r["id"],
                         r["brand"] or "",
@@ -378,7 +394,8 @@ def generate_csv_bytes(
 
         elif kind == "orders":
             rows = conn.execute("SELECT * FROM client_orders ORDER BY id DESC").fetchall()
-            writer.writerow(
+            _safe_writerow(
+                writer,
                 [
                     "ID",
                     "Data utworzenia",
@@ -396,7 +413,8 @@ def generate_csv_bytes(
                 ]
             )
             for r in rows:
-                writer.writerow(
+                _safe_writerow(
+                writer,
                     [
                         r["id"],
                         r["created_at"] or "",
@@ -636,13 +654,34 @@ async def _upload_to_webdav(
         return {"target": "webdav", "ok": False, "error": str(exc)}
 
 
+_backup_lock: asyncio.Lock | None = None
+
+
+def _get_backup_lock() -> asyncio.Lock:
+    global _backup_lock
+    if _backup_lock is None:
+        _backup_lock = asyncio.Lock()
+    return _backup_lock
+
+
 async def run_backup_now(
     include_thumbnails: bool | None = None,
     custom_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Creates atomic `BambuSpool_Backup_YYYYMMDD_HHMMSS.zip`, copies to all enabled local/cloud folders,
     performs rotation, uploads via Dropbox API v2 / WebDAV if configured, and records `last_backup_*`!
+
+    Serialized: the scheduled, after-print and manual backups can fire at the same moment, and they share
+    staging file names (same second, same PID) — running them in parallel corrupted or deleted each other's ZIP.
     """
+    async with _get_backup_lock():
+        return await _run_backup_now_locked(include_thumbnails, custom_dir)
+
+
+async def _run_backup_now_locked(
+    include_thumbnails: bool | None,
+    custom_dir: str | Path | None,
+) -> dict[str, Any]:
     ensure_dirs()
     conn = await get_db()
     try:
@@ -655,7 +694,10 @@ async def run_backup_now(
         if include_thumbnails is not None
         else (str(settings.get("backup_include_thumbnails") or "false").lower() == "true")
     )
-    keep_count = max(1, int(float(settings.get("backup_keep_count") or 10)))
+    try:
+        keep_count = max(1, min(1000, int(float(settings.get("backup_keep_count") or 10))))
+    except (TypeError, ValueError, OverflowError):
+        keep_count = 10
     live_db = get_db_path()
     staging_dir = get_data_dir() / "temp"
 

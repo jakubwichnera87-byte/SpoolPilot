@@ -1532,7 +1532,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.5",
+      getAppVersion: () => "8.3.6",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -6604,6 +6604,17 @@
             line = (pl ? "Aktywna szpula" : "Active spool")
               + (hasStates ? ` (<strong>${g0(af.spool_before_g)} g</strong> — ${pl ? "przed wydrukiem, brak szacunku zużycia" : "before print, no usage estimate"})` : "");
           }
+          // "Will this spool last?" (PC sends shortfall_g; the standalone phone path computes it the same way)
+          const shortG = Math.round(
+            af.shortfall_g !== undefined && af.shortfall_g !== null
+              ? Number(af.shortfall_g || 0)
+              : (hasEst && hasStates ? Number(af.estimated_total_g) - Number(af.spool_before_g) : 0)
+          );
+          if (shortG >= 5) {
+            line += pl
+              ? `<br><strong style="color:#fca5a5">⚠️ Może zabraknąć ~${shortG} g — przygotuj nową szpulę</strong>`
+              : `<br><strong style="color:#fca5a5">⚠️ May run ~${shortG} g short — have a new spool ready</strong>`;
+          }
           const srcTip = af.used_source === "printer" ? (pl ? "z drukarki" : "from printer") : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
           spoolChip.title = pl
             ? `Gramy są odejmowane od szpuli dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTip}).`
@@ -10250,7 +10261,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.5";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.6";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

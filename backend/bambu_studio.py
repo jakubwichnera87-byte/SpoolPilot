@@ -161,8 +161,8 @@ _STUDIO_PA_FAMILY = {"NYLON", "PA", "PA6", "PA12", "PAHT", "PA-CF", "PA6-CF", "P
 
 
 def _studio_materials_compatible(req_mat: str, spool_mat: str) -> bool:
-    a = (req_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
-    b = (spool_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
+    a = (req_mat or "").strip().upper().strip().partition(" ")[0].replace("PET-G", "PETG")
+    b = (spool_mat or "").strip().upper().strip().partition(" ")[0].replace("PET-G", "PETG")
     if not a or not b:
         return False
     if a == b:

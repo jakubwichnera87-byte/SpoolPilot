@@ -407,13 +407,23 @@ public class PrintProgressService extends Service {
             snap.put("noz", nozzleTemp);
             snap.put("bed", bedTemp);
             snap.put("bedTargetCooldownC", bedTargetCooldownC);
+            snap.put("savedAtMs", System.currentTimeMillis());
             MqttHelper.saveLiveSnapshot(this, snap);
             PrinterAppWidget.updateAllWidgets(this);
         } catch (Exception ignored) {}
     }
 
+    /**
+     * True only for the worker thread that is currently registered. startMqttBackground() sets running=true again
+     * right after stopping the previous worker, so checking `running` alone let a superseded worker (whose
+     * interrupt was swallowed by a catch-all) keep looping: two MQTT connections fighting over one notification.
+     */
+    private boolean isCurrentWorker() {
+        return running && Thread.currentThread() == workerThread;
+    }
+
     private void runPersistentLoop() {
-        while (running) {
+        while (isCurrentWorker()) {
             try {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
                 JSONObject pr = store.optJSONObject("printer");
@@ -482,7 +492,7 @@ public class PrintProgressService extends Service {
                 }
             } catch (Exception ignored) {}
 
-            if (running) {
+            if (isCurrentWorker()) {
                 try { Thread.sleep(4500); } catch (InterruptedException ie) { break; }
             }
         }
@@ -492,6 +502,10 @@ public class PrintProgressService extends Service {
         SSLSocket sock = null;
         try {
             sock = MqttHelper.connectTlsWithSni(this, host, port, timeoutMs);
+            if (!isCurrentWorker()) {
+                try { sock.close(); } catch (Exception ignored) {}
+                return false;
+            }
             mqttSocket = sock;
 
             final OutputStream out = sock.getOutputStream();
@@ -536,7 +550,7 @@ public class PrintProgressService extends Service {
             pinger.setDaemon(true);
             pinger.start();
 
-            while (running && !sock.isClosed()) {
+            while (isCurrentWorker() && !sock.isClosed()) {
                 int hdr = in.readUnsignedByte();
                 int rlen = MqttHelper.readVarLen(in);
                 byte[] payload = new byte[rlen];

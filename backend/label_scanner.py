@@ -178,7 +178,7 @@ def enrich_scanned_spool(
         color_name = clean_hex
 
     initial_g = _safe_float(raw.get("initial_grams"), 1000.0) or 1000.0
-    if initial_g < 50.0:
+    if initial_g < 50.0 or initial_g > 20000.0:
         initial_g = 1000.0
 
     tare_g = _safe_float(raw.get("spool_tare_grams"), None)
@@ -206,9 +206,16 @@ def enrich_scanned_spool(
     t_min_def, t_max_def, bed_def = MATERIAL_TEMP_DEFAULTS.get(material, (200, 225, 60))
     noz_min = _safe_int(raw.get("nozzle_temp_min"), t_min_def) or t_min_def
     noz_max = _safe_int(raw.get("nozzle_temp_max"), t_max_def) or t_max_def
+    # Model output is untrusted: keep temperatures physically plausible (a misread "2100" must not become a preset).
+    if not (150 <= noz_min <= 450):
+        noz_min = t_min_def
+    if not (150 <= noz_max <= 450):
+        noz_max = t_max_def
     if noz_max < noz_min:
         noz_min, noz_max = noz_max, noz_min
     bed_temp = _safe_int(raw.get("bed_temp"), bed_def) or bed_def
+    if not (0 <= bed_temp <= 150):
+        bed_temp = bed_def
 
     diam = _safe_float(raw.get("diameter_mm"), 1.75) or 1.75
     if diam not in (1.75, 2.85, 3.0):

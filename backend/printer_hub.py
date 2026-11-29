@@ -56,7 +56,7 @@ from .drivers import (
     mm_to_grams,
     normalize_driver_type,
 )
-from .notifier import emit_notification, evaluate_spool_drying, get_effective_energy_rate
+from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
 from .smart_plug import smart_plug_manager
 from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
@@ -2565,6 +2565,7 @@ class PrinterHub:
             prev_dur = int(existing_pr_row["duration_seconds"] or 0) if existing_pr_row else 0
             eff_dur = max(prev_dur, duration_sec)
             e_kwh = round((eff_dur / 3600.0) * (avg_watts / 1000.0), 3)
+            energy_rate = get_average_energy_rate(settings, eff_dur)
             e_pln = round(e_kwh * energy_rate, 2)
 
             if sess.parsed_3mf and sess.parsed_3mf.slots:
@@ -2632,7 +2633,7 @@ class PrinterHub:
                         else:
                             unclaimed_seen = [tp for tp in sess.active_trays_seen if tp not in claimed_seen_trays]
                             if unclaimed_seen:
-                                wanted_mat = (s_est.filament_type or "").strip().upper().split()[0] if s_est.filament_type else ""
+                                wanted_mat = (s_est.filament_type or "").strip().upper().strip().partition(" ")[0] if s_est.filament_type else ""
                                 best_tp = unclaimed_seen[0]
                                 best_score = (2, 999.0)
                                 for tp in unclaimed_seen:

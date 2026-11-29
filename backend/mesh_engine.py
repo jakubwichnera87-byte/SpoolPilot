@@ -94,7 +94,7 @@ evaluate_bed_fit = evaluate_a1_mini_fit
 def estimate_print_from_volume(volume_cm3: float, area_cm2: float, material: str = "PLA") -> tuple[float, int]:
     if volume_cm3 <= 0.001:
         return 0.0, 0
-    dens = MATERIAL_DENSITY_G_CM3.get(material.upper().split()[0], 1.24)
+    dens = MATERIAL_DENSITY_G_CM3.get(material.upper().strip().partition(" ")[0], 1.24)
     # Typical FDM shell (~0.85 mm average wall/top/bottom) + 16% sparse infill + ~6% purge/skirt
     shell_cm3 = min(volume_cm3, max(0.0, area_cm2 * 0.085))
     interior_cm3 = max(0.0, volume_cm3 - shell_cm3) * 0.16
@@ -547,7 +547,7 @@ def build_smart_studio_3mf(
     fil_costs = []
     fil_settings = []
     for sp in chosen:
-        mat = (sp.get("material") or "PLA").upper().split()[0]
+        mat = (sp.get("material") or "PLA").upper().strip().partition(" ")[0]
         preset = {
             "PLA": f"Bambu PLA Basic {slicer_sfx}",
             "PETG": f"Bambu PETG HF {slicer_sfx}",
