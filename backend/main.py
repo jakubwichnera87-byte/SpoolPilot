@@ -16,7 +16,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -1364,6 +1364,7 @@ def _serialize_spool(
         "remaining_g": remaining_g,
         "flow_k": (float(row["flow_k"]) if ("flow_k" in row.keys() and row["flow_k"] is not None) else None),
         "flow_k_cali_idx": (int(row["flow_k_cali_idx"]) if ("flow_k_cali_idx" in row.keys() and row["flow_k_cali_idx"] is not None) else None),
+        "cloud_conflict_net": (int(row["cloud_conflict_net"]) if ("cloud_conflict_net" in row.keys() and row["cloud_conflict_net"] is not None) else None),
         "gross_estimate_g": round(remaining_g + core_w, 1),
         "pct_left": pct_left,
         "is_low_spool": remaining_g <= low_thresh,
@@ -8149,6 +8150,77 @@ async def apply_spool_to_ams_slot(payload: AmsApplySpoolRequest):
     if not res.get("ok"):
         raise HTTPException(status_code=409, detail=res.get("error") or "Printer refused the command.")
     return {"ok": True, "tray_info_idx": idx, "nozzle_temp_min": t_min, "nozzle_temp_max": t_max, "tray_color": rgba}
+
+
+@app.get("/api/cloud/filament-conflicts")
+async def list_cloud_filament_conflicts():
+    """Spools whose remaining weight was changed in Bambu Handy / Studio and differs from SpoolPilot."""
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            "SELECT * FROM spools WHERE archived = 0 AND cloud_conflict_net IS NOT NULL ORDER BY cloud_conflict_at DESC"
+        )
+        rows = await cur.fetchall()
+    finally:
+        await conn.close()
+    out = []
+    for r in rows:
+        label_w = float(r["label_weight"] or 1000.0)
+        local_g = round(max(0.0, label_w - float(r["weight_used"] or 0.0)), 1)
+        out.append(
+            {
+                "spool_id": int(r["id"]),
+                "name": f"{r['brand'] or ''} {r['material'] or ''} {r['color_name'] or ''}".strip(),
+                "hex": hex6(r["rgba"]),
+                "local_g": local_g,
+                "cloud_g": int(r["cloud_conflict_net"]),
+                "detected_at": r["cloud_conflict_at"],
+            }
+        )
+    return {"items": out}
+
+
+class CloudConflictResolveRequest(BaseModel):
+    use: Literal["cloud", "local"]
+
+
+@app.post("/api/spools/{spool_id}/cloud-conflict/resolve")
+async def resolve_cloud_filament_conflict(spool_id: int, payload: CloudConflictResolveRequest):
+    """'cloud' = take the Bambu Handy/Studio value; 'local' = keep SpoolPilot's value and push it to the cloud."""
+    conn = await get_db()
+    try:
+        cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+        sp = await cur.fetchone()
+        if sp is None:
+            raise HTTPException(status_code=404, detail="Spool not found.")
+        if sp["cloud_conflict_net"] is None:
+            return {"ok": True, "already_resolved": True}
+        cloud_g = int(sp["cloud_conflict_net"])
+        if payload.use == "cloud":
+            label_w = float(sp["label_weight"] or 1000.0)
+            new_used = round(max(0.0, label_w - float(cloud_g)), 2)
+            await conn.execute(
+                """
+                UPDATE spools
+                SET weight_used = ?, cloud_last_pushed_net = ?, cloud_conflict_net = NULL, cloud_conflict_at = NULL,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (new_used, cloud_g, spool_id),
+            )
+        else:
+            await conn.execute(
+                "UPDATE spools SET cloud_last_pushed_net = NULL, cloud_conflict_net = NULL, cloud_conflict_at = NULL WHERE id = ?",
+                (spool_id,),
+            )
+        await conn.commit()
+        cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+        row2 = await cur2.fetchone()
+        settings = await get_all_settings(conn)
+    finally:
+        await conn.close()
+    await hub.broadcast("refresh")
+    return {"ok": True, "use": payload.use, "spool": _serialize_spool(row2, _float_set(settings, "default_cost_per_kg", 60.0), None, settings)}
 
 
 @app.get("/api/hms/history")

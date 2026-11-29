@@ -244,3 +244,129 @@ def test_apply_spool_to_ams_is_off_by_default_and_sends_documented_payload_when_
         assert r_ext.status_code == 200 and sent[-1]["print"]["tray_id"] == 254
         main_mod.hub.state["gcode_state"] = "RUNNING"
         assert client.post("/api/printers/ams/apply-spool", json={"ams_id": 0, "slot_id": 2, "spool_id": sid}).status_code == 409
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Part 3: two-way Bambu Filament Manager — edits made in Bambu Handy/Studio are no longer silently overwritten
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def test_filament_manager_edit_in_handy_becomes_a_conflict_instead_of_being_overwritten(env, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    _, db_mod, main_mod = env
+    import backend.bambu_cloud as bc
+
+    cloud = {"net": 900}
+
+    async def fake_fetch_v2(token, region="global", client=None):
+        return [{"id": 801, "RFID": "", "filamentVendor": "Bambu Lab", "filamentType": "PLA", "filamentName": "PLA Basic",
+                 "color": "#00AE42", "netWeight": cloud["net"], "totalNetWeight": 1000, "note": "SpoolPilot #1"}]
+
+    class Ok:
+        status_code = 200
+        content = b"{}"
+        text = "{}"
+
+        def json(self):
+            return {}
+
+    put_mock = AsyncMock(return_value=Ok())
+    monkeypatch.setattr(bc, "fetch_cloud_filament_v2", fake_fetch_v2)
+    monkeypatch.setattr(httpx.AsyncClient, "put", put_mock)
+    monkeypatch.setattr(httpx.AsyncClient, "post", AsyncMock(return_value=Ok()))
+
+    async def run_sync():
+        conn = await db_mod.get_db()
+        try:
+            return await bc.sync_cloud_filament_manager(conn=conn)
+        finally:
+            await conn.close()
+
+    async def scenario():
+        conn = await db_mod.get_db()
+        try:
+            await db_mod.set_setting(conn, "bambu_cloud_token", "tok")
+            cur = await conn.execute(
+                "INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used, cloud_spool_id) VALUES ('Bambu Lab', 'PLA', 'Green', '00AE42FF', 1000, 100, 801)"
+            )
+            await conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            await conn.close()
+
+    sid = asyncio.run(scenario())
+
+    r1 = asyncio.run(run_sync())  # in sync: remembers what the cloud holds
+    assert r1["ok"] and r1["unchanged"] == 1 and put_mock.await_count == 0
+
+    cloud["net"] = 600  # user weighed the roll in Bambu Handy
+    r2 = asyncio.run(run_sync())
+    assert r2["conflicts_pending"] == 1 and r2["new_conflicts"][0]["cloud_g"] == 600
+    assert put_mock.await_count == 0, "The Handy edit must not be overwritten"
+    r3 = asyncio.run(run_sync())  # still unresolved -> still not pushed, no duplicate alert
+    assert r3["conflicts_pending"] == 1 and r3["new_conflicts"] == [] and put_mock.await_count == 0
+
+    with TestClient(main_mod.app) as client:
+        conflicts = client.get("/api/cloud/filament-conflicts").json()["items"]
+        assert conflicts[0]["spool_id"] == sid and conflicts[0]["local_g"] == 900.0 and conflicts[0]["cloud_g"] == 600
+        res = client.post(f"/api/spools/{sid}/cloud-conflict/resolve", json={"use": "cloud"}).json()
+        assert res["spool"]["remaining_g"] == 600.0 and res["spool"]["cloud_conflict_net"] is None
+        assert client.get("/api/cloud/filament-conflicts").json()["items"] == []
+
+    r4 = asyncio.run(run_sync())
+    assert r4["unchanged"] == 1 and put_mock.await_count == 0
+
+    # Keep-local path: SpoolPilot value is pushed on the next sync.
+    cloud["net"] = 300
+    asyncio.run(run_sync())
+    with TestClient(main_mod.app) as client:
+        client.post(f"/api/spools/{sid}/cloud-conflict/resolve", json={"use": "local"})
+    asyncio.run(run_sync())
+    assert put_mock.await_count == 1 and put_mock.await_args.kwargs["json"]["netWeight"] == 600
+
+
+def test_filament_manager_change_during_print_activity_is_not_a_conflict(env, monkeypatch):
+    """Bambu's own Filament Manager may deduct the same print: right after a print, local wins as before."""
+    from unittest.mock import AsyncMock
+
+    _, db_mod, _ = env
+    import backend.bambu_cloud as bc
+
+    cloud = {"net": 900}
+
+    async def fake_fetch_v2(token, region="global", client=None):
+        return [{"id": 802, "RFID": "", "filamentVendor": "Bambu Lab", "filamentType": "PLA", "filamentName": "PLA Basic",
+                 "color": "#FFFFFF", "netWeight": cloud["net"], "totalNetWeight": 1000, "note": ""}]
+
+    class Ok:
+        status_code = 200
+        content = b"{}"
+        text = "{}"
+
+        def json(self):
+            return {}
+
+    put_mock = AsyncMock(return_value=Ok())
+    monkeypatch.setattr(bc, "fetch_cloud_filament_v2", fake_fetch_v2)
+    monkeypatch.setattr(httpx.AsyncClient, "put", put_mock)
+
+    async def scenario():
+        conn = await db_mod.get_db()
+        try:
+            await db_mod.set_setting(conn, "bambu_cloud_token", "tok")
+            await conn.execute(
+                "INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used, cloud_spool_id) VALUES ('Bambu Lab', 'PLA', 'White', 'FFFFFFFF', 1000, 100, 802)"
+            )
+            await conn.commit()
+            await bc.sync_cloud_filament_manager(conn=conn)
+            await conn.execute("INSERT INTO prints (title, status, completed_at) VALUES ('just now', 'completed', datetime('now'))")
+            await conn.commit()
+            cloud["net"] = 700
+            res = await bc.sync_cloud_filament_manager(conn=conn)
+            assert res["conflicts_pending"] == 0
+            assert put_mock.await_count == 1 and put_mock.await_args.kwargs["json"]["netWeight"] == 900
+        finally:
+            await conn.close()
+
+    asyncio.run(scenario())

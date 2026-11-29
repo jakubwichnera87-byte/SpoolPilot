@@ -1590,6 +1590,9 @@ async def sync_cloud_filament_manager(
                 ("cloud_spool_id", "INTEGER"),
                 ("spoolman_id", "INTEGER"),
                 ("client_uuid", "TEXT"),
+                ("cloud_last_pushed_net", "INTEGER"),
+                ("cloud_conflict_net", "INTEGER"),
+                ("cloud_conflict_at", "TEXT"),
             ):
                 if col_name not in spool_cols:
                     await conn.execute(f"ALTER TABLE spools ADD COLUMN {col_name} {col_def}")
@@ -1787,6 +1790,16 @@ async def sync_cloud_filament_manager(
                 created_local_ids: list[int] = []
                 db_id_updates: list[tuple[int, int]] = []
                 errors: list[str] = []
+                pushed_net_updates: list[tuple[int, int]] = []
+                new_conflicts: list[tuple[int, int, int]] = []  # (spool id, cloud net g, local g)
+                conflicts_pending = 0
+
+                # Two-way safety: a print running or finished in the last 15 min means Bambu's own Filament Manager
+                # may be deducting the same grams right now -> never treat a cloud change as a user edit then.
+                cur_act = await conn.execute(
+                    "SELECT 1 FROM prints WHERE status = 'printing' OR (completed_at IS NOT NULL AND completed_at >= datetime('now', '-15 minutes')) LIMIT 1"
+                )
+                recent_print_activity = (await cur_act.fetchone()) is not None
 
                 for sp in active_spools:
                     sid = int(sp["id"])
@@ -1804,8 +1817,33 @@ async def sync_cloud_filament_manager(
                         cur_net = matched_h.get("netWeight")
                         cur_tot = matched_h.get("totalNetWeight")
                         exact_fname = str(matched_h.get("filamentName") or exp_fname)
+                        try:
+                            cur_net_i = int(round(float(cur_net))) if cur_net is not None else None
+                        except (TypeError, ValueError):
+                            cur_net_i = None
+                        last_pushed = sp["cloud_last_pushed_net"] if "cloud_last_pushed_net" in sp.keys() else None
+                        pending_conflict = sp["cloud_conflict_net"] if "cloud_conflict_net" in sp.keys() else None
+                        if pending_conflict is not None:
+                            # Waiting for the user to choose Bambu's or SpoolPilot's value: do not overwrite the cloud.
+                            conflicts_pending += 1
+                            continue
+                        if (
+                            not force
+                            and last_pushed is not None
+                            and cur_net_i is not None
+                            and cur_net_i != int(last_pushed)
+                            and abs(cur_net_i - rem_g_int) > 25
+                            and not recent_print_activity
+                        ):
+                            # The remaining weight was changed in Bambu Handy / Studio since our last push (e.g. the
+                            # user weighed the roll there). Ask instead of silently overwriting it.
+                            new_conflicts.append((sid, cur_net_i, rem_g_int))
+                            conflicts_pending += 1
+                            continue
                         if not force and cur_net == rem_g_int and cur_tot == tot_g_int:
                             unchanged_count += 1
+                            if last_pushed is None or int(last_pushed) != rem_g_int:
+                                pushed_net_updates.append((rem_g_int, sid))
                             continue
                         put_body = {
                             "id": cid,
@@ -1816,6 +1854,7 @@ async def sync_cloud_filament_manager(
                         r_put = await client.put(url, headers=_headers(token), json=put_body)
                         if 200 <= r_put.status_code < 300:
                             updated_count += 1
+                            pushed_net_updates.append((rem_g_int, sid))
                         else:
                             errors.append(f"PUT #{sid} (cloud {cid}): HTTP {r_put.status_code} {r_put.text[:140]}")
                     else:
@@ -1845,6 +1884,7 @@ async def sync_cloud_filament_manager(
                         r_post = await client.post(url, headers=_headers(token), json=post_body)
                         if 200 <= r_post.status_code < 300:
                             created_local_ids.append(sid)
+                            pushed_net_updates.append((rem_g_int, sid))
                             try:
                                 p_data = r_post.json() if r_post.content else {}
                                 direct_id = int(p_data.get("id") or (p_data.get("data") or {}).get("id") or 0) if isinstance(p_data, dict) else 0
@@ -1874,6 +1914,29 @@ async def sync_cloud_filament_manager(
                 for cid, sid in db_id_updates:
                     await conn.execute("UPDATE spools SET cloud_spool_id = ? WHERE id = ?", (cid, sid))
                 await conn.commit()
+            if pushed_net_updates or new_conflicts:
+                for net_g, sid in pushed_net_updates:
+                    await conn.execute("UPDATE spools SET cloud_last_pushed_net = ? WHERE id = ?", (net_g, sid))
+                for sid, cloud_g, _local_g in new_conflicts:
+                    await conn.execute(
+                        "UPDATE spools SET cloud_conflict_net = ?, cloud_conflict_at = ? WHERE id = ?",
+                        (cloud_g, now_iso, sid),
+                    )
+                await conn.commit()
+            if new_conflicts:
+                try:
+                    from .notifier import emit_notification
+
+                    lines = [f"#{sid}: Bambu {cg} g / SpoolPilot {lg} g" for sid, cg, lg in new_conflicts[:6]]
+                    await emit_notification(
+                        category="cloud_sync",
+                        severity="warning",
+                        title="☁️ Bambu Filament Manager: different remaining weight",
+                        body="The remaining weight was changed in Bambu Handy / Studio. Choose which value is right in Spools → Cloud conflicts.\n"
+                        + "\n".join(lines),
+                    )
+                except Exception as exc:
+                    logger.debug("Cloud conflict notification failed: %s", exc)
 
             ok = len(errors) == 0 or (updated_count + len(created_local_ids) + imported_from_cloud > 0)
             _last_filament_manager_sync.update(
@@ -1884,6 +1947,7 @@ async def sync_cloud_filament_manager(
                     "created_count": len(created_local_ids),
                     "imported_count": imported_from_cloud,
                     "unchanged_count": unchanged_count,
+                    "conflicts_pending": conflicts_pending,
                     "total_cloud_spools": len(cloud_hits),
                     "error": "; ".join(errors) if errors else None,
                 }
@@ -1895,6 +1959,8 @@ async def sync_cloud_filament_manager(
                 "created": len(created_local_ids),
                 "imported": imported_from_cloud,
                 "unchanged": unchanged_count,
+                "conflicts_pending": conflicts_pending,
+                "new_conflicts": [{"spool_id": a, "cloud_g": b, "local_g": c} for a, b, c in new_conflicts],
                 "synced_total": updated_count + len(created_local_ids) + unchanged_count + imported_from_cloud,
                 "total_cloud_spools": len(cloud_hits),
                 "errors": errors,

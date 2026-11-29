@@ -2348,7 +2348,44 @@ function buildSpoolForecastBarHtml(sp) {
   `;
 }
 
+function renderCloudConflicts(spools) {
+  const box = $("#spools-cloud-conflicts");
+  if (!box) return;
+  const pl = isPlLang();
+  const conflicts = (spools || []).filter((sp) => sp.cloud_conflict_net !== null && sp.cloud_conflict_net !== undefined);
+  if (!conflicts.length) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <strong>☁️ ${pl ? "Bambu Filament Manager pokazuje inną wagę" : "Bambu Filament Manager shows a different weight"}</strong>
+    <div class="muted-line" style="margin:4px 0 8px">${pl ? "Pozostała waga tych szpul została zmieniona w Bambu Handy / Studio. Wybierz, która wartość jest prawdziwa — do tego czasu SpoolPilot jej nie nadpisze." : "The remaining weight of these spools was changed in Bambu Handy / Studio. Pick the correct value — SpoolPilot will not overwrite it until you do."}</div>
+    ${conflicts
+      .map(
+        (sp) => `<div class="log-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="spool-ring" style="background:${esc(sp.hex)};width:16px;height:16px"></span>
+          <span style="flex:1;min-width:160px">${esc(sp.brand)} ${esc(sp.material)} ${esc(sp.color_name || "")}</span>
+          <button class="btn btn-secondary btn-sm" onclick="resolveCloudConflict(${Number(sp.id)}, 'cloud')">Bambu: ${Number(sp.cloud_conflict_net)} g</button>
+          <button class="btn btn-primary btn-sm" onclick="resolveCloudConflict(${Number(sp.id)}, 'local')">SpoolPilot: ${Number(sp.remaining_g).toFixed(0)} g</button>
+        </div>`
+      )
+      .join("")}`;
+}
+
+window.resolveCloudConflict = async (spoolId, use) => {
+  try {
+    await api(`/api/spools/${spoolId}/cloud-conflict/resolve`, { method: "POST", body: JSON.stringify({ use }) });
+    toast(isPlLang() ? "✅ Zapisano wybór wagi." : "✅ Weight choice saved.");
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
 function renderSpoolsInventory(spools) {
+  renderCloudConflicts(spools);
   const box = $("#spools-grid");
   if (!box) return;
   const pl = isPlLang();
