@@ -1,5 +1,5 @@
 # ==============================================================================
-# SpoolPilot v8.3.6 — Safe GitHub Release & Repository Publisher
+# SpoolPilot v8.3.7 — Safe GitHub Release & Repository Publisher
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -93,7 +93,7 @@ print("CLEAN_APK_OK")
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
-Write-Host " 🟢 SpoolPilot v8.3.6 — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
+Write-Host " 🟢 SpoolPilot v8.3.7 — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Green
 
 if (-not $GitExe) {
@@ -155,18 +155,18 @@ if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v8.3.6 (.exe + .apk + .streamDeckPlugin)
+# 4. Opcjonalna publikacja wydania Release v8.3.7 (.exe + .apk + .streamDeckPlugin)
 $sdBuilder = Join-Path $RepoRoot "integrations\streamdeck\build_plugin.py"
-$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin"
+$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin"
 if ((-not (Test-Path $sdPluginFile)) -and (Test-Path $sdBuilder) -and $PyExe) {
     & $PyExe $sdBuilder
 }
 
-$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.3.6.exe"
+$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.3.7.exe"
 if (-not (Test-Path $setupFile)) {
     $setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.1.1.exe"
 }
-$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.3.6.apk"
+$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.3.7.apk"
 if (-not (Test-Path $apkFile)) {
     $apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.1.1.apk"
 }
@@ -180,13 +180,13 @@ if ($releaseAssets.Count -gt 0) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
     Write-Host "Wykryte paczki do załączenia:" -ForegroundColor Gray
     $releaseAssets | ForEach-Object { Write-Host "  • $(Split-Path -Leaf $_)" -ForegroundColor Gray }
-    $relAns = Read-Host "Czy utworzyć wydanie v8.3.6 na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
+    $relAns = Read-Host "Czy utworzyć wydanie v8.3.7 na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
     if ($relAns -match '^[tTyY]') {
         if (Test-Path $apkFile) {
             Assert-CleanApkForRelease -ApkPath $apkFile
         }
-        & $GhExe release create "v8.3.6" @releaseAssets --title "SpoolPilot v8.3.6 — 120Hz Android Overhaul, Zero-Double-Deduction Sync, Auto-Updater, AI Label Scanner, .3mf Pre-Flight, Spoolman & 4 Widgets" --notes "SpoolPilot v8.3.6 delivers a lag-free 120Hz Android overhaul, bulletproof 4-way zero-double-deduction spool sync, 1-click GitHub Auto-Updater, AI Spool Label Scanner (Gemini 3 Flash on PC & 4G/5G), multi-color .3mf Pre-Flight check, 1-click Spoolman importer, and a 4-widget Android gallery."
-        Write-Host "✅ Utworzono wydanie Release v8.3.6!" -ForegroundColor Green
+        & $GhExe release create "v8.3.7" @releaseAssets --title "SpoolPilot v8.3.7 — 120Hz Android Overhaul, Zero-Double-Deduction Sync, Auto-Updater, AI Label Scanner, .3mf Pre-Flight, Spoolman & 4 Widgets" --notes "SpoolPilot v8.3.7 delivers a lag-free 120Hz Android overhaul, bulletproof 4-way zero-double-deduction spool sync, 1-click GitHub Auto-Updater, AI Spool Label Scanner (Gemini 3 Flash on PC & 4G/5G), multi-color .3mf Pre-Flight check, 1-click Spoolman importer, and a 4-widget Android gallery."
+        Write-Host "✅ Utworzono wydanie Release v8.3.7!" -ForegroundColor Green
     }
 }
 
