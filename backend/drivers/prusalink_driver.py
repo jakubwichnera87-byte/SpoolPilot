@@ -99,6 +99,11 @@ class PrusaLinkDriver(BasePrinterDriver):
             st_job = as_dict(s_data.get("job"))
             raw_state = str(pr.get("state") or j_data.get("state") or "IDLE").strip().upper()
             mapped_state = PRUSALINK_STATE_MAP.get(raw_state, "IDLE")
+            # BUSY / ATTENTION also happen outside a print (homing, calibration, preheat or a menu action). Without an
+            # active job they must not open a print session, or every calibration left a phantom "failed" print.
+            has_job = bool(j_data) or st_job.get("id") is not None
+            if raw_state in ("BUSY", "ATTENTION") and not has_job:
+                mapped_state = "IDLE"
 
             job_id = j_data.get("id") if j_data.get("id") is not None else st_job.get("id")
             if job_id is not None:

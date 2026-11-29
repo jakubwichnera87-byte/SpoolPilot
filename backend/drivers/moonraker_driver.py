@@ -18,7 +18,7 @@ MOONRAKER_STATE_MAP: dict[str, str] = {
     "cancelled": "FAILED",
     "canceled": "FAILED",
     "error": "FAILED",
-    "startup": "PREPARE",
+    "startup": "IDLE",  # Klippy firmware start-up, not print preparation (must not open a print session)
     "shutdown": "OFFLINE",
 }
 

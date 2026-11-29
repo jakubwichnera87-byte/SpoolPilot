@@ -320,8 +320,12 @@ def inspect_running_backend(port: int) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _terminate_stale_server_on_port(port: int) -> bool:
-    """Finds and terminates a stale SpoolPilot/BambuSpool/python listener holding localhost:port."""
+def _terminate_stale_server_on_port(port: int, allow_python: bool = False) -> bool:
+    """Finds and terminates a stale SpoolPilot/BambuSpool listener holding localhost:port.
+
+    A bare `python` process is only killed when the caller confirmed (via /openapi.json) that it really is an old
+    SpoolPilot/BambuSpool backend — otherwise an unrelated Python dev server on the same port would be killed.
+    """
     if sys.platform != "win32":
         return False
     my_pid = os.getpid()
@@ -354,7 +358,8 @@ def _terminate_stale_server_on_port(port: int) -> bool:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 timeout=3.0,
             ).lower()
-            if any(k in proc_info for k in ("spoolpilot", "bambuspool", "python")):
+            kill_keys = ("spoolpilot", "bambuspool", "python") if allow_python else ("spoolpilot", "bambuspool")
+            if any(k in proc_info for k in kill_keys):
                 subprocess.run(
                     ["taskkill", "/PID", str(pid), "/T", "/F"],
                     stdout=subprocess.DEVNULL,
@@ -401,7 +406,8 @@ class DesktopController:
                 APP_VERSION,
                 APP_VERSION,
             )
-            _terminate_stale_server_on_port(PORT)
+            is_ours = str(run_title or "").strip().lower() in ("spoolpilot", "bambuspool", "bambuspool ultimate")
+            _terminate_stale_server_on_port(PORT, allow_python=is_ours)
             if is_port_open(PORT):
                 logging.warning("Port %d still busy after takeover attempt; attaching to existing listener.", PORT)
                 return
