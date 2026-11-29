@@ -240,6 +240,7 @@ class ActivePrintSession:
     slot_snapshot: dict[tuple[int, int], int] = field(default_factory=dict)
     active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
     parsed_3mf: Parsed3MF | None = None
+    late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
     thumbnail_file: str | None = None
     ftps_attempted: bool = False
@@ -2156,6 +2157,7 @@ class PrinterHub:
                     await self._start_print_session(attaching_mid_print=True)
                     sess_late = self._active_session
                     if sess_late is not None and not sess_late.finalized:
+                        sess_late.late_finalize = True
                         if new_state == "FINISH":
                             sess_late.max_progress = max(sess_late.max_progress, 100)
                         late_outcome = "completed" if (new_state == "FINISH" or sess_late.max_progress >= 99) else "failed"
@@ -2483,6 +2485,13 @@ class PrinterHub:
             if sess.parsed_3mf is None:
                 await self._fetch_and_parse_active_3mf(sess)
 
+        if sess.late_finalize:
+            # Wall-clock "now - start" also counts the hours the printer sat finished while we were offline,
+            # which would inflate duration & energy cost. Cap it by the sliced estimate (+25 %) when known.
+            est_sec = int(getattr(sess.parsed_3mf, "estimated_time_sec", 0) or 0) if sess.parsed_3mf else 0
+            if est_sec > 0:
+                duration_sec = min(duration_sec, int(est_sec * 1.25))
+
         # Preserve .3mf in dynamic archives dir so user can re-download it later
         saved_3mf_path: str | None = None
         if sess.path_3mf and sess.path_3mf.is_file() and sess.print_db_id:
@@ -2532,6 +2541,7 @@ class PrinterHub:
         unassigned_labels: list[str] = []
         unassigned_g = 0.0
         unassigned_fixable_in_history = True
+        claimed_row = False
 
         conn = await get_db()
         try:
@@ -2773,6 +2783,7 @@ class PrinterHub:
                     ),
                 )
 
+                claimed_row = cur_claim.rowcount > 0
                 if cur_claim.rowcount > 0:
                     for entry in breakdown:
                         sp_id = entry.get("spool_id")
@@ -2902,6 +2913,7 @@ class PrinterHub:
                             sess.print_db_id,
                         ),
                     )
+                    claimed_row = cur_claim_single.rowcount > 0
                     if spool is None:
                         unassigned_labels = ["Zamontowana szpula" if is_pl else "Mounted spool"]
                         unassigned_g = round(g_used, 1)
@@ -2958,8 +2970,7 @@ class PrinterHub:
                         mat_type,
                     )
                 else:
-                    grams_unknown = outcome == "completed" or sess.max_progress > 2 or sess.max_layer > 0
-                    await conn.execute(
+                    cur_unknown = await conn.execute(
                         """
                         UPDATE prints
                         SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost_pln = ?,
@@ -2981,6 +2992,9 @@ class PrinterHub:
                             sess.print_db_id,
                         ),
                     )
+                    grams_unknown = cur_unknown.rowcount > 0 and (
+                        outcome == "completed" or sess.max_progress > 2 or sess.max_layer > 0
+                    )
 
             if outcome == "completed":
                 new_pei = max(0, int(float(settings.get("prints_since_pei_wash") or 0))) + 1
@@ -2997,7 +3011,7 @@ class PrinterHub:
         self.state["remaining_minutes"] = 0
         self.state["cooling_fan_pct"] = 0
 
-        if unassigned_labels and unassigned_g > 0:
+        if claimed_row and unassigned_labels and unassigned_g > 0:
             slots_txt = ", ".join(lbl for lbl in unassigned_labels if lbl) or "?"
             try:
                 await emit_notification(
