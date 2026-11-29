@@ -625,7 +625,7 @@ class PrinterHub:
         self._bed_cooldown_target_c = target_c
         if arm:
             self._bed_cooldown_armed = True
-            self._bed_cooldown_title = title or self.state.get("subtask_name") or "ostatni wydruk"
+            self._bed_cooldown_title = title or self.state.get("subtask_name") or ""
         else:
             self._bed_cooldown_armed = False
         self.state["bed_cooldown_waiting"] = self._bed_cooldown_armed
@@ -808,14 +808,14 @@ class PrinterHub:
         """Safe workshop temperature / homing presets — strictly blocked during active/paused printing or offline!"""
         gstate = str(self.state.get("gcode_state") or "").upper()
         if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
-            return {"ok": False, "error": "Zablokowano ze względów bezpieczeństwa: trwa aktywny lub wstrzymany wydruk!"}
+            return {"ok": False, "error": "Blocked for safety: a print is running or paused!"}
         is_connected = bool(
             self.state.get("connected")
             or self.state.get("lan_connected")
             or self.state.get("cloud_mqtt_connected")
         )
         if not is_connected:
-            return {"ok": False, "error": "Brak aktywnego połączenia z drukarką"}
+            return {"ok": False, "error": "No active connection to the printer"}
 
         gcodes = {
             "preheat_pla": ("M104 S215\nM140 S60\n", "Rozgrzewanie pod PLA (Dysza 215°C / Stół 60°C)"),
@@ -827,7 +827,7 @@ class PrinterHub:
             "home_xyz": ("G28\n", "Bazowanie osi X / Y / Z (Auto-Home)"),
         }
         if preset not in gcodes:
-            return {"ok": False, "error": "Nieznana komenda warsztatowa"}
+            return {"ok": False, "error": "Unknown workshop command"}
 
         gcode_line, desc_pl = gcodes[preset]
         ok = self._publish_command(
@@ -840,7 +840,7 @@ class PrinterHub:
             }
         )
         if not ok:
-            return {"ok": False, "error": "Brak aktywnego połączenia MQTT z drukarką"}
+            return {"ok": False, "error": "No active MQTT connection to the printer"}
         return {"ok": True, "preset": preset, "message": desc_pl}
 
     # --- Lifecycle ---
@@ -1892,6 +1892,18 @@ class PrinterHub:
                 """,
                 (printer_id, ams_id, slot_id, spool_id),
             )
+            cur_chk = await conn.execute(
+                "SELECT spool_id FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                (printer_id, ams_id, slot_id),
+            )
+            row_chk = await cur_chk.fetchone()
+            if row_chk is not None and int(row_chk["spool_id"] or 0) == int(spool_id):
+                # The RFID tag proves this physical roll now sits in THIS slot: any other auto-assignment is stale.
+                await conn.execute(
+                    "DELETE FROM slot_assignments WHERE spool_id = ? AND manual_lock = 0 "
+                    "AND NOT (printer_id = ? AND ams_id = ? AND slot_id = ?)",
+                    (spool_id, printer_id, ams_id, slot_id),
+                )
             await conn.commit()
             self._last_rfid_sig[(ams_id, slot_id)] = sig
         finally:

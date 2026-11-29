@@ -120,7 +120,7 @@ class SmartPlugManager:
         ptype = (settings.get("smart_plug_type") or "shelly").strip().lower()
         ip = (settings.get("smart_plug_ip") or "").strip()
         if not ip:
-            return {"ok": False, "error": "Brak adresu IP smart-gniazdka"}
+            return {"ok": False, "error": "Smart plug IP address is missing"}
 
         try:
             if ptype == "shelly":

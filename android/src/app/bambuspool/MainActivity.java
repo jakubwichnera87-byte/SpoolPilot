@@ -1324,7 +1324,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.2";
+            return "8.3.3";
         }
 
         @JavascriptInterface
@@ -1396,7 +1396,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
                 conn.setReadTimeout(isLan ? 18000 : 18000);
-                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.3.2");
+                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
                 conn.setRequestProperty("Accept", "application/json");
                 if (bearerToken != null && !bearerToken.isEmpty()) {
                     if (bearerToken.regionMatches(true, 0, "X-Api-Key:", 0, 10)) {
@@ -1543,7 +1543,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         conn.setRequestMethod("GET");
                         conn.setConnectTimeout(isLan ? 3000 : 10000);
                         conn.setReadTimeout(isLan ? 30000 : 45000);
-                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/8.3.0");
+                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
 
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {

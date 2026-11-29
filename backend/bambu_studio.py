@@ -413,15 +413,15 @@ def launch_bambu_studio(project_path: str | None = None) -> dict[str, Any]:
     """Launches Bambu Studio empty or with any supported 3D model (.3mf, .stl, .step, .stp, .obj, .amf)."""
     exe = find_bambu_studio_exe()
     if exe is None:
-        return {"ok": False, "error": "Nie znaleziono zainstalowanego programu Bambu Studio."}
+        return {"ok": False, "error": "Bambu Studio installation not found."}
     args = [str(exe)]
     if project_path:
         raw_p = str(project_path).strip()
         if any(ch in raw_p for ch in ("\x00", "\r", "\n")):
-            return {"ok": False, "error": "Nieprawidłowe znaki w ścieżce projektu."}
+            return {"ok": False, "error": "Invalid characters in the project path."}
         p = Path(raw_p).resolve()
         if p.name.startswith("-") or not p.is_file() or p.suffix.lower() not in STUDIO_OPEN_EXTS:
-            return {"ok": False, "error": f"Plik modelu nie istnieje lub ma nieobsługiwane rozszerzenie: {project_path}"}
+            return {"ok": False, "error": f"Model file does not exist or has an unsupported extension: {project_path}"}
         args.append(str(p))
     try:
         subprocess.Popen(args, cwd=str(exe.parent), close_fds=True)
@@ -446,7 +446,7 @@ def launch_bambu_studio_smart_plate(
     """
     exe = find_bambu_studio_exe()
     if exe is None:
-        return {"ok": False, "error": "Nie znaleziono zainstalowanego programu Bambu Studio."}
+        return {"ok": False, "error": "Bambu Studio installation not found."}
 
     valid: list[Path] = []
     for fp in file_paths:
@@ -458,7 +458,7 @@ def launch_bambu_studio_smart_plate(
             valid.append(p)
 
     if not valid:
-        return {"ok": False, "error": "Brak prawidłowych plików 3D do otwarcia."}
+        return {"ok": False, "error": "No valid 3D files to open."}
 
     # Multi-model Plate Basket: pack multiple .stl/.obj/.3mf meshes into one arranged plate with AMS spools!
     if inject_spools and len(valid) > 1 and all(p.suffix.lower() in {".stl", ".obj", ".3mf"} for p in valid):
@@ -1049,7 +1049,7 @@ def analyze_uploaded_3mf_bytes(
     import zipfile
 
     if not content or len(content) < 64 or content[:2] != b"PK":
-        raise ValueError("Przesłany plik nie jest prawidłowym archiwum .3mf (uszkodzony nagłówek ZIP).")
+        raise ValueError("The uploaded file is not a valid .3mf archive (corrupted ZIP header).")
     ensure_dirs()
     raw_leaf = Path(filename or "projekt.3mf").name
     safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", raw_leaf) or "projekt.3mf"
@@ -1068,7 +1068,7 @@ def analyze_uploaded_3mf_bytes(
                     for n in names
                 )
                 if not has_3mf_struct:
-                    raise ValueError("Archiwum nie zawiera geometrii ani metadanych projektu .3mf.")
+                    raise ValueError("The archive contains no .3mf geometry or project metadata.")
         except zipfile.BadZipFile as zexc:
             raise ValueError(f"Uszkodzone archiwum .3mf: {zexc}") from zexc
 

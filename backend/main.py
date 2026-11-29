@@ -72,7 +72,7 @@ from .bambu_cloud import (
     verify_email_code,
     verify_totp_code,
 )
-from .bambu_ftp import ALLOWED_LIST_FOLDERS, download_sdcard_file, list_sdcard_files, sanitize_sdcard_remote_path
+from .bambu_ftp import ALLOWED_LIST_FOLDERS, SDCardUnreachableError, download_sdcard_file, list_sdcard_files, sanitize_sdcard_remote_path
 from .bambu_hardware import (
     AMS_TYPES,
     EXTERNAL_AMS_ID_2,
@@ -562,7 +562,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.2", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.3", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -2147,7 +2147,7 @@ async def camera_mjpeg_stream(request: Request):
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
     if not ip or not code:
-        raise HTTPException(status_code=400, detail="Brak adresu IP lub Access Code drukarki")
+        raise HTTPException(status_code=400, detail="Printer IP address or Access Code is missing")
     return StreamingResponse(
         camera_broadcaster.stream_mjpeg(ip, code, protocol=cam_proto),
         media_type="multipart/x-mixed-replace; boundary=frame",
@@ -2167,17 +2167,17 @@ async def camera_snapshot():
         if not jpeg and drv == "bambu" and ip and code:
             jpeg = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=cam_proto)
         if not jpeg:
-            raise HTTPException(status_code=503, detail="Kamera drukarki nie odpowiedziała")
+            raise HTTPException(status_code=503, detail="Printer camera did not respond")
         return Response(
             content=jpeg,
             media_type="image/jpeg",
             headers={"Cache-Control": "no-store"},
         )
     if not ip or not code:
-        raise HTTPException(status_code=400, detail="Brak adresu IP lub Access Code drukarki")
+        raise HTTPException(status_code=400, detail="Printer IP address or Access Code is missing")
     jpeg = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=cam_proto)
     if not jpeg:
-        raise HTTPException(status_code=503, detail="Kamera drukarki nie odpowiedziała")
+        raise HTTPException(status_code=503, detail="Printer camera did not respond")
     return Response(
         content=jpeg,
         media_type="image/jpeg",
@@ -2192,7 +2192,7 @@ async def camera_snapshot():
 async def control_printer_light(payload: PrinterLightRequest):
     ok = await hub.set_chamber_light(payload.on)
     if not ok:
-        raise HTTPException(status_code=503, detail="Brak połączenia MQTT z drukarką")
+        raise HTTPException(status_code=503, detail="No MQTT connection to the printer")
     return {"ok": True, "chamber_light": payload.on}
 
 
@@ -2200,7 +2200,7 @@ async def control_printer_light(payload: PrinterLightRequest):
 async def control_printer_speed(payload: PrinterSpeedRequest):
     ok = await hub.set_speed_level(payload.level)
     if not ok:
-        raise HTTPException(status_code=400, detail="Nie udało się wysłać zmiany prędkości")
+        raise HTTPException(status_code=400, detail="Failed to send the speed change")
     return {"ok": True, "speed_level": payload.level}
 
 
@@ -2208,7 +2208,7 @@ async def control_printer_speed(payload: PrinterSpeedRequest):
 async def control_printer_action(payload: PrinterActionRequest):
     ok = await hub.send_print_action(payload.action)
     if not ok:
-        raise HTTPException(status_code=400, detail="Nie udało się wysłać komendy sterującej")
+        raise HTTPException(status_code=400, detail="Failed to send the control command")
     return {"ok": True}
 
 
@@ -2272,7 +2272,7 @@ async def perform_maintenance_item(item_id: int, payload: MaintenancePerformRequ
         cur_i = await conn.execute("SELECT * FROM maintenance_items WHERE id = ?", (item_id,))
         item = await cur_i.fetchone()
         if not item:
-            raise HTTPException(status_code=404, detail="Nie znaleziono zadania serwisowego")
+            raise HTTPException(status_code=404, detail="Maintenance task not found")
 
         cur_p = await conn.execute("SELECT * FROM printers WHERE id = ?", (item["printer_id"],))
         pr = await cur_p.fetchone()
@@ -2308,7 +2308,7 @@ async def create_maintenance_item(payload: MaintenanceCreateRequest):
         cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur_p.fetchone()
         if not pr:
-            raise HTTPException(status_code=400, detail="Brak drukarki")
+            raise HTTPException(status_code=400, detail="No printer configured")
         total_h = _compute_printer_total_hours(pr)
         await conn.execute(
             """
@@ -2499,11 +2499,17 @@ async def get_catalogs():
 async def get_sdcard_files(folder: str = "all"):
     clean_folder = (folder or "all").strip()
     if clean_folder not in ALLOWED_LIST_FOLDERS:
-        raise HTTPException(status_code=400, detail="Nieprawidłowy katalog karty SD")
+        raise HTTPException(status_code=400, detail="Invalid SD card folder")
     ip, code, _ = await _get_active_printer_creds()
     if not ip or not code:
-        raise HTTPException(status_code=400, detail="Brak skonfigurowanej drukarki")
-    files = await list_sdcard_files(ip, code, folder=clean_folder)
+        raise HTTPException(status_code=400, detail="No printer configured")
+    try:
+        files = await list_sdcard_files(ip, code, folder=clean_folder)
+    except SDCardUnreachableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Printer SD card is unreachable (check the printer IP, LAN access code and that the printer is on).",
+        ) from exc
     return {"files": files}
 
 
@@ -2513,20 +2519,20 @@ async def download_from_sdcard(path: str):
 
     safe_remote = sanitize_sdcard_remote_path(path)
     if not safe_remote:
-        raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka pliku")
+        raise HTTPException(status_code=400, detail="Invalid file path")
     safe_name = _re.sub(r"[^A-Za-z0-9._ -]", "_", Path(safe_remote).name).lstrip(".")
     if not safe_name or safe_name in (".", ".."):
-        raise HTTPException(status_code=400, detail="Nieprawidłowa nazwa pliku")
+        raise HTTPException(status_code=400, detail="Invalid file name")
     ensure_dirs()
     dest = (TEMP_DIR / f"sd_{safe_name}").resolve()
     if TEMP_DIR.resolve() not in dest.parents:
-        raise HTTPException(status_code=400, detail="Nieprawidłowa ścieżka docelowa")
+        raise HTTPException(status_code=400, detail="Invalid destination path")
     ip, code, _ = await _get_active_printer_creds()
     if not ip or not code:
-        raise HTTPException(status_code=400, detail="Brak skonfigurowanej drukarki")
+        raise HTTPException(status_code=400, detail="No printer configured")
     ok = await download_sdcard_file(ip, code, safe_remote, dest)
     if not ok or not dest.is_file():
-        raise HTTPException(status_code=404, detail="Nie udało się pobrać pliku z karty SD drukarki")
+        raise HTTPException(status_code=404, detail="Failed to download the file from the printer SD card")
     return FileResponse(dest, filename=safe_name)
 
 
@@ -2629,7 +2635,7 @@ async def trigger_backup_now(payload: BackupRunPayload | None = None):
             )
     res = await run_backup_now(include_thumbnails=inc, custom_dir=cdir)
     if not res.get("ok"):
-        raise HTTPException(status_code=500, detail="Nie udało się zapisać kopii zapasowej w żadnej lokalizacji.")
+        raise HTTPException(status_code=500, detail="Failed to save the backup to any location.")
     await hub.broadcast("refresh")
     return res
 
@@ -2638,7 +2644,7 @@ async def trigger_backup_now(payload: BackupRunPayload | None = None):
 async def trigger_export_csv_to_disk(payload: CsvExportDiskPayload | None = None):
     kind = (payload.kind if payload else "all") or "all"
     if kind not in ("all", "prints", "spools", "orders"):
-        raise HTTPException(status_code=400, detail="Nieprawidłowy typ eksportu CSV (dozwolone: all, prints, spools, orders).")
+        raise HTTPException(status_code=400, detail="Invalid CSV export type (allowed: all, prints, spools, orders).")
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -2650,7 +2656,7 @@ async def trigger_export_csv_to_disk(payload: CsvExportDiskPayload | None = None
         allowed_roots = get_allowed_reveal_roots(settings)
         cand_p = Path(str(tdir).strip())
         if not is_path_within_allowed_roots(cand_p, allowed_roots):
-            raise HTTPException(status_code=403, detail="Wskazany katalog docelowy CSV jest poza dozwolonymi folderami BambuSpool.")
+            raise HTTPException(status_code=403, detail="The CSV target folder is outside the allowed SpoolPilot folders.")
 
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
@@ -2748,7 +2754,7 @@ async def api_system_reveal_path(payload: RevealPathPayload):
         await conn.close()
     res = reveal_path_in_windows_explorer(payload.path, settings=settings)
     if not res.get("ok"):
-        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Błąd otwierania ścieżki")
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to open path")
     return res
 
 
@@ -2955,7 +2961,19 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 spool_id,
             ),
         )
+        released_from_slots = False
+        if payload.archived and not int(row["archived"] or 0):
+            # Archived (empty/retired) spool must not stay loaded in an AMS slot or external holder,
+            # otherwise the next print from that slot deducts grams from a spool the user already retired.
+            cur_rel = await conn.execute("DELETE FROM slot_assignments WHERE spool_id = ?", (spool_id,))
+            cur_rel2 = await conn.execute(
+                "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE mounted_spool_id = ?",
+                (spool_id,),
+            )
+            released_from_slots = bool((cur_rel.rowcount or 0) > 0 or (cur_rel2.rowcount or 0) > 0)
         await conn.commit()
+        if released_from_slots:
+            await hub.reload_active_printer_meta()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         _trigger_studio_filament_autosync()
@@ -2973,7 +2991,7 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono szpuli")
+            raise HTTPException(status_code=404, detail="Spool not found")
 
         core_w = float(payload.core_weight_g) if payload.core_weight_g is not None else float(row["core_weight"] or 250.0)
         label_w = float(row["label_weight"] or 1000.0)
@@ -2983,7 +3001,7 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         elif payload.remaining_filament_g is not None:
             remaining = max(0.0, float(payload.remaining_filament_g))
         else:
-            raise HTTPException(status_code=400, detail="Podaj wagę brutto lub wagę netto filamentu.")
+            raise HTTPException(status_code=400, detail="Enter the gross weight or the net filament weight.")
 
         if remaining > label_w:
             label_w = round(remaining, 1)
@@ -3015,15 +3033,19 @@ async def record_spool_drying(spool_id: int, payload: SpoolDryRequest):
         cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono szpuli")
+            raise HTTPException(status_code=404, detail="Spool not found")
 
-        dried_iso = (payload.dried_at or "").strip()
-        if dried_iso:
-            dried_iso = dried_iso.replace("T", " ")
-            if len(dried_iso) == 16:
-                dried_iso += ":00"
+        now_utc = datetime.now(timezone.utc)
+        dried_raw = (payload.dried_at or "").strip()
+        if dried_raw:
+            try:
+                dried_dt = datetime.fromisoformat(dried_raw.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="dried_at must be an ISO date/time (e.g. 2026-11-28T14:30).") from exc
+            dried_dt = dried_dt.replace(tzinfo=timezone.utc) if dried_dt.tzinfo is None else dried_dt.astimezone(timezone.utc)
+            dried_iso = min(dried_dt, now_utc).strftime("%Y-%m-%d %H:%M:%S")
         else:
-            dried_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            dried_iso = now_utc.strftime("%Y-%m-%d %H:%M:%S")
 
         hrs = round(max(0.1, float(payload.duration_hours)), 1)
         temp = int(payload.temp_c) if payload.temp_c is not None else None
@@ -3194,7 +3216,7 @@ async def delete_drying_log(log_id: int):
         cur = await conn.execute("SELECT spool_id FROM spool_drying_logs WHERE id = ?", (log_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono wpisu suszenia")
+            raise HTTPException(status_code=404, detail="Drying entry not found")
         spool_id = int(row["spool_id"])
         await conn.execute("DELETE FROM spool_drying_logs WHERE id = ?", (log_id,))
 
@@ -3298,9 +3320,10 @@ async def assign_slot(payload: SlotAssignRequest):
         cur_p = await conn.execute("SELECT id FROM printers WHERE is_active = 1 LIMIT 1")
         pr = await cur_p.fetchone()
         if not pr:
-            raise HTTPException(status_code=400, detail="Brak skonfigurowanej drukarki")
+            raise HTTPException(status_code=400, detail="No printer configured")
 
         pr_id = int(pr["id"])
+        await _release_spool_from_other_slots(conn, int(payload.spool_id), pr_id, int(payload.ams_id), int(payload.slot_id))
         await conn.execute(
             """
             INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
@@ -3486,10 +3509,10 @@ async def download_archived_3mf(print_id: int):
     finally:
         await conn.close()
     if not row or not row["archive_3mf_path"]:
-        raise HTTPException(status_code=404, detail="Brak zarchiwizowanego pliku .3mf dla tego wydruku")
+        raise HTTPException(status_code=404, detail="No archived .3mf file for this print")
     fpath = Path(row["archive_3mf_path"])
     if not fpath.is_file():
-        raise HTTPException(status_code=404, detail="Plik .3mf nie istnieje na dysku")
+        raise HTTPException(status_code=404, detail="The .3mf file no longer exists on disk")
     dl_name = row["filename"] if str(row["filename"] or "").endswith(".3mf") else f"{row['title']}.3mf"
     return FileResponse(fpath, filename=dl_name)
 
@@ -3983,9 +4006,9 @@ async def studio_open(payload: StudioOpenRequest):
 async def studio_analyze_3mf(file: UploadFile = File(...)):
     content = await file.read()
     if not content or len(content) < 64:
-        raise HTTPException(status_code=400, detail="Pusty lub uszkodzony plik .3mf")
+        raise HTTPException(status_code=400, detail="Empty or corrupted .3mf file")
     if len(content) > 120 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Plik .3mf przekracza dozwolony limit 120 MB")
+        raise HTTPException(status_code=413, detail="The .3mf file exceeds the 120 MB limit")
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -4011,7 +4034,7 @@ async def studio_analyze_3mf(file: UploadFile = File(...)):
     except ValueError as vexc:
         raise HTTPException(status_code=400, detail=str(vexc)) from vexc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Nie udało się przeanalizować pliku .3mf: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"Failed to parse the .3mf file: {exc}") from exc
 
 
 # --- Standalone Mobile APK Sync & Installers Download Routes ---
@@ -4250,6 +4273,7 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
                         try:
                             cur_s_chk = await c_sl.execute("SELECT id FROM spools WHERE id = ? AND archived = 0", (int(eff_spool_id),))
                             if await cur_s_chk.fetchone() is not None:
+                                await _release_spool_from_other_slots(c_sl, int(eff_spool_id), int(op.printer_id), int(op.ams_id), int(op.slot_id))
                                 await c_sl.execute(
                                     """
                                     INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
@@ -4675,7 +4699,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -4765,10 +4789,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -4802,24 +4826,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.2.apk",
+        filename="SpoolPilot-v8.3.3.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.2.exe",
+        filename="SpoolPilot_Setup_v8.3.3.exe",
         media_type="application/octet-stream",
     )
 
@@ -4869,7 +4893,7 @@ async def cloud_verify(payload: CloudVerifyPayload):
 async def cloud_save_manual_token(payload: CloudTokenPayload):
     v = await validate_and_get_uid(payload.token.strip(), payload.region)
     if not v.get("valid"):
-        raise HTTPException(status_code=400, detail=v.get("error") or "Nieprawidłowy token Cloud")
+        raise HTTPException(status_code=400, detail=v.get("error") or "Invalid Cloud token")
     await _save_cloud_token(payload.token.strip(), payload.email, payload.region, uid=v.get("uid"))
     return {"status": "ok", "uid": v.get("uid")}
 
@@ -5029,6 +5053,7 @@ async def _set_printer_mounted_spool(printer_id: int | None, spool_id: int | Non
             (clean_sid, printer_id),
         )
         if clean_sid is not None:
+            await _release_spool_from_other_slots(conn, clean_sid, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
             await conn.execute(
                 """
                 INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
@@ -5252,7 +5277,7 @@ async def activate_printer_in_fleet(printer_id: int):
         cur = await conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono drukarki w bazie danych.")
+            raise HTTPException(status_code=404, detail="Printer not found in the database.")
         await conn.execute(
             "UPDATE printers SET is_active = CASE WHEN id = ? THEN 1 ELSE 0 END, updated_at = CASE WHEN id = ? THEN datetime('now') ELSE updated_at END",
             (printer_id, printer_id),
@@ -5271,6 +5296,52 @@ async def activate_printer_in_fleet(printer_id: int):
     await hub.force_reconnect()
     await hub.broadcast("refresh")
     return {"ok": True, "active_printer_id": printer_id, "printer": serialized}
+
+
+async def _release_spool_from_other_slots(conn: Any, spool_id: int, printer_id: int, ams_id: int, slot_id: int) -> None:
+    """A physical spool can only sit in ONE slot/holder across the fleet: drop stale assignments elsewhere.
+
+    Without this, moving a roll from AMS slot 1 to slot 3 left slot 1 still pointing at it, so prints from a
+    new unassigned roll in slot 1 silently deducted grams from the wrong spool.
+    """
+    sid, pid, aid, slid = int(spool_id), int(printer_id), int(ams_id), int(slot_id)
+    await conn.execute(
+        "DELETE FROM slot_assignments WHERE spool_id = ? AND NOT (printer_id = ? AND ams_id = ? AND slot_id = ?)",
+        (sid, pid, aid, slid),
+    )
+    keep_mounted_on = pid if (aid, slid) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID) else -1
+    await conn.execute(
+        "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE mounted_spool_id = ? AND id != ?",
+        (sid, keep_mounted_on),
+    )
+
+
+async def _require_existing_spool_id(conn: Any, spool_id: int) -> int:
+    """Return spool_id if it exists, otherwise raise a clean 404 (instead of a raw FOREIGN KEY 500)."""
+    cur = await conn.execute("SELECT id FROM spools WHERE id = ?", (int(spool_id),))
+    if not await cur.fetchone():
+        raise HTTPException(status_code=404, detail=f"Spool #{int(spool_id)} not found.")
+    return int(spool_id)
+
+
+async def _sync_external_slot_assignment(conn: Any, printer_id: int, spool_id: int | None) -> None:
+    """Keep External Slot (255, 0) in sync with printers.mounted_spool_id."""
+    if spool_id is not None:
+        await _release_spool_from_other_slots(conn, spool_id, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+        await conn.execute(
+            """
+            INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
+            VALUES (?, ?, ?, ?, 1, datetime('now'))
+            ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
+            SET spool_id = excluded.spool_id, manual_lock = 1, updated_at = datetime('now')
+            """,
+            (printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, spool_id),
+        )
+    else:
+        await conn.execute(
+            "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+            (printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID),
+        )
 
 
 @app.patch("/api/printers/{printer_id}")
@@ -5301,53 +5372,66 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate):
         clean_ht_count: int | None = (
             max(0, min(8, int(payload.ht_count))) if payload.ht_count is not None else None
         )
-        await conn.execute(
-            """
-            UPDATE printers
-            SET name = COALESCE(NULLIF(?, ''), name),
-                brand = COALESCE(NULLIF(?, ''), brand),
-                driver_type = COALESCE(NULLIF(?, ''), driver_type),
-                ip_address = COALESCE(?, ip_address),
-                port = COALESCE(?, port),
-                api_key = COALESCE(?, api_key),
-                camera_url = COALESCE(?, camera_url),
-                access_code = COALESCE(NULLIF(?, ''), access_code),
-                serial_number = COALESCE(NULLIF(?, ''), serial_number),
-                model = COALESCE(?, model),
-                bed_x = COALESCE(?, bed_x),
-                bed_y = COALESCE(?, bed_y),
-                bed_z = COALESCE(?, bed_z),
-                avg_watts = COALESCE(?, avg_watts),
-                mounted_spool_id = CASE WHEN ? = -1 THEN NULL ELSE COALESCE(?, mounted_spool_id) END,
-                ams_type = COALESCE(?, ams_type),
-                ams_count = COALESCE(?, ams_count),
-                ht_count = COALESCE(?, ht_count),
-                updated_at = datetime('now')
-            WHERE id = ?
-            """,
-            (
-                payload.name.strip() if payload.name is not None else None,
-                payload.brand.strip() if payload.brand is not None else None,
-                eff_drv if payload.driver_type is not None else None,
-                payload.ip_address.strip() if payload.ip_address is not None else None,
-                int(payload.port) if payload.port is not None else None,
-                payload.api_key.strip() if payload.api_key is not None else None,
-                payload.camera_url.strip() if payload.camera_url is not None else None,
-                payload.access_code.strip() if payload.access_code is not None else None,
-                payload.serial_number.strip() if payload.serial_number is not None else None,
-                clean_model,
-                int(payload.bed_x) if payload.bed_x is not None else None,
-                int(payload.bed_y) if payload.bed_y is not None else None,
-                int(payload.bed_z) if payload.bed_z is not None else None,
-                int(payload.avg_watts) if payload.avg_watts is not None else None,
-                payload.mounted_spool_id if payload.mounted_spool_id is not None else 0,
-                payload.mounted_spool_id,
-                clean_ams_type,
-                clean_ams_count,
-                clean_ht_count,
-                printer_id,
-            ),
-        )
+        fset = payload.model_fields_set
+        clear_mounted = 0
+        mounted_val: int | None = None
+        if "mounted_spool_id" in fset:
+            if payload.mounted_spool_id is None or int(payload.mounted_spool_id) <= 0:
+                clear_mounted = 1
+            else:
+                mounted_val = await _require_existing_spool_id(conn, int(payload.mounted_spool_id))
+        try:
+            await conn.execute(
+                """
+                UPDATE printers
+                SET name = COALESCE(NULLIF(?, ''), name),
+                    brand = COALESCE(NULLIF(?, ''), brand),
+                    driver_type = COALESCE(NULLIF(?, ''), driver_type),
+                    ip_address = COALESCE(?, ip_address),
+                    port = COALESCE(?, port),
+                    api_key = COALESCE(?, api_key),
+                    camera_url = COALESCE(?, camera_url),
+                    access_code = COALESCE(NULLIF(?, ''), access_code),
+                    serial_number = COALESCE(NULLIF(?, ''), serial_number),
+                    model = COALESCE(?, model),
+                    bed_x = COALESCE(?, bed_x),
+                    bed_y = COALESCE(?, bed_y),
+                    bed_z = COALESCE(?, bed_z),
+                    avg_watts = COALESCE(?, avg_watts),
+                    mounted_spool_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, mounted_spool_id) END,
+                    ams_type = COALESCE(?, ams_type),
+                    ams_count = COALESCE(?, ams_count),
+                    ht_count = COALESCE(?, ht_count),
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (
+                    payload.name.strip() if payload.name is not None else None,
+                    payload.brand.strip() if payload.brand is not None else None,
+                    eff_drv if payload.driver_type is not None else None,
+                    payload.ip_address.strip() if payload.ip_address is not None else None,
+                    int(payload.port) if payload.port is not None else None,
+                    payload.api_key.strip() if payload.api_key is not None else None,
+                    payload.camera_url.strip() if payload.camera_url is not None else None,
+                    payload.access_code.strip() if payload.access_code is not None else None,
+                    payload.serial_number.strip() if payload.serial_number is not None else None,
+                    clean_model,
+                    int(payload.bed_x) if payload.bed_x is not None else None,
+                    int(payload.bed_y) if payload.bed_y is not None else None,
+                    int(payload.bed_z) if payload.bed_z is not None else None,
+                    int(payload.avg_watts) if payload.avg_watts is not None else None,
+                    clear_mounted,
+                    mounted_val,
+                    clean_ams_type,
+                    clean_ams_count,
+                    clean_ht_count,
+                    printer_id,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="Another printer already uses this serial number.") from exc
+        if "mounted_spool_id" in fset:
+            await _sync_external_slot_assignment(conn, printer_id, mounted_val)
         if clean_model:
             await _seed_default_maintenance_if_empty(conn, printer_id, clean_model, _compute_printer_total_hours(pr))
         await conn.commit()
@@ -5370,12 +5454,12 @@ async def delete_printer_from_fleet(printer_id: int):
         cur_cnt = await conn.execute("SELECT COUNT(*) AS cnt FROM printers")
         cnt = int((await cur_cnt.fetchone())["cnt"] or 0)
         if cnt <= 1:
-            raise HTTPException(status_code=400, detail="Nie można usunąć jedynej drukarki w bazie danych.")
+            raise HTTPException(status_code=400, detail="Cannot delete the only printer in the database.")
 
         cur = await conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono drukarki.")
+            raise HTTPException(status_code=404, detail="Printer not found.")
         was_active = bool(row["is_active"])
 
         await conn.execute("DELETE FROM slot_assignments WHERE printer_id = ?", (printer_id,))
@@ -5404,7 +5488,7 @@ async def sync_printers_fleet_from_cloud():
         token = await get_setting(conn, "bambu_cloud_token")
         region = await get_setting(conn, "bambu_cloud_region", "global") or "global"
         if not token:
-            raise HTTPException(status_code=400, detail="Brak zalogowanego konta Bambu Cloud.")
+            raise HTTPException(status_code=400, detail="No Bambu Cloud account is logged in.")
 
         devices = await get_bound_devices(token, region)
         cur_act = await conn.execute("SELECT COUNT(*) AS cnt FROM printers WHERE is_active = 1")
@@ -5512,135 +5596,12 @@ async def update_printer_config(payload: PrinterConfigUpdate):
             if payload.mounted_spool_id is None or int(payload.mounted_spool_id) <= 0:
                 clear_mounted = 1
             else:
-                mounted_val = int(payload.mounted_spool_id)
+                mounted_val = await _require_existing_spool_id(conn, int(payload.mounted_spool_id))
 
-        if pr:
-            pr_id = int(pr["id"])
-            await conn.execute(
-                """
-                UPDATE printers
-                SET name = COALESCE(NULLIF(?, ''), name),
-                    brand = COALESCE(NULLIF(?, ''), brand),
-                    driver_type = COALESCE(NULLIF(?, ''), driver_type),
-                    ip_address = COALESCE(NULLIF(?, ''), ip_address),
-                    port = COALESCE(?, port),
-                    api_key = COALESCE(?, api_key),
-                    camera_url = COALESCE(?, camera_url),
-                    access_code = COALESCE(NULLIF(?, ''), access_code),
-                    serial_number = COALESCE(NULLIF(?, ''), serial_number),
-                    model = COALESCE(?, model),
-                    bed_x = COALESCE(?, bed_x),
-                    bed_y = COALESCE(?, bed_y),
-                    bed_z = COALESCE(?, bed_z),
-                    avg_watts = COALESCE(?, avg_watts),
-                    mounted_spool_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, mounted_spool_id) END,
-                    ams_type = COALESCE(?, ams_type),
-                    ams_count = COALESCE(?, ams_count),
-                    ht_count = COALESCE(?, ht_count),
-                    updated_at = datetime('now')
-                WHERE id = ?
-                """,
-                (
-                    payload.name.strip() if payload.name is not None else None,
-                    payload.brand.strip() if payload.brand is not None else None,
-                    eff_drv if payload.driver_type is not None else None,
-                    payload.ip_address.strip() if payload.ip_address is not None else None,
-                    int(payload.port) if payload.port is not None else None,
-                    payload.api_key.strip() if payload.api_key is not None else None,
-                    payload.camera_url.strip() if payload.camera_url is not None else None,
-                    payload.access_code.strip() if payload.access_code is not None else None,
-                    payload.serial_number.strip() if payload.serial_number is not None else None,
-                    clean_model,
-                    int(payload.bed_x) if payload.bed_x is not None else None,
-                    int(payload.bed_y) if payload.bed_y is not None else None,
-                    int(payload.bed_z) if payload.bed_z is not None else None,
-                    int(payload.avg_watts) if payload.avg_watts is not None else None,
-                    clear_mounted,
-                    mounted_val,
-                    clean_ams_type,
-                    clean_ams_count,
-                    clean_ht_count,
-                    pr_id,
-                ),
-            )
-            if "mounted_spool_id" in fset:
-                if mounted_val is not None:
-                    await conn.execute(
-                        """
-                        INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-                        VALUES (?, ?, ?, ?, 1, datetime('now'))
-                        ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
-                        SET spool_id = excluded.spool_id, manual_lock = 1, updated_at = datetime('now')
-                        """,
-                        (pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, mounted_val),
-                    )
-                else:
-                    await conn.execute(
-                        "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
-                        (pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID),
-                    )
-            if clean_model:
-                await _seed_default_maintenance_if_empty(conn, pr_id, clean_model, _compute_printer_total_hours(pr))
-        elif payload.serial_number or (eff_drv != "bambu" and payload.ip_address):
-            ins_ip = (payload.ip_address or "").strip()
-            ins_port = int(payload.port) if payload.port is not None else (8883 if eff_drv == "bambu" else (7125 if eff_drv == "moonraker" else 80))
-            ins_serial = (payload.serial_number or "").strip()
-            if not ins_serial:
-                host_slug = (ins_ip or "local").replace("http://", "").replace("https://", "").replace(".", "_").replace(":", "_").strip("/")
-                ins_serial = f"{eff_drv}_{host_slug}_{ins_port}"
-            if eff_drv == "bambu":
-                ins_model = clean_model or "A1 Mini"
-                ins_spec = get_printer_spec(ins_model)
-                ins_brand = (payload.brand or "Bambu Lab").strip() or "Bambu Lab"
-                ins_ams = clean_ams_type or ins_spec.get("default_ams_type", "ams_lite")
-                ins_ams_cnt = clean_ams_count if clean_ams_count is not None else 1
-                ins_ht_cnt = clean_ht_count if clean_ht_count is not None else 0
-                ins_bx = int(payload.bed_x or ins_spec.get("bed_x", 180))
-                ins_by = int(payload.bed_y or ins_spec.get("bed_y", 180))
-                ins_bz = int(payload.bed_z or ins_spec.get("bed_z", 180))
-                ins_watts = int(payload.avg_watts or ins_spec.get("avg_watts", 95))
-                def_name = f"Bambu Lab {ins_model}"
-            else:
-                ins_model = clean_model or eff_drv.title()
-                ins_brand = (payload.brand or eff_drv.title()).strip()
-                ins_ams = "none"
-                ins_ams_cnt = 0
-                ins_ht_cnt = 0
-                ins_bx = int(payload.bed_x or 220)
-                ins_by = int(payload.bed_y or 220)
-                ins_bz = int(payload.bed_z or 250)
-                ins_watts = int(payload.avg_watts or 140)
-                def_name = ins_model
-            cur_ins = await conn.execute(
-                """
-                INSERT INTO printers (
-                    name, brand, driver_type, serial_number, ip_address, port, api_key, camera_url, access_code,
-                    model, bed_x, bed_y, bed_z, avg_watts, mounted_spool_id,
-                    ams_type, ams_count, ht_count, is_active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                """,
-                (
-                    (payload.name or "").strip() or def_name,
-                    ins_brand,
-                    eff_drv,
-                    ins_serial,
-                    ins_ip,
-                    ins_port,
-                    (payload.api_key or "").strip(),
-                    (payload.camera_url or "").strip(),
-                    (payload.access_code or "").strip(),
-                    ins_model,
-                    ins_bx,
-                    ins_by,
-                    ins_bz,
-                    ins_watts,
-                    mounted_val,
-                    ins_ams,
-                    ins_ams_cnt,
-                    ins_ht_cnt,
-                ),
-            )
-            await _seed_default_maintenance_if_empty(conn, int(cur_ins.lastrowid), ins_model, 0.0)
+        try:
+            await _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_model, clean_ams_type, clean_ams_count, clean_ht_count, clear_mounted, mounted_val)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="Another printer already uses this serial number.") from exc
         await conn.commit()
     finally:
         await conn.close()
@@ -5648,6 +5609,122 @@ async def update_printer_config(payload: PrinterConfigUpdate):
     await hub.force_reconnect()
     await hub.broadcast("refresh")
     return {"ok": True}
+
+
+async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_model, clean_ams_type, clean_ams_count, clean_ht_count, clear_mounted, mounted_val) -> None:
+    if pr:
+        pr_id = int(pr["id"])
+        await conn.execute(
+            """
+            UPDATE printers
+            SET name = COALESCE(NULLIF(?, ''), name),
+                brand = COALESCE(NULLIF(?, ''), brand),
+                driver_type = COALESCE(NULLIF(?, ''), driver_type),
+                ip_address = COALESCE(NULLIF(?, ''), ip_address),
+                port = COALESCE(?, port),
+                api_key = COALESCE(?, api_key),
+                camera_url = COALESCE(?, camera_url),
+                access_code = COALESCE(NULLIF(?, ''), access_code),
+                serial_number = COALESCE(NULLIF(?, ''), serial_number),
+                model = COALESCE(?, model),
+                bed_x = COALESCE(?, bed_x),
+                bed_y = COALESCE(?, bed_y),
+                bed_z = COALESCE(?, bed_z),
+                avg_watts = COALESCE(?, avg_watts),
+                mounted_spool_id = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, mounted_spool_id) END,
+                ams_type = COALESCE(?, ams_type),
+                ams_count = COALESCE(?, ams_count),
+                ht_count = COALESCE(?, ht_count),
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                payload.name.strip() if payload.name is not None else None,
+                payload.brand.strip() if payload.brand is not None else None,
+                eff_drv if payload.driver_type is not None else None,
+                payload.ip_address.strip() if payload.ip_address is not None else None,
+                int(payload.port) if payload.port is not None else None,
+                payload.api_key.strip() if payload.api_key is not None else None,
+                payload.camera_url.strip() if payload.camera_url is not None else None,
+                payload.access_code.strip() if payload.access_code is not None else None,
+                payload.serial_number.strip() if payload.serial_number is not None else None,
+                clean_model,
+                int(payload.bed_x) if payload.bed_x is not None else None,
+                int(payload.bed_y) if payload.bed_y is not None else None,
+                int(payload.bed_z) if payload.bed_z is not None else None,
+                int(payload.avg_watts) if payload.avg_watts is not None else None,
+                clear_mounted,
+                mounted_val,
+                clean_ams_type,
+                clean_ams_count,
+                clean_ht_count,
+                pr_id,
+            ),
+        )
+        if "mounted_spool_id" in fset:
+            await _sync_external_slot_assignment(conn, pr_id, mounted_val)
+        if clean_model:
+            await _seed_default_maintenance_if_empty(conn, pr_id, clean_model, _compute_printer_total_hours(pr))
+    elif payload.serial_number or (eff_drv != "bambu" and payload.ip_address):
+        ins_ip = (payload.ip_address or "").strip()
+        ins_port = int(payload.port) if payload.port is not None else (8883 if eff_drv == "bambu" else (7125 if eff_drv == "moonraker" else 80))
+        ins_serial = (payload.serial_number or "").strip()
+        if not ins_serial:
+            host_slug = (ins_ip or "local").replace("http://", "").replace("https://", "").replace(".", "_").replace(":", "_").strip("/")
+            ins_serial = f"{eff_drv}_{host_slug}_{ins_port}"
+        if eff_drv == "bambu":
+            ins_model = clean_model or "A1 Mini"
+            ins_spec = get_printer_spec(ins_model)
+            ins_brand = (payload.brand or "Bambu Lab").strip() or "Bambu Lab"
+            ins_ams = clean_ams_type or ins_spec.get("default_ams_type", "ams_lite")
+            ins_ams_cnt = clean_ams_count if clean_ams_count is not None else 1
+            ins_ht_cnt = clean_ht_count if clean_ht_count is not None else 0
+            ins_bx = int(payload.bed_x or ins_spec.get("bed_x", 180))
+            ins_by = int(payload.bed_y or ins_spec.get("bed_y", 180))
+            ins_bz = int(payload.bed_z or ins_spec.get("bed_z", 180))
+            ins_watts = int(payload.avg_watts or ins_spec.get("avg_watts", 95))
+            def_name = f"Bambu Lab {ins_model}"
+        else:
+            ins_model = clean_model or eff_drv.title()
+            ins_brand = (payload.brand or eff_drv.title()).strip()
+            ins_ams = "none"
+            ins_ams_cnt = 0
+            ins_ht_cnt = 0
+            ins_bx = int(payload.bed_x or 220)
+            ins_by = int(payload.bed_y or 220)
+            ins_bz = int(payload.bed_z or 250)
+            ins_watts = int(payload.avg_watts or 140)
+            def_name = ins_model
+        cur_ins = await conn.execute(
+            """
+            INSERT INTO printers (
+                name, brand, driver_type, serial_number, ip_address, port, api_key, camera_url, access_code,
+                model, bed_x, bed_y, bed_z, avg_watts, mounted_spool_id,
+                ams_type, ams_count, ht_count, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (
+                (payload.name or "").strip() or def_name,
+                ins_brand,
+                eff_drv,
+                ins_serial,
+                ins_ip,
+                ins_port,
+                (payload.api_key or "").strip(),
+                (payload.camera_url or "").strip(),
+                (payload.access_code or "").strip(),
+                ins_model,
+                ins_bx,
+                ins_by,
+                ins_bz,
+                ins_watts,
+                mounted_val,
+                ins_ams,
+                ins_ams_cnt,
+                ins_ht_cnt,
+            ),
+        )
+        await _seed_default_maintenance_if_empty(conn, int(cur_ins.lastrowid), ins_model, 0.0)
 
 
 @app.post("/api/printer/reconnect")
@@ -6086,7 +6163,7 @@ async def get_smart_plug_status():
 async def set_smart_plug_power(payload: SmartPlugPowerPayload):
     res = await smart_plug_manager.switch_power(payload.on)
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Błąd komunikacji ze smart-gniazdkiem")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Smart plug communication error")
     return res
 
 
@@ -6413,7 +6490,7 @@ async def save_model_bookmark(payload: ModelBookmarkPayload):
     ext_id = (payload.external_id or payload.id or "").strip()
     plat = (payload.platform or "web").strip().lower()
     if not ext_id:
-        raise HTTPException(status_code=400, detail="Brak identyfikatora modelu (external_id).")
+        raise HTTPException(status_code=400, detail="Missing model identifier (external_id).")
     col_name = (payload.collection_name or "Ulubione").strip() or "Ulubione"
 
     conn = await get_db()
@@ -6567,7 +6644,7 @@ async def api_open_makerworld_in_studio(payload: MakerWorldOpenPayload):
         payload.instance_id, token, payload.open_studio, active_spools=ams_spools, design_title=payload.title
     )
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Błąd pobierania z MakerWorld")
+        raise HTTPException(status_code=400, detail=res.get("error") or "MakerWorld download failed")
     saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
     await hub.broadcast("refresh")
     return {**res, "library_items": saved}
@@ -6605,7 +6682,7 @@ async def api_open_printables_in_studio(payload: PrintablesOpenPayload):
         payload.model_id, payload.file_id, payload.filename, payload.open_studio, inject_spools=inj, active_spools=ams_spools
     )
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Błąd pobierania z Printables")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Printables download failed")
     saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
     await hub.broadcast("refresh")
     return {**res, "library_items": saved}
@@ -6650,7 +6727,7 @@ async def api_open_direct_3d_url(payload: DirectDownloadOpenPayload):
         active_spools=ams_spools,
     )
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Nie udało się pobrać pliku 3D")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to download the 3D file")
     saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
     await hub.broadcast("refresh")
     return {**res, "library_items": saved}
@@ -6682,7 +6759,7 @@ async def api_import_any_3d_url(payload: ImportAnyUrlPayload):
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"3D URL import error: {exc}") from exc
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Nie udało się zaimportować linku 3D")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to import the 3D link")
     saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
     await hub.broadcast("refresh")
     return {**res, "library_items": saved}
@@ -6694,7 +6771,7 @@ async def api_upload_into_library(file: UploadFile = File(...), open_studio: boo
     safe_name = Path(file.filename or "model.stl").name
     ext = Path(safe_name).suffix.lower()
     if ext not in SUPPORTED_3D_EXTS and ext != ".zip":
-        raise HTTPException(status_code=400, detail="Obsługiwane formaty: .stl, .3mf, .step, .stp, .obj oraz paczki .zip")
+        raise HTTPException(status_code=400, detail="Supported formats: .stl, .3mf, .step, .stp, .obj and .zip packages")
     tmp_dst = TEMP_DIR / f"in_{safe_name}"
     tmp_dst.write_bytes(await file.read())
     try:
@@ -6706,7 +6783,7 @@ async def api_upload_into_library(file: UploadFile = File(...), open_studio: boo
     finally:
         tmp_dst.unlink(missing_ok=True)
     if not ingested:
-        raise HTTPException(status_code=400, detail="Nie znaleziono siatek 3D wewnątrz przesłanego pliku.")
+        raise HTTPException(status_code=400, detail="No 3D meshes found inside the uploaded file.")
     saved = await _upsert_ingested_to_library(ingested)
 
     if open_studio and saved:
@@ -6853,7 +6930,7 @@ async def api_get_library_mesh_preview(model_id: int):
     finally:
         await conn.close()
     if not row or not Path(row["file_path"]).is_file():
-        raise HTTPException(status_code=404, detail="Plik modelu nie istnieje na dysku")
+        raise HTTPException(status_code=404, detail="The model file no longer exists on disk")
     loop = asyncio.get_running_loop()
     data = await loop.run_in_executor(None, extract_preview_triangles_json, Path(row["file_path"]))
     return {**data, "title": row["title"]}
@@ -6983,7 +7060,7 @@ async def api_open_multi_model_plate(payload: OpenPlatePayload):
         printer_spec=active_spec,
     )
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Nie udało się otworzyć stołu w Bambu Studio")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to open the plate in Bambu Studio")
     return res
 
 
@@ -7021,7 +7098,7 @@ async def api_reopen_historical_print_in_studio(print_id: int):
     finally:
         await conn.close()
     if not row:
-        raise HTTPException(status_code=404, detail="Nie znaleziono wydruku")
+        raise HTTPException(status_code=404, detail="Print not found")
     if row["archive_3mf_path"] and Path(row["archive_3mf_path"]).is_file():
         return launch_bambu_studio_smart_plate([row["archive_3mf_path"]], ams_spools, inject_spools=False)
     if row["makerworld_url"]:
@@ -7029,7 +7106,7 @@ async def api_reopen_historical_print_in_studio(print_id: int):
         if res.get("ok"):
             await _upsert_ingested_to_library(res.get("ingested_items") or [])
             return res
-    raise HTTPException(status_code=400, detail="Ten historyczny wydruk nie posiada lokalnego archiwum .3mf ani linku MakerWorld.")
+    raise HTTPException(status_code=400, detail="This historical print has no local .3mf archive and no MakerWorld link.")
 
 
 @app.get("/api/bookmarklet/add", response_class=HTMLResponse)
@@ -7177,7 +7254,7 @@ async def launch_queue_item_ecosystem(item_id: int):
         cur = await conn.execute("SELECT * FROM print_queue WHERE id = ?", (item_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Nie znaleziono pozycji w kolejce")
+            raise HTTPException(status_code=404, detail="Queue item not found")
         item = dict(row)
     finally:
         await conn.close()
@@ -7368,12 +7445,12 @@ class WorkshopPresetPayload(BaseModel):
 async def run_workshop_preset(payload: WorkshopPresetPayload):
     res = await hub.send_workshop_preset(payload.preset)
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Błąd komendy warsztatowej")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Workshop command failed")
     return res
 
 
 class ClientOrderCreatePayload(BaseModel):
-    client_name: str = "Znajomy / Klient"
+    client_name: str = "Client"
     title: str
     quantity: int = 1
     grams_total: float = 0.0
@@ -7447,7 +7524,7 @@ async def create_client_order(payload: ClientOrderCreatePayload):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'wycenione', ?)
             """,
             (
-                payload.client_name.strip() or "Klient",
+                payload.client_name.strip() or "Client",
                 payload.title.strip(),
                 max(1, payload.quantity),
                 payload.grams_total,
@@ -7768,7 +7845,7 @@ async def api_dismiss_recommendation(payload: RecommendationDismissPayload):
     eid = (payload.external_id or "").strip()
     mkey = (payload.model_key or (f"{plat}:{eid}" if (plat and eid) else "")).strip()
     if not mkey:
-        raise HTTPException(status_code=400, detail="Brak klucza modelu do ukrycia.")
+        raise HTTPException(status_code=400, detail="Missing model key to hide.")
     conn = await get_db()
     try:
         await conn.execute(

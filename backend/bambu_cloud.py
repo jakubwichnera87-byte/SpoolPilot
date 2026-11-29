@@ -91,13 +91,19 @@ def _headers(token: str | None = None) -> dict[str, str]:
     return h
 
 
+_HEX_CHARS = frozenset("0123456789ABCDEF")
+
+
 def normalize_rgba(color: str | None) -> str:
+    """Normalize '#RGB', '#RGBA', '#RRGGBB' or 'RRGGBBAA' to 'RRGGBBAA'; anything non-hex falls back to white."""
     if not color:
         return "FFFFFFFF"
-    c = color.strip().lstrip("#").upper()
-    if len(c) == 6:
+    c = str(color).strip().lstrip("#").upper()
+    if len(c) in (3, 4) and set(c) <= _HEX_CHARS:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) == 6 and set(c) <= _HEX_CHARS:
         return f"{c}FF"
-    if len(c) >= 8:
+    if len(c) >= 8 and set(c[:8]) <= _HEX_CHARS:
         return c[:8]
     return "FFFFFFFF"
 
@@ -155,7 +161,7 @@ def _norm_title(t: str | None) -> str:
 
 async def validate_and_get_uid(token: str, region: str = "global") -> dict[str, Any]:
     if not token:
-        return {"valid": False, "error": "Brak tokenu Cloud"}
+        return {"valid": False, "error": "No Cloud token"}
     url = f"{_api_base(region)}/v1/design-user-service/my/preference"
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -307,15 +313,15 @@ async def login_request(email: str, password: str, region: str = "global") -> di
                 )
                 return {
                     "status": "verify_code",
-                    "message": "Kod weryfikacyjny został wysłany na Twój e-mail.",
+                    "message": "A verification code has been sent to your e-mail.",
                 }
             if login_type == "tfa":
                 return {
                     "status": "tfa",
                     "tfa_key": data.get("tfaKey") or "",
-                    "message": "Wpisz 6-cyfrowy kod 2FA z aplikacji uwierzytelniającej.",
+                    "message": "Enter the 6-digit 2FA code from your authenticator app.",
                 }
-            err = data.get("message") or data.get("error") or f"Błąd logowania (HTTP {resp.status_code})"
+            err = data.get("message") or data.get("error") or f"Login failed (HTTP {resp.status_code})"
             return {"status": "error", "error": err, "message": err}
     except Exception as exc:
         return {"status": "error", "error": str(exc), "message": str(exc)}
@@ -336,7 +342,7 @@ async def verify_email_code(email: str, code: str, region: str = "global") -> di
             token = data.get("accessToken") or ""
             if token:
                 return {"status": "ok", "access_token": token}
-            err = data.get("message") or data.get("error") or "Nieprawidłowy kod e-mail."
+            err = data.get("message") or data.get("error") or "Invalid e-mail code."
             return {"status": "error", "error": err, "message": err}
     except Exception as exc:
         return {"status": "error", "error": str(exc), "message": str(exc)}
@@ -370,7 +376,7 @@ async def verify_totp_code(tfa_key: str, code: str, region: str = "global") -> d
                 token = body.get("token") or body.get("accessToken") or ""
             if token:
                 return {"status": "ok", "access_token": token}
-            err = body.get("message") or body.get("error") or "Nieprawidłowy kod 2FA."
+            err = body.get("message") or body.get("error") or "Invalid 2FA code."
             return {"status": "error", "error": err, "message": err}
     except Exception as exc:
         return {"status": "error", "error": str(exc), "message": str(exc)}
@@ -385,11 +391,11 @@ async def refresh_printer_access_code_from_cloud(conn: aiosqlite.Connection | No
         token = await get_setting(conn, "bambu_cloud_token")
         region = await get_setting(conn, "bambu_cloud_region", "global") or "global"
         if not token:
-            return {"ok": False, "updated": False, "message": "Brak zalogowanego konta Bambu Cloud."}
+            return {"ok": False, "updated": False, "message": "No Bambu Cloud account is logged in."}
 
         devices = await get_bound_devices(token, region)
         if not devices:
-            return {"ok": False, "updated": False, "message": "Nie znaleziono drukarek przypisanych do konta Cloud (wyłącz LAN Only Mode i sparuj w Bambu Handy)."}
+            return {"ok": False, "updated": False, "message": "No printers are bound to this Cloud account (disable LAN Only Mode and pair the printer in Bambu Handy)."}
 
         cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
         printer = await cur.fetchone()
@@ -404,7 +410,7 @@ async def refresh_printer_access_code_from_cloud(conn: aiosqlite.Connection | No
                 return {
                     "ok": False,
                     "updated": False,
-                    "message": f"Drukarka {printer_serial} nie została znaleziona na koncie Bambu Cloud.",
+                    "message": f"Printer {printer_serial} was not found on this Bambu Cloud account.",
                     "devices_count": len(devices),
                 }
         else:
@@ -643,7 +649,7 @@ async def sync_cloud_tasks(
             settings = await get_all_settings(conn)
             token = settings.get("bambu_cloud_token") or ""
             if not token:
-                _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": "Brak tokenu Bambu Cloud"})
+                _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": "No Bambu Cloud token"})
                 return {"ok": False, "reason": "no_token"}
 
             region = settings.get("bambu_cloud_region") or "global"

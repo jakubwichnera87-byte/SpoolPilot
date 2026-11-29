@@ -442,7 +442,7 @@ class AICameraGuard:
             return self.set_enabled(False, lang)
 
         if not prow:
-            return {"ok": False, "error": "Brak skonfigurowanej drukarki" if is_pl else "No active printer configured."}
+            return {"ok": False, "error": "No printer configured" if is_pl else "No active printer configured."}
 
         p_keys = prow.keys()
         ip = str(prow["ip_address"] or "").strip()

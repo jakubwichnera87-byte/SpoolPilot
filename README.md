@@ -1,13 +1,13 @@
-# 🟢 SpoolPilot v8.3.2 — Universal Multi-Vendor 3D Printer & Filament Command Center
+# 🟢 SpoolPilot v8.3.3 — Universal Multi-Vendor 3D Printer & Filament Command Center
 
 > 🌐 **Languages:** **English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📖 **[Pełna Dokumentacja Techniczna PL](docs/DOKUMENTACJA_PL.md)**
 
-[![Version](https://img.shields.io/badge/version-8.3.2-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
+[![Version](https://img.shields.io/badge/version-8.3.3-00ae42?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20%7C%20Stream%20Deck%20%7C%20Web-0ea5e9?style=for-the-badge)](#elgato-stream-deck-plugin)
 [![Drivers](https://img.shields.io/badge/Drivers-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
 
-**SpoolPilot v8.3.2** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, Android, and **Elgato Stream Deck**. New in **v8.3.2**: **120 Hz Lag-Free Android Overhaul** (zero sync HTTP on UI thread, debounced async persistence, lazy tab rendering, 25-item pagination, 5-icon one-handed bottom nav & floating `📷` FAB), **Bulletproof 4-Way Zero-Double-Deduction Spool Sync** (hard-ID multi-roll safety, Bambu Handy bidirectional spool import, tombstones, cancelled print 1-tap quick-deduct & idempotent `op_id` queue), **1-Click GitHub Auto-Updater** (PC, Android & Stream Deck with pre-update `.zip` safety backup & strict domain allowlist), **AI Spool Label & Barcode Scanner (Gemini 3 Flash — PC & 4G/5G Standalone)**, **Multi-Color `.3mf` Pre-Flight Spool Check**, **1-Click Spoolman Importer** (Live URL, `.json`, `.csv`), and a **4-Widget Android Home Screen Gallery** (`4×2` Command Center, `2×2` Mini Print Tile, `4×1` Slim Status Bar, `4×2` AMS/Filament Rack).
+**SpoolPilot v8.3.3** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for Windows 11, Web, Android, and **Elgato Stream Deck**. New in **v8.3.3**: **120 Hz Lag-Free Android Overhaul** (zero sync HTTP on UI thread, debounced async persistence, lazy tab rendering, 25-item pagination, 5-icon one-handed bottom nav & floating `📷` FAB), **Bulletproof 4-Way Zero-Double-Deduction Spool Sync** (hard-ID multi-roll safety, Bambu Handy bidirectional spool import, tombstones, cancelled print 1-tap quick-deduct & idempotent `op_id` queue), **1-Click GitHub Auto-Updater** (PC, Android & Stream Deck with pre-update `.zip` safety backup & strict domain allowlist), **AI Spool Label & Barcode Scanner (Gemini 3 Flash — PC & 4G/5G Standalone)**, **Multi-Color `.3mf` Pre-Flight Spool Check**, **1-Click Spoolman Importer** (Live URL, `.json`, `.csv`), and a **4-Widget Android Home Screen Gallery** (`4×2` Command Center, `2×2` Mini Print Tile, `4×1` Slim Status Bar, `4×2` AMS/Filament Rack).
 
 <p align="center">
   <img src="docs/screenshots/01_pc_dashboard.png" alt="SpoolPilot v8.0 — Universal PC Command Center (Live Multi-Vendor Telemetry, Active Spool & AI Spaghetti Guard)" width="100%" />
@@ -87,7 +87,7 @@ SpoolPilot v8.0 ships with **43+ built-in printer presets** in a **60-Second Add
 
 SpoolPilot v8.1 includes an official, zero-bloat **Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`)** supporting **Windows & macOS** and **all Elgato Stream Deck hardware**:
 - **Supported Models:** Stream Deck **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (Rotary Encoders & LCD Touch Strip)**, **Stream Deck Mobile**, and **Stream Deck Pedal**.
-- **1-Second Double-Click Installation:** Download `SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin` from GitHub Releases (or build it locally via `python integrations/streamdeck/build_plugin.py`) and **double-click** the file to install it directly into the Elgato Stream Deck app.
+- **1-Second Double-Click Installation:** Download `SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin` from GitHub Releases (or build it locally via `python integrations/streamdeck/build_plugin.py`) and **double-click** the file to install it directly into the Elgato Stream Deck app.
 - **Live WebSocket + LAN Support:** Connects to `http://127.0.0.1:8090` by default (with automatic localhost fallback on `:8765` and user-configurable LAN URLs in the dark-themed Property Inspector).
 
 <p align="center">

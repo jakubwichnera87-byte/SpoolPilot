@@ -2430,27 +2430,35 @@ async def download_and_open_makerworld_instance(
     design_title: str = "",
 ) -> dict[str, Any]:
     if not token:
-        return {"ok": False, "error": "Zaloguj konto Bambu Cloud, aby pobierać profile .3mf bezpośrednio z MakerWorld."}
+        return {"ok": False, "error": "Log in to Bambu Cloud to download .3mf profiles directly from MakerWorld."}
     ensure_dirs()
     downloads_dir = get_data_dir() / "downloads"
     url = f"https://api.bambulab.com/v1/design-service/instance/{instance_id}/f3mf"
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        r = await client.get(url, params={"type": "download"}, headers=_bambu_headers(token))
-        if r.status_code != 200:
-            return {"ok": False, "error": f"MakerWorld odmówił pobrania profilu (HTTP {r.status_code})"}
-        info = r.json()
-        dl_url = info.get("url") or ""
-        fname = Path(info.get("name") or f"makerworld_{instance_id}.3mf").name
-        if not fname.lower().endswith(".3mf"):
-            fname += ".3mf"
-        if not dl_url:
-            return {"ok": False, "error": "Brak linku .3mf w odpowiedzi MakerWorld"}
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            r = await client.get(url, params={"type": "download"}, headers=_bambu_headers(token))
+            if r.status_code != 200:
+                return {"ok": False, "error": f"MakerWorld refused the profile download (HTTP {r.status_code})"}
+            info = r.json()
+            dl_url = info.get("url") or ""
+            fname = Path(info.get("name") or f"makerworld_{instance_id}.3mf").name
+            if not fname.lower().endswith(".3mf"):
+                fname += ".3mf"
+            if not dl_url:
+                return {"ok": False, "error": "No .3mf link in the MakerWorld response"}
 
-        file_resp = await client.get(dl_url)
-        file_resp.raise_for_status()
-        dest = _disambiguate_download_dest(downloads_dir, fname, file_resp.content)
-        fname = dest.name
-        dest.write_bytes(file_resp.content)
+            file_resp = await client.get(dl_url)
+            file_resp.raise_for_status()
+            content = file_resp.content
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"ok": False, "error": f"MakerWorld download failed: {exc}"}
+    if not content:
+        return {"ok": False, "error": "The downloaded file is empty (0 bytes)."}
+    if len(content) > 150 * 1024 * 1024:
+        return {"ok": False, "error": "The download exceeds the maximum allowed file size (150 MB)."}
+    dest = _disambiguate_download_dest(downloads_dir, fname, content)
+    fname = dest.name
+    dest.write_bytes(content)
 
     ingested = ingest_3d_file_or_zip(
         dest,
@@ -2551,23 +2559,33 @@ async def download_and_open_printables_file(
         """,
         "variables": {"id": str(file_id), "modelId": str(model_id)},
     }
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        r = await client.post(
-            "https://api.printables.com/graphql/",
-            json=gql,
-            headers={"User-Agent": _BROWSER_UA},
-        )
-        r.raise_for_status()
-        dl_url = ((((r.json().get("data") or {}).get("getDownloadLink") or {}).get("output") or {}).get("link")) or ""
-        if not dl_url:
-            return {"ok": False, "error": "Printables nie zwrócił bezpośredniego linku pobierania."}
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            r = await client.post(
+                "https://api.printables.com/graphql/",
+                json=gql,
+                headers={"User-Agent": _BROWSER_UA},
+            )
+            r.raise_for_status()
+            dl_url = ((((r.json().get("data") or {}).get("getDownloadLink") or {}).get("output") or {}).get("link")) or ""
+            if not dl_url:
+                return {"ok": False, "error": "Printables did not return a direct download link."}
 
-        safe_name = Path(filename or f"printables_{file_id}.stl").name
-        fr = await client.get(dl_url)
-        fr.raise_for_status()
-        dest = _disambiguate_download_dest(downloads_dir, safe_name, fr.content)
-        safe_name = dest.name
-        dest.write_bytes(fr.content)
+            safe_name = Path(filename or f"printables_{file_id}.stl").name
+            fr = await client.get(dl_url)
+            fr.raise_for_status()
+            content = fr.content
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"ok": False, "error": f"Printables download failed: {exc}"}
+    if not content:
+        return {"ok": False, "error": "The downloaded file is empty (0 bytes)."}
+    if len(content) > 150 * 1024 * 1024:
+        return {"ok": False, "error": "The download exceeds the maximum allowed file size (150 MB)."}
+    if content[:512].lstrip().lower().startswith((b"<!doctype html", b"<html")):
+        return {"ok": False, "error": "Printables returned an HTML page instead of the 3D model file."}
+    dest = _disambiguate_download_dest(downloads_dir, safe_name, content)
+    safe_name = dest.name
+    dest.write_bytes(content)
 
     ingested = ingest_3d_file_or_zip(
         dest,
@@ -2753,9 +2771,9 @@ async def download_direct_3d_url(
                     if resp.status_code in (301, 302, 303, 307, 308):
                         loc = (resp.headers.get("location") or "").strip()
                         if not loc:
-                            return {"ok": False, "error": "Serwer zwrócił przekierowanie bez nagłówka Location."}
+                            return {"ok": False, "error": "The server returned a redirect without a Location header."}
                         if hop >= max_redirects:
-                            return {"ok": False, "error": "Zbyt wiele przekierowań HTTP (limit: 5)."}
+                            return {"ok": False, "error": "Too many HTTP redirects (limit: 5)."}
                         next_url = urljoin(str(resp.url), loc)
                         ok_next, next_err = _is_safe_public_http_url(next_url)
                         if not ok_next:
@@ -2776,15 +2794,15 @@ async def download_direct_3d_url(
                     async for chunk in resp.aiter_bytes(65536):
                         total_read += len(chunk)
                         if total_read > max_dl_bytes:
-                            return {"ok": False, "error": "Przekroczono maksymalny dozwolony rozmiar pobieranego pliku (150 MB)."}
+                            return {"ok": False, "error": "The download exceeds the maximum allowed file size (150 MB)."}
                         chunks.append(chunk)
                     content = b"".join(chunks)
                     break
     except Exception as exc:
-        return {"ok": False, "error": f"Nie udało się pobrać pliku z podanego adresu URL: {exc}"}
+        return {"ok": False, "error": f"Failed to download the file from the given URL: {exc}"}
 
     if not content:
-        return {"ok": False, "error": "Pobrany plik jest pusty (0 bajtów)."}
+        return {"ok": False, "error": "The downloaded file is empty (0 bytes)."}
 
     head_sample = content[:512].lstrip().lower()
     if (
@@ -2794,7 +2812,7 @@ async def download_direct_3d_url(
     ):
         return {
             "ok": False,
-            "error": "Podany adres URL zwraca stronę HTML zamiast bezpośredniego pliku modelu 3D (.stl / .3mf / .step / .obj / .zip).",
+            "error": "The URL returns an HTML page instead of a direct 3D model file (.stl / .3mf / .step / .obj / .zip).",
         }
 
     if Path(safe_name).suffix.lower() not in (SUPPORTED_3D_EXTS | {".zip"}):
@@ -2825,7 +2843,7 @@ async def download_direct_3d_url(
         preferred_title=Path(safe_name).stem.replace("_", " "),
     )
     if not ingested:
-        return {"ok": False, "error": "Pobrany plik nie zawiera obsługiwanych siatek 3D (.stl / .3mf / .step / .obj)."}
+        return {"ok": False, "error": "The downloaded file contains no supported 3D meshes (.stl / .3mf / .step / .obj)."}
 
     launched = False
     if open_studio:
@@ -2867,7 +2885,7 @@ async def import_from_any_3d_url(
             info = await inspect_makerworld_design(design_id, bambu_token, active_spools)
             profs = info.get("profiles") or []
             if not profs:
-                return {"ok": False, "error": "Ten model MakerWorld nie zawiera profilu .3mf — otwórz stronę i pobierz surowe STL."}
+                return {"ok": False, "error": "This MakerWorld model has no .3mf profile — open the page and download the raw STL."}
             return await download_and_open_makerworld_instance(
                 profs[0]["instance_id"],
                 bambu_token,
@@ -2883,7 +2901,7 @@ async def import_from_any_3d_url(
             info = await inspect_printables_model(pid)
             files = info.get("files") or []
             if not files:
-                return {"ok": False, "error": "Nie znaleziono plików .stl/.3mf w tym modelu Printables."}
+                return {"ok": False, "error": "No .stl/.3mf files found in this Printables model."}
             chosen = next((f for f in files if f["name"].lower().endswith(".3mf")), files[0])
             return await download_and_open_printables_file(
                 pid,
@@ -2900,7 +2918,7 @@ async def import_from_any_3d_url(
             info = await inspect_github_3d_repo(gh_repo.group(1))
             files = info.get("files") or []
             if not files:
-                return {"ok": False, "error": "W tym repozytorium GitHub nie znaleziono plików .stl / .3mf / .step."}
+                return {"ok": False, "error": "No .stl / .3mf / .step files found in this GitHub repository."}
             chosen = next((f for f in files if f["filename"].lower().endswith(".3mf")), files[0])
             return await download_direct_3d_url(
                 chosen["download_url"],
@@ -2923,4 +2941,4 @@ async def import_from_any_3d_url(
             active_spools=active_spools,
         )
     except (httpx.HTTPError, ValueError) as exc:
-        return {"ok": False, "error": f"Nie udało się pobrać modelu z podanego adresu URL: {exc}"}
+        return {"ok": False, "error": f"Failed to download the model from the given URL: {exc}"}

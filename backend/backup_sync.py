@@ -855,12 +855,12 @@ def _restore_db_sync(
     try:
         if source_path is not None:
             if not source_path.is_file():
-                return {"ok": False, "error": f"Plik kopii nie istnieje: {source_path}"}
+                return {"ok": False, "error": f"Backup file does not exist: {source_path}"}
             shutil.copy2(str(source_path), str(staged_input))
         elif raw_bytes:
             staged_input.write_bytes(raw_bytes)
         else:
-            return {"ok": False, "error": "Brak pliku kopii zapasowej do przywrócenia."}
+            return {"ok": False, "error": "No backup file to restore."}
 
         # Extract bambuspool.db if ZIP archive, otherwise treat directly as SQLite DB
         with staged_input.open("rb") as f_head:
@@ -878,7 +878,7 @@ def _restore_db_sync(
                         if ".." in norm_chk.split("/") or norm_chk.startswith(("/", "~")) or ":" in norm_chk:
                             return {
                                 "ok": False,
-                                "error": f"Zablokowano niebezpieczną ścieżkę w archiwum .zip (Zip Slip): {entry_name}",
+                                "error": f"Blocked unsafe path inside .zip archive (Zip Slip): {entry_name}",
                             }
 
                     db_member = next(
@@ -886,19 +886,19 @@ def _restore_db_sync(
                         next((n for n in names if n.lower().endswith((".db", ".sqlite"))), None),
                     )
                     if not db_member:
-                        return {"ok": False, "error": "Archiwum .zip nie zawiera bazy danych bambuspool.db."}
+                        return {"ok": False, "error": "The .zip archive does not contain a bambuspool.db database."}
                     db_info = zf.getinfo(db_member)
                     if db_info.file_size <= 0 or db_info.file_size > 256 * 1024 * 1024:
-                        return {"ok": False, "error": "Nieprawidłowy rozmiar bazy danych wewnątrz archiwum .zip."}
+                        return {"ok": False, "error": "Invalid database size inside the .zip archive."}
                     staged_db.write_bytes(zf.read(db_member))
                     if "manifest.json" in names:
                         try:
                             manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
                             expected_sha = manifest.get("db_sha256")
                             if expected_sha and _sha256_file(staged_db) != expected_sha:
-                                return {"ok": False, "error": "Suma kontrolna SHA-256 bazy w archiwum jest nieprawidłowa!"}
+                                return {"ok": False, "error": "SHA-256 checksum of the database inside the archive does not match!"}
                         except (ValueError, UnicodeDecodeError) as m_err:
-                            return {"ok": False, "error": f"Uszkodzony manifest.json w archiwum kopii: {m_err}"}
+                            return {"ok": False, "error": f"Corrupted manifest.json in the backup archive: {m_err}"}
                     # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
                     data_root = live_db_path.parent.resolve()
                     allowed_media_roots = [(data_root / "thumbnails").resolve(), (data_root / "photos").resolve()]
@@ -918,26 +918,26 @@ def _restore_db_sync(
                                     if is_path_within_allowed_roots(cand_dst, allowed_media_roots):
                                         zip_media_blobs.append((cand_dst, zf.read(mname)))
             except (zipfile.BadZipFile, zlib.error, EOFError, KeyError) as zerr:
-                return {"ok": False, "error": f"Uszkodzone archiwum kopii zapasowej (.zip): {zerr}"}
+                return {"ok": False, "error": f"Corrupted backup archive (.zip): {zerr}"}
         elif magic.startswith(b"SQLite format 3"):
             shutil.copy2(str(staged_input), str(staged_db))
         else:
-            return {"ok": False, "error": "Nieobsługiwany format pliku (wymagany .zip lub baza SQLite .db)."}
+            return {"ok": False, "error": "Unsupported file format (a .zip or SQLite .db file is required)."}
 
         # Verify SQLite header & PRAGMA integrity_check before touching live DB!
         with staged_db.open("rb") as f_chk:
             if not f_chk.read(16).startswith(b"SQLite format 3"):
-                return {"ok": False, "error": "Wyodrębniony plik nie jest prawidłową bazą SQLite 3."}
+                return {"ok": False, "error": "The extracted file is not a valid SQLite 3 database."}
 
         chk_conn: sqlite3.Connection | None = None
         try:
             chk_conn = sqlite3.connect(str(staged_db))
             integ = chk_conn.execute("PRAGMA integrity_check;").fetchone()
             if not integ or str(integ[0]).lower() != "ok":
-                return {"ok": False, "error": f"Baza nie przeszła testu spójności: {integ[0] if integ else 'błąd'}"}
+                return {"ok": False, "error": f"Database failed the integrity check: {integ[0] if integ else 'error'}"}
             tables = {r[0] for r in chk_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             if not {"spools", "prints", "settings"}.issubset(tables):
-                return {"ok": False, "error": "Plik SQLite nie zawiera tabel aplikacji BambuSpool (spools, prints, settings)."}
+                return {"ok": False, "error": "The SQLite file does not contain SpoolPilot tables (spools, prints, settings)."}
             restored_prints = int(chk_conn.execute("SELECT COUNT(*) FROM prints").fetchone()[0] or 0)
             restored_spools = int(chk_conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0)
             restored_printers = int(chk_conn.execute("SELECT COUNT(*) FROM printers").fetchone()[0] or 0) if "printers" in tables else 0
@@ -1330,26 +1330,26 @@ def is_path_within_allowed_roots(target: Path, allowed_roots: list[Path]) -> boo
 def reveal_path_in_windows_explorer(raw_path: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """Safely reveals an existing file or folder inside BambuSpool's whitelisted directories in Windows Explorer."""
     if not raw_path or not str(raw_path).strip():
-        return {"ok": False, "status_code": 400, "error": "Nie podano ścieżki pliku lub folderu."}
+        return {"ok": False, "status_code": 400, "error": "No file or folder path provided."}
     raw_str = str(raw_path).strip()
     if any(ch in raw_str for ch in ("\x00", "\r", "\n")):
-        return {"ok": False, "status_code": 400, "error": "Nieprawidłowe znaki w ścieżce systemowej."}
+        return {"ok": False, "status_code": 400, "error": "Invalid characters in the system path."}
 
     p = Path(raw_str)
     try:
         rp = p.resolve()
     except Exception:
-        return {"ok": False, "status_code": 400, "error": "Nieprawidłowa ścieżka systemowa."}
+        return {"ok": False, "status_code": 400, "error": "Invalid system path."}
 
     if not rp.exists():
-        return {"ok": False, "status_code": 404, "error": f"Wskazana ścieżka nie istnieje na dysku: {rp}"}
+        return {"ok": False, "status_code": 404, "error": f"The selected path does not exist on disk: {rp}"}
 
     allowed_roots = get_allowed_reveal_roots(settings)
     if not is_path_within_allowed_roots(rp, allowed_roots):
         return {
             "ok": False,
             "status_code": 403,
-            "error": "Odmowa dostępu: można otwierać wyłącznie katalogi danych, kopii i eksportów BambuSpool.",
+            "error": "Access denied: only SpoolPilot data, backup and export folders can be opened.",
         }
 
     if os.environ.get("BAMBUSPOOL_TEST_NO_EXPLORER") == "1" or sys.platform != "win32":

@@ -124,7 +124,7 @@ def _find_bambuddy_photo(bambuddy_data_dir: Path, pa_row: sqlite3.Row) -> Path |
 async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_DIR) -> dict[str, Any]:
     db_file = bambuddy_data_dir / "bambuddy.db"
     if not db_file.is_file():
-        return {"ok": False, "error": f"Nie znaleziono bazy Bambuddy w {db_file}"}
+        return {"ok": False, "error": f"Bambuddy database not found at {db_file}"}
 
     ensure_dirs()
     uri = f"file:{db_file.as_posix()}?mode=ro"

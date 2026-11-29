@@ -78,6 +78,10 @@ class ImplicitBambuFTPS(FTP_TLS):
         return conn, size
 
 
+class SDCardUnreachableError(ConnectionError):
+    """Raised when the printer's FTPS control channel (port 990) cannot be reached or rejects the login."""
+
+
 def _modes_for_ip(ip_address: str) -> list[bool]:
     cached = _working_skip_ssl_cache.get(ip_address)
     return [cached, not cached] if cached is not None else [False, True]
@@ -145,10 +149,12 @@ def _download_3mf_sync(
 
     for skip_data_ssl in _modes_for_ip(ip_address):
         ftp: ImplicitBambuFTPS | None = None
+        control_ready = False
         try:
             ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
             ftp.connect(ip_address, 990, timeout=timeout)
             ftp.login("bblp", access_code)
+            control_ready = True
             if skip_data_ssl:
                 ftp.prot_c()
             else:
@@ -236,6 +242,8 @@ def _download_3mf_sync(
             return None
         except Exception as conn_err:
             logger.debug("FTPS connection attempt (skip_ssl=%s) to %s failed: %s", skip_data_ssl, ip_address, conn_err)
+            if not control_ready:
+                break  # TCP/TLS control channel unreachable: retrying the other data-channel mode only doubles the wait
             continue
         finally:
             if ftp is not None:
@@ -255,10 +263,12 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
 
     for skip_data_ssl in _modes_for_ip(ip_address):
         ftp: ImplicitBambuFTPS | None = None
+        control_ready = False
         try:
             ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
             ftp.connect(ip_address, 990, timeout=20.0)
             ftp.login("bblp", access_code)
+            control_ready = True
             if skip_data_ssl:
                 ftp.prot_c()
             else:
@@ -303,6 +313,8 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
             return items
         except Exception as exc:
             logger.debug("FTPS list failed (skip_ssl=%s): %s", skip_data_ssl, exc)
+            if not control_ready:
+                raise SDCardUnreachableError(str(exc) or type(exc).__name__) from exc
             continue
         finally:
             if ftp is not None:
@@ -320,10 +332,12 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
     dest_file.parent.mkdir(parents=True, exist_ok=True)
     for skip_data_ssl in _modes_for_ip(ip_address):
         ftp: ImplicitBambuFTPS | None = None
+        control_ready = False
         try:
             ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
             ftp.connect(ip_address, 990, timeout=30.0)
             ftp.login("bblp", access_code)
+            control_ready = True
             if skip_data_ssl:
                 ftp.prot_c()
             else:
@@ -337,6 +351,8 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
         except Exception as exc:
             dest_file.unlink(missing_ok=True)
             logger.debug("FTPS arbitrary download failed (%s): %s", remote_path, exc)
+            if not control_ready:
+                break
             continue
         finally:
             if ftp is not None:

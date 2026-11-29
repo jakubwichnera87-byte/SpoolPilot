@@ -750,10 +750,26 @@ async function api(path, opts = {}) {
         detail = err.detail || err.message || err.error || detail;
       }
     } catch (_) {}
-    throw new Error(String(detail));
+    const apiErr = new Error(String(detail));
+    apiErr.isApiError = true;
+    apiErr.status = res.status;
+    throw apiErr;
   }
   return res.json();
 }
+
+// Surface otherwise-silent API failures (e.g. button handlers without try/catch) as a de-duplicated error toast.
+let __lastApiErrToast = { msg: "", at: 0 };
+window.addEventListener("unhandledrejection", (ev) => {
+  const err = ev?.reason;
+  if (!err || !err.isApiError) return;
+  const msg = String(err.message || "").trim();
+  if (!msg) return;
+  const now = Date.now();
+  if (msg === __lastApiErrToast.msg && now - __lastApiErrToast.at < 8000) return;
+  __lastApiErrToast = { msg, at: now };
+  toast(`⚠️ ${msg}`, "error");
+});
 
 window.revealPathOnDisk = async (targetPath) => {
   if (!targetPath) return;
@@ -6419,6 +6435,13 @@ document.addEventListener("DOMContentLoaded", () => {
     // 3. Invalidate stale language-specific caches & loading locks
     state.dashHeroLoading = false;
     state.recLoading = false;
+    // Stale fetches skip their finally-block once the generation changes, so release their buttons here.
+    ["#btn-dash-refresh-recs", "#btn-rec-shuffle", "#btn-rec-load-more", "#btn-load-more-models"].forEach((sel) => {
+      const b = $(sel);
+      if (b) b.disabled = false;
+    });
+    const dashRefreshBtn = $("#btn-dash-refresh-recs");
+    if (dashRefreshBtn) dashRefreshBtn.textContent = _t("dash_rec.shuffle_btn", "🔄 Shuffle Recommendations");
     state.dashHeroPicks = [];
     state.recData = null;
     state.recAllItems = [];
@@ -7291,9 +7314,16 @@ window.reopenPrintInStudio = async (printId) => {
     const folder = $("#sdcard-folder-select").value;
     const box = $("#sdcard-files-list");
     box.innerHTML = `<p class="muted-line">${pl ? "Łączenie z kartą SD drukarki po FTPS…" : "Connecting to printer SD card via FTPS…"}</p>`;
-    const res = await api(`/api/sdcard/files?folder=${encodeURIComponent(folder)}`);
-    box.innerHTML = res.files.length
-      ? res.files.map((f) => `<div class="log-item"><div><strong>${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="/api/sdcard/download?path=${encodeURIComponent(f.remote_path)}" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz" : "Download"}</a></div>`).join("")
+    let res;
+    try {
+      res = await api(`/api/sdcard/files?folder=${encodeURIComponent(folder)}`);
+    } catch (err) {
+      box.innerHTML = `<p class="muted-line">⚠️ ${esc(err?.message || (pl ? "Błąd połączenia z kartą SD" : "SD card connection error"))}</p>`;
+      return;
+    }
+    const files = Array.isArray(res?.files) ? res.files : [];
+    box.innerHTML = files.length
+      ? files.map((f) => `<div class="log-item"><div><strong>${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="/api/sdcard/download?path=${encodeURIComponent(f.remote_path)}" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz" : "Download"}</a></div>`).join("")
       : `<p class="muted-line">${pl ? "Brak plików w wybranym folderze." : "No files in selected folder."}</p>`;
   });
 
@@ -8071,7 +8101,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.2";
+    const curVer = info?.current_version || "8.3.3";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 PLUGIN_DIR = HERE / "com.spoolpilot.sdPlugin"
 DIST_DIR = REPO_ROOT / "dist"
-OUTPUT_ARCHIVE = DIST_DIR / "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin"
+OUTPUT_ARCHIVE = DIST_DIR / "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin"
 
 REQUIRED_ACTIONS: dict[str, list[str]] = {
     "com.spoolpilot.progress": ["Keypad", "Encoder"],
