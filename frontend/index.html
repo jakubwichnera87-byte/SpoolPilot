@@ -911,6 +911,7 @@
               <option value="all" data-i18n="prints.status_all">Wszystkie statusy</option>
               <option value="completed" data-i18n="prints.status_completed">Ukończone</option>
               <option value="failed" data-i18n="prints.status_failed">Przerwane / Błąd</option>
+              <option value="needs_review" data-i18n="prints.status_review">⚠️ Do sprawdzenia (bez odjętych gramów)</option>
             </select>
             <select id="prints-source-filter" class="input select-sm">
               <option value="all" data-i18n="prints.source_all">Wszystkie źródła</option>
@@ -1132,6 +1133,7 @@
                 <button type="button" id="btn-updater-streamdeck" class="btn btn-secondary btn-sm" data-i18n="updater.sd_btn">Stream Deck Plugin</button>
                 <a id="btn-updater-apk" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden" style="text-decoration:none" data-i18n="updater.apk_btn">Download Android APK</a>
                 <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">Import Spoolman</button>
+                <a id="btn-diag-mqtt" href="/api/diagnostics/mqtt-capture" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="diag.mqtt_btn">🩺 Printer diagnostics (MQTT)</a>
               </div>
             </div>
             <div class="updater-channel-row">

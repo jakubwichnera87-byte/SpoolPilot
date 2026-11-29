@@ -13,6 +13,8 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import copy
+from collections import deque
 import json
 import logging
 import math
@@ -241,6 +243,7 @@ class ActivePrintSession:
     active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
+    ams_mapping: list[int] = field(default_factory=list)  # printer-reported project filament -> global tray index
     path_3mf: Path | None = None
     thumbnail_file: str | None = None
     ftps_attempted: bool = False
@@ -253,6 +256,25 @@ class ActivePrintSession:
     wet_spool_checked: bool = False
 
 
+def decode_tray_index(raw: Any) -> tuple[int, int] | None:
+    """Decode Bambu's global tray index (as used by tray_now / ams mapping) into (ams_id, slot_id).
+    0-63 -> AMS/AMS Lite unit*4+slot; 254 -> external spool; 253 -> second external (dual nozzle);
+    128-252 -> AMS HT units (one slot each). 255 / unknown values -> None."""
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if v == 254:
+        return (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+    if v == 253:
+        return (EXTERNAL_AMS_ID_2, 0)
+    if 0 <= v < 64:
+        return (v // 4, v % 4)
+    if AMS_HT_BASE_ID <= v < 253:
+        return (v, 0)
+    return None
+
+
 class PrinterHub:
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -263,6 +285,8 @@ class PrinterHub:
         self._mqtt_client: mqtt.Client | None = None
         self._active_driver: BasePrinterDriver | None = None
         self._mqtt_payload_locks: dict[int, asyncio.Lock] = {}
+        # Diagnostics: last raw MQTT reports (read-only ring buffer, exported redacted on demand).
+        self._mqtt_capture: deque[dict[str, Any]] = deque(maxlen=150)
         self._seq_id: int = 1
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
@@ -1288,6 +1312,10 @@ class PrinterHub:
     async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         self.state["last_message_at"] = now_iso
+        try:
+            self._mqtt_capture.append({"at": now_iso, "payload": data})
+        except Exception:
+            pass
 
         info_block = data.get("info")
         if isinstance(info_block, dict) and info_block.get("command") == "get_version":
@@ -1720,6 +1748,15 @@ class PrinterHub:
                                     "remain": -1,
                                 }
 
+        raw_mapping = pr.get("mapping")
+        if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64:
+            parsed_map: list[int] = []
+            for mv in raw_mapping:
+                mi = _int_or_none(mv)
+                parsed_map.append(mi if mi is not None else -1)
+            self.state["ams_mapping"] = parsed_map
+            if self._active_session is not None and not self._active_session.finalized:
+                self._active_session.ams_mapping = parsed_map
         if "tray_now" in pr and pr["tray_now"] is not None:
             self._apply_tray_now(pr["tray_now"])
 
@@ -2051,6 +2088,35 @@ class PrinterHub:
                 ),
                 broadcast_ws_cb=self.broadcast_raw,
             )
+
+    _CAPTURE_SECRET_KEYS = ("access_code", "password", "passwd", "token", "url", "ttcode", "authkey", "sign", "user_id", "uid")
+
+    def export_mqtt_capture(self) -> dict[str, Any]:
+        """Return the recent raw MQTT reports with secrets/identifiers redacted (for bug reports & feature work)."""
+
+        def _redact(obj: Any) -> Any:
+            if isinstance(obj, dict):
+                out: dict[str, Any] = {}
+                for k, v in obj.items():
+                    lk = str(k).lower()
+                    if any(sk in lk for sk in self._CAPTURE_SECRET_KEYS):
+                        out[k] = "<redacted>" if v not in (None, "") else v
+                    else:
+                        out[k] = _redact(v)
+                return out
+            if isinstance(obj, list):
+                return [_redact(v) for v in obj]
+            return obj
+
+        items = [copy.deepcopy(x) for x in list(self._mqtt_capture)]
+        return {
+            "printer_model": (self.state.get("printer_spec") or {}).get("model") or self.state.get("model"),
+            "firmware_version": self.state.get("firmware_version"),
+            "ams_type": self.state.get("ams_type"),
+            "driver_type": self.state.get("driver_type"),
+            "count": len(items),
+            "messages": [_redact(x) for x in items],
+        }
 
     async def _has_orphan_print_for_current_job(self) -> bool:
         """True when an open 'printing' record matches the job the printer reports right now (by subtask_id or title)."""
@@ -2590,6 +2656,18 @@ class PrinterHub:
                 ams_type_cur = str(self.state.get("ams_type") or "ams_lite").lower()
                 default_pairs = {(max(0, s.slot_id - 1) // 4, max(0, s.slot_id - 1) % 4) for s in parsed.slots}
                 claimed_seen_trays: set[tuple[int, int]] = default_pairs & set(sess.active_trays_seen)
+                # All-or-nothing: use the printer's mapping only if EVERY used filament maps to a distinct tray that
+                # was seen feeding during the print. A partial plan could double-assign a tray with the heuristics.
+                mapping_plan: dict[int, tuple[int, int]] = {}
+                if len(parsed.slots) >= 2 and sess.ams_mapping:
+                    seen_set = set(sess.active_trays_seen)
+                    for s_plan in parsed.slots:
+                        p_idx = max(0, s_plan.slot_id - 1)
+                        p_pair = decode_tray_index(sess.ams_mapping[p_idx]) if p_idx < len(sess.ams_mapping) else None
+                        if p_pair is None or p_pair not in seen_set or p_pair in mapping_plan.values():
+                            mapping_plan = {}
+                            break
+                        mapping_plan[s_plan.slot_id] = p_pair
                 ams_trays_live = self.state.get("ams_trays") or {}
 
                 db_mounted_id: int | None = None
@@ -2609,7 +2687,12 @@ class PrinterHub:
                     idx0 = max(0, s_est.slot_id - 1)
                     default_pair = (idx0 // 4, idx0 % 4)
 
-                    if ams_type_cur == "none":
+                    # Exact project-filament -> tray mapping reported by the printer (see mapping_plan above);
+                    # without a complete, verified plan the previous heuristics run unchanged.
+                    mapped_pair = mapping_plan.get(s_est.slot_id)
+                    if mapped_pair is not None:
+                        hw_ams, hw_slot = mapped_pair
+                    elif ams_type_cur == "none":
                         if sess.active_trays_seen:
                             hw_ams, hw_slot = (
                                 sess.active_trays_seen[s_idx]

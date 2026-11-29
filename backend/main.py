@@ -1711,10 +1711,14 @@ def _compute_active_print_filament(
         # Multi-colour job: this spool only feeds its own slot, so before/after must use that slot's grams,
         # not the whole job's total.
         try:
+            from .printer_hub import decode_tray_index
+
             want_pair = (int(matched_slot.get("ams_id", -1)), int(matched_slot.get("slot_id", -1)))
+            live_map = getattr(sess, "ams_mapping", None) or pr_state.get("ams_mapping") or []
             for s_est in parsed_3mf.slots:
                 idx0 = max(0, int(s_est.slot_id) - 1)
-                if (idx0 // 4, idx0 % 4) == want_pair:
+                mapped = decode_tray_index(live_map[idx0]) if idx0 < len(live_map) else None
+                if (mapped or (idx0 // 4, idx0 % 4)) == want_pair:
                     per_slot_g = float(s_est.used_g or 0.0)
                     break
         except (TypeError, ValueError, AttributeError):
@@ -3510,7 +3514,10 @@ async def list_prints(
             )
             q = f"%{search.strip().lower()}%"
             params.extend([q, q, q, q])
-        if status != "all":
+        if status == "needs_review":
+            # Finished prints whose grams were never deducted (unknown usage, no spool assigned, offline finish).
+            clauses.append("status IN ('completed', 'cancelled', 'failed') AND COALESCE(grams_deducted, 0) = 0")
+        elif status != "all":
             clauses.append("status = ?")
             params.append(status)
         if source != "all":
@@ -8074,6 +8081,22 @@ async def api_save_recommendation_preferences(payload: RecommendationPrefsPayloa
         await conn.close()
     await hub.broadcast("refresh")
     return {"ok": True, "rec_preferred_themes": csv_val, "pinned_themes": chosen}
+
+
+@app.get("/api/diagnostics/mqtt-capture")
+async def download_mqtt_capture(request: Request):
+    """Recent raw printer MQTT reports (redacted) as a JSON download, to attach to bug reports. PC only."""
+    if not _is_local_request(request):
+        raise HTTPException(status_code=403, detail="Diagnostics can only be downloaded on the PC running SpoolPilot.")
+    data = hub.export_mqtt_capture()
+    data["app_version"] = app.version
+    data["exported_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=json.dumps(data, ensure_ascii=False, indent=1, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="spoolpilot_mqtt_capture_{ts}.json"'},
+    )
 
 
 # --- v8.2.0 Built-in 1-Click GitHub Auto-Updater Routes ---
