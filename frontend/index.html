@@ -1134,8 +1134,10 @@
                 <a id="btn-updater-apk" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden" style="text-decoration:none" data-i18n="updater.apk_btn">Download Android APK</a>
                 <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">Import Spoolman</button>
                 <a id="btn-diag-mqtt" href="/api/diagnostics/mqtt-capture" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="diag.mqtt_btn">🩺 Printer diagnostics (MQTT)</a>
+                <button type="button" id="btn-hms-history" class="btn btn-secondary btn-sm" onclick="toggleHmsHistory()" data-i18n="diag.hms_btn">📜 Printer error history (HMS)</button>
               </div>
             </div>
+            <div id="hms-history-panel" class="logs-list hidden" style="margin-top:8px"></div>
             <div class="updater-channel-row">
               <label class="updater-channel-picker">
                 <span data-i18n="updater.channel_lbl">Update Channel</span>
@@ -1552,6 +1554,7 @@
                   <label class="checkbox-row"><input type="checkbox" id="chk-energy-night-enabled" /><span id="lbl-energy-night-enabled">🌙 Enable Night Tariff electricity rate</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Automatycznie czyść kartę zakończonego wydruku po wystygnięciu stołu PEI</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span data-i18n="set.chk_finish_photo">📸 Zdjęcie z kamery po ukończonym wydruku</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-experimental-bambu" /><span data-i18n="set.chk_experimental_bambu">🧪 Eksperymentalne komendy Bambu (zapis szpuli do slotu AMS) — wymaga trybu LAN-only + Developer Mode</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span data-i18n="set.chk_watch_dl">📥 Auto-przechwytuj modele 3D (.stl/.3mf/.zip) pobierane do folderu Pobrane</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span data-i18n="set.chk_auto_studio">🚀 Automatycznie otwieraj przechwycony model od razu w Bambu Studio</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-inject-spools" /><span data-i18n="set.chk_inject_spools">🎨 Wstrzykuj moje aktywne szpule AMS i ceny przy otwieraniu .STL w Bambu Studio</span></label>

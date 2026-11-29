@@ -1184,7 +1184,7 @@ function renderPrinterLive(pr) {
           (h) => `
           <div class="drying-banner-row" style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:9px;padding:8px 10px;margin-top:4px">
             <div><strong style="color:#fca5a5">⚠️ ${esc(h.code)}:</strong> ${esc(h.description || h.description_pl)}</div>
-            <a href="${esc(h.wiki_url)}" target="_blank" class="mw-link">Wiki ↗</a>
+            <a href="${esc(h.wiki_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Wiki ↗</a>
           </div>`
         )
         .join("");
@@ -1193,6 +1193,38 @@ function renderPrinterLive(pr) {
     }
   }
 }
+
+window.toggleHmsHistory = async () => {
+  const panel = $("#hms-history-panel");
+  if (!panel) return;
+  if (!panel.classList.contains("hidden")) {
+    panel.classList.add("hidden");
+    return;
+  }
+  const pl = isPlLang();
+  panel.classList.remove("hidden");
+  panel.textContent = pl ? "Wczytywanie…" : "Loading…";
+  try {
+    const res = await api("/api/hms/history?limit=100");
+    const items = (res && res.items) || [];
+    if (!items.length) {
+      panel.textContent = pl ? "Brak zapisanych błędów HMS. 👍" : "No HMS errors recorded. 👍";
+      return;
+    }
+    const sevIcon = { fatal: "⛔", warning: "⚠️", info: "ℹ️" };
+    panel.innerHTML = items
+      .map(
+        (h) => `<div class="log-row" style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+          <div>${sevIcon[h.severity] || "ℹ️"} <strong>${esc(h.code)}</strong> — ${esc(h.description || "")}
+            <div class="muted-line">${pl ? "Wystąpienia" : "Occurrences"}: ${Number(h.occurrences || 0)} • ${pl ? "ostatnio" : "last"}: ${fmtDate(h.last_seen)}</div></div>
+          ${safeUrl(h.wiki_url) ? `<a href="${safeUrl(h.wiki_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Wiki ↗</a>` : ""}
+        </div>`
+      )
+      .join("");
+  } catch (err) {
+    panel.textContent = err.message || String(err);
+  }
+};
 
 window.sendLiveDriverAction = async (action) => {
   const pl = isPlLang();
@@ -1508,9 +1540,23 @@ function renderSingleSlotCard(slot) {
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
+        ${state.dashboard?.settings?.experimental_bambu_commands && !sp.is_rfid && (Number(slot.ams_id) <= 3 || Number(slot.ams_id) === 255)
+          ? `<button class="btn btn-ghost btn-sm" title="${isPlLang() ? "Wyślij materiał i kolor do slotu AMS (eksperymentalne)" : "Send material & colour to the AMS slot (experimental)"}" onclick="applySpoolToAms(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${Number(sp.id)})">📤</button>`
+          : ""}
       </div>
     </div>`;
 }
+
+window.applySpoolToAms = async (amsId, slotId, spoolId) => {
+  const pl = isPlLang();
+  if (!confirm(pl ? "Wysłać materiał, kolor i zakres temperatur tej szpuli do slotu w drukarce? (funkcja eksperymentalna)" : "Send this spool's material, colour and temperature range to the printer slot? (experimental)")) return;
+  try {
+    const res = await api("/api/printers/ams/apply-spool", { method: "POST", body: JSON.stringify({ ams_id: amsId, slot_id: slotId, spool_id: spoolId }) });
+    toast(pl ? `✅ Wysłano do slotu: ${res.tray_info_idx} ${res.nozzle_temp_min}–${res.nozzle_temp_max}°C. Sprawdź na ekranie drukarki.` : `✅ Sent to slot: ${res.tray_info_idx} ${res.nozzle_temp_min}–${res.nozzle_temp_max}°C. Check the printer screen.`);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
 
 const ENCLOSED_AMS_TYPES = new Set(["ams_std", "ams_2_pro", "ams_ht"]);
 
@@ -2153,6 +2199,7 @@ function renderDashboard(data) {
     if ($("#sel-csv-delimiter")) $("#sel-csv-delimiter").value = s.csv_delimiter || ";";
     if ($("#chk-auto-clear-plate")) $("#chk-auto-clear-plate").checked = Boolean(s.auto_clear_finished_after_cooldown);
     $("#chk-finish-photo").checked = s.auto_finish_photo;
+    if ($("#chk-experimental-bambu")) $("#chk-experimental-bambu").checked = Boolean(s.experimental_bambu_commands);
     if ($("#chk-watch-downloads")) $("#chk-watch-downloads").checked = Boolean(s.watch_windows_downloads);
     if ($("#chk-auto-open-studio")) $("#chk-auto-open-studio").checked = Boolean(s.auto_open_caught_in_studio);
     if ($("#chk-inject-spools")) $("#chk-inject-spools").checked = Boolean(s.studio_inject_ams_spools);
@@ -2347,6 +2394,7 @@ function renderSpoolsInventory(spools) {
                 ${sp.is_rfid ? `<span class="slot-tag rfid">RFID Bambu</span>` : `<span class="slot-tag manual">${esc(_t("slots.manual"))}</span>`}
                 ${slotPills}
                 ${lowBadge}
+                ${sp.flow_k != null && Number(sp.flow_k) > 0 ? `<span class="slot-tag manual" title="Flow dynamics K (from printer)">K ${Number(sp.flow_k).toFixed(3)}</span>` : ""}
               </div>
             </div>
           </div>
@@ -8000,6 +8048,7 @@ window.reopenPrintInStudio = async (printId) => {
           csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
           auto_finish_photo: $("#chk-finish-photo").checked,
+          experimental_bambu_commands: Boolean($("#chk-experimental-bambu")?.checked),
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
           studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,

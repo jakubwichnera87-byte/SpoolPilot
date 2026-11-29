@@ -162,3 +162,85 @@ def test_history_needs_review_filter(env):
         items = res["items"] if isinstance(res, dict) else res
         titles = sorted(p["title"] for p in items)
         assert titles == ["todo-cancel", "todo-done"]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Part 2: HMS history, flow K, experimental AMS filament setting
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def test_hms_wiki_segment_and_history_is_recorded_once_per_raise(env):
+    _, db_mod, main_mod = env
+    from backend.printer_hub import PrinterHub, hms_wiki_segment
+
+    assert hms_wiki_segment("A1 Mini") == "a1-mini"
+    assert hms_wiki_segment("A1") == "a1"
+    assert hms_wiki_segment("H2D") == "h2"
+    assert hms_wiki_segment("P1S") == "x1"
+
+    async def scenario():
+        pid = await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active) VALUES ('A1M', 'H_840', '1.1.1.1', 'x', 'A1 Mini', 1)")
+        hub = PrinterHub()
+        hub.state.update(printer_id=pid, model="A1 Mini")
+        hub._initial_state_seen = True
+        hms = {"print": {"hms": [{"attr": 0x03001A00, "code": 0x00020002}]}}
+        await hub._handle_mqtt_payload_locked(hms)
+        await hub._handle_mqtt_payload_locked(hms)  # still active -> not a new occurrence
+        alert = hub.state["hms_alerts"][0]
+        assert alert["code"] == "HMS_0300-1A00-0002-0002"
+        assert alert["severity"] == "warning"
+        assert alert["wiki_url"].endswith("/en/a1-mini/troubleshooting/hmscode/0300_1A00_0002_0002")
+        await hub._handle_mqtt_payload_locked({"print": {"hms": []}})
+        await hub._handle_mqtt_payload_locked(hms)  # raised again -> second occurrence
+        row = await _one(db_mod, "SELECT occurrences, severity FROM hms_events WHERE printer_id = ? AND code = ?", (pid, alert["code"]))
+        assert int(row["occurrences"]) == 2 and row["severity"] == "warning"
+
+    asyncio.run(scenario())
+    with TestClient(main_mod.app) as client:
+        items = client.get("/api/hms/history").json()["items"]
+        assert items and items[0]["code"] == "HMS_0300-1A00-0002-0002"
+
+
+def test_flow_k_from_tray_is_stored_on_assigned_spool(env):
+    _, db_mod, _ = env
+    from backend.printer_hub import PrinterHub
+
+    async def scenario():
+        pid = await _exec(db_mod, "INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active) VALUES ('A1M', 'K_840', '1.1.1.1', 'x', 'A1 Mini', 1)")
+        sid = await _exec(db_mod, "INSERT INTO spools (brand, material, color_name, rgba, label_weight) VALUES ('E', 'PLA', 'Grey', '888888FF', 1000)")
+        await _exec(db_mod, "INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, 0, 1, ?)", (pid, sid))
+        hub = PrinterHub()
+        hub.state.update(printer_id=pid)
+        tray = {"id": "1", "tray_type": "PLA", "tray_color": "888888FF", "k": "0.022", "cali_idx": 3}
+        await hub._update_ams_and_trays({"ams": {"ams": [{"id": "0", "tray": [tray]}]}})
+        row = await _one(db_mod, "SELECT flow_k, flow_k_cali_idx FROM spools WHERE id = ?", (sid,))
+        assert abs(float(row["flow_k"]) - 0.022) < 1e-6 and int(row["flow_k_cali_idx"]) == 3
+
+    asyncio.run(scenario())
+
+
+def test_apply_spool_to_ams_is_off_by_default_and_sends_documented_payload_when_enabled(env, monkeypatch):
+    _, db_mod, main_mod = env
+    sent: list[dict] = []
+    monkeypatch.setattr(main_mod.hub, "_publish_command", lambda payload: sent.append(payload) or True)
+    sid = asyncio.run(
+        _exec(db_mod, "INSERT INTO spools (brand, material, color_name, rgba, label_weight, is_rfid) VALUES ('E', 'PETG HF', 'Blue', '0000FFFF', 1000, 0)")
+    )
+    main_mod.hub.state["driver_type"] = "bambu"
+    main_mod.hub.state["gcode_state"] = "IDLE"
+    with TestClient(main_mod.app) as client:
+        r_off = client.post("/api/printers/ams/apply-spool", json={"ams_id": 0, "slot_id": 2, "spool_id": sid})
+        assert r_off.status_code == 403 and not sent
+        assert client.patch("/api/settings", json={"experimental_bambu_commands": True}).status_code == 200
+        main_mod.hub.state["driver_type"] = "bambu"
+        main_mod.hub.state["gcode_state"] = "IDLE"
+        r_on = client.post("/api/printers/ams/apply-spool", json={"ams_id": 0, "slot_id": 2, "spool_id": sid})
+        assert r_on.status_code == 200, r_on.text
+        cmd = sent[-1]["print"]
+        assert cmd["command"] == "ams_filament_setting"
+        assert (cmd["ams_id"], cmd["tray_id"], cmd["tray_info_idx"], cmd["tray_type"]) == (0, 2, "GFG99", "PETG")
+        assert (cmd["nozzle_temp_min"], cmd["nozzle_temp_max"]) == (220, 260)
+        r_ext = client.post("/api/printers/ams/apply-spool", json={"ams_id": 255, "slot_id": 0, "spool_id": sid})
+        assert r_ext.status_code == 200 and sent[-1]["print"]["tray_id"] == 254
+        main_mod.hub.state["gcode_state"] = "RUNNING"
+        assert client.post("/api/printers/ams/apply-spool", json={"ams_id": 0, "slot_id": 2, "spool_id": sid}).status_code == 409

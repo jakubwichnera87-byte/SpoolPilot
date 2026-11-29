@@ -1362,6 +1362,8 @@ def _serialize_spool(
         "core_weight": core_w,
         "weight_used": used_w,
         "remaining_g": remaining_g,
+        "flow_k": (float(row["flow_k"]) if ("flow_k" in row.keys() and row["flow_k"] is not None) else None),
+        "flow_k_cali_idx": (int(row["flow_k_cali_idx"]) if ("flow_k_cali_idx" in row.keys() and row["flow_k_cali_idx"] is not None) else None),
         "gross_estimate_g": round(remaining_g + core_w, 1),
         "pct_left": pct_left,
         "is_low_spool": remaining_g <= low_thresh,
@@ -2107,6 +2109,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "printer_purchase_price_pln": _float_set(settings, "printer_purchase_price_pln", 899.0),
                 "voice_tts_enabled": _bool_set(settings, "voice_tts_enabled", False),
                 "auto_finish_photo": _bool_set(settings, "auto_finish_photo", True),
+                "experimental_bambu_commands": _bool_set(settings, "experimental_bambu_commands", False),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
                 "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
@@ -5923,6 +5926,7 @@ async def reconnect_printer():
 async def patch_settings(payload: dict[str, Any]):
     allowed = {
         "language",
+        "experimental_bambu_commands",
         "auto_check_updates",
         "update_channel",
         "preferred_slicer",
@@ -8081,6 +8085,86 @@ async def api_save_recommendation_preferences(payload: RecommendationPrefsPayloa
         await conn.close()
     await hub.broadcast("refresh")
     return {"ok": True, "rec_preferred_themes": csv_val, "pinned_themes": chosen}
+
+
+# Generic Bambu filament presets (used when a spool has no explicit preset id) and safe nozzle ranges.
+_GENERIC_FILAMENT_PRESETS: dict[str, tuple[str, int, int]] = {
+    "PLA": ("GFL99", 190, 230),
+    "PETG": ("GFG99", 220, 260),
+    "ABS": ("GFB99", 240, 270),
+    "ASA": ("GFB98", 240, 270),
+    "TPU": ("GFU99", 200, 240),
+    "PA": ("GFN99", 260, 290),
+    "PC": ("GFC99", 260, 290),
+    "PVA": ("GFS99", 190, 220),
+}
+
+
+class AmsApplySpoolRequest(BaseModel):
+    ams_id: int
+    slot_id: int
+    spool_id: int
+
+
+@app.post("/api/printers/ams/apply-spool")
+async def apply_spool_to_ams_slot(payload: AmsApplySpoolRequest):
+    """EXPERIMENTAL (off by default): push a spool's material, colour and nozzle range to an AMS / AMS Lite slot
+    so the printer and Bambu Studio know what is loaded (for spools without a Bambu RFID tag)."""
+    conn = await get_db()
+    try:
+        enabled = ((await get_setting(conn, "experimental_bambu_commands", "false")) or "false").lower() == "true"
+        cur = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (payload.spool_id,))
+        sp = await cur.fetchone()
+    finally:
+        await conn.close()
+    if not enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Experimental printer commands are disabled. Enable them in Settings (requires LAN-only + Developer Mode on the printer).",
+        )
+    if sp is None:
+        raise HTTPException(status_code=404, detail="Spool not found.")
+    if int(sp["is_rfid"] or 0) == 1:
+        raise HTTPException(status_code=400, detail="Bambu RFID spools are configured by the printer itself.")
+    is_external = payload.ams_id == EXTERNAL_AMS_ID
+    if not (is_external or (0 <= payload.ams_id <= 3 and 0 <= payload.slot_id <= 3)):
+        raise HTTPException(status_code=400, detail="Invalid AMS slot.")
+    proto_tray = 254 if is_external else payload.slot_id  # Bambu protocol: external spool = ams 255 / tray 254
+
+    from .bambu_cloud import material_family
+
+    fam = material_family(sp["material"])
+    base = fam.split("-")[0] if fam else ""
+    preset = _GENERIC_FILAMENT_PRESETS.get(fam) or _GENERIC_FILAMENT_PRESETS.get(base)
+    explicit_idx = str(sp["tray_info_idx"] or "").strip() if "tray_info_idx" in sp.keys() else ""
+    if preset is None and not explicit_idx:
+        raise HTTPException(status_code=400, detail=f"No safe filament preset known for material '{sp['material']}'.")
+    idx = explicit_idx or preset[0]
+    t_min = int(sp["nozzle_temp_min"]) if ("nozzle_temp_min" in sp.keys() and sp["nozzle_temp_min"]) else (preset[1] if preset else 190)
+    t_max = int(sp["nozzle_temp_max"]) if ("nozzle_temp_max" in sp.keys() and sp["nozzle_temp_max"]) else (preset[2] if preset else 230)
+    if t_min >= t_max:
+        raise HTTPException(status_code=400, detail="Spool nozzle temperature range is invalid.")
+    rgba = normalize_rgba(sp["rgba"])
+    res = await hub.send_ams_filament_setting(payload.ams_id, proto_tray, idx, rgba, t_min, t_max, base or fam or "PLA")
+    if not res.get("ok"):
+        raise HTTPException(status_code=409, detail=res.get("error") or "Printer refused the command.")
+    return {"ok": True, "tray_info_idx": idx, "nozzle_temp_min": t_min, "nozzle_temp_max": t_max, "tray_color": rgba}
+
+
+@app.get("/api/hms/history")
+async def get_hms_history(printer_id: int | None = None, limit: int = Query(100, ge=1, le=500)):
+    """Error (HMS) history per printer: how often each code appeared and when, newest first."""
+    conn = await get_db()
+    try:
+        if printer_id is not None:
+            cur = await conn.execute(
+                "SELECT * FROM hms_events WHERE printer_id = ? ORDER BY last_seen DESC LIMIT ?", (printer_id, limit)
+            )
+        else:
+            cur = await conn.execute("SELECT * FROM hms_events ORDER BY last_seen DESC LIMIT ?", (limit,))
+        return {"items": [dict(r) for r in await cur.fetchall()]}
+    finally:
+        await conn.close()
 
 
 @app.get("/api/diagnostics/mqtt-capture")

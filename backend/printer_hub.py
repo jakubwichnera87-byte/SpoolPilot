@@ -214,6 +214,17 @@ def _int_or_none(val: Any) -> int | None:
     return int(fv)
 
 
+def _float3_or_none(val: Any) -> float | None:
+    """Like _float_or_none but keeps 3 decimals (flow-dynamics K values such as 0.022)."""
+    if val is None or val == "":
+        return None
+    try:
+        fv = float(str(val).strip())
+    except (ValueError, TypeError):
+        return None
+    return round(fv, 4) if math.isfinite(fv) else None
+
+
 def _float_or_none(val: Any) -> float | None:
     if val is None or val == "":
         return None
@@ -256,6 +267,23 @@ class ActivePrintSession:
     wet_spool_checked: bool = False
 
 
+# HMS level = third group of the code (wiki "intro-hms"): 0001 fatal, 0002 serious/warning (pauses print),
+# 0003 common/info, 0004 info.
+HMS_SEVERITY = {"0001": "fatal", "0002": "warning", "0003": "info", "0004": "info"}
+
+
+def hms_wiki_segment(model: Any) -> str:
+    """Bambu Wiki keeps HMS pages per printer family (e.g. /en/a1-mini/..., /en/a1/..., /en/h2/...)."""
+    m = str(model or "").strip().lower().replace("_", " ")
+    if "a1" in m and "mini" in m:
+        return "a1-mini"
+    if m.startswith("a1") or " a1" in f" {m}":
+        return "a1"
+    if m.startswith("h2") or " h2" in f" {m}":
+        return "h2"
+    return "x1"
+
+
 def decode_tray_index(raw: Any) -> tuple[int, int] | None:
     """Decode Bambu's global tray index (as used by tray_now / ams mapping) into (ams_id, slot_id).
     0-63 -> AMS/AMS Lite unit*4+slot; 254 -> external spool; 253 -> second external (dual nozzle);
@@ -287,6 +315,7 @@ class PrinterHub:
         self._mqtt_payload_locks: dict[int, asyncio.Lock] = {}
         # Diagnostics: last raw MQTT reports (read-only ring buffer, exported redacted on demand).
         self._mqtt_capture: deque[dict[str, Any]] = deque(maxlen=150)
+        self._last_flow_k_sig: dict[tuple[int, int], tuple[Any, ...]] = {}
         self._seq_id: int = 1
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
@@ -755,6 +784,44 @@ class PrinterHub:
         except Exception as exc:
             logger.warning("Failed to publish MQTT command: %s", exc)
             return False
+
+    async def send_ams_filament_setting(
+        self,
+        ams_id: int,
+        slot_id: int,
+        tray_info_idx: str,
+        rgba: str,
+        nozzle_min: int,
+        nozzle_max: int,
+        tray_type: str,
+    ) -> dict[str, Any]:
+        """EXPERIMENTAL: tell a Bambu printer which filament sits in an AMS / AMS Lite slot (or the external spool).
+
+        Payload as documented by the community (OpenBambuAPI `ams_filament_setting`). Requires LAN-only +
+        Developer Mode on recent firmware. Blocked while printing: firmware refuses filament edits mid-print."""
+        gstate = str(self.state.get("gcode_state") or "").upper()
+        if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+            return {"ok": False, "error": "Blocked: the printer is printing. Change slot filaments when it is idle."}
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return {"ok": False, "error": "Only Bambu Lab printers support AMS filament settings."}
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "ams_filament_setting",
+                    "ams_id": int(ams_id),
+                    "tray_id": int(slot_id),
+                    "tray_info_idx": tray_info_idx,
+                    "tray_color": rgba,
+                    "nozzle_temp_min": int(nozzle_min),
+                    "nozzle_temp_max": int(nozzle_max),
+                    "tray_type": tray_type,
+                }
+            }
+        )
+        if not ok:
+            return {"ok": False, "error": "No active MQTT connection to the printer."}
+        return {"ok": True}
 
     async def set_chamber_light(self, on: bool) -> bool:
         if not self.supports_chamber_light():
@@ -1471,6 +1538,8 @@ class PrinterHub:
         if "hms" in pr and isinstance(pr["hms"], list):
             hms_out = []
             p_lbl = self._printer_label()
+            is_pl_hms = self._is_pl()
+            wiki_seg = hms_wiki_segment(self.state.get("model"))
             for h in pr["hms"][:8]:
                 if not isinstance(h, dict):
                     continue
@@ -1478,20 +1547,27 @@ class PrinterHub:
                 code = _int_or_none(h.get("code")) or 0
                 hex_code = f"{(attr >> 16) & 0xFFFF:04X}_{attr & 0xFFFF:04X}_{(code >> 16) & 0xFFFF:04X}_{code & 0xFFFF:04X}"
                 prefix = hex_code[:4]
-                desc = {
-                    "0700": "System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)",
-                    "1200": f"Czujnik filamentu / ekstruder lub obcinak w głowicy ({p_lbl})",
-                    "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
-                    "0500": "Komunikacja chmurowa / karta microSD",
-                }.get(prefix, f"Komunikat diagnostyczny HMS drukarki {p_lbl}")
+                desc_pl, desc_en = {
+                    "0700": ("System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)", "AMS / filament feeder (check for a tangled spool or the PTFE tube)"),
+                    "1200": (f"Czujnik filamentu / ekstruder lub obcinak w głowicy ({p_lbl})", f"Filament sensor / extruder or cutter in the toolhead ({p_lbl})"),
+                    "0300": ("Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z", "Nozzle / heatbed heating or X/Y/Z motion system"),
+                    "0500": ("Komunikacja chmurowa / karta microSD", "Cloud communication / microSD card"),
+                }.get(prefix, (f"Komunikat diagnostyczny HMS drukarki {p_lbl}", f"HMS diagnostic message from {p_lbl}"))
+                severity = HMS_SEVERITY.get(hex_code[10:14], "info")
                 hms_out.append(
                     {
                         "code": f"HMS_{hex_code.replace('_', '-')}",
-                        "description_pl": desc,
-                        "wiki_url": f"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/{hex_code}",
+                        "description_pl": desc_pl if is_pl_hms else desc_en,
+                        "description_en": desc_en,
+                        "severity": severity,
+                        "wiki_url": f"https://wiki.bambulab.com/en/{wiki_seg}/troubleshooting/hmscode/{hex_code}",
                     }
                 )
+            prev_codes = {a.get("code") for a in (self.state.get("hms_alerts") or []) if isinstance(a, dict)}
             self.state["hms_alerts"] = hms_out
+            new_alerts = [a for a in hms_out if a["code"] not in prev_codes]
+            if new_alerts:
+                await self._record_hms_events(new_alerts)
 
         stage_changed_to: int | None = None
         if "stg_cur" in pr:
@@ -1728,6 +1804,7 @@ class PrinterHub:
                         self.state["ams_trays"][f"{ams_id}:{slot_id}"] = tray_info
                         trays_updated = True
                         await self._sync_rfid_slot(ams_id, slot_id, tray_info)
+                        await self._maybe_store_flow_k(ams_id, slot_id, tray_info)
 
                     if exist_mask is not None:
                         unit_slots = 1 if ams_id >= AMS_HT_BASE_ID else 4
@@ -1835,7 +1912,41 @@ class PrinterHub:
             "is_rfid": is_rfid,
             "remain": remain,
             "tray_weight": tray_weight,
+            # Flow-dynamics calibration currently applied to this slot (read-only telemetry).
+            "k": _float3_or_none(raw.get("k")),
+            "cali_idx": _int_or_none(raw.get("cali_idx")),
+            "tray_info_idx": str(raw.get("tray_info_idx") or "").strip(),
+            "nozzle_temp_min": _int_or_none(raw.get("nozzle_temp_min")),
+            "nozzle_temp_max": _int_or_none(raw.get("nozzle_temp_max")),
         }
+
+    async def _maybe_store_flow_k(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
+        """Remember the flow-dynamics K the printer uses for the spool assigned to this slot (read-only)."""
+        k_val = tray_info.get("k")
+        printer_id = self.state.get("printer_id")
+        if not printer_id or not tray_info.get("present") or k_val is None or not (0.0 < k_val < 1.0):
+            return
+        sig = (ams_id, slot_id, round(k_val, 3), tray_info.get("cali_idx"))
+        if self._last_flow_k_sig.get((ams_id, slot_id)) == sig:
+            return
+        self._last_flow_k_sig[(ams_id, slot_id)] = sig
+        try:
+            conn = await get_db()
+            try:
+                await conn.execute(
+                    """
+                    UPDATE spools
+                    SET flow_k = ?, flow_k_cali_idx = ?, flow_k_updated_at = datetime('now')
+                    WHERE id = (SELECT spool_id FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?)
+                      AND (flow_k IS NULL OR ABS(flow_k - ?) > 0.0005 OR COALESCE(flow_k_cali_idx, -9) != COALESCE(?, -9))
+                    """,
+                    (round(k_val, 3), tray_info.get("cali_idx"), printer_id, ams_id, slot_id, round(k_val, 3), tray_info.get("cali_idx")),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("Flow K store failed: %s", exc)
 
     async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
         printer_id = self.state.get("printer_id")
@@ -2088,6 +2199,32 @@ class PrinterHub:
                 ),
                 broadcast_ws_cb=self.broadcast_raw,
             )
+
+    async def _record_hms_events(self, alerts: list[dict[str, Any]]) -> None:
+        """Persist newly raised HMS codes per printer (first/last seen, occurrence count) for the error history."""
+        printer_id = self.state.get("printer_id")
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            conn = await get_db()
+            try:
+                for a in alerts:
+                    await conn.execute(
+                        """
+                        INSERT INTO hms_events (printer_id, code, severity, description, wiki_url, first_seen, last_seen, occurrences)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                        ON CONFLICT(printer_id, code) DO UPDATE SET
+                            last_seen = excluded.last_seen,
+                            occurrences = hms_events.occurrences + 1,
+                            severity = excluded.severity,
+                            wiki_url = excluded.wiki_url
+                        """,
+                        (printer_id, a["code"], a.get("severity") or "info", a.get("description_en") or "", a.get("wiki_url") or "", now_iso, now_iso),
+                    )
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("HMS history write failed: %s", exc)
 
     _CAPTURE_SECRET_KEYS = ("access_code", "password", "passwd", "token", "url", "ttcode", "authkey", "sign", "user_id", "uid")
 

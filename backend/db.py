@@ -261,6 +261,19 @@ CREATE TABLE IF NOT EXISTS spool_catalog (
     core_weight REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS hms_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    printer_id INTEGER,
+    code TEXT NOT NULL,
+    severity TEXT DEFAULT 'info',
+    description TEXT DEFAULT '',
+    wiki_url TEXT DEFAULT '',
+    first_seen TEXT DEFAULT (datetime('now')),
+    last_seen TEXT DEFAULT (datetime('now')),
+    occurrences INTEGER DEFAULT 1,
+    UNIQUE (printer_id, code)
+);
+
 CREATE TABLE IF NOT EXISTS ai_guard_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     status TEXT NOT NULL,
@@ -441,6 +454,9 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("updated_at", "TEXT"),
     ],
     "spools": [
+        ("flow_k", "REAL"),
+        ("flow_k_cali_idx", "INTEGER"),
+        ("flow_k_updated_at", "TEXT"),
         ("tag_uid", "TEXT"),
         ("tray_uuid", "TEXT"),
         ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
