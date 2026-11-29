@@ -8070,10 +8070,33 @@ window.reopenPrintInStudio = async (printId) => {
       body = { percent: Number(pct) };
     }
     try {
-      const res = await api(`/api/prints/${printId}/quick-deduct`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      let res;
+      try {
+        res = await api(`/api/prints/${printId}/quick-deduct`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      } catch (firstErr) {
+        // No mounted/assigned spool to deduct from (e.g. AMS slot without a spool): let the user pick one.
+        if (!/select a spool/i.test(String(firstErr && firstErr.message || ""))) throw firstErr;
+        const spools = (await api("/api/spools")) || [];
+        if (!Array.isArray(spools) || !spools.length) throw firstErr;
+        const lines = spools.slice(0, 40).map(sp => `#${sp.id}  ${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""} (${Math.round(Number(sp.remaining_g || 0))} g)`.replace(/\s+/g, " ").trim());
+        const pick = prompt(
+          (isPlLang() ? "Ten wydruk nie ma przypisanej szpuli. Wpisz numer szpuli, z której odjąć:\n\n" : "This print has no assigned spool. Enter the spool number to deduct from:\n\n") + lines.join("\n"),
+          String(spools[0].id)
+        );
+        if (pick === null) return;
+        const pickId = Number(String(pick).replace("#", "").trim());
+        if (!spools.some(sp => Number(sp.id) === pickId)) {
+          toast(isPlLang() ? "Nie ma szpuli o takim numerze." : "No spool with that number.", "error");
+          return;
+        }
+        res = await api(`/api/prints/${printId}/quick-deduct`, {
+          method: "POST",
+          body: JSON.stringify({ ...body, spool_id: pickId }),
+        });
+      }
       if (res.already_deducted) {
         toast(isPlLang() ? "Ten wydruk został już odliczony." : "This print was already deducted.");
       } else {

@@ -396,3 +396,52 @@ def test_moonraker_progress_falls_back_when_m73_progress_is_zero():
         assert tel.remaining_minutes >= 9
     finally:
         m.close()
+
+
+def test_print_with_no_assigned_spool_stays_deductable_from_history(env):
+    """All used AMS slots unassigned -> nothing deducted, so the record must keep grams_deducted = 0 (History shows
+    the manual deduct buttons) instead of looking finished while no spool moved."""
+    _, db_mod, _ = env
+    from backend.printer_hub import ActivePrintSession, PrinterHub
+    from backend.threemf import FilamentSlotEstimate, Parsed3MF
+
+    async def scenario():
+        pid = await _exec(
+            db_mod,
+            "INSERT INTO printers (name, serial_number, ip_address, access_code, model, driver_type, ams_type, is_active) "
+            "VALUES ('A1M', 'A1_835', '127.0.0.1', 'x', 'A1 Mini', 'bambu', 'ams_lite', 1)",
+        )
+        await _exec(db_mod, "INSERT OR REPLACE INTO settings (key, value) VALUES ('auto_finish_photo', 'false')")
+        await _exec(db_mod, "INSERT OR REPLACE INTO settings (key, value) VALUES ('backup_after_print', 'false')")
+        shelf = await _exec(db_mod, "INSERT INTO spools (brand, material, color_name, rgba, label_weight) VALUES ('X', 'PLA', 'Red', 'FF0000FF', 1000)")
+        pr_id = await _exec(
+            db_mod,
+            "INSERT INTO prints (printer_id, title, status, source, grams_deducted, started_at) VALUES (?, 'Red Cube', 'printing', 'lan', 0, datetime('now'))",
+            (pid,),
+        )
+        hub = PrinterHub()
+        hub.state.update(printer_id=pid, driver_type="bambu", ams_type="ams_lite")
+        sess = ActivePrintSession(print_db_id=pr_id, subtask_name="Red Cube", driver_type="bambu", max_progress=100)
+        sess.parsed_3mf = Parsed3MF(title="Red Cube", total_grams=12.0, slots=[FilamentSlotEstimate(slot_id=1, used_g=12.0, filament_type="PLA", color_hex="#FF0000")])
+        sess.active_trays_seen = [(0, 0)]
+        hub._active_session = sess
+        await hub._finalize_print_session("completed")
+
+        row = await _one(db_mod, "SELECT status, grams_deducted FROM prints WHERE id = ?", (pr_id,))
+        assert row["status"] == "completed" and int(row["grams_deducted"]) == 0
+        used = float((await _one(db_mod, "SELECT weight_used FROM spools WHERE id = ?", (shelf,)))["weight_used"] or 0.0)
+        assert used == 0.0, "A shelf spool must not be deducted for an unassigned AMS slot"
+
+    asyncio.run(scenario())
+
+
+def test_lan_pairing_can_be_enabled_for_headless_installs(env, monkeypatch):
+    _, _, main_mod = env
+    monkeypatch.setenv("SPOOLPILOT_ALLOW_LAN_PAIRING", "1")
+
+    async def scenario():
+        lan = httpx.AsyncClient(transport=httpx.ASGITransport(app=main_mod.app, client=("192.168.1.77", 5000)), base_url="http://pc")
+        async with lan:
+            assert (await lan.get("/api/mobile/pair-info")).status_code == 200
+
+    asyncio.run(scenario())

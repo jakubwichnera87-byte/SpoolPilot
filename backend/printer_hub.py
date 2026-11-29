@@ -2529,6 +2529,9 @@ class PrinterHub:
         final_title = sess.subtask_name or ("Wydruk" if is_pl else "Print job")
         low_spool_warnings: list[str] = []
         grams_unknown = False
+        unassigned_labels: list[str] = []
+        unassigned_g = 0.0
+        unassigned_fixable_in_history = True
 
         conn = await get_db()
         try:
@@ -2720,6 +2723,14 @@ class PrinterHub:
 
                 final_title = parsed.title or sess.subtask_name or ("Wydruk" if is_pl else "Print job")
                 planned_3mf_g = round(sum(float(s.used_g or 0.0) for s in parsed.slots), 2)
+                used_entries = [b for b in breakdown if float(b.get("grams") or 0.0) > 0.0]
+                unassigned_entries = [b for b in used_entries if not b.get("spool_id")]
+                unassigned_labels = [str(b.get("slot_label") or "") for b in unassigned_entries]
+                unassigned_g = round(sum(float(b.get("grams") or 0.0) for b in unassigned_entries), 1)
+                # If NO used slot maps to a spool, nothing will be deducted: keep grams_deducted = 0 so History
+                # still offers the manual deduct buttons instead of a record that looks done but moved no grams.
+                deducted_flag = 0 if (used_entries and len(unassigned_entries) == len(used_entries)) else 1
+                unassigned_fixable_in_history = deducted_flag == 0
                 cur_claim = await conn.execute(
                     """
                     UPDATE prints
@@ -2736,7 +2747,7 @@ class PrinterHub:
                         thumbnail_file = COALESCE(?, thumbnail_file),
                         photo_file = COALESCE(?, photo_file),
                         archive_3mf_path = COALESCE(?, archive_3mf_path),
-                        grams_deducted = 1,
+                        grams_deducted = ?,
                         slot_breakdown_json = ?,
                         completed_at = ?
                     WHERE id = ? AND grams_deducted = 0
@@ -2755,6 +2766,7 @@ class PrinterHub:
                         sess.thumbnail_file,
                         finish_photo,
                         saved_3mf_path,
+                        deducted_flag,
                         json.dumps(breakdown, ensure_ascii=False),
                         now_iso,
                         sess.print_db_id,
@@ -2865,7 +2877,7 @@ class PrinterHub:
                             thumbnail_file = COALESCE(?, thumbnail_file),
                             photo_file = COALESCE(?, photo_file),
                             archive_3mf_path = COALESCE(?, archive_3mf_path),
-                            grams_deducted = 1,
+                            grams_deducted = ?,
                             slot_breakdown_json = ?,
                             completed_at = ?
                         WHERE id = ? AND grams_deducted = 0
@@ -2884,11 +2896,15 @@ class PrinterHub:
                             sess.thumbnail_file,
                             finish_photo,
                             saved_3mf_path,
+                            1 if spool is not None else 0,
                             json.dumps(breakdown_single, ensure_ascii=False),
                             now_iso,
                             sess.print_db_id,
                         ),
                     )
+                    if spool is None:
+                        unassigned_labels = ["Zamontowana szpula" if is_pl else "Mounted spool"]
+                        unassigned_g = round(g_used, 1)
                     if spool is not None and cur_claim_single.rowcount > 0:
                         sp_id = int(spool["id"])
                         await conn.execute(
@@ -2980,6 +2996,33 @@ class PrinterHub:
         self.state["last_finished_title"] = final_title
         self.state["remaining_minutes"] = 0
         self.state["cooling_fan_pct"] = 0
+
+        if unassigned_labels and unassigned_g > 0:
+            slots_txt = ", ".join(lbl for lbl in unassigned_labels if lbl) or "?"
+            try:
+                await emit_notification(
+                    category="print_finish",
+                    severity="warning",
+                    title=(f"🧵 Brak przypisanej szpuli — {final_title}" if is_pl else f"🧵 No spool assigned — {final_title}"),
+                    body=(
+                        f"{unassigned_g:.1f} g z: {slots_txt} nie zostało odjęte, bo do tego slotu nie przypisano szpuli. "
+                        + (
+                            "Przypisz szpulę do slotu, a ten wydruk odlicz ręcznie w Historii."
+                            if unassigned_fixable_in_history
+                            else "Przypisz szpulę do slotu i zważ ją albo popraw jej wagę ręcznie (pozostałe sloty odjęto)."
+                        )
+                        if is_pl
+                        else f"{unassigned_g:.1f} g from: {slots_txt} was not deducted because no spool is assigned to that slot. "
+                        + (
+                            "Assign a spool to the slot and deduct this print from History."
+                            if unassigned_fixable_in_history
+                            else "Assign a spool to the slot and weigh it or correct its weight (the other slots were deducted)."
+                        )
+                    ),
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            except Exception as exc:
+                logger.debug("Unassigned-spool notification failed: %s", exc)
 
         if grams_unknown:
             # No 3MF (FTP unreachable / no SD card) and no extrusion telemetry: nothing was deducted. Say so,

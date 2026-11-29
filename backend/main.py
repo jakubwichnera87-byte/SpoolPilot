@@ -4823,14 +4823,26 @@ def _is_local_request(request: Request) -> bool:
 
 
 _PAIR_LOCAL_ONLY_DETAIL = (
-    "The pairing QR code can only be shown on the PC running SpoolPilot (open SpoolPilot on that PC)."
+    "The pairing QR code can only be shown on the PC running SpoolPilot (open SpoolPilot on that PC). "
+    "Headless server? Start it with SPOOLPILOT_ALLOW_LAN_PAIRING=1 to allow pairing from the LAN."
 )
+
+
+def _pairing_allowed(request: Request) -> bool:
+    """Pairing secrets are shown on the PC itself, or on any LAN client when explicitly enabled for headless
+    installs (Raspberry Pi / NAS / Docker) via SPOOLPILOT_ALLOW_LAN_PAIRING=1."""
+    if _is_local_request(request):
+        return True
+    import os
+
+    flag = (os.environ.get("SPOOLPILOT_ALLOW_LAN_PAIRING") or os.environ.get("BAMBUSPOOL_ALLOW_LAN_PAIRING") or "").strip().lower()
+    return flag in ("1", "true", "yes", "on")
 
 
 @app.get("/api/mobile/pair-info")
 async def get_mobile_pair_info(request: Request):
     """Generates a 1-scan QR Pairing payload connecting Android (Wi-Fi LAN + optional Tailscale) to this PC."""
-    if not _is_local_request(request):
+    if not _pairing_allowed(request):
         raise HTTPException(status_code=403, detail=_PAIR_LOCAL_ONLY_DETAIL)
     conn = await get_db()
     try:
@@ -4862,7 +4874,7 @@ async def get_mobile_pair_info(request: Request):
 
 @app.post("/api/mobile/pair-rotate")
 async def rotate_mobile_pair_token(request: Request):
-    if not _is_local_request(request):
+    if not _pairing_allowed(request):
         raise HTTPException(status_code=403, detail=_PAIR_LOCAL_ONLY_DETAIL)
     conn = await get_db()
     try:
@@ -4887,7 +4899,7 @@ async def mobile_pair_qr_landing_page(request: Request, lan: str = "", ts: str =
 
     # Only embed the saved pairing secret when the page is opened on this PC; a phone arriving from the QR
     # code already carries its token in `t`. Anyone else on the LAN gets a page without a usable token.
-    page_tok = t.strip() if t.strip() else (saved_tok if _is_local_request(request) else "")
+    page_tok = t.strip() if t.strip() else (saved_tok if _pairing_allowed(request) else "")
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, page_tok)
     eff_lan = lan.strip() or urls["lan_url"]
@@ -4946,7 +4958,7 @@ async def get_downloads_info(request: Request):
 
     conn = await get_db()
     try:
-        pair_token = await _ensure_mobile_pair_token(conn, rotate=False) if _is_local_request(request) else ""
+        pair_token = await _ensure_mobile_pair_token(conn, rotate=False) if _pairing_allowed(request) else ""
     finally:
         await conn.close()
 
