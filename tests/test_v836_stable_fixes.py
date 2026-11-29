@@ -175,6 +175,7 @@ def test_active_filament_reports_shortfall_only_when_spool_is_too_light() -> Non
 
 def test_smart_plug_auto_off_notification_follows_language(monkeypatch) -> None:
     import asyncio
+    import time
 
     from backend import smart_plug as sp_mod
 
@@ -197,7 +198,7 @@ def test_smart_plug_auto_off_notification_follows_language(monkeypatch) -> None:
         mgr = sp_mod.SmartPlugManager()
         mgr.state["enabled"] = True
         mgr._auto_off_armed = True
-        mgr._cooldown_reached_mono = 0.0  # cooled down long ago -> grace period already over
+        mgr._cooldown_reached_mono = time.monotonic() - 120.0  # cooled down 2 min ago -> grace period over
 
         async def _ok(_on):
             return {"ok": True}
