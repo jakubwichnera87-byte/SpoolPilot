@@ -50,7 +50,7 @@ class OctoPrintDriver(BasePrinterDriver):
                 if p_resp.status_code != 200:
                     tel.error_message = f"OctoPrint HTTP {p_resp.status_code}"
                     return tel
-                p_data = p_resp.json() or {}
+                p_data = p_resp.json()
 
                 j_data: dict[str, Any] = {}
                 j_resp = await client.get(f"{self.base_url}/api/job", headers=self._headers())

@@ -68,6 +68,9 @@ public class PrintProgressService extends Service {
     private int layer = 0;
     private int totLayers = 0;
     private int etaMin = 0;
+    // Absolute print end time; only re-anchored when the printer reports a new ETA so it does not drift.
+    private int etaEndForMin = -1;
+    private long etaEndMs = 0L;
     private double nozzleTemp = 0.0;
     private double bedTemp = 0.0;
     private double bedTargetCooldownC = 35.0;
@@ -376,6 +379,19 @@ public class PrintProgressService extends Service {
         workerThread.start();
     }
 
+    private long currentEtaEndMs() {
+        if (etaMin <= 0) {
+            etaEndForMin = -1;
+            etaEndMs = 0L;
+            return 0L;
+        }
+        if (etaMin != etaEndForMin) {
+            etaEndForMin = etaMin;
+            etaEndMs = System.currentTimeMillis() + etaMin * 60000L;
+        }
+        return etaEndMs;
+    }
+
     private void persistSnapshotAndUpdateWidget() {
         try {
             JSONObject snap = new JSONObject();
@@ -386,6 +402,7 @@ public class PrintProgressService extends Service {
             snap.put("layer", layer);
             snap.put("totLayers", totLayers);
             snap.put("eta", etaMin);
+            snap.put("finishAtMs", currentEtaEndMs());
             snap.put("noz", nozzleTemp);
             snap.put("bed", bedTemp);
             snap.put("bedTargetCooldownC", bedTargetCooldownC);
@@ -749,7 +766,10 @@ public class PrintProgressService extends Service {
         if (isPrint) {
             showBar = true;
             barVal = Math.max(0, Math.min(100, pct));
-            String etaTxt = etaMin > 0 ? ("~" + etaMin + " min") : (pl ? "liczę…" : "calc…");
+            String endClock = etaMin > 0 ? PrinterAppWidget.formatClock(currentEtaEndMs(), pl) : "";
+            String etaTxt = etaMin > 0
+                ? ("~" + etaMin + " min" + (endClock.isEmpty() ? "" : (pl ? " → koniec " : " → ends ") + endClock))
+                : (pl ? "liczę…" : "calc…");
             String statePrefix = "PAUSE".equals(gcodeState) ? (pl ? "⏸️ PAUZA " : "⏸️ PAUSED ") : "🖨️ ";
             title = statePrefix + pct + "% • " + etaTxt + " • " + (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
             detail = (jobName.isEmpty() ? printerName : jobName)

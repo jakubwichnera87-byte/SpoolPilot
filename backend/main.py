@@ -11,6 +11,7 @@ import logging
 import math
 import re
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1692,8 +1693,32 @@ def _compute_active_print_filament(
             est_g = round(max(4.0, tot_m * 0.42), 1)
             is_estimated = True
 
+    # NOTE: grams are written to the spool only when the print ends, so during a print the DB
+    # value (`remaining_g`) is the "before print" state. We derive the live value ourselves.
     rem_now = round(float(sp.get("remaining_g") or 0.0), 1) if sp else 0.0
     after_g = round(max(0.0, rem_now - est_g), 1) if sp else 0.0
+
+    pct_now_f = max(0.0, min(100.0, float(pr_state.get("progress_pct") or 0)))
+    used_so_far_g = 0.0
+    used_source = "none"
+    if is_printing:
+        if live_g > 0.0:
+            used_so_far_g, used_source = live_g, "printer"  # exact telemetry (Moonraker/PrusaLink/OctoPrint)
+        elif est_g > 0.0 and pct_now_f > 0.0:
+            used_so_far_g, used_source = est_g * pct_now_f / 100.0, "estimate"  # planned grams x progress
+        if est_g > 0.0:
+            used_so_far_g = min(used_so_far_g, est_g)
+    used_so_far_g = round(used_so_far_g, 1)
+    to_use_g = round(max(0.0, est_g - used_so_far_g), 1) if (is_printing and est_g > 0.0) else 0.0
+    spool_live_g = round(max(0.0, rem_now - used_so_far_g), 1) if sp else 0.0
+
+    # Print end time: printer-reported remaining minutes; fallback to sliced 3MF duration x (1 - progress).
+    rem_min = max(0, int(pr_state.get("remaining_minutes") or 0))
+    if rem_min <= 0 and is_printing and sess is not None and getattr(sess, "parsed_3mf", None) is not None:
+        est_sec = float(getattr(sess.parsed_3mf, "estimated_time_sec", 0) or 0)
+        if est_sec > 0 and pct_now_f < 100.0:
+            rem_min = max(1, int(round(est_sec * (1.0 - pct_now_f / 100.0) / 60.0)))
+    finish_epoch = int(time.time() + rem_min * 60) if (is_printing and rem_min > 0) else None
     if mounted_sp:
         slot_lbl = "Zamontowana szpula" if is_pl else "Mounted Spool"
     else:
@@ -1719,6 +1744,15 @@ def _compute_active_print_filament(
         "estimated_total_g": round(est_g, 1),
         "after_print_g": after_g,
         "is_approx_estimate": is_estimated,
+        # Spool state in three explicit moments (grams are committed to the DB only at print end)
+        "spool_before_g": rem_now,
+        "spool_live_g": spool_live_g,
+        "spool_after_g": after_g,
+        "used_so_far_g": used_so_far_g,
+        "used_source": used_source,
+        "to_use_g": to_use_g,
+        "remaining_minutes": rem_min,
+        "finish_epoch": finish_epoch,
     }
 
 
@@ -5097,6 +5131,19 @@ async def list_printers_fleet():
         await conn.close()
 
 
+def _port_from_ip(ip: str | None) -> int:
+    """Return an explicit port embedded in 'host:port' / 'http://host:port' (0 when absent)."""
+    from .drivers.base import normalize_host_and_base_url
+
+    raw = str(ip or "").strip()
+    if not raw:
+        return 0
+    try:
+        return int(normalize_host_and_base_url(raw, 0, 0)[1] or 0)
+    except Exception:
+        return 0
+
+
 @app.post("/api/printers")
 async def create_or_upsert_printer(payload: PrinterCreatePayload):
     preset = get_printer_preset_by_id(payload.preset_id) or get_printer_preset_by_model(payload.model)
@@ -5105,7 +5152,7 @@ async def create_or_upsert_printer(payload: PrinterCreatePayload):
     clean_code = (payload.access_code or "").strip()
     clean_api_key = (payload.api_key or "").strip()
     clean_cam = (payload.camera_url or (preset["default_camera_url"] if preset else "") or "").strip()
-    eff_port = int(payload.port or (preset["default_port"] if preset else (8883 if drv_type == "bambu" else (7125 if drv_type == "moonraker" else 80))))
+    eff_port = int(payload.port or _port_from_ip(clean_ip) or (preset["default_port"] if preset else (8883 if drv_type == "bambu" else (7125 if drv_type == "moonraker" else 80))))
 
     clean_serial = (payload.serial_number or "").strip()
     if drv_type == "bambu" and not clean_serial:
@@ -5346,6 +5393,8 @@ async def _sync_external_slot_assignment(conn: Any, printer_id: int, spool_id: i
 
 @app.patch("/api/printers/{printer_id}")
 async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate):
+    if payload.port is None and payload.ip_address:
+        payload.port = _port_from_ip(payload.ip_address) or None
     conn = await get_db()
     is_act = False
     try:
@@ -5566,6 +5615,8 @@ async def sync_printers_fleet_from_cloud():
 
 @app.put("/api/printer")
 async def update_printer_config(payload: PrinterConfigUpdate):
+    if payload.port is None and payload.ip_address:
+        payload.port = _port_from_ip(payload.ip_address) or None
     conn = await get_db()
     try:
         cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 LIMIT 1")
@@ -7395,14 +7446,17 @@ async def desktop_mini_hud_page():
     document.getElementById("pct").textContent = (p.progress_pct || 0) + "%";
     document.getElementById("fill").style.width = (p.progress_pct || 0) + "%";
     document.getElementById("lay").textContent = (p.current_layer || 0) + "/" + (p.total_layers || 0);
-    document.getElementById("eta").textContent = p.remaining_minutes > 0 ? ("ETA ~" + p.remaining_minutes + " min") : (curState === "FINISH" && p.bed_temp > 35 ? (isPl ? "❄️ Studzenie stołu" : "❄️ Cooling Bed") : "ETA —");
+    const fin0 = fil || p.active_print_filament || {};
+    const finMs = fin0.finish_epoch ? fin0.finish_epoch * 1000 : (p.remaining_minutes > 0 ? Date.now() + p.remaining_minutes * 60000 : 0);
+    const finTxt = finMs ? new Date(finMs).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
+    document.getElementById("eta").textContent = p.remaining_minutes > 0 ? ("ETA ~" + p.remaining_minutes + " min" + (finTxt ? " → " + finTxt : "")) : (curState === "FINISH" && p.bed_temp > 35 ? (isPl ? "❄️ Studzenie stołu" : "❄️ Cooling Bed") : "ETA —");
     document.getElementById("noz").textContent = Number(p.nozzle_temp || 0).toFixed(1);
     document.getElementById("bed").textContent = Number(p.bed_temp || 0).toFixed(1);
     const f = fil || p.active_print_filament;
     if (f) {
       document.getElementById("spdot").style.background = f.hex || "#00ae42";
       document.getElementById("sptxt").textContent = f.estimated_total_g > 0
-        ? (f.slot_label + " • " + f.spool_label + " (−" + f.estimated_total_g + "g → " + f.after_print_g + "g)")
+        ? (f.slot_label + " • " + f.spool_label + " (" + Math.round(f.spool_before_g) + "g → now ~" + Math.round(f.spool_live_g) + "g → after " + Math.round(f.spool_after_g) + "g; " + Math.round(f.to_use_g) + "g to go)")
         : (f.slot_label + " • " + f.spool_label + " (" + f.remaining_now_g + "g)");
     }
     if (ai) {

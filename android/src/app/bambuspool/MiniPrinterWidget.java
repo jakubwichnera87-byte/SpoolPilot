@@ -51,7 +51,9 @@ public class MiniPrinterWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.wm_pct, bigPct);
             rv.setTextColor(R.id.wm_pct, d.stateColor);
             rv.setProgressBar(R.id.wm_progress, 100, d.barProgress, false);
-            rv.setTextViewText(R.id.wm_eta, "ETA " + d.etaShort + " · " + d.timeHHMM);
+            rv.setTextViewText(R.id.wm_eta, (activePrint && !d.endHHMM.isEmpty())
+                ? ("ETA " + d.etaShort + " → " + d.endHHMM)
+                : ("ETA " + d.etaShort + " · " + d.timeHHMM));
             rv.setTextViewText(R.id.wm_temps, temps);
             rv.setTextViewText(R.id.wm_spool, spoolLine);
             if (d.activeSpool != null) {

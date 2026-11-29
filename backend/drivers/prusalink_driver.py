@@ -79,7 +79,7 @@ class PrusaLinkDriver(BasePrinterDriver):
                 if s_resp.status_code != 200:
                     tel.error_message = f"PrusaLink HTTP {s_resp.status_code}"
                     return tel
-                s_data = s_resp.json() or {}
+                s_data = s_resp.json()
 
                 j_data: dict[str, Any] = {}
                 j_resp = await self._request(client, "GET", "/api/v1/job")

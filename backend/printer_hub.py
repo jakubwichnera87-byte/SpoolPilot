@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import shutil
 import ssl
 import time
@@ -212,9 +213,10 @@ def _float_or_none(val: Any) -> float | None:
     if val is None or val == "":
         return None
     try:
-        return round(float(str(val).strip()), 1)
+        fv = float(str(val).strip())
     except (ValueError, TypeError):
         return None
+    return round(fv, 1) if math.isfinite(fv) else None
 
 
 @dataclass
@@ -1301,13 +1303,13 @@ class PrinterHub:
             return
 
         if "nozzle_temper" in pr:
-            self.state["nozzle_temp"] = round(float(pr.get("nozzle_temper") or 0.0), 1)
+            self.state["nozzle_temp"] = _float_or_none(pr.get("nozzle_temper")) or 0.0
         if "nozzle_target_temper" in pr:
-            self.state["nozzle_target"] = round(float(pr.get("nozzle_target_temper") or 0.0), 1)
+            self.state["nozzle_target"] = _float_or_none(pr.get("nozzle_target_temper")) or 0.0
         if "bed_temper" in pr:
-            self.state["bed_temp"] = round(float(pr.get("bed_temper") or 0.0), 1)
+            self.state["bed_temp"] = _float_or_none(pr.get("bed_temper")) or 0.0
         if "bed_target_temper" in pr:
-            self.state["bed_target"] = round(float(pr.get("bed_target_temper") or 0.0), 1)
+            self.state["bed_target"] = _float_or_none(pr.get("bed_target_temper")) or 0.0
         p_spec = self.state.get("printer_spec") or {}
         has_real_chamber = bool(p_spec.get("enclosed") or p_spec.get("chamber_sensor") or p_spec.get("chamber_heater"))
         if not has_real_chamber:
@@ -1392,19 +1394,19 @@ class PrinterHub:
         if "wifi_signal" in pr:
             self.state["wifi_signal"] = pr.get("wifi_signal")
         if "mc_percent" in pr:
-            raw_pct = int(pr.get("mc_percent") or 0)
+            raw_pct = max(0, min(100, _int_or_none(pr.get("mc_percent")) or 0))
             if eff_gstate_for_parse == "PREPARE" and raw_pct >= 99:
                 raw_pct = 0
             self.state["progress_pct"] = raw_pct
         if "mc_remaining_time" in pr:
-            self.state["remaining_minutes"] = int(pr.get("mc_remaining_time") or 0)
+            self.state["remaining_minutes"] = max(0, _int_or_none(pr.get("mc_remaining_time")) or 0)
         if "layer_num" in pr:
-            raw_layer = int(pr.get("layer_num") or 0)
+            raw_layer = max(0, _int_or_none(pr.get("layer_num")) or 0)
             if eff_gstate_for_parse == "PREPARE" and raw_layer > 1 and self.state["progress_pct"] == 0:
                 raw_layer = 0
             self.state["current_layer"] = raw_layer
-        if "total_layer_num" in pr and int(pr.get("total_layer_num") or 0) > 0:
-            self.state["total_layers"] = int(pr.get("total_layer_num") or 0)
+        if "total_layer_num" in pr and (_int_or_none(pr.get("total_layer_num")) or 0) > 0:
+            self.state["total_layers"] = _int_or_none(pr.get("total_layer_num")) or 0
         if "subtask_name" in pr and pr.get("subtask_name") is not None:
             self.state["subtask_name"] = str(pr.get("subtask_name") or "").strip()
         if "gcode_file" in pr and pr.get("gcode_file") is not None:
@@ -1440,8 +1442,8 @@ class PrinterHub:
             for h in pr["hms"][:8]:
                 if not isinstance(h, dict):
                     continue
-                attr = int(h.get("attr") or 0)
-                code = int(h.get("code") or 0)
+                attr = _int_or_none(h.get("attr")) or 0
+                code = _int_or_none(h.get("code")) or 0
                 hex_code = f"{(attr >> 16) & 0xFFFF:04X}_{attr & 0xFFFF:04X}_{(code >> 16) & 0xFFFF:04X}_{code & 0xFFFF:04X}"
                 prefix = hex_code[:4]
                 desc = {

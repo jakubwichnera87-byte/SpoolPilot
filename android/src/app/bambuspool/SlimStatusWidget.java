@@ -39,7 +39,7 @@ public class SlimStatusWidget extends AppWidgetProvider {
         PendingIntent refreshPi = PrinterAppWidget.makeRefreshPendingIntent(context, 31);
 
         boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        String pctOrState = activePrint ? (d.pct + "% · " + d.etaShort) : d.stateLabel;
+        String pctOrState = activePrint ? (d.pct + "% · " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM)) : d.stateLabel;
         String summary = String.format(
             Locale.US,
             "%s %s · %.0f°/%.0f° · %s",

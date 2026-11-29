@@ -649,6 +649,22 @@ function fmtEtaMinutes(mins) {
   return m >= 60 ? `${Math.floor(m / 60)} ${hLbl} ${m % 60} ${mLbl}` : `${m} ${mLbl}`;
 }
 
+/** Wall-clock end time of the running print (device-local), e.g. "21:45" or "Sat 01:10" when it ends on another day. */
+function fmtFinishClock(epochSec, remainingMin) {
+  let ms = Number(epochSec || 0) * 1000;
+  if (!(ms > 0)) {
+    const m = Number(remainingMin || 0);
+    if (!(m > 0)) return "";
+    ms = Date.now() + m * 60000;
+  }
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const loc = typeof window.getDateLocaleTag === "function" ? window.getDateLocaleTag() : "pl-PL";
+  const hhmm = d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay ? hhmm : `${d.toLocaleDateString(loc, { weekday: "short" })} ${hhmm}`;
+}
+
 function fmtDate(iso) {
   if (!iso) return "—";
   const clean = iso.includes("T") ? iso : iso.replace(" ", "T") + "Z";
@@ -1037,7 +1053,8 @@ function renderPrinterLive(pr) {
       $("#live-progress-pct").textContent = `${pct}%`;
       progBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
       $("#live-layers").textContent = `${pr.current_layer || 0} / ${pr.total_layers || 0}`;
-      $("#live-eta").textContent = fmtEtaMinutes(pr.remaining_minutes);
+      const finClock = fmtFinishClock(pr.active_print_filament?.finish_epoch, pr.remaining_minutes);
+      $("#live-eta").textContent = fmtEtaMinutes(pr.remaining_minutes) + (finClock ? ` • ${isPlLang() ? "koniec" : "ends"} ${finClock}` : "");
       $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
     }
   }
@@ -1108,6 +1125,7 @@ function renderPrinterLive(pr) {
   const spoolChip = $("#live-active-spool-chip");
   if (spoolChip) {
     const pl = isPlLang();
+    spoolChip.title = "";
     if (!state.dashboard?.has_configured_printer && (!state.dashboard?.printers_list || !state.dashboard.printers_list.length)) {
       spoolChip.innerHTML = pl
         ? `🖨️ Nie podłączono jeszcze drukarki — użyj przewodnika powyżej`
@@ -1116,14 +1134,26 @@ function renderPrinterLive(pr) {
       const dotCls = isDarkHexColor(fil.hex) ? " dark-spool-ring" : "";
       const dotHtml = `<span class="bd-dot${dotCls}" style="background:${esc(fil.hex || "#00ae42")}"></span>`;
       if (isPrintingOrPaused && Number(fil.estimated_total_g || 0) > 0) {
-        const approxPrefix = fil.is_approx_estimate ? "~" : "";
+        const ap = fil.is_approx_estimate ? "~" : "";
+        const g0 = (v) => Math.round(Number(v || 0));
+        const before = g0(fil.spool_before_g ?? fil.remaining_now_g);
+        const live = g0(fil.spool_live_g ?? fil.remaining_now_g);
+        const after = g0(fil.spool_after_g ?? fil.after_print_g);
+        const toUse = Number(fil.to_use_g || 0);
+        const srcTxt = fil.used_source === "printer"
+          ? (pl ? "z drukarki" : "from printer")
+          : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
+        const tip = pl
+          ? `Gramy są odejmowane od szpuli w bazie dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTxt}).`
+          : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTxt}).`;
+        spoolChip.title = tip;
         spoolChip.innerHTML = pl
-          ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: zejdzie <strong>${approxPrefix}${Number(fil.estimated_total_g).toFixed(1)} g</strong> (zostanie ~<strong>${Math.round(Number(fil.after_print_g || 0))} g</strong>)</span>`
-          : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: using <strong>${approxPrefix}${Number(fil.estimated_total_g).toFixed(1)} g</strong> (~<strong>${Math.round(Number(fil.after_print_g || 0))} g</strong> left)</span>`;
+          ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${Number(fil.estimated_total_g).toFixed(1)} g)</span>`
+          : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${Number(fil.estimated_total_g).toFixed(1)} g total)</span>`;
       } else {
         spoolChip.innerHTML = pl
-          ? `${dotHtml} <span>Aktywna szpula <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>)</span>`
-          : `${dotHtml} <span>Active spool <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>)</span>`;
+          ? `${dotHtml} <span>Aktywna szpula <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>${isPrintingOrPaused ? " — przed wydrukiem, brak szacunku zużycia" : ""})</span>`
+          : `${dotHtml} <span>Active spool <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>${isPrintingOrPaused ? " — before print, no usage estimate" : ""})</span>`;
       }
     } else {
       spoolChip.textContent = pl ? `🧵 Magazyn szpul gotowy` : `🧵 Spool inventory ready`;

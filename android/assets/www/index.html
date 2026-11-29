@@ -6379,10 +6379,31 @@
       return hasPr || hasSpools || hasPrints;
     }
 
+    /** Device-local wall-clock end time of the running print ("21:45", or "Sat 01:10" on another day). Stable between renders. */
+    function mobFinishClock() {
+      const eta = Math.max(0, Math.round(Number(live.eta || 0)));
+      if (eta <= 0) { live._finEta = 0; live._finEpoch = 0; return ""; }
+      if (live._finEta !== eta || !live._finEpoch) { live._finEta = eta; live._finEpoch = Date.now() + eta * 60000; }
+      const d = new Date(live._finEpoch);
+      const loc = isMobPl() ? "pl-PL" : undefined;
+      const hhmm = d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+      return d.toDateString() === new Date().toDateString() ? hhmm : `${d.toLocaleDateString(loc, { weekday: "short" })} ${hhmm}`;
+    }
+
     function computeMobileActiveSpoolInfo(isPrinting) {
       const pcFil = store.active_print_filament;
       if (pcFil && (isPrinting || pcFil.active)) {
-        return pcFil;
+        // Server value is the freshest source for grams; recompute "now" with live progress from this device.
+        const out = Object.assign({}, pcFil);
+        const est = Number(out.estimated_total_g || 0);
+        if (isPrinting && est > 0 && out.spool_before_g !== undefined) {
+          const pct = Math.max(0, Math.min(100, Number(live.pct || 0)));
+          const used = out.used_source === "printer" ? Number(out.used_so_far_g || 0) : Math.min(est, est * pct / 100);
+          out.used_so_far_g = used;
+          out.spool_live_g = Math.max(0, Number(out.spool_before_g) - used);
+          out.to_use_g = Math.max(0, est - used);
+        }
+        return out;
       }
       if (!isPrinting) return null;
       const slots = getEffectiveSlots();
@@ -6406,7 +6427,12 @@
         spool_name: sp ? `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim() : (isMobPl() ? "Nieprzypisana szpula" : "Unassigned spool"),
         color_hex: sp ? (sp.color_hex || sp.hex || "#00ae42") : "#38bdf8",
         estimated_total_g: estG > 0 ? estG : null,
-        after_print_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG
+        after_print_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG,
+        spool_before_g: remG,
+        spool_after_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG,
+        spool_live_g: (remG !== null) ? Math.max(0, remG - (estG > 0 ? Math.min(estG, estG * Math.max(0, Math.min(100, Number(live.pct || 0))) / 100) : 0)) : null,
+        to_use_g: estG > 0 ? Math.max(0, estG - Math.min(estG, estG * Math.max(0, Math.min(100, Number(live.pct || 0))) / 100)) : 0,
+        used_source: "estimate"
       };
     }
 
@@ -6522,7 +6548,12 @@
         document.getElementById("pr-bar").style.width = shownPct + "%";
         document.getElementById("pr-layer").textContent = isPrinting ? (live.layer + "/" + live.totLayers) : "0/0";
         document.getElementById("pr-fan").textContent = live.fan + "%";
-        document.getElementById("pr-eta").textContent = (isPrinting && live.eta > 0) ? ("~" + live.eta + " min") : "—";
+        {
+          const fc = isPrinting ? mobFinishClock() : "";
+          document.getElementById("pr-eta").textContent = (isPrinting && live.eta > 0)
+            ? ("~" + live.eta + " min" + (fc ? " • " + (pl ? "koniec " : "ends ") + fc : ""))
+            : "—";
+        }
       }
 
       // Active Spool & Exact Grams Deduction Chip
@@ -6531,13 +6562,31 @@
         const af = computeMobileActiveSpoolInfo(isPrinting);
         if (af && isPrinting) {
           const spTitle = af.spool_name || af.spool_label || [af.brand, af.material, af.subtype, af.color_name].filter(Boolean).join(" ") || "";
-          const gTxt = af.estimated_total_g ? (pl ? `Zejdzie ~<strong>${Number(af.estimated_total_g).toFixed(1)} g</strong>` : `Using ~<strong>${Number(af.estimated_total_g).toFixed(1)} g</strong>`) : (pl ? "Aktywna szpula" : "Active spool");
-          const remTxt = (af.after_print_g !== null && af.after_print_g !== undefined) ? (pl ? ` (zostanie ~<strong>${Math.round(Number(af.after_print_g))} g</strong>)` : ` (~<strong>${Math.round(Number(af.after_print_g))} g</strong> left)`) : "";
+          const hasEst = Number(af.estimated_total_g || 0) > 0;
+          const g0 = (v) => Math.round(Number(v || 0));
+          const hasStates = af.spool_before_g !== null && af.spool_before_g !== undefined;
+          let line;
+          if (hasEst && hasStates) {
+            const approx = af.is_approx_estimate ? "~" : "";
+            line = pl
+              ? `przed <strong>${g0(af.spool_before_g)} g</strong> → teraz <strong>~${g0(af.spool_live_g)} g</strong> → po wydruku <strong>${approx}${g0(af.spool_after_g)} g</strong><br>do końca jeszcze <strong>${approx}${g0(af.to_use_g)} g</strong> (łącznie ${approx}${Number(af.estimated_total_g).toFixed(1)} g)`
+              : `before <strong>${g0(af.spool_before_g)} g</strong> → now <strong>~${g0(af.spool_live_g)} g</strong> → after print <strong>${approx}${g0(af.spool_after_g)} g</strong><br><strong>${approx}${g0(af.to_use_g)} g</strong> still to use (${approx}${Number(af.estimated_total_g).toFixed(1)} g total)`;
+          } else if (hasEst) {
+            line = (pl ? `Zejdzie ~<strong>${Number(af.estimated_total_g).toFixed(1)} g</strong>` : `Using ~<strong>${Number(af.estimated_total_g).toFixed(1)} g</strong>`)
+              + ((af.after_print_g !== null && af.after_print_g !== undefined) ? (pl ? ` (zostanie ~<strong>${g0(af.after_print_g)} g</strong>)` : ` (~<strong>${g0(af.after_print_g)} g</strong> left)`) : "");
+          } else {
+            line = (pl ? "Aktywna szpula" : "Active spool")
+              + (hasStates ? ` (<strong>${g0(af.spool_before_g)} g</strong> — ${pl ? "przed wydrukiem, brak szacunku zużycia" : "before print, no usage estimate"})` : "");
+          }
+          const srcTip = af.used_source === "printer" ? (pl ? "z drukarki" : "from printer") : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
+          spoolChip.title = pl
+            ? `Gramy są odejmowane od szpuli dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTip}).`
+            : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTip}).`;
           spoolChip.innerHTML = `
-            <span class="ring" style="width:20px;height:20px;${spoolRingStyle(af.color_hex || '#00ae42')}"></span>
+            <span class="ring" style="width:20px;height:20px;${spoolRingStyle(af.color_hex || af.hex || '#00ae42')}"></span>
             <div style="min-width:0;flex:1">
               <strong>🧵 ${escM(af.slot_label || 'Spool')}${spTitle ? ': ' + escM(spTitle) : ''}</strong>
-              <div class="muted" style="color:#d1fae5;font-size:0.71rem">${gTxt}${remTxt}</div>
+              <div class="muted" style="color:#d1fae5;font-size:0.71rem">${line}</div>
             </div>`;
           spoolChip.classList.remove("hidden");
         } else {

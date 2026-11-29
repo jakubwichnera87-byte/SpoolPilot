@@ -64,8 +64,21 @@ public class PrinterAppWidget extends AppWidgetProvider {
         String aiBadge;
         int aiColor;
         String timeHHMM;
+        /** Wall-clock end of the running print ("21:45" / "Sat 01:10"); empty when ETA is unknown. */
+        String endHHMM = "";
         List<SpoolSlotSnap> rackSpools = new ArrayList<>();
         SpoolSlotSnap activeSpool;
+    }
+
+    /** Formats an epoch-ms end time as "HH:mm", prefixed with a short weekday when it is not today. */
+    static String formatClock(long ms, boolean pl) {
+        if (ms <= 0L) return "";
+        Date when = new Date(ms);
+        Locale loc = pl ? new Locale("pl", "PL") : Locale.getDefault();
+        String hhmm = new SimpleDateFormat("HH:mm", loc).format(when);
+        String dayNow = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+        String dayEnd = new SimpleDateFormat("yyyyMMdd", Locale.US).format(when);
+        return dayNow.equals(dayEnd) ? hhmm : (new SimpleDateFormat("EEE", loc).format(when) + " " + hhmm);
     }
 
     static int safeParseColor(String rawHex, int fallback) {
@@ -125,6 +138,10 @@ public class PrinterAppWidget extends AppWidgetProvider {
         if (coolTargetC <= 0.0) coolTargetC = 35.0;
 
         d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+        long finishAtMs = snap.optLong("finishAtMs", 0L);
+        if (finishAtMs <= 0L && eta > 0) finishAtMs = System.currentTimeMillis() + eta * 60000L;
+        d.endHHMM = (eta > 0 && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state)))
+            ? formatClock(finishAtMs, d.pl) : "";
 
         if ("RUNNING".equals(d.state) || "PREPARE".equals(d.state)) {
             d.stateLabel = ("PREPARE".equals(d.state) ? (d.pl ? "PRZYGOT." : "PREP") : (d.pl ? "DRUK" : "PRINT")) + " " + d.pct + "%";
@@ -132,14 +149,14 @@ public class PrinterAppWidget extends AppWidgetProvider {
             d.barProgress = d.pct;
             d.jobLabel = job.isEmpty() ? (d.pl ? "Trwa drukowanie…" : "Printing in progress…") : job;
             d.etaShort = eta > 0 ? (eta + "m") : "…";
-            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort;
+            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM);
         } else if ("PAUSE".equals(d.state)) {
             d.stateLabel = (d.pl ? "PAUZA " : "PAUSED ") + d.pct + "%";
             d.stateColor = Color.parseColor("#FCD34D");
             d.barProgress = d.pct;
             d.jobLabel = job.isEmpty() ? (d.pl ? "Wydruk wstrzymany" : "Print paused") : job;
             d.etaShort = eta > 0 ? (eta + "m") : "—";
-            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort;
+            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM);
         } else if ("FAILED".equals(d.state)) {
             d.stateLabel = d.pl ? "BŁĄD" : "ERROR";
             d.stateColor = Color.parseColor("#FCA5A5");
