@@ -119,13 +119,14 @@ def test_deleting_the_running_print_is_refused(isolated_client) -> None:
     from backend.printer_hub import ActivePrintSession
 
     pid = _insert_print(status="printing", subtask_id="111")
-    prev = main_mod.hub._active_session
-    main_mod.hub._active_session = ActivePrintSession(print_db_id=pid)
+    prev = main_mod.hub._active_session  # the hub is process-global: earlier tests may have left a session
     try:
+        main_mod.hub._active_session = ActivePrintSession(print_db_id=pid)
         assert client.delete(f"/api/prints/{pid}").status_code == 409
+        main_mod.hub._active_session = None
+        assert client.delete(f"/api/prints/{pid}").status_code == 200
     finally:
         main_mod.hub._active_session = prev
-    assert client.delete(f"/api/prints/{pid}").status_code == 200
 
 
 def test_deleting_print_removes_only_its_own_files(isolated_client, tmp_path) -> None:
