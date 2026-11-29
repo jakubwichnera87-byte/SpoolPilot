@@ -540,7 +540,7 @@ def analyze_user_taste_profile(
     durations_min: list[float] = []
     for p in valid_prints:
         if p.get("status") == "completed":
-            m = (str(p.get("filament_type") or "PLA").upper().split()[0]) or "PLA"
+            m = (str(p.get("filament_type") or "PLA").upper().strip().partition(" ")[0]) or "PLA"
             g = float(p.get("filament_grams") or 0.0)
             if g > 0:
                 mat_grams[m] = mat_grams.get(m, 0.0) + g
@@ -700,12 +700,12 @@ def _legacy_evaluate_rpg_gamification_unused(
     for p in completed:
         dt = _parse_dt(p.get("completed_at") or p.get("started_at"))
         if dt:
-            print_days.add(dt.strftime("%Y-%m-%d"))
+            print_days.add((dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone().strftime("%Y-%m-%d"))
             if (now_utc - dt).total_seconds() <= 7 * 86400:
                 prints_7d += 1
 
     streak_days = 0
-    cursor_d = now_utc.date()
+    cursor_d = now_utc.astimezone().date()
     if cursor_d.strftime("%Y-%m-%d") not in print_days and (cursor_d - timedelta(days=1)).strftime("%Y-%m-%d") in print_days:
         cursor_d = cursor_d - timedelta(days=1)
     while cursor_d.strftime("%Y-%m-%d") in print_days:
@@ -1080,18 +1080,18 @@ def build_offline_curated_recommendations(
     for bp in localized_bps:
         if _already_printed_or_dismissed(bp["title"], "blueprint", bp["id"], printed_norms, printed_tokens, dismissed):
             continue
-        want_mat = bp["mat"].upper().split()[0]
+        want_mat = bp["mat"].upper().strip().partition(" ")[0]
         match_sp = next(
             (
                 s for s in spools
-                if (s.get("material") or "").upper().split()[0] == want_mat
+                if (s.get("material") or "").upper().strip().partition(" ")[0] == want_mat
                 and s.get("assigned_slots")
                 and float(s.get("remaining_g") or 0) >= bp["grams"]
             ),
             next(
                 (
                     s for s in spools
-                    if (s.get("material") or "").upper().split()[0] == want_mat
+                    if (s.get("material") or "").upper().strip().partition(" ")[0] == want_mat
                     and float(s.get("remaining_g") or 0) >= bp["grams"]
                 ),
                 None,

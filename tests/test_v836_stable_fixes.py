@@ -9,6 +9,8 @@ import sys
 import types
 from datetime import datetime
 
+import pytest
+
 from backend import backup_sync, label_scanner, notifier
 from backend.smart_plug import SmartPlugManager
 
@@ -210,3 +212,81 @@ def test_smart_plug_auto_off_notification_follows_language(monkeypatch) -> None:
         mgr.set_auto_off_armed = _arm
         asyncio.run(mgr.check_night_auto_off(_Hub(lang), print_just_finished=True))
         assert needle in sent[-1]["title"]
+
+
+# --- Bug hunt round 2 -------------------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def isolated_client(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import main as main_mod
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("APPDATA", str(fake_home / "AppData" / "Roaming"))
+    main_mod.DEFAULT_BAMBUDDY_DATA_DIR = tmp_path / "_no_bambuddy"
+    with TestClient(main_mod.app) as client:
+        yield client, main_mod
+
+
+def test_restore_is_refused_while_printing(isolated_client) -> None:
+    client, main_mod = isolated_client
+    prev = main_mod.hub.state.get("gcode_state")
+    main_mod.hub.state["gcode_state"] = "RUNNING"
+    try:
+        r = client.post("/api/backups/restore", files={"file": ("b.db", b"SQLite format 3\x00garbage")})
+        assert r.status_code == 409
+        assert "print is in progress" in r.json()["detail"]
+    finally:
+        main_mod.hub.state["gcode_state"] = prev
+
+
+def test_queue_rejects_blank_title_and_ignores_ghost_spool(isolated_client) -> None:
+    client, _ = isolated_client
+    assert client.post("/api/queue", json={"title": "   "}).status_code == 422
+    r = client.post("/api/queue", json={"title": "Benchy", "spool_id": 99999, "filament_type": "   "})
+    assert r.status_code == 200
+    item = next(it for it in client.get("/api/queue").json()["items"] if it["title"] == "Benchy")
+    assert item["spool_id"] is None
+
+
+def test_material_helpers_survive_blank_materials() -> None:
+    from backend import bambu_studio, mesh_engine, model_hub, notifier
+    from backend.drivers.filament_math import get_material_density
+
+    assert bambu_studio._studio_materials_compatible("", "PLA") is False
+    assert bambu_studio._studio_materials_compatible("PLA Matte", "pla") is True
+    assert model_hub._model_materials_compatible("   ", "PETG") is False
+    assert get_material_density("   ") == 1.24
+    assert mesh_engine.MATERIAL_DENSITY_G_CM3 is not None and notifier is not None
+
+
+def test_backups_are_serialized(monkeypatch) -> None:
+    import asyncio
+
+    from backend import backup_sync
+
+    active = {"n": 0, "max": 0}
+
+    async def fake_locked(_inc, _cdir):
+        active["n"] += 1
+        active["max"] = max(active["max"], active["n"])
+        await asyncio.sleep(0.02)
+        active["n"] -= 1
+        return {"ok": True}
+
+    monkeypatch.setattr(backup_sync, "_run_backup_now_locked", fake_locked)
+    monkeypatch.setattr(backup_sync, "_backup_lock", None)
+
+    async def _go():
+        await asyncio.gather(*(backup_sync.run_backup_now() for _ in range(4)))
+
+    asyncio.run(_go())
+    assert active["max"] == 1

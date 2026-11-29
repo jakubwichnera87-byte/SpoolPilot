@@ -562,12 +562,13 @@ def evaluate_rpg_max(
     for p in completed:
         dt = _parse_dt(p.get("completed_at") or p.get("started_at") or p.get("created_at"))
         if dt:
-            print_days.add(dt.strftime("%Y-%m-%d"))
+            # Calendar days in the user's local time zone (stored timestamps are UTC).
+            print_days.add(dt.astimezone().strftime("%Y-%m-%d"))
             if (now_utc - dt).total_seconds() <= 7 * 86400:
                 prints_7d += 1
 
     streak_days = 0
-    cursor_d = now_utc.date()
+    cursor_d = now_utc.astimezone().date()
     if cursor_d.strftime("%Y-%m-%d") not in print_days and (cursor_d - timedelta(days=1)).strftime("%Y-%m-%d") in print_days:
         cursor_d = cursor_d - timedelta(days=1)
     while cursor_d.strftime("%Y-%m-%d") in print_days:
@@ -611,7 +612,7 @@ def evaluate_rpg_max(
     active_spools = [s for s in spools if not s.get("archived")]
     mounted_spools = [s for s in active_spools if s.get("assigned_slots")]
     dried_spools = [s for s in spools if (s.get("drying") or {}).get("last_dried_at") or s.get("last_dried_at")]
-    distinct_mats = len({(s.get("material") or "PLA").upper().split()[0] for s in spools})
+    distinct_mats = len({(s.get("material") or "PLA").upper().strip().partition(" ")[0] for s in spools})
     distinct_subtypes = len({f"{(s.get('material') or 'PLA').upper()}:{(s.get('subtype') or '').upper()}" for s in spools})
     profitable_orders = [o for o in orders if float(o.get("profit_pln") or 0) > 0]
 

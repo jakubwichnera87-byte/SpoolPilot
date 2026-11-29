@@ -24,6 +24,7 @@ import io
 import json
 import logging
 import math
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -59,6 +60,8 @@ class AICameraGuard:
         self._prev_gray: Image.Image | None = None
         self._consecutive_elevated: int = 0
         self._last_gemini_error: str | None = None
+        self._last_alert_mono: float = 0.0
+        self._last_alert_job: str = ""
         self._enabled: bool = True
         self.last_result: dict[str, Any] = {
             "enabled": True,
@@ -625,6 +628,17 @@ class AICameraGuard:
             paused_now = False
             if auto_pause and conf >= max(threshold, 82.0):
                 paused_now = await hub.send_print_action("pause")
+            # A persistent false positive (e.g. a pattern the model reads as "spaghetti") must not notify on every
+            # frame for hours: one alert per job per 10 minutes, unless the printer was just paused or it's manual.
+            job_key = str(hub.state.get("subtask_name") or hub.state.get("gcode_file") or "")
+            now_mono = time.monotonic()
+            recently_alerted = (
+                job_key == self._last_alert_job and self._last_alert_mono > 0.0 and now_mono - self._last_alert_mono < 600.0
+            )
+            if recently_alerted and not paused_now and not manual_trigger:
+                return self.last_result
+            self._last_alert_job = job_key
+            self._last_alert_mono = now_mono
             if is_pl:
                 pause_note = (
                     " Drukarka została AUTOMATYCZNIE WSTRZYMANA!"

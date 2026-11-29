@@ -230,9 +230,9 @@ async def get_trending_and_curated_feed(
     ]
     enriched_ideas = []
     for idea in ideas:
-        want_mat = idea["mat"].upper().split()[0]
+        want_mat = idea["mat"].upper().strip().partition(" ")[0]
         match_sp = next(
-            (s for s in spools if (s.get("material") or "").upper().split()[0] == want_mat and float(s.get("remaining_g") or 0) >= idea["grams"]),
+            (s for s in spools if (s.get("material") or "").upper().strip().partition(" ")[0] == want_mat and float(s.get("remaining_g") or 0) >= idea["grams"]),
             None,
         )
         enriched_ideas.append(

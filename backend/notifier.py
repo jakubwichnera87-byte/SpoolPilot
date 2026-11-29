@@ -87,7 +87,7 @@ def _safe_pos_days(val: Any, default: int) -> int:
 
 
 def get_material_drying_preset(material: str | None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
-    mat_key = (material or "PLA").strip().upper().split()[0]
+    mat_key = (material or "PLA").strip().upper().strip().partition(" ")[0]
     matched_prefix = ""
     for prefix, info in DRYING_PRESETS.items():
         if mat_key.startswith(prefix):
@@ -549,7 +549,7 @@ async def check_daily_drying_reminders(
         if (settings.get("notify_drying_reminder") or "true").lower() != "true":
             return 0
 
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today_str = datetime.now().strftime("%Y-%m-%d")  # once per LOCAL calendar day
         if settings.get("last_drying_reminder_date") == today_str:
             return 0
 

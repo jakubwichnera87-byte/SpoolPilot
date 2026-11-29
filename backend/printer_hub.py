@@ -2633,7 +2633,7 @@ class PrinterHub:
                         else:
                             unclaimed_seen = [tp for tp in sess.active_trays_seen if tp not in claimed_seen_trays]
                             if unclaimed_seen:
-                                wanted_mat = (s_est.filament_type or "").strip().upper().split()[0] if s_est.filament_type else ""
+                                wanted_mat = (s_est.filament_type or "").strip().upper().strip().partition(" ")[0] if s_est.filament_type else ""
                                 best_tp = unclaimed_seen[0]
                                 best_score = (2, 999.0)
                                 for tp in unclaimed_seen:

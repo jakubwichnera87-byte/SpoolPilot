@@ -328,7 +328,7 @@ def compute_partial_slot_grams(
                                 if "E" in code:
                                     try:
                                         last_e = float(code.split("E", 1)[1].split()[0])
-                                    except ValueError:
+                                    except (ValueError, IndexError):
                                         last_e = 0.0
                             elif code.startswith("T") and len(code) <= 5 and code[1:].isdigit():
                                 t_idx = int(code[1:])

@@ -1287,8 +1287,8 @@ _MODEL_PA_FAMILY = {"NYLON", "PA", "PA6", "PA12", "PAHT", "PA-CF", "PA6-CF", "PA
 
 
 def _model_materials_compatible(req_mat: str, spool_mat: str) -> bool:
-    a = (req_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
-    b = (spool_mat or "").strip().upper().split()[0].replace("PET-G", "PETG")
+    a = (req_mat or "").strip().upper().strip().partition(" ")[0].replace("PET-G", "PETG")
+    b = (spool_mat or "").strip().upper().strip().partition(" ")[0].replace("PET-G", "PETG")
     if not a or not b:
         return False
     if a == b:
@@ -1584,11 +1584,11 @@ def enrich_model_pro_metadata(
             scores = []
             for f in fils:
                 fg = max(1.0, float(f.get("grams") or 0.0))
-                fmat = str(f.get("type") or "PLA").upper().split()[0]
+                fmat = str(f.get("type") or "PLA").upper().strip().partition(" ")[0]
                 fcol = str(f.get("color") or "")
                 cands = [
                     sp for sp in pool
-                    if (sp.get("material") or "").upper().split()[0] == fmat
+                    if (sp.get("material") or "").upper().strip().partition(" ")[0] == fmat
                     and float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0)) >= fg
                 ]
                 if not cands:
@@ -1675,11 +1675,11 @@ def passes_pro_filters_24(
 
     if spool_id and selected_spool:
         sp_avail = float(selected_spool.get("free_after_queue_g", selected_spool.get("remaining_g") or 0.0))
-        sp_mat = str(selected_spool.get("material") or "PLA").upper().split()[0]
+        sp_mat = str(selected_spool.get("material") or "PLA").upper().strip().partition(" ")[0]
         if wg > 0 and wg > sp_avail:
             return False
         if fils:
-            f_mats = {str(f.get("type") or "PLA").upper().split()[0] for f in fils}
+            f_mats = {str(f.get("type") or "PLA").upper().strip().partition(" ")[0] for f in fils}
             if sp_mat not in f_mats:
                 return False
 

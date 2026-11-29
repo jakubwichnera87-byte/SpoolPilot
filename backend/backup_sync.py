@@ -654,13 +654,34 @@ async def _upload_to_webdav(
         return {"target": "webdav", "ok": False, "error": str(exc)}
 
 
+_backup_lock: asyncio.Lock | None = None
+
+
+def _get_backup_lock() -> asyncio.Lock:
+    global _backup_lock
+    if _backup_lock is None:
+        _backup_lock = asyncio.Lock()
+    return _backup_lock
+
+
 async def run_backup_now(
     include_thumbnails: bool | None = None,
     custom_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Creates atomic `BambuSpool_Backup_YYYYMMDD_HHMMSS.zip`, copies to all enabled local/cloud folders,
     performs rotation, uploads via Dropbox API v2 / WebDAV if configured, and records `last_backup_*`!
+
+    Serialized: the scheduled, after-print and manual backups can fire at the same moment, and they share
+    staging file names (same second, same PID) — running them in parallel corrupted or deleted each other's ZIP.
     """
+    async with _get_backup_lock():
+        return await _run_backup_now_locked(include_thumbnails, custom_dir)
+
+
+async def _run_backup_now_locked(
+    include_thumbnails: bool | None,
+    custom_dir: str | Path | None,
+) -> dict[str, Any]:
     ensure_dirs()
     conn = await get_db()
     try:
@@ -673,7 +694,10 @@ async def run_backup_now(
         if include_thumbnails is not None
         else (str(settings.get("backup_include_thumbnails") or "false").lower() == "true")
     )
-    keep_count = max(1, int(float(settings.get("backup_keep_count") or 10)))
+    try:
+        keep_count = max(1, min(1000, int(float(settings.get("backup_keep_count") or 10))))
+    except (TypeError, ValueError, OverflowError):
+        keep_count = 10
     live_db = get_db_path()
     staging_dir = get_data_dir() / "temp"
 

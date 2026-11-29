@@ -302,6 +302,7 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
     await asyncio.sleep(8.0)
     last_reminder_check = 0.0
     last_studio_sync_mono = 0.0
+    last_bkp_fail_mono = 0.0
     while not stop_ev.is_set():
         interval = 60
         try:
@@ -336,11 +337,14 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
             if backup_auto:
                 dt_bkp = parse_iso(last_bkp_iso)
                 due_bkp = dt_bkp is None or ((datetime.now(timezone.utc) - dt_bkp).total_seconds() >= backup_interval_h * 3600.0)
-                if due_bkp:
+                # After a failure (disk full, DB locked, folder gone) retry every 30 min, not on every 60 s loop tick.
+                if due_bkp and (last_bkp_fail_mono == 0.0 or now_m - last_bkp_fail_mono >= 1800.0):
                     try:
                         await run_backup_now()
+                        last_bkp_fail_mono = 0.0
                     except Exception as exc:
-                        logger.debug("Scheduled auto-backup error: %s", exc)
+                        last_bkp_fail_mono = now_m
+                        logger.warning("Scheduled auto-backup error: %s", exc)
 
             if now_m - last_reminder_check > 1800.0:
                 last_reminder_check = now_m
@@ -2472,16 +2476,17 @@ async def get_analytics():
             for r in await cur_sp.fetchall()
         ]
 
-        # Last 14 days daily grams & count
+        # Last 14 days daily grams & count. Timestamps are stored in UTC; group by the user's LOCAL calendar day/month,
+        # otherwise a print finished at 00:30 local time is counted on the previous day (or month).
         cur_daily = await conn.execute(
             """
-            SELECT substr(COALESCE(completed_at, started_at, created_at), 1, 10) AS day,
+            SELECT substr(COALESCE(datetime(COALESCE(completed_at, started_at, created_at), 'localtime'), COALESCE(completed_at, started_at, created_at)), 1, 10) AS day,
                    ROUND(SUM(filament_grams), 1) AS grams,
                    ROUND(SUM(cost_pln), 2) AS filament_pln,
                    ROUND(SUM(COALESCE(energy_cost_pln, 0)), 2) AS energy_pln,
                    COUNT(*) AS prints_count
             FROM prints
-            WHERE COALESCE(completed_at, started_at, created_at) >= date('now', '-14 days')
+            WHERE substr(COALESCE(datetime(COALESCE(completed_at, started_at, created_at), 'localtime'), COALESCE(completed_at, started_at, created_at)), 1, 10) >= date('now', 'localtime', '-13 days')
             GROUP BY day
             ORDER BY day ASC
             """
@@ -2491,7 +2496,7 @@ async def get_analytics():
         # Monthly summary
         cur_mon = await conn.execute(
             """
-            SELECT substr(COALESCE(completed_at, started_at, created_at), 1, 7) AS month,
+            SELECT substr(COALESCE(datetime(COALESCE(completed_at, started_at, created_at), 'localtime'), COALESCE(completed_at, started_at, created_at)), 1, 7) AS month,
                    COUNT(*) AS prints_count,
                    ROUND(SUM(filament_grams), 1) AS grams,
                    ROUND(SUM(cost_pln), 2) AS filament_pln,
@@ -2768,7 +2773,16 @@ async def export_portable_json_bundle(request: Request, lang: str = ""):
 
 @app.post("/api/backup/import")
 @app.post("/api/backups/restore")
-async def restore_database_backup(request: Request, path: str | None = None):
+async def restore_database_backup(request: Request, path: str | None = None, force: bool = False):
+    # Restoring swaps the whole database. During a print the live session still points at its own `prints` row id —
+    # in the restored DB that id can be a different print, so the finish would write to (and deduct grams for) the
+    # wrong record. Make the user wait until the print ends (or explicitly force it).
+    gstate_now = str(hub.state.get("gcode_state") or "").upper()
+    if not force and gstate_now in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+        raise HTTPException(
+            status_code=409,
+            detail="A print is in progress. Restore the backup after the print has finished, so its filament usage is not written to the wrong record.",
+        )
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -3721,13 +3735,13 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
                     (eff_printer_id,),
                 )
                 sa_rows = await cur_sa.fetchall()
-                want_mat = str(row["filament_type"] or "").strip().upper().split()[0] if row["filament_type"] else ""
+                want_mat = str(row["filament_type"] or "").strip().upper().strip().partition(" ")[0] if row["filament_type"] else ""
                 if want_mat:
                     spool_row = next(
                         (
                             sr
                             for sr in sa_rows
-                            if str(sr["material"] or "").strip().upper().split()[0] == want_mat
+                            if str(sr["material"] or "").strip().upper().strip().partition(" ")[0] == want_mat
                         ),
                         None,
                     )
@@ -7029,7 +7043,7 @@ def _enrich_library_item(
 
     grams = float(row.get("estimated_grams") or 0.0)
     secs = int(row.get("estimated_seconds") or 0)
-    mat = (row.get("filament_type") or "PLA").upper().split()[0]
+    mat = (row.get("filament_type") or "PLA").upper().strip().partition(" ")[0]
     best_sp = next(
         (s for s in spools if s["material"].upper() == mat and s.get("assigned_slots")),
         next((s for s in spools if s["material"].upper() == mat), spools[0] if spools else None),
@@ -7164,10 +7178,10 @@ async def api_library_plate_filler_suggestions(payload: PlateFillerPayload):
 
         target_mat = (payload.filament_type or "").strip().upper()
         if not target_mat and selected_rows:
-            target_mat = str(selected_rows[0].get("filament_type") or "PLA").upper().split()[0]
+            target_mat = str(selected_rows[0].get("filament_type") or "PLA").upper().strip().partition(" ")[0]
         if not target_mat:
             mounted = [s for s in all_spools if s.get("assigned_slots")]
-            target_mat = str((mounted[0] if mounted else (all_spools[0] if all_spools else {"material": "PLA"}))["material"]).upper().split()[0]
+            target_mat = str((mounted[0] if mounted else (all_spools[0] if all_spools else {"material": "PLA"}))["material"]).upper().strip().partition(" ")[0]
 
         max_g = max(2.0, float(payload.max_grams or 15.0))
         cur_cand = await conn.execute("SELECT * FROM model_library ORDER BY id DESC LIMIT 200")
@@ -7186,7 +7200,7 @@ async def api_library_plate_filler_suggestions(payload: PlateFillerPayload):
             if free_area_mm2 > 0 and dx > 0 and dy > 0 and (dx * dy) > free_area_mm2:
                 continue
             enriched = _enrich_library_item(rd, all_spools, settings, printer_spec=active_spec)
-            rmat = str(rd.get("filament_type") or "PLA").upper().split()[0]
+            rmat = str(rd.get("filament_type") or "PLA").upper().strip().partition(" ")[0]
             enriched["same_material"] = rmat == target_mat
             local_fillers.append(enriched)
 
@@ -7196,7 +7210,7 @@ async def api_library_plate_filler_suggestions(payload: PlateFillerPayload):
         bps = get_blueprints_localized(ui_lang)
         quick_bps = [
             bp for bp in bps
-            if bp["grams"] <= max_g and bp["mat"].upper().split()[0] == target_mat
+            if bp["grams"] <= max_g and bp["mat"].upper().strip().partition(" ")[0] == target_mat
         ][:8]
         if len(quick_bps) < 6:
             quick_bps.extend([bp for bp in bps if bp["grams"] <= max_g and bp not in quick_bps][: 8 - len(quick_bps)])
@@ -7383,10 +7397,16 @@ async def get_print_queue():
 async def add_to_print_queue(payload: QueueAddPayload):
     conn = await get_db()
     try:
+        if not (payload.title or "").strip():
+            raise HTTPException(status_code=422, detail="Queue item title must not be empty")
         spool_id = payload.spool_id
+        if spool_id is not None:
+            cur_chk = await conn.execute("SELECT id FROM spools WHERE id = ? AND archived = 0", (spool_id,))
+            if not await cur_chk.fetchone():
+                spool_id = None  # unknown / archived spool: fall back to auto-match instead of reserving grams on a ghost
         if spool_id is None:
             all_spools, _, _ = await _load_serialized_spools(conn)
-            want = (payload.filament_type or "PLA").upper().split()[0]
+            want = ((payload.filament_type or "PLA").upper().split() or ["PLA"])[0]
             match = next((s for s in all_spools if s["material"].upper() == want and s.get("assigned_slots")), None)
             if match:
                 spool_id = match["id"]
