@@ -330,8 +330,12 @@ def compute_partial_slot_grams(
                                         last_e = float(code.split("E", 1)[1].split()[0])
                                     except ValueError:
                                         last_e = 0.0
-                            elif code.startswith("T") and len(code) <= 4 and code[1:].isdigit():
-                                current_tool = int(code[1:])
+                            elif code.startswith("T") and len(code) <= 5 and code[1:].isdigit():
+                                t_idx = int(code[1:])
+                                # Bambu firmware uses T255 (unload) and T1000/T1100 (cutter / nozzle ops) as
+                                # pseudo-tools; they are not filament slots, so keep attributing to the real one.
+                                if t_idx < 255:
+                                    current_tool = t_idx
                             elif code.startswith(("G0 ", "G1 ", "G2 ", "G3 ")) and "E" in code:
                                 for tok in code.split()[1:]:
                                     if tok.startswith("E"):

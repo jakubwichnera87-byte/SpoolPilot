@@ -3030,9 +3030,10 @@
         return { ok: false, away: true, backoff: true };
       }
       const bodyStr = bodyObj ? JSON.stringify(bodyObj) : "";
+      const pcAuth = String(store.pc_pair_token || "").trim();
       if (wantLan && lan) {
         try {
-          const r1 = await httpAsync(method, lan + path, bodyStr, "");
+          const r1 = await httpAsync(method, lan + path, bodyStr, pcAuth);
           if (r1 && r1.ok) {
             resetPcReachableBackoff();
             lastActiveConnMode = "wifi_lan";
@@ -3046,7 +3047,7 @@
       }
       if (wantRem && rem) {
         try {
-          const r2 = await httpAsync(method, rem + path, bodyStr, "");
+          const r2 = await httpAsync(method, rem + path, bodyStr, pcAuth);
           if (r2 && r2.ok) {
             resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
@@ -3143,6 +3144,27 @@
           } else {
             try {
               const parsed = JSON.parse(rb.body || "{}");
+              // Keep ops the PC could not apply yet (transient error, or e.g. a print it does not know yet)
+              // instead of dropping them; give up after a bounded number of attempts.
+              const retryIds = new Set([
+                ...(Array.isArray(parsed.failed_op_ids) ? parsed.failed_op_ids : []),
+                ...(Array.isArray(parsed.unapplied_op_ids) ? parsed.unapplied_op_ids : []),
+              ].map(String));
+              if (retryIds.size) {
+                batchOps.forEach(op => {
+                  if (!op || !retryIds.has(String(op.op_id))) return;
+                  op._retries = Number(op._retries || 0) + 1;
+                  if (op._retries <= 20) {
+                    failedOps.push(op);
+                  } else {
+                    try {
+                      showMobToast(isMobPl()
+                        ? `⚠️ Nie udało się zsynchronizować zmiany (${op.kind}) z PC po 20 próbach — pominięto.`
+                        : `⚠️ Could not sync a change (${op.kind}) to the PC after 20 attempts — dropped.`, "warn");
+                    } catch (_) {}
+                  }
+                });
+              }
               Object.assign(idMap, parsed.id_map || {});
               Object.keys(idMap).forEach(tmpK => {
                 const realId = Number(idMap[tmpK]);
@@ -5643,13 +5665,14 @@
         const durStr = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
         const costVal = Number(p.total_cost_pln ?? p.cost_pln ?? 0).toFixed(2);
         const th = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : (base ? base + p.thumbnail_url : "")) : "";
-        const needsQuickDeduct = !ok && !p.grams_deducted;
+        const needsQuickDeduct = !p.grams_deducted && String(p.status || "") !== "printing";
         const qdHtml = needsQuickDeduct ? `
           <div class="mob-qdeduct" onclick="event.stopPropagation()">
             <span>⚖️ ${pl ? "Ile wydrukowano?" : "How much printed?"}</span>
             <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},25,false)">25%</button>
             <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},50,false)">50%</button>
             <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},75,false)">75%</button>
+            ${ok ? `<button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},100,false)">100%</button>` : ""}
             <button type="button" class="btn btn-sm btn-p" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},null,true)">${pl ? "Własne g" : "Custom g"}</button>
           </div>` : "";
         return `<div class="spool" style="cursor:pointer;flex-direction:column;align-items:stretch" onclick="openPrintDetailSheet(${idx})">
@@ -6383,7 +6406,10 @@
     function mobFinishClock() {
       const eta = Math.max(0, Math.round(Number(live.eta || 0)));
       if (eta <= 0) { live._finEta = 0; live._finEpoch = 0; return ""; }
-      if (live._finEta !== eta || !live._finEpoch) { live._finEta = eta; live._finEpoch = Date.now() + eta * 60000; }
+      // While paused the printer's remaining minutes stand still, so the end time must keep moving with "now";
+      // anchoring it only when the minutes change would show a finish time that drifts into the past.
+      const pausedNow = String(live.state || "").toUpperCase() === "PAUSE";
+      if (pausedNow || live._finEta !== eta || !live._finEpoch) { live._finEta = eta; live._finEpoch = Date.now() + eta * 60000; }
       const d = new Date(live._finEpoch);
       const loc = isMobPl() ? "pl-PL" : undefined;
       const hhmm = d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
@@ -10005,6 +10031,10 @@
           }
         } catch (_) {}
 
+        if (tokParam) {
+          // Pairing secret: sent as "Authorization: Bearer" on PC calls so the PC may share account secrets.
+          store.pc_pair_token = tokParam;
+        }
         if (lanParam) {
           store.lan_base_url = lanParam;
           store.sanitized_seed = false;

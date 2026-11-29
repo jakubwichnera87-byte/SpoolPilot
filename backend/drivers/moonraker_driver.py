@@ -96,10 +96,11 @@ class MoonrakerDriver(BasePrinterDriver):
             raw_state = str(p_stats.get("state") or "standby").strip().lower()
             mapped_state = MOONRAKER_STATE_MAP.get(raw_state, "IDLE")
 
-            raw_prog = disp.get("progress")
-            if raw_prog is None:
-                raw_prog = vsd.get("progress")
-            prog_float = max(0.0, min(1.0, finite_float(raw_prog, 0.0)))
+            # display_status.progress comes from M73; slicers that do not emit M73 leave it at 0 (not None),
+            # so also fall back to the file-position progress from virtual_sdcard when it is 0.
+            disp_prog = max(0.0, min(1.0, finite_float(disp.get("progress"), 0.0)))
+            vsd_prog = max(0.0, min(1.0, finite_float(vsd.get("progress"), 0.0)))
+            prog_float = disp_prog if disp_prog > 0.0 else vsd_prog
             pct = int(round(prog_float * 100.0))
             if mapped_state == "FINISH":
                 pct = 100

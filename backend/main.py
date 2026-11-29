@@ -7,6 +7,7 @@ import csv
 import html
 import io
 import json
+import hmac
 import logging
 import math
 import re
@@ -564,13 +565,40 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SpoolPilot", version="8.3.4", lifespan=lifespan)
+# CORS: only the app's own UIs may read API responses cross-origin. A wildcard here let ANY website
+# open in a browser on this PC read printer access codes and drive POST/DELETE routes via fetch().
+# Allowed: localhost / loopback, private LAN & Tailscale (100.64/10, *.ts.net) addresses on any port,
+# and "null" (Android WebView loading file:///android_asset). Same-origin UI calls never need CORS.
+_CORS_ORIGIN_REGEX = (
+    r"^https?://("
+    r"localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]"
+    r"|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
+    r"|[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net"
+    r"|[a-z0-9-]+\.local"
+    r")(:\d{1,5})?$"
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["null", "https://appassets.androidplatform.net"],
+    allow_origin_regex=_CORS_ORIGIN_REGEX,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+
+def _core_weight_or_default(raw: Any) -> float:
+    """Empty-spool (core) weight; an explicit 0 g (refill / tared scale) is valid and must not become 250 g."""
+    if raw is None or raw == "":
+        return 250.0
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return 250.0
+    return val if math.isfinite(val) and val >= 0 else 250.0
 
 def _sanitize_json_obj(obj: Any) -> Any:
     if isinstance(obj, float):
@@ -1305,7 +1333,7 @@ def _serialize_spool(
 ) -> dict[str, Any]:
     label_w = float(row["label_weight"] or 1000.0)
     used_w = round(float(row["weight_used"] or 0.0), 2)
-    core_w = float(row["core_weight"] or 250.0)
+    core_w = _core_weight_or_default(row["core_weight"])
     remaining_g = round(max(0.0, label_w - used_w), 1)
     pct_left = round(max(0.0, min(100.0, (remaining_g / max(label_w, 1.0)) * 100.0)), 1)
     eff_cost = float(row["cost_per_kg"]) if row["cost_per_kg"] is not None else default_cost_kg
@@ -1668,15 +1696,33 @@ def _compute_active_print_filament(
         matched_slot = next((sl for sl in slots if sl.get("spool")), None)
 
     mounted_sp = next((s for s in spools if int(s.get("id") or -1) == int(mounted_id or -2)), None) if mounted_id else None
-    sp = mounted_sp or (matched_slot.get("spool") if matched_slot else (spools[0] if spools else None))
+    # No guessing: when neither a mounted spool nor a slot spool is known, show "unassigned" instead of
+    # whichever spool happened to be first in the inventory.
+    sp = mounted_sp or (matched_slot.get("spool") if matched_slot else None)
     if not sp and not is_printing:
         return None
 
     live_g = float(pr_state.get("filament_used_g") or 0.0)
     est_g = float(pr_state.get("estimated_job_grams") or 0.0)
     sess = getattr(hub, "_active_session", None)
-    if est_g <= 0.0 and sess is not None and getattr(sess, "parsed_3mf", None) is not None:
-        est_g = float(getattr(sess.parsed_3mf, "total_grams", 0.0) or 0.0)
+    parsed_3mf = getattr(sess, "parsed_3mf", None) if sess is not None else None
+    per_slot_g = None
+    if parsed_3mf is not None and len(getattr(parsed_3mf, "slots", None) or []) > 1 and matched_slot is not None and not mounted_sp:
+        # Multi-colour job: this spool only feeds its own slot, so before/after must use that slot's grams,
+        # not the whole job's total.
+        try:
+            want_pair = (int(matched_slot.get("ams_id", -1)), int(matched_slot.get("slot_id", -1)))
+            for s_est in parsed_3mf.slots:
+                idx0 = max(0, int(s_est.slot_id) - 1)
+                if (idx0 // 4, idx0 % 4) == want_pair:
+                    per_slot_g = float(s_est.used_g or 0.0)
+                    break
+        except (TypeError, ValueError, AttributeError):
+            per_slot_g = None
+    if per_slot_g is not None and per_slot_g > 0.0:
+        est_g = per_slot_g
+    if est_g <= 0.0 and parsed_3mf is not None:
+        est_g = float(getattr(parsed_3mf, "total_grams", 0.0) or 0.0)
     if est_g <= 0.0 and live_g > 0.0:
         pct_now = max(1, min(100, int(pr_state.get("progress_pct") or 100)))
         est_g = round(live_g / (pct_now / 100.0), 1) if pct_now < 100 else round(live_g, 1)
@@ -3027,7 +3073,7 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         if not row:
             raise HTTPException(status_code=404, detail="Spool not found")
 
-        core_w = float(payload.core_weight_g) if payload.core_weight_g is not None else float(row["core_weight"] or 250.0)
+        core_w = float(payload.core_weight_g) if payload.core_weight_g is not None else _core_weight_or_default(row["core_weight"])
         label_w = float(row["label_weight"] or 1000.0)
 
         if payload.gross_weight_g is not None:
@@ -4167,6 +4213,8 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
     temp_id_map: dict[int, int] = {}
     batch_touched_spools: set[int] = set()
     unapplied_op_ids: list[str] = []
+    failed_op_ids: list[str] = []
+    rejected_op_ids: list[str] = []
 
     c_init = await get_db()
     try:
@@ -4472,14 +4520,26 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
 
             if op_id:
                 await _mark_op_processed(op_id)
+        except HTTPException as exc:
+            # A permanent rejection (404 unknown spool, 400/422 invalid data): retrying will never succeed.
+            logger.info("Mobile sync op %s rejected (%s): %s", op_id or "?", exc.status_code, exc.detail)
+            if op_id:
+                rejected_op_ids.append(op_id)
+                await _mark_op_processed(op_id)
         except Exception as exc:
-            logger.debug("Mobile sync op skipped: %s", exc)
+            # Transient failure (e.g. "database is locked"): NOT applied and NOT marked processed. Report it so
+            # the phone keeps the op queued instead of silently dropping the offline change.
+            logger.warning("Mobile sync op %s failed, phone should retry: %s", op_id or "?", exc)
+            if op_id:
+                failed_op_ids.append(op_id)
     return {
         "ok": True,
         "applied": applied,
         "skipped_duplicates": skipped_duplicates,
         "skipped_stale": skipped_stale,
         "unapplied_op_ids": unapplied_op_ids,
+        "failed_op_ids": failed_op_ids,
+        "rejected_op_ids": rejected_op_ids,
         "id_map": temp_id_map,
     }
 
@@ -4492,9 +4552,40 @@ def _serialize_saved_bookmark(row: Any) -> dict[str, Any]:
     return d
 
 
+async def _request_has_pair_auth(request: Request) -> bool:
+    """Loopback clients, or a paired phone sending `Authorization: Bearer <mobile pair token>`."""
+    if _is_local_request(request):
+        return True
+    auth = (request.headers.get("authorization") or "").strip()
+    if not auth.lower().startswith("bearer "):
+        return False
+    supplied = auth[7:].strip()
+    if not supplied:
+        return False
+    conn = await get_db()
+    try:
+        saved = (await get_setting(conn, "mobile_pair_token", "") or "").strip()
+    finally:
+        await conn.close()
+    return bool(saved) and hmac.compare_digest(supplied.encode(), saved.encode())
+
+
+def _redact_bundle_account_secrets(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Strip Bambu account credentials from a bundle served to an unpaired LAN client."""
+    cloud = bundle.get("cloud")
+    if isinstance(cloud, dict):
+        cloud["token"] = ""
+    bundle.pop("paired_gemini_api_key", None)
+    bundle["secrets_redacted"] = True
+    return bundle
+
+
 @app.get("/api/mobile/bundle")
 async def get_mobile_standalone_bundle(request: Request, lang: str = ""):
-    return await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang)
+    bundle = await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang)
+    if not await _request_has_pair_auth(request):
+        _redact_bundle_account_secrets(bundle)
+    return bundle
 
 
 async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
@@ -4718,9 +4809,29 @@ def _build_mobile_pair_urls(port: int, pair_token: str) -> dict[str, str]:
     }
 
 
+_LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _is_local_request(request: Request) -> bool:
+    """True when the HTTP client is this PC itself (loopback). The mobile pairing token is a secret that unlocks
+    `/api/mobile/pair-claim` (printer access code + Gemini key), so it may only be shown on the PC's own screen."""
+    host = (request.client.host if request.client else "") or ""
+    host = host.strip().lower()
+    if host.startswith("::ffff:"):
+        host = host[len("::ffff:"):]
+    return host in _LOCAL_CLIENT_HOSTS or host.startswith("127.")
+
+
+_PAIR_LOCAL_ONLY_DETAIL = (
+    "The pairing QR code can only be shown on the PC running SpoolPilot (open SpoolPilot on that PC)."
+)
+
+
 @app.get("/api/mobile/pair-info")
 async def get_mobile_pair_info(request: Request):
     """Generates a 1-scan QR Pairing payload connecting Android (Wi-Fi LAN + optional Tailscale) to this PC."""
+    if not _is_local_request(request):
+        raise HTTPException(status_code=403, detail=_PAIR_LOCAL_ONLY_DETAIL)
     conn = await get_db()
     try:
         token = await _ensure_mobile_pair_token(conn, rotate=False)
@@ -4751,6 +4862,8 @@ async def get_mobile_pair_info(request: Request):
 
 @app.post("/api/mobile/pair-rotate")
 async def rotate_mobile_pair_token(request: Request):
+    if not _is_local_request(request):
+        raise HTTPException(status_code=403, detail=_PAIR_LOCAL_ONLY_DETAIL)
     conn = await get_db()
     try:
         await _ensure_mobile_pair_token(conn, rotate=True)
@@ -4772,8 +4885,11 @@ async def mobile_pair_qr_landing_page(request: Request, lan: str = "", ts: str =
     finally:
         await conn.close()
 
+    # Only embed the saved pairing secret when the page is opened on this PC; a phone arriving from the QR
+    # code already carries its token in `t`. Anyone else on the LAN gets a page without a usable token.
+    page_tok = t.strip() if t.strip() else (saved_tok if _is_local_request(request) else "")
     port = _resolve_server_port(request)
-    urls = _build_mobile_pair_urls(port, t or saved_tok)
+    urls = _build_mobile_pair_urls(port, page_tok)
     eff_lan = lan.strip() or urls["lan_url"]
     eff_ts = ts.strip() or urls["tailscale_url"]
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
@@ -4782,7 +4898,7 @@ async def mobile_pair_qr_landing_page(request: Request, lan: str = "", ts: str =
         render_mobile_pair_landing_page(
             lan_url=eff_lan,
             tailscale_url=eff_ts,
-            pair_token=t or saved_tok,
+            pair_token=page_tok,
             printer_name=p_name,
             spools_count=sp_cnt,
             lang=ui_lang,
@@ -4799,7 +4915,7 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
     finally:
         await conn.close()
 
-    if not t or t.strip() != saved_tok:
+    if not t or not saved_tok or not hmac.compare_digest(t.strip().encode(), saved_tok.encode()):
         raise HTTPException(status_code=403, detail="Invalid or expired QR pairing token. Generate a fresh QR code on PC.")
 
     port = _resolve_server_port(request)
@@ -4830,7 +4946,7 @@ async def get_downloads_info(request: Request):
 
     conn = await get_db()
     try:
-        pair_token = await _ensure_mobile_pair_token(conn, rotate=False)
+        pair_token = await _ensure_mobile_pair_token(conn, rotate=False) if _is_local_request(request) else ""
     finally:
         await conn.close()
 

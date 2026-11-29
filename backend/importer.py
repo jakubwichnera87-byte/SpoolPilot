@@ -238,7 +238,7 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
             archived = 1 if sp["archived_at"] else 0
             weight_used = round(float(sp["weight_used"] or 0.0), 2)
             label_weight = float(sp["label_weight"] or 1000.0)
-            core_weight = float(sp["core_weight"] or 250.0)
+            core_weight = (float(sp["core_weight"]) if sp["core_weight"] is not None else 250.0)
             cost_per_kg = float(sp["cost_per_kg"]) if sp["cost_per_kg"] is not None else None
             rgba = normalize_rgba(sp["rgba"])
 

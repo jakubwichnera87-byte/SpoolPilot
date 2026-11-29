@@ -5451,12 +5451,13 @@ async function loadPrints() {
             </div>
             <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
             ${bdHtml ? `<div class="breakdown-chips">${bdHtml}</div>` : ""}
-            ${(p.status === "cancelled" || p.status === "failed") && !p.grams_deducted ? `
+            ${(p.status === "cancelled" || p.status === "failed" || p.status === "completed") && !p.grams_deducted ? `
               <div class="quick-deduct-pill">
                 <span>⚖️ ${esc(_t("prints.quick_deduct_q", "How much printed?"))} ${p.planned_grams > 0 ? `(${Number(p.planned_grams).toFixed(0)} g)` : ""}</span>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 25, false)">25%</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 50, false)">50%</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 75, false)">75%</button>
+                ${p.status === "completed" ? `<button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 100, false)">100%</button>` : ""}
                 <button type="button" class="btn btn-primary btn-sm" onclick="quickDeductPrint(${p.id}, null, true)">${esc(_t("prints.quick_deduct_custom", "Custom g"))}</button>
               </div>` : ""}
           </div>

@@ -249,6 +249,21 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 pageLoaded = true;
                 flushPendingDeepLinks();
             }
+
+            // The NativeBridge (loadState = full store incl. cloud token & printer access codes) is exposed to
+            // whatever page the WebView shows. Never navigate the WebView itself away from the bundled UI:
+            // open every other link in the system browser instead.
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri u = request != null ? request.getUrl() : null;
+                return handleExternalNavigation(u != null ? u.toString() : null);
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleExternalNavigation(url);
+            }
         });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -323,6 +338,21 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         setContentView(webView);
         PrintProgressService.setUiListener(this);
         webView.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    /** Returns true (navigation handled/blocked) for anything outside the bundled file:///android_asset UI. */
+    private boolean handleExternalNavigation(String url) {
+        if (url == null) return true;
+        String low = url.trim().toLowerCase(Locale.ROOT);
+        if (low.startsWith("file:///android_asset/")) return false;
+        if (low.startsWith("https://") || low.startsWith("http://") || low.startsWith("market://")) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception ignored) {}
+        }
+        return true;
     }
 
     private void initPolishTts() {

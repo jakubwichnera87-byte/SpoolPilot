@@ -348,7 +348,7 @@ def generate_csv_bytes(
             )
             for r in rows:
                 label_w = float(r["label_weight"] or 1000.0)
-                core_w = float(r["core_weight"] or 250.0)
+                core_w = (float(r["core_weight"]) if r["core_weight"] is not None else 250.0)
                 used_w = round(float(r["weight_used"] or 0.0), 2)
                 rem_g = round(max(0.0, label_w - used_w), 1)
                 eff_c = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
@@ -1135,7 +1135,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(sp.get("color_name") or ""),
                         raw_rgba[:8],
                         lw,
-                        float(sp.get("core_weight") or 250.0),
+                        (float(sp.get("core_weight")) if sp.get("core_weight") is not None else 250.0),
                         wu,
                         float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else None,
                         1 if sp.get("is_rfid") else 0,
