@@ -2184,6 +2184,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "dry_days_petg_tpu": _int_set(settings, "dry_days_petg_tpu", 14),
                 "ntfy_topic": settings.get("ntfy_topic") or "",
                 "discord_webhook_url": settings.get("discord_webhook_url") or "",
+                "notify_webhook_url": settings.get("notify_webhook_url") or "",
             },
             "recent_prints": recent_prints,
             "gamification": off_rec["gamification"],
@@ -6016,6 +6017,7 @@ async def patch_settings(payload: dict[str, Any]):
         "dry_days_petg_tpu",
         "ntfy_topic",
         "discord_webhook_url",
+        "notify_webhook_url",
     }
     secret_non_empty_keys = {
         "gemini_api_key",
@@ -8221,6 +8223,81 @@ async def resolve_cloud_filament_conflict(spool_id: int, payload: CloudConflictR
         await conn.close()
     await hub.broadcast("refresh")
     return {"ok": True, "use": payload.use, "spool": _serialize_spool(row2, _float_set(settings, "default_cost_per_kg", 60.0), None, settings)}
+
+
+@app.get("/api/integrations/summary")
+async def get_integrations_summary(request: Request):
+    """Small, stable JSON for Home Assistant (RESTful sensors), Node-RED, n8n, Stream Deck-like tools.
+
+    Field names are a public contract: only ever ADD fields here, never rename or remove them."""
+    dash = await get_dashboard(request, lang="en")
+    pr = dash.get("printer") or {}
+    cfg = dash.get("printer_config") or {}
+    apf = dash.get("active_print_filament") or {}
+    spools = dash.get("spools") or []
+    rem_min = int(pr.get("remaining_minutes") or 0)
+    state = str(pr.get("gcode_state") or "OFFLINE")
+    printing = state in ("RUNNING", "PREPARE", "PAUSE")
+    finish_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=rem_min)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ") if printing and rem_min > 0 else None
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            "SELECT COUNT(*) AS c FROM prints WHERE status IN ('completed','cancelled','failed') AND COALESCE(grams_deducted, 0) = 0"
+        )
+        needs_review = int((await cur.fetchone())["c"])
+    finally:
+        await conn.close()
+    slots_out = []
+    for sl in dash.get("slots") or []:
+        sp = sl.get("spool") or {}
+        hw = sl.get("hardware") or {}
+        slots_out.append(
+            {
+                "slot": sl.get("title") or f"{sl.get('ams_id')}:{sl.get('slot_id')}",
+                "ams_id": sl.get("ams_id"),
+                "slot_id": sl.get("slot_id"),
+                "material": sp.get("material") or hw.get("tray_type") or "",
+                "color_hex": sp.get("hex") or hw.get("hex") or "",
+                "spool": f"{sp.get('brand') or ''} {sp.get('material') or ''} {sp.get('color_name') or ''}".strip() if sp else "",
+                "remaining_g": sp.get("remaining_g"),
+                "active": bool(sl.get("is_active_extruder")),
+            }
+        )
+    low_thr = float((dash.get("settings") or {}).get("low_spool_threshold_g") or 100.0)
+    return {
+        "app_version": app.version,
+        "printer": {
+            "name": cfg.get("name") or pr.get("name") or "",
+            "model": cfg.get("model") or pr.get("model") or "",
+            "connected": bool(pr.get("connected")),
+            "state": state,
+            "printing": printing,
+            "job": pr.get("subtask_name") or "",
+            "progress_pct": int(pr.get("progress_pct") or 0),
+            "remaining_minutes": rem_min,
+            "finish_at": finish_at,
+            "current_layer": int(pr.get("current_layer") or 0),
+            "total_layers": int(pr.get("total_layers") or 0),
+            "nozzle_temp": pr.get("nozzle_temp"),
+            "bed_temp": pr.get("bed_temp"),
+            "hms_alerts": len(pr.get("hms_alerts") or []),
+        },
+        "active_spool": {
+            "name": apf.get("spool_name") or "",
+            "color_hex": apf.get("color_hex") or "",
+            "before_g": apf.get("spool_before_g"),
+            "now_g": apf.get("spool_live_g"),
+            "after_g": apf.get("spool_after_g"),
+        }
+        if apf
+        else None,
+        "slots": slots_out,
+        "spools_total": len(spools),
+        "spools_low": sum(1 for sp in spools if float(sp.get("remaining_g") or 0.0) < low_thr),
+        "prints_needing_review": needs_review,
+    }
 
 
 @app.get("/api/hms/history")

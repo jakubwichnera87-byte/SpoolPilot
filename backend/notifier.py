@@ -356,8 +356,26 @@ async def _send_external_pushes(
     severity: str,
     ntfy_topic: str,
     discord_webhook: str,
+    generic_webhook: str = "",
+    category: str = "",
 ) -> None:
     async with httpx.AsyncClient(timeout=10.0) as client:
+        if generic_webhook.strip().lower().startswith(("http://", "https://")):
+            # Generic JSON webhook for Home Assistant (webhook trigger), Node-RED, n8n, Zapier, IFTTT, ...
+            try:
+                await client.post(
+                    generic_webhook.strip(),
+                    json={
+                        "source": "SpoolPilot",
+                        "category": category,
+                        "severity": severity,
+                        "title": title,
+                        "body": body,
+                        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    },
+                )
+            except Exception as exc:
+                logger.debug("Generic webhook failed: %s", exc)
         if ntfy_topic.strip():
             topic = ntfy_topic.strip().strip("/")
             url = topic if topic.startswith("http") else f"https://ntfy.sh/{topic}"
@@ -505,8 +523,11 @@ async def emit_notification(
     # 3. Optional ntfy.sh / Discord phone push
     ntfy_topic = settings.get("ntfy_topic") or ""
     discord_url = settings.get("discord_webhook_url") or ""
-    if (ntfy_topic.strip() or discord_url.strip()) and (not quiet_muted or force_deliver):
-        t = asyncio.create_task(_send_external_pushes(title, body, severity, ntfy_topic, discord_url))
+    generic_url = settings.get("notify_webhook_url") or ""
+    if (ntfy_topic.strip() or discord_url.strip() or generic_url.strip()) and (not quiet_muted or force_deliver):
+        t = asyncio.create_task(
+            _send_external_pushes(title, body, severity, ntfy_topic, discord_url, generic_webhook=generic_url, category=category)
+        )
         _BACKGROUND_TASKS.add(t)
         t.add_done_callback(_BACKGROUND_TASKS.discard)
 

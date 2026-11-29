@@ -2242,6 +2242,7 @@ function renderDashboard(data) {
     if ($("#inp-quiet-end")) $("#inp-quiet-end").value = s.quiet_hours_end || "07:00";
     $("#inp-ntfy-topic").value = s.ntfy_topic || "";
     $("#inp-discord-webhook").value = s.discord_webhook_url || "";
+    if ($("#inp-generic-webhook")) $("#inp-generic-webhook").value = s.notify_webhook_url || "";
   }
   if (document.activeElement?.id !== "inp-reorder-lead-days") {
     if ($("#chk-gamification-enabled")) $("#chk-gamification-enabled").checked = s.gamification_enabled !== false;
@@ -7579,6 +7580,7 @@ window.reopenPrintInStudio = async (printId) => {
         quiet_hours_end: $("#inp-quiet-end")?.value || "07:00",
         ntfy_topic: $("#inp-ntfy-topic").value.trim(),
         discord_webhook_url: $("#inp-discord-webhook").value.trim(),
+        notify_webhook_url: ($("#inp-generic-webhook")?.value || "").trim(),
       }),
     });
     toast(isPlLang() ? "🔔 Zapisano ustawienia powiadomień oraz Ciszy Nocnej!" : "🔔 Saved notification & Quiet Hours settings!");

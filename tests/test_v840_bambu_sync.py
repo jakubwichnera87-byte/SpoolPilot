@@ -370,3 +370,32 @@ def test_filament_manager_change_during_print_activity_is_not_a_conflict(env, mo
             await conn.close()
 
     asyncio.run(scenario())
+
+
+def test_integrations_summary_contract(env):
+    _, db_mod, main_mod = env
+    asyncio.run(_exec(db_mod, "INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used) VALUES ('B', 'PLA', 'Black', '000000FF', 1000, 950)"))
+    with TestClient(main_mod.app) as client:
+        res = client.get("/api/integrations/summary")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        for key in ("app_version", "printer", "active_spool", "slots", "spools_total", "spools_low", "prints_needing_review"):
+            assert key in data
+        for key in ("name", "model", "connected", "state", "printing", "job", "progress_pct", "remaining_minutes", "finish_at",
+                    "current_layer", "total_layers", "nozzle_temp", "bed_temp", "hms_alerts"):
+            assert key in data["printer"]
+        assert data["spools_total"] == 1 and data["spools_low"] == 1
+
+
+def test_generic_webhook_receives_json(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import backend.notifier as notifier
+
+    post = AsyncMock()
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    asyncio.run(notifier._send_external_pushes("T", "B", "warning", "", "", generic_webhook="http://ha.local:8123/api/webhook/x", category="print_finish"))
+    assert post.await_count == 1
+    args, kwargs = post.await_args
+    assert args[0] == "http://ha.local:8123/api/webhook/x"
+    assert kwargs["json"]["source"] == "SpoolPilot" and kwargs["json"]["category"] == "print_finish" and kwargs["json"]["severity"] == "warning"

@@ -599,6 +599,7 @@
       "set.quiet_to_lbl": "Cisza nocna do (godz.)",
       "set.ntfy_lbl": "📱 Temat ntfy.sh na telefon",
       "set.discord_lbl": "💬 Webhook Discord",
+      "set.webhook_lbl": "🔗 Webhook (Home Assistant / Node-RED / n8n) — JSON POST",
 
       "set.ams_cnt_0": "0 (Brak AMS)",
       "set.ams_cnt_1": "1× AMS (4)",
@@ -1297,6 +1298,7 @@
       "set.quiet_to_lbl": "Quiet hours until",
       "set.ntfy_lbl": "📱 ntfy.sh Mobile Topic",
       "set.discord_lbl": "💬 Discord Webhook URL",
+      "set.webhook_lbl": "🔗 Webhook (Home Assistant / Node-RED / n8n) — JSON POST",
 
       "set.ams_cnt_0": "0 (No AMS)",
       "set.ams_cnt_1": "1× AMS (4)",
