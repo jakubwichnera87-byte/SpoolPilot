@@ -752,7 +752,10 @@ async def install_windows_update(
             backup_path=str(backup_path),
             message=f"Downloading {asset_name}…",
         )
-        await _stream_verified_download(dl_url, dest_exe, current_version, http_client=http_client, expected_sha256=expected_sha)
+        dl_kwargs: dict[str, Any] = {"http_client": http_client}
+        if expected_sha:
+            dl_kwargs["expected_sha256"] = expected_sha
+        await _stream_verified_download(dl_url, dest_exe, current_version, **dl_kwargs)
 
         launch_cmd = [str(dest_exe), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
         if dry_run or os.environ.get("PYTEST_CURRENT_TEST"):
@@ -828,7 +831,10 @@ async def download_streamdeck_update(
         return {"ok": False, "blocked": True, "error": msg}
 
     try:
-        await _stream_verified_download(dl_url, dest_file, current_version, http_client=http_client, expected_sha256=expected_sha)
+        dl_kwargs: dict[str, Any] = {"http_client": http_client}
+        if expected_sha:
+            dl_kwargs["expected_sha256"] = expected_sha
+        await _stream_verified_download(dl_url, dest_file, current_version, **dl_kwargs)
         _set_status(
             status="ready",
             progress_pct=100.0,
