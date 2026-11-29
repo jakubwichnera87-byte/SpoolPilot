@@ -255,6 +255,18 @@ def _open_sync_sqlite(conn_or_db_path: sqlite3.Connection | Path | str | None) -
     return c, True
 
 
+def _csv_cell_safe(val: Any) -> Any:
+    """Neutralise spreadsheet formula injection: text from print titles, MakerWorld/cloud names or notes that starts
+    with = + - @ (or a tab / CR) would be executed as a formula by Excel / LibreOffice / Google Sheets."""
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
+
+
+def _safe_writerow(writer: Any, row: Any) -> None:
+    writer.writerow([_csv_cell_safe(v) for v in row])
+
+
 def generate_csv_bytes(
     conn_or_db_path: sqlite3.Connection | Path | str | None = None,
     kind: str = "prints",
@@ -272,7 +284,8 @@ def generate_csv_bytes(
             rows = conn.execute(
                 "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC"
             ).fetchall()
-            writer.writerow(
+            _safe_writerow(
+                writer,
                 [
                     "ID",
                     "Data",
@@ -297,7 +310,8 @@ def generate_csv_bytes(
                 fil_c = round(float(r["cost_pln"] or 0.0), 2)
                 en_c = round(float(r["energy_cost_pln"] or 0.0), 2)
                 dur_s = int(r["duration_seconds"] or 0)
-                writer.writerow(
+                _safe_writerow(
+                writer,
                     [
                         r["id"],
                         r["completed_at"] or r["started_at"] or r["created_at"] or "",
@@ -324,7 +338,8 @@ def generate_csv_bytes(
             def_row = conn.execute("SELECT value FROM settings WHERE key = 'default_cost_per_kg'").fetchone()
             default_cost_kg = float((def_row["value"] if def_row else None) or 60.0)
             rows = conn.execute("SELECT * FROM spools ORDER BY archived ASC, id ASC").fetchall()
-            writer.writerow(
+            _safe_writerow(
+                writer,
                 [
                     "ID",
                     "Producent",
@@ -352,7 +367,8 @@ def generate_csv_bytes(
                 used_w = round(float(r["weight_used"] or 0.0), 2)
                 rem_g = round(max(0.0, label_w - used_w), 1)
                 eff_c = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
-                writer.writerow(
+                _safe_writerow(
+                writer,
                     [
                         r["id"],
                         r["brand"] or "",
@@ -378,7 +394,8 @@ def generate_csv_bytes(
 
         elif kind == "orders":
             rows = conn.execute("SELECT * FROM client_orders ORDER BY id DESC").fetchall()
-            writer.writerow(
+            _safe_writerow(
+                writer,
                 [
                     "ID",
                     "Data utworzenia",
@@ -396,7 +413,8 @@ def generate_csv_bytes(
                 ]
             )
             for r in rows:
-                writer.writerow(
+                _safe_writerow(
+                writer,
                     [
                         r["id"],
                         r["created_at"] or "",
