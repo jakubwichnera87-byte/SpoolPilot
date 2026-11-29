@@ -148,3 +148,64 @@ def test_label_scanner_rejects_implausible_values() -> None:
         ok["nozzle_temp_max"],
         ok["bed_temp"],
     ) == (750.0, 230, 250, 80)
+
+
+# --- QoL: "will this spool last?" warning + localized smart-plug notification ---------------------------------
+
+
+def _fil(pr_state, spools):
+    from backend.main import _compute_active_print_filament
+
+    return _compute_active_print_filament(pr_state, [], spools, None, lang="en")
+
+
+def test_active_filament_reports_shortfall_only_when_spool_is_too_light() -> None:
+    spool = {"id": 1, "remaining_g": 40.0, "material": "PLA", "subtype": "", "color_name": "Red", "hex": "#ff0000"}
+    st = {"gcode_state": "RUNNING", "progress_pct": 10, "remaining_minutes": 60, "estimated_job_grams": 100.0, "mounted_spool_id": 1}
+    assert _fil(st, [spool])["shortfall_g"] == 60.0
+    # within tolerance (estimates are approximate) -> no warning
+    st["estimated_job_grams"] = 43.0
+    assert _fil(st, [spool])["shortfall_g"] == 0.0
+    # enough filament / not printing -> no warning
+    st["estimated_job_grams"] = 30.0
+    assert _fil(st, [spool])["shortfall_g"] == 0.0
+    st.update(gcode_state="FINISH", estimated_job_grams=100.0)
+    assert _fil(st, [spool])["shortfall_g"] == 0.0
+
+
+def test_smart_plug_auto_off_notification_follows_language(monkeypatch) -> None:
+    import asyncio
+
+    from backend import smart_plug as sp_mod
+
+    sent: list[dict] = []
+
+    async def fake_emit(**kw):
+        sent.append(kw)
+
+    monkeypatch.setattr(sp_mod, "emit_notification", fake_emit)
+
+    class _Hub:
+        def __init__(self, lang: str) -> None:
+            self._notif_prefs = {"language": lang}
+            self.state = {"gcode_state": "FINISH", "connected": True, "nozzle_temp": 30.0, "bed_temp": 25.0, "bed_cooldown_target": 35.0}
+
+        async def broadcast_raw(self, _msg) -> None:
+            pass
+
+    for lang, needle in (("en", "switched off"), ("pl", "Wyłączono")):
+        mgr = sp_mod.SmartPlugManager()
+        mgr.state["enabled"] = True
+        mgr._auto_off_armed = True
+        mgr._cooldown_reached_mono = 0.0  # cooled down long ago -> grace period already over
+
+        async def _ok(_on):
+            return {"ok": True}
+
+        async def _arm(_armed):
+            return {}
+
+        mgr.switch_power = _ok
+        mgr.set_auto_off_armed = _arm
+        asyncio.run(mgr.check_night_auto_off(_Hub(lang), print_just_finished=True))
+        assert needle in sent[-1]["title"]

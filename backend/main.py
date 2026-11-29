@@ -1757,6 +1757,10 @@ def _compute_active_print_filament(
     used_so_far_g = round(used_so_far_g, 1)
     to_use_g = round(max(0.0, est_g - used_so_far_g), 1) if (is_printing and est_g > 0.0) else 0.0
     spool_live_g = round(max(0.0, rem_now - used_so_far_g), 1) if sp else 0.0
+    # "Will this spool last?": planned grams for this spool minus what it had before the print. A few grams of
+    # tolerance, because inventory weights are themselves estimates (tare, manual entries).
+    shortfall_g = round(est_g - rem_now, 1) if (sp and is_printing and est_g > 0.0) else 0.0
+    shortfall_g = shortfall_g if shortfall_g >= 5.0 else 0.0
 
     # Print end time: printer-reported remaining minutes; fallback to sliced 3MF duration x (1 - progress).
     rem_min = max(0, int(pr_state.get("remaining_minutes") or 0))
@@ -1797,6 +1801,7 @@ def _compute_active_print_filament(
         "used_so_far_g": used_so_far_g,
         "used_source": used_source,
         "to_use_g": to_use_g,
+        "shortfall_g": shortfall_g,
         "remaining_minutes": rem_min,
         "finish_epoch": finish_epoch,
     }

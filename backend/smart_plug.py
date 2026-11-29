@@ -229,11 +229,17 @@ class SmartPlugManager:
             await self.set_auto_off_armed(False)
             sw = await self.switch_power(False)
             if sw.get("ok"):
+                prefs = getattr(hub, "_notif_prefs", None) or {}
+                is_pl = str(prefs.get("language") or "en").strip().lower() == "pl"
                 await emit_notification(
                     category="system",
                     severity="success",
-                    title="🌙 Auto-Off: Wyłączono zasilanie drukarki!",
-                    body=f"Dysza ({nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko.",
+                    title="🌙 Auto-Off: Wyłączono zasilanie drukarki!" if is_pl else "🌙 Auto-Off: printer power switched off",
+                    body=(
+                        f"Dysza ({nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko."
+                        if is_pl
+                        else f"Nozzle ({nozzle_c:.1f}°C) and bed ({bed_c:.1f}°C) cooled down safely — the smart plug was switched off."
+                    ),
                     broadcast_ws_cb=hub.broadcast_raw,
                 )
 

@@ -871,6 +871,31 @@ function closeModal(id) {
 }
 
 /* Live Printer Telemetry (Multi-Vendor: Bambu Lab Verified • Klipper/Moonraker • PrusaLink • OctoPrint) */
+// Browser tab title shows the live job ("▶ 42% · 1h 12m │ SpoolPilot…"), so progress is visible from any other tab.
+const TAB_TITLE_SEP = " │ ";
+function updateTabTitleFromPrinter(pr, gstate, plateCleared) {
+  try {
+    const cur = document.title || "";
+    const idx = cur.indexOf(TAB_TITLE_SEP);
+    const base = idx >= 0 ? cur.slice(idx + TAB_TITLE_SEP.length) : cur;
+    const pl = isPlLang();
+    const pct = Math.max(0, Math.min(100, Math.round(Number(pr?.progress_pct || 0))));
+    let prefix = "";
+    if (gstate === "RUNNING" || gstate === "PREPARE") {
+      const eta = Number(pr?.remaining_minutes) > 0 ? ` · ${fmtEtaMinutes(pr.remaining_minutes)}` : "";
+      prefix = `▶ ${pct}%${eta}`;
+    } else if (gstate === "PAUSE") {
+      prefix = `⏸ ${pct}% ${pl ? "pauza" : "paused"}`;
+    } else if (gstate === "FINISH" && !plateCleared) {
+      prefix = `✅ ${pl ? "Gotowe" : "Done"}`;
+    } else if (gstate === "FAILED") {
+      prefix = `⚠️ ${pl ? "Błąd druku" : "Print failed"}`;
+    }
+    const next = prefix ? `${prefix}${TAB_TITLE_SEP}${base}` : base;
+    if (next !== cur) document.title = next;
+  } catch (_) {}
+}
+
 function renderPrinterLive(pr) {
   if (!pr) return;
   const spec = resolvePrinterSpec(pr);
@@ -1059,6 +1084,8 @@ function renderPrinterLive(pr) {
     }
   }
 
+  updateTabTitleFromPrinter(pr, gstate, plateCleared);
+
   // Aux & Chamber Fans (P1P / P1S / X1 / X1C / X1E / H2D, hidden for A1 Mini & A1)
   const auxFansWrap = $("#live-aux-chamber-fans");
   if (auxFansWrap) {
@@ -1150,6 +1177,23 @@ function renderPrinterLive(pr) {
         spoolChip.innerHTML = pl
           ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${Number(fil.estimated_total_g).toFixed(1)} g)</span>`
           : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${Number(fil.estimated_total_g).toFixed(1)} g total)</span>`;
+        const shortG = Math.round(Number(fil.shortfall_g || 0));
+        if (shortG > 0) {
+          spoolChip.innerHTML += pl
+            ? ` <span class="dry-pill wet" style="margin-left:6px">⚠️ Może zabraknąć ~${shortG} g — przygotuj nową szpulę</span>`
+            : ` <span class="dry-pill wet" style="margin-left:6px">⚠️ May run ~${shortG} g short — have a new spool ready</span>`;
+          // One toast per job + spool, not on every live update.
+          const warnKey = `${pr.subtask_name || pr.gcode_file || ""}|${fil.spool_id}`;
+          if (state._shortfallWarnKey !== warnKey) {
+            state._shortfallWarnKey = warnKey;
+            toast(
+              pl
+                ? `⚠️ ${fil.spool_label}: na szpuli jest ~${before} g, a ten wydruk potrzebuje ~${Math.round(Number(fil.estimated_total_g))} g. Przygotuj nową szpulę.`
+                : `⚠️ ${fil.spool_label}: the spool has ~${before} g but this print needs ~${Math.round(Number(fil.estimated_total_g))} g. Have a new spool ready.`,
+              "warning"
+            );
+          }
+        }
       } else {
         spoolChip.innerHTML = pl
           ? `${dotHtml} <span>Aktywna szpula <strong>${esc(fil.slot_label)}</strong>: ${esc(fil.spool_label)} (<strong>${Math.round(Number(fil.remaining_now_g || 0))} g</strong>${isPrintingOrPaused ? " — przed wydrukiem, brak szacunku zużycia" : ""})</span>`
@@ -2301,10 +2345,217 @@ function buildSpoolForecastBarHtml(sp) {
   `;
 }
 
-function renderSpoolsInventory(spools) {
+/* Spools tab QoL: search / filter / sort toolbar (persisted per browser), archived view with restore. */
+const SPOOL_VIEW_KEY = "spoolpilot_spool_view_v1";
+function getSpoolView() {
+  if (!state.spoolView) {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(SPOOL_VIEW_KEY) || "{}") || {};
+    } catch (_) {
+      saved = {};
+    }
+    const filters = ["all", "low", "ams", "wet", "archived"];
+    const sorts = ["default", "rem_asc", "rem_desc", "pct_asc", "brand", "material"];
+    state.spoolView = {
+      q: "",
+      // "archived" is a one-off view: never restore it on reload, so the inventory never looks empty by surprise.
+      filter: filters.includes(saved.filter) && saved.filter !== "archived" ? saved.filter : "all",
+      sort: sorts.includes(saved.sort) ? saved.sort : "default",
+    };
+  }
+  return state.spoolView;
+}
+function saveSpoolView() {
+  const v = getSpoolView();
+  try {
+    localStorage.setItem(SPOOL_VIEW_KEY, JSON.stringify({ filter: v.filter, sort: v.sort }));
+  } catch (_) {}
+}
+
+function spoolMatchesQuery(sp, q) {
+  if (!q) return true;
+  const hay = [
+    sp.brand,
+    sp.material,
+    sp.subtype,
+    sp.color_name,
+    sp.hex,
+    sp.notes,
+    sp.ean_barcode,
+    ...(sp.assigned_slots || []).map((a) => a.label),
+  ]
+    .map((v) => String(v ?? "").toLowerCase())
+    .join(" ");
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((tok) => hay.includes(tok));
+}
+
+function spoolFilterPredicates(lowThr) {
+  return {
+    all: () => true,
+    low: (sp) => Number(sp.remaining_g) <= lowThr || Number(sp.pct_left) < 22,
+    ams: (sp) => (sp.assigned_slots || []).length > 0,
+    wet: (sp) => {
+      const m = getMoistureState(sp.drying || {});
+      return m === "wet" || Boolean(sp.drying?.needs_drying);
+    },
+  };
+}
+
+function sortSpools(list, sort) {
+  const out = list.slice();
+  const str = (v) => String(v ?? "").toLowerCase();
+  const byName = (a, b) =>
+    str(a.brand).localeCompare(str(b.brand)) || str(a.material).localeCompare(str(b.material)) || str(a.color_name).localeCompare(str(b.color_name));
+  if (sort === "rem_asc") out.sort((a, b) => Number(a.remaining_g) - Number(b.remaining_g));
+  else if (sort === "rem_desc") out.sort((a, b) => Number(b.remaining_g) - Number(a.remaining_g));
+  else if (sort === "pct_asc") out.sort((a, b) => Number(a.pct_left) - Number(b.pct_left));
+  else if (sort === "brand") out.sort(byName);
+  else if (sort === "material") out.sort((a, b) => str(a.material).localeCompare(str(b.material)) || byName(a, b));
+  return out;
+}
+
+function ensureSpoolsToolbar(spools, lowThr) {
+  const bar = $("#spools-toolbar");
+  if (!bar) return;
+  const pl = isPlLang();
+  const v = getSpoolView();
+  const lang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : pl ? "pl" : "en";
+  // Build once per language so typing in the search box is never interrupted by live dashboard refreshes.
+  if (bar.dataset.lang !== lang) {
+    bar.dataset.lang = lang;
+    const opt = (val, label) => `<option value="${val}"${v.sort === val ? " selected" : ""}>${label}</option>`;
+    bar.innerHTML = `
+      <input type="search" id="spools-search" class="input" autocomplete="off" value="${esc(v.q)}"
+        placeholder="${pl ? "Szukaj: marka, materiał, kolor, notatka…  ( / )" : "Search brand, material, color, notes…  ( / )"}" />
+      <div class="spool-filter-chips" role="group">
+        ${["all", "low", "ams", "wet", "archived"]
+          .map((f) => `<button type="button" class="btn btn-ghost btn-sm spool-filter-chip" data-spool-filter="${f}"></button>`)
+          .join("")}
+      </div>
+      <select id="spools-sort" class="input select-sm" title="${pl ? "Sortowanie" : "Sort"}">
+        ${opt("default", pl ? "Kolejność dodania" : "Date added")}
+        ${opt("rem_asc", pl ? "Najmniej gramów" : "Least grams left")}
+        ${opt("rem_desc", pl ? "Najwięcej gramów" : "Most grams left")}
+        ${opt("pct_asc", pl ? "Najmniej % (do zamówienia)" : "Lowest % (reorder first)")}
+        ${opt("brand", pl ? "Marka A–Z" : "Brand A–Z")}
+        ${opt("material", pl ? "Materiał A–Z" : "Material A–Z")}
+      </select>
+      <span id="spools-count" class="muted-line" style="margin-left:auto"></span>`;
+    $("#spools-search").addEventListener("input", (e) => {
+      getSpoolView().q = e.target.value || "";
+      rerenderSpoolsFromCache();
+    });
+    $("#spools-sort").addEventListener("change", (e) => {
+      getSpoolView().sort = e.target.value || "default";
+      saveSpoolView();
+      rerenderSpoolsFromCache();
+    });
+    $$("#spools-toolbar [data-spool-filter]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const view = getSpoolView();
+        const f = btn.dataset.spoolFilter;
+        view.filter = view.filter === f && f !== "all" ? "all" : f;
+        saveSpoolView();
+        rerenderSpoolsFromCache();
+      })
+    );
+  }
+  const preds = spoolFilterPredicates(lowThr);
+  const labels = pl
+    ? { all: "Wszystkie", low: "⚠️ Końcówki", ams: "🗄️ W AMS", wet: "💧 Do suszenia", archived: "📦 Archiwum" }
+    : { all: "All", low: "⚠️ Low", ams: "🗄️ In AMS", wet: "💧 Needs drying", archived: "📦 Archived" };
+  $$("#spools-toolbar [data-spool-filter]").forEach((btn) => {
+    const f = btn.dataset.spoolFilter;
+    const n = f === "archived" ? null : (spools || []).filter(preds[f]).length;
+    btn.textContent = n === null ? labels[f] : `${labels[f]} (${n})`;
+    btn.classList.toggle("active", v.filter === f);
+    btn.setAttribute("aria-pressed", v.filter === f ? "true" : "false");
+  });
+}
+
+function rerenderSpoolsFromCache() {
+  renderSpoolsInventory(state._lastSpools || []);
+}
+
+async function renderArchivedSpools(box, countEl) {
+  const pl = isPlLang();
+  const reqId = (state._archivedReq = (state._archivedReq || 0) + 1);
+  if (!state._archivedCache) box.innerHTML = `<p class="muted-line">${pl ? "Wczytywanie archiwum…" : "Loading archive…"}</p>`;
+  let rows = state._archivedCache || [];
+  try {
+    rows = (await api("/api/spools?include_archived=true")).filter((s) => s.archived);
+    state._archivedCache = rows;
+  } catch (_) {}
+  if (reqId !== state._archivedReq || getSpoolView().filter !== "archived") return;
+  const v = getSpoolView();
+  const list = sortSpools(rows.filter((sp) => spoolMatchesQuery(sp, v.q)), v.sort);
+  if (countEl) countEl.textContent = pl ? `${list.length} w archiwum` : `${list.length} archived`;
+  if (!list.length) {
+    box.innerHTML = `<div class="empty-state-box"><div class="empty-state-icon">📦</div><strong>${
+      rows.length ? (pl ? "Brak wyników w archiwum" : "No archived spools match") : pl ? "Archiwum jest puste" : "The archive is empty"
+    }</strong></div>`;
+    return;
+  }
+  box.innerHTML = list
+    .map(
+      (sp) => `
+      <div class="spool-card spool-card-archived">
+        <div class="spool-card-head">
+          <div class="spool-swatch-lg${isDarkHexColor(sp.hex) ? " dark-spool-ring" : ""}" style="background:${esc(sp.hex)}"></div>
+          <div class="spool-title-wrap">
+            <h3>${esc(sp.brand)} • ${esc(sp.material)} ${esc(sp.subtype)}</h3>
+            <div class="muted-line">${esc(sp.color_name || sp.hex)} — ${Number(sp.remaining_g || 0).toFixed(0)} g / ${Number(sp.label_weight || 0).toFixed(0)} g</div>
+          </div>
+        </div>
+        <div class="btn-row wrap">
+          <button class="btn btn-primary btn-sm" onclick="restoreSpool(${sp.id})">${pl ? "↩️ Przywróć do magazynu" : "↩️ Restore to inventory"}</button>
+          <button class="btn btn-secondary btn-sm" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Add same again"}</button>
+          <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+function renderSpoolsInventory(allSpools) {
   const box = $("#spools-grid");
   if (!box) return;
+  state._lastSpools = allSpools || [];
+  const lowThr = Number(state.dashboard?.settings?.low_spool_threshold_g || 120);
+  ensureSpoolsToolbar(state._lastSpools, lowThr);
+  const view = getSpoolView();
+  const countEl = $("#spools-count");
+  if (view.filter === "archived") {
+    renderArchivedSpools(box, countEl);
+    return;
+  }
+  state._archivedCache = null;
+  const pred = spoolFilterPredicates(lowThr)[view.filter] || (() => true);
+  const spools = sortSpools(state._lastSpools.filter((sp) => pred(sp) && spoolMatchesQuery(sp, view.q)), view.sort);
   const pl = isPlLang();
+  if (countEl) {
+    const total = state._lastSpools.length;
+    const remSum = spools.reduce((acc, sp) => acc + (Number(sp.remaining_g) || 0), 0);
+    countEl.textContent = total
+      ? `${spools.length === total ? total : `${spools.length} / ${total}`} ${pl ? "szpul" : "spools"} • ${(remSum / 1000).toFixed(2)} kg`
+      : "";
+  }
+  if (state._lastSpools.length && !spools.length) {
+    box.innerHTML = `
+      <div class="empty-state-box">
+        <div class="empty-state-icon">🔎</div>
+        <strong>${pl ? "Żadna szpula nie pasuje do filtrów" : "No spools match these filters"}</strong>
+        <div class="btn-row wrap" style="margin-top:6px">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="clearSpoolFilters()">${pl ? "Wyczyść filtry" : "Clear filters"}</button>
+        </div>
+      </div>`;
+    return;
+  }
   if (!spools || !spools.length) {
     box.innerHTML = `
       <div class="empty-state-box">
@@ -2318,7 +2569,6 @@ function renderSpoolsInventory(spools) {
       </div>`;
     return;
   }
-  const lowThr = Number(state.dashboard?.settings?.low_spool_threshold_g || 120);
   box.innerHTML = spools
     .map((sp) => {
       const isLowGram = sp.remaining_g <= lowThr;
@@ -2378,6 +2628,7 @@ function renderSpoolsInventory(spools) {
             <button class="btn btn-secondary btn-sm" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
             <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
+            <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj nową, pełną szpulę z tymi samymi ustawieniami" : "Add a new full spool with the same settings"}" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Same again"}</button>
             <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
             <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
           </div>
@@ -6111,9 +6362,85 @@ window.openSpoolLogsModal = async (spoolId) => {
 };
 
 window.archiveSpool = async (spoolId) => {
-  if (!confirm(isPlLang() ? "Zarchiwizować szpulę?" : "Archive this spool?")) return;
+  const pl = isPlLang();
+  if (!confirm(pl ? "Zarchiwizować szpulę?" : "Archive this spool?")) return;
+  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  const hadSlots = Boolean(sp && (sp.assigned_slots || []).length);
   await api(`/api/spools/${spoolId}`, { method: "DELETE" });
   loadDashboard();
+  const name = sp ? `${sp.brand} ${sp.material} ${sp.color_name || ""}`.trim() : `#${spoolId}`;
+  const el = toast(pl ? `Zarchiwizowano: ${name}` : `Archived: ${name}`);
+  if (el) {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "btn btn-secondary btn-sm";
+    undo.style.marginLeft = "10px";
+    undo.textContent = pl ? "Cofnij" : "Undo";
+    undo.addEventListener("click", async () => {
+      undo.disabled = true;
+      await window.restoreSpool(spoolId, hadSlots);
+      el.remove();
+    });
+    el.appendChild(undo);
+  }
+};
+
+window.restoreSpool = async (spoolId, hadSlots = false) => {
+  const pl = isPlLang();
+  try {
+    await api(`/api/spools/${spoolId}`, { method: "PATCH", body: JSON.stringify({ archived: 0 }) });
+    state._archivedCache = (state._archivedCache || []).filter((s) => s.id !== spoolId);
+    toast(
+      hadSlots
+        ? (pl ? "Przywrócono szpulę. Przypisz ją ponownie do slotu AMS." : "Spool restored. Assign it to its AMS slot again.")
+        : (pl ? "Przywrócono szpulę do magazynu." : "Spool restored to inventory.")
+    );
+    loadDashboard();
+  } catch (err) {
+    toast(err.message || "Restore error", "error");
+  }
+};
+
+window.duplicateSpool = async (spoolId) => {
+  const pool = [...(state.dashboard?.spools || []), ...(state._archivedCache || [])];
+  const sp = pool.find((s) => s.id === spoolId);
+  if (!sp) return;
+  await openNewSpoolModal();
+  const pl = isPlLang();
+  $("#modal-spool-title").textContent = pl ? "Nowa szpula (kopia ustawień)" : "New Spool (copied settings)";
+  // Same filament, fresh roll: copy identity, price & calibration, but start full and without RFID / notes.
+  syncSpoolHiddenFields({
+    ean_barcode: sp.ean_barcode || "",
+    nozzle_temp_min: sp.nozzle_temp_min ?? "",
+    nozzle_temp_max: sp.nozzle_temp_max ?? "",
+    diameter_mm: sp.diameter_mm ?? "",
+  });
+  $("#spool-brand").value = sp.brand || "";
+  setSpoolMaterialSafe(sp.material, sp.subtype || "");
+  $("#spool-color-name").value = sp.color_name || "";
+  $("#spool-color-hex").value = sp.hex || "#00AE42";
+  const lw = Number(sp.label_weight) > 0 ? Number(sp.label_weight) : 1000;
+  $("#spool-label-weight").value = lw;
+  $("#spool-remaining").value = lw;
+  $("#spool-core-weight").value = sp.core_weight ?? 250;
+  $("#spool-cost").value = sp.cost_per_kg ?? "";
+  $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
+  $("#spool-pa-k").value = sp.pa_k ?? "";
+  $("#spool-nozzle-temp").value = (sp.nozzle_temp ?? sp.nozzle_temp_opt) ?? "";
+  $("#spool-bed-temp").value = (sp.bed_temp ?? sp.bed_temp_opt) ?? "";
+  const calDet = $("#spool-cal-details");
+  if (calDet) calDet.open = Boolean(sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null);
+  $("#spool-notes").value = "";
+};
+
+window.clearSpoolFilters = () => {
+  const v = getSpoolView();
+  v.q = "";
+  v.filter = "all";
+  saveSpoolView();
+  const inp = $("#spools-search");
+  if (inp) inp.value = "";
+  rerenderSpoolsFromCache();
 };
 
 window.removePrint = async (printId) => {
@@ -6693,6 +7020,22 @@ document.addEventListener("DOMContentLoaded", () => {
       if (openModals.length) {
         const topModal = openModals[openModals.length - 1];
         if (topModal.id) closeModal(topModal.id);
+      }
+      return;
+    }
+    // "/" focuses the search box of the current tab (like GitHub / Gmail), unless the user is already typing.
+    if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      const t = ev.target;
+      const typing = t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+      if (!typing && !$$(".modal-backdrop:not(.hidden)").length) {
+        const activeTab = $(".nav-tab.active")?.dataset?.tab || "";
+        const target = { spools: "#spools-search", prints: "#prints-search", models: "#inp-model-query" }[activeTab];
+        const inp = target ? $(target) : null;
+        if (inp) {
+          ev.preventDefault();
+          inp.focus();
+          inp.select();
+        }
       }
       return;
     }
