@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Backend syntax, SQLite init, English default & v8.3.3 smoke check
+      - name: Backend syntax, SQLite init, English default & v8.3.4 smoke check
         env:
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_ci_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_ci_data
@@ -55,7 +55,7 @@ jobs:
           async def main():
               await init_db()
               assert app.title == "SpoolPilot", f"Unexpected title: {app.title}"
-              assert app.version == "8.3.3", f"Unexpected version: {app.version}"
+              assert app.version == "8.3.4", f"Unexpected version: {app.version}"
               conn = await get_db()
               try:
                   st = await get_all_settings(conn)
@@ -66,7 +66,7 @@ jobs:
               assert len(EXPANDED_BLUEPRINTS) >= 85
               snap = build_offline_curated_recommendations(spools=[], prints=[], orders=[], motogodziny=12.5, lang="en")
               assert snap["gamification"]["level"] >= 1
-              print("CI v8.3.3 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
+              print("CI v8.3.4 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
 
           asyncio.run(main())
           EOF
