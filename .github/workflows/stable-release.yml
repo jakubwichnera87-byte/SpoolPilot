@@ -38,6 +38,14 @@ jobs:
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "Resolved Stable Release: tag=${TAG}, version=${VER}"
 
+      - name: Release tag must match VERSION (single source of truth)
+        run: |
+          WANT="v$(tr -d '[:space:]' < VERSION)"
+          if [ "${{ steps.meta.outputs.tag }}" != "$WANT" ]; then
+            echo "::error::Tag ${{ steps.meta.outputs.tag }} does not match VERSION ($WANT). Run: python scripts/bump_version.py <x.y.z>"
+            exit 1
+          fi
+
       - name: Security Gate — Verify zero tracked secrets, DBs, keystores, or agent metadata
         run: |
           set -e
