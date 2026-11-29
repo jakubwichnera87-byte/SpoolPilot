@@ -51,3 +51,95 @@ def test_moonraker_startup_is_not_a_print() -> None:
     from backend.drivers.moonraker_driver import MOONRAKER_STATE_MAP
 
     assert MOONRAKER_STATE_MAP["startup"] == "IDLE"
+
+
+# --- logic: print deletion ----------------------------------------------------------------------------------------
+
+import sqlite3  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture()
+def isolated_client(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import main as main_mod
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("APPDATA", str(fake_home / "AppData" / "Roaming"))
+    main_mod.DEFAULT_BAMBUDDY_DATA_DIR = tmp_path / "_no_bambuddy"
+    with TestClient(main_mod.app) as client:
+        yield client, main_mod
+
+
+def _insert_print(status: str = "completed", subtask_id: str = "", cloud_task_id: str | None = None) -> int:
+    from backend.db import get_db_path
+
+    con = sqlite3.connect(str(get_db_path()))
+    try:
+        cur = con.execute(
+            "INSERT INTO prints (title, status, subtask_id, cloud_task_id, filament_grams) VALUES (?, ?, ?, ?, 10)",
+            ("Benchy", status, subtask_id, cloud_task_id),
+        )
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def _tombstones() -> set[str]:
+    from backend.db import get_db_path
+
+    con = sqlite3.connect(str(get_db_path()))
+    try:
+        return {r[0] for r in con.execute("SELECT cloud_task_id FROM deleted_cloud_tasks")}
+    finally:
+        con.close()
+
+
+def test_deleting_lan_print_tombstones_its_subtask_id(isolated_client) -> None:
+    client, _ = isolated_client
+    pid = _insert_print(subtask_id="987654321")
+    assert client.delete(f"/api/prints/{pid}").status_code == 200
+    assert "987654321" in _tombstones()
+    pid0 = _insert_print(subtask_id="0")
+    client.delete(f"/api/prints/{pid0}")
+    assert "0" not in _tombstones()
+
+
+def test_deleting_the_running_print_is_refused(isolated_client) -> None:
+    client, main_mod = isolated_client
+    from backend.printer_hub import ActivePrintSession
+
+    pid = _insert_print(status="printing", subtask_id="111")
+    prev = main_mod.hub._active_session
+    main_mod.hub._active_session = ActivePrintSession(print_db_id=pid)
+    try:
+        assert client.delete(f"/api/prints/{pid}").status_code == 409
+    finally:
+        main_mod.hub._active_session = prev
+    assert client.delete(f"/api/prints/{pid}").status_code == 200
+
+
+def test_deleting_print_removes_only_its_own_files(isolated_client, tmp_path) -> None:
+    client, _ = isolated_client
+    from backend.db import get_data_dir
+
+    pid = _insert_print()
+    dd = get_data_dir()
+    for sub in ("archives", "photos", "thumbnails"):
+        (dd / sub).mkdir(parents=True, exist_ok=True)
+    own = [dd / "archives" / f"print_{pid}.gcode.3mf", dd / "photos" / f"finish_{pid}_20261129_120000.jpg", dd / "thumbnails" / f"lan_{pid}.png"]
+    other = [dd / "photos" / f"finish_{pid + 1}_20261129_120000.jpg", dd / "archives" / f"print_{pid}0.gcode.3mf"]
+    for f in own + other:
+        f.write_bytes(b"x")
+    assert client.delete(f"/api/prints/{pid}").status_code == 200
+    assert not any(f.exists() for f in own)
+    assert all(f.exists() for f in other)

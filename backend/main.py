@@ -3440,8 +3440,9 @@ async def assign_slot(payload: SlotAssignRequest):
         await conn.commit()
     finally:
         await conn.close()
-    if is_ext_slot:
-        await hub.reload_active_printer_meta()
+    # Always reload: moving the spool OUT of the external holder (into an AMS slot) also clears
+    # printers.mounted_spool_id, and the hub's cached mounted spool would otherwise keep pointing at it.
+    await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
     return {"ok": True}
 
@@ -3829,17 +3830,60 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
         await conn.close()
 
 
+def _remove_print_owned_files(print_id: int, archive_path: str | None) -> None:
+    """Delete files SpoolPilot created for exactly this print (archived .gcode.3mf, finish photos, LAN thumbnail).
+
+    Only files inside SpoolPilot's own data folders and named after this print id are touched; an archive path that
+    points elsewhere (e.g. imported from Bambuddy) is left alone.
+    """
+    try:
+        data_dir = get_data_dir().resolve()
+        arch_root = (data_dir / "archives").resolve()
+        cands = [arch_root / f"print_{print_id}.gcode.3mf", data_dir / "thumbnails" / f"lan_{print_id}.png"]
+        if archive_path:
+            ap = Path(str(archive_path))
+            try:
+                if arch_root in ap.resolve().parents:
+                    cands.append(ap)
+            except (OSError, RuntimeError):
+                pass
+        cands.extend((data_dir / "photos").glob(f"finish_{print_id}_*.jpg"))
+        for fp in cands:
+            try:
+                fp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception as exc:  # cleanup must never fail the delete itself
+        logger.debug("Print file cleanup failed for #%s: %s", print_id, exc)
+
+
 @app.delete("/api/prints/{print_id}")
 async def delete_print(print_id: int, restore_grams: bool = False):
     conn = await get_db()
     try:
-        cur_ct = await conn.execute("SELECT cloud_task_id FROM prints WHERE id = ?", (print_id,))
+        cur_ct = await conn.execute(
+            "SELECT cloud_task_id, subtask_id, status, archive_3mf_path FROM prints WHERE id = ?", (print_id,)
+        )
         row_ct = await cur_ct.fetchone()
-        if row_ct and row_ct["cloud_task_id"] and str(row_ct["cloud_task_id"]).strip():
-            await conn.execute(
-                "INSERT OR REPLACE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)",
-                (str(row_ct["cloud_task_id"]).strip(),),
+        sess = getattr(hub, "_active_session", None)
+        if (
+            row_ct
+            and str(row_ct["status"] or "") == "printing"
+            and sess is not None
+            and not getattr(sess, "finalized", True)
+            and int(getattr(sess, "print_db_id", 0) or 0) == int(print_id)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This print is still running. Delete it after it finishes, otherwise its filament usage is lost.",
             )
+        # Tombstone every id the Bambu Cloud sync can match on. A LAN-recorded print carries the cloud task id in
+        # subtask_id before it gets linked (cloud_task_id), so deleting it early let the next cloud sync re-import
+        # the same job as a new print and deduct its grams a second time.
+        for tomb in (row_ct["cloud_task_id"], row_ct["subtask_id"]) if row_ct else ():
+            tomb_s = str(tomb or "").strip()
+            if tomb_s and tomb_s != "0":
+                await conn.execute("INSERT OR REPLACE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)", (tomb_s,))
         if restore_grams:
             cur = await conn.execute("SELECT spool_id, grams_used FROM spool_usage_logs WHERE print_id = ?", (print_id,))
             for r in await cur.fetchall():
@@ -3850,6 +3894,7 @@ async def delete_print(print_id: int, restore_grams: bool = False):
             await conn.execute("DELETE FROM spool_usage_logs WHERE print_id = ?", (print_id,))
         await conn.execute("DELETE FROM prints WHERE id = ?", (print_id,))
         await conn.commit()
+        _remove_print_owned_files(int(print_id), row_ct["archive_3mf_path"] if row_ct else None)
         await hub.broadcast("refresh")
         return {"ok": True}
     finally:
