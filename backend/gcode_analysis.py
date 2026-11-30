@@ -1,0 +1,330 @@
+"""One-pass analysis of a sliced Bambu Studio / Orca G-code inside a .gcode.3mf.
+
+Everything that needs "how much of which filament is used where" reads it from here:
+  * partial (failed / cancelled) prints and skipped objects -> counted millimetres up to a layer
+  * splitting a filament between two spools (spool swapped mid-print, AMS backup switch)
+  * live "used so far", time until a layer, colour-change countdown
+  * purge / prime-tower waste, per-object usage, the print settings snapshot
+
+Formats verified on a real A1 mini file (Bambu Studio 02.09): "; CHANGE_LAYER" + "M73 L<n>" layers,
+"M73 P.. R.." minutes left, T<n> tools (T255 / T1000+ are pseudo-tools), "; FLUSH_START/END",
+"; FilamentChangeGCodeStart/End", "; FEATURE: Prime tower" / "; WIPE_TOWER_START/END",
+"; start printing object, unique label id: N" / "; stop printing object, ...".
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# Slicer settings worth keeping with each print (config block keys).
+SETTINGS_KEYS = (
+    "print_settings_id",
+    "printer_settings_id",
+    "filament_settings_id",
+    "filament_ids",
+    "filament_type",
+    "filament_colour",
+    "layer_height",
+    "initial_layer_print_height",
+    "wall_loops",
+    "top_shell_layers",
+    "bottom_shell_layers",
+    "sparse_infill_density",
+    "sparse_infill_pattern",
+    "enable_support",
+    "support_type",
+    "enable_prime_tower",
+    "brim_type",
+    "curr_bed_type",
+    "nozzle_diameter",
+    "nozzle_temperature",
+    "hot_plate_temp",
+    "textured_plate_temp",
+    "filament_flow_ratio",
+    "pressure_advance",
+    "outer_wall_speed",
+    "seam_position",
+    "ironing_type",
+    "print_sequence",
+    "spiral_mode",
+    "timelapse_type",
+)
+
+_LAYER_NUM_RE = re.compile(r";\s*layer\s+num/total_layer_num:\s*(\d+)")
+_M73_R_RE = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
+_M73_L_RE = re.compile(r"^M73\s+L(\d+)")
+_OBJ_START_RE = re.compile(r"start printing object, unique label id:\s*(\d+)")
+_CFG_RE = re.compile(r"^;\s*([a-z0-9_]+)\s*=\s*(.*)$")
+
+
+def _add(d: dict[int, dict[int, float]], layer: int, tool: int, mm: float) -> None:
+    row = d.setdefault(layer, {})
+    row[tool] = row.get(tool, 0.0) + mm
+
+
+@dataclass
+class GcodeAnalysis:
+    total_layers: int = 0
+    # layer -> tool -> extruded mm (everything: model, purge, tower)
+    mm_layer_tool: dict[int, dict[int, float]] = field(default_factory=dict)
+    # layer -> tool -> mm spent on purge / flush / prime tower (subset of the above)
+    waste_layer_tool: dict[int, dict[int, float]] = field(default_factory=dict)
+    # object id -> layer -> tool -> mm (model only)
+    obj_layer_tool: dict[int, dict[int, dict[int, float]]] = field(default_factory=dict)
+    layer_remaining_min: dict[int, int] = field(default_factory=dict)
+    color_changes: list[dict[str, int]] = field(default_factory=list)
+    settings: dict[str, str] = field(default_factory=dict)
+    filament_ids: list[str] = field(default_factory=list)
+    objects: dict[int, str] = field(default_factory=dict)
+
+    # --- queries ------------------------------------------------------------------------------------------------
+    def tool_total_mm(self, tool: int) -> float:
+        return sum(row.get(tool, 0.0) for row in self.mm_layer_tool.values())
+
+    def tools(self) -> list[int]:
+        return sorted({t for row in self.mm_layer_tool.values() for t in row})
+
+    def counted_mm(self, tool: int, stop_layer: int | None = None, skipped: dict[int, int] | None = None) -> float:
+        """Millimetres of `tool` actually extruded up to and including `stop_layer` (None = whole print), minus the
+        parts of skipped objects printed after the layer they were skipped at."""
+        total = 0.0
+        for layer, row in self.mm_layer_tool.items():
+            if stop_layer is None or layer <= stop_layer:
+                total += row.get(tool, 0.0)
+        for obj_id, skip_layer in (skipped or {}).items():
+            for layer, row in (self.obj_layer_tool.get(int(obj_id)) or {}).items():
+                if layer > int(skip_layer) and (stop_layer is None or layer <= stop_layer):
+                    total -= row.get(tool, 0.0)
+        return max(0.0, total)
+
+    def mm_in_layers(self, tool: int, after_layer: int, up_to_layer: int | None) -> float:
+        """mm of `tool` in layers (after_layer, up_to_layer]."""
+        return sum(
+            row.get(tool, 0.0)
+            for layer, row in self.mm_layer_tool.items()
+            if layer > after_layer and (up_to_layer is None or layer <= up_to_layer)
+        )
+
+    def waste_mm(self, tool: int, stop_layer: int | None = None) -> float:
+        return sum(
+            row.get(tool, 0.0) for layer, row in self.waste_layer_tool.items() if stop_layer is None or layer <= stop_layer
+        )
+
+    def minutes_until_layer(self, layer: int, printer_remaining_min: int) -> int | None:
+        r = self.layer_remaining_min.get(int(layer))
+        if r is None or printer_remaining_min <= 0:
+            return None
+        return max(0, int(printer_remaining_min) - int(r))
+
+    def object_mm(self, obj_id: int, tool: int | None = None) -> float:
+        rows = self.obj_layer_tool.get(int(obj_id)) or {}
+        return sum((row.get(tool, 0.0) if tool is not None else sum(row.values())) for row in rows.values())
+
+
+def _read_slice_info_objects(zf: zipfile.ZipFile, plate_index: int) -> dict[int, str]:
+    out: dict[int, str] = {}
+    try:
+        if "Metadata/slice_info.config" not in zf.namelist():
+            return out
+        root = ET.fromstring(zf.read("Metadata/slice_info.config"))
+        for plate in root.findall("plate"):
+            idx = next((m.get("value") for m in plate.findall("metadata") if m.get("key") == "index"), None)
+            if idx is not None and str(idx) != str(plate_index):
+                continue
+            for obj in plate.findall("object"):
+                try:
+                    out[int(obj.get("identify_id") or 0)] = str(obj.get("name") or "").strip()
+                except ValueError:
+                    continue
+    except Exception as exc:  # optional metadata
+        logger.debug("slice_info objects unavailable: %s", exc)
+    return out
+
+
+def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> GcodeAnalysis | None:
+    """Parse the plate's G-code once. Returns None when the file has no G-code (unsliced project)."""
+    out = GcodeAnalysis()
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            gcodes = [n for n in zf.namelist() if n.endswith(".gcode")]
+            if not gcodes:
+                return None
+            p_idx = plate_index or 1
+            wanted = f"Metadata/plate_{p_idx}.gcode"
+            entry = wanted if wanted in gcodes else sorted(gcodes)[0]
+            m_idx = re.search(r"plate_(\d+)\.gcode$", entry)
+            out.objects = _read_slice_info_objects(zf, int(m_idx.group(1)) if m_idx else p_idx)
+
+            layer = 0
+            tool: int | None = None
+            rel_e = True
+            last_e = 0.0
+            last_r = -1
+            in_flush = False
+            in_change = False
+            in_tower = False
+            in_config = False
+            cur_obj: int | None = None
+            with zf.open(entry) as fh:
+                for raw in fh:
+                    line = raw.decode("utf-8", errors="ignore").strip()
+                    if not line:
+                        continue
+                    if line[0] == ";":
+                        if in_config:
+                            if "CONFIG_BLOCK_END" in line:
+                                in_config = False
+                                continue
+                            m = _CFG_RE.match(line)
+                            if m and m.group(1) in SETTINGS_KEYS:
+                                out.settings[m.group(1)] = m.group(2).strip()[:400]
+                            continue
+                        if "CONFIG_BLOCK_START" in line:
+                            in_config = True
+                            continue
+                        m = _LAYER_NUM_RE.search(line)
+                        if m:
+                            layer = int(m.group(1))
+                        elif line.startswith(("; CHANGE_LAYER", "; LAYER_CHANGE")):
+                            layer += 1
+                        elif line.startswith("; FLUSH_START"):
+                            in_flush = True
+                        elif line.startswith("; FLUSH_END"):
+                            in_flush = False
+                        elif line.startswith("; FilamentChangeGCodeStart"):
+                            in_change = True
+                        elif line.startswith("; FilamentChangeGCodeEnd"):
+                            in_change = False
+                        elif line.startswith("; WIPE_TOWER_START"):
+                            in_tower = True
+                        elif line.startswith("; WIPE_TOWER_END"):
+                            in_tower = False
+                        elif line.startswith("; FEATURE:"):
+                            in_tower = "prime tower" in line.lower() or "wipe tower" in line.lower()
+                        elif "start printing object" in line:
+                            mo = _OBJ_START_RE.search(line)
+                            cur_obj = int(mo.group(1)) if mo else None
+                        elif "stop printing object" in line:
+                            cur_obj = None
+                        continue
+                    code = line.split(";", 1)[0].strip()
+                    if not code:
+                        continue
+                    c0 = code[0]
+                    if c0 == "M":
+                        if code.startswith("M73 ") or code.startswith("M73\t"):
+                            ml = _M73_L_RE.match(code)
+                            if ml:
+                                layer = int(ml.group(1))
+                                continue
+                            mr = _M73_R_RE.match(code)
+                            if mr:
+                                last_r = int(mr.group(1))
+                                if layer >= 1 and layer not in out.layer_remaining_min:
+                                    out.layer_remaining_min[layer] = last_r
+                        elif code == "M83":
+                            rel_e = True
+                        elif code == "M82":
+                            rel_e = False
+                        continue
+                    if c0 == "T" and 1 < len(code) <= 5 and code[1:].isdigit():
+                        t_idx = int(code[1:])
+                        if t_idx >= 255:
+                            continue
+                        if tool is not None and t_idx != tool and layer >= 1:
+                            out.color_changes.append({"layer": layer, "tool": t_idx, "remaining_min": max(0, last_r)})
+                        tool = t_idx
+                        continue
+                    if c0 == "G":
+                        if code.startswith("G92"):
+                            if "E" in code:
+                                try:
+                                    last_e = float(code.split("E", 1)[1].split()[0])
+                                except (ValueError, IndexError):
+                                    last_e = 0.0
+                            continue
+                        if code[:3] not in ("G0 ", "G1 ", "G2 ", "G3 ") or "E" not in code:
+                            continue
+                        for tok in code.split()[1:]:
+                            if tok[0] == "E":
+                                try:
+                                    ev = float(tok[1:])
+                                except ValueError:
+                                    break
+                                delta = ev if rel_e else (ev - last_e)
+                                if not rel_e:
+                                    last_e = ev
+                                if delta > 0:
+                                    t_use = tool if tool is not None else 0
+                                    _add(out.mm_layer_tool, layer, t_use, delta)
+                                    if in_flush or in_change or in_tower:
+                                        _add(out.waste_layer_tool, layer, t_use, delta)
+                                    elif cur_obj is not None:
+                                        _add(out.obj_layer_tool.setdefault(cur_obj, {}), layer, t_use, delta)
+                                break
+            out.total_layers = max([layer] + list(out.mm_layer_tool.keys()))
+            ids = out.settings.get("filament_ids", "")
+            out.filament_ids = [x.strip() for x in ids.split(";")] if ids else []
+    except Exception as exc:
+        logger.debug("G-code analysis failed for %s: %s", file_path, exc)
+        return None
+    return out
+
+
+def slot_grams_from_analysis(
+    analysis: GcodeAnalysis,
+    slot_used_g: dict[int, float],
+    stop_layer: int | None = None,
+    skipped: dict[int, int] | None = None,
+) -> dict[int, float]:
+    """Grams per 3MF filament slot (1-based): slicer weight x share of that filament's G-code millimetres actually
+    run (up to `stop_layer`, without skipped objects). Never more than the slicer weight."""
+    out: dict[int, float] = {}
+    for sid, used_g in slot_used_g.items():
+        tool = int(sid) - 1
+        tot = analysis.tool_total_mm(tool)
+        if tot <= 0:
+            out[int(sid)] = round(float(used_g), 2) if stop_layer is None and not skipped else 0.0
+            continue
+        share = min(1.0, analysis.counted_mm(tool, stop_layer, skipped) / tot)
+        out[int(sid)] = round(float(used_g) * share, 2)
+    return out
+
+
+def settings_summary(analysis: GcodeAnalysis) -> dict[str, Any]:
+    """Compact, display-friendly copy of the slicer settings."""
+    s = analysis.settings
+
+    def first(key: str) -> str:
+        return str(s.get(key, "")).split(";")[0].split(",")[0].strip().strip('"')
+
+    return {
+        "print_profile": first("print_settings_id"),
+        "printer_profile": first("printer_settings_id"),
+        "filament_profiles": [x.strip().strip('"') for x in s.get("filament_settings_id", "").split(";") if x.strip()],
+        "layer_height": first("layer_height"),
+        "first_layer_height": first("initial_layer_print_height"),
+        "walls": first("wall_loops"),
+        "top_layers": first("top_shell_layers"),
+        "bottom_layers": first("bottom_shell_layers"),
+        "infill": first("sparse_infill_density"),
+        "infill_pattern": first("sparse_infill_pattern"),
+        "supports": (first("support_type") if first("enable_support") == "1" else "off"),
+        "prime_tower": first("enable_prime_tower") == "1",
+        "brim": first("brim_type"),
+        "bed": first("curr_bed_type"),
+        "nozzle": first("nozzle_diameter"),
+        "nozzle_temps": s.get("nozzle_temperature", ""),
+        "seam": first("seam_position"),
+        "ironing": first("ironing_type"),
+        "sequence": first("print_sequence"),
+        "vase": first("spiral_mode") == "1",
+    }

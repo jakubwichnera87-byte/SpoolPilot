@@ -106,6 +106,17 @@
     .handy-hero-btn { width: 100%; min-height: 43px; border-radius: 11px; border: 1px solid rgba(74,222,128,0.65); background: var(--accent); color: #fff; font-weight: 800; font-size: 0.82rem; display: flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; }
     .handy-hero-btn:active { transform: scale(0.985); }
     .live-spool-chip { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-top: 8px; border-radius: 10px; background: rgba(0,174,66,0.1); border: 1px solid rgba(74,222,128,0.35); font-size: 0.76rem; line-height: 1.3; }
+    .cc-card { margin-top: 8px; padding: 9px 10px; border-radius: 10px; background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.35); font-size: 0.76rem; line-height: 1.35; }
+    .cc-next { display: flex; align-items: center; gap: 8px; }
+    .cc-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid rgba(255,255,255,0.5); }
+    .cc-bar { position: relative; height: 12px; margin: 9px 0 4px; border-radius: 6px; background: rgba(255,255,255,0.08); overflow: hidden; }
+    .cc-bar-done { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(74,222,128,0.28); }
+    .cc-mark { position: absolute; top: 1px; bottom: 1px; width: 3px; margin-left: -1px; border-radius: 2px; }
+    .cc-mark.done { opacity: 0.35; }
+    .cc-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; }
+    .cc-axis { display: flex; justify-content: space-between; font-size: 0.66rem; color: var(--muted, #94a3b8); }
+    .cc-list { margin-top: 6px; display: grid; gap: 3px; }
+    .cc-row { display: flex; align-items: center; gap: 6px; font-size: 0.72rem; }
     .live-temps-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .temp-pill-ro { flex: 1; min-width: 96px; background: var(--elev); border-radius: 9px; padding: 6px 8px; font-size: 0.74rem; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
     .onboard-mob-card { background: rgba(0,174,66,0.08); border: 1px solid rgba(74,222,128,0.5); border-radius: 14px; padding: 13px; margin-bottom: 10px; }
@@ -242,6 +253,9 @@
 
       <!-- EXACT ACTIVE SPOOL & GRAMS DEDUCTION CHIP -->
       <div id="mob-active-spool-chip" class="live-spool-chip hidden"></div>
+
+      <!-- COLOUR CHANGES ACROSS THE WHOLE PRINT (next one: in how long, at what time, to which slot) -->
+      <div id="mob-color-timeline" class="cc-card hidden"></div>
 
       <!-- PEI COOLDOWN BOX (WHEN FINISH & BED WARM) -->
       <div id="pr-finish-cool-box" class="finish-cool-box hidden">
@@ -1147,6 +1161,7 @@
         </label>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_gamif_on">Enable gamification (RPG, ranks, challenges &amp; +XP badges)</span><input type="checkbox" id="st-gamif-on" checked /></label>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_haptic">Haptic vibration on actions &amp; NFC scan</span><input type="checkbox" id="st-haptic" /></label>
+        <label class="chk-row" style="background:var(--card)"><span><span data-i18n="lbl_bg_watch">Watch the printer with the app closed</span><br><small class="muted" data-i18n="lbl_bg_watch_hint" style="font-size:0.68rem;opacity:.75">Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert.</small></span><input type="checkbox" id="st-bg-watch" checked /></label>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_studio_sync">Auto-Sync spools to Desktop Slicers on PC</span><input type="checkbox" id="st-studio-sync" /></label>
         <div class="row" style="margin:6px 0 4px;gap:6px">
           <select id="st-pref-slicer" class="inp" style="margin:0;flex:1">
@@ -1532,7 +1547,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.10",
+      getAppVersion: () => "8.3.11",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2104,7 +2119,7 @@
         lbl_avg_watts: "Średnia moc drukarki (W)", lbl_depr: "Amortyzacja (za godz.)", lbl_labor: "Robocizna (za godz.)",
         sec_alerts_hdr: "3. Alerty Warsztatowe, Stół PEI, NFC i Automatyzacja", lbl_bed_cool: "Próg zimnego stołu PEI (°C)",
         lbl_low_spool: "Próg końcówki szpuli (g)", lbl_reorder_days: "Dni na dostawę szpuli (wyprzedzenie „Zamów do”)",
-        lbl_gamif_on: "Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)", lbl_haptic: "Wibracje haptyczne przy akcjach i NFC",
+        lbl_gamif_on: "Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)", lbl_haptic: "Wibracje haptyczne przy akcjach i NFC", lbl_bg_watch: "Czuwaj nad drukarką przy zamkniętej apce", lbl_bg_watch_hint: "Cicha, zwinięta notyfikacja — wydruk puszczony z PC/Studio/Handy i tak dostanie pasek postępu i alert o końcu.",
         lbl_studio_sync: "Auto-Sync szpul do Slicerów na PC", btn_export_spools: "Eksportuj szpule",
         adv_ai_sum: "Zaawansowane: AI Spaghetti Guard, Smart-Gniazdko i Dni Suszenia",
         lbl_ai_on: "Strażnik AI kamery aktywny na PC", lbl_ai_pause: "Bezpiecznik Auto-Pauzy po wykryciu spaghetti AI",
@@ -3320,6 +3335,7 @@
         night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.72,
         auto_daily_backup: prevSt.auto_daily_backup ?? true,
         haptic_enabled: prevSt.haptic_enabled ?? true,
+        bg_watch: prevSt.bg_watch ?? true,
         quiet_hours_enabled: prevSt.quiet_hours_enabled ?? false,
         preferred_conn_mode: prevSt.preferred_conn_mode || "auto"
       };
@@ -6133,6 +6149,8 @@
       document.getElementById("st-dry-petg").value = st.dry_days_petg_tpu ?? 14;
       document.getElementById("st-dry-pla").value = st.dry_days_pla ?? 30;
       document.getElementById("st-haptic").checked = st.haptic_enabled !== false;
+      const bgW = document.getElementById("st-bg-watch");
+      if (bgW) bgW.checked = st.bg_watch !== false;
       document.getElementById("st-quiet-night").checked = Boolean(st.quiet_hours_enabled);
       document.getElementById("st-studio-sync").checked = st.studio_inject_ams_spools !== false;
 
@@ -6214,6 +6232,8 @@
       s.dry_days_petg_tpu = Math.max(0, Number(rawDryPetg !== "" ? rawDryPetg : 14));
       s.dry_days_pla = Math.max(0, Number(rawDryPla !== "" ? rawDryPla : 30));
       s.haptic_enabled = document.getElementById("st-haptic").checked;
+      const bgWEl = document.getElementById("st-bg-watch");
+      if (bgWEl) s.bg_watch = Boolean(bgWEl.checked);
       s.quiet_hours_enabled = document.getElementById("st-quiet-night").checked;
       s.studio_inject_ams_spools = document.getElementById("st-studio-sync").checked;
       s.ai_guard_enabled = document.getElementById("st-ai-on").checked;
@@ -6463,6 +6483,76 @@
     }
 
     // --- Read-Only Live Status Bar Renderer ---
+    // ---- Colour-change timeline -------------------------------------------------------------------------
+    // The PC sends the job's whole change schedule (slicer remaining-time mark of every tool change). It is cached
+    // per job, so the phone keeps counting down from the printer's own remaining time even outside Wi-Fi or with
+    // the PC asleep.
+    function mobColorSchedule() {
+      const ncc = store.active_print_filament && store.active_print_filament.next_color_change;
+      const job = String(live.job || "");
+      if (ncc && Array.isArray(ncc.schedule) && ncc.schedule.length) {
+        const pack = { job, schedule: ncc.schedule, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0) };
+        // Kept in the app store: the native notification service reads it too (works with the app closed).
+        const prevKey = store.cc_sched ? JSON.stringify(store.cc_sched) : "";
+        if (job && prevKey !== JSON.stringify(pack)) {
+          store.cc_sched = pack;
+          try { persist(); } catch (_) {}
+        }
+        return pack;
+      }
+      const c = store.cc_sched;
+      if (c && Array.isArray(c.schedule) && job && c.job === job) return c;
+      return null;
+    }
+
+    function mobSlotSpoolName(label) {
+      const m = /^([A-Z])(\d)$/.exec(String(label || ""));
+      if (!m) return "";
+      const ams = m[1].charCodeAt(0) - 65, slot = Number(m[2]) - 1;
+      const sl = (getEffectiveSlots() || []).find(s => Number(s.ams_id) === ams && Number(s.slot_id) === slot);
+      const sp = sl && (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id));
+      return sp ? [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" ") : "";
+    }
+
+    function renderMobColorTimeline(isPrinting) {
+      const el = document.getElementById("mob-color-timeline");
+      if (!el) return;
+      const pack = isPrinting ? mobColorSchedule() : null;
+      const remMin = Number(live.eta || 0);
+      if (!pack || remMin <= 0) { el.classList.add("hidden"); return; }
+      const pl = isMobPl();
+      const layer = Number(live.layer || 0);
+      const sched = pack.schedule.map(c => Object.assign({}, c, {
+        done: Number(c.layer) < layer || Number(c.remaining_min) >= remMin,
+      }));
+      const upcoming = sched.filter(c => !c.done);
+      const total = Math.max(Number(pack.total_min || 0), remMin, ...sched.map(c => Number(c.remaining_min) || 0), 1);
+      const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
+      const fmtIn = (m) => m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+      const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+      const target = (c) => c.slot_label || `F${Number(c.filament || 0)}`;
+      const dot = (c) => `<span class="cc-dot" style="background:${escM(c.color || "#64748b")}"></span>`;
+      let head;
+      if (upcoming.length) {
+        const n = upcoming[0];
+        const mins = Math.max(0, remMin - Number(n.remaining_min));
+        const nm = mobSlotSpoolName(n.slot_label);
+        head = `<div class="cc-next">${dot(n)}<div>🎨 ${pl ? "Zmiana za" : "Change in"} <strong>${fmtIn(mins)}</strong> ${pl ? "o" : "at"} <strong>${clock(mins)}</strong> → <strong>${escM(target(n))}</strong>${nm ? ` ${escM(nm)}` : ""}<br><span style="opacity:.8">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało zmian" : "changes left"}: ${upcoming.length}/${sched.length}</span></div></div>`;
+      } else {
+        head = `<div class="cc-next">🎨 ${pl ? `Wszystkie zmiany koloru za nami (${sched.length}) — do końca jednym kolorem` : `All colour changes done (${sched.length}) — single colour to the end`}</div>`;
+      }
+      const marks = sched.map(c => `<span class="cc-mark${c.done ? " done" : ""}" style="left:${pos(Number(c.remaining_min)).toFixed(2)}%;background:${escM(c.color || "#94a3b8")}"></span>`).join("");
+      const nowPos = pos(remMin);
+      const bar = `<div class="cc-bar"><div class="cc-bar-done" style="width:${nowPos.toFixed(2)}%"></div>${marks}<span class="cc-now" style="left:${nowPos.toFixed(2)}%"></span></div>
+        <div class="cc-axis"><span>${pl ? "start" : "start"}</span><span>${pl ? "teraz" : "now"} ${Math.round(nowPos)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>`;
+      const list = upcoming.slice(0, 4).map(c => {
+        const mins = Math.max(0, remMin - Number(c.remaining_min));
+        return `<div class="cc-row">${dot(c)}<span>${clock(mins)}</span><span style="opacity:.75">(${fmtIn(mins)})</span><span>→ ${escM(target(c))}</span><span style="opacity:.6">${pl ? "w." : "L"}${Number(c.layer)}</span></div>`;
+      }).join("");
+      el.innerHTML = head + bar + (list ? `<div class="cc-list">${list}${upcoming.length > 4 ? `<div class="cc-row" style="opacity:.6">+${upcoming.length - 4} ${pl ? "kolejnych" : "more"}</div>` : ""}</div>` : "");
+      el.classList.remove("hidden");
+    }
+
     function renderLive() {
       const spec = getActivePrinterSpec();
       const pl = isMobPl();
@@ -6605,15 +6695,6 @@
               + (hasStates ? ` (<strong>${g0(af.spool_before_g)} g</strong> — ${pl ? "przed wydrukiem, brak szacunku zużycia" : "before print, no usage estimate"})` : "");
           }
           // "Will this spool last?" (PC sends shortfall_g; the standalone phone path computes it the same way)
-          const ncc = af.next_color_change;
-          if (ncc && ncc.minutes !== null && ncc.minutes !== undefined) {
-            const mins = Number(ncc.minutes);
-            const when = mins < 1 ? (pl ? "teraz" : "now") : mins < 60 ? `~${mins} min` : `~${Math.floor(mins / 60)} h ${mins % 60} min`;
-            const target = ncc.slot_label ? String(ncc.slot_label).replace(/[^A-Za-z0-9]/g, "") : `F${Number(ncc.filament || 0)}`;
-            line += pl
-              ? `<br>🎨 Zmiana koloru ${when} → ${target} • zostało ${Number(ncc.remaining_changes || 0)}`
-              : `<br>🎨 Colour change ${when} → ${target} • ${Number(ncc.remaining_changes || 0)} left`;
-          }
           const shortG = Math.round(
             af.shortfall_g !== undefined && af.shortfall_g !== null
               ? Number(af.shortfall_g || 0)
@@ -6639,6 +6720,7 @@
           spoolChip.classList.add("hidden");
         }
       }
+      try { renderMobColorTimeline(isPrinting); } catch (e) { console.warn("colour timeline", e); }
 
       // Compact Read-Only Temperatures Strip
       const showDual = Boolean(spec.dual_nozzle || (live.noz2 !== null && live.noz2 !== undefined));
@@ -10270,7 +10352,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.10";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.11";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

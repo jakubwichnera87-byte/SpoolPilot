@@ -184,6 +184,69 @@ function trDryingLabel(dr) {
   return _t("dry.state_dry", "Dry");
 }
 
+// Whole-print colour-change timeline under the live spool chip: markers for every change, "now" line, and the
+// next few changes with clock times.
+function renderColorTimeline(anchor, ncc, remMin, layer) {
+  let el = document.getElementById("live-cc-timeline");
+  const sched = ncc && Array.isArray(ncc.schedule) ? ncc.schedule : [];
+  if (!anchor || !sched.length || remMin <= 0) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "live-cc-timeline";
+    el.style.cssText = "margin-top:6px;padding:7px 10px;border-radius:10px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.3);font-size:0.76rem";
+    anchor.insertAdjacentElement("afterend", el);
+  }
+  const pl = isPlLang();
+  const items = sched.map((c) => ({ ...c, done: Number(c.layer) < layer || Number(c.remaining_min) >= remMin }));
+  const upcoming = items.filter((c) => !c.done);
+  const total = Math.max(Number(ncc.total_min || 0), remMin, ...items.map((c) => Number(c.remaining_min) || 0), 1);
+  const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
+  const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+  const fmtIn = (m) => (m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
+  const marks = items
+    .map((c) => `<span title="${esc(`${pl ? "Warstwa" : "Layer"} ${c.layer} → ${c.slot_label || "F" + c.filament}`)}" style="position:absolute;top:1px;bottom:1px;width:3px;margin-left:-1px;border-radius:2px;left:${pos(Number(c.remaining_min)).toFixed(2)}%;background:${esc(c.color || "#94a3b8")};opacity:${c.done ? 0.35 : 1}"></span>`)
+    .join("");
+  const nowP = pos(remMin);
+  const rows = upcoming
+    .slice(0, 5)
+    .map((c) => {
+      const m = Math.max(0, remMin - Number(c.remaining_min));
+      return `<span style="white-space:nowrap;margin-right:10px"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(c.color || "#64748b")};vertical-align:middle"></span> <strong>${clock(m)}</strong> <span class="muted-line" style="display:inline">(${fmtIn(m)})</span> → ${esc(c.slot_label || "F" + c.filament)}</span>`;
+    })
+    .join("");
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;gap:8px"><strong>🎨 ${pl ? "Zmiany koloru w całym wydruku" : "Colour changes across the print"}</strong><span class="muted-line" style="display:inline">${pl ? "zostało" : "left"} ${upcoming.length}/${items.length} • ${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>
+    <div style="position:relative;height:12px;margin:7px 0 5px;border-radius:6px;background:rgba(255,255,255,0.08);overflow:hidden">
+      <div style="position:absolute;left:0;top:0;bottom:0;width:${nowP.toFixed(2)}%;background:rgba(74,222,128,0.25)"></div>${marks}
+      <span style="position:absolute;top:0;bottom:0;width:2px;background:#fff;left:${nowP.toFixed(2)}%"></span>
+    </div>
+    <div>${rows || (pl ? "Wszystkie zmiany za nami — do końca jednym kolorem." : "All changes done — single colour to the end.")}${upcoming.length > 5 ? ` <span class="muted-line" style="display:inline">+${upcoming.length - 5}</span>` : ""}</div>`;
+}
+
+// "dried 3 days ago" / "never dried" for slot and spool cards (moisture state alone said nothing about when).
+function dryAgoText(dr) {
+  const pl = isPlLang();
+  if (!dr || !dr.last_dried_at) return pl ? "nie suszona" : "never dried";
+  const raw = String(dr.last_dried_at);
+  const iso = raw.includes("T") ? raw : raw.replace(" ", "T") + "Z"; // same rule as fmtDate
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "";
+  const days = Math.floor((Date.now() - t) / 86400000);
+  if (days <= 0) return pl ? "suszona dziś" : "dried today";
+  if (days === 1) return pl ? "suszona wczoraj" : "dried yesterday";
+  return pl ? `suszona ${days} dni temu` : `dried ${days} days ago`;
+}
+
+function dryPillTitle(dr) {
+  const pl = isPlLang();
+  if (!dr || !dr.last_dried_at) return pl ? "Stan wilgotności. Brak zapisanego suszenia." : "Moisture state. No drying recorded.";
+  const extra = `${dr.last_dried_hours ? ` ${dr.last_dried_hours}h` : ""}${dr.last_dried_temp ? ` @ ${dr.last_dried_temp}°C` : ""}`;
+  return `${pl ? "Stan wilgotności. Ostatnie suszenie" : "Moisture state. Last dried"}: ${fmtDate(dr.last_dried_at)}${extra}`;
+}
+
 function buildCalibrationSummaryHtml(sp) {
   if (!sp) return "";
   const parts = [];
@@ -1153,6 +1216,7 @@ function renderPrinterLive(pr) {
   if (spoolChip) {
     const pl = isPlLang();
     spoolChip.title = "";
+    if (!fil?.next_color_change) renderColorTimeline(null, null, 0, 0); // drop a stale timeline after the job
     if (!state.dashboard?.has_configured_printer && (!state.dashboard?.printers_list || !state.dashboard.printers_list.length)) {
       spoolChip.innerHTML = pl
         ? `🖨️ Nie podłączono jeszcze drukarki — użyj przewodnika powyżej`
@@ -1185,10 +1249,12 @@ function renderPrinterLive(pr) {
           const swatch = ncc.color ? `<span class="slot-dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(ncc.color)};margin:0 3px;vertical-align:middle"></span>` : "";
           const target = ncc.slot_label ? ` ${esc(ncc.slot_label)}` : ` F${Number(ncc.filament || 0)}`;
           const left = Number(ncc.remaining_changes || 0);
+          const at = new Date(Date.now() + mins * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
           spoolChip.innerHTML += pl
-            ? ` <span class="dry-pill" style="margin-left:6px" title="Warstwa ${Number(ncc.layer || 0)}">🎨 Zmiana koloru ${when} →${swatch}${target} • zostało ${left}</span>`
-            : ` <span class="dry-pill" style="margin-left:6px" title="Layer ${Number(ncc.layer || 0)}">🎨 Colour change ${when} →${swatch}${target} • ${left} left</span>`;
+            ? ` <span class="dry-pill" style="margin-left:6px" title="Warstwa ${Number(ncc.layer || 0)}">🎨 Zmiana koloru ${when} (o ${at}) →${swatch}${target} • zostało ${left}</span>`
+            : ` <span class="dry-pill" style="margin-left:6px" title="Layer ${Number(ncc.layer || 0)}">🎨 Colour change ${when} (at ${at}) →${swatch}${target} • ${left} left</span>`;
         }
+        renderColorTimeline(spoolChip, ncc, Number(pr.remaining_minutes || 0), Number(pr.current_layer || 0));
         const shortG = Math.round(Number(fil.shortfall_g || 0));
         if (shortG > 0) {
           spoolChip.innerHTML += pl
@@ -1558,7 +1624,7 @@ function renderSingleSlotCard(slot) {
         </div>
         <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
       </div>
-      <div class="dry-pill ${esc(mState)}"${dryAttr}>${mState === "wet" ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}</div>
+      <div class="dry-pill ${esc(mState)}"${dryAttr} title="${esc(dryPillTitle(dr))}">${mState === "wet" ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}${mState === "drying" ? "" : ` <span style="opacity:.75;font-weight:400">• ${esc(dryAgoText(dr))}</span>`}</div>
       <div class="slot-actions">
         <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
@@ -1696,7 +1762,7 @@ function renderMountedSingleSpoolHeroHtml(slots, printerCfg) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <strong style="font-size:0.96rem">${esc(mountedSpool.brand)} • ${esc(mountedSpool.material)} ${esc(mountedSpool.subtype || "")}</strong>
             <span class="slot-tag rfid">${esc(_t("mount.mounted_badge", "⚡ Currently Mounted"))}</span>
-            <span class="dry-pill ${esc(mState)}"${dryAttr}>${mState === "wet" ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}</span>
+            <span class="dry-pill ${esc(mState)}"${dryAttr} title="${esc(dryPillTitle(dr))}">${mState === "wet" ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}${mState === "drying" ? "" : ` • ${esc(dryAgoText(dr))}`}</span>
           </div>
           <div class="muted-line">${esc(mountedSpool.color_name || mountedSpool.hex)} • <strong>${Number(mountedSpool.remaining_g || 0).toFixed(1)} g</strong> / ${Number(mountedSpool.label_weight || 1000).toFixed(0)} g (${Number(mountedSpool.pct_left || 0).toFixed(0)}%)</div>
           <div class="mini-bar" style="margin-top:6px"><div class="mini-bar-fill ${barCls}" style="width:${mountedSpool.pct_left || 0}%"></div></div>
@@ -2594,7 +2660,7 @@ function renderSpoolsInventory(allSpools) {
       const dryDetails = isDrying
         ? `${dr.drying_target_temp || dr.recommended_temp_c}°C`
         : dr.last_dried_at
-        ? `${fmtDate(dr.last_dried_at)} (${dr.last_dried_hours ?? "?"}h${dr.last_dried_temp ? ` @ ${dr.last_dried_temp}°C` : ""})`
+        ? `${pl ? "Ostatnio suszona" : "Last dried"}: ${fmtDate(dr.last_dried_at)} (${dr.last_dried_hours ?? "?"}h${dr.last_dried_temp ? ` @ ${dr.last_dried_temp}°C` : ""}) • ${dryAgoText(dr)}`
         : `${dr.recommended_temp_c || 55}°C / ${dr.recommended_hours || 6} ${_t("unit.hours_short")}`;
       const calHtml = buildCalibrationSummaryHtml(sp);
 
@@ -5713,7 +5779,8 @@ async function loadPrints() {
               ${p.has_3mf ? `<a href="/api/prints/${Number(p.id)}/download-3mf" class="mw-link">📥 .3mf</a>` : ""}
             </div>
             <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
-            ${bdHtml ? `<div class="breakdown-chips">${bdHtml}</div>` : ""}
+            ${bdHtml || Number(p.purge_grams) > 0 ? `<div class="breakdown-chips">${bdHtml}${Number(p.purge_grams) > 0 ? `<span class="bd-chip" title="${isPlLang() ? "Płukanie przy zmianie koloru + wieża czyszcząca (wliczone w sumę)" : "Colour-change purge + prime tower (included in the total)"}">♻️ ${isPlLang() ? "odpad" : "waste"} ${Number(p.purge_grams).toFixed(1)} g</span>` : ""}</div>` : ""}
+            ${printDetailsHtml(p)}
             ${(p.status === "cancelled" || p.status === "failed" || p.status === "completed") && !p.grams_deducted ? `
               <div class="quick-deduct-pill">
                 <span>⚖️ ${esc(_t("prints.quick_deduct_q", "How much printed?"))} ${p.planned_grams > 0 ? `(${Number(p.planned_grams).toFixed(0)} g)` : ""}</span>
@@ -5736,6 +5803,37 @@ async function loadPrints() {
         </div>`;
     })
     .join("");
+}
+
+// Slicer settings + objects of a print (from its G-code), collapsed under "⚙️".
+function printDetailsHtml(p) {
+  const st = p.settings;
+  const objs = Array.isArray(p.objects) ? p.objects : [];
+  if (!st && !objs.length) return "";
+  const pl = isPlLang();
+  const rows = [];
+  if (st) {
+    const add = (lbl, val) => {
+      if (val !== undefined && val !== null && String(val) !== "") rows.push(`<span><span class="muted-line">${esc(lbl)}:</span> ${esc(String(val))}</span>`);
+    };
+    add(pl ? "Profil" : "Profile", st.print_profile);
+    add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm` : "");
+    add(pl ? "Ścianki" : "Walls", st.walls);
+    add(pl ? "Wypełnienie" : "Infill", st.infill ? `${st.infill} ${st.infill_pattern || ""}`.trim() : "");
+    add(pl ? "Podpory" : "Supports", st.supports === "off" ? (pl ? "brak" : "off") : st.supports);
+    add(pl ? "Stół" : "Bed", st.bed);
+    add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
+    add(pl ? "Temp. dyszy" : "Nozzle temps", st.nozzle_temps);
+    add(pl ? "Szew" : "Seam", st.seam);
+    if (Array.isArray(st.filament_profiles) && st.filament_profiles.length) add(pl ? "Filamenty" : "Filaments", st.filament_profiles.join(", "));
+  }
+  const objHtml = objs.length
+    ? `<div style="margin-top:6px"><strong>${pl ? "Obiekty na stole" : "Objects on the plate"} (${objs.length})</strong><div class="breakdown-chips">${objs
+        .map((o) => `<span class="bd-chip">${esc(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`)
+        .join("")}</div></div>`
+    : "";
+  return `<details class="print-details" style="margin-top:4px"><summary class="muted-line" style="cursor:pointer">⚙️ ${pl ? "Ustawienia druku i obiekty" : "Print settings & objects"}</summary>
+    <div class="btn-row wrap" style="gap:4px 14px;margin-top:4px">${rows.join("")}</div>${objHtml}</details>`;
 }
 
 window.toggleFavoritePrint = async (printId, fav) => {
@@ -6351,6 +6449,9 @@ window.openEditSpoolModal = async (spoolId) => {
   $("#spool-color-hex").value = sp.hex;
   $("#spool-label-weight").value = sp.label_weight;
   $("#spool-remaining").value = sp.remaining_g;
+  // Remember what the form showed: if the weights are not touched, saving must not write them back (a print that
+  // finished while the form was open would otherwise be undone by the old value).
+  state._editSpoolOrig = { id: String(sp.id), remaining: String(sp.remaining_g), label: String(sp.label_weight) };
   $("#spool-core-weight").value = sp.core_weight;
   $("#spool-cost").value = sp.cost_per_kg ?? "";
   $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
@@ -7917,6 +8018,17 @@ window.reopenPrintInStudio = async (printId) => {
         notes: $("#spool-notes").value,
       };
       if (diamVal !== null) payload.diameter_mm = diamVal;
+      const orig = state._editSpoolOrig;
+      if (
+        id &&
+        orig &&
+        orig.id === String(id) &&
+        String($("#spool-remaining").value) === orig.remaining &&
+        String($("#spool-label-weight").value) === orig.label
+      ) {
+        delete payload.remaining_grams;
+        delete payload.label_weight;
+      }
       if (id) await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
       else await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
       closeModal("modal-spool");
@@ -8510,7 +8622,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.10";
+    const curVer = info?.current_version || "8.3.11";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -8638,6 +8750,45 @@ window.reopenPrintInStudio = async (printId) => {
   }
 
   $("#btn-updater-check-now")?.addEventListener("click", () => checkAppUpdates(true));
+  // "When does the printer reach layer N?" (e.g. to drop in magnets / nuts), from the job's G-code timing.
+  $("#btn-layer-eta")?.addEventListener("click", () => {
+    const box = $("#layer-eta-box");
+    if (!box) return;
+    box.classList.toggle("hidden");
+    if (!box.classList.contains("hidden")) $("#inp-layer-eta")?.focus();
+  });
+  let layerEtaTimer = null;
+  $("#inp-layer-eta")?.addEventListener("input", (e) => {
+    clearTimeout(layerEtaTimer);
+    const out = $("#layer-eta-out");
+    const n = parseInt(e.target.value, 10);
+    if (!out) return;
+    if (!n || n < 1) {
+      out.textContent = "";
+      return;
+    }
+    layerEtaTimer = setTimeout(async () => {
+      const pl = isPlLang();
+      try {
+        const r = await fetch(`/api/printer/layer-eta?layer=${n}`);
+        const d = await r.json();
+        if (!r.ok) {
+          out.textContent = d.detail || "—";
+          return;
+        }
+        if (d.reached) {
+          out.textContent = pl ? "już wydrukowana" : "already printed";
+          return;
+        }
+        const m = Number(d.minutes || 0);
+        const when = m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+        const clock = new Date(Number(d.eta_epoch) * 1000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+        out.textContent = pl ? `za ~${when} (${clock})` : `in ~${when} (${clock})`;
+      } catch (_) {
+        out.textContent = "—";
+      }
+    }, 350);
+  });
   $("#btn-updater-install-banner")?.addEventListener("click", triggerWindowsUpdateInstall);
   $("#btn-updater-install-set")?.addEventListener("click", triggerWindowsUpdateInstall);
   $("#btn-updater-install-modal")?.addEventListener("click", triggerWindowsUpdateInstall);

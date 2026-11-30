@@ -59,7 +59,8 @@ from .drivers import (
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
 from .smart_plug import smart_plug_manager
-from .threemf import Parsed3MF, compute_partial_slot_grams, extract_color_changes, parse_3mf_file
+from .gcode_analysis import analyze_gcode_in_3mf, settings_summary, slot_grams_from_analysis
+from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
 logger = logging.getLogger(__name__)
 
@@ -230,11 +231,31 @@ def decode_tray_index(raw: Any) -> tuple[int, int] | None:
     return None
 
 
+def snow_to_global_tray(raw: Any) -> int:
+    """Status-field `mapping` value ((ams_id << 8) | slot, 0xFFFF unused) -> global tray index like tray_now."""
+    v = _int_or_none(raw)
+    if v is None or v < 0 or v == 0xFFFF:
+        return -1
+    if v < 256:  # already a plain index (older firmware)
+        return v
+    ams_id, slot = v >> 8, v & 0xFF
+    if ams_id == 255:
+        return 254 if slot == 0 else 253  # external main / deputy
+    if ams_id == 254:
+        return 253
+    if ams_id >= AMS_HT_BASE_ID:
+        return ams_id
+    if ams_id < 16 and slot < 4:
+        return ams_id * 4 + slot
+    return -1
+
+
 def plan_slots_to_trays(
     parsed_slots: list[Any],
     seen_trays: list[tuple[int, int]],
     ams_mapping: list[int] | None,
     trays_live: dict[str, Any],
+    filament_ids: list[str] | None = None,
 ) -> dict[int, tuple[int, int]]:
     """Which AMS tray fed which project filament (3MF slot_id -> (ams_id, slot_id)).
 
@@ -271,7 +292,13 @@ def plan_slots_to_trays(
             mat_pen = 0 if (not want_mat or not t_mat or want_mat == t_mat or want_mat.startswith(t_mat)) else 1
             t_hex = t_live.get("hex") or t_live.get("rgba") or ""
             cdist = color_distance(s.color_hex, t_hex) if (s.color_hex and t_hex) else 50.0
-            cands.append(((mat_pen, round(float(cdist), 1), 0 if tp == default_pair else 1), int(s.slot_id), tp))
+            # Bambu filament code (GFA01 = PLA Matte...) from the project vs the tray: settles near-identical colours.
+            want_id = (filament_ids[idx0] if filament_ids and idx0 < len(filament_ids) else "").strip()
+            have_id = str(t_live.get("tray_info_idx") or "").strip()
+            id_pen = 0 if (want_id and have_id and want_id == have_id) else 1
+            cands.append(
+                ((mat_pen, int(float(cdist) // 10), id_pen, round(float(cdist), 1), 0 if tp == default_pair else 1), int(s.slot_id), tp)
+            )
     cands.sort(key=lambda c: c[0])
     used_trays: set[tuple[int, int]] = set()
     for _cost, sid, tp in cands:
@@ -312,6 +339,15 @@ class ActivePrintSession:
     ams_mapping: list[int] = field(default_factory=list)
     # Planned filament changes from the G-code: [{"layer", "tool" (0-based), "remaining_min"}] (see threemf).
     color_changes: list[dict[str, int]] = field(default_factory=list)
+    gcode: Any = None  # GcodeAnalysis of this job's plate, when the sliced 3MF could be read
+    # Trays actually feeding over time: [(layer, (ams_id, slot_id))], appended whenever tray_now changes in a print.
+    tray_log: list[tuple[int, tuple[int, int]]] = field(default_factory=list)
+    # Spool (re)assignments made while printing: [(layer, (ams_id, slot_id), spool_id)].
+    assign_log: list[tuple[int, tuple[int, int], int]] = field(default_factory=list)
+    # Objects skipped on the printer: object id -> layer at which it was skipped.
+    skipped_objects: dict[int, int] = field(default_factory=dict)
+    mapping_warned: bool = False
+    mapping_from_command: bool = False
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
@@ -341,6 +377,9 @@ class PrinterHub:
         self._last_gcode_state: str = "OFFLINE"
         self._active_session: ActivePrintSession | None = None
         self._ams_mapping_mono: float = 0.0
+        # A1 / P1 printers send only the CHANGED fields of a tray (e.g. just `remain` or just the colour). Keep the
+        # last full raw dict per tray and merge, so a partial report never blanks the slot's material and colour.
+        self._raw_trays: dict[str, dict[str, Any]] = {}
         self._last_rfid_sig: dict[tuple[int, int], str] = {}
         self._last_hum_logged: dict[int, tuple[float, float | None]] = {}
         self._last_broadcast_mono: float = 0.0
@@ -484,6 +523,8 @@ class PrinterHub:
             self._initial_state_seen = False
             self._last_gcode_state = "OFFLINE"
             self._last_rfid_sig.clear()
+            self._raw_trays.clear()
+            self.state.pop("ams_mapping", None)
             self._bed_cooldown_armed = False
             self._bed_cooldown_title = ""
             self._cleared_subtask = ""
@@ -1560,6 +1601,16 @@ class PrinterHub:
 
         await self._update_ams_and_trays(pr)
 
+        s_obj = pr.get("s_obj")
+        sess_o = self._active_session
+        if isinstance(s_obj, list) and sess_o is not None and not sess_o.finalized:
+            # Objects skipped on the printer ("Skip objects"): remember from which layer, so they are not charged.
+            lay_o = int(self.state.get("current_layer") or 0)
+            for ov in s_obj:
+                oid = _int_or_none(ov)
+                if oid is not None and oid not in sess_o.skipped_objects:
+                    sess_o.skipped_objects[oid] = lay_o
+
         if incoming_gstate:
             new_state = incoming_gstate
             prev_state = self._last_gcode_state
@@ -1772,9 +1823,12 @@ class PrinterHub:
                         except (ValueError, TypeError):
                             continue
                         reported_slots.add(slot_id)
+                        t = self._merge_raw_tray(ams_id, slot_id, t)
                         present = True
                         if exist_mask is not None:
                             present = bool(exist_mask & (1 << slot_id))
+                            if not present:
+                                self._raw_trays.pop(f"{ams_id}:{slot_id}", None)
                         elif not t.get("tray_type") and not _is_real_rfid(t.get("tray_uuid")):
                             present = False
 
@@ -1802,35 +1856,48 @@ class PrinterHub:
                                     "remain": -1,
                                 }
 
-        raw_mapping = pr.get("mapping")
-        # The print command itself (echoed on the report topic when Bambu Studio, Handy or the cloud starts a job)
-        # carries the user's exact filament -> tray choice. Same source Bambuddy uses; preferred over `mapping`.
+        # Two sources, two encodings, one normalised form (global tray index list, -1 = unused):
+        #  * the echoed print command (command == project_file) "ams_mapping": plain global indices
+        #    (ams_id*4 + slot, 254/255 external, -1 unused) — the user's exact choice; preferred (as Bambuddy does);
+        #  * the status field "mapping": "snow" encoded, (ams_id << 8) | slot, 0xFFFF = unused.
+        raw_mapping = None
         if str(pr.get("command") or "") == "project_file" and isinstance(pr.get("ams_mapping"), list):
-            raw_mapping = pr.get("ams_mapping")
+            raw_mapping = [mi if (mi := _int_or_none(mv)) is not None else -1 for mv in pr["ams_mapping"]]
+        elif isinstance(pr.get("mapping"), list) and not (
+            self._active_session is not None and self._active_session.mapping_from_command
+        ):
+            raw_mapping = [snow_to_global_tray(mv) for mv in pr["mapping"]]
         if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64:
-            parsed_map = [mi if (mi := _int_or_none(mv)) is not None else -1 for mv in raw_mapping]
+            parsed_map = raw_mapping
+            if self._active_session is not None and str(pr.get("command") or "") == "project_file":
+                self._active_session.mapping_from_command = True
             self.state["ams_mapping"] = parsed_map
             self._ams_mapping_mono = time.monotonic()
             if self._active_session is not None and not self._active_session.finalized:
                 self._active_session.ams_mapping = parsed_map
+                if self._active_session.gcode is not None and not self._active_session.mapping_warned:
+                    await self._check_filament_mismatch(self._active_session)
         if "tray_now" in pr and pr["tray_now"] is not None:
             self._apply_tray_now(pr["tray_now"])
 
         vt = pr.get("vt_tray")
         if isinstance(vt, dict):
+            vt = self._merge_raw_tray(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt)
             has_type = bool((vt.get("tray_type") or "").strip())
             ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt, present=has_type)
             self.state["ams_trays"][f"{EXTERNAL_AMS_ID}:{EXTERNAL_SLOT_ID}"] = ext_info
             trays_updated = True
         elif isinstance(vt, list) and vt:
             if isinstance(vt[0], dict):
-                has_type = bool((vt[0].get("tray_type") or "").strip())
-                ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt[0], present=has_type)
+                vt0 = self._merge_raw_tray(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt[0])
+                has_type = bool((vt0.get("tray_type") or "").strip())
+                ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt0, present=has_type)
                 self.state["ams_trays"][f"{EXTERNAL_AMS_ID}:{EXTERNAL_SLOT_ID}"] = ext_info
                 trays_updated = True
             if len(vt) >= 2 and isinstance(vt[1], dict):
-                has_type_2 = bool((vt[1].get("tray_type") or "").strip())
-                ext_info_2 = self._build_tray_dict(EXTERNAL_AMS_ID_2, 0, vt[1], present=has_type_2)
+                vt1 = self._merge_raw_tray(EXTERNAL_AMS_ID_2, 0, vt[1])
+                has_type_2 = bool((vt1.get("tray_type") or "").strip())
+                ext_info_2 = self._build_tray_dict(EXTERNAL_AMS_ID_2, 0, vt1, present=has_type_2)
                 self.state["ams_trays"][f"{EXTERNAL_AMS_ID_2}:0"] = ext_info_2
                 trays_updated = True
 
@@ -1862,6 +1929,18 @@ class PrinterHub:
             self.state["active_slot"] = {"ams_id": slot_pair[0], "slot_id": slot_pair[1]}
             if self._active_session and slot_pair not in self._active_session.active_trays_seen:
                 self._active_session.active_trays_seen.append(slot_pair)
+            sess_t = self._active_session
+            if sess_t is not None and not sess_t.finalized:
+                # Timeline of which tray fed from which layer (AMS backup switches are split by it at the end).
+                if not sess_t.tray_log or sess_t.tray_log[-1][1] != slot_pair:
+                    sess_t.tray_log.append((int(self.state.get("current_layer") or 0), slot_pair))
+
+    def _merge_raw_tray(self, ams_id: int, slot_id: int, raw: dict[str, Any]) -> dict[str, Any]:
+        key = f"{ams_id}:{slot_id}"
+        merged = dict(self._raw_trays.get(key) or {})
+        merged.update({k: v for k, v in raw.items() if v is not None})
+        self._raw_trays[key] = merged
+        return merged
 
     def _build_tray_dict(self, ams_id: int, slot_id: int, raw: dict[str, Any], present: bool) -> dict[str, Any]:
         rgba = normalize_rgba(raw.get("tray_color"))
@@ -1891,6 +1970,8 @@ class PrinterHub:
             "is_rfid": is_rfid,
             "remain": remain,
             "tray_weight": tray_weight,
+            # Bambu filament preset id (e.g. GFA01 = PLA Matte), same code the slicer writes as filament_ids.
+            "tray_info_idx": str(raw.get("tray_info_idx") or "").strip(),
         }
 
     async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
@@ -2010,6 +2091,215 @@ class PrinterHub:
             self._last_rfid_sig[(ams_id, slot_id)] = sig
         finally:
             await conn.close()
+
+    async def _split_breakdown_by_layers(
+        self,
+        conn: Any,
+        breakdown: list[dict[str, Any]],
+        sess: ActivePrintSession,
+        parsed: Parsed3MF,
+        stop_layer: int | None,
+        printer_id: int | None,
+        default_cost_kg: float,
+        is_pl: bool,
+    ) -> list[dict[str, Any]]:
+        """Share a filament's grams between spools by where in the print each one fed it.
+
+        * AMS backup switch (single-filament job fed from 2+ trays in turn): each tray's spool gets the share of the
+          G-code millimetres printed while it was feeding.
+        * Spool reassigned to a slot mid-print: the spool from print start is charged up to that layer, the new
+          one after it.
+        Shares are ratios of millimetres (never "rest of the weight"), so every spool gets its part and the total
+        stays exactly the filament's grams. Without the G-code, layer counts are the fallback ratio.
+        """
+        ga = sess.gcode
+        last_layer = int(stop_layer if stop_layer is not None else (getattr(ga, "total_layers", 0) or sess.max_layer or 0))
+        if last_layer <= 0:
+            return breakdown
+
+        def share(tool: int, a: int, b: int) -> float:
+            """mm (or layer-count fallback) of `tool` in layers (a, b]."""
+            if ga is not None and ga.tool_total_mm(tool) > 0:
+                return ga.mm_in_layers(tool, a, b)
+            return float(max(0, min(b, last_layer) - max(a, 0)))
+
+        async def spool_row(spool_id: int | None) -> Any:
+            if not spool_id:
+                return None
+            cur = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(spool_id),))
+            return await cur.fetchone()
+
+        async def spool_for_tray(pair: tuple[int, int]) -> Any:
+            sp = await spool_row(sess.slot_snapshot.get(pair))
+            if sp is None and printer_id is not None:
+                cur = await conn.execute(
+                    "SELECT s.* FROM slot_assignments sa JOIN spools s ON s.id = sa.spool_id "
+                    "WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ? AND s.archived = 0",
+                    (printer_id, pair[0], pair[1]),
+                )
+                sp = await cur.fetchone()
+            return sp
+
+        def make_entry(base: dict[str, Any], pair: tuple[int, int], sp: Any, grams: float) -> dict[str, Any]:
+            cost_kg = float(sp["cost_per_kg"]) if (sp is not None and sp["cost_per_kg"] is not None) else default_cost_kg
+            e = dict(base)
+            e.update(
+                {
+                    "ams_id": pair[0],
+                    "slot_id": pair[1],
+                    "slot_label": format_slot_label(pair[0], pair[1], self.state.get("ams_type", "ams_lite")),
+                    "grams": round(grams, 2),
+                    "spool_id": sp["id"] if sp is not None else None,
+                    "spool_name": f"{sp['brand']} {sp['material']} {sp['color_name']}".strip()
+                    if sp is not None
+                    else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
+                    "cost_pln": round((grams / 1000.0) * cost_kg, 2),
+                }
+            )
+            return e
+
+        def split_grams(total: float, weights: list[float]) -> list[float]:
+            wsum = sum(weights)
+            if wsum <= 0:
+                return [total] + [0.0] * (len(weights) - 1)
+            parts = [round(total * w / wsum, 2) for w in weights]
+            parts[-1] = round(total - sum(parts[:-1]), 2)  # keep the exact total
+            return parts
+
+        out: list[dict[str, Any]] = []
+        single_filament = len(parsed.slots) == 1
+        for entry in breakdown:
+            grams = float(entry.get("grams") or 0.0)
+            tool = int(entry.get("_filament") or 1) - 1
+            pair = (int(entry.get("ams_id", -1)), int(entry.get("slot_id", -1)))
+            if grams <= 0:
+                out.append(entry)
+                continue
+
+            # 1) AMS backup switch: one filament, several trays in turn.
+            log = [(lay, tp) for lay, tp in sess.tray_log if tp[0] not in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)]
+            # Before the first layer only the last tray counts (the printer may report the previous job's tray
+            # for a moment before loading this one).
+            pre = [e for e in log if e[0] < 1]
+            log = ([(0, pre[-1][1])] if pre else []) + [e for e in log if e[0] >= 1]
+            seq: list[tuple[int, tuple[int, int]]] = []
+            for lay, tp in log:
+                if not seq or seq[-1][1] != tp:
+                    seq.append((lay, tp))
+            if single_filament and len({tp for _l, tp in seq}) >= 2:
+                bounds = [(max(0, lay - 1)) for lay, _tp in seq] + [last_layer]
+                bounds[0] = -1
+                weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(seq))]
+                parts = split_grams(grams, weights)
+                merged: dict[tuple[int, int], float] = {}
+                for (lay, tp), g_part in zip(seq, parts):
+                    merged[tp] = merged.get(tp, 0.0) + g_part
+                for tp, g_part in merged.items():
+                    if g_part > 0:
+                        out.append(make_entry(entry, tp, await spool_for_tray(tp), g_part))
+                logger.info("Print #%s: AMS backup switch, %s g split over %s", sess.print_db_id, grams, list(merged))
+                continue
+
+            # 2) Spool reassigned on this tray while printing (the entry is charged to the print-start spool).
+            changes = [(lay, sp_id) for lay, tp, sp_id in sess.assign_log if tp == pair]
+            if changes and entry.get("spool_id"):
+                segs: list[tuple[int, int | None]] = [(-1, int(entry["spool_id"]))]
+                for lay, sp_id in changes:
+                    if sp_id != segs[-1][1]:
+                        segs.append((max(0, int(lay) - 1), int(sp_id)))
+                if len(segs) >= 2:
+                    bounds = [b for b, _sp in segs] + [last_layer]
+                    weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(segs))]
+                    parts = split_grams(grams, weights)
+                    for (_b, sp_id), g_part in zip(segs, parts):
+                        if g_part > 0:
+                            out.append(make_entry(entry, pair, await spool_row(sp_id), g_part))
+                    logger.info("Print #%s: spool reassigned on %s, %s g split", sess.print_db_id, pair, grams)
+                    continue
+            out.append(entry)
+        return out
+
+    async def _after_gcode_analysis(self, sess: ActivePrintSession, parsed: Parsed3MF) -> None:
+        """Store the slicer settings and object list with the print, then check the loaded filaments."""
+        ga = sess.gcode
+        if ga is None or not sess.print_db_id:
+            return
+        try:
+            used_by_tool = {int(s.slot_id) - 1: float(s.used_g or 0.0) for s in parsed.slots}
+
+            def obj_grams(oid: int) -> float:
+                g = 0.0
+                for tool, used_g in used_by_tool.items():
+                    tot = ga.tool_total_mm(tool)
+                    if tot > 0:
+                        g += used_g * ga.object_mm(oid, tool) / tot
+                return round(g, 2)
+
+            objects = [{"id": oid, "name": name, "grams": obj_grams(oid)} for oid, name in sorted(ga.objects.items())]
+            conn = await get_db()
+            try:
+                await conn.execute(
+                    "UPDATE prints SET settings_json = ?, objects_json = ?, total_layers = COALESCE(NULLIF(total_layers, 0), ?) WHERE id = ?",
+                    (
+                        json.dumps(settings_summary(ga), ensure_ascii=False),
+                        json.dumps(objects, ensure_ascii=False),
+                        int(ga.total_layers or 0),
+                        sess.print_db_id,
+                    ),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("Storing print settings failed: %s", exc)
+        await self._check_filament_mismatch(sess)
+
+    async def _check_filament_mismatch(self, sess: ActivePrintSession) -> None:
+        """Once per print: warn when a tray the job uses holds a different material (or a different Bambu product)
+        than the project expects. Needs the printer's mapping and the sliced G-code."""
+        ga = sess.gcode
+        parsed = sess.parsed_3mf
+        if sess.mapping_warned or ga is None or parsed is None or not sess.ams_mapping:
+            return
+        trays = self.state.get("ams_trays") or {}
+        types = [x.strip() for x in str(ga.settings.get("filament_type", "")).split(";")]
+        names = [x.strip().strip('"') for x in str(ga.settings.get("filament_settings_id", "")).split(";")]
+        problems: list[tuple[bool, str]] = []  # (material differs, text)
+        is_pl = self._is_pl()
+        for s_est in parsed.slots:
+            idx = max(0, int(s_est.slot_id) - 1)
+            pair = decode_tray_index(sess.ams_mapping[idx]) if idx < len(sess.ams_mapping) else None
+            if pair is None:
+                continue
+            tray = trays.get(f"{pair[0]}:{pair[1]}") or {}
+            if not tray.get("present"):
+                continue
+            want_type = (types[idx] if idx < len(types) else s_est.filament_type or "").upper()
+            have_type = str(tray.get("tray_type") or "").upper()
+            want_id = ga.filament_ids[idx] if idx < len(ga.filament_ids) else ""
+            have_id = str(tray.get("tray_info_idx") or "")
+            lbl = format_slot_label(pair[0], pair[1], self.state.get("ams_type", "ams_lite"))
+            want_name = names[idx] if idx < len(names) else want_type
+            have_name = str(tray.get("tray_sub_brands") or have_type)
+            if want_type and have_type and want_type != have_type:
+                problems.append((True, f"{lbl}: {have_name} ≠ {want_name}"))
+            elif want_id.startswith("GF") and have_id.startswith("GF") and want_id != have_id:
+                problems.append((False, f"{lbl}: {have_name} ≠ {want_name}"))
+        sess.mapping_warned = True
+        if not problems:
+            return
+        severe = any(p[0] for p in problems)
+        await emit_notification(
+            category="filament_mismatch",
+            severity="warning" if severe else "info",
+            title=(
+                ("⚠️ Inny materiał w slocie niż w projekcie" if severe else "ℹ️ Inny filament w slocie niż w projekcie")
+                if is_pl
+                else ("⚠️ Different material loaded than the project expects" if severe else "ℹ️ Different filament loaded than the project expects")
+            ),
+            body=" • ".join(p[1] for p in problems),
+            broadcast_ws_cb=self.broadcast_raw,
+        )
 
     async def _update_active_session_metrics(self) -> None:
         sess = self._active_session
@@ -2351,6 +2641,7 @@ class PrinterHub:
                     existing_thumb = r2["thumbnail_file"]
                     existing_started_at = r2["started_at"]
 
+            orphan_titles: list[str] = []
             # Inspect open 'printing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
             cur_act = await conn.execute(
                 """
@@ -2381,6 +2672,8 @@ class PrinterHub:
                     existing_started_at = r_act["started_at"]
                 else:
                     orphan_status = "cancelled"
+                    if not int(r_act["grams_deducted"] or 0):
+                        orphan_titles.append(str(r_act["title"] or r_act["filename"] or ""))
                     await conn.execute(
                         """
                         UPDATE prints
@@ -2421,6 +2714,33 @@ class PrinterHub:
             await conn.commit()
         finally:
             await conn.close()
+
+        prefs_o = await self._get_prefs() if orphan_titles else {}
+        cloud_on = bool(prefs_o.get("bambu_cloud_token")) and (prefs_o.get("cloud_sync_enabled") or "true").lower() == "true"
+        if orphan_titles and cloud_on:
+            # Signed in to Bambu Cloud: the cloud task history fills the real usage in on the next sync.
+            asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
+        elif orphan_titles:
+            # A job that ended while SpoolPilot was off (PC asleep/closed) and a new one has started since: its real
+            # end is unknown here. Cloud sync fixes it automatically when signed in; otherwise ask the user.
+            is_pl_o = self._is_pl()
+            names = ", ".join(t for t in orphan_titles[:3] if t) or ("poprzedni wydruk" if is_pl_o else "previous print")
+            try:
+                await emit_notification(
+                    category="print_unconfirmed",
+                    severity="warning",
+                    title=("❓ Potwierdź zużycie filamentu" if is_pl_o else "❓ Confirm filament usage"),
+                    body=(
+                        f"{names} skończył się, gdy SpoolPilot był wyłączony, więc nie wiem, ile zużył. W Historii kliknij "
+                        "25/50/75% albo „Własne g” (pełny wydruk = gramy z planu). (Po zalogowaniu do chmury Bambu takie wydruki uzupełniają się same.)"
+                        if is_pl_o
+                        else f"{names} ended while SpoolPilot was off, so its usage is unknown. Use 25/50/75% or "
+                        "custom grams in History (whole print = planned grams). (With Bambu Cloud sign-in such prints are filled in automatically.)"
+                    ),
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            except Exception as exc:  # noqa: BLE001 - a notification must never break attaching
+                logger.debug("Unconfirmed-print notification failed: %s", exc)
 
         # Attaching while the printer is still PREPARE-ing (e.g. SpoolPilot restarted after an update during heating):
         # it still reports the PREVIOUS job's 100 % / last layer. Taking those as the new job's maxima made a print
@@ -2527,13 +2847,16 @@ class PrinterHub:
             parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, None)
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
-            if len(parsed.slots) >= 2:
-                try:
-                    sess.color_changes = await asyncio.get_running_loop().run_in_executor(
-                        None, extract_color_changes, dl_path, parsed.plate_index
-                    )
-                except Exception as exc:  # optional extra, never block the session
-                    logger.debug("Colour-change plan unavailable: %s", exc)
+            try:
+                sess.gcode = await asyncio.get_running_loop().run_in_executor(
+                    None, analyze_gcode_in_3mf, dl_path, parsed.plate_index
+                )
+            except Exception as exc:  # optional extra, never block the session
+                logger.debug("G-code analysis unavailable: %s", exc)
+                sess.gcode = None
+            if sess.gcode is not None and len(parsed.slots) >= 2:
+                sess.color_changes = list(sess.gcode.color_changes)
+            await self._after_gcode_analysis(sess, parsed)
 
             if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
                 thumb_name = f"lan_{sess.print_db_id}.png"
@@ -2691,10 +3014,18 @@ class PrinterHub:
 
             if sess.parsed_3mf and sess.parsed_3mf.slots:
                 parsed = sess.parsed_3mf
-                if outcome == "completed":
-                    slot_grams = {s.slot_id: s.used_g for s in parsed.slots}
-                elif sess.max_layer == 0 and sess.max_progress <= 2:
+                ga = sess.gcode
+                stop_layer: int | None = None if outcome == "completed" else int(sess.max_layer or 0)
+                if outcome != "completed" and sess.max_layer == 0 and sess.max_progress <= 2:
                     slot_grams = {s.slot_id: 0.0 for s in parsed.slots}
+                elif ga is not None:
+                    # One rule for everything: slicer weight x share of that filament's G-code actually run
+                    # (up to the stop layer for a failed/cancelled print, minus objects skipped on the printer).
+                    slot_grams = slot_grams_from_analysis(
+                        ga, {s.slot_id: float(s.used_g or 0.0) for s in parsed.slots}, stop_layer, sess.skipped_objects
+                    )
+                elif outcome == "completed":
+                    slot_grams = {s.slot_id: s.used_g for s in parsed.slots}
                 else:
                     src_for_partial = Path(saved_3mf_path) if saved_3mf_path else (sess.path_3mf or Path(""))
                     slot_grams = await asyncio.get_running_loop().run_in_executor(
@@ -2716,7 +3047,10 @@ class PrinterHub:
                 # Multi-colour with 2+ trays seen: printer mapping, else material/colour matching (see helper).
                 multi_plan: dict[int, tuple[int, int]] = {}
                 if len(parsed.slots) >= 2 and len(set(sess.active_trays_seen)) >= 2 and ams_type_cur != "none":
-                    multi_plan = plan_slots_to_trays(parsed.slots, sess.active_trays_seen, sess.ams_mapping, ams_trays_live)
+                    multi_plan = plan_slots_to_trays(
+                        parsed.slots, sess.active_trays_seen, sess.ams_mapping, ams_trays_live,
+                        getattr(sess.gcode, "filament_ids", None),
+                    )
 
                 db_mounted_id: int | None = None
                 if printer_id:
@@ -2845,6 +3179,7 @@ class PrinterHub:
 
                     breakdown.append(
                         {
+                            "_filament": int(s_est.slot_id),
                             "ams_id": hw_ams,
                             "slot_id": hw_slot,
                             "slot_label": format_slot_label(hw_ams, hw_slot, self.state.get("ams_type", "ams_lite")),
@@ -2858,6 +3193,26 @@ class PrinterHub:
                             "cost_pln": c_pln,
                         }
                     )
+
+                # Mid-print spool reassignments and AMS backup switches: share the filament between the spools.
+                try:
+                    breakdown = await self._split_breakdown_by_layers(
+                        conn, breakdown, sess, parsed, stop_layer, printer_id, default_cost_kg, is_pl
+                    )
+                except Exception as exc:  # never lose the whole finalize over a split
+                    logger.warning("Spool split skipped: %s", exc)
+                for b_ent in breakdown:
+                    b_ent.pop("_filament", None)
+                total_g = round(sum(float(b.get("grams") or 0.0) for b in breakdown), 2)
+                total_cost = round(sum(float(b.get("cost_pln") or 0.0) for b in breakdown), 2)
+                purge_g_val = 0.0
+                if ga is not None:
+                    for s_w in parsed.slots:
+                        t_w = int(s_w.slot_id) - 1
+                        tot_w = ga.tool_total_mm(t_w)
+                        if tot_w > 0:
+                            purge_g_val += float(s_w.used_g or 0.0) * min(1.0, ga.waste_mm(t_w, stop_layer) / tot_w)
+                purge_g_val = round(min(purge_g_val, total_g), 2)
 
                 final_title = parsed.title or sess.subtask_name or ("Wydruk" if is_pl else "Print job")
                 planned_3mf_g = round(sum(float(s.used_g or 0.0) for s in parsed.slots), 2)
@@ -2887,7 +3242,8 @@ class PrinterHub:
                         archive_3mf_path = COALESCE(?, archive_3mf_path),
                         grams_deducted = ?,
                         slot_breakdown_json = ?,
-                        completed_at = ?
+                        completed_at = ?,
+                        purge_grams = CASE WHEN ? > 0 THEN ? ELSE COALESCE(purge_grams, 0) END
                     WHERE id = ? AND grams_deducted = 0
                     """,
                     (
@@ -2907,6 +3263,8 @@ class PrinterHub:
                         deducted_flag,
                         json.dumps(breakdown, ensure_ascii=False),
                         now_iso,
+                        purge_g_val,
+                        purge_g_val,
                         sess.print_db_id,
                     ),
                 )
