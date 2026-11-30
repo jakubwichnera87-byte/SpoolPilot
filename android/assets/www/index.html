@@ -1532,7 +1532,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.9",
+      getAppVersion: () => "8.3.10",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -6605,6 +6605,15 @@
               + (hasStates ? ` (<strong>${g0(af.spool_before_g)} g</strong> — ${pl ? "przed wydrukiem, brak szacunku zużycia" : "before print, no usage estimate"})` : "");
           }
           // "Will this spool last?" (PC sends shortfall_g; the standalone phone path computes it the same way)
+          const ncc = af.next_color_change;
+          if (ncc && ncc.minutes !== null && ncc.minutes !== undefined) {
+            const mins = Number(ncc.minutes);
+            const when = mins < 1 ? (pl ? "teraz" : "now") : mins < 60 ? `~${mins} min` : `~${Math.floor(mins / 60)} h ${mins % 60} min`;
+            const target = ncc.slot_label ? String(ncc.slot_label).replace(/[^A-Za-z0-9]/g, "") : `F${Number(ncc.filament || 0)}`;
+            line += pl
+              ? `<br>🎨 Zmiana koloru ${when} → ${target} • zostało ${Number(ncc.remaining_changes || 0)}`
+              : `<br>🎨 Colour change ${when} → ${target} • ${Number(ncc.remaining_changes || 0)} left`;
+          }
           const shortG = Math.round(
             af.shortfall_g !== undefined && af.shortfall_g !== null
               ? Number(af.shortfall_g || 0)
@@ -10261,7 +10270,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.9";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.10";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

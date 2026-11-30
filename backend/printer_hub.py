@@ -59,7 +59,7 @@ from .drivers import (
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
 from .smart_plug import smart_plug_manager
-from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
+from .threemf import Parsed3MF, compute_partial_slot_grams, extract_color_changes, parse_3mf_file
 
 logger = logging.getLogger(__name__)
 
@@ -310,6 +310,8 @@ class ActivePrintSession:
     active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
     # Printer-reported project-filament -> global tray index list (MQTT print.mapping), if the firmware sends it.
     ams_mapping: list[int] = field(default_factory=list)
+    # Planned filament changes from the G-code: [{"layer", "tool" (0-based), "remaining_min"}] (see threemf).
+    color_changes: list[dict[str, int]] = field(default_factory=list)
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
@@ -2021,6 +2023,13 @@ class PrinterHub:
             # 25/50/75 % notifications at once and turned an early failure into "completed" (full grams deducted).
             pct = 0
             cur_layer = 0
+        elif sess.max_progress >= 95 and 0 < pct < 10 and cur_layer <= 2 and tot_layers > 2:
+            # A real print never goes from ~100 % back to its first layers: the maxima were the previous job's
+            # stale values (e.g. captured while attaching). Start over from what the printer reports now.
+            logger.info("Session #%s: progress restarted (%s%% -> %s%%), dropping stale maxima", sess.print_db_id, sess.max_progress, pct)
+            sess.max_progress = 0
+            sess.max_layer = 0
+            sess.notified_milestones = set()
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer
@@ -2409,8 +2418,12 @@ class PrinterHub:
         finally:
             await conn.close()
 
-        cur_pct = int(self.state["progress_pct"] or 0) if attaching_mid_print else 0
-        cur_layer = int(self.state["current_layer"] or 0) if attaching_mid_print else 0
+        # Attaching while the printer is still PREPARE-ing (e.g. SpoolPilot restarted after an update during heating):
+        # it still reports the PREVIOUS job's 100 % / last layer. Taking those as the new job's maxima made a print
+        # cancelled at layer 3 count as finished (full grams deducted). Nothing is printed in PREPARE: start at 0.
+        attach_in_prepare = attaching_mid_print and str(self.state.get("gcode_state") or "").upper() == "PREPARE"
+        cur_pct = int(self.state["progress_pct"] or 0) if (attaching_mid_print and not attach_in_prepare) else 0
+        cur_layer = int(self.state["current_layer"] or 0) if (attaching_mid_print and not attach_in_prepare) else 0
         tot_layers = int(self.state["total_layers"] or 0) if attaching_mid_print else 0
         cur_mm = float(self.state.get("filament_used_mm") or 0.0) if attaching_mid_print else 0.0
         cur_g = float(self.state.get("filament_used_g") or 0.0) if attaching_mid_print else 0.0
@@ -2510,6 +2523,13 @@ class PrinterHub:
             parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, None)
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
+            if len(parsed.slots) >= 2:
+                try:
+                    sess.color_changes = await asyncio.get_running_loop().run_in_executor(
+                        None, extract_color_changes, dl_path, parsed.plate_index
+                    )
+                except Exception as exc:  # optional extra, never block the session
+                    logger.debug("Colour-change plan unavailable: %s", exc)
 
             if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
                 thumb_name = f"lan_{sess.print_db_id}.png"

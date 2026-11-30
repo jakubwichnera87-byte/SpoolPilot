@@ -369,3 +369,62 @@ def compute_partial_slot_grams(
             logger.debug("Per-layer G-code partial calc fallback: %s", exc)
 
     return {s.slot_id: round(s.used_g * scale, 2) for s in parsed.slots}
+
+
+def extract_color_changes(file_path: Path, plate_index: int | None = None) -> list[dict[str, int]]:
+    """Filament (colour) changes planned in the sliced G-code, in print order.
+
+    Returns [{"layer": N, "tool": T (0-based project filament), "remaining_min": R}], where R is the slicer's
+    "minutes left" (M73 R) at the moment of the change. During a print, (printer remaining minutes - R) is the time
+    until that change. The first tool selection before the first layer is not a change and is skipped.
+    """
+    out: list[dict[str, int]] = []
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            gcodes = [n for n in zf.namelist() if n.endswith(".gcode")]
+            if not gcodes:
+                return out
+            wanted = f"Metadata/plate_{plate_index or 1}.gcode"
+            entry = wanted if wanted in gcodes else sorted(gcodes)[0]
+            cur_layer = 0
+            cur_tool: int | None = None
+            last_r = -1
+            # "M73 P12 R150" = progress / minutes left, "M73 L3" = layer (Bambu). NOT "M73.2 R1.0" (time-magnitude reset).
+            m73_r_re = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
+            m73_l_re = re.compile(r"^M73\s+L(\d+)")
+            layer_re = re.compile(r";\s*layer\s+num/total_layer_num:\s*(\d+)")
+            with zf.open(entry) as fh:
+                for raw_line in fh:
+                    line = raw_line.decode("ascii", errors="ignore").strip()
+                    if not line:
+                        continue
+                    if line.startswith(";"):
+                        m = layer_re.search(line)
+                        if m:
+                            cur_layer = int(m.group(1))
+                        elif line.startswith(("; CHANGE_LAYER", "; LAYER_CHANGE")):
+                            cur_layer += 1
+                        continue
+                    code = line.split(";", 1)[0].strip()
+                    if not code:
+                        continue
+                    if code.startswith("M73 ") or code.startswith("M73\t"):
+                        m_l = m73_l_re.match(code)
+                        if m_l:
+                            cur_layer = int(m_l.group(1))
+                            continue
+                        m = m73_r_re.match(code)
+                        if m:
+                            last_r = int(m.group(1))
+                        continue
+                    if code[0] == "T" and 1 < len(code) <= 5 and code[1:].isdigit():
+                        t_idx = int(code[1:])
+                        if t_idx >= 255:  # T255 unload, T1000/T1100 cutter / nozzle ops: not a filament
+                            continue
+                        if cur_tool is not None and t_idx != cur_tool and cur_layer >= 1:
+                            out.append({"layer": cur_layer, "tool": t_idx, "remaining_min": max(0, last_r)})
+                        cur_tool = t_idx
+    except Exception as exc:
+        logger.debug("Colour-change extraction failed for %s: %s", file_path, exc)
+        return []
+    return out
