@@ -1803,6 +1803,10 @@ class PrinterHub:
                                 }
 
         raw_mapping = pr.get("mapping")
+        # The print command itself (echoed on the report topic when Bambu Studio, Handy or the cloud starts a job)
+        # carries the user's exact filament -> tray choice. Same source Bambuddy uses; preferred over `mapping`.
+        if str(pr.get("command") or "") == "project_file" and isinstance(pr.get("ams_mapping"), list):
+            raw_mapping = pr.get("ams_mapping")
         if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64:
             parsed_map = [mi if (mi := _int_or_none(mv)) is not None else -1 for mv in raw_mapping]
             self.state["ams_mapping"] = parsed_map
