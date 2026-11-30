@@ -1177,6 +1177,18 @@ function renderPrinterLive(pr) {
         spoolChip.innerHTML = pl
           ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${Number(fil.estimated_total_g).toFixed(1)} g)</span>`
           : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${Number(fil.estimated_total_g).toFixed(1)} g total)</span>`;
+        // Next planned colour change (multi-colour jobs): "🎨 in ~12 min → A1 • 39 left"
+        const ncc = fil.next_color_change;
+        if (ncc && ncc.minutes !== null && ncc.minutes !== undefined) {
+          const mins = Number(ncc.minutes);
+          const when = mins < 1 ? (pl ? "teraz" : "now") : mins < 60 ? `~${mins} min` : `~${Math.floor(mins / 60)} h ${mins % 60} min`;
+          const swatch = ncc.color ? `<span class="slot-dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(ncc.color)};margin:0 3px;vertical-align:middle"></span>` : "";
+          const target = ncc.slot_label ? ` ${esc(ncc.slot_label)}` : ` F${Number(ncc.filament || 0)}`;
+          const left = Number(ncc.remaining_changes || 0);
+          spoolChip.innerHTML += pl
+            ? ` <span class="dry-pill" style="margin-left:6px" title="Warstwa ${Number(ncc.layer || 0)}">🎨 Zmiana koloru ${when} →${swatch}${target} • zostało ${left}</span>`
+            : ` <span class="dry-pill" style="margin-left:6px" title="Layer ${Number(ncc.layer || 0)}">🎨 Colour change ${when} →${swatch}${target} • ${left} left</span>`;
+        }
         const shortG = Math.round(Number(fil.shortfall_g || 0));
         if (shortG > 0) {
           spoolChip.innerHTML += pl
@@ -8498,7 +8510,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.9";
+    const curVer = info?.current_version || "8.3.10";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
