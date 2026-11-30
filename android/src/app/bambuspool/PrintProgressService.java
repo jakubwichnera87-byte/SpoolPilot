@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 
@@ -75,6 +76,25 @@ public class PrintProgressService extends Service {
     private double bedTemp = 0.0;
     private double bedTargetCooldownC = 35.0;
     private boolean bedCooldownArmed = false;
+
+    // Stale-data watchdog: the printer can disappear after a print (smart plug auto-off, sleep, Wi-Fi drop, or a
+    // cloud MQTT session that stays connected with no printer messages). Without fresh data the last state
+    // ("printing 97 %" / "cooling 39 °C → 35 °C") was kept forever and the ongoing notification never went away.
+    private static final long STALE_COOLING_MS = 10L * 60_000L;        // cooling + no data → done
+    private static final long MAX_COOLING_MS = 60L * 60_000L;          // cooling never reaches threshold → done
+    private static final long STALE_ACTIVE_WARN_MS = 20L * 60_000L;    // "printing" + no data → swipeable warning
+    private static final long STALE_ACTIVE_CLEAR_MS = 3L * 3_600_000L; // "printing" + no data → clear
+    private volatile long lastPrinterDataMs = 0L;
+    private volatile long finishSeenMs = 0L;
+    private volatile boolean printerDataStale = false;
+    private final Handler watchdogHandler = new Handler(Looper.getMainLooper());
+    private final Runnable staleWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            try { checkStaleState(); } catch (Exception ignored) {}
+            watchdogHandler.postDelayed(this, 60_000L);
+        }
+    };
     private String lastState = "IDLE";
     private int alertSeq = 2000;
     private long lastUiNotifMs = 0;
@@ -214,6 +234,62 @@ public class PrintProgressService extends Service {
         instance = this;
         ensureChannels();
         registerNetworkHandoff();
+        watchdogHandler.postDelayed(staleWatchdog, 60_000L);
+    }
+
+    /** Ends cooling / printing states that can no longer be confirmed by the printer (see STALE_* constants). */
+    void checkStaleState() {
+        long now = System.currentTimeMillis();
+        if (lastPrinterDataMs <= 0L) return; // nothing received yet in this service run
+        long silentMs = now - lastPrinterDataMs;
+        if (silentMs > 5L * 60_000L && running && !serial.isEmpty()) {
+            // Quiet is normal during a long pause: ask the printer for its full state first. A live printer answers
+            // and refreshes lastPrinterDataMs, so only a really unreachable printer trips the checks below.
+            SSLSocket sock = mqttSocket;
+            if (sock != null && !sock.isClosed()) publishRequestAsync(serial, PUSHALL_PAYLOAD);
+        }
+        boolean isActivePrint = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
+        boolean isCooling = !isActivePrint && ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState))
+            && bedCooldownArmed && bedTemp > bedTargetCooldownC;
+
+        if (isCooling && (silentMs > STALE_COOLING_MS || (finishSeenMs > 0L && now - finishSeenMs > MAX_COOLING_MS))) {
+            bedCooldownArmed = false;
+            previewForced = false;
+            finishIdleNotification();
+            return;
+        }
+        if (isActivePrint && silentMs > STALE_ACTIVE_CLEAR_MS) {
+            gcodeState = "IDLE";
+            lastState = "IDLE";
+            etaMin = 0;
+            bedCooldownArmed = false;
+            printerDataStale = false;
+            persistSnapshotAndUpdateWidget();
+            finishIdleNotification();
+            return;
+        }
+        if (isActivePrint && silentMs > STALE_ACTIVE_WARN_MS && !printerDataStale) {
+            printerDataStale = true;
+            // A foreground-service notification can't be swiped away: detach it (keep it visible) first.
+            try { stopForeground(false); } catch (Exception ignored) {}
+            refreshLockScreenNotification(true); // becomes swipeable + "no data since HH:mm"
+        }
+    }
+
+    /** Same exit path as a normal "printer idle" update: stop when the app UI is closed, else show a plain card. */
+    private void finishIdleNotification() {
+        if (uiListener == null) {
+            stopMqttLoop();
+            try { stopForeground(true); } catch (Exception ignored) {}
+            cancelProgressNotif();
+            try { stopSelf(); } catch (Exception ignored) {}
+        } else if (lockBarSuppressed) {
+            try { stopForeground(true); } catch (Exception ignored) {}
+            cancelProgressNotif();
+        } else {
+            try { stopForeground(false); } catch (Exception ignored) {}
+            refreshLockScreenNotification(true);
+        }
     }
 
     private void registerNetworkHandoff() {
@@ -307,6 +383,7 @@ public class PrintProgressService extends Service {
 
     @Override
     public void onDestroy() {
+        watchdogHandler.removeCallbacks(staleWatchdog);
         unregisterNetworkHandoff();
         stopMqttLoop();
         if (instance == this) instance = null;
@@ -633,6 +710,16 @@ public class PrintProgressService extends Service {
 
             boolean changed = false;
             boolean stateJustChanged = false;
+            lastPrinterDataMs = System.currentTimeMillis();
+            if (printerDataStale) {
+                printerDataStale = false;
+                stateJustChanged = true; // redraw without the "no data" warning
+                changed = true;
+                boolean stillActive = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
+                if (stillActive && !lockBarSuppressed) {
+                    try { promoteForeground(buildProgressNotification()); } catch (Exception ignored) {}
+                }
+            }
             if (pr.has("nozzle_temper")) { nozzleTemp = pr.optDouble("nozzle_temper", nozzleTemp); changed = true; }
             if (pr.has("bed_temper")) { bedTemp = pr.optDouble("bed_temper", bedTemp); changed = true; }
             if (pr.has("mc_percent")) { pct = pr.optInt("mc_percent", pct); changed = true; }
@@ -657,6 +744,7 @@ public class PrintProgressService extends Service {
                         }
                     }
                     if (wasActivePrint && "FINISH".equals(ns)) {
+                        finishSeenMs = System.currentTimeMillis();
                         pct = 100;
                         etaMin = 0;
                         bedCooldownArmed = true;
@@ -787,6 +875,11 @@ public class PrintProgressService extends Service {
                 : (pl ? "liczę…" : "calc…");
             String statePrefix = "PAUSE".equals(gcodeState) ? (pl ? "⏸️ PAUZA " : "⏸️ PAUSED ") : "🖨️ ";
             title = statePrefix + pct + "% • " + etaTxt + " • " + (pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
+            if (printerDataStale) {
+                String since = PrinterAppWidget.formatClock(lastPrinterDataMs, pl);
+                title = (pl ? "⚠️ Brak danych z drukarki od " : "⚠️ No data from printer since ") + since
+                    + (pl ? " • ostatnio " : " • last ") + pct + "%";
+            }
             detail = (jobName.isEmpty() ? printerName : jobName)
                 + String.format(Locale.US, pl ? " • Stół %.1f°C • Dysza %.0f°C" : " • Bed %.1f°C • Nozzle %.0f°C", bedTemp, nozzleTemp);
         } else if (isCooling) {
@@ -833,7 +926,7 @@ public class PrintProgressService extends Service {
             .setContentText(detail)
             .setStyle(new Notification.BigTextStyle().bigText(detail))
             .setProgress(showBar ? barMax : 0, showBar ? barVal : 0, false)
-            .setOngoing(isPrint || isCooling || previewForced)
+            .setOngoing(((isPrint && !printerDataStale) || isCooling || previewForced))
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openPi);
