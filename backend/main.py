@@ -10,6 +10,7 @@ import json
 import hmac
 import logging
 import math
+import os
 import re
 import sqlite3
 import time
@@ -421,6 +422,37 @@ async def _upsert_ingested_to_library(items: list[dict[str, Any]]) -> list[dict[
     return saved
 
 
+def _bambu_studio_is_running() -> bool:
+    """True when bambu-studio.exe is running (Windows only; elsewhere False = previous behaviour)."""
+    if os.name != "nt":
+        return False
+    try:
+        import subprocess
+
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq bambu-studio.exe", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+        return "bambu-studio.exe" in (out or "").lower()
+    except Exception:
+        return False
+
+
+def _downloaded_by_browser(path: Path) -> bool:
+    """Windows browsers tag downloads with a Zone.Identifier stream ("Mark of the Web"); files that Bambu Studio
+    writes itself (MakerWorld "Open in Bambu Studio" saves into Downloads) don't have it."""
+    if os.name != "nt":
+        return True
+    try:
+        with open(f"{path}:Zone.Identifier", "rb"):
+            return True
+    except OSError:
+        return False
+
+
 async def _poll_windows_downloads_watcher() -> None:
     global _win_downloads_primed
     dl_dir = Path.home() / "Downloads"
@@ -492,6 +524,12 @@ async def _poll_windows_downloads_watcher() -> None:
             broadcast_ws_cb=hub.broadcast_raw,
         )
         await hub.broadcast_raw({"type": "library_caught", "items": saved})
+        if auto_open and await loop.run_in_executor(None, _bambu_studio_is_running):
+            # MakerWorld "Open in Bambu Studio" makes Studio save the .3mf into Downloads and open it itself.
+            # Opening the same file again launched a second import and Studio reported an error.
+            if not await loop.run_in_executor(None, _downloaded_by_browser, cand):
+                logger.info("Downloads watcher: %s was saved by Bambu Studio itself, not opening it again", cand.name)
+                continue
         if auto_open:
             launch_bambu_studio_smart_plate([x["file_path"] for x in saved[:6]], active_spools, inject_spools=inject, printer_spec=p_spec)
 
@@ -568,7 +606,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.6", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.7", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. A wildcard here let ANY website
 # open in a browser on this PC read printer access codes and drive POST/DELETE routes via fetch().
 # Allowed: localhost / loopback, private LAN & Tailscale (100.64/10, *.ts.net) addresses on any port,
@@ -3440,8 +3478,9 @@ async def assign_slot(payload: SlotAssignRequest):
         await conn.commit()
     finally:
         await conn.close()
-    if is_ext_slot:
-        await hub.reload_active_printer_meta()
+    # Always reload: moving the spool OUT of the external holder (into an AMS slot) also clears
+    # printers.mounted_spool_id, and the hub's cached mounted spool would otherwise keep pointing at it.
+    await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
     return {"ok": True}
 
@@ -3829,17 +3868,60 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
         await conn.close()
 
 
+def _remove_print_owned_files(print_id: int, archive_path: str | None) -> None:
+    """Delete files SpoolPilot created for exactly this print (archived .gcode.3mf, finish photos, LAN thumbnail).
+
+    Only files inside SpoolPilot's own data folders and named after this print id are touched; an archive path that
+    points elsewhere (e.g. imported from Bambuddy) is left alone.
+    """
+    try:
+        data_dir = get_data_dir().resolve()
+        arch_root = (data_dir / "archives").resolve()
+        cands = [arch_root / f"print_{print_id}.gcode.3mf", data_dir / "thumbnails" / f"lan_{print_id}.png"]
+        if archive_path:
+            ap = Path(str(archive_path))
+            try:
+                if arch_root in ap.resolve().parents:
+                    cands.append(ap)
+            except (OSError, RuntimeError):
+                pass
+        cands.extend((data_dir / "photos").glob(f"finish_{print_id}_*.jpg"))
+        for fp in cands:
+            try:
+                fp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception as exc:  # cleanup must never fail the delete itself
+        logger.debug("Print file cleanup failed for #%s: %s", print_id, exc)
+
+
 @app.delete("/api/prints/{print_id}")
 async def delete_print(print_id: int, restore_grams: bool = False):
     conn = await get_db()
     try:
-        cur_ct = await conn.execute("SELECT cloud_task_id FROM prints WHERE id = ?", (print_id,))
+        cur_ct = await conn.execute(
+            "SELECT cloud_task_id, subtask_id, status, archive_3mf_path FROM prints WHERE id = ?", (print_id,)
+        )
         row_ct = await cur_ct.fetchone()
-        if row_ct and row_ct["cloud_task_id"] and str(row_ct["cloud_task_id"]).strip():
-            await conn.execute(
-                "INSERT OR REPLACE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)",
-                (str(row_ct["cloud_task_id"]).strip(),),
+        sess = getattr(hub, "_active_session", None)
+        if (
+            row_ct
+            and str(row_ct["status"] or "") == "printing"
+            and sess is not None
+            and not getattr(sess, "finalized", True)
+            and int(getattr(sess, "print_db_id", 0) or 0) == int(print_id)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This print is still running. Delete it after it finishes, otherwise its filament usage is lost.",
             )
+        # Tombstone every id the Bambu Cloud sync can match on. A LAN-recorded print carries the cloud task id in
+        # subtask_id before it gets linked (cloud_task_id), so deleting it early let the next cloud sync re-import
+        # the same job as a new print and deduct its grams a second time.
+        for tomb in (row_ct["cloud_task_id"], row_ct["subtask_id"]) if row_ct else ():
+            tomb_s = str(tomb or "").strip()
+            if tomb_s and tomb_s != "0":
+                await conn.execute("INSERT OR REPLACE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)", (tomb_s,))
         if restore_grams:
             cur = await conn.execute("SELECT spool_id, grams_used FROM spool_usage_logs WHERE print_id = ?", (print_id,))
             for r in await cur.fetchall():
@@ -3850,6 +3932,7 @@ async def delete_print(print_id: int, restore_grams: bool = False):
             await conn.execute("DELETE FROM spool_usage_logs WHERE print_id = ?", (print_id,))
         await conn.execute("DELETE FROM prints WHERE id = ?", (print_id,))
         await conn.commit()
+        _remove_print_owned_files(int(print_id), row_ct["archive_3mf_path"] if row_ct else None)
         await hub.broadcast("refresh")
         return {"ok": True}
     finally:
@@ -4875,7 +4958,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -4970,10 +5053,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -5007,24 +5090,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.6.apk",
+        filename="SpoolPilot-v8.3.7.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.6.exe",
+        filename="SpoolPilot_Setup_v8.3.7.exe",
         media_type="application/octet-stream",
     )
 
@@ -5657,6 +5740,9 @@ async def delete_printer_from_fleet(printer_id: int):
         if not row:
             raise HTTPException(status_code=404, detail="Printer not found.")
         was_active = bool(row["is_active"])
+        if was_active and str(hub.state.get("gcode_state") or "").upper() in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+            # Its running print could never be finalized afterwards and would stay "printing" forever.
+            raise HTTPException(status_code=409, detail="This printer is printing right now. Delete it after the print has finished.")
 
         await conn.execute("DELETE FROM slot_assignments WHERE printer_id = ?", (printer_id,))
         await conn.execute("DELETE FROM maintenance_items WHERE printer_id = ?", (printer_id,))

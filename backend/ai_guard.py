@@ -26,6 +26,7 @@ import logging
 import math
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -586,10 +587,25 @@ class AICameraGuard:
                     now_iso,
                 ),
             )
+            # Delete the photos of pruned log rows too: a persistent false positive saved a JPEG on every check and
+            # the photos folder grew without limit (hundreds of MB per long print).
+            cur_old = await conn2.execute(
+                "SELECT photo_file FROM ai_guard_logs WHERE id NOT IN (SELECT id FROM ai_guard_logs ORDER BY id DESC LIMIT 80) "
+                "AND photo_file IS NOT NULL AND photo_file != ''"
+            )
+            stale_photos = [str(r[0]) for r in await cur_old.fetchall()]
             await conn2.execute(
                 "DELETE FROM ai_guard_logs WHERE id NOT IN (SELECT id FROM ai_guard_logs ORDER BY id DESC LIMIT 80)"
             )
             await conn2.commit()
+            photos_root = get_data_dir() / "photos"
+            for name in stale_photos:
+                leaf = Path(name).name
+                if leaf.startswith("aiguard_") and leaf.endswith(".jpg"):
+                    try:
+                        (photos_root / leaf).unlink(missing_ok=True)
+                    except OSError:
+                        pass
         finally:
             await conn2.close()
 

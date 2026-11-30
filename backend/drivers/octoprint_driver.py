@@ -79,6 +79,14 @@ class OctoPrintDriver(BasePrinterDriver):
             if flags.get("printing") or "printing" in low_text:
                 mapped_state = "RUNNING"
                 self._was_printing = True
+            elif flags.get("resuming") or low_text.startswith("resuming"):
+                # Transitional state after "Resume": still the same print. Mapping it to IDLE made the hub close the
+                # job as failed and open a second one a few seconds later.
+                mapped_state = "RUNNING"
+                self._was_printing = True
+            elif low_text.startswith("starting") and (self._was_printing or as_dict(as_dict(j_data.get("job")).get("file")).get("name")):
+                mapped_state = "PREPARE"
+                self._was_printing = True
             elif flags.get("paused") or flags.get("pausing") or "paused" in low_text:
                 mapped_state = "PAUSE"
                 self._was_printing = True

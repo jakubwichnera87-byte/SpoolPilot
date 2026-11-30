@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.6 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.7 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.6 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.7 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
@@ -311,187 +311,6 @@
 
       <!-- TAB 2: PERSONALIZED RECOMMENDATIONS (200-280+/PAGE), RPG GAMIFICATION MAX, 48 CATEGORIES, 260 BLUEPRINTS & 6-ENGINE MEGA-SEARCH 3.0 -->
       <section id="tab-models" class="tab-pane">
-        <!-- RPG GAMIFICATION MAX: 50 RANKS / 10 LEAGUES, 16 SKILL TREES (96 NODES), 60 CHALLENGES, 16 BOSSES & 12 SEASONAL BADGES -->
-        <div class="card xp-hero-card" id="rpg-hero-card">
-          <div class="card-header" style="margin-bottom:8px">
-            <div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <h2 id="disc-rank-title">🏆 Level 1/50 — 🌱 First Layer Novice I</h2>
-                <span class="slot-tag rfid" id="rpg-league-badge">🪨 League I: Iron</span>
-                <span class="slot-tag rfid" id="rpg-level-badge">Lv. 1 / 50</span>
-                <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Streak: 0d</span>
-                <span class="slot-tag" id="rpg-week-badge">📅 7d: 0</span>
-                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skills: 0 / 96</span>
-                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Challenges: 0 / 60</span>
-                <span class="slot-tag" id="disc-kg-badge">⚖️ 0.00 kg</span>
-              </div>
-              <div class="muted-line" id="disc-low-spool-tip" data-i18n="rpg.hero_sub">Zdobywaj punkty XP za wydruki Bambu Lab, wielokolor AMS, mechanikę 3D, suszenie szpul i zlecenia ROI!</div>
-            </div>
-            <div class="btn-row wrap">
-              <button type="button" id="btn-spin-idea" class="btn btn-primary" data-i18n="disc.spin_btn">🎲 Co dziś wydrukować? (Losuj z 260!)</button>
-            </div>
-          </div>
-
-          <div class="xp-bar-wrap">
-            <div class="xp-bar-track"><div class="xp-bar-fill" id="disc-xp-bar" style="width:15%"></div></div>
-            <span class="xp-bar-label" id="disc-xp-text">0 XP / 80 XP</span>
-          </div>
-
-          <!-- Dynamic Zero-Waste Bounty Quest (<120g spool) -->
-          <div id="rpg-zero-waste-banner" class="bounty-banner hidden"></div>
-
-          <!-- Weekly Boss Print (+400-750 XP) -->
-          <div id="rpg-weekly-boss-banner" class="weekly-boss-banner"></div>
-
-          <!-- Random Idea Roulette Spotlight -->
-          <div id="disc-roulette-box" class="roulette-spotlight hidden"></div>
-
-          <!-- Clean RPG Sub-View Switcher -->
-          <div class="rpg-subtabs-bar" id="rpg-subtabs-bar">
-            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">Near 100%</button>
-            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')" data-i18n="rpg.trees_btn_default">16 Skill Trees (0/96)</button>
-            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')" data-i18n="rpg.challenges_btn_default">60 Challenges (0/60)</button>
-            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">50 Ranks &amp; 10 Leagues</button>
-            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">12 Seasonal Badges</button>
-            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Collapse</button>
-          </div>
-
-          <!-- Sub-view 1: Near 100% Completion -->
-          <div id="rpg-near-grid" class="challenges-grid"></div>
-
-          <!-- Sub-view 2: 16 Skill Trees × 6 Tiers = 96 Mastery Nodes -->
-          <div id="rpg-trees-wrap" class="hidden">
-            <div id="rpg-tree-filter-bar" class="rpg-filter-strip"></div>
-            <div id="rpg-skill-trees-grid" class="skill-trees-grid"></div>
-          </div>
-
-          <!-- Sub-view 3: 60 Operational Print Challenges with 5-Category Filter & Search -->
-          <div id="rpg-challenges-wrap" class="hidden">
-            <div class="rpg-filter-strip">
-              <div id="rpg-ch-cats-bar" style="display:flex;gap:6px;flex-wrap:wrap;flex:1"></div>
-              <input type="search" id="inp-rpg-ch-search" class="input select-sm" style="width:220px" data-i18n-placeholder="rpg.ch_search_ph" placeholder="Szukaj wyzwania (z 60)…" />
-            </div>
-            <div id="disc-challenges-grid" class="challenges-grid"></div>
-          </div>
-
-          <!-- Sub-view 4: 50 Ranks & 10 Leagues Progression Ladder -->
-          <div id="rpg-ranks-ladder-grid" class="ranks-ladder-grid hidden"></div>
-
-          <!-- Sub-view 5: 12 Seasonal Badges -->
-          <div id="rpg-seasonal-badges-grid" class="ranks-ladder-grid hidden"></div>
-        </div>
-
-        <!-- MAIN RECOMMENDATION CENTER: 200-280+ PERSONALIZED LIVE MODELS PER PAGE + INFINITE PAGINATION + 260 BLUEPRINTS -->
-        <div class="card rec-mega-card" id="rec-hub-card">
-          <div class="card-header" style="margin-bottom:10px">
-            <div>
-              <h2 data-i18n="rec.hub_title">🧠 Spersonalizowane Propozycje Kolejnych Wydruków (200+ Modeli na Stronę!)</h2>
-              <div class="muted-line" id="rec-hub-subtitle" data-i18n="rec.hub_sub">Silnik AI łączy na żywo MakerWorld, Printables, Thangs 3D, MyMiniFactory, GitHub/NASA i Smithsonian pod Twój profil gustu, aktywne szpule i budżet czasu — automatycznie odfiltrowuje wydrukowane modele!</div>
-            </div>
-            <div class="btn-row wrap">
-              <button type="button" id="btn-rec-shuffle" class="btn btn-primary" data-i18n="rec.shuffle_200_btn">🔄 Zaproponuj świeże 200+ modeli!</button>
-            </div>
-          </div>
-
-          <!-- Taste Profile & 10 Pinnable Interest Domains -->
-          <div class="rec-taste-box" id="rec-taste-box">
-            <div class="rec-taste-summary" id="rec-taste-summary">🧬 …</div>
-            <div class="rec-themes-pills" id="rec-themes-pills"></div>
-          </div>
-
-          <!-- Recommendation Creator / Filter Bar -->
-          <div class="rec-wizard-bar" id="rec-wizard-bar">
-            <label class="filter-inline-lbl">
-              <span data-i18n="rec.purpose_lbl">🎯 Cel wydruku:</span>
-              <select id="sel-rec-purpose" class="input select-sm">
-                <option value="all" data-i18n="rec.purp_all">✨ Wszystkie dopasowane (200+)</option>
-                <option value="car_auto" data-i18n="rec.purp_auto">🚗 Auto &amp; Garaż (BMW / Spinki / Uchwyty)</option>
-                <option value="printer_upgrade" data-i18n="rec.purp_printer">🟢 Tuning Bambu Lab &amp; AMS</option>
-                <option value="workshop" data-i18n="rec.purp_workshop">🧰 Warsztat, Kable &amp; Gridfinity</option>
-                <option value="mechanical" data-i18n="rec.purp_mech">⚙️ Mechanika &amp; Przekładnie 3D</option>
-                <option value="kit_cards" data-i18n="rec.purp_kit">✈️ Kit Cards &amp; Modele Składane</option>
-                <option value="gift" data-i18n="rec.purp_gift">🎁 Efektowny Prezent WOW</option>
-                <option value="sell_roi" data-i18n="rec.purp_roi">💰 Sprzedaż &amp; Wysokie ROI</option>
-                <option value="fun_flexi" data-i18n="rec.purp_flexi">🎮 Fidgety EDC &amp; DUMMY 13</option>
-              </select>
-            </label>
-
-            <label class="filter-inline-lbl">
-              <span data-i18n="rec.time_lbl">⏱️ Budżet czasu:</span>
-              <select id="sel-rec-time" class="input select-sm">
-                <option value="auto" data-i18n="rec.time_auto">🕒 Auto wg pory dnia</option>
-                <option value="sprint_45m" data-i18n="rec.time_sprint">⚡ Sprint &lt; 45 min</option>
-                <option value="evening_90m" data-i18n="rec.time_evening">☕ Wieczór (45–120 min)</option>
-                <option value="afternoon_2h" data-i18n="rec.time_afternoon">🌤️ Projekt (1–3 godz.)</option>
-                <option value="night_marathon" data-i18n="rec.time_night">🌙 Nocny Maraton (4h+)</option>
-              </select>
-            </label>
-
-            <label class="filter-inline-lbl">
-              <span data-i18n="rec.spool_lbl">🧵 Pod szpulę:</span>
-              <select id="sel-rec-spool" class="input select-sm" style="max-width:235px">
-                <option value="0" data-i18n="rec.spool_all">Wszystkie szpule z magazynu</option>
-              </select>
-            </label>
-
-            <label class="filter-inline-lbl">
-              <span data-i18n="disc.sort_lbl">Sortuj (28):</span>
-              <select id="sel-rec-sort" class="input select-sm js-sort-28-select" style="max-width:235px">
-                <option value="smart">🧠 AI Smart Score</option>
-              </select>
-            </label>
-
-            <label class="filter-toggle-pill">
-              <input type="checkbox" id="chk-rec-only-3mf" />
-              <span data-i18n="rec.only_3mf">📦 Tylko gotowe .3mf</span>
-            </label>
-
-            <div class="rec-counter-inline" id="rec-counter-bar">
-              <span id="rec-shown-counter">…</span>
-              <span id="rec-dismissed-wrap" class="hidden">
-                • <span data-i18n="rec.hidden_lbl">Ukryto:</span> <strong id="rec-dismissed-count">0</strong>
-                <button type="button" id="btn-rec-restore-dismissed" class="link-btn" data-i18n="rec.restore_dismissed">Przywróć ukryte</button>
-              </span>
-            </div>
-          </div>
-
-          <!-- 8 Smart Lanes + Mega-Stream + 260 Blueprints Switcher Pills -->
-          <div id="rec-lanes-bar" class="rec-lanes-bar"></div>
-
-          <!-- Active Lane Description / Blueprint Theme Filter Strip -->
-          <div id="rec-active-lane-banner" class="rec-lane-banner"></div>
-
-          <!-- Mega Recommendations Grid -->
-          <div id="rec-models-grid" class="spools-grid" style="margin-top:12px"></div>
-
-          <!-- Infinite Load More Button -->
-          <div id="rec-pagination-wrap" class="models-pagination-wrap hidden" style="margin-top:16px">
-            <button type="button" id="btn-rec-load-more" class="btn btn-primary btn-lg-wide">
-              ➕ …
-            </button>
-          </div>
-        </div>
-
-        <!-- 8 DEPARTMENTS × 6 = 48 THEMATIC CATEGORIES, LIVE CONTESTS & 260+ CURATED BLUEPRINTS -->
-        <div class="card" id="disc-radar-card">
-          <div class="card-header" style="margin-bottom:8px">
-            <div>
-              <h2 data-i18n="disc.radar_title">🔥 Radar Trendów 3D: 8 Działów • 48 Kategorii • 260 Sprawdzonych Blueprintów</h2>
-              <div class="muted-line" id="disc-cat-desc" data-i18n="disc.radar_sub">Wybierz dział i jedną z 48 kategorii tematycznych, aby pobrać ~100 hitów na żywo oraz przeglądać 260 gotowych pomysłów!</div>
-            </div>
-            <div class="btn-row wrap">
-              <input type="search" id="inp-cat-filter" class="input select-sm" style="width:190px" data-i18n-placeholder="disc.cat_filter_ph" placeholder="🔎 Filtruj 48 kategorii…" />
-              <span class="slot-tag rfid" id="disc-ideas-count-badge" data-i18n="disc.ideas_count_init">💡 260 Blueprintów</span>
-              <button type="button" id="btn-toggle-ideas-collapse" class="btn btn-secondary btn-sm" data-i18n="disc.toggle_bps_btn">🔼 Zwiń / Rozwiń Blueprinty</button>
-            </div>
-          </div>
-          <div id="disc-contests-strip" class="contests-strip hidden"></div>
-          <div id="disc-depts-bar" class="depts-bar"></div>
-          <div id="disc-categories-bar" class="cats-scroll-bar"></div>
-          <div id="disc-ideas-grid" class="ideas-grid" style="margin-top:12px"></div>
-        </div>
-
-        <!-- MEGA-SEARCH 3.0: 6 ENGINES MULTI-SELECT, ALL-TIME TOP (q=""), 24 PRO FILTERS & 28 SMART SORTS -->
         <div class="card highlight-card" id="mega-search-card">
           <div class="card-header" style="margin-bottom:10px">
             <div>
@@ -692,6 +511,197 @@
 
           <div id="external-portals-strip" class="preset-chips-row" style="margin-top:10px"></div>
         </div>
+        <div id="models-search-telemetry" class="search-telemetry-bar hidden"></div>
+        <div class="section-toolbar" style="margin:4px 0 10px">
+          <h3 id="models-results-heading" style="font-size:1.02rem" data-i18n="disc.trending_heading">🔥 Modele na topie (MakerWorld &amp; Printables)</h3>
+          <span class="muted-line" id="models-results-count"></span>
+        </div>
+        <div id="models-results-grid" class="spools-grid"></div>
+        <div id="models-pagination-wrap" class="models-pagination-wrap hidden">
+          <button type="button" id="btn-load-more-models" class="btn btn-primary" data-i18n="disc.load_more_default">➕ Load next page (Page 2…)</button>
+        </div>
+
+        <!-- RPG GAMIFICATION MAX: 50 RANKS / 10 LEAGUES, 16 SKILL TREES (96 NODES), 60 CHALLENGES, 16 BOSSES & 12 SEASONAL BADGES -->
+        <div class="card xp-hero-card" id="rpg-hero-card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <h2 id="disc-rank-title">🏆 Level 1/50 — 🌱 First Layer Novice I</h2>
+                <span class="slot-tag rfid" id="rpg-league-badge">🪨 League I: Iron</span>
+                <span class="slot-tag rfid" id="rpg-level-badge">Lv. 1 / 50</span>
+                <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Streak: 0d</span>
+                <span class="slot-tag" id="rpg-week-badge">📅 7d: 0</span>
+                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skills: 0 / 96</span>
+                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Challenges: 0 / 60</span>
+                <span class="slot-tag" id="disc-kg-badge">⚖️ 0.00 kg</span>
+              </div>
+              <div class="muted-line" id="disc-low-spool-tip" data-i18n="rpg.hero_sub">Zdobywaj punkty XP za wydruki Bambu Lab, wielokolor AMS, mechanikę 3D, suszenie szpul i zlecenia ROI!</div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-spin-idea" class="btn btn-primary" data-i18n="disc.spin_btn">🎲 Co dziś wydrukować? (Losuj z 260!)</button>
+            </div>
+          </div>
+
+          <div class="xp-bar-wrap">
+            <div class="xp-bar-track"><div class="xp-bar-fill" id="disc-xp-bar" style="width:15%"></div></div>
+            <span class="xp-bar-label" id="disc-xp-text">0 XP / 80 XP</span>
+          </div>
+
+          <!-- Dynamic Zero-Waste Bounty Quest (<120g spool) -->
+          <div id="rpg-zero-waste-banner" class="bounty-banner hidden"></div>
+
+          <!-- Weekly Boss Print (+400-750 XP) -->
+          <div id="rpg-weekly-boss-banner" class="weekly-boss-banner"></div>
+
+          <!-- Random Idea Roulette Spotlight -->
+          <div id="disc-roulette-box" class="roulette-spotlight hidden"></div>
+
+          <!-- Clean RPG Sub-View Switcher -->
+          <div class="rpg-subtabs-bar" id="rpg-subtabs-bar">
+            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">Near 100%</button>
+            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')" data-i18n="rpg.trees_btn_default">16 Skill Trees (0/96)</button>
+            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')" data-i18n="rpg.challenges_btn_default">60 Challenges (0/60)</button>
+            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">50 Ranks &amp; 10 Leagues</button>
+            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">12 Seasonal Badges</button>
+            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Collapse</button>
+          </div>
+
+          <!-- Sub-view 1: Near 100% Completion -->
+          <div id="rpg-near-grid" class="challenges-grid"></div>
+
+          <!-- Sub-view 2: 16 Skill Trees × 6 Tiers = 96 Mastery Nodes -->
+          <div id="rpg-trees-wrap" class="hidden">
+            <div id="rpg-tree-filter-bar" class="rpg-filter-strip"></div>
+            <div id="rpg-skill-trees-grid" class="skill-trees-grid"></div>
+          </div>
+
+          <!-- Sub-view 3: 60 Operational Print Challenges with 5-Category Filter & Search -->
+          <div id="rpg-challenges-wrap" class="hidden">
+            <div class="rpg-filter-strip">
+              <div id="rpg-ch-cats-bar" style="display:flex;gap:6px;flex-wrap:wrap;flex:1"></div>
+              <input type="search" id="inp-rpg-ch-search" class="input select-sm" style="width:220px" data-i18n-placeholder="rpg.ch_search_ph" placeholder="Szukaj wyzwania (z 60)…" />
+            </div>
+            <div id="disc-challenges-grid" class="challenges-grid"></div>
+          </div>
+
+          <!-- Sub-view 4: 50 Ranks & 10 Leagues Progression Ladder -->
+          <div id="rpg-ranks-ladder-grid" class="ranks-ladder-grid hidden"></div>
+
+          <!-- Sub-view 5: 12 Seasonal Badges -->
+          <div id="rpg-seasonal-badges-grid" class="ranks-ladder-grid hidden"></div>
+        </div>
+
+        <!-- MAIN RECOMMENDATION CENTER: 200-280+ PERSONALIZED LIVE MODELS PER PAGE + INFINITE PAGINATION + 260 BLUEPRINTS -->
+        <div class="card rec-mega-card" id="rec-hub-card">
+          <div class="card-header" style="margin-bottom:10px">
+            <div>
+              <h2 data-i18n="rec.hub_title">🧠 Spersonalizowane Propozycje Kolejnych Wydruków (200+ Modeli na Stronę!)</h2>
+              <div class="muted-line" id="rec-hub-subtitle" data-i18n="rec.hub_sub">Silnik AI łączy na żywo MakerWorld, Printables, Thangs 3D, MyMiniFactory, GitHub/NASA i Smithsonian pod Twój profil gustu, aktywne szpule i budżet czasu — automatycznie odfiltrowuje wydrukowane modele!</div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-rec-shuffle" class="btn btn-primary" data-i18n="rec.shuffle_200_btn">🔄 Zaproponuj świeże 200+ modeli!</button>
+            </div>
+          </div>
+
+          <!-- Taste Profile & 10 Pinnable Interest Domains -->
+          <div class="rec-taste-box" id="rec-taste-box">
+            <div class="rec-taste-summary" id="rec-taste-summary">🧬 …</div>
+            <div class="rec-themes-pills" id="rec-themes-pills"></div>
+          </div>
+
+          <!-- Recommendation Creator / Filter Bar -->
+          <div class="rec-wizard-bar" id="rec-wizard-bar">
+            <label class="filter-inline-lbl">
+              <span data-i18n="rec.purpose_lbl">🎯 Cel wydruku:</span>
+              <select id="sel-rec-purpose" class="input select-sm">
+                <option value="all" data-i18n="rec.purp_all">✨ Wszystkie dopasowane (200+)</option>
+                <option value="car_auto" data-i18n="rec.purp_auto">🚗 Auto &amp; Garaż (BMW / Spinki / Uchwyty)</option>
+                <option value="printer_upgrade" data-i18n="rec.purp_printer">🟢 Tuning Bambu Lab &amp; AMS</option>
+                <option value="workshop" data-i18n="rec.purp_workshop">🧰 Warsztat, Kable &amp; Gridfinity</option>
+                <option value="mechanical" data-i18n="rec.purp_mech">⚙️ Mechanika &amp; Przekładnie 3D</option>
+                <option value="kit_cards" data-i18n="rec.purp_kit">✈️ Kit Cards &amp; Modele Składane</option>
+                <option value="gift" data-i18n="rec.purp_gift">🎁 Efektowny Prezent WOW</option>
+                <option value="sell_roi" data-i18n="rec.purp_roi">💰 Sprzedaż &amp; Wysokie ROI</option>
+                <option value="fun_flexi" data-i18n="rec.purp_flexi">🎮 Fidgety EDC &amp; DUMMY 13</option>
+              </select>
+            </label>
+
+            <label class="filter-inline-lbl">
+              <span data-i18n="rec.time_lbl">⏱️ Budżet czasu:</span>
+              <select id="sel-rec-time" class="input select-sm">
+                <option value="auto" data-i18n="rec.time_auto">🕒 Auto wg pory dnia</option>
+                <option value="sprint_45m" data-i18n="rec.time_sprint">⚡ Sprint &lt; 45 min</option>
+                <option value="evening_90m" data-i18n="rec.time_evening">☕ Wieczór (45–120 min)</option>
+                <option value="afternoon_2h" data-i18n="rec.time_afternoon">🌤️ Projekt (1–3 godz.)</option>
+                <option value="night_marathon" data-i18n="rec.time_night">🌙 Nocny Maraton (4h+)</option>
+              </select>
+            </label>
+
+            <label class="filter-inline-lbl">
+              <span data-i18n="rec.spool_lbl">🧵 Pod szpulę:</span>
+              <select id="sel-rec-spool" class="input select-sm" style="max-width:235px">
+                <option value="0" data-i18n="rec.spool_all">Wszystkie szpule z magazynu</option>
+              </select>
+            </label>
+
+            <label class="filter-inline-lbl">
+              <span data-i18n="disc.sort_lbl">Sortuj (28):</span>
+              <select id="sel-rec-sort" class="input select-sm js-sort-28-select" style="max-width:235px">
+                <option value="smart">🧠 AI Smart Score</option>
+              </select>
+            </label>
+
+            <label class="filter-toggle-pill">
+              <input type="checkbox" id="chk-rec-only-3mf" />
+              <span data-i18n="rec.only_3mf">📦 Tylko gotowe .3mf</span>
+            </label>
+
+            <div class="rec-counter-inline" id="rec-counter-bar">
+              <span id="rec-shown-counter">…</span>
+              <span id="rec-dismissed-wrap" class="hidden">
+                • <span data-i18n="rec.hidden_lbl">Ukryto:</span> <strong id="rec-dismissed-count">0</strong>
+                <button type="button" id="btn-rec-restore-dismissed" class="link-btn" data-i18n="rec.restore_dismissed">Przywróć ukryte</button>
+              </span>
+            </div>
+          </div>
+
+          <!-- 8 Smart Lanes + Mega-Stream + 260 Blueprints Switcher Pills -->
+          <div id="rec-lanes-bar" class="rec-lanes-bar"></div>
+
+          <!-- Active Lane Description / Blueprint Theme Filter Strip -->
+          <div id="rec-active-lane-banner" class="rec-lane-banner"></div>
+
+          <!-- Mega Recommendations Grid -->
+          <div id="rec-models-grid" class="spools-grid" style="margin-top:12px"></div>
+
+          <!-- Infinite Load More Button -->
+          <div id="rec-pagination-wrap" class="models-pagination-wrap hidden" style="margin-top:16px">
+            <button type="button" id="btn-rec-load-more" class="btn btn-primary btn-lg-wide">
+              ➕ …
+            </button>
+          </div>
+        </div>
+
+        <!-- 8 DEPARTMENTS × 6 = 48 THEMATIC CATEGORIES, LIVE CONTESTS & 260+ CURATED BLUEPRINTS -->
+        <div class="card" id="disc-radar-card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <h2 data-i18n="disc.radar_title">🔥 Radar Trendów 3D: 8 Działów • 48 Kategorii • 260 Sprawdzonych Blueprintów</h2>
+              <div class="muted-line" id="disc-cat-desc" data-i18n="disc.radar_sub">Wybierz dział i jedną z 48 kategorii tematycznych, aby pobrać ~100 hitów na żywo oraz przeglądać 260 gotowych pomysłów!</div>
+            </div>
+            <div class="btn-row wrap">
+              <input type="search" id="inp-cat-filter" class="input select-sm" style="width:190px" data-i18n-placeholder="disc.cat_filter_ph" placeholder="🔎 Filtruj 48 kategorii…" />
+              <span class="slot-tag rfid" id="disc-ideas-count-badge" data-i18n="disc.ideas_count_init">💡 260 Blueprintów</span>
+              <button type="button" id="btn-toggle-ideas-collapse" class="btn btn-secondary btn-sm" data-i18n="disc.toggle_bps_btn">🔼 Zwiń / Rozwiń Blueprinty</button>
+            </div>
+          </div>
+          <div id="disc-contests-strip" class="contests-strip hidden"></div>
+          <div id="disc-depts-bar" class="depts-bar"></div>
+          <div id="disc-categories-bar" class="cats-scroll-bar"></div>
+          <div id="disc-ideas-grid" class="ideas-grid" style="margin-top:12px"></div>
+        </div>
+
+        <!-- MEGA-SEARCH 3.0: 6 ENGINES MULTI-SELECT, ALL-TIME TOP (q=""), 24 PRO FILTERS & 28 SMART SORTS -->
 
         <!-- Universal URL / File / ZIP / Downloads Bridge Bar -->
         <div class="card">
@@ -715,15 +725,6 @@
           </form>
         </div>
 
-        <div id="models-search-telemetry" class="search-telemetry-bar hidden"></div>
-        <div class="section-toolbar" style="margin:4px 0 10px">
-          <h3 id="models-results-heading" style="font-size:1.02rem" data-i18n="disc.trending_heading">🔥 Modele na topie (MakerWorld &amp; Printables)</h3>
-          <span class="muted-line" id="models-results-count"></span>
-        </div>
-        <div id="models-results-grid" class="spools-grid"></div>
-        <div id="models-pagination-wrap" class="models-pagination-wrap hidden">
-          <button type="button" id="btn-load-more-models" class="btn btn-primary" data-i18n="disc.load_more_default">➕ Load next page (Page 2…)</button>
-        </div>
       </section>
 
       <!-- TAB 3: BAMBU STUDIO, 3D MODEL VAULT, MULTI-MODEL PLATE BASKET, QUEUE & SD CARD -->
@@ -1123,7 +1124,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.6 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.7 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
