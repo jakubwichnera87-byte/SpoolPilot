@@ -8498,7 +8498,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.7";
+    const curVer = info?.current_version || "8.3.8";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -8613,7 +8613,11 @@ window.reopenPrintInStudio = async (printId) => {
     if (!updaterPollTimer) updaterPollTimer = setInterval(pollUpdaterProgress, 600);
     try {
       const res = await api("/api/updater/install-windows", { method: "POST", body: JSON.stringify({ channel: ch }) });
-      toast(isPlLang() ? `Uruchomiono instalator (${res.target_version || ch}). Backup zapisany.` : `Update installer launched (${res.target_version || ch}). Safety backup created.`);
+      toast(
+        isPlLang()
+          ? `Uruchomiono instalator (${res.target_version || ch}). Backup zapisany. SpoolPilot zamknie się na chwilę i sam uruchomi ponownie.`
+          : `Update installer launched (${res.target_version || ch}). Safety backup created. SpoolPilot will close for a moment and restart by itself.`
+      );
       pollUpdaterProgress();
     } catch (err) {
       if (updaterPollTimer) { clearInterval(updaterPollTimer); updaterPollTimer = null; }

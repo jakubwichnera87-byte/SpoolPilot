@@ -692,6 +692,24 @@ async def _stream_verified_download(
             await http_client.aclose()
 
 
+def _launch_detached_installer(launch_cmd: list[str]) -> None:
+    """Start the installer in its own process group, detached from SpoolPilot's console, so it keeps running when
+    it closes SpoolPilot.exe to replace the files. (The installer itself no longer kills the whole process tree —
+    `taskkill /T` used to kill the installer too, because it is our child process.)"""
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        subprocess.Popen(
+            launch_cmd,
+            close_fds=True,
+            creationflags=flags,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        subprocess.Popen(launch_cmd, close_fds=True, start_new_session=True)
+
+
 async def install_windows_update(
     current_version: str,
     printer_gcode_state: str = "IDLE",
@@ -782,7 +800,7 @@ async def install_windows_update(
             file_path=str(dest_exe),
             message=f"Launching silent installer {asset_name}…",
         )
-        subprocess.Popen(launch_cmd, close_fds=True)
+        _launch_detached_installer(launch_cmd)
         return {
             "ok": True,
             "launched": True,
