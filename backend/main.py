@@ -10,6 +10,7 @@ import json
 import hmac
 import logging
 import math
+import os
 import re
 import sqlite3
 import time
@@ -421,6 +422,37 @@ async def _upsert_ingested_to_library(items: list[dict[str, Any]]) -> list[dict[
     return saved
 
 
+def _bambu_studio_is_running() -> bool:
+    """True when bambu-studio.exe is running (Windows only; elsewhere False = previous behaviour)."""
+    if os.name != "nt":
+        return False
+    try:
+        import subprocess
+
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq bambu-studio.exe", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+        return "bambu-studio.exe" in (out or "").lower()
+    except Exception:
+        return False
+
+
+def _downloaded_by_browser(path: Path) -> bool:
+    """Windows browsers tag downloads with a Zone.Identifier stream ("Mark of the Web"); files that Bambu Studio
+    writes itself (MakerWorld "Open in Bambu Studio" saves into Downloads) don't have it."""
+    if os.name != "nt":
+        return True
+    try:
+        with open(f"{path}:Zone.Identifier", "rb"):
+            return True
+    except OSError:
+        return False
+
+
 async def _poll_windows_downloads_watcher() -> None:
     global _win_downloads_primed
     dl_dir = Path.home() / "Downloads"
@@ -492,6 +524,12 @@ async def _poll_windows_downloads_watcher() -> None:
             broadcast_ws_cb=hub.broadcast_raw,
         )
         await hub.broadcast_raw({"type": "library_caught", "items": saved})
+        if auto_open and await loop.run_in_executor(None, _bambu_studio_is_running):
+            # MakerWorld "Open in Bambu Studio" makes Studio save the .3mf into Downloads and open it itself.
+            # Opening the same file again launched a second import and Studio reported an error.
+            if not await loop.run_in_executor(None, _downloaded_by_browser, cand):
+                logger.info("Downloads watcher: %s was saved by Bambu Studio itself, not opening it again", cand.name)
+                continue
         if auto_open:
             launch_bambu_studio_smart_plate([x["file_path"] for x in saved[:6]], active_spools, inject_spools=inject, printer_spec=p_spec)
 

@@ -195,3 +195,65 @@ def test_active_printer_cannot_be_deleted_mid_print(isolated_client) -> None:
         assert client.delete(f"/api/printers/{active_id}").status_code == 409
     finally:
         main_mod.hub.state["gcode_state"] = prev
+
+
+# --- Downloads watcher must not re-open a file Bambu Studio saved and opened itself -----------------------------
+
+
+def test_downloads_watcher_does_not_reopen_studio_saved_file(isolated_client, tmp_path, monkeypatch) -> None:
+    client, main_mod = isolated_client
+    import time as _time
+
+    home = tmp_path / "wh"
+    (home / "Downloads").mkdir(parents=True)
+    monkeypatch.setattr(main_mod.Path, "home", classmethod(lambda cls: home))
+    r = client.patch("/api/settings", json={"auto_open_caught_in_studio": True, "watch_windows_downloads": True})
+    assert r.status_code == 200, r.text
+
+    launched: list = []
+    monkeypatch.setattr(main_mod, "launch_bambu_studio_smart_plate", lambda paths, *a, **k: launched.append(paths))
+    monkeypatch.setattr(main_mod, "ingest_3d_file_or_zip", lambda p, **k: [{"file_path": str(p)}])
+
+    async def fake_upsert(items):
+        return [{"title": "x", "file_path": items[0]["file_path"], "dim_x_mm": 1, "dim_y_mm": 1, "dim_z_mm": 1, "estimated_grams": 1}]
+
+    monkeypatch.setattr(main_mod, "_upsert_ingested_to_library", fake_upsert)
+    monkeypatch.setattr(main_mod, "_win_downloads_primed", False)
+    monkeypatch.setattr(main_mod, "_seen_win_downloads", set())
+    client.portal.call(main_mod._poll_windows_downloads_watcher)  # prime (existing files are ignored)
+
+    def drop(name: str) -> None:
+        f = home / "Downloads" / name
+        f.write_bytes(b"3mf")
+        old = _time.time() - 10
+        import os as _os
+
+        _os.utime(f, (old, old))
+
+    # Studio running + file written by Studio itself -> caught into the library, NOT opened again
+    monkeypatch.setattr(main_mod, "_bambu_studio_is_running", lambda: True)
+    monkeypatch.setattr(main_mod, "_downloaded_by_browser", lambda p: False)
+    drop("makerworld_model.3mf")
+    client.portal.call(main_mod._poll_windows_downloads_watcher)
+    assert launched == []
+
+    # Studio running + browser download -> still auto-opened (feature unchanged)
+    monkeypatch.setattr(main_mod, "_downloaded_by_browser", lambda p: True)
+    drop("browser_download.3mf")
+    client.portal.call(main_mod._poll_windows_downloads_watcher)
+    assert len(launched) == 1
+
+    # Studio not running -> auto-opened as before
+    monkeypatch.setattr(main_mod, "_bambu_studio_is_running", lambda: False)
+    monkeypatch.setattr(main_mod, "_downloaded_by_browser", lambda p: False)
+    drop("another.3mf")
+    client.portal.call(main_mod._poll_windows_downloads_watcher)
+    assert len(launched) == 2
+
+
+def test_studio_helpers_are_safe_off_windows(tmp_path) -> None:
+    from backend import main as main_mod
+
+    if main_mod.os.name != "nt":
+        assert main_mod._bambu_studio_is_running() is False
+        assert main_mod._downloaded_by_browser(tmp_path / "x.3mf") is True
