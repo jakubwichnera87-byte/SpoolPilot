@@ -81,6 +81,7 @@ class GcodeAnalysis:
     obj_layer_tool: dict[int, dict[int, dict[int, float]]] = field(default_factory=dict)
     layer_remaining_min: dict[int, int] = field(default_factory=dict)
     color_changes: list[dict[str, int]] = field(default_factory=list)
+    start_tool: int | None = None  # tool printing when layer 1 begins (before the first colour change)
     settings: dict[str, str] = field(default_factory=dict)
     filament_ids: list[str] = field(default_factory=list)
     objects: dict[int, str] = field(default_factory=dict)
@@ -240,6 +241,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         if t_idx >= 255:
                             continue
                         if tool is not None and t_idx != tool and layer >= 1:
+                            if out.start_tool is None:
+                                out.start_tool = tool
                             out.color_changes.append({"layer": layer, "tool": t_idx, "remaining_min": max(0, last_r)})
                         tool = t_idx
                         continue

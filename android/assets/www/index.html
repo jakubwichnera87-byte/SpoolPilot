@@ -257,6 +257,9 @@
       <!-- COLOUR CHANGES ACROSS THE WHOLE PRINT (next one: in how long, at what time, to which slot) -->
       <div id="mob-color-timeline" class="cc-card hidden"></div>
 
+      <!-- PRINTER FACTS + SLICER SETTINGS OF THE RUNNING JOB -->
+      <div id="mob-job-info" class="hidden" style="margin-top:8px;font-size:0.74rem"></div>
+
       <!-- PEI COOLDOWN BOX (WHEN FINISH & BED WARM) -->
       <div id="pr-finish-cool-box" class="finish-cool-box hidden">
         <div class="row">
@@ -1547,7 +1550,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.11",
+      getAppVersion: () => "8.3.12",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -5762,7 +5765,13 @@
         <div class="card" style="margin-top:9px;background:var(--elev)">
           <strong style="font-size:0.8rem">${pl ? "Rozbicie zużycia na sloty AMS:" : "AMS slot usage breakdown:"}</strong>
           <div style="margin-top:5px">${slotsHtml}</div>
+          ${Number(p.purge_grams || 0) > 0 ? `<div class="muted" style="margin-top:4px">♻️ ${pl ? "Odpad (płukanie + wieża)" : "Waste (flush + tower)"}: ${Number(p.purge_grams).toFixed(1)} g</div>` : ""}
         </div>
+        ${p.settings || (Array.isArray(p.objects) && p.objects.length) ? `<div class="card" style="margin-top:9px;background:var(--elev)">
+          <strong style="font-size:0.8rem">⚙️ ${pl ? "Ustawienia slicera" : "Slicer settings"}</strong>
+          ${p.settings ? `<div style="display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:5px;font-size:0.74rem">${mobSlicerRows(p.settings).join("")}</div>` : ""}
+          ${Array.isArray(p.objects) && p.objects.length ? `<div style="margin-top:6px"><span class="muted">${pl ? "Obiekty" : "Objects"} (${p.objects.length}):</span><br>${mobObjectsChips(p.objects)}</div>` : ""}
+        </div>` : ""}
         ${p.notes ? `<div class="muted" style="margin-bottom:8px">${escM(p.notes)}</div>` : ""}
         <div class="grid2" style="margin-top:8px">
           <button class="btn btn-p" onclick="quoteFromFilteredPrint(${filteredIdx})">${pl ? "Wyceń wydruk" : "Quote Print"}</button>
@@ -6491,7 +6500,7 @@
       const ncc = store.active_print_filament && store.active_print_filament.next_color_change;
       const job = String(live.job || "");
       if (ncc && Array.isArray(ncc.schedule) && ncc.schedule.length) {
-        const pack = { job, schedule: ncc.schedule, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0) };
+        const pack = { job, schedule: ncc.schedule, start: ncc.start || null, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0) };
         // Kept in the app store: the native notification service reads it too (works with the app closed).
         const prevKey = store.cc_sched ? JSON.stringify(store.cc_sched) : "";
         if (job && prevKey !== JSON.stringify(pack)) {
@@ -6505,11 +6514,15 @@
       return null;
     }
 
-    function mobSlotSpoolName(label) {
-      const m = /^([A-Z])(\d)$/.exec(String(label || ""));
-      if (!m) return "";
-      const ams = m[1].charCodeAt(0) - 65, slot = Number(m[2]) - 1;
-      const sl = (getEffectiveSlots() || []).find(s => Number(s.ams_id) === ams && Number(s.slot_id) === slot);
+    function mobTraySpoolName(c) {
+      if (!c) return "";
+      let ams = c.ams_id, slot = c.slot_id;
+      if (ams === null || ams === undefined) {
+        const m = /^([A-Z])(\d)$/.exec(String(c.slot_label || ""));
+        if (!m) return "";
+        ams = m[1].charCodeAt(0) - 65; slot = Number(m[2]) - 1;
+      }
+      const sl = (getEffectiveSlots() || []).find(s => Number(s.ams_id) === Number(ams) && Number(s.slot_id) === Number(slot));
       const sp = sl && (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id));
       return sp ? [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" ") : "";
     }
@@ -6522,34 +6535,89 @@
       if (!pack || remMin <= 0) { el.classList.add("hidden"); return; }
       const pl = isMobPl();
       const layer = Number(live.layer || 0);
-      const sched = pack.schedule.map(c => Object.assign({}, c, {
-        done: Number(c.layer) < layer || Number(c.remaining_min) >= remMin,
-      }));
-      const upcoming = sched.filter(c => !c.done);
-      const total = Math.max(Number(pack.total_min || 0), remMin, ...sched.map(c => Number(c.remaining_min) || 0), 1);
+      const items = pack.schedule.map(c => Object.assign({}, c, { done: Number(c.layer) < layer || Number(c.remaining_min) >= remMin }));
+      const upcoming = items.filter(c => !c.done);
+      const total = Math.max(Number(pack.total_min || 0), remMin, ...items.map(c => Number(c.remaining_min) || 0), 1);
       const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
       const fmtIn = (m) => m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
       const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
-      const target = (c) => c.slot_label || `F${Number(c.filament || 0)}`;
-      const dot = (c) => `<span class="cc-dot" style="background:${escM(c.color || "#64748b")}"></span>`;
+      const dot = (col, sz) => `<span class="cc-dot" style="background:${escM(col || "#64748b")}${sz ? `;width:${sz}px;height:${sz}px` : ""}"></span>`;
+      const who = (c) => { const nm = mobTraySpoolName(c); return `<strong>${escM(c.slot_label || "F" + Number(c.filament || 0))}</strong>${nm ? ` ${escM(nm)}` : ""}`; };
       let head;
       if (upcoming.length) {
         const n = upcoming[0];
-        const mins = Math.max(0, remMin - Number(n.remaining_min));
-        const nm = mobSlotSpoolName(n.slot_label);
-        head = `<div class="cc-next">${dot(n)}<div>🎨 ${pl ? "Zmiana za" : "Change in"} <strong>${fmtIn(mins)}</strong> ${pl ? "o" : "at"} <strong>${clock(mins)}</strong> → <strong>${escM(target(n))}</strong>${nm ? ` ${escM(nm)}` : ""}<br><span style="opacity:.8">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało zmian" : "changes left"}: ${upcoming.length}/${sched.length}</span></div></div>`;
+        const m = Math.max(0, remMin - Number(n.remaining_min));
+        head = `<div class="cc-next">${dot(n.color, 18)}<div>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.9rem">${clock(m)}</strong> (${pl ? "za" : "in"} ${fmtIn(m)})<br>→ ${who(n)}<br><span style="opacity:.75">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div></div>`;
       } else {
-        head = `<div class="cc-next">🎨 ${pl ? `Wszystkie zmiany koloru za nami (${sched.length}) — do końca jednym kolorem` : `All colour changes done (${sched.length}) — single colour to the end`}</div>`;
+        head = `<div class="cc-next">🎨 ${pl ? `Wszystkie zmiany koloru za nami (${items.length}) — do końca jednym kolorem` : `All ${items.length} colour changes done — one colour to the end`}</div>`;
       }
-      const marks = sched.map(c => `<span class="cc-mark${c.done ? " done" : ""}" style="left:${pos(Number(c.remaining_min)).toFixed(2)}%;background:${escM(c.color || "#94a3b8")}"></span>`).join("");
+      // bar painted by segments: each stretch has the colour of the filament printing then
+      const segs = [];
+      let fromP = 0, col = (pack.start && pack.start.color) || "#94a3b8";
+      items.forEach(c => { const p = pos(Number(c.remaining_min)); if (p > fromP) segs.push({ a: fromP, b: p, col }); fromP = p; col = c.color || "#94a3b8"; });
+      segs.push({ a: fromP, b: 100, col });
       const nowPos = pos(remMin);
-      const bar = `<div class="cc-bar"><div class="cc-bar-done" style="width:${nowPos.toFixed(2)}%"></div>${marks}<span class="cc-now" style="left:${nowPos.toFixed(2)}%"></span></div>
-        <div class="cc-axis"><span>${pl ? "start" : "start"}</span><span>${pl ? "teraz" : "now"} ${Math.round(nowPos)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>`;
-      const list = upcoming.slice(0, 4).map(c => {
-        const mins = Math.max(0, remMin - Number(c.remaining_min));
-        return `<div class="cc-row">${dot(c)}<span>${clock(mins)}</span><span style="opacity:.75">(${fmtIn(mins)})</span><span>→ ${escM(target(c))}</span><span style="opacity:.6">${pl ? "w." : "L"}${Number(c.layer)}</span></div>`;
+      const bar = `<div class="cc-bar" style="height:16px">${segs.map(g => `<span style="position:absolute;top:0;bottom:0;left:${g.a.toFixed(2)}%;width:${Math.max(0.3, g.b - g.a).toFixed(2)}%;background:${escM(g.col)};opacity:${g.b <= nowPos ? 0.35 : 0.95}"></span>`).join("")}<span class="cc-now" style="left:${nowPos.toFixed(2)}%;width:3px;box-shadow:0 0 4px #000"></span></div>
+        <div class="cc-axis"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowPos)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>`;
+      const wasOpen = el.querySelector("details")?.open;
+      const list = upcoming.map((c, i) => {
+        const m = Math.max(0, remMin - Number(c.remaining_min));
+        return `<div class="cc-row" style="padding:4px 0;border-top:1px solid rgba(255,255,255,.07)${i === 0 ? ";font-weight:700" : ""}"><span style="min-width:40px">${clock(m)}</span>${dot(c.color)}<span style="flex:1">→ ${who(c)}</span><span style="opacity:.6;white-space:nowrap">${fmtIn(m)} • ${pl ? "w." : "L"}${Number(c.layer)}</span></div>`;
       }).join("");
-      el.innerHTML = head + bar + (list ? `<div class="cc-list">${list}${upcoming.length > 4 ? `<div class="cc-row" style="opacity:.6">+${upcoming.length - 4} ${pl ? "kolejnych" : "more"}</div>` : ""}</div>` : "");
+      el.innerHTML = head + bar + (upcoming.length ? `<details class="adv-details"${wasOpen ? " open" : ""}><summary>📋 ${pl ? `Lista zmian (${upcoming.length})` : `All changes (${upcoming.length})`}</summary><div style="margin-top:4px;max-height:300px;overflow:auto">${list}</div></details>` : "");
+      el.classList.remove("hidden");
+    }
+
+    // Slicer settings of a job as label/value chips (live card and history).
+    function mobSlicerRows(st) {
+      const pl = isMobPl();
+      const out = [];
+      const add = (l, v) => { if (v !== undefined && v !== null && v !== false && String(v) !== "") out.push(`<span style="white-space:nowrap"><span style="opacity:.65">${escM(l)}:</span> ${escM(String(v))}</span>`); };
+      const yes = pl ? "tak" : "yes";
+      add(pl ? "Profil" : "Profile", st.print_profile);
+      add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm` : "");
+      add(pl ? "Ścianki" : "Walls", st.walls);
+      add(pl ? "Góra/dół" : "Top/bottom", st.top_layers || st.bottom_layers ? `${st.top_layers || "?"}/${st.bottom_layers || "?"}` : "");
+      add(pl ? "Wypełnienie" : "Infill", st.infill ? `${st.infill} ${st.infill_pattern || ""}`.trim() : "");
+      add(pl ? "Podpory" : "Supports", st.supports === "off" ? (pl ? "brak" : "off") : st.supports);
+      add("Brim", st.brim && st.brim !== "no_brim" ? st.brim : "");
+      add(pl ? "Wieża" : "Prime tower", st.prime_tower ? yes : "");
+      add(pl ? "Prasowanie" : "Ironing", st.ironing && st.ironing !== "no ironing" ? st.ironing : "");
+      add(pl ? "Waza" : "Vase", st.vase ? yes : "");
+      add(pl ? "Stół" : "Bed", st.bed);
+      add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
+      add(pl ? "Temp." : "Temps", st.nozzle_temps ? String(st.nozzle_temps).replace(/;/g, " / ") : "");
+      add(pl ? "Szew" : "Seam", st.seam);
+      if (Array.isArray(st.filament_profiles) && st.filament_profiles.length) add(pl ? "Filamenty" : "Filaments", st.filament_profiles.join(", "));
+      return out;
+    }
+
+    function mobObjectsChips(objs) {
+      return (objs || []).map(o => `<span class="badge info" style="margin:2px 3px 0 0">${escM(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`).join("");
+    }
+
+    function renderMobJobInfo(isPrinting) {
+      const el = document.getElementById("mob-job-info");
+      if (!el) return;
+      const pl = isMobPl();
+      const pi = store.printer_info || {};
+      const js = store.job_settings && (!live.job || !store.job_settings.job || store.job_settings.job === live.job) ? store.job_settings : null;
+      const chips = [];
+      const chip = (t, warn) => chips.push(`<span class="badge ${warn ? "warn" : "info"}" style="margin:2px 3px 0 0">${escM(t)}</span>`);
+      if (pi.nozzle_diameter) chip(`🔩 ${pl ? "Dysza" : "Nozzle"} ${pi.nozzle_diameter} mm`);
+      if (isPrinting && js?.settings?.nozzle && pi.nozzle_diameter && Math.abs(Number(js.settings.nozzle) - Number(pi.nozzle_diameter)) > 0.01)
+        chip(pl ? `⚠️ Plik na dyszę ${js.settings.nozzle} mm` : `⚠️ Sliced for ${js.settings.nozzle} mm`, true);
+      if (isPrinting && pi.download_pct > 0 && pi.download_pct < 100) chip(`⬇️ ${pl ? "Pobieranie pliku" : "Downloading"} ${pi.download_pct}%`);
+      if (pi.speed_pct && pi.speed_pct !== 100) chip(`⚡ ${pl ? "Prędkość" : "Speed"} ${pi.speed_pct}%`);
+      if (pi.sdcard === false) chip(pl ? "💾 Brak karty SD" : "💾 No SD card", true);
+      if (pi.timelapse) chip("🎞️ Timelapse");
+      if (pi.print_error) chip(`❗ ${pl ? "Błąd" : "Error"} ${pi.print_error}`, true);
+      if (pi.firmware_new) chip(`⬆️ Firmware ${pi.firmware_new}`);
+      const rows = isPrinting && js?.settings ? mobSlicerRows(js.settings) : [];
+      const objs = isPrinting && Array.isArray(js?.objects) ? js.objects : [];
+      if (!chips.length && !rows.length) { el.classList.add("hidden"); return; }
+      const wasOpen = el.querySelector("details")?.open;
+      el.innerHTML = `<div>${chips.join("")}</div>${rows.length ? `<details class="adv-details"${wasOpen ? " open" : ""}><summary>⚙️ ${pl ? "Ustawienia slicera tego wydruku" : "Slicer settings of this print"}</summary><div style="display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:6px">${rows.join("")}</div>${objs.length ? `<div style="margin-top:6px">${mobObjectsChips(objs)}</div>` : ""}</details>` : ""}`;
       el.classList.remove("hidden");
     }
 
@@ -6721,6 +6789,7 @@
         }
       }
       try { renderMobColorTimeline(isPrinting); } catch (e) { console.warn("colour timeline", e); }
+      try { renderMobJobInfo(isPrinting); } catch (e) { console.warn("job info", e); }
 
       // Compact Read-Only Temperatures Strip
       const showDual = Boolean(spec.dual_nozzle || (live.noz2 !== null && live.noz2 !== undefined));
@@ -9481,6 +9550,14 @@
       }
       if (d.printer && typeof d.printer === "object") {
         const dp = d.printer;
+        if (dp.printer_info && typeof dp.printer_info === "object") store.printer_info = { ...(store.printer_info || {}), ...dp.printer_info };
+        if (dp.job_settings && dp.job_settings.settings) {
+          const jsKey = JSON.stringify(dp.job_settings);
+          if (jsKey !== JSON.stringify(store.job_settings || null)) {
+            store.job_settings = { ...dp.job_settings, job: dp.subtask_name || dp.gcode_file || "" };
+            try { persist(); } catch (_) {}
+          }
+        }
         const drv = String(dp.driver_type || store.printer?.driver_type || "bambu").toLowerCase();
         if (drv !== "bambu" || !live.mode || live.state === "IDLE") {
           live.state = dp.gcode_state || live.state || "IDLE";
@@ -9729,6 +9806,22 @@
           live.fan = fv <= 15 ? Math.round((fv / 15) * 100) : Math.min(100, fv);
         }
         if (pr.subtask_name) live.job = pr.subtask_name;
+        // Extra printer facts straight from the printer (also without the PC)
+        {
+          const pi = store.printer_info || (store.printer_info = {});
+          if (pr.nozzle_diameter !== undefined && pr.nozzle_diameter !== "") pi.nozzle_diameter = String(pr.nozzle_diameter);
+          if (pr.nozzle_type) pi.nozzle_type = String(pr.nozzle_type);
+          if (pr.sdcard !== undefined) pi.sdcard = Boolean(pr.sdcard);
+          if (pr.spd_mag !== undefined) pi.speed_pct = Number(pr.spd_mag);
+          if (pr.gcode_file_prepare_percent !== undefined) pi.download_pct = Number(pr.gcode_file_prepare_percent);
+          if (pr.print_error !== undefined) {
+            const e = Number(pr.print_error) || 0;
+            pi.print_error = e ? `${((e >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, "0")}_${(e & 0xffff).toString(16).toUpperCase().padStart(4, "0")}` : "";
+          }
+          if (pr.ipcam && pr.ipcam.timelapse !== undefined) pi.timelapse = String(pr.ipcam.timelapse).toLowerCase() === "enable";
+          if (pr.xcam && pr.xcam.first_layer_inspector !== undefined) pi.first_layer_inspector = Boolean(pr.xcam.first_layer_inspector);
+          if (pr.xcam && pr.xcam.spaghetti_detector !== undefined) pi.spaghetti_detector = Boolean(pr.xcam.spaghetti_detector);
+        }
         if (Array.isArray(pr.lights_report)) pr.lights_report.forEach(l => { if (l.node === "chamber_light") live.light = l.mode === "on"; });
 
         if (pr.gcode_state) {
@@ -10352,7 +10445,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.11";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.12";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

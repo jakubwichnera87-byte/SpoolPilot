@@ -184,8 +184,24 @@ function trDryingLabel(dr) {
   return _t("dry.state_dry", "Dry");
 }
 
-// Whole-print colour-change timeline under the live spool chip: markers for every change, "now" line, and the
-// next few changes with clock times.
+// Whole-print colour-change view under the live spool chip: the next change spelled out (time, slot, spool),
+// a bar coloured by which filament prints when, and an expandable list of every change with its clock time.
+function ccSpoolName(c) {
+  if (!c) return "";
+  let ams = c.ams_id;
+  let slot = c.slot_id;
+  if (ams === null || ams === undefined) {
+    const m = /^([A-Z])(\d)$/.exec(String(c.slot_label || "")); // "A3" -> AMS 0, slot 2
+    if (!m) return "";
+    ams = m[1].charCodeAt(0) - 65;
+    slot = Number(m[2]) - 1;
+  }
+  const sp = (state.dashboard?.spools || []).find((s) =>
+    (s.assigned_slots || []).some((a) => Number(a.ams_id) === Number(ams) && Number(a.slot_id) === Number(slot)),
+  );
+  return sp ? [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" ") : "";
+}
+
 function renderColorTimeline(anchor, ncc, remMin, layer) {
   let el = document.getElementById("live-cc-timeline");
   const sched = ncc && Array.isArray(ncc.schedule) ? ncc.schedule : [];
@@ -196,7 +212,7 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   if (!el) {
     el = document.createElement("div");
     el.id = "live-cc-timeline";
-    el.style.cssText = "margin-top:6px;padding:7px 10px;border-radius:10px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.3);font-size:0.76rem";
+    el.style.cssText = "margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.3);font-size:0.8rem";
     anchor.insertAdjacentElement("afterend", el);
   }
   const pl = isPlLang();
@@ -206,24 +222,46 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
   const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
   const fmtIn = (m) => (m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
-  const marks = items
-    .map((c) => `<span title="${esc(`${pl ? "Warstwa" : "Layer"} ${c.layer} → ${c.slot_label || "F" + c.filament}`)}" style="position:absolute;top:1px;bottom:1px;width:3px;margin-left:-1px;border-radius:2px;left:${pos(Number(c.remaining_min)).toFixed(2)}%;background:${esc(c.color || "#94a3b8")};opacity:${c.done ? 0.35 : 1}"></span>`)
-    .join("");
+  const dot = (col, size = 11) => `<span style="display:inline-block;width:${size}px;height:${size}px;border-radius:50%;background:${esc(col || "#64748b")};border:1px solid rgba(255,255,255,.45);vertical-align:middle"></span>`;
+  const who = (c) => {
+    const nm = ccSpoolName(c);
+    return `<strong>${esc(c.slot_label || "F" + c.filament)}</strong>${nm ? ` ${esc(nm)}` : ""}`;
+  };
+  // Bar segments: each stretch is painted with the filament that prints during it
+  const segs = [];
+  let fromP = 0;
+  let col = ncc.start?.color || "#94a3b8";
+  items.forEach((c) => {
+    const p = pos(Number(c.remaining_min));
+    if (p > fromP) segs.push({ a: fromP, b: p, col });
+    fromP = p;
+    col = c.color || "#94a3b8";
+  });
+  segs.push({ a: fromP, b: 100, col });
   const nowP = pos(remMin);
+  const bar = segs
+    .map((g) => `<span style="position:absolute;top:0;bottom:0;left:${g.a.toFixed(2)}%;width:${Math.max(0.3, g.b - g.a).toFixed(2)}%;background:${esc(g.col)};opacity:${g.b <= nowP ? 0.35 : 0.95}"></span>`)
+    .join("");
+  let head;
+  if (upcoming.length) {
+    const n = upcoming[0];
+    const m = Math.max(0, remMin - Number(n.remaining_min));
+    head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${dot(n.color, 16)}<span>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.95rem">${clock(m)}</strong> (${pl ? "za" : "in"} ${fmtIn(m)}) → ${who(n)}</span><span class="muted-line" style="display:inline;margin-left:auto">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div>`;
+  } else {
+    head = `<div>🎨 ${pl ? `Wszystkie zmiany koloru za nami (${items.length}) — do końca jednym kolorem` : `All ${items.length} colour changes done — one colour to the end`}</div>`;
+  }
+  const wasOpen = el.querySelector("details")?.open;
   const rows = upcoming
-    .slice(0, 5)
-    .map((c) => {
+    .map((c, i) => {
       const m = Math.max(0, remMin - Number(c.remaining_min));
-      return `<span style="white-space:nowrap;margin-right:10px"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(c.color || "#64748b")};vertical-align:middle"></span> <strong>${clock(m)}</strong> <span class="muted-line" style="display:inline">(${fmtIn(m)})</span> → ${esc(c.slot_label || "F" + c.filament)}</span>`;
+      return `<div style="display:grid;grid-template-columns:66px 86px 74px 1fr;gap:6px;align-items:center;padding:3px 0;border-top:1px solid rgba(255,255,255,.06)${i === 0 ? ";font-weight:600" : ""}"><span>${clock(m)}</span><span class="muted-line" style="display:inline">${pl ? "za" : "in"} ${fmtIn(m)}</span><span class="muted-line" style="display:inline">${pl ? "warstwa" : "layer"} ${Number(c.layer)}</span><span>${dot(c.color)} → ${who(c)}</span></div>`;
     })
     .join("");
-  el.innerHTML = `
-    <div style="display:flex;justify-content:space-between;gap:8px"><strong>🎨 ${pl ? "Zmiany koloru w całym wydruku" : "Colour changes across the print"}</strong><span class="muted-line" style="display:inline">${pl ? "zostało" : "left"} ${upcoming.length}/${items.length} • ${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>
-    <div style="position:relative;height:12px;margin:7px 0 5px;border-radius:6px;background:rgba(255,255,255,0.08);overflow:hidden">
-      <div style="position:absolute;left:0;top:0;bottom:0;width:${nowP.toFixed(2)}%;background:rgba(74,222,128,0.25)"></div>${marks}
-      <span style="position:absolute;top:0;bottom:0;width:2px;background:#fff;left:${nowP.toFixed(2)}%"></span>
-    </div>
-    <div>${rows || (pl ? "Wszystkie zmiany za nami — do końca jednym kolorem." : "All changes done — single colour to the end.")}${upcoming.length > 5 ? ` <span class="muted-line" style="display:inline">+${upcoming.length - 5}</span>` : ""}</div>`;
+  el.innerHTML = `${head}
+    <div style="position:relative;height:16px;margin:8px 0 3px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,0.08)">${bar}
+      <span style="position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:#fff;box-shadow:0 0 4px #000;left:${nowP.toFixed(2)}%"></span></div>
+    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>
+    ${upcoming.length ? `<details style="margin-top:5px"${wasOpen ? " open" : ""}><summary style="cursor:pointer">📋 ${pl ? `Lista zmian (${upcoming.length})` : `All changes (${upcoming.length})`}</summary><div style="margin-top:4px;max-height:320px;overflow:auto">${rows}</div></details>` : ""}`;
 }
 
 // "dried 3 days ago" / "never dried" for slot and spool cards (moisture state alone said nothing about when).
@@ -1217,6 +1255,11 @@ function renderPrinterLive(pr) {
     const pl = isPlLang();
     spoolChip.title = "";
     if (!fil?.next_color_change) renderColorTimeline(null, null, 0, 0); // drop a stale timeline after the job
+    try {
+      renderLiveJobInfo(spoolChip, pr);
+    } catch (e) {
+      console.warn("live job info", e);
+    }
     if (!state.dashboard?.has_configured_printer && (!state.dashboard?.printers_list || !state.dashboard.printers_list.length)) {
       spoolChip.innerHTML = pl
         ? `🖨️ Nie podłączono jeszcze drukarki — użyj przewodnika powyżej`
@@ -1241,19 +1284,7 @@ function renderPrinterLive(pr) {
         spoolChip.innerHTML = pl
           ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${Number(fil.estimated_total_g).toFixed(1)} g)</span>`
           : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${Number(fil.estimated_total_g).toFixed(1)} g total)</span>`;
-        // Next planned colour change (multi-colour jobs): "🎨 in ~12 min → A1 • 39 left"
-        const ncc = fil.next_color_change;
-        if (ncc && ncc.minutes !== null && ncc.minutes !== undefined) {
-          const mins = Number(ncc.minutes);
-          const when = mins < 1 ? (pl ? "teraz" : "now") : mins < 60 ? `~${mins} min` : `~${Math.floor(mins / 60)} h ${mins % 60} min`;
-          const swatch = ncc.color ? `<span class="slot-dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(ncc.color)};margin:0 3px;vertical-align:middle"></span>` : "";
-          const target = ncc.slot_label ? ` ${esc(ncc.slot_label)}` : ` F${Number(ncc.filament || 0)}`;
-          const left = Number(ncc.remaining_changes || 0);
-          const at = new Date(Date.now() + mins * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
-          spoolChip.innerHTML += pl
-            ? ` <span class="dry-pill" style="margin-left:6px" title="Warstwa ${Number(ncc.layer || 0)}">🎨 Zmiana koloru ${when} (o ${at}) →${swatch}${target} • zostało ${left}</span>`
-            : ` <span class="dry-pill" style="margin-left:6px" title="Layer ${Number(ncc.layer || 0)}">🎨 Colour change ${when} (at ${at}) →${swatch}${target} • ${left} left</span>`;
-        }
+        const ncc = fil.next_color_change; // shown in full in the colour-change box below the chip
         renderColorTimeline(spoolChip, ncc, Number(pr.remaining_minutes || 0), Number(pr.current_layer || 0));
         const shortG = Math.round(Number(fil.shortfall_g || 0));
         if (shortG > 0) {
@@ -5806,27 +5837,87 @@ async function loadPrints() {
 }
 
 // Slicer settings + objects of a print (from its G-code), collapsed under "⚙️".
+// Slicer settings of a job (from the G-code config block) as label/value chips; shared by History and the live view.
+function slicerSettingsRows(st) {
+  const pl = isPlLang();
+  const rows = [];
+  const add = (lbl, val) => {
+    if (val !== undefined && val !== null && val !== false && String(val) !== "") rows.push(`<span><span class="muted-line">${esc(lbl)}:</span> ${esc(String(val))}</span>`);
+  };
+  const yes = pl ? "tak" : "yes";
+  add(pl ? "Profil" : "Profile", st.print_profile);
+  add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm${st.first_layer_height ? ` (${pl ? "1." : "1st"} ${st.first_layer_height})` : ""}` : "");
+  add(pl ? "Ścianki" : "Walls", st.walls);
+  add(pl ? "Góra/dół" : "Top/bottom", st.top_layers || st.bottom_layers ? `${st.top_layers || "?"}/${st.bottom_layers || "?"}` : "");
+  add(pl ? "Wypełnienie" : "Infill", st.infill ? `${st.infill} ${st.infill_pattern || ""}`.trim() : "");
+  add(pl ? "Podpory" : "Supports", st.supports === "off" ? (pl ? "brak" : "off") : st.supports);
+  add("Brim", st.brim && st.brim !== "no_brim" ? st.brim : "");
+  add(pl ? "Wieża czyszcząca" : "Prime tower", st.prime_tower ? yes : "");
+  add(pl ? "Prasowanie" : "Ironing", st.ironing && st.ironing !== "no ironing" ? st.ironing : "");
+  add(pl ? "Tryb wazy" : "Vase mode", st.vase ? yes : "");
+  add(pl ? "Kolejność" : "Sequence", st.sequence && st.sequence !== "by layer" ? st.sequence : "");
+  add(pl ? "Stół" : "Bed", st.bed);
+  add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
+  add(pl ? "Temp. dyszy" : "Nozzle temps", st.nozzle_temps ? String(st.nozzle_temps).replace(/;/g, " / ") : "");
+  add(pl ? "Szew" : "Seam", st.seam);
+  if (Array.isArray(st.filament_profiles) && st.filament_profiles.length) add(pl ? "Filamenty" : "Filaments", st.filament_profiles.join(", "));
+  add(pl ? "Drukarka" : "Printer", st.printer_profile);
+  return rows;
+}
+
+// Live: slicer settings of the running job + extra printer facts (nozzle, SD, timelapse, download, firmware…)
+function renderLiveJobInfo(anchor, pr) {
+  let el = document.getElementById("live-job-info");
+  const pl = isPlLang();
+  const js = pr?.job_settings;
+  const info = pr?.printer_info || {};
+  const printing = ["RUNNING", "PAUSE", "PREPARE"].includes(String(pr?.gcode_state || "").toUpperCase());
+  const chips = [];
+  const chip = (txt, warn) => chips.push(`<span class="dry-pill${warn ? " wet" : ""}">${esc(txt)}</span>`);
+  if (info.nozzle_diameter) chip(`🔩 ${pl ? "Dysza" : "Nozzle"} ${info.nozzle_diameter} mm${info.nozzle_type ? ` ${String(info.nozzle_type).replace(/_/g, " ")}` : ""}`);
+  if (js?.settings?.nozzle && info.nozzle_diameter && Math.abs(Number(js.settings.nozzle) - Number(info.nozzle_diameter)) > 0.01)
+    chip(pl ? `⚠️ Plik na dyszę ${js.settings.nozzle} mm` : `⚠️ Sliced for ${js.settings.nozzle} mm`, true);
+  if (printing && info.download_pct !== null && info.download_pct !== undefined && info.download_pct > 0 && info.download_pct < 100)
+    chip(`⬇️ ${pl ? "Pobieranie pliku" : "Downloading file"} ${info.download_pct}%`);
+  if (info.speed_pct && info.speed_pct !== 100) chip(`⚡ ${pl ? "Prędkość" : "Speed"} ${info.speed_pct}%`);
+  if (info.sdcard === false) chip(pl ? "💾 Brak karty SD (timelapse niemożliwy)" : "💾 No SD card (no timelapse)", true);
+  if (info.timelapse) chip("🎞️ Timelapse");
+  if (info.first_layer_inspector) chip(pl ? "🔍 Inspekcja 1. warstwy" : "🔍 First-layer inspection");
+  if (info.spaghetti_detector) chip(pl ? "🍝 Wykrywanie spaghetti" : "🍝 Spaghetti detection");
+  if (info.print_error) chip(`❗ ${pl ? "Błąd" : "Error"} ${info.print_error}`, true);
+  if (info.firmware_new) chip(`⬆️ ${pl ? "Firmware" : "Firmware"} ${info.firmware_new} ${pl ? "dostępny" : "available"}`);
+  const mw = info.makerworld_url && /^https:\/\/makerworld\.com\//.test(info.makerworld_url)
+    ? ` <a href="${esc(info.makerworld_url)}" target="_blank" rel="noopener" class="dry-pill">🌐 MakerWorld</a>` : "";
+  const rows = printing && js?.settings ? slicerSettingsRows(js.settings) : [];
+  const objs = printing && Array.isArray(js?.objects) ? js.objects : [];
+  if (!anchor || (!chips.length && !rows.length && !mw)) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "live-job-info";
+    el.style.cssText = "margin-top:6px;font-size:0.76rem";
+    (document.getElementById("live-cc-timeline") || anchor).insertAdjacentElement("afterend", el);
+  }
+  const wasOpen = el.querySelector("details")?.open;
+  el.innerHTML = `<div class="btn-row wrap" style="gap:4px">${chips.join("")}${mw}</div>${
+    rows.length
+      ? `<details class="print-details" style="margin-top:4px"${wasOpen ? " open" : ""}><summary class="muted-line" style="cursor:pointer">⚙️ ${pl ? "Ustawienia slicera tego wydruku" : "Slicer settings of this print"}</summary>
+         <div class="btn-row wrap" style="gap:4px 14px;margin-top:4px">${rows.join("")}</div>${
+           objs.length ? `<div class="breakdown-chips" style="margin-top:4px">${objs.map((o) => `<span class="bd-chip">${esc(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`).join("")}</div>` : ""
+         }</details>`
+      : ""
+  }`;
+}
+
 function printDetailsHtml(p) {
   const st = p.settings;
   const objs = Array.isArray(p.objects) ? p.objects : [];
   if (!st && !objs.length) return "";
   const pl = isPlLang();
   const rows = [];
-  if (st) {
-    const add = (lbl, val) => {
-      if (val !== undefined && val !== null && String(val) !== "") rows.push(`<span><span class="muted-line">${esc(lbl)}:</span> ${esc(String(val))}</span>`);
-    };
-    add(pl ? "Profil" : "Profile", st.print_profile);
-    add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm` : "");
-    add(pl ? "Ścianki" : "Walls", st.walls);
-    add(pl ? "Wypełnienie" : "Infill", st.infill ? `${st.infill} ${st.infill_pattern || ""}`.trim() : "");
-    add(pl ? "Podpory" : "Supports", st.supports === "off" ? (pl ? "brak" : "off") : st.supports);
-    add(pl ? "Stół" : "Bed", st.bed);
-    add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
-    add(pl ? "Temp. dyszy" : "Nozzle temps", st.nozzle_temps);
-    add(pl ? "Szew" : "Seam", st.seam);
-    if (Array.isArray(st.filament_profiles) && st.filament_profiles.length) add(pl ? "Filamenty" : "Filaments", st.filament_profiles.join(", "));
-  }
+  if (st) rows.push(...slicerSettingsRows(st));
   const objHtml = objs.length
     ? `<div style="margin-top:6px"><strong>${pl ? "Obiekty na stole" : "Objects on the plate"} (${objs.length})</strong><div class="breakdown-chips">${objs
         .map((o) => `<span class="bd-chip">${esc(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`)
@@ -8622,7 +8713,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.11";
+    const curVer = info?.current_version || "8.3.12";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
