@@ -8772,7 +8772,7 @@ window.reopenPrintInStudio = async (printId) => {
       try {
         const r = await fetch(`/api/printer/layer-eta?layer=${n}`);
         const d = await r.json();
-        if (!r.ok) {
+        if (!r.ok || d.available === false) {
           out.textContent = d.detail || "—";
           return;
         }

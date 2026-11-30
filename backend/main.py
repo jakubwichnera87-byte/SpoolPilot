@@ -1889,17 +1889,21 @@ def _compute_active_print_filament(
 
 
 @app.get("/api/printer/layer-eta")
-async def printer_layer_eta(layer: int = Query(..., ge=1, le=100000)):
-    """Minutes until the printer reaches `layer` (from the slicer's remaining-time marks in the job's G-code)."""
+async def printer_layer_eta(layer: int = Query(0, ge=0, le=100000)):
+    """Minutes until the printer reaches `layer` (from the slicer's remaining-time marks in the job's G-code).
+    Without `layer` (or 0): the next layer."""
     sess = getattr(hub, "_active_session", None)
     ga = getattr(sess, "gcode", None) if sess is not None else None
     gstate = str(hub.state.get("gcode_state") or "").upper()
     if ga is None or gstate not in ("RUNNING", "PAUSE", "PREPARE"):
-        raise HTTPException(status_code=404, detail="No running print with readable G-code.")
+        # 200 + available=false: nothing is wrong with the request, there is just no print to look into
+        return {"available": False, "detail": "No running print with readable G-code."}
     cur = int(hub.state.get("current_layer") or 0)
+    if layer <= 0:
+        layer = cur + 1
     total = int(ga.total_layers or hub.state.get("total_layers") or 0)
     if layer <= cur:
-        return {"layer": layer, "current_layer": cur, "total_layers": total, "minutes": 0, "reached": True}
+        return {"layer": layer, "current_layer": cur, "total_layers": total, "minutes": 0, "reached": True, "available": True}
     if total and layer > total:
         raise HTTPException(status_code=400, detail=f"This print has {total} layers.")
     mins = ga.minutes_until_layer(layer, int(hub.state.get("remaining_minutes") or 0))
@@ -1911,6 +1915,7 @@ async def printer_layer_eta(layer: int = Query(..., ge=1, le=100000)):
         "total_layers": total,
         "minutes": mins,
         "reached": False,
+        "available": True,
         "eta_epoch": int(time.time() + mins * 60),
     }
 
