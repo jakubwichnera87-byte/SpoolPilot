@@ -158,7 +158,7 @@ from .notifier import (
     evaluate_spool_drying,
     get_material_drying_preset,
 )
-from .printer_hub import PrinterHub
+from .printer_hub import PrinterHub, plan_slots_to_trays
 from .printer_presets import (
     PRINTER_PRESETS,
     get_printer_preset_by_id,
@@ -1754,9 +1754,21 @@ def _compute_active_print_filament(
         # not the whole job's total.
         try:
             want_pair = (int(matched_slot.get("ams_id", -1)), int(matched_slot.get("slot_id", -1)))
+            # Which project filament feeds this tray: printer mapping, else material/colour match over the trays
+            # seen so far (+ this one). The old "filament N == slot N" guess showed filament 2's grams on slot A2
+            # when the user had mapped filament 1 -> A2.
+            seen_now = list(getattr(sess, "active_trays_seen", None) or [])
+            if want_pair not in seen_now:
+                seen_now.append(want_pair)
+            plan = plan_slots_to_trays(
+                parsed_3mf.slots,
+                seen_now,
+                getattr(sess, "ams_mapping", None) or pr_state.get("ams_mapping") or [],
+                pr_state.get("ams_trays") or {},
+            )
+            mapped_sid = next((sid for sid, tp in plan.items() if tp == want_pair), None)
             for s_est in parsed_3mf.slots:
-                idx0 = max(0, int(s_est.slot_id) - 1)
-                if (idx0 // 4, idx0 % 4) == want_pair:
+                if mapped_sid is not None and int(s_est.slot_id) == mapped_sid:
                     per_slot_g = float(s_est.used_g or 0.0)
                     break
         except (TypeError, ValueError, AttributeError):
