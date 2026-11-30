@@ -318,6 +318,15 @@ def _float_or_none(val: Any) -> float | None:
     return round(fv, 1) if math.isfinite(fv) else None
 
 
+def _k_value(val: Any) -> float | None:
+    """Pressure advance K (needs 3 decimals, unlike temperatures)."""
+    try:
+        kv = float(str(val).strip())
+    except (ValueError, TypeError):
+        return None
+    return round(kv, 4) if math.isfinite(kv) and 0 <= kv < 10 else None
+
+
 @dataclass
 class ActivePrintSession:
     print_db_id: int | None = None
@@ -423,6 +432,10 @@ class PrinterHub:
             "ht_count": 0,
             "printer_spec": get_printer_spec("A1 Mini"),
             "firmware_version": "",
+            # Extra printer report fields (v8.3.12): nozzle, SD card, timelapse, download %, speed %, error,
+            # firmware update, MakerWorld ids, AI camera settings. Filled by _parse_printer_info().
+            "printer_info": {},
+            "job_settings": None,
             "connected": False,
             "lan_connected": False,
             "cloud_mqtt_connected": False,
@@ -525,6 +538,7 @@ class PrinterHub:
             self._last_rfid_sig.clear()
             self._raw_trays.clear()
             self.state.pop("ams_mapping", None)
+            self.state["printer_info"] = {}
             self._bed_cooldown_armed = False
             self._bed_cooldown_title = ""
             self._cleared_subtask = ""
@@ -1599,6 +1613,7 @@ class PrinterHub:
             except (ValueError, TypeError):
                 pass
 
+        await self._parse_printer_info(pr)
         await self._update_ams_and_trays(pr)
 
         s_obj = pr.get("s_obj")
@@ -1972,7 +1987,106 @@ class PrinterHub:
             "tray_weight": tray_weight,
             # Bambu filament preset id (e.g. GFA01 = PLA Matte), same code the slicer writes as filament_ids.
             "tray_info_idx": str(raw.get("tray_info_idx") or "").strip(),
+            # Pressure advance (K) the printer uses for this tray, and its calibration slot (-1 = default)
+            "k": _k_value(raw.get("k")),
+            "cali_idx": _int_or_none(raw.get("cali_idx")),
+            "nozzle_temp_min": _int_or_none(raw.get("nozzle_temp_min")),
+            "nozzle_temp_max": _int_or_none(raw.get("nozzle_temp_max")),
         }
+
+    async def _parse_printer_info(self, pr: dict[str, Any]) -> None:
+        """Fields of the Bambu report that SpoolPilot did not use before. Partial reports only update what they carry."""
+        info = dict(self.state.get("printer_info") or {})
+        before = dict(info)
+        if pr.get("nozzle_diameter") not in (None, ""):
+            info["nozzle_diameter"] = str(pr.get("nozzle_diameter")).strip()
+        if pr.get("nozzle_type") not in (None, ""):
+            info["nozzle_type"] = str(pr.get("nozzle_type")).strip()
+        if "sdcard" in pr:
+            info["sdcard"] = bool(pr.get("sdcard"))
+        if "spd_mag" in pr:
+            info["speed_pct"] = _int_or_none(pr.get("spd_mag"))
+        if "gcode_file_prepare_percent" in pr:
+            dl = _int_or_none(pr.get("gcode_file_prepare_percent"))
+            info["download_pct"] = dl if dl is not None and 0 <= dl <= 100 else None
+        if "print_error" in pr:
+            err = _int_or_none(pr.get("print_error")) or 0
+            info["print_error"] = f"{(err >> 16) & 0xFFFF:04X}_{err & 0xFFFF:04X}" if err else ""
+        if "mc_print_sub_stage" in pr:
+            info["sub_stage"] = _int_or_none(pr.get("mc_print_sub_stage"))
+        ipcam = pr.get("ipcam")
+        if isinstance(ipcam, dict):
+            if "timelapse" in ipcam:
+                info["timelapse"] = str(ipcam.get("timelapse") or "").lower() == "enable"
+            if "ipcam_record" in ipcam:
+                info["camera_record"] = str(ipcam.get("ipcam_record") or "").lower() == "enable"
+            if "resolution" in ipcam:
+                info["camera_resolution"] = str(ipcam.get("resolution") or "")
+        xcam = pr.get("xcam")
+        if isinstance(xcam, dict):
+            for key in ("first_layer_inspector", "spaghetti_detector", "buildplate_marker_detector", "allow_skip_parts"):
+                if key in xcam:
+                    info[key] = bool(xcam.get(key))
+            if "halt_print_sensitivity" in xcam:
+                info["ai_sensitivity"] = str(xcam.get("halt_print_sensitivity") or "")
+        for key in ("design_id", "profile_id", "model_id", "project_id", "task_id"):
+            if key in pr:
+                val = str(pr.get(key) or "").strip()
+                info[key] = "" if val in ("0", "-1") else val
+        if info.get("design_id"):
+            prof = info.get("profile_id") or ""
+            info["makerworld_url"] = f"https://makerworld.com/models/{info['design_id']}" + (f"#profileId-{prof}" if prof else "")
+        elif "design_id" in pr:
+            info["makerworld_url"] = ""
+        upg = pr.get("upgrade_state")
+        if isinstance(upg, dict):
+            new_list = upg.get("new_ver_list") or []
+            fw_new = ""
+            for item in new_list if isinstance(new_list, list) else []:
+                if isinstance(item, dict) and item.get("name") == "ota":
+                    cur_v, new_v = str(item.get("cur_ver") or ""), str(item.get("new_ver") or "")
+                    if new_v and new_v != cur_v:
+                        fw_new = new_v
+            if not fw_new:
+                ota_new = str(upg.get("ota_new_version_number") or "").strip()
+                if ota_new and ota_new != str(self.state.get("firmware_version") or "") and int(upg.get("new_version_state") or 0) == 1:
+                    fw_new = ota_new
+            info["firmware_new"] = fw_new
+        if info == before:
+            return
+        self.state["printer_info"] = info
+        fw_key = f"{self.state.get('printer_id') or ''}:{info.get('firmware_new') or ''}"
+        if info.get("firmware_new") and info.get("firmware_new") != before.get("firmware_new"):
+            prefs_fw = await self._get_prefs()
+            if prefs_fw.get("firmware_notified") == fw_key:
+                return  # already told about this version (survives app restarts)
+            try:
+                conn_fw = await get_db()
+                try:
+                    await set_setting(conn_fw, "firmware_notified", fw_key)
+                    await conn_fw.commit()
+                finally:
+                    await conn_fw.close()
+                self._notif_prefs["firmware_notified"] = fw_key
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("firmware_notified save failed: %s", exc)
+            is_pl = self._is_pl()
+            try:
+                await emit_notification(
+                    category="firmware",
+                    severity="info",
+                    title=("⬆️ Nowy firmware drukarki" if is_pl else "⬆️ New printer firmware"),
+                    body=(
+                        f"{self._printer_label()}: dostępna wersja {info['firmware_new']} (masz {self.state.get('firmware_version') or '?'}). "
+                        "Aktualizację zrobisz w Bambu Handy lub na ekranie drukarki — nie w trakcie wydruku."
+                        if is_pl
+                        else f"{self._printer_label()}: version {info['firmware_new']} is available (you have "
+                        f"{self.state.get('firmware_version') or '?'}). Update from Bambu Handy or the printer screen, not mid-print."
+                    ),
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Firmware notification failed: %s", exc)
 
     async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
         printer_id = self.state.get("printer_id")
@@ -2236,12 +2350,17 @@ class PrinterHub:
                 return round(g, 2)
 
             objects = [{"id": oid, "name": name, "grams": obj_grams(oid)} for oid, name in sorted(ga.objects.items())]
+            summary = settings_summary(ga)
+            # Live copy for the dashboard / phone (cleared when the job ends)
+            self.state["job_settings"] = {"settings": summary, "objects": objects, "title": sess.subtask_name or ""}
+            await self._check_nozzle_mismatch(summary)
+            await self.broadcast("state")
             conn = await get_db()
             try:
                 await conn.execute(
                     "UPDATE prints SET settings_json = ?, objects_json = ?, total_layers = COALESCE(NULLIF(total_layers, 0), ?) WHERE id = ?",
                     (
-                        json.dumps(settings_summary(ga), ensure_ascii=False),
+                        json.dumps(summary, ensure_ascii=False),
                         json.dumps(objects, ensure_ascii=False),
                         int(ga.total_layers or 0),
                         sess.print_db_id,
@@ -2253,6 +2372,28 @@ class PrinterHub:
         except Exception as exc:
             logger.debug("Storing print settings failed: %s", exc)
         await self._check_filament_mismatch(sess)
+
+    async def _check_nozzle_mismatch(self, summary: dict[str, Any]) -> None:
+        """Warn when the job was sliced for another nozzle size than the one installed (wrong flow / failed print)."""
+        try:
+            sliced = float(str(summary.get("nozzle") or "0").replace(",", "."))
+            fitted = float(str((self.state.get("printer_info") or {}).get("nozzle_diameter") or "0").replace(",", "."))
+        except ValueError:
+            return
+        if sliced <= 0 or fitted <= 0 or abs(sliced - fitted) < 0.01:
+            return
+        is_pl = self._is_pl()
+        await emit_notification(
+            category="filament_mismatch",
+            severity="warning",
+            title=("⚠️ Inna dysza niż w slicerze" if is_pl else "⚠️ Nozzle differs from the slicer"),
+            body=(
+                f"Plik pocięty na dyszę {sliced:g} mm, a w drukarce jest {fitted:g} mm. Sprawdź, zanim ruszy pierwsza warstwa."
+                if is_pl
+                else f"The file was sliced for a {sliced:g} mm nozzle but the printer has {fitted:g} mm. Check before the first layer."
+            ),
+            broadcast_ws_cb=self.broadcast_raw,
+        )
 
     async def _check_filament_mismatch(self, sess: ActivePrintSession) -> None:
         """Once per print: warn when a tray the job uses holds a different material (or a different Bambu product)
@@ -2590,6 +2731,7 @@ class PrinterHub:
 
     async def _start_print_session(self, attaching_mid_print: bool = False) -> None:
         drv_type = str(self.state.get("driver_type") or "bambu").lower()
+        self.state["job_settings"] = None  # refilled once this job's G-code is read
         if not attaching_mid_print:
             # Zero out stale previous-print metrics for ALL drivers (Bambu + Moonraker/PrusaLink/OctoPrint)
             self.state["progress_pct"] = 0
