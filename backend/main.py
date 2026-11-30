@@ -158,7 +158,7 @@ from .notifier import (
     evaluate_spool_drying,
     get_material_drying_preset,
 )
-from .printer_hub import PrinterHub
+from .printer_hub import PrinterHub, plan_slots_to_trays
 from .printer_presets import (
     PRINTER_PRESETS,
     get_printer_preset_by_id,
@@ -606,7 +606,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.8", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.9", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. A wildcard here let ANY website
 # open in a browser on this PC read printer access codes and drive POST/DELETE routes via fetch().
 # Allowed: localhost / loopback, private LAN & Tailscale (100.64/10, *.ts.net) addresses on any port,
@@ -1754,9 +1754,21 @@ def _compute_active_print_filament(
         # not the whole job's total.
         try:
             want_pair = (int(matched_slot.get("ams_id", -1)), int(matched_slot.get("slot_id", -1)))
+            # Which project filament feeds this tray: printer mapping, else material/colour match over the trays
+            # seen so far (+ this one). The old "filament N == slot N" guess showed filament 2's grams on slot A2
+            # when the user had mapped filament 1 -> A2.
+            seen_now = list(getattr(sess, "active_trays_seen", None) or [])
+            if want_pair not in seen_now:
+                seen_now.append(want_pair)
+            plan = plan_slots_to_trays(
+                parsed_3mf.slots,
+                seen_now,
+                getattr(sess, "ams_mapping", None) or pr_state.get("ams_mapping") or [],
+                pr_state.get("ams_trays") or {},
+            )
+            mapped_sid = next((sid for sid, tp in plan.items() if tp == want_pair), None)
             for s_est in parsed_3mf.slots:
-                idx0 = max(0, int(s_est.slot_id) - 1)
-                if (idx0 // 4, idx0 % 4) == want_pair:
+                if mapped_sid is not None and int(s_est.slot_id) == mapped_sid:
                     per_slot_g = float(s_est.used_g or 0.0)
                     break
         except (TypeError, ValueError, AttributeError):
@@ -4958,7 +4970,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -5053,10 +5065,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -5090,24 +5102,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.8.apk",
+        filename="SpoolPilot-v8.3.9.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.8.exe",
+        filename="SpoolPilot_Setup_v8.3.9.exe",
         media_type="application/octet-stream",
     )
 

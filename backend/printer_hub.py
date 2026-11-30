@@ -212,6 +212,75 @@ def _int_or_none(val: Any) -> int | None:
     return int(fv)
 
 
+
+def decode_tray_index(raw: Any) -> tuple[int, int] | None:
+    """Bambu global tray index (tray_now / print.mapping) -> (ams_id, slot_id); 255 / unknown -> None."""
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if v == 254:
+        return (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+    if v == 253:
+        return (EXTERNAL_AMS_ID_2, 0)
+    if 0 <= v < 64:
+        return (v // 4, v % 4)
+    if AMS_HT_BASE_ID <= v < 253:
+        return (v, 0)
+    return None
+
+
+def plan_slots_to_trays(
+    parsed_slots: list[Any],
+    seen_trays: list[tuple[int, int]],
+    ams_mapping: list[int] | None,
+    trays_live: dict[str, Any],
+) -> dict[int, tuple[int, int]]:
+    """Which AMS tray fed which project filament (3MF slot_id -> (ams_id, slot_id)).
+
+    1. The printer's own mapping (MQTT print.mapping), used only when it is complete and every tray it names was
+       actually seen feeding — all-or-nothing, so a partial plan can never double-assign a tray.
+    2. Otherwise a one-to-one match over the trays seen: same material first, then closest colour, and the
+       "filament N -> slot N" default only breaks ties. (Taking the default first swapped spools whenever the user
+       mapped e.g. filament 1 -> slot A2 in Bambu Studio.)
+    Slots that get no tray are left out (callers fall back to their previous behaviour).
+    """
+    plan: dict[int, tuple[int, int]] = {}
+    seen = list(dict.fromkeys(seen_trays or []))
+    if ams_mapping:
+        for s in parsed_slots:
+            idx = max(0, int(s.slot_id) - 1)
+            pair = decode_tray_index(ams_mapping[idx]) if idx < len(ams_mapping) else None
+            if pair is None or (seen and pair not in seen) or pair in plan.values():
+                plan = {}
+                break
+            plan[int(s.slot_id)] = pair
+        if plan and len(plan) == len(parsed_slots):
+            return plan
+        plan = {}
+    if not seen:
+        return plan
+    cands: list[tuple[tuple[int, float, int], int, tuple[int, int]]] = []
+    for s in parsed_slots:
+        idx0 = max(0, int(s.slot_id) - 1)
+        default_pair = (idx0 // 4, idx0 % 4)
+        want_mat = (s.filament_type or "").strip().upper().partition(" ")[0]
+        for tp in seen:
+            t_live = trays_live.get(f"{tp[0]}:{tp[1]}") or {}
+            t_mat = str(t_live.get("tray_type") or "").strip().upper()
+            mat_pen = 0 if (not want_mat or not t_mat or want_mat == t_mat or want_mat.startswith(t_mat)) else 1
+            t_hex = t_live.get("hex") or t_live.get("rgba") or ""
+            cdist = color_distance(s.color_hex, t_hex) if (s.color_hex and t_hex) else 50.0
+            cands.append(((mat_pen, round(float(cdist), 1), 0 if tp == default_pair else 1), int(s.slot_id), tp))
+    cands.sort(key=lambda c: c[0])
+    used_trays: set[tuple[int, int]] = set()
+    for _cost, sid, tp in cands:
+        if sid in plan or tp in used_trays:
+            continue
+        plan[sid] = tp
+        used_trays.add(tp)
+    return plan
+
 def _float_or_none(val: Any) -> float | None:
     if val is None or val == "":
         return None
@@ -239,6 +308,8 @@ class ActivePrintSession:
     mounted_spool_id: int | None = None
     slot_snapshot: dict[tuple[int, int], int] = field(default_factory=dict)
     active_trays_seen: list[tuple[int, int]] = field(default_factory=list)
+    # Printer-reported project-filament -> global tray index list (MQTT print.mapping), if the firmware sends it.
+    ams_mapping: list[int] = field(default_factory=list)
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
@@ -267,6 +338,7 @@ class PrinterHub:
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
         self._active_session: ActivePrintSession | None = None
+        self._ams_mapping_mono: float = 0.0
         self._last_rfid_sig: dict[tuple[int, int], str] = {}
         self._last_hum_logged: dict[int, tuple[float, float | None]] = {}
         self._last_broadcast_mono: float = 0.0
@@ -1728,6 +1800,13 @@ class PrinterHub:
                                     "remain": -1,
                                 }
 
+        raw_mapping = pr.get("mapping")
+        if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64:
+            parsed_map = [mi if (mi := _int_or_none(mv)) is not None else -1 for mv in raw_mapping]
+            self.state["ams_mapping"] = parsed_map
+            self._ams_mapping_mono = time.monotonic()
+            if self._active_session is not None and not self._active_session.finalized:
+                self._active_session.ams_mapping = parsed_map
         if "tray_now" in pr and pr["tray_now"] is not None:
             self._apply_tray_now(pr["tray_now"])
 
@@ -2362,6 +2441,10 @@ class PrinterHub:
             sess.active_trays_seen.append(
                 (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
             )
+        # The job's mapping may arrive in the same MQTT report as the state change, just before this session:
+        # adopt it only if it is fresh, never a previous job's.
+        if self.state.get("ams_mapping") and (time.monotonic() - self._ams_mapping_mono) < 180.0:
+            sess.ams_mapping = list(self.state["ams_mapping"])
         self._active_session = sess
         self._bed_cooldown_armed = False
         self.state["bed_cooldown_waiting"] = False
@@ -2606,6 +2689,10 @@ class PrinterHub:
                 default_pairs = {(max(0, s.slot_id - 1) // 4, max(0, s.slot_id - 1) % 4) for s in parsed.slots}
                 claimed_seen_trays: set[tuple[int, int]] = default_pairs & set(sess.active_trays_seen)
                 ams_trays_live = self.state.get("ams_trays") or {}
+                # Multi-colour with 2+ trays seen: printer mapping, else material/colour matching (see helper).
+                multi_plan: dict[int, tuple[int, int]] = {}
+                if len(parsed.slots) >= 2 and len(set(sess.active_trays_seen)) >= 2 and ams_type_cur != "none":
+                    multi_plan = plan_slots_to_trays(parsed.slots, sess.active_trays_seen, sess.ams_mapping, ams_trays_live)
 
                 db_mounted_id: int | None = None
                 if printer_id:
@@ -2624,7 +2711,9 @@ class PrinterHub:
                     idx0 = max(0, s_est.slot_id - 1)
                     default_pair = (idx0 // 4, idx0 % 4)
 
-                    if ams_type_cur == "none":
+                    if s_est.slot_id in multi_plan:
+                        hw_ams, hw_slot = multi_plan[s_est.slot_id]
+                    elif ams_type_cur == "none":
                         if sess.active_trays_seen:
                             hw_ams, hw_slot = (
                                 sess.active_trays_seen[s_idx]
