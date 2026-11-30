@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.10 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.11 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.10 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.11 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
         </div>
       </div>
@@ -187,7 +187,13 @@
                   <div class="progress-fill" id="live-progress-bar" style="width: 0%"></div>
                 </div>
                 <div class="job-metrics-row">
-                  <span><span data-i18n="live.layer">Layer:</span> <strong id="live-layers">0 / 0</strong></span>
+                  <span><span data-i18n="live.layer">Layer:</span> <strong id="live-layers">0 / 0</strong>
+                    <button type="button" id="btn-layer-eta" class="btn btn-ghost btn-sm" style="padding:0 6px;margin-left:2px" title="When will the printer reach a layer?">⏱</button>
+                    <span id="layer-eta-box" class="hidden" style="margin-left:4px">
+                      <input type="number" id="inp-layer-eta" class="input" min="1" style="width:64px;padding:1px 4px" />
+                      <span id="layer-eta-out" class="muted-line"></span>
+                    </span>
+                  </span>
                   <span><span data-i18n="live.eta">Remaining:</span> <strong id="live-eta">—</strong></span>
                   <span id="live-fan-metric"><span data-i18n="live.fan">Part Fan:</span> <strong id="live-fan">0%</strong></span>
                   <span id="live-filament-mm-metric" class="hidden">📏 <strong id="live-filament-mm">0 mm (0.0 g)</strong></span>
@@ -1124,7 +1130,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.10 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.11 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

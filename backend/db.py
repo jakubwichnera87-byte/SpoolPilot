@@ -478,6 +478,8 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("total_layers", "INTEGER"),
         ("energy_kwh", "REAL"),
         ("energy_cost_pln", "REAL"),
+        ("settings_json", "TEXT"),
+        ("objects_json", "TEXT"),
     ],
     "print_queue": [
         ("spool_id", "INTEGER"),

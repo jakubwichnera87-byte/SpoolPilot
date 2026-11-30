@@ -36,6 +36,7 @@ public class PrintProgressService extends Service {
 
     public static final String CHANNEL_PROGRESS = "bambuspool_live_progress";
     public static final String CHANNEL_ALERTS = "bambuspool_alerts";
+    public static final String CHANNEL_WATCH = "bambuspool_watch";
     public static final int NOTIF_PROGRESS_ID = 8090;
     public static final String PUSHALL_PAYLOAD = "{\"pushing\":{\"sequence_id\":\"9\",\"command\":\"pushall\"}}";
 
@@ -103,6 +104,36 @@ public class PrintProgressService extends Service {
         uiListener = l;
     }
 
+    /**
+     * "Background watch" (settings.bg_watch, default on): with the app closed and the printer idle the service keeps
+     * its MQTT connection behind a silent, minimised notification, so a print started from the PC / Studio / Handy
+     * still gets the live bar and the finish alert. Off = old behaviour (service stops when idle and the app is closed).
+     */
+    public static boolean isBgWatchEnabled(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(ctx));
+            JSONObject st = store.optJSONObject("settings");
+            if (st == null || !st.has("bg_watch")) return true;
+            return st.optBoolean("bg_watch", true);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** True when a printer serial is stored (nothing to connect to otherwise). */
+    public static boolean hasPrinterSerial(Context ctx) {
+        try {
+            // Only the user's own saved store counts (loadStoreRaw falls back to the bundled seed on a fresh install).
+            if (!new java.io.File(ctx.getFilesDir(), "bambuspool_mobile_store.json").exists()) return false;
+            JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(ctx));
+            JSONObject pr = store.optJSONObject("printer");
+            return pr != null && !pr.optString("serial_number", "").trim().isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean isBambuConfigured(Context ctx) {
         if (ctx == null) return true;
         try {
@@ -122,6 +153,10 @@ public class PrintProgressService extends Service {
         boolean isCoolingAfterPrint = ("FINISH".equals(svc.gcodeState) || "IDLE".equals(svc.gcodeState))
             && svc.bedCooldownArmed && svc.bedTemp > svc.bedTargetCooldownC;
         if (lockBarSuppressed || (!isActivePrint && !isCoolingAfterPrint && !svc.previewForced)) {
+            if (isBgWatchEnabled(svc)) {
+                svc.enterIdleWatch();
+                return;
+            }
             svc.stopMqttLoop();
             try { svc.stopForeground(true); } catch (Exception ignored) {}
             try {
@@ -160,6 +195,10 @@ public class PrintProgressService extends Service {
             svc.bedCooldownArmed = false;
             try { svc.stopForeground(true); } catch (Exception ignored) {}
             if (uiListener == null) {
+                if (isBgWatchEnabled(svc)) {
+                    svc.enterIdleWatch();
+                    return;
+                }
                 svc.stopMqttLoop();
                 try { svc.stopSelf(); } catch (Exception ignored) {}
             }
@@ -215,7 +254,9 @@ public class PrintProgressService extends Service {
         bedCooldownArmed = false;
         previewForced = false;
         persistSnapshotAndUpdateWidget();
-        if (uiListener == null) {
+        if (uiListener == null && isBgWatchEnabled(this)) {
+            enterIdleWatch();
+        } else if (uiListener == null) {
             stopMqttLoop();
             try { stopForeground(true); } catch (Exception ignored) {}
             cancelProgressNotif();
@@ -278,7 +319,9 @@ public class PrintProgressService extends Service {
 
     /** Same exit path as a normal "printer idle" update: stop when the app UI is closed, else show a plain card. */
     private void finishIdleNotification() {
-        if (uiListener == null) {
+        if (uiListener == null && isBgWatchEnabled(this)) {
+            enterIdleWatch();
+        } else if (uiListener == null) {
             stopMqttLoop();
             try { stopForeground(true); } catch (Exception ignored) {}
             cancelProgressNotif();
@@ -428,6 +471,15 @@ public class PrintProgressService extends Service {
             alerts.setDescription("Notifications for print completion, cooled build plate, and filament drying");
             alerts.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alerts);
+
+            NotificationChannel watch = new NotificationChannel(
+                CHANNEL_WATCH,
+                "SpoolPilot — Czuwanie w tle / Background watch",
+                NotificationManager.IMPORTANCE_MIN
+            );
+            watch.setDescription("Silent: keeps watching the printer while the app is closed, so a new print is noticed");
+            watch.setShowBadge(false);
+            nm.createNotificationChannel(watch);
         }
     }
 
@@ -738,6 +790,10 @@ public class PrintProgressService extends Service {
                     gcodeState = ns;
                     if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
                         bedCooldownArmed = true;
+                        if (idleWatching) {
+                            idleWatching = false;
+                            promoteForeground(buildProgressNotification());
+                        }
                         if (!wasActivePrint && lockBarSuppressed) {
                             lockBarSuppressed = false;
                             promoteForeground(buildProgressNotification());
@@ -802,7 +858,9 @@ public class PrintProgressService extends Service {
                         ? "Możesz bezpiecznie zdjąć wydruk ze stołu — drukarka gotowa na kolejny druk."
                         : "Safe to remove print — build plate is ready for your next job."
                 );
-                if (uiListener == null) {
+                if (uiListener == null && isBgWatchEnabled(this)) {
+                    enterIdleWatch();
+                } else if (uiListener == null) {
                     stopMqttLoop();
                     stopForeground(true);
                     cancelProgressNotif();
@@ -816,7 +874,9 @@ public class PrintProgressService extends Service {
             if (isActivePrint || isCoolingAfterPrint || previewForced) {
                 refreshLockScreenNotification(stateJustChanged);
             } else {
-                if (uiListener == null) {
+                if (uiListener == null && isBgWatchEnabled(this)) {
+                    enterIdleWatch();
+                } else if (uiListener == null) {
                     stopMqttLoop();
                     stopForeground(true);
                     cancelProgressNotif();
@@ -826,6 +886,81 @@ public class PrintProgressService extends Service {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private volatile boolean idleWatching = false;
+
+    /** Idle with the app closed and background watch on: stay connected behind a silent minimised notification. */
+    void enterIdleWatch() {
+        if (idleWatching && running) return; // already showing the watch card (idle telemetry arrives every few s)
+        idleWatching = true;
+        previewForced = false;
+        promoteForeground(buildWatchNotification());
+        if (!running) startMqttBackground();
+    }
+
+    private Notification buildWatchNotification() {
+        boolean pl = isPolishPref();
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(this, 1, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            ? new Notification.Builder(this, CHANNEL_WATCH)
+            : new Notification.Builder(this);
+        b.setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle(pl ? "SpoolPilot czuwa" : "SpoolPilot is watching")
+            .setContentText(pl
+                ? (printerName + " wolna — dam znać, gdy ruszy wydruk. Wyłączysz w Ustawieniach.")
+                : (printerName + " idle — you'll be told when a print starts. Turn off in Settings."))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentIntent(openPi);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) b.setPriority(Notification.PRIORITY_MIN);
+        return b.build();
+    }
+
+    private long ccLoadedMs = 0L;
+    private JSONObject ccSched = null;
+
+    /**
+     * "🎨 Change in 12 min (23:04) → A2 • 5 left" from the colour-change schedule the app cached in its store
+     * (store.cc_sched, written while the PC was reachable). Counted from the printer's own remaining time, so it
+     * keeps working on LTE / with the PC off.
+     */
+    private String nextColorChangeText(boolean pl) {
+        try {
+            long now = System.currentTimeMillis();
+            if (now - ccLoadedMs > 30_000L) {
+                ccLoadedMs = now;
+                JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
+                ccSched = store.optJSONObject("cc_sched");
+            }
+            if (ccSched == null || etaMin <= 0 || jobName.isEmpty()) return "";
+            if (!jobName.equals(ccSched.optString("job", ""))) return "";
+            org.json.JSONArray arr = ccSched.optJSONArray("schedule");
+            if (arr == null) return "";
+            JSONObject next = null;
+            int left = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject c = arr.optJSONObject(i);
+                if (c == null) continue;
+                if (c.optInt("layer", 0) < layer || c.optInt("remaining_min", 0) >= etaMin) continue;
+                left++;
+                if (next == null) next = c;
+            }
+            if (next == null) return arr.length() > 0 ? (pl ? "🎨 Wszystkie zmiany koloru za nami" : "🎨 All colour changes done") : "";
+            int mins = Math.max(0, etaMin - next.optInt("remaining_min", 0));
+            String at = PrinterAppWidget.formatClock(now + mins * 60_000L, pl);
+            String target = next.optString("slot_label", "");
+            if (target.isEmpty()) target = "F" + next.optInt("filament", 0);
+            String in = mins < 1 ? (pl ? "teraz" : "now") : (mins < 60 ? mins + " min" : (mins / 60) + " h " + (mins % 60) + " min");
+            return pl
+                ? ("🎨 Zmiana koloru za " + in + " (" + at + ") → " + target + " • zostało " + left)
+                : ("🎨 Colour change in " + in + " (" + at + ") → " + target + " • " + left + " left");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private void refreshLockScreenNotification(boolean forceNow) {
@@ -856,6 +991,7 @@ public class PrintProgressService extends Service {
     }
 
     private Notification buildProgressNotification() {
+        idleWatching = false; // whoever posts the progress card replaces the watch card
         boolean pl = isPolishPref();
         boolean isPrint = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
         boolean isCooling = !isPrint && ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState)) && bedCooldownArmed && bedTemp > bedTargetCooldownC;
@@ -882,6 +1018,8 @@ public class PrintProgressService extends Service {
             }
             detail = (jobName.isEmpty() ? printerName : jobName)
                 + String.format(Locale.US, pl ? " • Stół %.1f°C • Dysza %.0f°C" : " • Bed %.1f°C • Nozzle %.0f°C", bedTemp, nozzleTemp);
+            String cc = nextColorChangeText(pl);
+            if (!cc.isEmpty()) detail = cc + "\n" + detail;
         } else if (isCooling) {
             showBar = true;
             title = String.format(Locale.US, pl ? "❄️ Studzenie stołu: %.1f°C → %.0f°C" : "❄️ Cooling build plate: %.1f°C → %.0f°C", bedTemp, bedTargetCooldownC);

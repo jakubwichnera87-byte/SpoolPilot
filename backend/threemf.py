@@ -314,11 +314,20 @@ def compute_partial_slot_grams(
                                     m = layer_re.search(line)
                                     if m and m.group(1):
                                         current_layer = int(m.group(1))
-                                elif line.startswith("; LAYER_CHANGE"):
+                                elif line.startswith(("; LAYER_CHANGE", "; CHANGE_LAYER")):
+                                    # Bambu Studio / Orca write "; CHANGE_LAYER" (PrusaSlicer "; LAYER_CHANGE"). Without
+                                    # it the layer stayed 0, every line counted as "before the stop" and every failed or
+                                    # cancelled print was charged its FULL estimate.
                                     current_layer += 1
                                 continue
                             code = line.split(";", 1)[0].strip()
                             if not code:
+                                continue
+                            if code.startswith("M73 L") or code.startswith("M73\tL"):
+                                try:  # Bambu's explicit layer number ("M73 L3") wins over counting
+                                    current_layer = int(code.split("L", 1)[1].split()[0])
+                                except (ValueError, IndexError):
+                                    pass
                                 continue
                             if code == "M83":
                                 rel_e = True
@@ -363,7 +372,8 @@ def compute_partial_slot_grams(
                                 density = parsed.slot_density.get(slot.slot_id, 1.24)
                                 area = math.pi * ((1.75 / 2.0) ** 2)
                                 grams = (used_mm * area / 1000.0) * density
-                                result[slot.slot_id] = round(grams, 2)
+                                # A stopped print never costs more than the finished one.
+                                result[slot.slot_id] = round(min(grams, slot.used_g) if slot.used_g > 0 else grams, 2)
                         return result
         except Exception as exc:
             logger.debug("Per-layer G-code partial calc fallback: %s", exc)
