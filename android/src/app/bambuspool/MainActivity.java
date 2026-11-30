@@ -413,6 +413,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     protected void onResume() {
         super.onResume();
+        if (pendingUpdateInstall && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
+            launchUpdateInstaller(); // back from the "install unknown apps" screen with the permission granted
+        }
         PrintProgressService.setUiListener(this);
         enableNfcReader();
     }
@@ -554,6 +557,94 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
     }
 
+    static final String UPDATE_APK_NAME = "spoolpilot_update.apk";
+    private volatile boolean pendingUpdateInstall = false;
+
+    /** Signing certificates (SHA-256 hex) of the installed app or of an APK file; empty set when unreadable. */
+    private java.util.Set<String> signingDigests(String apkPathOrNull) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            PackageManager pm = getPackageManager();
+            android.content.pm.PackageInfo pi;
+            android.content.pm.Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28) {
+                int fl = PackageManager.GET_SIGNING_CERTIFICATES;
+                pi = apkPathOrNull == null ? pm.getPackageInfo(getPackageName(), fl) : pm.getPackageArchiveInfo(apkPathOrNull, fl);
+                if (pi != null && pi.signingInfo != null) {
+                    sigs = pi.signingInfo.hasMultipleSigners() ? pi.signingInfo.getApkContentsSigners() : pi.signingInfo.getSigningCertificateHistory();
+                }
+            } else {
+                int fl = PackageManager.GET_SIGNATURES;
+                pi = apkPathOrNull == null ? pm.getPackageInfo(getPackageName(), fl) : pm.getPackageArchiveInfo(apkPathOrNull, fl);
+                if (pi != null) sigs = pi.signatures;
+            }
+            if (sigs != null) {
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                for (android.content.pm.Signature sg : sigs) {
+                    byte[] d = md.digest(sg.toByteArray());
+                    StringBuilder sb = new StringBuilder();
+                    for (byte b : d) sb.append(String.format(Locale.US, "%02x", b));
+                    out.add(sb.toString());
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static byte[] readAllBytes(File f) throws java.io.IOException {
+        try (FileInputStream fis = new FileInputStream(f); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        }
+    }
+
+    private void updateProgressToJs(String stage, int pct, String msg) {
+        sendToJs("window.onNativeUpdateProgress && window.onNativeUpdateProgress(" + jsQuote(stage) + ", " + pct + ", " + jsQuote(msg == null ? "" : msg) + ")");
+    }
+
+    /** Opens the system installer for the downloaded update (asks for "install unknown apps" first if needed). */
+    private void launchUpdateInstaller() {
+        final File apk = new File(getCacheDir(), UPDATE_APK_NAME);
+        if (!apk.exists()) {
+            updateProgressToJs("error", 0, "update file missing");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdateInstall = true;
+            updateProgressToJs("need_permission", 100, "");
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception e) {
+                        updateProgressToJs("error", 0, "settings: " + e.getMessage());
+                    }
+                }
+            });
+            return;
+        }
+        pendingUpdateInstall = false;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Uri uri = Uri.parse("content://" + CacheFileProvider.AUTHORITY + "/" + UPDATE_APK_NAME);
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(uri, "application/vnd.android.package-archive");
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                    updateProgressToJs("installing", 100, "");
+                } catch (Exception e) {
+                    updateProgressToJs("error", 0, "installer: " + e.getMessage());
+                }
+            }
+        });
+    }
+
     public static final class CacheFileProvider extends ContentProvider {
         public static final String AUTHORITY = "app.bambuspool.cacheprovider";
 
@@ -561,7 +652,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             Context ctx = getContext();
             if (ctx == null || uri == null) return null;
             String seg = uri.getLastPathSegment();
-            if (seg == null || !seg.matches("^spoolpilot_scan_[0-9]+\\.jpg$")) return null;
+            if (seg == null) return null;
+            if (seg.equals(UPDATE_APK_NAME)) return new File(ctx.getCacheDir(), seg);
+            if (!seg.matches("^spoolpilot_scan_[0-9]+\\.jpg$")) return null;
             return new File(ctx.getCacheDir(), seg);
         }
 
@@ -590,6 +683,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @Override
         public String getType(Uri uri) {
+            String seg = uri != null ? uri.getLastPathSegment() : null;
+            if (UPDATE_APK_NAME.equals(seg)) return "application/vnd.android.package-archive";
             return "image/jpeg";
         }
 
@@ -1615,6 +1710,102 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     }
                 }
             }, "bambuspool-bin-dl").start();
+        }
+
+        /**
+         * In-app updater: downloads the APK into the app cache, checks it is SpoolPilot and signed with the same key
+         * as the installed app, then opens the system installer (update in place, data kept). Progress goes to
+         * window.onNativeUpdateProgress(stage, pct, msg): download | verifying | need_permission | installing |
+         * signature_mismatch (copy saved to Downloads, a one-time reinstall is needed) | error.
+         */
+        @JavascriptInterface
+        public void downloadAndInstallUpdate(final String urlStr) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    HttpURLConnection conn = null;
+                    File out = new File(getCacheDir(), UPDATE_APK_NAME);
+                    try {
+                        URL u = new URL(urlStr);
+                        String host = u.getHost().toLowerCase(Locale.ROOT);
+                        boolean okHost = ("https".equals(u.getProtocol()) && (host.equals("github.com") || host.endsWith(".githubusercontent.com")))
+                            || MqttHelper.isPrivateLanHost(host) || MqttHelper.isDirectOverlayOrLanHost(host);
+                        if (!okHost) {
+                            updateProgressToJs("error", 0, "untrusted host " + host);
+                            return;
+                        }
+                        updateProgressToJs("download", 0, "");
+                        conn = (HttpURLConnection) u.openConnection();
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(60000);
+                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                        int code = conn.getResponseCode();
+                        if (code < 200 || code >= 300) {
+                            updateProgressToJs("error", 0, "HTTP " + code);
+                            return;
+                        }
+                        long total = conn.getContentLengthLong();
+                        long got = 0;
+                        int lastPct = -1;
+                        try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = is.read(buf)) > 0) {
+                                fos.write(buf, 0, n);
+                                got += n;
+                                if (total > 0) {
+                                    int pct = (int) Math.min(99, (got * 100) / total);
+                                    if (pct != lastPct) {
+                                        lastPct = pct;
+                                        updateProgressToJs("download", pct, "");
+                                    }
+                                }
+                            }
+                        }
+                        if (got < 50_000) {
+                            updateProgressToJs("error", 0, "download too small (" + got + " B)");
+                            return;
+                        }
+                        updateProgressToJs("verifying", 100, "");
+                        android.content.pm.PackageInfo ai = getPackageManager().getPackageArchiveInfo(out.getAbsolutePath(), 0);
+                        if (ai == null || !getPackageName().equals(ai.packageName)) {
+                            updateProgressToJs("error", 0, "not a SpoolPilot APK");
+                            return;
+                        }
+                        java.util.Set<String> mine = signingDigests(null);
+                        java.util.Set<String> theirs = signingDigests(out.getAbsolutePath());
+                        if (!mine.isEmpty() && !theirs.isEmpty() && java.util.Collections.disjoint(mine, theirs)) {
+                            // Android refuses to update an app signed with another key. Keep a copy in Downloads so it
+                            // can be installed right after uninstalling (the cache is wiped with the app).
+                            byte[] bytes = readAllBytes(out);
+                            String nm = "SpoolPilot-" + (ai.versionName != null ? ai.versionName : "update") + ".apk";
+                            SavedFileResult res = writeBytesToPublicDownloads(nm, "application/vnd.android.package-archive", bytes);
+                            updateProgressToJs("signature_mismatch", 100, res.ok ? res.displayPath : "");
+                            return;
+                        }
+                        launchUpdateInstaller();
+                    } catch (Exception e) {
+                        updateProgressToJs("error", 0, String.valueOf(e.getMessage()));
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+            }, "spoolpilot-updater").start();
+        }
+
+        /** System "uninstall SpoolPilot" dialog (only for the one-time signing-key change). */
+        @JavascriptInterface
+        public void uninstallSelf() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception ignored) {}
+                }
+            });
         }
 
         @JavascriptInterface

@@ -10602,9 +10602,47 @@
       if (mobLatestReleaseInfo?.published_at && ch === "alpha") {
         try { localStorage.setItem("sp_mob_alpha_seen_pub", String(mobLatestReleaseInfo.published_at)); } catch (_) {}
       }
+      const directApk = mobLatestReleaseInfo?.assets?.android_apk?.url;
+      // In-app updater: download + same-key check + system installer, no browser and no uninstall
+      if (directApk && window.NativeBridge && typeof window.NativeBridge.downloadAndInstallUpdate === "function") {
+        const btn = document.getElementById("btn-mob-update-dl");
+        if (btn) btn.disabled = true;
+        window.NativeBridge.downloadAndInstallUpdate(directApk);
+        return;
+      }
       if (Bridge.openExternalUrl) Bridge.openExternalUrl(apkUrl);
       else if (Bridge.downloadBinaryToDownloads) Bridge.downloadBinaryToDownloads(apkUrl, apkName, "application/vnd.android.package-archive", false);
     }
+
+    window.onNativeUpdateProgress = function (stage, pct, msg) {
+      const pl = isMobPl();
+      const txt = document.getElementById("mob-update-text");
+      const btn = document.getElementById("btn-mob-update-dl");
+      document.getElementById("mob-update-banner")?.classList.remove("hidden");
+      const say = (t) => { if (txt) txt.textContent = t; };
+      if (stage === "download") say(pl ? `⬇️ Pobieram aktualizację… ${pct}%` : `⬇️ Downloading update… ${pct}%`);
+      else if (stage === "verifying") say(pl ? "🔐 Sprawdzam podpis…" : "🔐 Checking signature…");
+      else if (stage === "need_permission") {
+        say(pl ? "Zezwól SpoolPilot na instalowanie aplikacji i wróć — instalacja ruszy sama." : "Allow SpoolPilot to install apps and come back — the install starts by itself.");
+      } else if (stage === "installing") {
+        say(pl ? "📦 Potwierdź „Aktualizuj” w oknie Androida. Dane zostają." : "📦 Confirm \"Update\" in the Android dialog. Your data stays.");
+        if (btn) btn.disabled = false;
+      } else if (stage === "signature_mismatch") {
+        if (btn) btn.disabled = false;
+        say(pl ? "⚠️ Jednorazowo potrzebna reinstalacja (zmiana klucza podpisu)." : "⚠️ One-time reinstall needed (signing key changed).");
+        const where = msg ? (pl ? `\nPlik zapisany: ${msg}` : `\nFile saved: ${msg}`) : "";
+        const okGo = confirm(pl
+          ? `Ta wersja jest podpisana nowym, stałym kluczem — Android nie pozwoli jej nadpisać, trzeba raz odinstalować.${where}\n\n1) Teraz zrobię kopię danych telefonu do Pobranych (spule i historia i tak wrócą z PC).\n2) Odinstaluj SpoolPilot.\n3) Zainstaluj pobrany plik z Pobranych.\n\nKolejne aktualizacje będą już szły bez odinstalowywania. Kontynuować?`
+          : `This version is signed with a new, permanent key — Android won't update over it, so a one-time uninstall is needed.${where}\n\n1) I'll save a backup of the phone data to Downloads (spools and history come back from the PC anyway).\n2) Uninstall SpoolPilot.\n3) Install the downloaded file from Downloads.\n\nLater updates will install without uninstalling. Continue?`);
+        if (okGo) {
+          try { if (typeof exportFullBackupToDownloads === "function") exportFullBackupToDownloads(); } catch (_) {}
+          setTimeout(() => { try { window.NativeBridge.uninstallSelf(); } catch (_) {} }, 1500);
+        }
+      } else if (stage === "error") {
+        if (btn) btn.disabled = false;
+        say((pl ? "❌ Aktualizacja nie wyszła: " : "❌ Update failed: ") + (msg || ""));
+      }
+    };
     function dismissMobileUpdateBanner() {
       document.getElementById("mob-update-banner")?.classList.add("hidden");
     }

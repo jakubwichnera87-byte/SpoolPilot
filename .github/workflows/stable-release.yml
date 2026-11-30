@@ -213,6 +213,12 @@ jobs:
           set -eo pipefail
           trap 'rm -f /tmp/spoolpilot-stable.keystore' EXIT
           KS_ARGS=()
+          # A stable APK MUST be signed with the permanent release key: a throw-away key makes Android refuse the
+          # update ("app not installed") and forces users to uninstall. No secret -> no release.
+          if [ -z "${ANDROID_KEYSTORE_B64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASS:-}" ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASS secrets are missing — refusing to sign a stable APK with a temporary key."
+            exit 1
+          fi
           if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
             printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/spoolpilot-stable.keystore
             chmod 600 /tmp/spoolpilot-stable.keystore
