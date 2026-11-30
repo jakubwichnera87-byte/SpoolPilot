@@ -98,3 +98,10 @@ def test_tray_carries_pressure_advance() -> None:
     asyncio.run(hub._update_ams_and_trays(full))
     t = hub.state["ams_trays"]["0:0"]
     assert t["k"] == 0.02 and t["cali_idx"] == 3
+
+
+def test_hms_wiki_section_follows_printer_model() -> None:
+    from backend.printer_hub import _hms_wiki_series
+
+    assert _hms_wiki_series("A1 Mini") == "a1-mini" and _hms_wiki_series("A1") == "a1"
+    assert _hms_wiki_series("P1S") == "p1" and _hms_wiki_series("H2D") == "h2" and _hms_wiki_series("X1C") == "x1"

@@ -5442,8 +5442,11 @@ function syncStudioAutoSyncUI(sOverride = null, studioRes = null) {
   const statusTxt = pl
     ? `Auto-Sync: ${autoOn ? `🟢 Aktywny (co ${intervalMin} min)` : "⚪ Wyłączony"} • Ostatni zapis: ${lastSync ? fmtDate(lastSync) : "—"} • Profile w Bambu Studio: ${profCount}`
     : `Auto-Sync: ${autoOn ? `🟢 Active (every ${intervalMin} min)` : "⚪ Disabled"} • Last sync: ${lastSync ? fmtDate(lastSync) : "—"} • Bambu Studio presets: ${profCount}`;
-  if ($("#studio-autosync-status-tab")) $("#studio-autosync-status-tab").textContent = statusTxt;
-  if ($("#studio-autosync-status-set")) $("#studio-autosync-status-set").textContent = statusTxt;
+  const cloudNote = !autoOn && s.bambu_cloud_token_set !== false
+    ? (pl ? " • Wagi w Bambu Handy/Studio (chmura) nadal aktualizują się automatycznie" : " • Weights in Bambu Handy/Studio (cloud) still update automatically")
+    : "";
+  if ($("#studio-autosync-status-tab")) $("#studio-autosync-status-tab").textContent = statusTxt + cloudNote;
+  if ($("#studio-autosync-status-set")) $("#studio-autosync-status-set").textContent = statusTxt + cloudNote;
 }
 
 async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
@@ -8713,7 +8716,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.12";
+    const curVer = info?.current_version || "8.3.13";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
