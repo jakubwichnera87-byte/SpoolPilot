@@ -362,6 +362,11 @@
 
   <!-- TAB 2: FOR YOU (250+ MODELS WI-FI & 4G/5G LTE) + RPG MAX (156 GOALS) + IDEAS (260) + MEGA-SEARCH 3.0 -->
   <div id="p-search" class="pane">
+    <!-- Always-visible model search at the top of the tab (it used to hide behind the "6-Engines" pill) -->
+    <div class="row" id="mob-top-search" style="margin-bottom:9px;gap:6px">
+      <input id="m-top-query" class="inp" style="margin:0;flex:1" type="search" enterkeyhint="search" data-i18n-ph="ph_top_search" placeholder="🔍 Search models (MakerWorld, Printables…)" onkeydown="if(event.key==='Enter')runMobTopSearch()" />
+      <button class="btn btn-p" onclick="runMobTopSearch()" data-i18n="btn_search">Search</button>
+    </div>
     <div id="mob-rpg-top-card" class="card gamif-ui" style="background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
       <div class="row">
         <div style="min-width:0;flex:1">
@@ -2022,7 +2027,7 @@
         ams_slots_hdr: "Sloty {ams} + Zewnętrzna", empty_slot: "Pusty slot", ext_spool: "Zewnętrzna", ext_left: "Zewn. L (254)", ext_right: "Zewn. P (255)",
         dry_alert_hdr: "💧 Wysusz filament ({n}):", dry_now: "Wysusz {mat}!", dry_due_days: "Wysusz! ({d} dni)", dried_ago: "Suszony {d}d temu", dry_snoozed: "🔕 Wyciszono",
         btn_spin_idea: "🎲 Co drukować?", xp_sub: "{xp} / {next} XP • Wyzwania: {done}/{tot}", xp_tip: "Zdobywaj XP za wydruki, wielokolor AMS, suszenie i zlecenia!",
-        pill_trend: "🔥 Trendy Live", pill_ch: "🏆 Wyzwania ({done}/{tot})", pill_ideas: "💡 Pomysły (18)", pill_search: "🔍 6-Baz 3D",
+        pill_trend: "🔥 Trendy Live", pill_ch: "🏆 Wyzwania ({done}/{tot})", pill_ideas: "💡 Pomysły (18)", pill_search: "🔍 6-Baz 3D", ph_top_search: "🔍 Szukaj modeli (MakerWorld, Printables…)",
         hdr_hot_trends: "🔥 Gorące Trendy 3D (MakerWorld + Printables)", hdr_3d_search: "🌐 6-Silnikowa Wyszukiwarka 3D (PL→EN)",
         search_share_hint: "Wpisz po polsku lub angielsku — działa przez PC oraz na 4G/5G LTE!",
         ph_search: "np. stojak na słuchawki, smok, gridfinity...", btn_search: "🔍 Szukaj",
@@ -8669,6 +8674,12 @@
       if (!showSearchRes) document.getElementById("btn-load-more-models").classList.add("hidden");
       if (sub === "foryou" && !recLoadedOnce) loadRecommendationsMobile(true);
       if (sub === "trend" && !mobSearchRawItems.length) loadMobileTrendingCat(mobActiveCat || "hot");
+    }
+
+    function runMobTopSearch() {
+      const q = String(document.getElementById("m-top-query")?.value || "").trim();
+      quickMobSearch(q);
+      setTimeout(() => document.getElementById("msub-search")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     }
 
     function quickMobSearch(qStr) {
