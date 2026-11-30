@@ -1555,7 +1555,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.12",
+      getAppVersion: () => "8.3.13",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -9685,7 +9685,7 @@
         return {
           code: `HMS_${p1}-${p2}-${p3}-${p4}`,
           desc: descMap[p1] || (pl ? `Komunikat diagnostyczny HMS (${pLbl})` : `HMS diagnostic alert (${pLbl})`),
-          wiki: `https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/${hexCode}`
+          wiki: `https://wiki.bambulab.com/en/${(() => { const m = String(store.printer?.model || "").toLowerCase(); return m.includes("a1") && m.includes("mini") ? "a1-mini" : m.includes("a1") ? "a1" : m.includes("h2") ? "h2" : m.includes("p1") ? "p1" : "x1"; })()}/troubleshooting/hmscode/${hexCode}`
         };
       });
     }
@@ -10456,7 +10456,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.12";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.13";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
