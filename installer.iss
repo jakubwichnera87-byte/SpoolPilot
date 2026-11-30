@@ -1,9 +1,9 @@
-; Inno Setup Script for SpoolPilot v8.3.7 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
+; Inno Setup Script for SpoolPilot v8.3.8 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
 #ifndef AppVersion
-  #define AppVersion "8.3.7"
+  #define AppVersion "8.3.8"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "SpoolPilot_Setup_v8.3.7"
+  #define OutputBaseFilename "SpoolPilot_Setup_v8.3.8"
 #endif
 
 [Setup]
@@ -59,6 +59,9 @@ Name: "{userstartup}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; Parameters: 
 
 [Run]
 Filename: "{app}\SpoolPilot.exe"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent
+; In-app updates run the installer with /SILENT: start the new version automatically afterwards
+; (the entry above is skipped in silent mode, so the app used to just disappear after an update).
+Filename: "{app}\SpoolPilot.exe"; Flags: nowait; Check: WizardSilent
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -66,8 +69,10 @@ var
   ResultCode: Integer;
 begin
   // Cleanly stop any running SpoolPilot.exe, legacy BambuSpool.exe, or background run_server.py before replacing binaries (100% preserves user DB!)
-  Exec('taskkill.exe', '/F /IM SpoolPilot.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM BambuSpool.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // NO "/T" (kill process tree): an in-app update starts this installer as a CHILD of SpoolPilot.exe, so killing
+  // the tree killed the installer itself halfway — the app vanished and the update was never installed.
+  Exec('taskkill.exe', '/F /IM SpoolPilot.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM BambuSpool.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter ''Name = ''''python.exe'''' OR Name = ''''pythonw.exe'''''' | Where-Object { $_.CommandLine -match ''run_server\.py|desktop_app\.py'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
   Result := '';
