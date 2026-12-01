@@ -1,145 +1,148 @@
-# Changelog (English)
+# Changelog
 
-> 🇵🇱 **[Polska wersja historii zmian (CHANGELOG_PL.md)](CHANGELOG_PL.md)** | 🏠 **[README (EN)](README.md)** | 🇵🇱 **[README (PL)](README_PL.md)**
+[Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md)
 
-All notable changes to **SpoolPilot** (Stable channel) are documented in this file.
+All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
----
+## [8.3.17] - 2026-12-01
 
-## [v8.3.16] — 2026-12-01
+### Added
+- Visual color pickers (PC & Android): replaced plain text dropdowns in the shopping list catalog and spool editor with scrollable visual color swatch grids, contrast rings for dark/light colors, live selected-color preview bars (`name + #HEX`), color search filtering, and `PLA Basic` / `PLA Matte` / `PETG` prioritized first.
+- Android standalone mode (PC off): direct Bambu MQTT Chamber LED toggle and Pause/Resume controls (plus direct Moonraker LAN Pause/Resume), direct Wi-Fi HTTP Smart Plug control and cooldown Auto-Off for Shelly (Gen1/Gen2) and Tasmota, offline `Bought -> Add to inventory` conversion synced via idempotent `spool_create`, and a bundled 59-color catalog embedded in `seed_bundle.json`.
+- Skip Object live tracking: persisted `skipped_objects` across PC restarts in SQLite, adjusted live `estimated_total_g` / `spool_after_g` / `to_use_g` forecasts during active prints without double-scaling `used_so_far_g`, and added a live skipped-object indicator on PC Dashboard and Android Live (including direct MQTT `s_obj` when PC is off).
 
-### 📱 Android — Dedicated AI & Camera Tab (`#p-ai`) & Updater Fix
-- **Real `🛡️ AI / Cam` tab:** Live printer camera snapshot viewer (PC `/api/camera/snapshot` or direct LAN webcam), **🔄 Refresh**, **🔁 Live 5s** auto-refresh, **💡 Chamber LED**, **📱 Bambu Handy** shortcut, inline **AI Spaghetti Guard** controls (Inspect, Guard ON/OFF, Auto-Pause ON/OFF, Recent AI Inspections log), **Smart Plug Auto-Off**, and 1-tap **AI Spool Label Scanner**.
-- **Fixed false "Update available" after updating:** Evaluates updates strictly against the phone's own installed `MOB_APP_VERSION` / `MOB_BUILD_SHA` / `MOB_BUILD_CHANNEL` (never inheriting PC's `update_available`) and hides the banner cleanly when up to date.
-- **Native Java & WebView stability:** Fixed lock-screen **✖ Dismiss** re-appearing mid-print, fixed fake `"Ready • 0.0°C"` boot notification, eliminated chunked HTTPS EOF 100% CPU loop in `MqttHelper.java`, fixed MQTT handshake socket race + `volatile` fields, unified `"china"`/`"cn"` region checks, stopped `pollDirectMultiVendorLan` from overwriting live Bambu MQTT telemetry, normalized AI label scanner materials, and protected offline pending ops in `pullBundleFromPc`.
+### Fixed
+- PC <-> Android shopping list sync: cleared the 20-second PC refresh throttle on WebSocket `refresh` events so changes from Android appear immediately on PC; flushed queued offline ops before pulling in `mobShopRefresh`, protected pending offline shopping items and settings in `mergeBundleIntoStore`, coalesced duplicate offline `shop_patch` and `settings_patch` ops, added a manual Sync button on both PC and Android, and added app-resume + periodic LAN/Tailscale sync.
+- Android offline sync & cloud accounting: prevented offline print queue and client order items from resurrecting after deletion, synced real server IDs immediately when online, advanced `baseline_task_id` for cancelled cloud tasks, computed standalone cloud print `cost_pln` from per-spool breakdown prices, and nudged PC `/api/cloud/sync` when connected.
+- Backend, Android Java, Desktop & Stream Deck: restored `shopping_list` in JSON backup imports, used per-event-loop `_backup_locks` in `backup_sync`, applied `pace_factor()` in `/api/printer/layer-eta`, honored configured `low_spool_threshold_g` in `burn_rate`, fixed Polish no-printer text in AI Guard, fixed MQTT 4-byte `readVarLen` off-by-one in `MqttHelper.java`, staged in-app APK downloads atomically via `.tmp` with cleanup, cached Windows tray icon rendering in `desktop_app.py`, and guarded Stream Deck pause/resume + stale `IDLE` job names.
 
-### 🔒 Security, Filament Accounting, Drivers & Stream Deck
-- **LAN backup hardening & temp cleanup:** Required localhost/pair auth on `/api/backup/download`, redacted secrets on `/api/backup/export-json` for unauthenticated LAN clients, and added `BackgroundTask` temp file cleanup.
-- **Accounting & drivers:** Fixed `_update_active_session_metrics()` order before `sess.finalized = True`, enabled `ams_mapping` for single-colour and late-finalized prints, fixed **Clear Plate** on REST drivers, cleared stale `job_settings` on finish/switch, validated `mounted_spool_id` in `POST /api/printers`, fixed `filament_math` token boundaries, and added PrusaLink multi-extruder summing.
-- **Backup restore, AI Guard & Stream Deck:** Fixed JSON backup restore crash with 2+ non-Bambu printers and preserved `is_refill`/UUID/calibration fields; preserved Gemini `anomaly_score` for warping/detachment; fixed Stream Deck AI Guard showing green `showOk` on inspection failure.
+## [8.3.16] - 2026-12-01
 
----
+### Added
+- Android: dedicated `AI / Cam` tab (`#p-ai`) with live camera snapshot viewer (via PC proxy or direct LAN camera), manual refresh, 5-second auto-refresh toggle, chamber LED toggle, Bambu Handy shortcut, AI Spaghetti Guard controls (inspect, enable/disable, auto-pause, recent inspections), Smart Plug auto-off, and AI label scanner shortcut.
 
-## [v8.3.15] — 2026-12-01
+### Fixed
+- Android updater: stopped showing a false "Update available" banner after updating by comparing strictly against the phone's installed version, build SHA, and release channel instead of inheriting the PC update flag.
+- Android notifications & networking: kept lock-screen Dismiss active until the next print, removed fake `Ready • 0.0°C` boot notifications, fixed an infinite loop on premature EOF in chunked HTTPS reads (`MqttHelper.java`), deferred MQTT socket publication until after `CONNECT`/`CONNACK`, and matched both `"china"` and `"cn"` cloud regions.
+- Android telemetry & offline sync: prevented multi-vendor LAN polling from overwriting live Bambu MQTT telemetry, normalized material names in the AI label scanner, reset the QR photo input after selection, and preserved pending offline operations in `pullBundleFromPc`.
+- Security & backups: required localhost or paired Bearer auth on `/api/backup/download`, redacted secrets in `/api/backup/export-json` for unauthenticated LAN clients, added temp-file cleanup after download, fixed JSON restore crashes with multiple non-Bambu printers, and preserved refill/UUID/calibration fields during JSON restore.
+- Accounting, drivers & integrations: updated active session metrics before marking prints finalized, enabled `ams_mapping` for single-color and late-finalized prints, fixed Clear Plate on REST drivers, cleared stale `job_settings` on finish/printer switch, validated `mounted_spool_id` on printer creation, fixed token boundaries in `filament_math`, summed multi-extruder weights in PrusaLink, preserved Gemini `anomaly_score`, and fixed Stream Deck AI Guard status reporting on errors.
 
-### ✨ Cleaner PC & Android UI (zero features removed)
-- **PC single-row top bar:** Moved secondary tools (*Quote*, *Pair Phone*, *Mini HUD*, *TTS Voice*) into a compact **Tools ▾** menu while keeping printer selector, live status, sync, language, and notifications directly accessible.
-- **Spools split into 2 sub-tabs (PC & Android):** Separated **Spool Inventory** and **Shopping List** (with a live item counter badge). On PC, secondary utilities (*Pre-Flight `.3mf`*, *Spoolman Import*, *CSV Export*, *QR Labels*) moved into **Tools ▾** and card actions (*QR/NFC*, *To shopping list*, *Same again*, *Logs*, *Archive*) moved into `⋯` while keeping **Weigh** and **Edit** directly visible. On Android, spool cards now appear immediately on the first screen.
-- **Foldable alerts, filters & Settings categories:** Multiple PC drying alerts collapse into one expandable bar; Discover search engines/filters fold neatly; Settings gains a sticky category filter bar (**All**, **Printers & Cloud**, **Backups & Updates**, **Slicers & Phone**, **AI & Smart Plug**, **Alerts & RPG**).
-- **Android polish:** Compact ~52 px header, smaller `46×46` FAB with bottom scroll clearance, 2-column Statistics KPIs (no more `…` truncation), and foldable taste profile in Discover.
+## [8.3.15] - 2026-12-01
 
-### 🛠️ Fixes
-- **Android offline shopping list sync:** Editing quantity / refill or deleting items added offline now updates or removes the queued operation cleanly instead of resurrecting deleted items upon PC reconnect.
-- **Direct LAN multi-vendor polling on Android:** Moonraker falls back to `display_status.progress` and computes ETA from `print_stats.print_duration`; PrusaLink reads `live.job` and resets ETA when idle.
-- **Language parity & UI polish:** Added 5 missing English keys on Android (`ph_top_search`, `sub_stats`, `btn_to_shop`, `lbl_bg_watch`, `lbl_bg_watch_hint`), fixed PC PL→EN switching on the shopping list card, and eliminated the empty amber card flash before catalog load.
-- **Windows desktop shutdown:** Cleanly joins the embedded uvicorn server thread during `quit_app()` so FastAPI `lifespan` flushes SQLite WAL and stops MQTT before exiting.
+### Changed
+- PC top bar: moved secondary tools (Quote, Pair Phone, Mini HUD, TTS Voice) into a single Tools menu while keeping printer selection, status, sync, language, and notifications directly accessible.
+- Spools layout (PC & Android): split Spool Inventory and Shopping List into separate sub-tabs with an item counter badge; moved secondary PC toolbar utilities into Tools and secondary spool card actions into an overflow menu while keeping Weigh and Edit directly visible.
+- Navigation & layout: collapsed multiple PC drying alerts into an expandable summary bar, made Discover search filters collapsible, added category filters to Settings, compacted the Android header and FAB, and switched Android Statistics KPI cards to a 2-column grid.
 
----
+### Fixed
+- Android offline shopping list: editing or deleting items added offline now updates or cancels the queued operation so deleted items do not reappear after reconnecting to the PC.
+- Android direct LAN polling: added `display_status.progress` fallback and duration-based ETA for Moonraker, and `live.job` parsing with idle ETA reset for PrusaLink.
+- Translations & UI: added 5 missing English keys on Android, fixed PL-to-EN language switching on the PC shopping list card, and prevented an empty card flash before catalog load.
+- Windows desktop shutdown: joined the embedded uvicorn thread in `quit_app()` so FastAPI lifespan cleanly closes MQTT and checkpoints SQLite WAL before exit.
 
-## [v8.3.14] — 2026-12-01
+## [8.3.14] - 2026-12-01
 
-### ✨ Added
-- **Pace-corrected colour-change times:** Measures actual print speed vs. slicer estimate (excluding pauses and prep) and adjusts all remaining colour-change times and ETA (`±N% pace`) across PC, Android, and lock-screen notifications (including over LTE).
-- **Offline phone statistics (`History → 📊 Statistics`):** 7 / 30 / 90 / 365 day and all-time summaries with trends, print success rate, filament & energy costs, waste analytics, top colours/materials, printing streaks, records, and remaining stock weeks.
-- **Filament shopping list (PC & Android):** Add from any spool, **💡 Running low** suggestions, or the 638-colour catalog; toggle **With spool / ♻️ Refill**, adjust quantities, open store links, share/copy as text, and mark **✅ Bought** to add full spools to inventory (with offline Android support).
-- **Bambu Lab PETG Basic catalog:** Added 12 PETG Basic colours automatically for existing and new installs.
-- **Refill flag per spool:** Mark any spool as **♻️ Refill** or with its own spool on PC and Android.
-- **✏️ Correct usage in History:** Delta-based per-spool correction for any finished print without double counting, syncing updated weights back to Bambu Cloud.
-- **Quick net-weight edit:** Enter remaining grams directly on PC (AMS slot / spool card) and Android without needing a scale.
+### Added
+- Pace-corrected color-change times and ETA based on measured print speed vs. slicer estimate across PC, Android, and lock-screen notifications.
+- Offline statistics tab in Android (`History -> Statistics`) with 7/30/90/365-day and all-time views, success rate, material/energy costs, purge waste, top colors/materials, streaks, and stock runway.
+- Filament shopping list on PC and Android with low-spool suggestions, catalog picker, refill vs. full-spool toggle, quantities, store links, text export/share, and one-step conversion to inventory spools.
+- Bambu Lab PETG Basic catalog (12 colors) added automatically for new and existing installs.
+- Refill flag per spool on PC and Android.
+- Delta-based filament usage correction in print history with Bambu Cloud weight sync.
+- Quick net-weight editing without a scale on PC and Android.
 
-### 🧹 Removed
-- Removed duplicated HMS printer error codes (Bambu Handy already displays full step-by-step HMS guides).
+### Removed
+- Duplicated HMS printer error code reference (covered directly by Bambu Handy).
 
----
+## [8.3.13] - 2026-11-30
 
-## [v8.3.13] — 2026-11-30
+### Changed
+- Decoupled Bambu Studio slicer preset export from Bambu Cloud weight synchronization so disabling studio export no longer pauses cloud weight updates.
+- Updated printer wiki help links to match the configured printer family (A1 mini, A1, P1, H2, X1).
 
-- **Decoupled slicer preset export from cloud weight sync:** Turning off *"Auto-Sync spools to Bambu Studio"* no longer stops live spool weights from syncing to Bambu Cloud Filament Manager.
-- **Model-aware HMS wiki links:** Printer wiki links now target your actual printer family (A1 mini, A1, P1, H2, X1).
+## [8.3.12] - 2026-11-30
 
----
+### Added
+- Color-change timeline on PC and Android with next-swap countdown, target slot, spool name, progress bar, and full swap list.
+- Slicer settings display (profile, layer height, walls, infill, supports, brim, prime tower, plate, nozzle, temperatures, filament profiles, waste breakdown, per-object weights) on PC and Android.
+- Expanded printer telemetry: installed nozzle size/type with mismatch warning, file download progress, speed percentage, SD card warning, timelapse/AI camera status, firmware update indicator, MakerWorld link, and per-tray pressure advance (`K`).
+- Permanent Android signing key and in-app APK updater with signature verification.
+- Persistent model search bar at the top of the Android Models tab.
 
-## [v8.3.12] — 2026-11-30
+## [8.3.11] - 2026-11-30
 
-- **Readable colour-change timeline (PC & Android):** Explicit next-change banner (clock time, countdown, target slot, spool name), colour-coded progress bar with "now" marker, and expandable list of all remaining swaps.
-- **Full slicer settings everywhere:** Profile, layer height, walls, infill, supports, brim, prime tower, bed plate, nozzle, temperatures, filament profiles, waste breakdown, and per-object grams on both PC and Android.
-- **Expanded printer telemetry:** Installed nozzle size/type with mismatch warning, file download %, speed %, missing SD card warning, timelapse, AI camera toggles, firmware update notification, MakerWorld model link, and per-tray pressure-advance (`K`).
-- **Android permanent signing key & in-app APK updater:** Downloads, verifies signature, and installs updates inside the app while keeping all user data.
-- **Always-visible model search on Android** at the top of the Models tab.
+### Added
+- G-code-based filament accounting: per-layer deduction for cancelled/failed prints and skipped objects, AMS backup-spool splitting, mid-print spool swap splitting, purge/prime-tower waste tracking, and filament-code matching (`Matte` vs. `Basic`).
+- Color-change timeline and "When does layer N start?" calculator on the Dashboard.
+- Android Background Watch service for live progress and finish notifications when the app is closed, with automatic restart after reboot or update.
+- Last drying date shown on AMS slot pills and spool cards.
 
----
+## [8.3.10] - 2026-11-30
 
-## [v8.3.11] — 2026-11-30
+### Added
+- Next color-change countdown derived from G-code remaining-time markers on PC and Android.
 
-- **G-code-accurate filament accounting:** Per-layer deduction for cancelled/failed prints and skipped objects, AMS backup-spool splitting, mid-print spool reassignment splitting, purge/prime-tower waste tracking, and filament-code matching (`Matte` vs `Basic`).
-- **Full print colour-change timeline + "When does layer N start?"** calculator on Dashboard.
-- **Android Background Watch:** Keeps live progress bar and finish notifications running even when the app is closed, and auto-restarts after phone reboot or app update.
-- **Last drying date** displayed on AMS slot pills and spool cards.
+### Fixed
+- Prevented restarting SpoolPilot during heating/preparation from inheriting 100% progress from the previous job.
 
----
+## [8.3.9] - 2026-11-30
 
-## [v8.3.10] — 2026-11-30
+### Added
+- CI workflow check that builds the Android APK on every pull request.
 
-- **Next colour-change countdown** from sliced G-code remaining-time markers on PC and Android.
-- **Cancelled-print accounting fix:** Restarting SpoolPilot during heating/prep no longer inherits the previous job's 100% progress.
+### Fixed
+- Multi-color AMS tray mapping now uses printer-reported tray assignments (with material and color fallback) so swapped slots deduct from the correct spool.
+- Android printing and bed-cooling notifications now auto-clear when the printer powers off or disconnects.
 
----
+## [8.3.8] - 2026-11-30
 
-## [v8.3.9] — 2026-11-30
+### Fixed
+- Windows in-app updater now terminates only SpoolPilot (not its own installer process) and relaunches the app after silent installation.
 
-- **Multi-colour AMS tray mapping fix:** Uses printer-reported mapping (with material + colour fallback) so swapped AMS slots are charged to the right spool.
-- **Android notification auto-timeout:** Bed-cooling and printing notifications clear gracefully if the printer powers off or drops off Wi-Fi.
-- **CI Android APK build gate** added on every pull request.
+## [8.3.7] - 2026-11-30
 
----
+### Fixed
+- Prevented double-opening of MakerWorld `.3mf` files in Bambu Studio and kept model search at the top of the Models tab.
+- Stopped deleted prints from re-importing from cloud, blocked deleting an active printer or running print, fixed false 100% completions on early cancel, and added cleanup for orphaned print/AI Guard images.
+- Fixed phantom failed prints on PrusaLink, pause/resume continuity on OctoPrint, and startup state detection on Moonraker.
+- Restricted Windows startup port-8090 cleanup to existing SpoolPilot/BambuSpool processes only.
 
-## [v8.3.8] — 2026-11-30
+## [8.3.6] - 2026-11-29
 
-- **Windows in-app updater fix:** Installer now closes only SpoolPilot (not its own child installer process) and automatically relaunches SpoolPilot after a silent update.
+### Added
+- Spools search (`/`), quick filters (Low, In AMS, Needs drying, Archived), sorting, archive undo, spool cloning ("Same again"), remaining-filament warning, and print progress in the browser tab title.
+- Proportional day/night electricity tariff calculation.
 
----
+### Fixed
+- Tuya DPS 19 power readings on newer smart plugs.
+- Serialized backups and blocked restore during active prints, switched statistics to local timezone, added CSV formula-injection escaping, enabled TLS certificate verification for Bambu Cloud on Android, and added bounds checks to AI label scanner output.
 
-## [v8.3.7] — 2026-11-30
+## [8.3.5] - 2026-11-29
 
-- **Bambu Studio & MakerWorld fixes:** Eliminated double-opening of MakerWorld `.3mf` files and moved model search back to the top of the Models tab.
-- **Accounting & lifecycle hardening:** Prevented deleted prints from re-importing via cloud, blocked deleting an active printer or running print, fixed early-cancel 100% false completions, and cleaned up orphaned print/AI Guard image files.
-- **Multi-vendor driver fixes:** Prevented phantom failed prints on PrusaLink, preserved pause/resume continuity on OctoPrint, and fixed Moonraker startup state detection.
-- **Windows startup safety:** Only replaces stale SpoolPilot/BambuSpool processes on port `8090`, never unrelated programs.
+### Fixed
+- Security: restricted auto-updater to this repository's releases with SHA-256 verification, tightened CORS origins, and kept pairing secrets local-only.
+- Filament accounting: deducted prints finished while offline, stopped guessing unassigned AMS slots, prevented LAN+Cloud double deductions, fixed reprint accounting, and added quick-deduct buttons (25/50/75/100%/custom) in History.
 
----
+## [8.3.0 - 8.3.4] - 2026-11-28 to 2026-11-29
 
-## [v8.3.6] — 2026-11-29
+### Added
+- Dryer countdown timer, per-spool calibration profiles, waste analytics, and Stable/Alpha update channel switcher (`8.3.0`).
+- AMS humidity sparkline, live spool before/now/after bar, and estimated print end time across PC, Mini-HUD, and Android (`8.3.1` - `8.3.4`).
+- Automated regression test suite and browser QA audit script.
 
-- **Spools search, quick filters, sorting & Archive Undo:** Instant search (`/`), filters (*Low*, *In AMS*, *Needs drying*, *Archived*), **"Same again"** 1-click spool cloning, **"Will this spool last?"** live warning, and print progress in browser tab title.
-- **Fair day/night electricity tariff & Tuya DPS 19 power fix:** Proportional day/night billing and accurate watt readings on modern Tuya smart plugs.
-- **Reliability & security fixes:** Serialized backups (blocked during prints), local-timezone statistics, Excel CSV formula-injection protection, TLS certificate verification for Bambu Cloud on Android, and sane bounds for AI label scanner readings.
+### Fixed
+- Stability, API validation, and multi-platform fixes across backend, frontend, and Android.
 
----
+## [8.2.0] - 2026-11-28
 
-## [v8.3.5] — 2026-11-29
+### Added
+- Async networking, debounced state persistence, lazy tab rendering, 25-item pagination, 5-icon bottom navigation, and floating camera button on Android.
+- Multi-source spool synchronization, GitHub auto-updater, AI spool label scanner (Gemini), `.3mf` pre-flight check, Spoolman importer, and 4 Android home-screen widgets.
 
-- **Security hardening:** Restricted auto-updater strictly to this repository's releases with SHA-256 verification, tightened CORS to local/LAN/Tailscale/WebView origins, and kept pairing secrets local-only.
-- **Filament accounting audit fixes:** Deducts prints finished while SpoolPilot was offline, stops guessing unassigned AMS slots, prevents LAN+Cloud double deductions, counts reprints properly, and adds 25/50/75/100%/custom quick-deduct buttons in History.
+## [8.1.0 - 8.1.1] - 2026-11-28
 
----
-
-## [v8.3.0 – v8.3.4] — 2026-11-28 – 2026-11-29
-
-- **Dryer countdown timer, per-spool calibration, waste analytics & Stable/Alpha channel switcher** (`v8.3.0`).
-- **AMS humidity sparkline, live spool before/now/after bar & print end time** across PC, Mini-HUD, and Android (`v8.3.1`–`v8.3.4`).
-- **65+ stability, API validation, and multi-platform bug fixes** plus automated regression & browser QA suites.
-
----
-
-## [v8.2.0] — 2026-11-28
-
-- **120 Hz lag-free Android overhaul:** 100% async networking, debounced persistence, lazy tab rendering, 25-item pagination, 5-icon bottom nav, and floating camera FAB.
-- **4-way zero-double-deduction spool sync**, **1-click GitHub Auto-Updater**, **AI Spool Label Scanner (Gemini 3 Flash)**, **Multi-Color `.3mf` Pre-Flight Check**, **Spoolman Importer**, and **4 Android home-screen widgets**.
-
----
-
-## [v8.1.0 – v8.1.1] — 2026-11-28
-
-- **Multi-vendor printer architecture** (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint) with **30-second LAN auto-discovery** and **43+ printer presets**.
-- **Official Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`)** with 6 live SVG/Touch-Strip actions.
-- **1-scan QR phone pairing**, unified port `8090`, and full `.db`/`.zip`/`.json` backup import/export.
+### Added
+- Multi-vendor printer support (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint) with LAN auto-discovery and 43+ printer presets.
+- Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`) with 6 live actions.
+- QR code phone pairing, unified port `8090`, and `.db`/`.zip`/`.json` backup import/export.

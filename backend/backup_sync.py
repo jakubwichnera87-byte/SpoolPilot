@@ -655,13 +655,23 @@ async def _upload_to_webdav(
 
 
 _backup_lock: asyncio.Lock | None = None
+_backup_locks: dict[int, asyncio.Lock] = {}
 
 
 def _get_backup_lock() -> asyncio.Lock:
     global _backup_lock
+    try:
+        lid = id(asyncio.get_running_loop())
+    except RuntimeError:
+        lid = 0
     if _backup_lock is None:
-        _backup_lock = asyncio.Lock()
-    return _backup_lock
+        _backup_locks.clear()
+    lk = _backup_locks.get(lid)
+    if lk is None:
+        lk = asyncio.Lock()
+        _backup_locks[lid] = lk
+    _backup_lock = lk
+    return lk
 
 
 async def run_backup_now(
@@ -1265,6 +1275,35 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         round(prof_v, 2),
                         str(od.get("status") or "wycenione"),
                         str(od.get("notes") or ""),
+                    ),
+                )
+
+        shopping_in = parsed.get("shopping_items") or parsed.get("shopping_list") or []
+        if isinstance(shopping_in, list) and shopping_in:
+            conn.execute("DELETE FROM shopping_list")
+            for sh in shopping_in:
+                if not isinstance(sh, dict):
+                    continue
+                sh_rgba = str(sh.get("rgba") or sh.get("color_hex") or sh.get("hex") or "00AE42FF").lstrip("#").upper()
+                if len(sh_rgba) == 6:
+                    sh_rgba += "FF"
+                conn.execute(
+                    """
+                    INSERT INTO shopping_list (
+                        brand, material, subtype, color_name, rgba, is_refill, qty, label_weight, note, bought
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(sh.get("brand") or "Bambu Lab"),
+                        str(sh.get("material") or "PLA"),
+                        str(sh.get("subtype") or ""),
+                        str(sh.get("color_name") or ""),
+                        sh_rgba[:8],
+                        1 if sh.get("is_refill") else 0,
+                        max(1, int(sh.get("qty") or 1)),
+                        float(sh.get("label_weight") or 1000.0),
+                        str(sh.get("note") or sh.get("notes") or ""),
+                        1 if sh.get("bought") else 0,
                     ),
                 )
 

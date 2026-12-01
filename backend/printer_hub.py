@@ -486,7 +486,85 @@ class PrinterHub:
             "finish_ready_to_clear": False,
             "last_finished_title": "",
             "prints_since_pei_wash": 0,
+            "skipped_objects_count": 0,
+            "skipped_objects": {},
+            "skipped_object_names": [],
         }
+
+    def _sync_skipped_state(self, sess: ActivePrintSession | None) -> None:
+        sk = dict(sess.skipped_objects) if (sess is not None and not sess.finalized) else {}
+        obj_map = getattr(getattr(sess, "gcode", None), "objects", None) or {}
+        names = [str(obj_map.get(int(oid)) or f"#{oid}") for oid in sorted(sk.keys())]
+        self.state["skipped_objects_count"] = len(sk)
+        self.state["skipped_objects"] = {str(k): int(v) for k, v in sk.items()}
+        self.state["skipped_object_names"] = names
+
+    async def _save_skipped_objects(self, sess: ActivePrintSession) -> None:
+        self._sync_skipped_state(sess)
+        payload = {
+            "print_db_id": sess.print_db_id,
+            "printer_id": self.state.get("printer_id"),
+            "subtask": _norm_title(sess.subtask_name) or _norm_title(sess.gcode_file),
+            "skipped": {str(k): int(v) for k, v in sess.skipped_objects.items()},
+        }
+        try:
+            conn = await get_db()
+            try:
+                await set_setting(conn, "active_skipped_objects_json", json.dumps(payload))
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("Failed to persist skipped_objects: %s", exc)
+
+    async def _load_skipped_objects(self, print_db_id: int | None, subtask: str) -> dict[int, int]:
+        try:
+            conn = await get_db()
+            try:
+                settings = await get_all_settings(conn)
+            finally:
+                await conn.close()
+            raw = str(settings.get("active_skipped_objects_json") or "").strip()
+            if not raw:
+                return {}
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                return {}
+            same_id = print_db_id is not None and data.get("print_db_id") == print_db_id
+            cur_sub = _norm_title(subtask)
+            saved_sub = str(data.get("subtask") or "")
+            same_job = (
+                data.get("printer_id") == self.state.get("printer_id")
+                and bool(cur_sub)
+                and cur_sub == saved_sub
+            )
+            if not (same_id or same_job):
+                return {}
+            sk_raw = data.get("skipped") or {}
+            out: dict[int, int] = {}
+            for k, v in sk_raw.items():
+                try:
+                    out[int(k)] = max(0, int(v))
+                except (ValueError, TypeError):
+                    continue
+            return out
+        except Exception as exc:
+            logger.debug("Failed to load persisted skipped_objects: %s", exc)
+            return {}
+
+    async def _clear_skipped_objects(self) -> None:
+        self.state["skipped_objects_count"] = 0
+        self.state["skipped_objects"] = {}
+        self.state["skipped_object_names"] = []
+        try:
+            conn = await get_db()
+            try:
+                await set_setting(conn, "active_skipped_objects_json", "")
+                await conn.commit()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("Failed to clear skipped_objects: %s", exc)
 
     @property
     def _mqtt_payload_lock(self) -> asyncio.Lock:
@@ -1607,10 +1685,14 @@ class PrinterHub:
         if isinstance(s_obj, list) and sess_o is not None and not sess_o.finalized:
             # Objects skipped on the printer ("Skip objects"): remember from which layer, so they are not charged.
             lay_o = int(self.state.get("current_layer") or 0)
+            added_skip = False
             for ov in s_obj:
                 oid = _int_or_none(ov)
                 if oid is not None and oid not in sess_o.skipped_objects:
                     sess_o.skipped_objects[oid] = lay_o
+                    added_skip = True
+            if added_skip:
+                await self._save_skipped_objects(sess_o)
 
         if incoming_gstate:
             new_state = incoming_gstate
@@ -2913,6 +2995,12 @@ class PrinterHub:
         already_passed = {m for m in (25, 50, 75) if cur_pct >= m} if attaching_mid_print else set()
         sess_started_iso = str(existing_started_at) if existing_started_at else now_iso
 
+        restored_skipped: dict[int, int] = {}
+        if attaching_mid_print and not attach_in_prepare:
+            restored_skipped = await self._load_skipped_objects(existing_id, title)
+        else:
+            await self._clear_skipped_objects()
+
         sess = ActivePrintSession(
             print_db_id=existing_id,
             subtask_name=self.state["subtask_name"],
@@ -2923,6 +3011,7 @@ class PrinterHub:
             max_layer=cur_layer,
             total_layers=tot_layers,
             max_progress=cur_pct,
+            skipped_objects=restored_skipped,
             max_filament_mm=cur_mm,
             max_filament_g=cur_g,
             driver_type=drv_type,
@@ -2942,6 +3031,8 @@ class PrinterHub:
         if self.state.get("ams_mapping") and (time.monotonic() - self._ams_mapping_mono) < 180.0:
             sess.ams_mapping = list(self.state["ams_mapping"])
         self._active_session = sess
+        if restored_skipped:
+            self._sync_skipped_state(sess)
         self._bed_cooldown_armed = False
         self.state["bed_cooldown_waiting"] = False
         logger.info("Started tracking print session #%s (%s): '%s'", existing_id, drv_type, sess.subtask_name or sess.gcode_file)
@@ -3017,6 +3108,8 @@ class PrinterHub:
                 sess.color_changes = list(sess.gcode.color_changes)
             await self._after_gcode_analysis(sess, parsed)
 
+            if sess.gcode is not None and sess.skipped_objects:
+                self._sync_skipped_state(sess)
             if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
                 thumb_name = f"lan_{sess.print_db_id}.png"
                 (thumbs_dir / thumb_name).write_bytes(parsed.thumbnail_bytes)
@@ -3063,6 +3156,7 @@ class PrinterHub:
         await self._update_active_session_metrics()
         sess.finalized = True
         self.state["job_settings"] = None
+        await self._clear_skipped_objects()
         await self._flush_runtime_seconds()
 
         now_dt = datetime.now(timezone.utc)

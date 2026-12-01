@@ -39,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.16"
+APP_VERSION = "8.3.17"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -521,7 +521,10 @@ class DesktopController:
                     eta = int(pr.get("remaining_minutes") or 0)
                     taskbar.update(st, pct)
                     if self.tray is not None and self.base_icon is not None:
-                        self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed)
+                        icon_sig = (st, pct if st in ("RUNNING", "PREPARE", "PAUSE") else 0, bed > 36.0)
+                        if getattr(self, "_last_tray_icon_sig", None) != icon_sig:
+                            self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed)
+                            self._last_tray_icon_sig = icon_sig
                         if st in ("RUNNING", "PREPARE", "PAUSE"):
                             self.tray.title = (
                                 f"SpoolPilot: {pct}% (~{eta}m) | Stół {bed:.0f}°C"
