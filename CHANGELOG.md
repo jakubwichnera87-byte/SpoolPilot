@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.21] - 2026-12-01
+
+### Fixed
+- Slicer settings accuracy (backend, PC & Android): filtered `filament_profiles` and `nozzle_temps` in `gcode_analysis.settings_summary()` to tools that actually extruded (`>0.1 mm`) and deduplicated values so unused Bambu Studio slots (e.g. a configured PETG 245°C preset on a PLA-only print) no longer pollute print details; added display-layer filtering against `slot_breakdown` and `@BBL ...` suffix stripping so existing saved prints also render cleanly.
+- Print detail metadata & English localization: switched Bambu Cloud auto-generated task notes in `bambu_cloud.py` to neutral `MakerWorld:` / `Source:` / `Plate:` labels, hid stale MakerWorld profile notes in Android Print Details whenever authoritative `.3mf` slicer settings are present (eliminating conflicting wall/infill counts and Polish label leaks in EN mode), and localized fallback cloud notes when `.3mf` settings are absent.
+- Mobile layout & object weight transparency: removed `white-space:nowrap` overflow in Android `mobSlicerRows()` and constrained card wrapping so long filament/profile names never extend past the card border; appended a `Supports / brim / waste • +X.X g` chip next to per-object weights on both PC and Android whenever total filament exceeds the sum of object weights by at least `0.5 g`.
+- Android network badge over VPN: added explicit `VPN Standalone` and `Offline` branches in `updateNetworkBadge()` so phones on 4G/5G with an active VPN no longer display `Wi-Fi Standalone`.
+
 ## [8.3.20] - 2026-12-01
 
 ### Added

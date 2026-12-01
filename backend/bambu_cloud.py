@@ -644,13 +644,13 @@ def _extract_cloud_task_rich_fields(h: dict[str, Any]) -> tuple[str, str | None,
 
     meta_parts: list[str] = []
     if inst_title and inst_title.lower() != raw_title.lower():
-        meta_parts.append(f"Profil: {inst_title}")
+        meta_parts.append(f"MakerWorld: {inst_title}")
     client_type = (h.get("createClientType") or "").strip()
     if client_type:
-        meta_parts.append("Aplikacja: Bambu Handy" if "handy" in client_type.lower() else f"Źródło: {client_type}")
+        meta_parts.append("App: Bambu Handy" if "handy" in client_type.lower() else f"Source: {client_type}")
     bed_type = (h.get("bedType") or "").strip()
     if bed_type:
-        meta_parts.append(f"Stół: {bed_type.replace('_', ' ')}")
+        meta_parts.append(f"Plate: {bed_type.replace('_', ' ')}")
     notes_summary = " • ".join(meta_parts) if meta_parts else None
     return raw_title, mw_url, notes_summary
 

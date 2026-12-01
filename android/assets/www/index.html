@@ -1726,7 +1726,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.20",
+      getAppVersion: () => "8.3.21",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -4558,8 +4558,8 @@
       const pill = document.getElementById("net-pill");
       if (!pill) return;
       if (pref === "standalone") {
-        pill.textContent = (m === "cellular" ? "🌍 LTE Standalone ▾" : "🌍 Standalone ▾");
-        pill.className = "badge info";
+        pill.textContent = (m === "cellular" ? "🌍 LTE Standalone ▾" : (m === "vpn" ? "🛡️ VPN Standalone ▾" : "🌍 Standalone ▾"));
+        pill.className = m === "vpn" ? "badge purp" : "badge info";
       } else if (lastActiveConnMode === "tailscale" || (pref === "tailscale" && m === "vpn")) {
         pill.textContent = "🛡️ Tailscale VPN ▾";
         pill.className = "badge purp";
@@ -4575,6 +4575,12 @@
       } else if (m === "cellular" || lastActiveConnMode === "lte") {
         pill.textContent = "🌍 4G/5G LTE ▾";
         pill.className = "badge info";
+      } else if (m === "vpn") {
+        pill.textContent = "🛡️ VPN Standalone ▾";
+        pill.className = "badge purp";
+      } else if (m === "offline") {
+        pill.textContent = "📴 Offline ▾";
+        pill.className = "badge warn";
       } else {
         pill.textContent = "🏠 Wi-Fi Standalone ▾";
         pill.className = "badge info";
@@ -7371,12 +7377,12 @@
           <div style="margin-top:5px">${slotsHtml}</div>
           ${Number(p.purge_grams || 0) > 0 ? `<div class="muted" style="margin-top:4px">♻️ ${pl ? "Odpad (płukanie + wieża)" : "Waste (flush + tower)"}: ${Number(p.purge_grams).toFixed(1)} g</div>` : ""}
         </div>
-        ${p.settings || (Array.isArray(p.objects) && p.objects.length) ? `<div class="card" style="margin-top:9px;background:var(--elev)">
+        ${p.settings || (Array.isArray(p.objects) && p.objects.length) ? `<div class="card" style="margin-top:9px;background:var(--elev);overflow:hidden;overflow-wrap:anywhere">
           <strong style="font-size:0.8rem">⚙️ ${pl ? "Ustawienia slicera" : "Slicer settings"}</strong>
-          ${p.settings ? `<div style="display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:5px;font-size:0.74rem">${mobSlicerRows(p.settings).join("")}</div>` : ""}
-          ${Array.isArray(p.objects) && p.objects.length ? `<div style="margin-top:6px"><span class="muted">${pl ? "Obiekty" : "Objects"} (${p.objects.length}):</span><br>${mobObjectsChips(p.objects)}</div>` : ""}
+          ${p.settings ? `<div style="display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:5px;font-size:0.74rem;max-width:100%">${mobSlicerRows(p.settings, p.slot_breakdown).join("")}</div>` : ""}
+          ${Array.isArray(p.objects) && p.objects.length ? `<div style="margin-top:6px"><span class="muted">${pl ? "Obiekty" : "Objects"} (${p.objects.length}):</span><br>${mobObjectsChips(p.objects, p.filament_grams)}</div>` : ""}
         </div>` : ""}
-        ${p.notes ? `<div class="muted" style="margin-bottom:8px">${escM(p.notes)}</div>` : ""}
+        ${(() => { const cleanNotes = formatMobPrintNotes(p.notes, !!p.settings); return cleanNotes ? `<div class="muted" style="margin-bottom:8px;overflow-wrap:anywhere">${escM(cleanNotes)}</div>` : ""; })()}
         <div class="grid2" style="margin-top:8px">
           <button class="btn btn-p" onclick="quoteFromFilteredPrint(${filteredIdx})">${pl ? "Wyceń wydruk" : "Quote Print"}</button>
           <button class="btn ${p.is_favorite ? 'btn-w' : ''}" onclick="togglePrintFavMobile(${filteredIdx})">${p.is_favorite ? (pl ? '★ W ulubionych' : '★ Favorited') : (pl ? '☆ Dodaj do ulubionych' : '☆ Add to Favorites')}</button>
@@ -8232,12 +8238,66 @@
       el.classList.remove("hidden");
     }
 
+    function formatMobPrintNotes(notes, hasSettings) {
+      const raw = String(notes || "").trim();
+      if (!raw) return "";
+      const parts = raw.split(/\s*•\s*/).map(s => s.trim()).filter(Boolean);
+      const autoMetaRe = /^(?:Profil|Profile|MakerWorld|Aplikacja|App|Źródło|Source|Stół|Plate|Bed):\s*/i;
+      const isPureAutoMeta = parts.length > 0 && parts.every(seg => autoMetaRe.test(seg));
+      if (hasSettings && isPureAutoMeta) return "";
+      const pl = isMobPl();
+      return parts.map(seg => {
+        if (/^(?:Profil|Profile|MakerWorld):\s*/i.test(seg)) {
+          return seg.replace(/^(?:Profil|Profile|MakerWorld):\s*/i, "MakerWorld: ");
+        }
+        if (/^(?:Aplikacja|App):\s*/i.test(seg)) {
+          return seg.replace(/^(?:Aplikacja|App):\s*/i, pl ? "Aplikacja: " : "App: ");
+        }
+        if (/^(?:Źródło|Source):\s*/i.test(seg)) {
+          return seg.replace(/^(?:Źródło|Source):\s*/i, pl ? "Źródło: " : "Source: ");
+        }
+        if (/^(?:Stół|Plate|Bed):\s*/i.test(seg)) {
+          return seg.replace(/^(?:Stół|Plate|Bed):\s*/i, pl ? "Stół: " : "Plate: ");
+        }
+        return seg;
+      }).join(" • ");
+    }
+
     // Slicer settings of a job as label/value chips (live card and history).
-    function mobSlicerRows(st) {
+    function mobSlicerRows(st, slotBreakdown) {
       const pl = isMobPl();
       const out = [];
-      const add = (l, v) => { if (v !== undefined && v !== null && v !== false && String(v) !== "") out.push(`<span style="white-space:nowrap"><span style="opacity:.65">${escM(l)}:</span> ${escM(String(v))}</span>`); };
+      const add = (l, v) => { if (v !== undefined && v !== null && v !== false && String(v) !== "") out.push(`<span style="max-width:100%;overflow-wrap:anywhere;word-break:break-word"><span style="opacity:.65">${escM(l)}:</span> ${escM(String(v))}</span>`); };
       const yes = pl ? "tak" : "yes";
+      const usedMats = Array.isArray(slotBreakdown)
+        ? [...new Set(
+            slotBreakdown
+              .filter(b => Number(b.grams || 0) > 0)
+              .map(b => String(b.filament_type || "").trim().toUpperCase().split(/[\s-]+/)[0].replace(/\+$/, ""))
+              .filter(Boolean)
+          )]
+        : [];
+      const origProfiles = Array.isArray(st.filament_profiles)
+        ? st.filament_profiles.map(x => String(x || "").trim()).filter(Boolean)
+        : [];
+      let rawProfiles = origProfiles.slice();
+      let rawTemps = st.nozzle_temps
+        ? String(st.nozzle_temps).split(/[,;/]/).map(x => x.trim()).filter(Boolean)
+        : [];
+      if (usedMats.length && rawProfiles.length > 1) {
+        const matchedIdx = rawProfiles
+          .map((prof, idx) => (usedMats.some(mat => new RegExp(`\\b${mat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(prof)) ? idx : -1))
+          .filter(idx => idx >= 0);
+        if (matchedIdx.length && matchedIdx.length < rawProfiles.length) {
+          rawProfiles = matchedIdx.map(idx => origProfiles[idx]);
+          if (rawTemps.length === origProfiles.length) {
+            rawTemps = matchedIdx.map(idx => rawTemps[idx]);
+          }
+        }
+      }
+      const cleanProfiles = [...new Set(rawProfiles.map(x => x.replace(/\s*@.*$/, "").trim()).filter(Boolean))];
+      const cleanTemps = [...new Set(rawTemps)].map(t => (/^\d+$/.test(t) ? `${t}°C` : t));
+
       add(pl ? "Profil" : "Profile", st.print_profile);
       add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm` : "");
       add(pl ? "Ścianki" : "Walls", st.walls);
@@ -8250,14 +8310,23 @@
       add(pl ? "Waza" : "Vase", st.vase ? yes : "");
       add(pl ? "Stół" : "Bed", st.bed);
       add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
-      add(pl ? "Temp." : "Temps", st.nozzle_temps ? String(st.nozzle_temps).replace(/;/g, " / ") : "");
+      if (cleanTemps.length) add(pl ? "Temp." : (cleanTemps.length > 1 ? "Temps" : "Temp"), cleanTemps.join(" / "));
       add(pl ? "Szew" : "Seam", st.seam);
-      if (Array.isArray(st.filament_profiles) && st.filament_profiles.length) add(pl ? "Filamenty" : "Filaments", st.filament_profiles.join(", "));
+      if (cleanProfiles.length) add(pl ? (cleanProfiles.length > 1 ? "Filamenty" : "Filament") : (cleanProfiles.length > 1 ? "Filaments" : "Filament"), cleanProfiles.join(", "));
       return out;
     }
 
-    function mobObjectsChips(objs) {
-      return (objs || []).map(o => `<span class="badge info" style="margin:2px 3px 0 0">${escM(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`).join("");
+    function mobObjectsChips(objs, totalGrams) {
+      const list = Array.isArray(objs) ? objs : [];
+      const chips = list.map(o => `<span class="badge info" style="margin:2px 3px 0 0;max-width:100%;white-space:normal;overflow-wrap:anywhere">${escM(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`);
+      const objSum = list.reduce((a, o) => a + (Number(o.grams) > 0 ? Number(o.grams) : 0), 0);
+      const tot = Number(totalGrams || 0);
+      const extra = tot - objSum;
+      if (objSum > 0 && extra >= 0.5) {
+        const pl = isMobPl();
+        chips.push(`<span class="badge" style="margin:2px 3px 0 0;max-width:100%;white-space:normal;overflow-wrap:anywhere;background:rgba(148,163,184,0.16);color:#cbd5e1;border-color:rgba(148,163,184,0.28)">${pl ? "Podpory / brim / odpad" : "Supports / brim / waste"} • +${extra.toFixed(1)} g</span>`);
+      }
+      return chips.join("");
     }
 
     function renderMobJobInfo(isPrinting) {
@@ -12513,7 +12582,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.20";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.21";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
