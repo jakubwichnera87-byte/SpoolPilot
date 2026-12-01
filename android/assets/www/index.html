@@ -1404,9 +1404,44 @@
           Tip: Scan the QR code on your PC (<code>Pair Phone QR</code>) to fill Wi-Fi LAN &amp; Tailscale automatically. Without PC, SpoolPilot switches to <strong>Mode 3 (Standalone 4G/5G LTE / Direct LAN)</strong>.
         </div>
 
-        <div class="grid2">
-          <label class="muted">Bambu Cloud UID<input id="cfg-uid" class="inp" placeholder="Optional for 4G/5G" /></label>
-          <label class="muted">Bambu Cloud Token<input id="cfg-token" type="password" class="inp" placeholder="Auto-synced via PC QR" /></label>
+        <div id="cfg-cloud-box" style="margin-top:8px;padding:10px;border-radius:10px;border:1px solid rgba(56,189,248,0.28);background:rgba(15,23,42,0.55)">
+          <div class="row" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
+            <strong style="font-size:0.78rem" id="lbl-cfg-cloud-hdr">☁️ Bambu Cloud (Direct 4G/5G Sync — no PC needed)</strong>
+            <span class="badge muted" id="cfg-cloud-status" style="font-size:0.68rem">Not logged in</span>
+          </div>
+          <div id="cfg-cloud-login-form">
+            <div class="grid2">
+              <label class="muted"><span id="lbl-cfg-cloud-email">Bambu Email</span><input id="cfg-cloud-email" type="email" class="inp" placeholder="you@email.com" /></label>
+              <label class="muted"><span id="lbl-cfg-cloud-pass">Password</span><input id="cfg-cloud-pass" type="password" class="inp" placeholder="••••••••" /></label>
+            </div>
+            <div class="grid2" style="align-items:end">
+              <label class="muted"><span id="lbl-cfg-cloud-region">Region</span>
+                <select id="cfg-cloud-region" class="inp">
+                  <option value="global">Global (EU / US)</option>
+                  <option value="china">China (CN)</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-p btn-sm" id="btn-cfg-cloud-login" onclick="mobBambuCloudLoginStart()" style="margin-bottom:8px">☁️ Log in</button>
+            </div>
+            <div id="cfg-cloud-code-row" class="hidden" style="margin-top:4px">
+              <div class="grid2" style="align-items:end">
+                <label class="muted"><span id="lbl-cfg-cloud-code">6-digit Email Code</span><input id="cfg-cloud-code" class="inp" inputmode="numeric" placeholder="123456" /></label>
+                <button type="button" class="btn btn-p btn-sm" id="btn-cfg-cloud-verify" onclick="mobBambuCloudVerifyCode()" style="margin-bottom:8px">✓ Verify Code</button>
+              </div>
+            </div>
+          </div>
+          <div id="cfg-cloud-connected-actions" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            <button type="button" class="btn btn-c btn-sm" id="btn-cfg-cloud-sync-now" onclick="syncBambuCloudNow(false, true)" style="flex:1">🔄 Sync Cloud Now</button>
+            <button type="button" class="btn btn-sm" id="btn-cfg-cloud-logout" onclick="mobBambuCloudLogout()">Log out</button>
+          </div>
+          <div id="cfg-cloud-msg" class="muted" style="font-size:0.7rem;margin-top:5px"></div>
+          <details style="margin-top:6px">
+            <summary class="muted" id="lbl-cfg-cloud-adv" style="font-size:0.7rem;cursor:pointer">Advanced: UID / Token (auto-filled by login or PC QR)</summary>
+            <div class="grid2" style="margin-top:6px">
+              <label class="muted">Bambu Cloud UID<input id="cfg-uid" class="inp" placeholder="Optional for 4G/5G" /></label>
+              <label class="muted">Bambu Cloud Token<input id="cfg-token" type="password" class="inp" placeholder="Auto-synced via PC QR" /></label>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -1691,7 +1726,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.19",
+      getAppVersion: () => "8.3.20",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2067,7 +2102,7 @@
         const vendor = String(h.filamentVendor || "Bambu Lab").trim() || "Bambu Lab";
         const mat = String(h.filamentType || "PLA").trim() || "PLA";
         const hex = "#" + String(h.color || "FFFFFF").replace(/^#/, "").slice(0, 6).toUpperCase();
-        const nextId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
+        const nextId = _nextMobTempId();
         store.spools.push({
           id: nextId,
           cloud_spool_id: cid,
@@ -2925,6 +2960,11 @@
       if (typeof renderMobCheatSheets === "function" && (currentMobTab === "guides" || document.getElementById("mob-cs-body")?.children.length)) {
         renderMobCheatSheets();
       }
+      if (typeof updateMobCloudLoginUi === "function") updateMobCloudLoginUi();
+      const cloudMsgEl = document.getElementById("cfg-cloud-msg");
+      if (cloudMsgEl && document.getElementById("settings-modal")?.classList.contains("hidden")) {
+        cloudMsgEl.textContent = "";
+      }
     }
 
     // --- Printer Model & Multi-AMS Helpers ---
@@ -3548,6 +3588,25 @@
       const cleanIncomingLan = (incomingIsPureSeed || bundle.lan_base_url === "http://192.168.1.100:8090") ? "" : (bundle.lan_base_url || "");
       const finalLan = cleanIncomingLan || prevLan || "";
       const finalRem = bundle.remote_base_url || prevRem || "";
+      const incomingPrintsList = (Array.isArray(bundle.prints) && (opts.fromPc || opts.fromRestore || bundle.prints.length)) ? bundle.prints : prevPrints;
+      let mergedPrints = incomingPrintsList;
+      if (opts.fromPc && Array.isArray(bundle.prints) && Array.isArray(prevPrints) && prevPrints.length) {
+        const pcTaskIds = new Set();
+        bundle.prints.forEach(p => {
+          if (p?.cloud_task_id) pcTaskIds.add(String(p.cloud_task_id));
+          if (p?.subtask_id) pcTaskIds.add(String(p.subtask_id));
+        });
+        const delTaskIds = new Set((bundle.deleted_cloud_task_ids || []).map(x => String(x)));
+        const mobileAheadPrints = prevPrints.filter(p =>
+          p && p.source === "cloud" && p.cloud_task_id &&
+          !pcTaskIds.has(String(p.cloud_task_id)) &&
+          !delTaskIds.has(String(p.cloud_task_id))
+        );
+        if (mobileAheadPrints.length > 0) {
+          mergedPrints = [...mobileAheadPrints, ...bundle.prints];
+          window._pcNeedsCloudNudge = true;
+        }
+      }
       store = {
         ...store,
         ...bundle,
@@ -3560,7 +3619,7 @@
         paired_gemini_api_key: String(bundle.paired_gemini_api_key || prevPairedGemini || "").trim(),
         deleted_cloud_spool_ids: Array.from(new Set([...prevDeletedCloudIds, ...(Array.isArray(bundle.deleted_cloud_spool_ids) ? bundle.deleted_cloud_spool_ids : [])].map(Number).filter(Boolean))),
         spools: (Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length)) ? bundle.spools : prevSpools,
-        prints: (Array.isArray(bundle.prints) && (opts.fromPc || opts.fromRestore || bundle.prints.length)) ? bundle.prints : prevPrints,
+        prints: mergedPrints,
         orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
         queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
         shopping_items: (!hasPendingShopOps && Array.isArray(bundle.shopping_items) && (opts.fromPc || opts.fromRestore || bundle.shopping_items.length)) ? bundle.shopping_items : prevShopping,
@@ -4483,6 +4542,12 @@
       } else {
         if (cleanName === "quote") calcQuoteMobile();
         if (cleanName === "search") initMobileDiscoverOnce();
+      }
+      if ((cleanName === "cfg" || cleanName === "stats" || cleanName === "spools") && store.cloud?.token) {
+        if (Date.now() - (window._lastAutoCloudSyncMs || 0) >= 20000) {
+          window._lastAutoCloudSyncMs = Date.now();
+          syncBambuCloudNow(false, false);
+        }
       }
       updateNetworkBadge();
     };
@@ -7761,6 +7826,14 @@
       if (document.getElementById("cfg-bed-z")) document.getElementById("cfg-bed-z").value = String(store.printer.bed_z || spec.dims?.[2] || spec.bed?.[2] || 250);
       document.getElementById("cfg-uid").value = store.cloud?.uid || "";
       document.getElementById("cfg-token").value = store.cloud?.token || "";
+      const cEmailEl = document.getElementById("cfg-cloud-email");
+      if (cEmailEl && store.cloud?.email) cEmailEl.value = store.cloud.email;
+      const cRegEl = document.getElementById("cfg-cloud-region");
+      if (cRegEl) {
+        const reg = String(store.cloud?.region || "global").trim().toLowerCase();
+        cRegEl.value = (reg === "cn" || reg === "china") ? "china" : "global";
+      }
+      if (typeof updateMobCloudLoginUi === "function") updateMobCloudLoginUi();
       refreshMobileUpdateChannelUi();
       renderFleetBars();
     }
@@ -11289,9 +11362,24 @@
       const res = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force });
       if (res && res.ok) {
         try {
+          window._pcNeedsCloudNudge = false;
           mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
           persist();
           renderAll();
+          if (window._pcNeedsCloudNudge) {
+            window._pcNeedsCloudNudge = false;
+            const csRes = await callPcIfReachable("POST", "/api/cloud/sync", {}, { force: false }).catch(() => null);
+            if (csRes && csRes.ok) {
+              const fresh = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: false }).catch(() => null);
+              if (fresh && fresh.ok) {
+                try {
+                  mergeBundleIntoStore(JSON.parse(fresh.body || "{}"), { fromPc: true });
+                  persist();
+                  renderAll();
+                } catch (_) {}
+              }
+            }
+          }
           return true;
         } catch (_) {}
       }
@@ -11446,19 +11534,25 @@
             }
           }
 
-          // Transition from RUNNING / PREPARE / PAUSE -> FINISH!
-          if (["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition) && nextState === "FINISH") {
+          // Transition from RUNNING / PREPARE / PAUSE -> FINISH or FAILED!
+          if (["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition) && (nextState === "FINISH" || nextState === "FAILED")) {
             live.eta = 0;
-            live.fan = 0;
-            live.pct = 100;
-            bedWatchArmed = true;
-            plateClearedByUser = false;
-            vibrateIfEnabled();
-            speakIfEnabled(tM("tts_print_done", { printer: getActivePrinterShortName() }));
+            if (nextState === "FINISH") {
+              live.fan = 0;
+              live.pct = 100;
+              bedWatchArmed = true;
+              plateClearedByUser = false;
+              vibrateIfEnabled();
+              speakIfEnabled(tM("tts_print_done", { printer: getActivePrinterShortName() }));
+            }
             if (finishSyncTimer) clearTimeout(finishSyncTimer);
+            if (window._finishSyncRetryTimer) clearTimeout(window._finishSyncRetryTimer);
             finishSyncTimer = setTimeout(() => {
-              syncBambuCloudNow(false, false);
-            }, 6000);
+              if (store.cloud?.token) syncBambuCloudNow(false, false);
+            }, 8000);
+            window._finishSyncRetryTimer = setTimeout(() => {
+              if (store.cloud?.token) syncBambuCloudNow(false, false);
+            }, 25000);
           }
           prevStateForTransition = nextState;
         }
@@ -11551,8 +11645,12 @@
 
     async function _syncBambuCloudNowImpl(full = false, manualClick = false) {
       const pl = isMobPl();
+      window._lastAutoCloudSyncMs = Date.now();
       if (!store.cloud?.token) {
         const allFlushed = await flushPendingOpsToPc(manualClick);
+        if (manualClick) {
+          await callPcIfReachable("POST", "/api/cloud/sync", {}, { force: true }).catch(() => {});
+        }
         const pcOnly = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: manualClick });
         if (pcOnly && pcOnly.ok) {
           if (allFlushed || !store.pending_ops?.length) {
@@ -11563,14 +11661,22 @@
           if (manualClick) Bridge.notifyUser("🏠 SpoolPilot", pl ? "Zsynchronizowano z domowym serwerem PC." : "Synced with home PC server.");
           return;
         }
-        if (manualClick) openSettingsModal();
+        if (manualClick) {
+          openSettingsModal();
+          const cMsg = document.getElementById("cfg-cloud-msg");
+          if (cMsg) cMsg.textContent = pl ? "Zaloguj się do Bambu Cloud poniżej (lub zeskanuj QR z PC), aby synchronizować wydruki bez włączania PC." : "Log in to Bambu Cloud below (or scan PC QR) to sync prints without turning on your PC.";
+          setTimeout(() => document.getElementById("cfg-cloud-box")?.scrollIntoView({ behavior: "smooth" }), 90);
+        }
         return;
       }
 
-      // Also flush pending_ops and pull /api/mobile/bundle whenever PC is reachable!
+      // Also flush pending_ops, nudge PC cloud sync on manual click, and pull /api/mobile/bundle whenever PC is reachable!
       let syncedWithPc = false;
       const flushedOk = await flushPendingOpsToPc(manualClick);
       if (flushedOk) {
+        if (manualClick) {
+          await callPcIfReachable("POST", "/api/cloud/sync", {}, { force: true }).catch(() => {});
+        }
         const pcBundle = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: manualClick });
         if (pcBundle && pcBundle.ok) {
           try {
@@ -11585,6 +11691,16 @@
       const limit = full ? 100 : 30;
       const raw = await httpAsync("GET", `${baseHost}/v1/user-service/my/tasks?limit=${limit}&offset=0`, "", store.cloud.token);
       if (!raw || !raw.ok) {
+        if (raw && (Number(raw.status) === 401 || Number(raw.status) === 403)) {
+          if (manualClick) {
+            alert(pl
+              ? "🔑 Sesja Bambu Cloud wygasła — zaloguj się ponownie w Ustawieniach, aby synchronizować wydruki bez PC."
+              : "🔑 Bambu Cloud session expired — log in again in Settings to sync prints without PC.");
+            openSettingsModal();
+            setTimeout(() => document.getElementById("cfg-cloud-box")?.scrollIntoView({ behavior: "smooth" }), 90);
+          }
+          return;
+        }
         if (syncedWithPc) {
           persist();
           applyMobLang(getMobLang());
@@ -11595,15 +11711,44 @@
         return;
       }
 
-      // Bidirectional Cloud Filament Manager import (NEW Bambu Handy spools ONLY — never overwrites tracked spool weights!)
-      await importNewCloudSpoolsOnMobile(baseHost, store.cloud.token);
-
-      const rawHits = (JSON.parse(raw.body || "{}")).hits || [];
+      let parsedTasks = {};
+      try {
+        parsedTasks = JSON.parse(raw.body || "{}");
+      } catch (_) {
+        parsedTasks = {};
+      }
+      const rawHits = Array.isArray(parsedTasks.hits) ? parsedTasks.hits : [];
       if (rawHits[0]?.cover) { live.cover = rawHits[0].cover; renderLive(); }
+      const runningHit = rawHits.find(h => {
+        const hs = Number(h?.status || 0);
+        return hs === 1 || hs === 4;
+      });
+      if (runningHit && !live.active && runningHit.title) {
+        live.title = runningHit.designTitle || runningHit.title;
+        if (runningHit.cover) live.cover = runningHit.cover;
+        renderLive();
+      }
+
+      if (!Array.isArray(store.prints)) store.prints = [];
       let baseline = Number(store.cloud.baseline_task_id || 0);
-      // Safety baseline initialization (mirrors backend/bambu_cloud.py): on first standalone login with baseline === 0,
-      // set baseline to newest existing task so historical prints NEVER wipe user spools to 0 g!
-      const isBaselineInit = baseline <= 0 && rawHits.length > 0;
+      // Seed baseline from existing synced prints' cloud_task_id BEFORE falling back to first-time init,
+      // so a print that just finished while PC was OFF is NEVER swallowed when baseline_task_id was 0!
+      const maxKnownPrintTid = store.prints.reduce((mx, p) => {
+        const pt = Number(p?.cloud_task_id || p?.subtask_id || 0);
+        return Number.isFinite(pt) ? Math.max(mx, pt) : mx;
+      }, 0);
+      const latestKnownPrintMs = store.prints.reduce((mx, p) => {
+        const ms = mobParseTs(p?.completed_at || p?.started_at || p?.created_at);
+        return Number.isFinite(ms) ? Math.max(mx, ms) : mx;
+      }, -Infinity);
+      if (baseline <= 0 && maxKnownPrintTid > 0) {
+        baseline = maxKnownPrintTid;
+        store.cloud.baseline_task_id = String(baseline);
+      }
+      const hasExistingHistoryTimeAnchor = baseline <= 0 && maxKnownPrintTid <= 0 && Number.isFinite(latestKnownPrintMs);
+      // Safety baseline initialization (mirrors backend/bambu_cloud.py): on a truly empty first standalone login,
+      // set baseline to newest existing task so 500 historical prints NEVER wipe user spools to 0 g!
+      const isBaselineInit = baseline <= 0 && !hasExistingHistoryTimeAnchor && rawHits.length > 0;
       if (isBaselineInit) {
         const maxTid = rawHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), 0);
         if (maxTid > 0) {
@@ -11620,13 +11765,20 @@
       });
       const defaultEffSlots = getEffectiveSlots();
       const deductedSpoolsMap = new Map();
+      let newlyImportedCount = 0;
 
       rawHits.slice().reverse().forEach(h => {
         const tid = Number(h.id || 0);
-        if (!tid || (h.status !== 2 && h.status !== 3)) return;
+        const hStatus = Number(h.status || 0);
+        if (!tid || (hStatus !== 2 && hStatus !== 3)) return;
         if (deletedTaskSet.has(String(tid))) return;
-        if (!full && !isBaselineInit && tid <= baseline) return;
-        if (isBaselineInit && !full) return;
+        const taskEndMs = mobParseTs(h.endTime || h.startTime);
+        if (hasExistingHistoryTimeAnchor && !full) {
+          if (!Number.isFinite(taskEndMs) || taskEndMs <= latestKnownPrintMs + 60000) return;
+        } else {
+          if (!full && !isBaselineInit && tid <= baseline) return;
+          if (isBaselineInit && !full) return;
+        }
         if ((store.prints || []).some(p => String(p.cloud_task_id) === String(tid) || String(p.subtask_id) === String(tid))) return;
 
         // Multi-printer deviceId guard: match task to its own printer's slots/mounted spool instead of active printer
@@ -11642,11 +11794,11 @@
 
         const details = h.amsDetailMapping || [];
         const plannedG = Number((details.reduce((a, b) => a + Number(b.weight || 0), 0) || Number(h.weight || 0)).toFixed(2));
-        const isCancelled = h.status === 3;
+        const isCancelled = hStatus === 3;
         const grams = isCancelled ? 0 : plannedG;
         const breakdown = [];
         let taskDeductedAny = false;
-        const shouldDeductNow = !isBaselineInit && tid > baseline && !isCancelled;
+        const shouldDeductNow = !isBaselineInit && (hasExistingHistoryTimeAnchor || tid > baseline) && !isCancelled;
 
         if (shouldDeductNow) {
           if (details.length > 0) {
@@ -11743,14 +11895,35 @@
           duration_seconds: Number(h.costTime || 0),
           cost_pln: finalCostPln,
           slot_breakdown: breakdown,
+          thumbnail_url: h.cover || "",
+          printer_name: taskPrinter?.name || "",
           completed_at: h.endTime || h.startTime || new Date().toISOString()
         });
+        newlyImportedCount++;
       });
+
+      // After anchoring on timestamp, advance baseline_task_id to max seen task so subsequent polls are O(1)
+      if (hasExistingHistoryTimeAnchor && rawHits.length > 0) {
+        const maxSeen = rawHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), baseline);
+        if (maxSeen > baseline) {
+          baseline = maxSeen;
+          store.cloud.baseline_task_id = String(maxSeen);
+        }
+      }
+
+      // Bidirectional Cloud Filament Manager import (non-blocking, AFTER print history so it never delays tasks!)
+      try {
+        await importNewCloudSpoolsOnMobile(baseHost, store.cloud.token);
+      } catch (_) {}
+
+      store.cloud.last_sync_at = new Date().toISOString();
+      store.cloud.last_sync_count = newlyImportedCount;
       store.sanitized_seed = false;
       persist(true);
+      if (typeof updateMobCloudLoginUi === "function") updateMobCloudLoginUi();
       if (syncedWithPc) {
         applyMobLang(getMobLang());
-        if (deductedSpoolsMap.size > 0) {
+        if (newlyImportedCount > 0 || deductedSpoolsMap.size > 0) {
           // Nudge PC to pull the same brand-new cloud task into SQLite immediately so PC & Android match 1:1
           callPcIfReachable("POST", "/api/cloud/sync", {}, { force: false });
         }
@@ -11761,7 +11934,144 @@
       if (deductedSpoolsMap.size > 0 && !syncedWithPc && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
         deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
       }
-      if (manualClick) { vibrateIfEnabled(); Bridge.notifyUser("☁️ Bambu Cloud", pl ? "Zsynchronizowano historię i zużycie szpul!" : "Synced print history & spool usage!"); }
+      if (manualClick) {
+        vibrateIfEnabled();
+        const msg = newlyImportedCount > 0
+          ? (pl ? `Zsynchronizowano (+${newlyImportedCount} nowy wydruk z chmury)!` : `Synced (+${newlyImportedCount} new cloud print)!`)
+          : (pl ? "Historia z Bambu Cloud jest aktualna." : "Bambu Cloud print history is up to date.");
+        Bridge.notifyUser("☁️ Bambu Cloud", msg);
+      }
+    }
+
+    function updateMobCloudLoginUi() {
+      const pl = isMobPl();
+      const hasTok = Boolean(String(store.cloud?.token || "").trim());
+      const stEl = document.getElementById("cfg-cloud-status");
+      const formEl = document.getElementById("cfg-cloud-login-form");
+      const actEl = document.getElementById("cfg-cloud-connected-actions");
+      const hdrEl = document.getElementById("lbl-cfg-cloud-hdr");
+      if (hdrEl) hdrEl.textContent = pl ? "☁️ Bambu Cloud (Synchronizacja 4G/5G bez PC)" : "☁️ Bambu Cloud (Direct 4G/5G Sync — no PC needed)";
+      const setTxt = (id, en, plTxt) => { const el = document.getElementById(id); if (el) el.textContent = pl ? plTxt : en; };
+      setTxt("lbl-cfg-cloud-email", "Bambu Email", "Email Bambu");
+      setTxt("lbl-cfg-cloud-pass", "Password", "Hasło");
+      setTxt("lbl-cfg-cloud-region", "Region", "Region");
+      setTxt("lbl-cfg-cloud-code", "6-digit Email Code", "6-cyfrowy kod z maila");
+      setTxt("btn-cfg-cloud-login", "☁️ Log in", "☁️ Zaloguj");
+      setTxt("btn-cfg-cloud-verify", "✓ Verify Code", "✓ Potwierdź kod");
+      setTxt("btn-cfg-cloud-sync-now", "🔄 Sync Cloud Now", "🔄 Synchronizuj Chmurę");
+      setTxt("btn-cfg-cloud-logout", "Log out", "Wyloguj");
+      setTxt("lbl-cfg-cloud-adv", "Advanced: UID / Token (auto-filled by login or PC QR)", "Zaawansowane: UID / Token (uzupełniane automatycznie)");
+      if (stEl) {
+        if (hasTok) {
+          const who = store.cloud?.email || (store.cloud?.uid ? `UID ${store.cloud.uid}` : "OK");
+          stEl.textContent = pl ? `✅ Połączono (${who})` : `✅ Connected (${who})`;
+          stEl.className = "badge";
+        } else {
+          stEl.textContent = pl ? "Niezalogowano" : "Not logged in";
+          stEl.className = "badge muted";
+        }
+      }
+      if (formEl) formEl.classList.toggle("hidden", hasTok);
+      if (actEl) actEl.classList.toggle("hidden", !hasTok);
+    }
+
+    async function _finalizeMobCloudToken(accessToken, email, region) {
+      const pl = isMobPl();
+      const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+      let uid = store.cloud?.uid || "";
+      try {
+        const prefRes = await httpAsync("GET", `${baseHost}/v1/user-service/my/preference`, "", accessToken);
+        if (prefRes && prefRes.ok) {
+          const p = JSON.parse(prefRes.body || "{}");
+          if (p.uid) uid = String(p.uid);
+        }
+      } catch (_) {}
+      if (!store.cloud) store.cloud = {};
+      store.cloud.token = accessToken;
+      if (uid) store.cloud.uid = uid;
+      if (email) store.cloud.email = email;
+      store.cloud.region = region;
+      const uidEl = document.getElementById("cfg-uid");
+      const tokEl = document.getElementById("cfg-token");
+      if (uidEl) uidEl.value = uid;
+      if (tokEl) tokEl.value = accessToken;
+      document.getElementById("cfg-cloud-code-row")?.classList.add("hidden");
+      const msgEl = document.getElementById("cfg-cloud-msg");
+      if (msgEl) msgEl.textContent = pl ? "✅ Zalogowano do Bambu Cloud! Synchronizuję historię…" : "✅ Logged in to Bambu Cloud! Syncing print history…";
+      persist(true);
+      updateMobCloudLoginUi();
+      connectMqttAuto();
+      await syncBambuCloudNow(false, true);
+    }
+
+    async function mobBambuCloudLoginStart() {
+      const pl = isMobPl();
+      const email = String(document.getElementById("cfg-cloud-email")?.value || "").trim();
+      const password = String(document.getElementById("cfg-cloud-pass")?.value || "");
+      const region = String(document.getElementById("cfg-cloud-region")?.value || "global").trim().toLowerCase();
+      const msgEl = document.getElementById("cfg-cloud-msg");
+      if (!email || !password) {
+        if (msgEl) msgEl.textContent = pl ? "Podaj adres e-mail i hasło do konta Bambu Lab." : "Enter your Bambu Lab email and password.";
+        return;
+      }
+      const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+      if (msgEl) msgEl.textContent = pl ? "Logowanie do Bambu Cloud…" : "Logging in to Bambu Cloud…";
+      const r = await httpAsync("POST", `${baseHost}/v1/user-service/user/login`, JSON.stringify({ account: email, password, apiError: "" }), "");
+      if (!r || !r.body) {
+        if (msgEl) msgEl.textContent = pl ? "❌ Brak połączenia z Bambu Cloud." : "❌ Could not reach Bambu Cloud.";
+        return;
+      }
+      let data = {};
+      try { data = JSON.parse(r.body); } catch (_) {}
+      if (data.accessToken) {
+        await _finalizeMobCloudToken(String(data.accessToken), email, region);
+        return;
+      }
+      if (data.loginType === "verifyCode") {
+        await httpAsync("POST", `${baseHost}/v1/user-service/user/sendemail/code`, JSON.stringify({ email, type: "codeLogin" }), "");
+        document.getElementById("cfg-cloud-code-row")?.classList.remove("hidden");
+        if (msgEl) msgEl.textContent = pl ? "📧 Wysłano 6-cyfrowy kod na e-mail — wpisz go powyżej i kliknij Potwierdź." : "📧 Sent a 6-digit verification code to your email — enter it above.";
+        return;
+      }
+      if (data.loginType === "tfa") {
+        if (msgEl) msgEl.textContent = pl ? "Konto wymaga logowania 2FA — zaloguj się na PC i zeskanuj kod QR (Pair Phone)." : "Account uses authenticator 2FA — log in on PC and scan Pair Phone QR.";
+        return;
+      }
+      if (msgEl) msgEl.textContent = "❌ " + (data.message || data.error || `HTTP ${r.status || 0}`);
+    }
+
+    async function mobBambuCloudVerifyCode() {
+      const pl = isMobPl();
+      const email = String(document.getElementById("cfg-cloud-email")?.value || "").trim();
+      const code = String(document.getElementById("cfg-cloud-code")?.value || "").trim();
+      const region = String(document.getElementById("cfg-cloud-region")?.value || "global").trim().toLowerCase();
+      const msgEl = document.getElementById("cfg-cloud-msg");
+      if (!email || !code) {
+        if (msgEl) msgEl.textContent = pl ? "Wpisz 6-cyfrowy kod z wiadomości e-mail." : "Enter the 6-digit verification code from your email.";
+        return;
+      }
+      const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+      if (msgEl) msgEl.textContent = pl ? "Weryfikacja kodu…" : "Verifying code…";
+      const r = await httpAsync("POST", `${baseHost}/v1/user-service/user/login`, JSON.stringify({ account: email, code }), "");
+      let data = {};
+      try { data = JSON.parse(r?.body || "{}"); } catch (_) {}
+      if (data.accessToken) {
+        await _finalizeMobCloudToken(String(data.accessToken), email, region);
+      } else if (msgEl) {
+        msgEl.textContent = "❌ " + (data.message || data.error || (pl ? "Nieprawidłowy kod weryfikacyjny." : "Invalid verification code."));
+      }
+    }
+
+    function mobBambuCloudLogout() {
+      const pl = isMobPl();
+      if (!store.cloud) store.cloud = {};
+      store.cloud.token = "";
+      const tokEl = document.getElementById("cfg-token");
+      if (tokEl) tokEl.value = "";
+      persist(true);
+      updateMobCloudLoginUi();
+      const msgEl = document.getElementById("cfg-cloud-msg");
+      if (msgEl) msgEl.textContent = pl ? "Wylogowano z Bambu Cloud na tym telefonie." : "Logged out from Bambu Cloud on this phone.";
     }
 
     async function exportAllSlicersFromMobile() {
@@ -12203,7 +12513,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.19";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.20";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -12798,9 +13108,12 @@
       if (store.pending_ops?.length) {
         flushPendingOpsToPc().then(ok => { if (ok) pullSilentBundleFromPc(true); });
       }
-    }, 90000);
+    }, 45000);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && (store.lan_base_url || store.remote_base_url)) {
+      if (document.visibilityState !== "visible") return;
+      if (store.cloud?.token && (Date.now() - (window._lastAutoCloudSyncMs || 0) >= 15000)) {
+        syncBambuCloudNow(false, false);
+      } else if (store.lan_base_url || store.remote_base_url) {
         if (!isOnMobileData() || store.remote_base_url) {
           pullSilentBundleFromPc(false);
         }

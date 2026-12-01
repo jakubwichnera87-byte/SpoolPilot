@@ -1273,11 +1273,11 @@ async def sync_cloud_tasks(
                                 """
                                 UPDATE spools
                                 SET weight_used = ROUND(weight_used + ?, 2),
-                                    last_used_at = ?,
-                                    updated_at = datetime('now')
+                                    last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN ? ELSE last_used_at END,
+                                    updated_at = CASE WHEN updated_at IS NULL OR updated_at < ? THEN ? ELSE updated_at END
                                 WHERE id = ?
                                 """,
-                                (g_used, dt_end_iso, sp_id),
+                                (g_used, dt_end_iso, dt_end_iso, dt_end_iso, dt_end_iso, sp_id),
                             )
                             await conn.execute(
                                 """
