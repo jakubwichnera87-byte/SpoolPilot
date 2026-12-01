@@ -409,7 +409,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.w_time, d.timeHHMM);
 
             for (int k = 0; k < 4; k++) {
-                SpoolSlotInfo slotInfo = (d.rackSpools != null && k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
+                SpoolSlotSnap slotInfo = (d.rackSpools != null && k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
                 if (slotInfo != null) {
                     rv.setTextColor(
                         dotIds[k],
