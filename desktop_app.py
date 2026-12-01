@@ -39,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.14"
+APP_VERSION = "8.3.15"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -387,6 +387,7 @@ class DesktopController:
         self.hud_cam_open: bool = False
         self.tray: pystray.Icon | None = None
         self.uvicorn_server: uvicorn.Server | None = None
+        self._server_thread: threading.Thread | None = None
         self.owns_server = False
         self.quitting = False
         self.base_icon: Image.Image | None = None
@@ -415,6 +416,7 @@ class DesktopController:
         cfg = uvicorn.Config(fastapi_app, host="0.0.0.0", port=PORT, log_config=None, access_log=False)
         self.uvicorn_server = uvicorn.Server(cfg)
         t = threading.Thread(target=self.uvicorn_server.run, name="spoolpilot-uvicorn", daemon=True)
+        self._server_thread = t
         t.start()
         for _ in range(40):
             if is_port_open(PORT):
@@ -486,12 +488,17 @@ class DesktopController:
                 self.tray.stop()
             except Exception:
                 pass
-        if self.owns_server and self.uvicorn_server is not None:
-            self.uvicorn_server.should_exit = True
         for w in (self.hud_window, self.window):
             if w is not None:
                 try:
                     w.destroy()
+                except Exception:
+                    pass
+        if self.owns_server and self.uvicorn_server is not None:
+            self.uvicorn_server.should_exit = True
+            if self._server_thread is not None and self._server_thread.is_alive():
+                try:
+                    self._server_thread.join(timeout=2.0)
                 except Exception:
                     pass
         os._exit(0)

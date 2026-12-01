@@ -145,21 +145,32 @@
     .forecast-strip.ok { border-color: rgba(0,174,66,0.45); color: #bbf7d0; }
     .forecast-strip.idle { color: var(--muted); font-weight: 600; }
     .shop-list-card { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.5); border-radius: 14px; padding: 11px 12px; margin-bottom: 10px; }
+    .hdr { flex-wrap: nowrap; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    .hdr .title { font-size: 0.94rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; gap: 5px; }
+    .pane.act { padding-bottom: 88px; }
+    .mob-fab { width: 46px; height: 46px; right: 14px; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); font-size: 1.15rem; }
+    .mob-subtabs { display: flex; gap: 5px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 4px; margin-bottom: 9px; }
+    .mob-subtab { flex: 1; background: transparent; border: none; color: var(--muted); font-size: 0.78rem; font-weight: 700; padding: 7px 8px; border-radius: 9px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; }
+    .mob-subtab.act { background: var(--accent); color: #fff; }
+    .mob-fold-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 9px 11px; margin-bottom: 9px; }
+    .mob-fold-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 0.8rem; font-weight: 700; color: var(--text); }
+    .mob-fold-card > summary::-webkit-details-marker { display: none; }
+    .mob-fold-card[open] > summary { margin-bottom: 8px; padding-bottom: 7px; border-bottom: 1px solid var(--border); }
   </style>
 </head>
 <body>
   <div id="mob-ptr-indicator" class="mob-ptr-ind">Release to refresh…</div>
-  <!-- TOP HEADER WITH 3-MODE BADGE, PRO SETTINGS & SYNC -->
+  <!-- COMPACT 1-ROW TOP HEADER WITH 3-MODE BADGE, SETTINGS & SYNC -->
   <div class="hdr">
-    <div style="min-width:0;flex:1">
+    <div style="min-width:0;flex:1;display:flex;align-items:center;gap:5px;overflow:hidden">
       <div class="title">
-        🟢 SpoolPilot <span class="badge">v8.3</span>
-        <button type="button" class="badge info" id="net-pill" onclick="openConnModeModal()" style="cursor:pointer;border:1px solid rgba(56,189,248,0.45)" title="Switch connection mode">🏠 Wi-Fi LAN ▾</button>
+        🟢 SpoolPilot
+        <button type="button" class="badge info" id="net-pill" onclick="openConnModeModal()" style="cursor:pointer;border:1px solid rgba(56,189,248,0.45);max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Switch connection mode">🏠 Wi-Fi ▾</button>
       </div>
-      <div class="muted" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
+      <div class="muted hidden" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
     </div>
-    <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
-      <select id="mob-lang" class="btn btn-sm" style="padding:5px 4px;min-width:56px" onchange="setMobLang(this.value)" aria-label="Language">
+    <div style="display:flex;gap:3px;align-items:center;flex-shrink:0">
+      <select id="mob-lang" class="btn btn-sm" style="padding:4px 3px;min-width:50px;font-size:0.72rem" onchange="setMobLang(this.value)" aria-label="Language">
         <option value="en">🇬🇧 EN</option>
         <option value="pl">🇵🇱 PL</option>
         <option value="de">🇩🇪 DE</option>
@@ -167,10 +178,10 @@
         <option value="fr">🇫🇷 FR</option>
         <option value="cs">🇨🇿 CS</option>
       </select>
-      <button class="btn btn-sm btn-c" id="btn-top-qr" onclick="openQrScannerModal()" title="Scan QR to Pair PC or Open Spool">📷</button>
-      <button class="btn btn-sm" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇</button>
-      <button class="btn btn-sm btn-c" onclick="openSettingsModal()" title="Settings &amp; Backups">⚙️</button>
-      <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)">☁️ <span data-i18n="btn_sync">Sync</span></button>
+      <button class="btn btn-sm" id="btn-top-qr" onclick="openQrScannerModal()" title="Scan QR to Pair PC or Open Spool" style="padding:5px 7px">📷</button>
+      <button class="btn btn-sm" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS" style="padding:5px 7px">🔇</button>
+      <button class="btn btn-sm" onclick="openSettingsModal()" title="Settings &amp; Backups" style="padding:5px 7px">⚙️</button>
+      <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)" style="padding:5px 8px" title="Sync">🔄</button>
     </div>
   </div>
   <!-- v8.2.0 IN-APP APK AUTO-UPDATER BANNER -->
@@ -365,21 +376,21 @@
       <input id="m-top-query" class="inp" style="margin:0;flex:1" type="search" enterkeyhint="search" data-i18n-ph="ph_top_search" placeholder="🔍 Search models (MakerWorld, Printables…)" onkeydown="if(event.key==='Enter')runMobTopSearch()" />
       <button class="btn btn-p" onclick="runMobTopSearch()" data-i18n="btn_search">Search</button>
     </div>
-    <div id="mob-rpg-top-card" class="card gamif-ui" style="background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
+    <div id="mob-rpg-top-card" class="card gamif-ui" style="padding:8px 10px;background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
       <div class="row">
         <div style="min-width:0;flex:1">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <strong id="m-rank-title" style="font-size:0.88rem">First Layer Novice</strong>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            <strong id="m-rank-title" style="font-size:0.82rem">First Layer Novice</strong>
             <span class="badge purp" id="m-lvl-badge">Lvl 1/50</span>
             <span class="badge info" id="m-league-badge">Iron</span>
             <span class="badge warn" id="m-streak-badge">0d</span>
           </div>
-          <div class="muted" id="m-xp-sub" style="margin-top:2px">0 / 120 XP • RPG MAX Goals: 0/156</div>
+          <div class="muted" id="m-xp-sub" style="margin-top:2px;font-size:0.7rem">0 / 120 XP • RPG MAX Goals: 0/156</div>
         </div>
         <button class="btn btn-p btn-sm" onclick="spinMobileIdea()" data-i18n="btn_spin_idea">What to print?</button>
       </div>
-      <div class="bar" style="margin:6px 0 4px"><div id="m-xp-bar" style="width:12%"></div></div>
-      <div class="muted" id="m-low-spool-tip" data-i18n="xp_tip">Earn XP for prints, multicolor AMS, drying, and orders.</div>
+      <div class="bar" style="margin:5px 0 0;height:5px"><div id="m-xp-bar" style="width:12%"></div></div>
+      <div class="muted hidden" id="m-low-spool-tip" data-i18n="xp_tip">Earn XP for prints, multicolor AMS, drying, and orders.</div>
       <div id="m-roulette-box" class="card hidden" style="margin-top:8px;margin-bottom:0;background:rgba(56,189,248,0.1);border-color:rgba(56,189,248,0.45)"></div>
     </div>
 
@@ -393,10 +404,13 @@
 
     <!-- SUB-TAB: FOR YOU (200+ PERSONALIZED LIVE MODELS ON WI-FI & 4G/5G LTE STANDALONE!) -->
     <div id="msub-foryou">
-      <div class="card" style="border-color:rgba(56,189,248,0.48)">
-        <div class="row" style="flex-wrap:wrap;gap:5px">
-          <strong style="font-size:0.85rem" id="lbl-mob-taste-hdr">Your Taste Profile &amp; Print Creator</strong>
+      <details class="mob-fold-card" id="mob-taste-fold" style="border-color:rgba(56,189,248,0.42)">
+        <summary>
+          <span>🎯 <span data-i18n="disc_prefs_fold">Preferences &amp; Filters (Goal • Time • Spool)</span></span>
           <span class="badge info" id="rec-mode-pill">Dual Wi-Fi + 4G/5G</span>
+        </summary>
+        <div class="row" style="flex-wrap:wrap;gap:5px">
+          <strong style="font-size:0.82rem" id="lbl-mob-taste-hdr">Your Taste Profile &amp; Print Creator</strong>
         </div>
         <div class="muted" id="rec-taste-summary" style="margin-top:4px">Analyzing your recent prints &amp; loaded spools…</div>
         <div class="chips-scroll" id="rec-taste-chips" style="margin-top:7px"></div>
@@ -437,7 +451,7 @@
           <button class="btn btn-p btn-lg" id="btn-mob-shuffle-recs" style="flex:1" onclick="shuffleRecommendationsMobile()">Shuffle Fresh 150+ Ideas</button>
           <button class="btn btn-sm hidden" id="rec-reset-dismiss-btn" onclick="resetDismissedModelsMobile()" title="Restore hidden">0</button>
         </div>
-      </div>
+      </details>
 
       <!-- LANE SWITCHER PILLS -->
       <div class="chips-scroll" id="rec-lane-pills" style="margin-bottom:9px">
@@ -727,23 +741,28 @@
 
   <!-- TAB 4: FULL MOBILE SPOOLMAN + BURN-RATE & REORDER + NFC / QR -->
   <div id="p-spools" class="pane">
-    <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
-    <div id="mob-my-shopping" class="card"></div>
-    <div class="card" style="border-color:var(--border)">
-      <div class="row">
-        <strong data-i18n="hdr_nfc_tags">Spool Inventory + NFC / QR Tags</strong>
-        <div style="display:flex;gap:5px;align-items:center">
-          <button class="btn btn-sm btn-c" onclick="openQrScannerModal()" id="btn-spools-scan-qr">Scan QR</button>
-          <span class="badge purp" id="nfc-badge">NFC</span>
-        </div>
-      </div>
-      <p class="muted" style="margin-top:4px" data-i18n="nfc_hint">Tap phone to an NFC sticker or scan a Spool QR label — weigh spool, log drying or assign slot.</p>
+    <div class="mob-subtabs" id="mob-spools-subtabs">
+      <button type="button" class="mob-subtab act" data-mspool-sub="inv" onclick="setMobSpoolsSub('inv')">
+        🧵 <span data-i18n="sub_spools_inv">Inventory</span> (<span id="spools-cnt">0</span>)
+      </button>
+      <button type="button" class="mob-subtab" data-mspool-sub="shop" onclick="setMobSpoolsSub('shop')">
+        🛒 <span data-i18n="sub_spools_shop">Shopping</span> <span id="mob-shop-sub-cnt" class="badge warn hidden">0</span>
+      </button>
     </div>
 
-    <div class="card">
-      <div class="row" style="margin-bottom:8px;flex-wrap:wrap">
-        <strong><span data-i18n="hdr_spool_inv">Spool Inventory</span> (<span id="spools-cnt">0</span>)</strong>
-        <div style="display:flex;gap:6px">
+    <div id="mob-spools-shop-pane" class="hidden">
+      <div id="mob-my-shopping" class="card"></div>
+      <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
+    </div>
+
+    <div id="mob-spools-inv-pane" class="card">
+      <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:5px">
+        <div style="display:flex;align-items:center;gap:5px">
+          <strong data-i18n="hdr_spool_inv">Spool Inventory</strong>
+          <span class="badge purp" id="nfc-badge">NFC</span>
+        </div>
+        <div style="display:flex;gap:5px">
+          <button class="btn btn-sm" onclick="openQrScannerModal()" id="btn-spools-scan-qr">QR</button>
           <button class="btn btn-sm btn-c" onclick="openMobileLabelScanner()" id="btn-spools-ai-scan">AI Label</button>
           <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">New Spool</button>
         </div>
@@ -1575,7 +1594,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.14",
+      getAppVersion: () => "8.3.15",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2123,7 +2142,7 @@
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
         full_cfg_desc: "Flota drukarek, moduły AMS, Bambu Cloud, stawki prądu/ROI oraz eksport kopii .json / .csv / .db do Pobrane i Google Drive.",
         lbl_spool: "Szpula", btn_edit: "Edytuj", weigh_hdr: "Ważenie na wadze kuchennej (Brutto − Tara = Netto)",
-        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", sub_stats: "Statystyki", btn_to_shop: "Do listy zakupów", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
+        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", sub_stats: "Statystyki", btn_to_shop: "Do listy zakupów", sub_spools_inv: "Magazyn", sub_spools_shop: "Zakupy", disc_prefs_fold: "Preferencje i filtry (Cel • Czas • Szpula)", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
         dry_hdr: "Suszenie filamentu", btn_snooze_3d: "Wycisz na 3 dni", lbl_hours: "Czas (godz.)", lbl_temp_c: "Temperatura (°C)",
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
@@ -2298,7 +2317,12 @@
         dry_state_dry: "Dry", dry_state_drying: "Drying", dry_state_soon: "Dry Soon", dry_state_wet: "Wet",
         btn_start_dryer: "Start Dryer", btn_stop_dryer: "Stop & Complete", btn_cancel_timer: "Cancel Timer",
         cal_hdr: "Calibration Profile (Optional)", cal_flow: "Flow Ratio", cal_pa_k: "PA K-Factor", cal_nozzle: "Nozzle (°C)", cal_bed: "Bed (°C)",
-        waste_purge: "Purge", waste_scrap: "Scrap", waste_pct: "Waste %", waste_cost: "Scrap Cost"
+        waste_purge: "Purge", waste_scrap: "Scrap", waste_pct: "Waste %", waste_cost: "Scrap Cost",
+        ph_top_search: "Search 3D models…", sub_stats: "Statistics", btn_to_shop: "To shopping list",
+        sub_spools_inv: "Inventory", sub_spools_shop: "Shopping",
+        disc_prefs_fold: "Preferences & Filters (Goal • Time • Spool)",
+        lbl_bg_watch: "Watch the printer with the app closed",
+        lbl_bg_watch_hint: "Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert."
       },
       de: {
         hdr_sub: "360°-Ökosystem (WLAN + 4G/5G LTE + Multi-AMS + NFC)",
@@ -4717,11 +4741,28 @@
     async function mobShopAdd(item) {
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : (store.shopping_items = []);
       const same = items.find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [item.brand, item.material, item.subtype, item.color_name].join("|").toLowerCase() && Boolean(x.is_refill) === Boolean(item.is_refill));
-      if (same) same.qty = Math.min(99, Number(same.qty || 1) + Number(item.qty || 1));
-      else items.unshift({ ...item, id: -Date.now(), hex: item.color_hex, bought: false, _pending: true });
+      let tempId = null;
+      if (same) {
+        same.qty = Math.min(99, Number(same.qty || 1) + Number(item.qty || 1));
+        if (Number(same.id) < 0) {
+          tempId = Number(same.id);
+          const pendingOp = (store.pending_ops || []).find(op => op && op.kind === "shop_add" && Number(op._temp_shop_id) === tempId && op._payload && typeof op._payload === "object");
+          if (pendingOp) {
+            pendingOp._payload.qty = same.qty;
+            persist();
+            renderMobMyShopping();
+            vibrateIfEnabled();
+            return;
+          }
+        }
+      } else {
+        tempId = -Date.now();
+        items.unshift({ ...item, id: tempId, hex: item.color_hex, bought: false, _pending: true });
+      }
       persist();
       renderMobMyShopping();
-      const r = await queueOrPushOp({ kind: "shop_add" }, "POST", "/api/shopping-list", item);
+      const opMeta = tempId !== null ? { kind: "shop_add", _temp_shop_id: tempId } : { kind: "shop_add" };
+      const r = await queueOrPushOp(opMeta, "POST", "/api/shopping-list", { ...item });
       if (r && r.ok) mobShopRefresh();
       vibrateIfEnabled();
     }
@@ -4749,15 +4790,29 @@
       const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
       if (!it) return;
       Object.assign(it, patch);
+      if (Number(id) < 0 && Array.isArray(store.pending_ops)) {
+        // Keep the queued offline POST payload in sync with local qty/refill/note edits!
+        for (const op of store.pending_ops) {
+          if (op && op.kind === "shop_add" && Number(op._temp_shop_id) === Number(id) && op._payload && typeof op._payload === "object") {
+            Object.assign(op._payload, patch);
+          }
+        }
+        persist();
+        renderMobMyShopping();
+        return;
+      }
       persist();
       renderMobMyShopping();
-      if (Number(id) < 0) return; // not on the PC yet: the queued add carries the item
       const r = await queueOrPushOp({ kind: "shop_patch" }, "PATCH", `/api/shopping-list/${Number(id)}`, patch);
       if (r && r.ok) mobShopRefresh();
     }
 
     async function mobShopDelete(id) {
       store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
+      if (Number(id) < 0 && Array.isArray(store.pending_ops)) {
+        // Cancel unsynced offline add so the deleted item does not resurrect on reconnect!
+        store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "shop_add" && Number(op._temp_shop_id) === Number(id)));
+      }
       persist();
       renderMobMyShopping();
       if (Number(id) > 0) await queueOrPushOp({ kind: "shop_del" }, "DELETE", `/api/shopping-list/${Number(id)}`, null);
@@ -4853,7 +4908,30 @@
       else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => alert(pl ? "Skopiowano listę" : "List copied"));
     }
 
+    function updateMobShoppingSubBadge() {
+      const b = document.getElementById("mob-shop-sub-cnt");
+      if (!b) return;
+      const openManual = (store.shopping_items || []).filter(x => !x.bought).length;
+      const urgentAuto = (store.filament_shopping_list?.items || []).length;
+      const tot = openManual + urgentAuto;
+      b.textContent = String(tot);
+      b.classList.toggle("hidden", tot <= 0);
+    }
+
+    function setMobSpoolsSub(sub) {
+      const target = sub === "shop" ? "shop" : "inv";
+      document.querySelectorAll("#mob-spools-subtabs [data-mspool-sub]").forEach(b => {
+        b.classList.toggle("act", b.getAttribute("data-mspool-sub") === target);
+      });
+      document.getElementById("mob-spools-inv-pane")?.classList.toggle("hidden", target !== "inv");
+      document.getElementById("mob-spools-shop-pane")?.classList.toggle("hidden", target !== "shop");
+      if (target === "shop") {
+        mobShopRefresh();
+      }
+    }
+
     function renderMobMyShopping() {
+      updateMobShoppingSubBadge();
       const card = document.getElementById("mob-my-shopping");
       if (!card) return;
       const pl = isMobPl();
@@ -5831,7 +5909,7 @@
       const trend = st.trend_pct === null ? "" : ` <span style="color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"} ${Math.abs(st.trend_pct)}%</span>`;
       box.innerHTML = `
         <div class="card">
-          <div class="grid3">
+          <div class="grid2">
             ${kpi(pl ? "Wydruki" : "Prints", `${st.count}`)}
             ${kpi(pl ? "Udane" : "Success", st.success_pct === null ? "—" : `${f1(st.success_pct)}%`, "#4ade80")}
             ${kpi(pl ? "Filament" : "Filament", `${kg(st.grams)}${trend}`)}
@@ -10732,7 +10810,16 @@
             const st = (JSON.parse(r.body || "{}").result || {}).status || {};
             const pst = String(st.print_stats?.state || "standby").toLowerCase();
             live.state = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
-            live.pct = Math.round(Number(st.virtual_sdcard?.progress ?? st.display_status?.progress ?? 0) * 100);
+            const vsdProg = Number(st.virtual_sdcard?.progress || 0);
+            const dspProg = Number(st.display_status?.progress || 0);
+            const rawProg = vsdProg > 0 ? vsdProg : dspProg;
+            live.pct = Math.max(0, Math.min(100, Math.round(rawProg * 100)));
+            const printDurSec = Number(st.print_stats?.print_duration || 0);
+            if ((live.state === "RUNNING" || live.state === "PAUSE") && rawProg > 0.01 && rawProg < 1 && printDurSec > 5) {
+              live.eta = Math.max(1, Math.round((printDurSec * (1 - rawProg) / rawProg) / 60));
+            } else {
+              live.eta = 0;
+            }
             live.noz = Number(st.extruder?.temperature || 0);
             live.nozTarget = Number(st.extruder?.target || 0);
             live.bed = Number(st.heater_bed?.temperature || 0);
@@ -10751,7 +10838,8 @@
             const pst = String(d.printer?.state || "IDLE").toUpperCase();
             live.state = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
             live.pct = Math.round(Number(d.job?.progress || 0));
-            live.eta = Math.round(Number(d.job?.time_remaining || 0) / 60);
+            live.eta = (live.state === "RUNNING" || live.state === "PAUSE") ? Math.round(Number(d.job?.time_remaining || 0) / 60) : 0;
+            live.job = d.job?.file?.display_name || d.job?.file?.name || (live.state === "IDLE" ? "" : (live.job || ""));
             live.noz = Number(d.printer?.temp_nozzle || 0);
             live.nozTarget = Number(d.printer?.target_nozzle || 0);
             live.bed = Number(d.printer?.temp_bed || 0);
@@ -10816,7 +10904,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.14";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.15";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
