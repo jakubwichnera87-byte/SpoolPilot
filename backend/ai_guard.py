@@ -24,6 +24,7 @@ import io
 import json
 import logging
 import math
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -64,6 +65,7 @@ class AICameraGuard:
         self._last_alert_mono: float = 0.0
         self._last_alert_job: str = ""
         self._enabled: bool = True
+        self._inspect_locks: dict[int, asyncio.Lock] = {}
         self.last_result: dict[str, Any] = {
             "enabled": True,
             "checked_at": None,
@@ -79,6 +81,14 @@ class AICameraGuard:
             "photo_url": None,
             "gemini_error": None,
         }
+
+    def _get_inspect_lock(self) -> asyncio.Lock:
+        lid = id(asyncio.get_running_loop())
+        lock = self._inspect_locks.get(lid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._inspect_locks[lid] = lock
+        return lock
 
     def set_enabled(self, enabled: bool, lang: str = "en") -> dict[str, Any]:
         is_pl = str(lang or "en").strip().lower() == "pl"
@@ -376,9 +386,22 @@ class AICameraGuard:
                             break
                         continue
                     data = resp.json()
-                    text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                    if text.startswith("```"):
-                        text = text.strip("`").lstrip("json").strip()
+                    cands = data.get("candidates") or []
+                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                    non_thought_texts = [
+                        str(p.get("text") or "")
+                        for p in parts
+                        if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                    ]
+                    if not non_thought_texts:
+                        non_thought_texts = [
+                            str(p.get("text") or "")
+                            for p in parts
+                            if isinstance(p, dict) and p.get("text")
+                        ]
+                    text = "".join(non_thought_texts).strip()
+                    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+                    text = re.sub(r"\s*```$", "", text).strip()
                     parsed = json.loads(text)
                     self._last_gemini_error = None
                     spag = float(parsed.get("spaghetti_score") or 0.0)
@@ -417,9 +440,15 @@ class AICameraGuard:
         self._last_gemini_error = last_err or "Gemini Vision unavailable"
         return None
 
-    async def _capture_frame(self, hub: Any, prow: Any) -> bytes | None:
+    async def _capture_frame(self, hub: Any, prow: Any, force_refresh: bool = False) -> bytes | None:
         if hasattr(hub, "get_camera_snapshot"):
-            snap = await hub.get_camera_snapshot()
+            if force_refresh:
+                try:
+                    snap = await hub.get_camera_snapshot(force_refresh=True)
+                except TypeError:
+                    snap = await hub.get_camera_snapshot()
+            else:
+                snap = await hub.get_camera_snapshot()
             if snap:
                 return snap
         p_keys = prow.keys() if hasattr(prow, "keys") else prow
@@ -427,10 +456,17 @@ class AICameraGuard:
         ip = str(prow["ip_address"] or "").strip()
         code = str(prow["access_code"] or "").strip() if "access_code" in p_keys else ""
         if drv == "bambu" and ip and code:
-            return await camera_broadcaster.get_snapshot(ip, code, timeout=10.0)
+            return await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, force_refresh=force_refresh)
         return None
 
     async def inspect_now(self, hub: Any, manual_trigger: bool = False) -> dict[str, Any]:
+        lock = self._get_inspect_lock()
+        if not manual_trigger and lock.locked():
+            return self.last_result
+        async with lock:
+            return await self._inspect_now_locked(hub, manual_trigger=manual_trigger)
+
+    async def _inspect_now_locked(self, hub: Any, manual_trigger: bool = False) -> dict[str, Any]:
         conn = await get_db()
         try:
             settings = await get_all_settings(conn)
@@ -495,7 +531,7 @@ class AICameraGuard:
                 turned_light_on_temp = await hub.set_chamber_light(True)
                 if turned_light_on_temp:
                     await asyncio.sleep(2.2)
-                    lit_frame = await self._capture_frame(hub, prow)
+                    lit_frame = await self._capture_frame(hub, prow, force_refresh=True)
                     if lit_frame:
                         lit_res = await loop.run_in_executor(None, self._analyze_cv_sync, lit_frame, is_printing, lang)
                         if not lit_res.get("invalid_frame"):
@@ -550,13 +586,44 @@ class AICameraGuard:
             threshold = 72.0
         threshold = max(10.0, min(99.0, threshold))
         conf = float(result["confidence"])
+        is_gemini = str(result["engine"]).startswith("gemini_vision")
         if conf >= threshold and (
             not is_printing
             or self._consecutive_elevated >= 2
-            or str(result["engine"]).startswith("gemini_vision")
+            or is_gemini
             or conf >= 87.0
         ):
-            result["status"] = "alert"
+            if result["status"] != "alert":
+                result["status"] = "alert"
+                if not is_gemini:
+                    spag_s = float(result.get("spaghetti_score") or 0.0)
+                    blob_s = float(result.get("blob_score") or 0.0)
+                    if is_pl:
+                        kind = "pajączka (Spaghetti)" if spag_s >= blob_s else "oblepienia głowicy (Blob)"
+                        msg = f"⚠️ Potwierdzono podejrzenie {kind} (pewność {conf:.0f}%)! Sprawdź podgląd kamery."
+                    else:
+                        kind = "Spaghetti strands" if spag_s >= blob_s else "Nozzle Blob"
+                        msg = f"⚠️ Confirmed suspected {kind} (anomaly {conf:.0f}%)! Inspect the print immediately."
+                    result["summary"] = msg
+                    result["summary_pl"] = msg
+        elif result["status"] == "alert" and conf < threshold:
+            # Respect user's raised sensitivity threshold (> 75%) instead of firing hardcoded CV/Gemini alerts
+            result["status"] = "warning" if conf >= 52.0 else "ok"
+            if not is_gemini:
+                if result["status"] == "warning":
+                    msg = (
+                        f"Podwyższona ilość detali/nitek ({conf:.0f}%, poniżej progu {threshold:.0f}%) — monitoruję kolejne klatki."
+                        if is_pl
+                        else f"Elevated strand/edge activity ({conf:.0f}%, below {threshold:.0f}% alert threshold) — monitoring subsequent frames."
+                    )
+                else:
+                    msg = (
+                        f"Obraz czysty — brak oznak odklejenia lub spaghetti (indeks {conf:.0f}%)."
+                        if is_pl
+                        else f"Frame clean — no signs of spaghetti, warping, or nozzle blob (anomaly {conf:.0f}%)."
+                    )
+                result["summary"] = msg
+                result["summary_pl"] = msg
 
         ensure_dirs()
         now_dt = datetime.now(timezone.utc)

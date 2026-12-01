@@ -92,8 +92,15 @@ def _is_nonzero_rfid(val: str | None) -> bool:
     return len(s) >= 8 and any(ch != "0" for ch in s)
 
 
+def _col(row: Any, key: str, default: Any = None) -> Any:
+    try:
+        return row[key] if key in row.keys() else default
+    except Exception:
+        return default
+
+
 def _find_bambuddy_photo(bambuddy_data_dir: Path, pa_row: sqlite3.Row) -> Path | None:
-    raw_photos = pa_row["photos"]
+    raw_photos = _col(pa_row, "photos")
     if not raw_photos:
         return None
     try:
@@ -107,11 +114,11 @@ def _find_bambuddy_photo(bambuddy_data_dir: Path, pa_row: sqlite3.Row) -> Path |
         return None
 
     candidates: list[Path] = []
-    if pa_row["file_path"]:
-        arch_dir = (bambuddy_data_dir / str(pa_row["file_path"])).parent
+    if _col(pa_row, "file_path"):
+        arch_dir = (bambuddy_data_dir / str(_col(pa_row, "file_path"))).parent
         candidates.extend([arch_dir / photo_name, arch_dir / "photos" / photo_name])
-    if pa_row["thumbnail_path"]:
-        th_dir = (bambuddy_data_dir / str(pa_row["thumbnail_path"])).parent
+    if _col(pa_row, "thumbnail_path"):
+        th_dir = (bambuddy_data_dir / str(_col(pa_row, "thumbnail_path"))).parent
         candidates.extend([th_dir / photo_name, th_dir / "photos" / photo_name])
     candidates.append(bambuddy_data_dir / "photos" / photo_name)
 
@@ -155,7 +162,11 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
         src_tables = {r["name"] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
         # 1. Settings
-        src_settings = {r["key"]: r["value"] for r in src.execute("SELECT key, value FROM settings")}
+        src_settings = (
+            {r["key"]: r["value"] for r in src.execute("SELECT key, value FROM settings")}
+            if "settings" in src_tables
+            else {}
+        )
         default_cost_kg = 60.0
         if src_settings.get("default_filament_cost"):
             try:
@@ -180,15 +191,15 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
 
         # 2. Printers (including print_hours_offset & runtime_seconds!)
         printer_id_map: dict[int, int] = {}
-        for pr in src.execute("SELECT * FROM printers"):
-            raw_name = (pr["name"] or "").strip()
+        for pr in (src.execute("SELECT * FROM printers") if "printers" in src_tables else []):
+            raw_name = (_col(pr, "name") or "").strip()
             clean_name = (
-                f"Bambu Lab {pr['model'] or 'A1 Mini'}"
+                f"Bambu Lab {_col(pr, 'model') or 'A1 Mini'}"
                 if (not raw_name or raw_name.lower().startswith("printer at "))
                 else raw_name
             )
-            hours_offset = float(pr["print_hours_offset"] or 0.0)
-            runtime_sec = int(pr["runtime_seconds"] or 0)
+            hours_offset = float(_col(pr, "print_hours_offset") or 0.0)
+            runtime_sec = int(_col(pr, "runtime_seconds") or 0)
 
             await dst.execute(
                 """
@@ -204,10 +215,10 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                 (
                     clean_name,
                     pr["serial_number"],
-                    pr["ip_address"],
-                    pr["access_code"],
-                    pr["model"] or "A1 Mini",
-                    int(pr["is_active"] if pr["is_active"] is not None else 1),
+                    _col(pr, "ip_address") or "",
+                    _col(pr, "access_code") or "",
+                    _col(pr, "model") or "A1 Mini",
+                    int(_col(pr, "is_active") if _col(pr, "is_active") is not None else 1),
                     hours_offset,
                     runtime_sec,
                 ),
@@ -223,24 +234,26 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
         # 3. Spools
         spool_id_map: dict[int, int] = {}
         spool_cost_map: dict[int, float] = {}
-        for sp in src.execute("SELECT * FROM spool ORDER BY id ASC"):
+        for sp in (src.execute("SELECT * FROM spool ORDER BY id ASC") if "spool" in src_tables else []):
             bb_spool_id = int(sp["id"])
             cur = await dst.execute("SELECT id FROM spools WHERE bambuddy_spool_id = ?", (bb_spool_id,))
             existing_sp = await cur.fetchone()
 
-            brand_raw = (sp["brand"] or "Bambu Lab").strip()
+            brand_raw = (_col(sp, "brand") or "Bambu Lab").strip()
             if brand_raw.lower() == "bambu":
                 brand_raw = "Bambu Lab"
 
-            tag_uid = (sp["tag_uid"] or "").strip().upper()
-            tray_uuid = (sp["tray_uuid"] or "").strip().upper()
-            is_rfid = 1 if (sp["tag_type"] == "bambulab" or _is_nonzero_rfid(tray_uuid) or _is_nonzero_rfid(tag_uid)) else 0
-            archived = 1 if sp["archived_at"] else 0
-            weight_used = round(float(sp["weight_used"] or 0.0), 2)
-            label_weight = float(sp["label_weight"] or 1000.0)
-            core_weight = (float(sp["core_weight"]) if sp["core_weight"] is not None else 250.0)
-            cost_per_kg = float(sp["cost_per_kg"]) if sp["cost_per_kg"] is not None else None
-            rgba = normalize_rgba(sp["rgba"])
+            tag_uid = (_col(sp, "tag_uid") or "").strip().upper()
+            tray_uuid = (_col(sp, "tray_uuid") or "").strip().upper()
+            is_rfid = 1 if (_col(sp, "tag_type") == "bambulab" or _is_nonzero_rfid(tray_uuid) or _is_nonzero_rfid(tag_uid)) else 0
+            archived = 1 if _col(sp, "archived_at") else 0
+            weight_used = round(float(_col(sp, "weight_used") or 0.0), 2)
+            label_weight = float(_col(sp, "label_weight") or 1000.0)
+            raw_core = _col(sp, "core_weight")
+            core_weight = float(raw_core) if raw_core is not None else 250.0
+            raw_cost = _col(sp, "cost_per_kg")
+            cost_per_kg = float(raw_cost) if raw_cost is not None else None
+            rgba = normalize_rgba(_col(sp, "rgba"))
 
             if existing_sp:
                 dst_sp_id = int(existing_sp["id"])
@@ -256,9 +269,9 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                     """,
                     (
                         brand_raw,
-                        (sp["material"] or "PLA").strip(),
-                        (sp["subtype"] or "").strip(),
-                        (sp["color_name"] or "").strip(),
+                        (_col(sp, "material") or "PLA").strip(),
+                        (_col(sp, "subtype") or "").strip(),
+                        (_col(sp, "color_name") or "").strip(),
                         rgba,
                         label_weight,
                         core_weight,
@@ -267,14 +280,14 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                         tag_uid if _is_nonzero_rfid(tag_uid) else None,
                         tray_uuid if _is_nonzero_rfid(tray_uuid) else None,
                         is_rfid,
-                        sp["note"],
+                        _col(sp, "note"),
                         archived,
                         bb_spool_id,
-                        sp["last_used"],
-                        sp["last_dried_at"],
-                        sp["last_dried_temp"],
-                        sp["last_dried_hours"],
-                        sp["created_at"],
+                        _col(sp, "last_used"),
+                        _col(sp, "last_dried_at"),
+                        _col(sp, "last_dried_temp"),
+                        _col(sp, "last_dried_hours"),
+                        _col(sp, "created_at"),
                     ),
                 )
                 dst_sp_id = int(cur_ins.lastrowid)
@@ -284,13 +297,13 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
             spool_cost_map[dst_sp_id] = cost_per_kg if cost_per_kg is not None else default_cost_kg
 
         # 4. Slot Assignments
-        for sa in src.execute("SELECT * FROM spool_assignment"):
-            dst_pr_id = printer_id_map.get(int(sa["printer_id"]), default_dst_printer_id)
-            dst_sp_id = spool_id_map.get(int(sa["spool_id"]))
+        for sa in (src.execute("SELECT * FROM spool_assignment") if "spool_assignment" in src_tables else []):
+            dst_pr_id = printer_id_map.get(int(_col(sa, "printer_id") or 0), default_dst_printer_id)
+            dst_sp_id = spool_id_map.get(int(_col(sa, "spool_id") or 0))
             if not dst_pr_id or not dst_sp_id:
                 continue
-            ams_id = int(sa["ams_id"] or 0)
-            slot_id = int(sa["tray_id"] or 0)
+            ams_id = int(_col(sa, "ams_id") or 0)
+            slot_id = int(_col(sa, "tray_id") or 0)
             if ams_id in (254, 255) or slot_id in (254, 255):
                 ams_id, slot_id = 255, 0
 
@@ -309,7 +322,16 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
 
         # 5. Print Archives + Thumbnails + Photos + Rich Metadata
         archive_id_map: dict[int, int] = {}
-        for pa in src.execute("SELECT * FROM print_archives WHERE deleted_at IS NULL ORDER BY id ASC"):
+        pa_rows = []
+        if "print_archives" in src_tables:
+            pa_cols = {r["name"] for r in src.execute("PRAGMA table_info(print_archives)")}
+            pa_sql = (
+                "SELECT * FROM print_archives WHERE deleted_at IS NULL ORDER BY id ASC"
+                if "deleted_at" in pa_cols
+                else "SELECT * FROM print_archives ORDER BY id ASC"
+            )
+            pa_rows = list(src.execute(pa_sql))
+        for pa in pa_rows:
             bb_arch_id = int(pa["id"])
 
             # Copy finish photo if present
@@ -324,12 +346,12 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
 
             # Locate archived .3mf file on disk
             arch_3mf_str = None
-            if pa["file_path"]:
-                cand_3mf = bambuddy_data_dir / str(pa["file_path"])
+            if _col(pa, "file_path"):
+                cand_3mf = bambuddy_data_dir / str(_col(pa, "file_path"))
                 if cand_3mf.is_file():
                     arch_3mf_str = str(cand_3mf)
 
-            dur_sec = int(pa["print_time_seconds"] or 0)
+            dur_sec = int(_col(pa, "print_time_seconds") or 0)
             e_kwh = round((dur_sec / 3600.0) * (avg_watts / 1000.0), 3) if dur_sec > 0 else 0.0
             e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
 
@@ -357,12 +379,12 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                     (
                         photo_filename,
                         arch_3mf_str,
-                        pa["makerworld_url"],
-                        pa["designer"],
-                        int(pa["is_favorite"] or 0),
-                        pa["notes"],
-                        pa["layer_height"],
-                        pa["total_layers"],
+                        _col(pa, "makerworld_url"),
+                        _col(pa, "designer"),
+                        int(_col(pa, "is_favorite") or 0),
+                        _col(pa, "notes"),
+                        _col(pa, "layer_height"),
+                        _col(pa, "total_layers"),
                         e_kwh,
                         e_pln,
                         dst_pid,
@@ -372,7 +394,7 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                 continue
 
             thumb_filename = None
-            rel_thumb = (pa["thumbnail_path"] or "").strip()
+            rel_thumb = (_col(pa, "thumbnail_path") or "").strip()
             if rel_thumb:
                 cand1 = bambuddy_data_dir / rel_thumb
                 cand2 = bambuddy_data_dir / "archive" / rel_thumb
@@ -384,17 +406,19 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                         shutil.copy2(src_thumb, dst_thumb)
                         stats["thumbnails_copied"] += 1
 
-            grams = round(float(pa["filament_used_grams"] or 0.0), 2)
+            grams = round(float(_col(pa, "filament_used_grams") or 0.0), 2)
             cost_pln = round((grams / 1000.0) * default_cost_kg, 2)
-            title = (pa["print_name"] or pa["filename"] or f"Wydruk #{bb_arch_id}").strip()
+            title = (_col(pa, "print_name") or _col(pa, "filename") or f"Wydruk #{bb_arch_id}").strip()
             for ext in (".gcode.3mf", ".3mf", ".gcode"):
                 if title.lower().endswith(ext):
                     title = title[: -len(ext)]
 
-            fcol = hex6(pa["filament_color"]) if pa["filament_color"] else None
-            subtask_id = str(pa["subtask_id"]).strip() if pa["subtask_id"] and str(pa["subtask_id"]) != "0" else None
-            dst_pr_id = printer_id_map.get(int(pa["printer_id"] or 0), default_dst_printer_id)
-            pr_status = pa["status"] or "completed"
+            fcol_raw = _col(pa, "filament_color")
+            fcol = hex6(fcol_raw) if fcol_raw else None
+            raw_sub = _col(pa, "subtask_id")
+            subtask_id = str(raw_sub).strip() if raw_sub and str(raw_sub) != "0" else None
+            dst_pr_id = printer_id_map.get(int(_col(pa, "printer_id") or 0), default_dst_printer_id)
+            pr_status = _col(pa, "status") or "completed"
             already_deducted = 0 if pr_status == "printing" else 1
 
             cur_ins = await dst.execute(
@@ -411,45 +435,46 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                 (
                     dst_pr_id,
                     title,
-                    pa["filename"] or "",
+                    _col(pa, "filename") or "",
                     pr_status,
                     subtask_id,
                     bb_arch_id,
-                    pa["plate_id"],
+                    _col(pa, "plate_id"),
                     grams,
-                    pa["filament_type"],
+                    _col(pa, "filament_type"),
                     fcol,
                     cost_pln,
                     dur_sec,
                     thumb_filename,
                     photo_filename,
                     arch_3mf_str,
-                    int(pa["is_favorite"] or 0),
-                    pa["makerworld_url"],
-                    pa["designer"],
-                    pa["notes"],
-                    pa["layer_height"],
-                    pa["total_layers"],
+                    int(_col(pa, "is_favorite") or 0),
+                    _col(pa, "makerworld_url"),
+                    _col(pa, "designer"),
+                    _col(pa, "notes"),
+                    _col(pa, "layer_height"),
+                    _col(pa, "total_layers"),
                     e_kwh,
                     e_pln,
                     already_deducted,
-                    pa["started_at"],
-                    pa["completed_at"],
-                    pa["created_at"],
+                    _col(pa, "started_at"),
+                    _col(pa, "completed_at"),
+                    _col(pa, "created_at"),
                 ),
             )
             archive_id_map[bb_arch_id] = int(cur_ins.lastrowid)
             stats["prints"] += 1
 
         # 6. Spool Usage History
-        for uh in src.execute("SELECT * FROM spool_usage_history ORDER BY id ASC"):
+        for uh in (src.execute("SELECT * FROM spool_usage_history ORDER BY id ASC") if "spool_usage_history" in src_tables else []):
             bb_log_id = int(uh["id"])
-            dst_sp_id = spool_id_map.get(int(uh["spool_id"] or 0))
+            dst_sp_id = spool_id_map.get(int(_col(uh, "spool_id") or 0))
             if not dst_sp_id:
                 continue
-            dst_print_id = archive_id_map.get(int(uh["archive_id"])) if uh["archive_id"] is not None else None
-            dst_pr_id = printer_id_map.get(int(uh["printer_id"] or 0), default_dst_printer_id)
-            grams = round(float(uh["weight_used"] or 0.0), 2)
+            raw_aid = _col(uh, "archive_id")
+            dst_print_id = archive_id_map.get(int(raw_aid)) if raw_aid is not None else None
+            dst_pr_id = printer_id_map.get(int(_col(uh, "printer_id") or 0), default_dst_printer_id)
+            grams = round(float(_col(uh, "weight_used") or 0.0), 2)
             cost_pln = round((grams / 1000.0) * spool_cost_map.get(dst_sp_id, default_cost_kg), 2)
 
             cur_log = await dst.execute(
@@ -463,12 +488,12 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                     dst_sp_id,
                     dst_print_id,
                     dst_pr_id,
-                    uh["print_name"] or "Wydruk",
+                    _col(uh, "print_name") or "Wydruk",
                     grams,
                     cost_pln,
-                    uh["status"] or "completed",
+                    _col(uh, "status") or "completed",
                     bb_log_id,
-                    uh["created_at"],
+                    _col(uh, "created_at"),
                 ),
             )
             if cur_log.rowcount and cur_log.rowcount > 0:
@@ -480,21 +505,22 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                 int(r["id"]): dict(r)
                 for r in src.execute("SELECT * FROM maintenance_types")
             }
-            maint_id_map: dict[int, tuple[int, str]] = {}
+            maint_id_map: dict[int, tuple[int, str, int | None]] = {}
             for pm in src.execute("SELECT * FROM printer_maintenance ORDER BY id ASC"):
                 bb_pm_id = int(pm["id"])
-                mt = mtypes.get(int(pm["maintenance_type_id"]), {})
+                mt = mtypes.get(int(_col(pm, "maintenance_type_id") or 0), {})
                 en_name = str(mt.get("name") or f"Zadanie #{bb_pm_id}")
                 pl_name, pl_desc, icon = MAINT_TRANSLATIONS_PL.get(
                     en_name,
                     (en_name, str(mt.get("description") or ""), "🔧"),
                 )
+                custom_int = _col(pm, "custom_interval_hours")
                 interval_h = float(
-                    pm["custom_interval_hours"]
-                    if pm["custom_interval_hours"] is not None
+                    custom_int
+                    if custom_int is not None
                     else (mt.get("default_interval_hours") or 50.0)
                 )
-                dst_pr_id = printer_id_map.get(int(pm["printer_id"] or 0), default_dst_printer_id)
+                dst_pr_id = printer_id_map.get(int(_col(pm, "printer_id") or 0), default_dst_printer_id)
 
                 await dst.execute(
                     """
@@ -510,28 +536,28 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                         pl_desc,
                         interval_h,
                         icon,
-                        int(pm["enabled"] if pm["enabled"] is not None else 1),
-                        pm["last_performed_at"],
-                        round(float(pm["last_performed_hours"] or 0.0), 2),
+                        int(_col(pm, "enabled") if _col(pm, "enabled") is not None else 1),
+                        _col(pm, "last_performed_at"),
+                        round(float(_col(pm, "last_performed_hours") or 0.0), 2),
                         bb_pm_id,
                     ),
                 )
                 cur_mi = await dst.execute(
-                    "SELECT id, name FROM maintenance_items WHERE bambuddy_maint_id = ?",
+                    "SELECT id, name, printer_id FROM maintenance_items WHERE bambuddy_maint_id = ?",
                     (bb_pm_id,),
                 )
                 mi_row = await cur_mi.fetchone()
                 if mi_row:
-                    maint_id_map[bb_pm_id] = (int(mi_row["id"]), str(mi_row["name"]))
+                    maint_id_map[bb_pm_id] = (int(mi_row["id"]), str(mi_row["name"]), mi_row["printer_id"])
                     stats["maintenance_items"] += 1
 
             if "maintenance_history" in src_tables:
                 for mh in src.execute("SELECT * FROM maintenance_history ORDER BY id ASC"):
                     bb_hist_id = int(mh["id"])
-                    mapped = maint_id_map.get(int(mh["printer_maintenance_id"] or 0))
+                    mapped = maint_id_map.get(int(_col(mh, "printer_maintenance_id") or 0))
                     if not mapped:
                         continue
-                    dst_mi_id, dst_mi_name = mapped
+                    dst_mi_id, dst_mi_name, dst_mi_pr_id = mapped
                     cur_mh = await dst.execute(
                         """
                         INSERT OR IGNORE INTO maintenance_logs (
@@ -541,11 +567,11 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                         """,
                         (
                             dst_mi_id,
-                            default_dst_printer_id,
+                            dst_mi_pr_id if dst_mi_pr_id is not None else default_dst_printer_id,
                             dst_mi_name,
-                            mh["performed_at"],
-                            round(float(mh["hours_at_maintenance"] or 0.0), 2),
-                            mh["notes"],
+                            _col(mh, "performed_at"),
+                            round(float(_col(mh, "hours_at_maintenance") or 0.0), 2),
+                            _col(mh, "notes"),
                             bb_hist_id,
                         ),
                     )

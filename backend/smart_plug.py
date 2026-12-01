@@ -34,10 +34,22 @@ class SmartPlugManager:
             "last_error": None,
         }
         self._auto_off_armed: bool = False
+        self._awaiting_cooldown: bool = False
         self._cooldown_reached_mono: float | None = None
+        self._auto_off_locks: dict[int, asyncio.Lock] = {}
+
+    def _get_auto_off_lock(self) -> asyncio.Lock:
+        lid = id(asyncio.get_running_loop())
+        lock = self._auto_off_locks.get(lid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._auto_off_locks[lid] = lock
+        return lock
 
     async def set_auto_off_armed(self, armed: bool) -> dict[str, Any]:
         self._auto_off_armed = armed
+        if not armed:
+            self._awaiting_cooldown = False
         self._cooldown_reached_mono = None
         conn = await get_db()
         try:
@@ -158,10 +170,11 @@ class SmartPlugManager:
                         settings.get("smart_plug_local_key") or "",
                     )
                     d.set_version(3.3)
-                    if turn_on:
-                        d.turn_on()
-                    else:
-                        d.turn_off()
+                    d.set_socketTimeout(4)
+                    res = d.turn_on() if turn_on else d.turn_off()
+                    if not isinstance(res, dict) or res.get("Error") or res.get("Err"):
+                        err_msg = (res.get("Error") if isinstance(res, dict) else None) or "Tuya command failed"
+                        raise RuntimeError(str(err_msg))
 
                 await asyncio.get_running_loop().run_in_executor(None, _tuya_sw)
             elif ptype == "webhook":
@@ -169,6 +182,8 @@ class SmartPlugManager:
                 async with httpx.AsyncClient(timeout=8.0) as client:
                     r = await client.post(url, json={"state": "on" if turn_on else "off"})
                     r.raise_for_status()
+            else:
+                return {"ok": False, "error": f"Unsupported smart plug type: {ptype}"}
 
             self.state["is_on"] = turn_on
             if not turn_on:
@@ -179,18 +194,30 @@ class SmartPlugManager:
 
     async def check_night_auto_off(self, hub: Any, print_just_finished: bool = False) -> None:
         """Wait after print finish until nozzle < 50C AND bed <= target_c, hold 60s grace, then cut power!"""
+        lock = self._get_auto_off_lock()
+        if lock.locked():
+            return
+        async with lock:
+            await self._check_night_auto_off_locked(hub, print_just_finished=print_just_finished)
+
+    async def _check_night_auto_off_locked(self, hub: Any, print_just_finished: bool = False) -> None:
         if not self._auto_off_armed or not self.state.get("enabled"):
+            self._awaiting_cooldown = False
             self.state["countdown_sec"] = None
             return
 
         gstate = (hub.state.get("gcode_state") or "").upper()
         if gstate in ("RUNNING", "PREPARE", "PAUSE"):
+            self._awaiting_cooldown = False
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
             self.state["auto_off_status_pl"] = "🌙 Drukowanie trwa — wyłączę gniazdko po zakończeniu i ostygnięciu"
             return
 
-        if gstate != "FINISH" and not print_just_finished and self._cooldown_reached_mono is None:
+        if print_just_finished or gstate == "FINISH":
+            self._awaiting_cooldown = True
+
+        if not self._awaiting_cooldown and self._cooldown_reached_mono is None:
             return
 
         # Hardware safety: NEVER cut AC power if printer telemetry is disconnected or nozzle sensor reads <= 5°C
@@ -231,6 +258,7 @@ class SmartPlugManager:
             sw = await self.switch_power(False)
             if sw.get("ok"):
                 self._auto_off_armed = False
+                self._awaiting_cooldown = False
                 self._cooldown_reached_mono = None
                 await self.set_auto_off_armed(False)
                 prefs = getattr(hub, "_notif_prefs", None) or {}
@@ -326,7 +354,10 @@ class SmartPlugManager:
         d.set_version(3.3)
         d.set_socketTimeout(4)
         st = d.status()
-        dps = st.get("dps") or {}
+        if not isinstance(st, dict) or st.get("Error") or st.get("Err") or not isinstance(st.get("dps"), dict):
+            err_msg = (st.get("Error") if isinstance(st, dict) else None) or "Tuya plug unreachable"
+            raise RuntimeError(str(err_msg))
+        dps = st["dps"]
         is_on = bool(dps.get("1", dps.get("20", True)))
         # Tuya DPS 19 ("cur_power") is always in 0.1 W units; older v3.1 plugs report power on DPS 5 (also 0.1 W on
         # most models). The previous "> 400 means deciwatts" guess turned an idle 10 W printer (raw 100) into 100 W.

@@ -475,9 +475,14 @@ def launch_bambu_studio_smart_plate(
 
     # Multi-model Plate Basket: pack multiple .stl/.obj/.3mf meshes into one arranged plate with AMS spools!
     if inject_spools and len(valid) > 1 and all(p.suffix.lower() in {".stl", ".obj", ".3mf"} for p in valid):
-        smart_3mf = build_smart_studio_3mf(valid, active_spools, output_name=plate_name, printer_spec=printer_spec)
+        stem_base = Path(plate_name).stem if plate_name else "BambuSpool_Stol"
+        unique_plate_name = f"{stem_base}_{int(time.time() * 1000)}.3mf"
+        smart_3mf = build_smart_studio_3mf(valid, active_spools, output_name=unique_plate_name, printer_spec=printer_spec)
         if smart_3mf and smart_3mf.is_file():
-            subprocess.Popen([str(exe), str(smart_3mf.resolve())], cwd=str(exe.parent), close_fds=True)
+            try:
+                subprocess.Popen([str(exe), str(smart_3mf.resolve())], cwd=str(exe.parent), close_fds=True)
+            except Exception as exc:
+                return {"ok": False, "error": f"Failed to launch Bambu Studio: {exc}"}
             return {
                 "ok": True,
                 "mode": "smart_multi_plate_3mf",
@@ -487,7 +492,10 @@ def launch_bambu_studio_smart_plate(
 
     # Direct native Bambu Studio CLI import — 100% guaranteed to appear on Bambu Studio 2.07 build plate!
     args = [str(exe)] + [str(p) for p in valid]
-    subprocess.Popen(args, cwd=str(exe.parent), close_fds=True)
+    try:
+        subprocess.Popen(args, cwd=str(exe.parent), close_fds=True)
+    except Exception as exc:
+        return {"ok": False, "error": f"Failed to launch Bambu Studio: {exc}"}
     return {
         "ok": True,
         "mode": "direct_native_import",
@@ -640,7 +648,7 @@ def _normalize_studio_material(raw_mat: str) -> str:
         return "PP"
     if m.startswith("HIPS"):
         return "HIPS"
-    if m.startswith("NYLON") or m in ("PA6", "PA12", "PAHT", "PA-CF", "PAHT-CF", "PA6-CF", "PA6-GF"):
+    if m == "PA" or m.startswith(("NYLON", "PA-", "PA6", "PA12", "PAHT")):
         return "PA"
     if m.startswith("PLA"):
         return "PLA"
@@ -676,9 +684,14 @@ def detect_bambu_studio_user_targets(
 
     def _add_uid(u_str: str) -> None:
         clean_u = u_str.strip()
-        if not clean_u:
+        if not clean_u or clean_u in (".", "..") or any(ch in clean_u for ch in ("/", "\\", "\x00")):
             return
         acc_dir = user_root / clean_u
+        try:
+            if acc_dir.resolve().parent != user_root.resolve():
+                return
+        except Exception:
+            return
         f_dir = acc_dir / "filament"
         norm = str(f_dir).lower()
         if norm not in seen_fdirs:
@@ -967,7 +980,7 @@ def export_spools_to_bambu_studio_presets(
             try:
                 bt = int(raw_bed)
                 if 0 <= bt <= 200:
-                    if max_bed_c > 0:
+                    if max_bed_c > 0 and mat not in _HIGH_TEMP_ENCLOSED_MATERIALS:
                         bt = min(bt, max_bed_c)
                     preset_data["hot_plate_temp"] = [str(bt)]
                     preset_data["hot_plate_temp_initial_layer"] = [str(bt)]

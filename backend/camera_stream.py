@@ -49,6 +49,7 @@ class CameraBroadcaster:
     def __init__(self) -> None:
         self._viewers: int = 0
         self._frame: bytes | None = None
+        self._frame_ip: str = ""
         self._frame_id: int = 0
         self._frame_mono: float = 0.0
         self._frame_ev = asyncio.Event()
@@ -62,11 +63,13 @@ class CameraBroadcaster:
         if ip_address != self._ip or access_code != self._code:
             if ip_address != self._ip:
                 self._frame = None
+                self._frame_ip = ""
                 self._frame_mono = 0.0
             self._ip = ip_address
             self._code = access_code
         if protocol and protocol != self._protocol:
             self._frame = None
+            self._frame_ip = ""
             self._frame_mono = 0.0
             self._protocol = protocol
         elif protocol:
@@ -85,21 +88,62 @@ class CameraBroadcaster:
         access_code: str,
         timeout: float = 10.0,
         protocol: str | None = None,
+        force_refresh: bool = False,
     ) -> bytes | None:
         eff_proto = self._resolve_protocol(ip_address, protocol)
-        self.configure(ip_address, access_code, protocol=eff_proto)
-        if self._frame and (time.monotonic() - self._frame_mono) < 3.0:
+        req_mono = time.monotonic()
+        if (
+            not force_refresh
+            and self._frame
+            and self._frame_ip == ip_address
+            and self._protocol == eff_proto
+            and (req_mono - self._frame_mono) < 3.0
+        ):
             return self._frame
 
         async with self._lock:
-            if self._frame and (time.monotonic() - self._frame_mono) < 2.5:
+            self.configure(ip_address, access_code, protocol=eff_proto)
+            if (
+                not force_refresh
+                and self._frame
+                and self._frame_ip == ip_address
+                and (time.monotonic() - self._frame_mono) < 2.5
+            ):
                 return self._frame
+
+            # Bambu A1/A1 Mini permits only 1 TCP socket on port 6000: if the live MJPEG worker
+            # is already connected to this IP, wait for its next frame instead of opening a competing socket.
+            if (
+                eff_proto == "tls_6000"
+                and self._worker_task is not None
+                and not self._worker_task.done()
+                and self._ip == ip_address
+            ):
+                deadline = time.monotonic() + max(1.0, float(timeout))
+                while time.monotonic() < deadline:
+                    if self._frame and self._frame_ip == ip_address:
+                        if not force_refresh or self._frame_mono > req_mono:
+                            return self._frame
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    try:
+                        await asyncio.wait_for(self._frame_ev.wait(), timeout=min(rem, 2.0))
+                    except asyncio.TimeoutError:
+                        if self._worker_task is None or self._worker_task.done():
+                            break
+                if self._frame and self._frame_ip == ip_address and (not force_refresh or self._frame_mono > req_mono):
+                    return self._frame
+                # If worker is still active, return latest frame rather than kicking off the live MJPEG viewer
+                if self._worker_task is not None and not self._worker_task.done() and self._frame and self._frame_ip == ip_address:
+                    return self._frame
+
             if eff_proto == "rtsps_322":
                 frame = await self._capture_rtsps_frame(ip_address, access_code, timeout=timeout)
             else:
                 frame = await self._capture_single_frame(ip_address, access_code, timeout=timeout)
-            if frame:
-                self._publish_frame(frame)
+            if frame and self._ip == ip_address:
+                self._publish_frame(frame, frame_ip=ip_address)
             return frame
 
     async def save_finish_photo(
@@ -134,7 +178,7 @@ class CameraBroadcaster:
         last_sent_id = -1
         try:
             # Yield cached frame immediately if fresh
-            if self._frame and (time.monotonic() - self._frame_mono) < 5.0:
+            if self._frame and self._frame_ip == ip_address and (time.monotonic() - self._frame_mono) < 5.0:
                 last_sent_id = self._frame_id
                 yield (
                     b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
@@ -149,7 +193,7 @@ class CameraBroadcaster:
                 except asyncio.TimeoutError:
                     if not self._frame:
                         continue
-                if self._frame and self._frame_id != last_sent_id:
+                if self._frame and self._frame_ip == ip_address and self._frame_id != last_sent_id:
                     last_sent_id = self._frame_id
                     chunk = self._frame
                     yield (
@@ -164,8 +208,9 @@ class CameraBroadcaster:
         finally:
             self._viewers = max(0, self._viewers - 1)
 
-    def _publish_frame(self, jpeg: bytes) -> None:
+    def _publish_frame(self, jpeg: bytes, frame_ip: str | None = None) -> None:
         self._frame = jpeg
+        self._frame_ip = frame_ip if frame_ip is not None else self._ip
         self._frame_id += 1
         self._frame_mono = time.monotonic()
         self._frame_ev.set()
@@ -200,7 +245,7 @@ class CameraBroadcaster:
                 try:
                     jpeg = await self._capture_rtsps_frame(conn_ip, conn_code, timeout=6.0)
                     if jpeg and self._ip == conn_ip:
-                        self._publish_frame(jpeg)
+                        self._publish_frame(jpeg, frame_ip=conn_ip)
                         await asyncio.sleep(0.35)
                     else:
                         await asyncio.sleep(3.0)
@@ -239,7 +284,7 @@ class CameraBroadcaster:
                         break
                     jpeg = await asyncio.wait_for(reader.readexactly(payload_size), timeout=12.0)
                     if jpeg.startswith(JPEG_START) and self._ip == conn_ip:
-                        self._publish_frame(jpeg)
+                        self._publish_frame(jpeg, frame_ip=conn_ip)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

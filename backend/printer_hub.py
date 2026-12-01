@@ -1021,11 +1021,16 @@ class PrinterHub:
             asyncio.create_task(self.poll_rest_driver_once())
         return bool(ok)
 
-    async def get_camera_snapshot(self) -> bytes | None:
+    async def get_camera_snapshot(self, force_refresh: bool = False) -> bytes | None:
         if self.state.get("printer_id") is None or self._active_driver is None:
             await self.reload_active_printer_meta()
         if self._active_driver is None:
             return None
+        if force_refresh:
+            try:
+                return await self._active_driver.get_camera_snapshot(force_refresh=True)
+            except TypeError:
+                pass
         return await self._active_driver.get_camera_snapshot()
 
     async def send_workshop_preset(self, preset: str) -> dict[str, Any]:

@@ -209,12 +209,18 @@ def _read_3mf_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
                 for mesh in root.iter():
                     if not mesh.tag.endswith("mesh"):
                         continue
-                    v_list: list[tuple[float, float, float]] = []
+                    v_list: list[tuple[float, float, float] | None] = []
                     for child in mesh:
                         if child.tag.endswith("vertices"):
                             for v in child:
                                 if v.tag.endswith("vertex"):
-                                    v_list.append((float(v.attrib.get("x", 0)), float(v.attrib.get("y", 0)), float(v.attrib.get("z", 0))))
+                                    vx = float(v.attrib.get("x", 0))
+                                    vy = float(v.attrib.get("y", 0))
+                                    vz = float(v.attrib.get("z", 0))
+                                    if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
+                                        v_list.append((vx, vy, vz))
+                                    else:
+                                        v_list.append(None)
                         elif child.tag.endswith("triangles") and v_list:
                             n_v = len(v_list)
                             for t in child:
@@ -223,7 +229,9 @@ def _read_3mf_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
                                     i2 = int(t.attrib.get("v2", 0))
                                     i3 = int(t.attrib.get("v3", 0))
                                     if 0 <= i1 < n_v and 0 <= i2 < n_v and 0 <= i3 < n_v:
-                                        tris.append((v_list[i1], v_list[i2], v_list[i3]))
+                                        p1, p2, p3 = v_list[i1], v_list[i2], v_list[i3]
+                                        if p1 is not None and p2 is not None and p3 is not None:
+                                            tris.append((p1, p2, p3))
     except Exception as exc:
         logger.debug("3MF mesh parse fallback for %s: %s", path.name, exc)
     return tris

@@ -526,6 +526,10 @@ function renderAiGuardKeySvg(snapshot, isInspecting = false) {
     badgeTxt = "SCAN…";
     color = "#38BDF8";
     bg = "#082032";
+  } else if (ai.enabled === false || rawStatus === "disabled") {
+    badgeTxt = "OFF";
+    color = "#64748B";
+    bg = "#111827";
   } else if (rawStatus === "alert") {
     badgeTxt = "ALERT";
     color = "#EF4444";

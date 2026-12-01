@@ -347,9 +347,11 @@ function normalizeBackendPayload(raw, baseUrl) {
     spool: packSp(nonExt[i]?.spool),
   }));
 
-  const mountedId = pr.mounted_spool_id || raw.printer_config?.mounted_spool_id || raw.active_print_filament?.spool_id;
+  const mountedId = raw.active_print_filament?.spool_id || pr.mounted_spool_id || raw.printer_config?.mounted_spool_id;
   const mountedSp = spools.find((s) => Number(s.id) === Number(mountedId)) || slots.find((s) => s.spool)?.spool || spools[0] || null;
   const ai = raw.ai_guard || {};
+  const hasConnFlag = pr.connected !== undefined || pr.lan_connected !== undefined || pr.cloud_mqtt_connected !== undefined;
+  const isPrinterOnline = hasConnFlag ? Boolean(pr.connected || pr.lan_connected || pr.cloud_mqtt_connected) : true;
 
   return {
     serverReachable: true,
@@ -360,7 +362,7 @@ function normalizeBackendPayload(raw, baseUrl) {
       name: pr.name || raw.printer_config?.name || "SpoolPilot",
       model: pr.model || raw.printer_config?.model || "3D Printer",
       driver_type: pr.driver_type || raw.printer_config?.driver_type || "bambu",
-      online: Boolean(pr.lan_connected ?? true),
+      online: isPrinterOnline,
       gcode_state: String(pr.gcode_state || "IDLE").toUpperCase(),
       progress_pct: Number(pr.progress_pct || 0),
       remaining_minutes: Number(pr.remaining_minutes || 0),
@@ -376,7 +378,7 @@ function normalizeBackendPayload(raw, baseUrl) {
     },
     activeSpool: {
       slot_key: "active",
-      title: "Active Spool",
+      title: raw.active_print_filament?.slot_label || "Active Spool",
       spool: packSp(mountedSp),
     },
     amsSlots,
@@ -631,12 +633,13 @@ class SpoolPilotStreamDeckPlugin {
       const p = msg.printer;
       this.snapshot.serverReachable = true;
       const nextState = String(p.gcode_state ?? this.snapshot.printer.gcode_state ?? "IDLE").toUpperCase();
+      const hasConnFlag = p.connected !== undefined || p.lan_connected !== undefined || p.cloud_mqtt_connected !== undefined;
       this.snapshot.printer = {
         ...this.snapshot.printer,
         name: p.name ?? this.snapshot.printer.name,
         model: p.model ?? this.snapshot.printer.model,
         driver_type: p.driver_type ?? this.snapshot.printer.driver_type,
-        online: Boolean(p.lan_connected ?? this.snapshot.printer.online),
+        online: hasConnFlag ? Boolean(p.connected || p.lan_connected || p.cloud_mqtt_connected) : this.snapshot.printer.online,
         gcode_state: nextState,
         progress_pct: Number(p.progress_pct ?? this.snapshot.printer.progress_pct ?? 0),
         remaining_minutes: Number(p.remaining_minutes ?? this.snapshot.printer.remaining_minutes ?? 0),
@@ -1089,6 +1092,8 @@ class SpoolPilotStreamDeckPlugin {
           }
         }, 1200);
         this._noticeTimers.set(context, timerId);
+      } else {
+        this.renderInstance(context, { holdProgress: 0 });
       }
       return;
     }

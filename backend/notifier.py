@@ -360,7 +360,7 @@ async def _send_external_pushes(
     async with httpx.AsyncClient(timeout=10.0) as client:
         if ntfy_topic.strip():
             topic = ntfy_topic.strip().strip("/")
-            url = topic if topic.startswith("http") else f"https://ntfy.sh/{topic}"
+            url = topic if topic.lower().startswith(("http://", "https://")) else f"https://ntfy.sh/{topic}"
             prio = "4" if severity in ("warning", "error") else "3"
             try:
                 await client.post(
@@ -375,7 +375,7 @@ async def _send_external_pushes(
             except Exception as exc:
                 logger.debug("ntfy push failed: %s", exc)
 
-        if discord_webhook.strip().startswith("http"):
+        if discord_webhook.strip().lower().startswith(("http://", "https://")):
             color = 0x00AE42 if severity == "success" else (0xEF4444 if severity == "error" else (0xF59E0B if severity == "warning" else 0x38BDF8))
             try:
                 await client.post(
@@ -547,6 +547,8 @@ async def check_daily_drying_reminders(
     try:
         settings = await get_all_settings(conn)
         if (settings.get("notify_drying_reminder") or "true").lower() != "true":
+            return 0
+        if is_quiet_hours_active(settings):
             return 0
 
         today_str = datetime.now().strftime("%Y-%m-%d")  # once per LOCAL calendar day

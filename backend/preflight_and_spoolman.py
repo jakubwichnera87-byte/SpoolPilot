@@ -39,32 +39,46 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
             if not gcodes:
                 return parsed
             entry = sorted(gcodes)[0]
+            head_chunks: list[bytes] = []
+            head_len = 0
+            tail_buf = b""
+            total_read = 0
+            max_scan_bytes = 150 * 1024 * 1024
             with zf.open(entry) as gf:
-                raw_bytes = gf.read(131072)
-                # Also grab tail of gcode where PrusaSlicer/OrcaSlicer writes filament summary
-                tail_bytes = b""
-                info = zf.getinfo(entry)
-                if info.file_size > 131072 and info.file_size < 50 * 1024 * 1024:
-                    full = zf.read(entry)
-                    tail_bytes = full[-65536:]
+                while total_read < max_scan_bytes:
+                    chunk = gf.read(65536)
+                    if not chunk:
+                        break
+                    total_read += len(chunk)
+                    if head_len < 131072:
+                        need = 131072 - head_len
+                        head_chunks.append(chunk[:need])
+                        head_len += min(len(chunk), need)
+                    if len(chunk) >= 65536:
+                        tail_buf = chunk[-65536:]
+                    else:
+                        tail_buf = (tail_buf + chunk)[-65536:]
+            raw_bytes = b"".join(head_chunks)
+            tail_bytes = tail_buf if total_read > 131072 else b""
             text = raw_bytes.decode("utf-8", errors="ignore") + "\n" + tail_bytes.decode("utf-8", errors="ignore")
 
-            grams_list: list[float] = []
+            indexed_grams: list[tuple[int, float]] = []
             m_fg = re.search(r";\s*filament\s+used\s*\[g\]\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
             if m_fg:
-                for tok in re.split(r"[,;\s]+", m_fg.group(1).strip()):
+                raw_tokens = [tok.strip() for tok in re.split(r"[,;\s]+", m_fg.group(1).strip()) if tok.strip()]
+                for orig_idx, tok in enumerate(raw_tokens):
                     try:
                         v = float(tok)
                         if math.isfinite(v) and v > 0:
-                            grams_list.append(round(v, 2))
+                            indexed_grams.append((orig_idx, round(v, 2)))
                     except ValueError:
                         pass
-            if not grams_list:
+            if not indexed_grams:
                 m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([\d.]+)", text, re.IGNORECASE)
                 if m_wt:
                     wt_v = float(m_wt.group(1))
                     if math.isfinite(wt_v) and wt_v > 0:
-                        grams_list = [round(wt_v, 2)]
+                        indexed_grams = [(0, round(wt_v, 2))]
 
             types_list: list[str] = []
             m_ft = re.search(r";\s*filament_type\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
@@ -76,14 +90,14 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
             if m_fc:
                 colors_list = [c.strip() for c in re.split(r"[;,]", m_fc.group(1).strip()) if c.strip()]
 
-            if grams_list:
+            if indexed_grams:
                 slots: list[FilamentSlotEstimate] = []
-                for i, g in enumerate(grams_list):
-                    ft = types_list[i] if i < len(types_list) else (types_list[0] if types_list else "PLA")
-                    fc = colors_list[i] if i < len(colors_list) else ""
+                for orig_idx, g in indexed_grams:
+                    ft = types_list[orig_idx] if orig_idx < len(types_list) else (types_list[0] if types_list else "PLA")
+                    fc = colors_list[orig_idx] if orig_idx < len(colors_list) else ""
                     slots.append(
                         FilamentSlotEstimate(
-                            slot_id=i + 1,
+                            slot_id=orig_idx + 1,
                             used_g=g,
                             filament_type=ft,
                             color_hex=hex6(fc) if fc else "",
@@ -477,7 +491,12 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 def parse_spoolman_json_bytes(content: bytes) -> list[dict[str, Any]]:
     data = json.loads(content.decode("utf-8-sig"))
-    items = data if isinstance(data, list) else (data.get("spools") or data.get("items") or [])
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        items = data.get("spools") or data.get("items") or []
+    else:
+        raise ValueError("Expected JSON array or object of Spoolman spools.")
     if not isinstance(items, list):
         raise ValueError("Expected JSON array of Spoolman spools.")
     out = []

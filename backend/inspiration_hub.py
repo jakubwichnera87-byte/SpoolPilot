@@ -229,10 +229,13 @@ async def get_trending_and_curated_feed(
                     live_trending.append(it)
 
     localized_bps = get_blueprints_localized(lang)
+    eff_cat_id = cat["id"]
     ideas = [
         i for i in localized_bps
-        if category_id in ("hot", i["cat"], i.get("dept_id"), i.get("theme"))
+        if eff_cat_id in ("hot", i["cat"], i.get("dept_id"), i.get("theme"))
     ]
+    if not ideas:
+        ideas = list(localized_bps)
     enriched_ideas = []
     for idea in ideas:
         want_mat = idea["mat"].upper().strip().partition(" ")[0]
@@ -256,7 +259,7 @@ async def get_trending_and_curated_feed(
     challenge_state = evaluate_print_challenges(
         prints, spools, orders, motogodziny, gamification_enabled=gamification_enabled, lang=lang
     )
-    random_pick = random.choice(enriched_ideas or localized_bps)
+    random_pick = random.choice(enriched_ideas) if enriched_ideas else None
 
     return {
         "active_category": cat,

@@ -157,7 +157,7 @@ class BambuPrinterDriver(BasePrinterDriver):
             return list((self._hub.state.get("ams_trays") or {}).values())
         return []
 
-    async def get_camera_snapshot(self) -> bytes | None:
+    async def get_camera_snapshot(self, force_refresh: bool = False) -> bytes | None:
         if self.camera_url:
             custom_snap = await self._fetch_http_snapshot(self.resolve_camera_candidates([]))
             if custom_snap:
@@ -165,4 +165,9 @@ class BambuPrinterDriver(BasePrinterDriver):
         if not self.host or not self.access_code:
             return None
         cam_proto = self._spec.get("camera_protocol", "tls_6000")
-        return await camera_broadcaster.get_snapshot(self.host, self.access_code, protocol=cam_proto)
+        return await camera_broadcaster.get_snapshot(
+            self.host,
+            self.access_code,
+            protocol=cam_proto,
+            force_refresh=force_refresh,
+        )
