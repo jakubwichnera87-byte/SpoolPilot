@@ -680,6 +680,24 @@ DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
 ]
 
 
+# Bambu Lab PETG Basic (released after the original catalog). Colour hex values are close approximations of the
+# product photos; names follow the store listings.
+CATALOG_ADDITIONS: list[tuple[str, str, str, str]] = [
+    ("Bambu Lab", "PETG Basic", "Black", "#000000"),
+    ("Bambu Lab", "PETG Basic", "White", "#FFFFFF"),
+    ("Bambu Lab", "PETG Basic", "Gray", "#8E9089"),
+    ("Bambu Lab", "PETG Basic", "Red", "#C12E1F"),
+    ("Bambu Lab", "PETG Basic", "Orange", "#F75403"),
+    ("Bambu Lab", "PETG Basic", "Yellow", "#F4D53F"),
+    ("Bambu Lab", "PETG Basic", "Green", "#00AE42"),
+    ("Bambu Lab", "PETG Basic", "Blue", "#0A2CA5"),
+    ("Bambu Lab", "PETG Basic", "Reflex Blue", "#1F2A8C"),
+    ("Bambu Lab", "PETG Basic", "Navy Blue", "#0C2340"),
+    ("Bambu Lab", "PETG Basic", "Misty Blue", "#8AA8C8"),
+    ("Bambu Lab", "PETG Basic", "Dark Brown", "#4D3324"),
+]
+
+
 async def get_db() -> aiosqlite.Connection:
     ensure_dirs()
     conn = await aiosqlite.connect(str(get_db_path()), timeout=15.0)
@@ -722,6 +740,17 @@ async def init_db() -> None:
                 "INSERT INTO color_catalog (manufacturer, material, color_name, hex_color) VALUES (?, ?, ?, ?)",
                 DEFAULT_COLOR_CATALOG,
             )
+
+        # Lines added after the first release of the catalog: insert only what an existing install is missing
+        for mfr, mat, cname, hx in CATALOG_ADDITIONS:
+            cur_ex = await conn.execute(
+                "SELECT 1 FROM color_catalog WHERE manufacturer = ? AND material = ? AND color_name = ?", (mfr, mat, cname)
+            )
+            if await cur_ex.fetchone() is None:
+                await conn.execute(
+                    "INSERT INTO color_catalog (manufacturer, material, color_name, hex_color) VALUES (?, ?, ?, ?)",
+                    (mfr, mat, cname, hx),
+                )
 
         cur_sc = await conn.execute("SELECT COUNT(*) AS cnt FROM spool_catalog")
         if int((await cur_sc.fetchone())["cnt"] or 0) == 0:

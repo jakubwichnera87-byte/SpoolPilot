@@ -66,3 +66,17 @@ def test_shopping_list_flow(tmp_path, monkeypatch) -> None:
         assert all(s["is_refill"] and s["remaining_g"] == 1000 and s["color_name"] == "Black" for s in new)
         assert all(i["id"] != a["id"] for i in client.get("/api/shopping-list").json()["items"])
         assert client.delete(f"/api/shopping-list/{refill['id']}").json()["ok"]
+
+
+def test_catalog_has_petg_basic(tmp_path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+    with client:
+        cols = client.get("/api/catalogs").json()["colors"]
+        names = {c["color_name"] for c in cols if c["manufacturer"] == "Bambu Lab" and c["material"] == "PETG Basic"}
+        assert {"Black", "White", "Gray", "Reflex Blue"} <= names
+        # no duplicates after a second start-up
+        from backend.db import init_db
+
+        client.portal.call(init_db)
+        cols2 = client.get("/api/catalogs").json()["colors"]
+        assert len(cols2) == len(cols)
