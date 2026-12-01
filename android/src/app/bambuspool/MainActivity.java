@@ -1794,6 +1794,23 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             }, "spoolpilot-updater").start();
         }
 
+        /** Android share sheet with plain text (shopping list -> Messenger, notes, e-mail…). */
+        @JavascriptInterface
+        public void shareText(final String subject, final String text) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_SEND);
+                        i.setType("text/plain");
+                        i.putExtra(Intent.EXTRA_SUBJECT, subject == null ? "" : subject);
+                        i.putExtra(Intent.EXTRA_TEXT, text == null ? "" : text);
+                        startActivity(Intent.createChooser(i, subject == null ? "" : subject));
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
+
         /** System "uninstall SpoolPilot" dialog (only for the one-time signing-key change). */
         @JavascriptInterface
         public void uninstallSelf() {

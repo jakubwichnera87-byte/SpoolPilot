@@ -756,6 +756,7 @@ class SpoolCreate(BaseModel):
     flow_ratio: float | None = None
     pa_k: float | None = None
     diameter_mm: float | None = None
+    is_refill: bool | None = None
 
     @field_validator("label_weight")
     @classmethod
@@ -843,6 +844,7 @@ class SpoolUpdate(BaseModel):
     nozzle_temp: int | None = None
     bed_temp: int | None = None
     flow_ratio: float | None = None
+    is_refill: bool | None = None
     pa_k: float | None = None
     clear_calibration: bool = False
     diameter_mm: float | None = None
@@ -1437,6 +1439,8 @@ def _serialize_spool(
         "updated_at": row["updated_at"] if "updated_at" in row_keys else None,
         "notes": row["notes"] or "",
         "archived": bool(row["archived"]),
+        # Bambu "Refill" (filament only, goes on a reusable spool) vs a spool sold with its own plastic spool
+        "is_refill": bool(row["is_refill"]) if "is_refill" in row_keys and row["is_refill"] is not None else False,
         "last_used_at": row["last_used_at"],
         "assigned_slots": assigned,
         "drying": drying_info,
@@ -3153,8 +3157,10 @@ async def create_spool(payload: SpoolCreate):
                 float(payload.diameter_mm) if payload.diameter_mm is not None else 1.75,
             ),
         )
-        await conn.commit()
         spool_id = cur.lastrowid
+        if payload.is_refill is not None:
+            await conn.execute("UPDATE spools SET is_refill = ? WHERE id = ?", (1 if payload.is_refill else 0, spool_id))
+        await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur2.fetchone()
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
@@ -3277,6 +3283,8 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 spool_id,
             ),
         )
+        if "is_refill" in fset and payload.is_refill is not None:
+            await conn.execute("UPDATE spools SET is_refill = ? WHERE id = ?", (1 if payload.is_refill else 0, spool_id))
         released_from_slots = False
         if payload.archived and not int(row["archived"] or 0):
             # Archived (empty/retired) spool must not stay loaded in an AMS slot or external holder,
@@ -4059,6 +4067,240 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
         }
     finally:
         await conn.close()
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Filament shopping list: what to buy (refill or with spool, how many), from your spools or the colour catalog
+# ---------------------------------------------------------------------------------------------------------
+class ShoppingItemIn(BaseModel):
+    brand: str = "Bambu Lab"
+    material: str = "PLA"
+    subtype: str = ""
+    color_name: str = ""
+    color_hex: str | None = None
+    is_refill: bool = False
+    qty: int = 1
+    label_weight: float = 1000.0
+    note: str = ""
+    source_spool_id: int | None = None
+
+    @field_validator("qty")
+    @classmethod
+    def _val_qty(cls, v: int) -> int:
+        if v < 1 or v > 99:
+            raise ValueError("qty must be 1-99")
+        return v
+
+    @field_validator("label_weight")
+    @classmethod
+    def _val_lw(cls, v: float) -> float:
+        return _check_finite_float(v, 50.0, 10000.0, "label_weight")
+
+
+class ShoppingItemPatch(BaseModel):
+    qty: int | None = None
+    is_refill: bool | None = None
+    bought: bool | None = None
+    note: str | None = None
+
+    @field_validator("qty")
+    @classmethod
+    def _val_qty(cls, v: int | None) -> int | None:
+        if v is not None and (v < 1 or v > 99):
+            raise ValueError("qty must be 1-99")
+        return v
+
+
+def _shop_store_url(brand: str, material: str, subtype: str, color: str, refill: bool) -> str:
+    """Search link in the Bambu Lab EU store for Bambu filament; other brands get a web search."""
+    from urllib.parse import quote_plus
+
+    words = " ".join(w for w in (material, subtype, color) if w).strip()
+    if "bambu" in (brand or "").lower():
+        return "https://eu.store.bambulab.com/search?q=" + quote_plus(f"{material} {subtype}".strip())
+    return "https://www.google.com/search?q=" + quote_plus(f"{brand} {words} filament {'refill' if refill else ''}".strip())
+
+
+def _serialize_shop_item(r: Any) -> dict[str, Any]:
+    return {
+        "id": int(r["id"]),
+        "brand": r["brand"] or "",
+        "material": r["material"] or "",
+        "subtype": r["subtype"] or "",
+        "color_name": r["color_name"] or "",
+        "hex": hex6(r["rgba"]),
+        "is_refill": bool(r["is_refill"]),
+        "qty": int(r["qty"] or 1),
+        "label_weight": float(r["label_weight"] or 1000.0),
+        "note": r["note"] or "",
+        "source_spool_id": r["source_spool_id"],
+        "bought": bool(r["bought"]),
+        "store_url": _shop_store_url(r["brand"] or "", r["material"] or "", r["subtype"] or "", r["color_name"] or "", bool(r["is_refill"])),
+        "created_at": r["created_at"],
+    }
+
+
+def _shop_key(brand: Any, material: Any, subtype: Any, color: Any) -> str:
+    return "|".join(str(x or "").strip().lower() for x in (brand, material, subtype, color))
+
+
+@app.get("/api/shopping-list")
+async def get_shopping_list():
+    """The list plus suggestions: spools running low (by the low-spool threshold) that are not on the list yet."""
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        cur = await conn.execute("SELECT * FROM shopping_list ORDER BY bought ASC, id DESC")
+        items = [_serialize_shop_item(r) for r in await cur.fetchall()]
+        on_list = {_shop_key(i["brand"], i["material"], i["subtype"], i["color_name"]) for i in items if not i["bought"]}
+        low_g = max(0.0, _float_set(settings, "low_spool_threshold_g", 100.0))
+        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0")
+        rows = await cur_s.fetchall()
+        # several spools of the same filament: only suggest when all of them together run low
+        groups: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            k = _shop_key(r["brand"], r["material"], r["subtype"], r["color_name"])
+            rem = max(0.0, float(r["label_weight"] or 1000.0) - float(r["weight_used"] or 0.0))
+            g = groups.setdefault(k, {"rem": 0.0, "row": r})
+            g["rem"] += rem
+        suggestions = []
+        for k, g in groups.items():
+            r = g["row"]
+            if k in on_list or g["rem"] > max(low_g, 250.0):
+                continue
+            suggestions.append(
+                {
+                    "brand": r["brand"] or "",
+                    "material": r["material"] or "",
+                    "subtype": r["subtype"] or "",
+                    "color_name": r["color_name"] or "",
+                    "hex": hex6(r["rgba"]),
+                    "is_refill": bool(r["is_refill"]) if "is_refill" in r.keys() and r["is_refill"] is not None else False,
+                    "remaining_g": round(g["rem"], 1),
+                    "source_spool_id": int(r["id"]),
+                }
+            )
+        suggestions.sort(key=lambda x: x["remaining_g"])
+        return {"items": items, "suggestions": suggestions}
+    finally:
+        await conn.close()
+
+
+@app.post("/api/shopping-list")
+async def add_shopping_item(payload: ShoppingItemIn):
+    """Adds to the list; the same filament + same type (refill / with spool) already on it just raises the count."""
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            """SELECT * FROM shopping_list WHERE bought = 0 AND LOWER(brand) = LOWER(?) AND LOWER(material) = LOWER(?)
+               AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) AND is_refill = ?""",
+            (payload.brand.strip(), payload.material.strip(), payload.subtype.strip(), payload.color_name.strip(), 1 if payload.is_refill else 0),
+        )
+        existing = await cur.fetchone()
+        if existing:
+            new_qty = min(99, int(existing["qty"] or 1) + payload.qty)
+            await conn.execute("UPDATE shopping_list SET qty = ?, updated_at = datetime('now') WHERE id = ?", (new_qty, existing["id"]))
+            item_id = int(existing["id"])
+        else:
+            rgba = normalize_rgba(payload.color_hex or "#FFFFFF")
+            cur_i = await conn.execute(
+                """INSERT INTO shopping_list (brand, material, subtype, color_name, rgba, is_refill, qty, label_weight, note, source_spool_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    payload.brand.strip() or "Bambu Lab",
+                    payload.material.strip() or "PLA",
+                    payload.subtype.strip(),
+                    payload.color_name.strip(),
+                    rgba,
+                    1 if payload.is_refill else 0,
+                    payload.qty,
+                    payload.label_weight,
+                    payload.note.strip()[:300],
+                    payload.source_spool_id,
+                ),
+            )
+            item_id = int(cur_i.lastrowid)
+        await conn.commit()
+        cur_r = await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))
+        out = _serialize_shop_item(await cur_r.fetchone())
+    finally:
+        await conn.close()
+    await hub.broadcast("refresh")
+    return out
+
+
+@app.patch("/api/shopping-list/{item_id}")
+async def patch_shopping_item(item_id: int, payload: ShoppingItemPatch):
+    conn = await get_db()
+    try:
+        cur = await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Item not found")
+        await conn.execute(
+            "UPDATE shopping_list SET qty = ?, is_refill = ?, bought = ?, note = ?, updated_at = datetime('now') WHERE id = ?",
+            (
+                payload.qty if payload.qty is not None else row["qty"],
+                (1 if payload.is_refill else 0) if payload.is_refill is not None else row["is_refill"],
+                (1 if payload.bought else 0) if payload.bought is not None else row["bought"],
+                payload.note.strip()[:300] if payload.note is not None else row["note"],
+                item_id,
+            ),
+        )
+        await conn.commit()
+        cur_r = await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))
+        out = _serialize_shop_item(await cur_r.fetchone())
+    finally:
+        await conn.close()
+    await hub.broadcast("refresh")
+    return out
+
+
+@app.delete("/api/shopping-list/{item_id}")
+async def delete_shopping_item(item_id: int):
+    conn = await get_db()
+    try:
+        await conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
+        await conn.commit()
+    finally:
+        await conn.close()
+    await hub.broadcast("refresh")
+    return {"ok": True}
+
+
+@app.post("/api/shopping-list/{item_id}/to-stock")
+async def shopping_item_to_stock(item_id: int):
+    """Bought: adds `qty` new full spools to the inventory (refill flag and colour carried over), drops the item."""
+    conn = await get_db()
+    try:
+        cur = await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Item not found")
+        core_w = 250.0
+        cost_kg = None
+        if row["source_spool_id"]:
+            cur_s = await conn.execute("SELECT core_weight, cost_per_kg FROM spools WHERE id = ?", (int(row["source_spool_id"]),))
+            src = await cur_s.fetchone()
+            if src:
+                core_w = float(src["core_weight"] or 250.0)
+                cost_kg = src["cost_per_kg"]
+        new_ids = []
+        for _ in range(max(1, int(row["qty"] or 1))):
+            cur_i = await conn.execute(
+                """INSERT INTO spools (brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
+                                       cost_per_kg, is_rfid, is_refill)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)""",
+                (row["brand"], row["material"], row["subtype"], row["color_name"], row["rgba"], float(row["label_weight"] or 1000.0), core_w, cost_kg, int(row["is_refill"] or 0)),
+            )
+            new_ids.append(int(cur_i.lastrowid))
+        await conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
+        await conn.commit()
+    finally:
+        await conn.close()
+    _trigger_studio_filament_autosync()
+    await hub.broadcast("refresh")
+    return {"ok": True, "spool_ids": new_ids}
 
 
 class UsageCorrectionEntry(BaseModel):
@@ -5070,6 +5312,11 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             lang=ui_lang,
         )
 
+        try:
+            cur_shop = await conn.execute("SELECT * FROM shopping_list ORDER BY bought ASC, id DESC LIMIT 200")
+            shopping_items = [_serialize_shop_item(r) for r in await cur_shop.fetchall()]
+        except Exception:  # noqa: BLE001 - optional in the bundle
+            shopping_items = []
         return {
             "version": app.version,
             "app_name": "SpoolPilot",
@@ -5153,6 +5400,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
             ],
             "spools": spools,
             "filament_shopping_list": filament_shopping_list,
+            "shopping_items": shopping_items,
             "waste_summary": waste_summary,
             "prints": prints,
             "queue": queue_items,

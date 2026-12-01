@@ -2200,6 +2200,10 @@ function renderDashboard(data) {
   }
 
   renderFilamentShoppingListCard(data.filament_shopping_list, "spools-shopping-list-card");
+  if (!state._shopLoadedAt || Date.now() - state._shopLoadedAt > 20000) {
+    state._shopLoadedAt = Date.now();
+    loadShoppingList();
+  }
   renderSpoolsInventory(data.spools);
 
   // Settings sync
@@ -2344,6 +2348,187 @@ function fmtShortDayMonth(isoDate) {
   return String(isoDate).slice(0, 10);
 }
 
+// ---- My filament shopping list (persistent; refill vs with spool, quantity, from spools or the colour catalog) ----
+window.addSpoolToShopping = async (spoolId, qty = 1) => {
+  const sp = [...(state.dashboard?.spools || []), ...(state._archivedCache || [])].find((s) => Number(s.id) === Number(spoolId));
+  if (!sp) return;
+  await api("/api/shopping-list", {
+    method: "POST",
+    body: JSON.stringify({
+      brand: sp.brand || "Bambu Lab",
+      material: sp.material || "PLA",
+      subtype: sp.subtype || "",
+      color_name: sp.color_name || "",
+      color_hex: sp.hex || "#FFFFFF",
+      is_refill: Boolean(sp.is_refill),
+      qty: Math.max(1, Math.min(99, Number(qty) || 1)),
+      label_weight: Number(sp.label_weight) || 1000,
+      source_spool_id: Number(sp.id),
+    }),
+  });
+  toast(isPlLang() ? "🛒 Dodano do listy zakupów" : "🛒 Added to the shopping list");
+  loadShoppingList();
+};
+
+async function loadShoppingList() {
+  try {
+    state.shopping = await api("/api/shopping-list");
+  } catch (_) {
+    state.shopping = state.shopping || { items: [], suggestions: [] };
+  }
+  renderMyShoppingList();
+}
+
+window.shopPatch = async (id, patch) => {
+  await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  loadShoppingList();
+};
+window.shopDelete = async (id) => {
+  await api(`/api/shopping-list/${Number(id)}`, { method: "DELETE" });
+  loadShoppingList();
+};
+window.shopBought = async (id) => {
+  const pl = isPlLang();
+  const it = (state.shopping?.items || []).find((x) => Number(x.id) === Number(id));
+  if (!it) return;
+  const toStock = confirm(
+    pl
+      ? `Kupione: ${it.qty}× ${it.material} ${it.subtype} ${it.color_name}${it.is_refill ? " (refill)" : ""}.\n\nOK = od razu dodaj ${it.qty} ${it.qty === 1 ? "pełną szpulę" : "pełne szpule"} do magazynu\nAnuluj = tylko odhacz na liście`
+      : `Bought: ${it.qty}× ${it.material} ${it.subtype} ${it.color_name}${it.is_refill ? " (refill)" : ""}.\n\nOK = add ${it.qty} full spool(s) to the inventory now\nCancel = just tick it off`,
+  );
+  if (toStock) {
+    const r = await api(`/api/shopping-list/${Number(id)}/to-stock`, { method: "POST" });
+    toast(pl ? `📦 Dodano ${r.spool_ids?.length || 0} szpul(e) do magazynu` : `📦 Added ${r.spool_ids?.length || 0} spool(s)`);
+    loadDashboard();
+  } else {
+    await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify({ bought: true }) });
+  }
+  loadShoppingList();
+};
+window.shopCopy = async () => {
+  const pl = isPlLang();
+  const items = (state.shopping?.items || []).filter((x) => !x.bought);
+  const txt = items
+    .map((it) => `• ${it.qty}× ${it.brand} ${it.material} ${it.subtype} ${it.color_name} — ${it.is_refill ? "refill" : pl ? "ze szpulą" : "with spool"}`.replace(/\s+/g, " "))
+    .join("\n");
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast(pl ? "📋 Lista skopiowana" : "📋 List copied");
+  } catch (_) {
+    prompt(pl ? "Skopiuj listę:" : "Copy the list:", txt);
+  }
+};
+window.shopAddFromCatalog = async () => {
+  const pl = isPlLang();
+  const brand = $("#shop-add-brand").value;
+  const mat = $("#shop-add-material").value;
+  const colorSel = $("#shop-add-color");
+  const opt = colorSel.selectedOptions[0];
+  if (!mat || !opt || !opt.value) return toast(pl ? "Wybierz materiał i kolor" : "Pick a material and colour");
+  const [baseMat, ...sub] = mat.split(" ");
+  await api("/api/shopping-list", {
+    method: "POST",
+    body: JSON.stringify({
+      brand,
+      material: baseMat,
+      subtype: sub.join(" "),
+      color_name: opt.value,
+      color_hex: opt.dataset.hex || "#FFFFFF",
+      is_refill: $("#shop-add-refill").checked,
+      qty: Math.max(1, Math.min(99, Number($("#shop-add-qty").value) || 1)),
+    }),
+  });
+  loadShoppingList();
+};
+window.shopCatalogChanged = (level) => {
+  const colors = state.catalogs?.colors || [];
+  const brand = $("#shop-add-brand").value;
+  if (level === "brand") {
+    const mats = [...new Set(colors.filter((c) => c.manufacturer === brand).map((c) => c.material))].sort();
+    $("#shop-add-material").innerHTML = mats.map((m) => `<option>${esc(m)}</option>`).join("");
+  }
+  const mat = $("#shop-add-material").value;
+  const cols = colors.filter((c) => c.manufacturer === brand && c.material === mat);
+  $("#shop-add-color").innerHTML = cols.map((c) => `<option value="${esc(c.color_name)}" data-hex="${esc(c.hex_color)}">${esc(c.color_name)}</option>`).join("");
+  shopColorSwatch();
+};
+window.shopColorSwatch = () => {
+  const o = $("#shop-add-color")?.selectedOptions?.[0];
+  if ($("#shop-add-swatch")) $("#shop-add-swatch").style.background = o?.dataset?.hex || "#888";
+};
+
+async function renderMyShoppingList() {
+  const card = document.getElementById("my-shopping-list-card");
+  if (!card) return;
+  const pl = isPlLang();
+  const data = state.shopping || { items: [], suggestions: [] };
+  const open = data.items.filter((x) => !x.bought);
+  const done = data.items.filter((x) => x.bought);
+  const rolls = open.reduce((a, x) => a + Number(x.qty || 0), 0);
+  const dot = (h) => `<span class="bd-dot${isDarkHexColor(h) ? " dark-spool-ring" : ""}" style="background:${esc(h || "#888")};width:14px;height:14px;flex-shrink:0"></span>`;
+  const row = (it) => `
+    <div class="shopping-item-row" style="align-items:center${it.bought ? ";opacity:.5" : ""}">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">${dot(it.hex)}
+        <div style="min-width:0"><strong style="font-size:0.82rem">${esc(`${it.brand} ${it.material} ${it.subtype} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>
+        ${it.note ? `<div class="muted-line">${esc(it.note)}</div>` : ""}</div></div>
+      ${it.bought ? `<span class="slot-tag">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>` : `
+      <div class="btn-row" style="gap:4px;flex-wrap:nowrap">
+        <button class="btn btn-sm ${it.is_refill ? "btn-ghost" : "btn-secondary"}" onclick="shopPatch(${it.id}, {is_refill:false})" title="${pl ? "Filament na własnej plastikowej szpuli" : "Filament on its own plastic spool"}">${pl ? "Ze szpulą" : "With spool"}</button>
+        <button class="btn btn-sm ${it.is_refill ? "btn-secondary" : "btn-ghost"}" onclick="shopPatch(${it.id}, {is_refill:true})" title="${pl ? "Sam filament na szpulę wielorazową (taniej)" : "Filament only, for a reusable spool (cheaper)"}">♻️ Refill</button>
+        <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.max(1, it.qty - 1)}})">−</button>
+        <strong style="min-width:26px;text-align:center">${it.qty}×</strong>
+        <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.min(99, it.qty + 1)}})">+</button>
+        <a class="btn btn-ghost btn-sm" href="${esc(it.store_url)}" target="_blank" rel="noopener" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>
+        <button class="btn btn-secondary btn-sm" onclick="shopBought(${it.id})">✅ ${pl ? "Kupione" : "Bought"}</button>
+        <button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>
+      </div>`}
+    </div>`;
+  const sugg = (data.suggestions || [])
+    .map((sg) => `<button class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(sg.source_spool_id)})">${dot(sg.hex)} ➕ ${esc(`${sg.material} ${sg.subtype} ${sg.color_name}`.replace(/\s+/g, " "))} <span class="muted-line" style="display:inline">(${Math.round(sg.remaining_g)} g)</span></button>`)
+    .join("");
+  await ensureCatalogsLoaded();
+  const brands = [...new Set((state.catalogs?.colors || []).map((c) => c.manufacturer))].sort((a, b) => (a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b)));
+  const keepBrand = $("#shop-add-brand")?.value || "Bambu Lab";
+  const keep = {
+    mat: $("#shop-add-material")?.value,
+    color: $("#shop-add-color")?.value,
+    refill: $("#shop-add-refill")?.checked,
+    qty: $("#shop-add-qty")?.value,
+    open: card.querySelector("details.shop-add")?.open,
+  };
+  card.innerHTML = `
+    <div class="card-header" style="margin-bottom:8px">
+      <div><h3 style="font-size:0.96rem">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}</h3>
+      <div class="muted-line">${open.length ? `${rolls}× ${pl ? "szpul do kupienia" : "rolls to buy"}` : pl ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z podpowiedzi albo z katalogu kolorów." : "Empty — add from a spool (🛒 To list), a suggestion or the colour catalog."}</div></div>
+      ${open.length ? `<button class="btn btn-secondary btn-sm" onclick="shopCopy()">📋 ${pl ? "Kopiuj listę" : "Copy list"}</button>` : ""}
+    </div>
+    <div class="shopping-list-grid">${open.map(row).join("")}</div>
+    ${sugg ? `<div class="muted-line" style="margin:8px 0 4px">💡 ${pl ? "Kończą się (kliknij, żeby dodać):" : "Running low (click to add):"}</div><div class="btn-row wrap" style="gap:4px">${sugg}</div>` : ""}
+    <details class="shop-add" style="margin-top:8px"${keep.open ? " open" : ""}><summary class="muted-line" style="cursor:pointer">➕ ${pl ? "Dodaj z katalogu kolorów (Bambu Lab i inne marki)" : "Add from the colour catalog (Bambu Lab and other brands)"}</summary>
+      <div class="btn-row wrap" style="gap:6px;margin-top:6px;align-items:center">
+        <select id="shop-add-brand" class="input" style="width:auto" onchange="shopCatalogChanged('brand')">${brands.map((b) => `<option${b === keepBrand ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
+        <select id="shop-add-material" class="input" style="width:auto" onchange="shopCatalogChanged('material')"></select>
+        <span id="shop-add-swatch" style="display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid #fff6"></span>
+        <select id="shop-add-color" class="input" style="width:auto" onchange="shopColorSwatch()"></select>
+        <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="shop-add-refill"> ♻️ Refill</label>
+        <input id="shop-add-qty" type="number" min="1" max="99" value="1" class="input" style="width:64px">
+        <button class="btn btn-primary btn-sm" onclick="shopAddFromCatalog()">${pl ? "Dodaj" : "Add"}</button>
+      </div>
+    </details>
+    ${done.length ? `<details style="margin-top:6px"><summary class="muted-line" style="cursor:pointer">✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary><div class="shopping-list-grid">${done.map(row).join("")}</div></details>` : ""}`;
+  shopCatalogChanged("brand");
+  if (keep.mat && [...$("#shop-add-material").options].some((o) => o.value === keep.mat)) {
+    $("#shop-add-material").value = keep.mat;
+    shopCatalogChanged("material");
+  }
+  if (keep.color && [...$("#shop-add-color").options].some((o) => o.value === keep.color)) {
+    $("#shop-add-color").value = keep.color;
+    shopColorSwatch();
+  }
+  if (keep.refill) $("#shop-add-refill").checked = true;
+  if (keep.qty) $("#shop-add-qty").value = keep.qty;
+}
+
 function renderFilamentShoppingListCard(shopData, targetId) {
   const card = document.getElementById(targetId);
   if (!card) return;
@@ -2394,6 +2579,7 @@ function renderFilamentShoppingListCard(shopData, targetId) {
               <div style="text-align:right;flex-shrink:0">
                 <span class="dry-pill ${isNow ? "due" : "soon"}">${esc(isNow ? _t("spools.order_now") : _t("spools.order_soon"))}</span>
                 <div class="muted-line" style="font-size:0.72rem;margin-top:2px"><strong>${it.recommended_rolls}×</strong> (~${fmtPln(it.estimated_cost_pln)})</div>
+                <button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="addSpoolToShopping(${Number(it.spool_id)}, ${Number(it.recommended_rolls) || 1})">🛒 ${pl ? "Do listy" : "To list"}</button>
               </div>
             </div>`;
         })
@@ -2686,6 +2872,7 @@ function renderSpoolsInventory(allSpools) {
               <div class="muted-line">${esc(sp.color_name || sp.hex)}</div>
               <div class="spool-badges">
                 ${sp.is_rfid ? `<span class="slot-tag rfid">RFID Bambu</span>` : `<span class="slot-tag manual">${esc(_t("slots.manual"))}</span>`}
+                ${sp.is_refill ? `<span class="slot-tag">♻️ Refill</span>` : ""}
                 ${slotPills}
                 ${lowBadge}
               </div>
@@ -2720,6 +2907,7 @@ function renderSpoolsInventory(allSpools) {
             <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
             <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj nową, pełną szpulę z tymi samymi ustawieniami" : "Add a new full spool with the same settings"}" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Same again"}</button>
+            <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj ten filament do listy zakupów" : "Add this filament to the shopping list"}" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy" : "To list"}</button>
             <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
             <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
           </div>
@@ -6568,6 +6756,7 @@ async function openNewSpoolModal() {
   if ($("#spool-nozzle-temp")) $("#spool-nozzle-temp").value = "";
   if ($("#spool-bed-temp")) $("#spool-bed-temp").value = "";
   if ($("#spool-cal-details")) $("#spool-cal-details").open = false;
+  if ($("#spool-is-refill")) $("#spool-is-refill").checked = false;
   openModal("modal-spool");
 }
 
@@ -6593,6 +6782,7 @@ window.openEditSpoolModal = async (spoolId) => {
   // finished while the form was open would otherwise be undone by the old value).
   state._editSpoolOrig = { id: String(sp.id), remaining: String(sp.remaining_g), label: String(sp.label_weight) };
   $("#spool-core-weight").value = sp.core_weight;
+  if ($("#spool-is-refill")) $("#spool-is-refill").checked = Boolean(sp.is_refill);
   $("#spool-cost").value = sp.cost_per_kg ?? "";
   $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
   $("#spool-pa-k").value = sp.pa_k ?? "";
@@ -6675,6 +6865,7 @@ window.duplicateSpool = async (spoolId) => {
   const lw = Number(sp.label_weight) > 0 ? Number(sp.label_weight) : 1000;
   $("#spool-label-weight").value = lw;
   $("#spool-remaining").value = lw;
+  if ($("#spool-is-refill")) $("#spool-is-refill").checked = Boolean(sp.is_refill);
   $("#spool-core-weight").value = sp.core_weight ?? 250;
   $("#spool-cost").value = sp.cost_per_kg ?? "";
   $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
@@ -8156,6 +8347,7 @@ window.reopenPrintInStudio = async (printId) => {
         nozzle_temp_min: parseOptNum("#spool-nozzle-temp-min", true, "nozzleTempMin"),
         nozzle_temp_max: parseOptNum("#spool-nozzle-temp-max", true, "nozzleTempMax"),
         notes: $("#spool-notes").value,
+        is_refill: Boolean($("#spool-is-refill")?.checked),
       };
       if (diamVal !== null) payload.diameter_mm = diamVal;
       const orig = state._editSpoolOrig;

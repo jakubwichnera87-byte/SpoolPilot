@@ -901,6 +901,7 @@
         </div>
         <div id="spools-csv-banner" class="csv-saved-banner hidden"></div>
         <div id="spools-shopping-list-card" class="card shopping-list-card hidden"></div>
+        <div id="my-shopping-list-card" class="card shopping-list-card"></div>
         <div id="spools-toolbar" class="filters-bar spools-toolbar"></div>
         <div id="spools-grid" class="spools-grid"></div>
       </section>
@@ -1830,6 +1831,7 @@
         </div>
         <div class="form-row two-col">
           <label><span data-i18n="modal.sp_core_w">Waga pustej rolki — tara (g)</span><input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="spool-is-refill" /> <span data-i18n="modal.sp_refill">♻️ Refill (filament only, no spool of its own)</span></label>
           <label><span data-i18n="modal.sp_cost_kg">Cena za 1 kg</span><input type="number" min="0" step="0.5" id="spool-cost" class="input" placeholder="Auto" /></label>
         </div>
         <details id="spool-cal-details" class="cal-fieldset">
@@ -1862,7 +1864,7 @@
         <p id="weigh-spool-title" class="muted-line"></p>
         <label><span data-i18n="modal.weigh_gross">Waga całej szpuli na wadze (brutto z rolką, g)</span><input type="number" min="0" step="0.5" id="weigh-gross" class="input input-lg" required /></label>
         <label><span data-i18n="modal.sp_core_w">Tara pustej rolki (g)</span><input type="number" min="0" step="1" id="weigh-core" class="input" required /></label>
-        <label><span>…albo po prostu wpisz, ile filamentu zostało (g, bez szpuli)</span><input type="number" min="0" step="1" id="weigh-net-direct" class="input" /></label>
+        <label><span data-i18n="modal.weigh_net_direct">…or just type how much filament is left (g, without the spool)</span><input type="number" min="0" step="1" id="weigh-net-direct" class="input" /></label>
         <div class="calc-preview"><span data-i18n="modal.weigh_net">Wyliczony czysty filament:</span> <strong id="weigh-net-preview">0 g</strong></div>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-weigh" data-i18n="modal.cancel">Anuluj</button>

@@ -728,6 +728,7 @@
   <!-- TAB 4: FULL MOBILE SPOOLMAN + BURN-RATE & REORDER + NFC / QR -->
   <div id="p-spools" class="pane">
     <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
+    <div id="mob-my-shopping" class="card"></div>
     <div class="card" style="border-color:var(--border)">
       <div class="row">
         <strong data-i18n="hdr_nfc_tags">Spool Inventory + NFC / QR Tags</strong>
@@ -965,6 +966,11 @@
           <button class="btn btn-c" onclick="startSpoolDryerMobile()" data-i18n="btn_start_dryer">Start Dryer</button>
           <button class="btn btn-p" onclick="submitSpoolDryForm()" data-i18n="btn_log_dry">Log Spool Drying</button>
         </div>
+      </div>
+
+      <div class="row" style="gap:6px;margin-bottom:8px">
+        <button class="btn btn-sm" style="flex:1" onclick="mobShopAddFromSpool(activeSpoolModalId)">🛒 <span data-i18n="btn_to_shop">To shopping list</span></button>
+        <label class="btn btn-sm" style="flex:1;justify-content:center;gap:6px"><input type="checkbox" id="sm-is-refill" onchange="mobSetRefill(activeSpoolModalId, this.checked)"> ♻️ Refill</label>
       </div>
 
       <!-- MULTI-AMS ASSIGNMENT -->
@@ -2104,7 +2110,7 @@
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
         full_cfg_desc: "Flota drukarek, moduły AMS, Bambu Cloud, stawki prądu/ROI oraz eksport kopii .json / .csv / .db do Pobrane i Google Drive.",
         lbl_spool: "Szpula", btn_edit: "Edytuj", weigh_hdr: "Ważenie na wadze kuchennej (Brutto − Tara = Netto)",
-        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
+        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", btn_to_shop: "Do listy zakupów", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
         dry_hdr: "Suszenie filamentu", btn_snooze_3d: "Wycisz na 3 dni", lbl_hours: "Czas (godz.)", lbl_temp_c: "Temperatura (°C)",
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
@@ -4681,6 +4687,201 @@
         `).join("")}`;
     }
 
+    // ---- My filament shopping list (same list as on the PC; works offline through the op queue) ----
+    async function mobShopRefresh() {
+      const r = await callPcIfReachable("GET", "/api/shopping-list");
+      if (r && r.ok) {
+        try {
+          const d = JSON.parse(r.body || "{}");
+          store.shopping_items = Array.isArray(d.items) ? d.items : [];
+          store.shopping_suggestions = Array.isArray(d.suggestions) ? d.suggestions : null;
+          persist();
+        } catch (_) {}
+      }
+      renderMobMyShopping();
+    }
+
+    async function mobShopAdd(item) {
+      const items = Array.isArray(store.shopping_items) ? store.shopping_items : (store.shopping_items = []);
+      const same = items.find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [item.brand, item.material, item.subtype, item.color_name].join("|").toLowerCase() && Boolean(x.is_refill) === Boolean(item.is_refill));
+      if (same) same.qty = Math.min(99, Number(same.qty || 1) + Number(item.qty || 1));
+      else items.unshift({ ...item, id: -Date.now(), hex: item.color_hex, bought: false, _pending: true });
+      persist();
+      renderMobMyShopping();
+      const r = await queueOrPushOp({ kind: "shop_add" }, "POST", "/api/shopping-list", item);
+      if (r && r.ok) mobShopRefresh();
+      vibrateIfEnabled();
+    }
+
+    function mobShopAddFromSpool(spoolId) {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      if (!sp) return;
+      mobShopAdd({
+        brand: sp.brand || "Bambu Lab", material: sp.material || "PLA", subtype: sp.subtype || "", color_name: sp.color_name || "",
+        color_hex: sp.color_hex || sp.hex || "#FFFFFF", is_refill: Boolean(sp.is_refill), qty: 1,
+        label_weight: Number(sp.label_weight) || 1000, source_spool_id: Number(sp.id)
+      });
+      Bridge.notifyUser && Bridge.notifyUser(isMobPl() ? "🛒 Dodano do listy" : "🛒 Added to list", `${sp.material} ${sp.subtype || ""} ${sp.color_name || ""}`);
+    }
+
+    async function mobSetRefill(spoolId, val) {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      if (!sp) return;
+      sp.is_refill = Boolean(val);
+      persist();
+      await queueOrPushOp({ kind: "spool_refill" }, "PATCH", `/api/spools/${encodeURIComponent(sp.id)}`, { is_refill: Boolean(val) });
+    }
+
+    async function mobShopPatch(id, patch) {
+      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      if (!it) return;
+      Object.assign(it, patch);
+      persist();
+      renderMobMyShopping();
+      if (Number(id) < 0) return; // not on the PC yet: the queued add carries the item
+      const r = await queueOrPushOp({ kind: "shop_patch" }, "PATCH", `/api/shopping-list/${Number(id)}`, patch);
+      if (r && r.ok) mobShopRefresh();
+    }
+
+    async function mobShopDelete(id) {
+      store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
+      persist();
+      renderMobMyShopping();
+      if (Number(id) > 0) await queueOrPushOp({ kind: "shop_del" }, "DELETE", `/api/shopping-list/${Number(id)}`, null);
+    }
+
+    async function mobShopBought(id) {
+      const pl = isMobPl();
+      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      if (!it || Number(id) < 0) return;
+      const toStock = confirm(pl
+        ? `Kupione: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = dodaj ${it.qty} pełne szpule do magazynu\nAnuluj = tylko odhacz`
+        : `Bought: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = add ${it.qty} full spool(s) to the inventory\nCancel = just tick it off`);
+      if (toStock) {
+        const r = await callPcIfReachable("POST", `/api/shopping-list/${Number(id)}/to-stock`, {}, { force: true });
+        if (!r || !r.ok) {
+          alert(pl ? "Dodawanie do magazynu wymaga połączenia z PC. Spróbuj w domowej sieci." : "Adding to the inventory needs the PC. Try on your home network.");
+          return;
+        }
+        store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
+        persist();
+        try { await pullSilentBundleFromPc(true); } catch (_) {}
+      } else {
+        await mobShopPatch(id, { bought: true });
+      }
+      renderMobMyShopping();
+    }
+
+    async function mobShopLoadCatalog() {
+      if (store._catalogColors && store._catalogColors.length) return true;
+      const r = await callPcIfReachable("GET", "/api/catalogs", null, { force: true });
+      if (r && r.ok) {
+        try { store._catalogColors = JSON.parse(r.body || "{}").colors || []; } catch (_) {}
+      }
+      return Boolean(store._catalogColors && store._catalogColors.length);
+    }
+
+    async function mobShopOpenCatalog() {
+      const box = document.getElementById("mob-shop-cat");
+      if (!box) return;
+      const pl = isMobPl();
+      if (!(await mobShopLoadCatalog())) {
+        box.innerHTML = `<div class="muted">${pl ? "Katalog kolorów jest na PC — połącz się z PC (Wi-Fi albo Tailscale)." : "The colour catalog lives on the PC — connect to the PC (Wi-Fi or Tailscale)."}</div>`;
+        return;
+      }
+      const brands = [...new Set(store._catalogColors.map(c => c.manufacturer))].sort((a, b) => a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b));
+      box.innerHTML = `
+        <select id="ms-brand" class="inp" onchange="mobShopCat('brand')">${brands.map(b => `<option>${escM(b)}</option>`).join("")}</select>
+        <select id="ms-mat" class="inp" onchange="mobShopCat('mat')"></select>
+        <div class="row" style="gap:6px"><span id="ms-swatch" class="cc-dot" style="width:22px;height:22px"></span><select id="ms-color" class="inp" style="flex:1;margin:0" onchange="mobShopCat('color')"></select></div>
+        <div class="row" style="gap:6px;margin-top:6px">
+          <label class="btn btn-sm" style="gap:6px"><input type="checkbox" id="ms-refill"> ♻️ Refill</label>
+          <input id="ms-qty" type="number" min="1" max="99" value="1" class="inp" style="width:70px;margin:0">
+          <button class="btn btn-p btn-sm" style="flex:1" onclick="mobShopAddCatalog()">${pl ? "Dodaj" : "Add"}</button>
+        </div>`;
+      mobShopCat("brand");
+    }
+
+    function mobShopCat(level) {
+      const cols = store._catalogColors || [];
+      const brand = document.getElementById("ms-brand").value;
+      if (level === "brand") {
+        const mats = [...new Set(cols.filter(c => c.manufacturer === brand).map(c => c.material))].sort();
+        document.getElementById("ms-mat").innerHTML = mats.map(m => `<option>${escM(m)}</option>`).join("");
+      }
+      if (level !== "color") {
+        const mat = document.getElementById("ms-mat").value;
+        document.getElementById("ms-color").innerHTML = cols.filter(c => c.manufacturer === brand && c.material === mat)
+          .map(c => `<option value="${escM(c.color_name)}" data-hex="${escM(c.hex_color)}">${escM(c.color_name)}</option>`).join("");
+      }
+      const o = document.getElementById("ms-color").selectedOptions[0];
+      document.getElementById("ms-swatch").style.background = o?.dataset?.hex || "#888";
+    }
+
+    function mobShopAddCatalog() {
+      const brand = document.getElementById("ms-brand").value;
+      const mat = document.getElementById("ms-mat").value || "";
+      const o = document.getElementById("ms-color").selectedOptions[0];
+      if (!mat || !o) return;
+      const [baseMat, ...sub] = mat.split(" ");
+      mobShopAdd({
+        brand, material: baseMat, subtype: sub.join(" "), color_name: o.value, color_hex: o.dataset.hex || "#FFFFFF",
+        is_refill: document.getElementById("ms-refill").checked,
+        qty: Math.max(1, Math.min(99, Number(document.getElementById("ms-qty").value) || 1)), label_weight: 1000
+      });
+    }
+
+    function mobShopShare() {
+      const pl = isMobPl();
+      const txt = (store.shopping_items || []).filter(x => !x.bought)
+        .map(it => `• ${it.qty}× ${it.brand} ${it.material} ${it.subtype || ""} ${it.color_name} — ${it.is_refill ? "refill" : (pl ? "ze szpulą" : "with spool")}`.replace(/\s+/g, " "))
+        .join("\n");
+      if (window.NativeBridge && typeof window.NativeBridge.shareText === "function") window.NativeBridge.shareText(pl ? "Lista zakupów filamentu" : "Filament shopping list", txt);
+      else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => alert(pl ? "Skopiowano listę" : "List copied"));
+    }
+
+    function renderMobMyShopping() {
+      const card = document.getElementById("mob-my-shopping");
+      if (!card) return;
+      const pl = isMobPl();
+      const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
+      const open = items.filter(x => !x.bought);
+      const done = items.filter(x => x.bought);
+      const rolls = open.reduce((a, x) => a + Number(x.qty || 0), 0);
+      const onList = new Set(open.map(x => [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase()));
+      const lowThr = Math.max(250, Number(store.settings?.low_spool_threshold_g ?? 150));
+      const groups = {};
+      (store.spools || []).filter(s => !s.archived).forEach(s => {
+        const k = [s.brand, s.material, s.subtype, s.color_name].join("|").toLowerCase();
+        const rem = Math.max(0, s.remaining_g !== undefined && s.remaining_g !== null ? Number(s.remaining_g) : Number(s.label_weight || 1000) - Number(s.weight_used || 0));
+        (groups[k] = groups[k] || { rem: 0, sp: s }).rem += rem;
+      });
+      const sugg = Object.entries(groups).filter(([k, g]) => !onList.has(k) && g.rem <= lowThr).sort((a, b) => a[1].rem - b[1].rem);
+      const dot = (h) => `<span class="cc-dot" style="background:${escM(h || "#888")}"></span>`;
+      const row = (it) => `
+        <div style="padding:7px 0;border-top:1px solid var(--border)${it.bought ? ";opacity:.5" : ""}">
+          <div class="row" style="gap:6px;justify-content:flex-start">${dot(it.hex)}<strong style="font-size:0.78rem;flex:1">${escM(`${it.brand} ${it.material} ${it.subtype || ""} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>${it._pending ? "<span class='badge warn'>⏳</span>" : ""}</div>
+          ${it.bought ? `<div class="row" style="margin-top:4px"><span class="badge">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button></div>` : `
+          <div class="row" style="gap:4px;margin-top:5px;flex-wrap:wrap">
+            <button class="btn btn-sm ${it.is_refill ? "" : "btn-p"}" onclick="mobShopPatch(${Number(it.id)}, {is_refill:false})">${pl ? "Ze szpulą" : "With spool"}</button>
+            <button class="btn btn-sm ${it.is_refill ? "btn-p" : ""}" onclick="mobShopPatch(${Number(it.id)}, {is_refill:true})">♻️ Refill</button>
+            <button class="btn btn-sm" onclick="mobShopPatch(${Number(it.id)}, {qty:${Math.max(1, Number(it.qty) - 1)}})">−</button>
+            <strong style="min-width:28px;text-align:center">${Number(it.qty)}×</strong>
+            <button class="btn btn-sm" onclick="mobShopPatch(${Number(it.id)}, {qty:${Math.min(99, Number(it.qty) + 1)}})">+</button>
+            ${it.store_url ? `<button class="btn btn-sm" onclick="Bridge.openExternalUrl && Bridge.openExternalUrl(${escM(JSON.stringify(it.store_url))})">🔗</button>` : ""}
+            <button class="btn btn-sm btn-p" onclick="mobShopBought(${Number(it.id)})">✅</button>
+            <button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button>
+          </div>`}
+        </div>`;
+      card.innerHTML = `
+        <div class="row"><strong style="font-size:0.86rem">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}${open.length ? ` (${rolls}×)` : ""}</strong>
+          ${open.length ? `<button class="btn btn-sm" onclick="mobShopShare()">📤 ${pl ? "Udostępnij" : "Share"}</button>` : ""}</div>
+        ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:4px">${pl ? "Pusta. Dodaj ze szpuli (🛒 w karcie szpuli), z podpowiedzi albo z katalogu." : "Empty. Add from a spool (🛒 in the spool sheet), a suggestion or the catalog."}</div>`}
+        ${sugg.length ? `<div class="muted" style="margin:8px 0 3px">💡 ${pl ? "Kończą się:" : "Running low:"}</div><div class="chips">${sugg.map(([k, g]) => `<button class="btn btn-sm" onclick="mobShopAddFromSpool(${Number(g.sp.id)})">${dot(g.sp.color_hex || g.sp.hex)} ➕ ${escM(`${g.sp.material} ${g.sp.subtype || ""} ${g.sp.color_name || ""}`.replace(/\s+/g, " "))} (${Math.round(g.rem)} g)</button>`).join("")}</div>` : ""}
+        <details class="adv-details" style="margin-top:8px" ontoggle="if(this.open) mobShopOpenCatalog()"><summary>➕ ${pl ? "Dodaj z katalogu kolorów (Bambu i inne)" : "Add from the colour catalog (Bambu and others)"}</summary><div id="mob-shop-cat" style="margin-top:6px"></div></details>
+        ${done.length ? `<details class="adv-details" style="margin-top:6px"><summary>✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary>${done.map(row).join("")}</details>` : ""}`;
+    }
+
     function setSpoolFilter(f) {
       activeSpoolFilter = f;
       document.querySelectorAll("#spool-filter-chips .pill-tab").forEach(b => b.classList.toggle("act", b.getAttribute("data-sf") === f));
@@ -4692,6 +4893,7 @@
       const pl = isMobPl();
       const all = (store.spools || []).filter(s => !s.archived);
       renderMobShoppingListCard(all);
+      try { renderMobMyShopping(); } catch (e) { console.warn("shopping list", e); }
       document.getElementById("spools-cnt").textContent = all.length;
       const lowThr = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 150);
       const lowBtn = document.getElementById("sf-low-btn");
@@ -5010,6 +5212,8 @@
       document.getElementById("sm-weigh-tare").value = Math.round(tareW);
       const netInp = document.getElementById("sm-weigh-net");
       if (netInp) netInp.value = Math.round(rem);
+      const refInp = document.getElementById("sm-is-refill");
+      if (refInp) refInp.checked = Boolean(sp.is_refill);
       updateLiveWeighNet();
 
       // Populate drying inputs & active dryer bar

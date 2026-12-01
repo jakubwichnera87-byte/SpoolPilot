@@ -418,6 +418,23 @@ CREATE TABLE IF NOT EXISTS ams_humidity_history (
     recorded_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ams_hum_ams_id ON ams_humidity_history(ams_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS shopping_list (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand TEXT DEFAULT 'Bambu Lab',
+    material TEXT DEFAULT 'PLA',
+    subtype TEXT DEFAULT '',
+    color_name TEXT DEFAULT '',
+    rgba TEXT DEFAULT 'FFFFFFFF',
+    is_refill INTEGER DEFAULT 0,
+    qty INTEGER DEFAULT 1,
+    label_weight REAL DEFAULT 1000.0,
+    note TEXT DEFAULT '',
+    source_spool_id INTEGER,
+    bought INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+);
 """
 
 TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
@@ -464,6 +481,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("drying_started_at", "TEXT"),
         ("drying_until", "TEXT"),
         ("drying_target_temp", "INTEGER"),
+        ("is_refill", "INTEGER DEFAULT 0"),
     ],
     "prints": [
         ("planned_grams", "REAL DEFAULT 0.0"),
