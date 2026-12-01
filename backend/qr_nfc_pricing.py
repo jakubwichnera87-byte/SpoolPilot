@@ -173,13 +173,14 @@ def calculate_print_quote(
         "client_unit_net_pln": client_unit_net,
         "client_unit_gross_pln": client_unit_gross,
         "client_total_pln": client_total_gross,
+        "vat_pct": round(max(0.0, float(vat_pct or 0.0)), 2),
         "estimated_profit_pln": profit_total,
         "share_text": share_text,
     }
 
 
 def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str, lang: str = "en") -> str:
-    is_pl = str(lang or "en").strip().lower() == "pl"
+    is_pl = str(lang or "en").strip().lower().startswith("pl")
     cards_html = []
     safe_host = host_url.rstrip("/")
     for sp in spools:
@@ -277,7 +278,7 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
 def render_quick_spool_nfc_page(
     spool: dict[str, Any], slots: list[dict[str, Any]] | None = None, lang: str = "en"
 ) -> str:
-    is_pl = str(lang or "en").strip().lower() == "pl"
+    is_pl = str(lang or "en").strip().lower().startswith("pl")
     dr = spool.get("drying") or {}
     sid = int(spool["id"])
     esc_brand = html.escape(str(spool.get("brand") or "SpoolPilot"), quote=True)
@@ -466,7 +467,7 @@ def render_mobile_pair_landing_page(
     """Renders the 1-tap Mobile QR Pairing landing page when scanned with Android's system camera."""
     from urllib.parse import urlencode
 
-    is_pl = str(lang or "en").strip().lower() == "pl"
+    is_pl = str(lang or "en").strip().lower().startswith("pl")
     qs = urlencode({"lan": lan_url, "ts": tailscale_url or "", "t": pair_token})
     deep_link = f"spoolpilot://pair?{qs}"
     intent_link = f"intent://pair?{qs}#Intent;scheme=spoolpilot;package=app.bambuspool;end"
@@ -547,16 +548,26 @@ def render_printable_quote_sheet_html(
     lang: str = "en",
 ) -> str:
     """Renders a clean A4/PDF printable EN/PL Quote & Order Specification sheet."""
-    is_pl = str(lang or "en").strip().lower() == "pl"
+    is_pl = str(lang or "en").strip().lower().startswith("pl")
+    is_friend = str(mode or "client").strip().lower() == "friend"
     title = html.escape(str(quote.get("title") or ("Wydruk 3D" if is_pl else "3D Print")), quote=True)
     cname = html.escape(str(client_name or ("Klient" if is_pl else "Client")), quote=True)
     pname = html.escape(str(printer_name or "3D Printer"), quote=True)
     qty = max(1, int(quote.get("quantity") or 1))
     hrs = max(0.0, float(quote.get("hours_per_unit") or 0.0))
     grams = max(0.0, float(quote.get("effective_grams_per_unit") or 0.0))
-    total_pln = quote.get("friend_total_pln") if mode == "friend" else quote.get("client_total_pln")
-    unit_pln = quote.get("friend_unit_pln") if mode == "friend" else quote.get("client_unit_gross_pln")
+    total_pln = float((quote.get("friend_total_pln") if is_friend else quote.get("client_total_pln")) or 0.0)
+    unit_pln = float((quote.get("friend_unit_pln") if is_friend else quote.get("client_unit_gross_pln")) or 0.0)
+    unit_net_pln = float((quote.get("friend_unit_pln") if is_friend else quote.get("client_unit_net_pln")) or unit_pln)
+    vat_pct = 0.0 if is_friend else max(0.0, float(quote.get("vat_pct") or 0.0))
     b = quote.get("breakdown_unit") or {}
+    fil_u = float(b.get("filament_pln") or 0.0)
+    en_wear_u = float(b.get("energy_pln") or 0.0) + float(b.get("machine_wear_pln") or 0.0)
+    base_direct_u = fil_u + en_wear_u
+    vat_u = max(0.0, round(unit_pln - unit_net_pln, 2)) if vat_pct > 0 else 0.0
+    vat_tot = max(0.0, round(total_pln - round(unit_net_pln * qty, 2), 2)) if vat_pct > 0 else 0.0
+    service_u = max(0.0, round(unit_net_pln - base_direct_u, 2))
+    service_tot = max(0.0, round((total_pln - vat_tot) - base_direct_u * qty, 2))
 
     lbl_doc_title = f"Wycena druku 3D — {title}" if is_pl else f"3D Print Quote — {title}"
     lbl_print_btn = "🖨️ Drukuj / Zapisz jako PDF" if is_pl else "🖨️ Print / Save as PDF"
@@ -581,9 +592,14 @@ def render_printable_quote_sheet_html(
         else f"Electricity & machine runtime ({float(b.get('energy_kwh') or 0):.2f} kWh/pc)"
     )
     r_lab = "Przygotowanie w slicerze, kalibracja, kontrola jakości i wykończenie" if is_pl else "Slicing setup, calibration, QC & post-processing"
-    r_sum = ("Podsumowanie wyceny brutto" if qty > 1 else "Cena jednostkowa brutto") if is_pl else ("Gross Quote Summary" if qty > 1 else "Gross Unit Price")
+    r_vat = f"Podatek VAT ({vat_pct:.0f}%)" if is_pl else f"VAT ({vat_pct:.0f}%)"
+    if is_friend:
+        r_sum = ("Wycena koleżeńska (zwrot kosztów)" if is_pl else "Friend / Cost-Share Total")
+    else:
+        r_sum = ("Podsumowanie wyceny brutto" if qty > 1 else "Cena jednostkowa brutto") if is_pl else ("Gross Quote Summary" if qty > 1 else "Gross Unit Price")
     u_sfx = "szt." if is_pl else "pc"
     lbl_total = "DO ZAPŁATY" if is_pl else "TOTAL DUE"
+    vat_row_html = f"<tr><td>{r_vat}</td><td>{vat_u:.2f} PLN</td><td>{vat_tot:.2f} PLN</td></tr>" if vat_pct > 0 else ""
 
     return f"""<!DOCTYPE html>
 <html lang="{'pl' if is_pl else 'en'}">
@@ -620,12 +636,13 @@ def render_printable_quote_sheet_html(
   <table>
     <thead><tr><th>{th_item}</th><th>{th_unit}</th><th>{th_tot}</th></tr></thead>
     <tbody>
-      <tr><td>{r_mat}</td><td>{float(b.get('filament_pln') or 0):.2f} PLN</td><td>{float(b.get('filament_pln') or 0) * qty:.2f} PLN</td></tr>
-      <tr><td>{r_en}</td><td>{float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0):.2f} PLN</td><td>{(float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0)) * qty:.2f} PLN</td></tr>
-      <tr><td>{r_lab}</td><td>{max(0.0, float(unit_pln or 0) - float(b.get('filament_pln') or 0) - float(b.get('energy_pln') or 0) - float(b.get('machine_wear_pln') or 0)):.2f} PLN</td><td>{max(0.0, float(total_pln or 0) - (float(b.get('filament_pln') or 0) + float(b.get('energy_pln') or 0) + float(b.get('machine_wear_pln') or 0)) * qty):.2f} PLN</td></tr>
-      <tr><td><strong>{r_sum}</strong></td><td><strong>{float(unit_pln or 0):.2f} PLN / {u_sfx}</strong></td><td><strong>{float(total_pln or 0):.2f} PLN</strong></td></tr>
+      <tr><td>{r_mat}</td><td>{fil_u:.2f} PLN</td><td>{fil_u * qty:.2f} PLN</td></tr>
+      <tr><td>{r_en}</td><td>{en_wear_u:.2f} PLN</td><td>{en_wear_u * qty:.2f} PLN</td></tr>
+      <tr><td>{r_lab}</td><td>{service_u:.2f} PLN</td><td>{service_tot:.2f} PLN</td></tr>
+      {vat_row_html}
+      <tr><td><strong>{r_sum}</strong></td><td><strong>{unit_pln:.2f} PLN / {u_sfx}</strong></td><td><strong>{total_pln:.2f} PLN</strong></td></tr>
     </tbody>
   </table>
-  <div class="sum">{lbl_total}: {float(total_pln or 0):.2f} PLN</div>
+  <div class="sum">{lbl_total}: {total_pln:.2f} PLN</div>
 </body>
 </html>"""

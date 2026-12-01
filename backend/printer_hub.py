@@ -3114,12 +3114,14 @@ class PrinterHub:
                 logger.info("FTPS .3mf not available on SD card for '%s' — Cloud API sync will handle fallback.", sess.subtask_name)
                 return
 
-            parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, None)
+            m_plate = re.search(r"plate_(\d+)\.gcode", sess.gcode_file or "", re.IGNORECASE)
+            wanted_plate = int(m_plate.group(1)) if m_plate else None
+            parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, wanted_plate)
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
             try:
                 sess.gcode = await asyncio.get_running_loop().run_in_executor(
-                    None, analyze_gcode_in_3mf, dl_path, parsed.plate_index
+                    None, analyze_gcode_in_3mf, dl_path, parsed.plate_index or wanted_plate
                 )
             except Exception as exc:  # optional extra, never block the session
                 logger.debug("G-code analysis unavailable: %s", exc)

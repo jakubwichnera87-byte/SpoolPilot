@@ -120,9 +120,31 @@ class GcodeAnalysis:
         )
 
     def minutes_until_layer(self, layer: int, printer_remaining_min: int) -> int | None:
-        r = self.layer_remaining_min.get(int(layer))
-        if r is None or printer_remaining_min <= 0:
+        if printer_remaining_min <= 0 or not self.layer_remaining_min:
             return None
+        target = int(layer)
+        r = self.layer_remaining_min.get(target)
+        if r is None:
+            keys = sorted(self.layer_remaining_min.keys())
+            lo = None
+            hi = None
+            for k in keys:
+                if k < target:
+                    lo = k
+                elif k > target:
+                    hi = k
+                    break
+            if lo is not None and hi is not None:
+                r_lo = self.layer_remaining_min[lo]
+                r_hi = self.layer_remaining_min[hi]
+                frac = (target - lo) / float(hi - lo)
+                r = int(round(r_lo + (r_hi - r_lo) * frac))
+            elif lo is not None:
+                r = self.layer_remaining_min[lo]
+            elif hi is not None:
+                r = self.layer_remaining_min[hi]
+            else:
+                return None
         return max(0, int(printer_remaining_min) - int(r))
 
     def object_mm(self, obj_id: int, tool: int | None = None) -> float:
@@ -130,24 +152,48 @@ class GcodeAnalysis:
         return sum((row.get(tool, 0.0) if tool is not None else sum(row.values())) for row in rows.values())
 
 
+def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(name) as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _read_slice_info_objects(zf: zipfile.ZipFile, plate_index: int) -> dict[int, str]:
     out: dict[int, str] = {}
     try:
         if "Metadata/slice_info.config" not in zf.namelist():
             return out
-        root = ET.fromstring(zf.read("Metadata/slice_info.config"))
+        raw_xml = _read_zip_member_capped(zf, "Metadata/slice_info.config", 16 * 1024 * 1024)
+        if not raw_xml:
+            return out
+        root = ET.fromstring(raw_xml)
         for plate in root.findall("plate"):
             idx = next((m.get("value") for m in plate.findall("metadata") if m.get("key") == "index"), None)
             if idx is not None and str(idx) != str(plate_index):
                 continue
             for obj in plate.findall("object"):
                 try:
-                    out[int(obj.get("identify_id") or 0)] = str(obj.get("name") or "").strip()
+                    oid = int(obj.get("identify_id") or 0)
+                    if oid > 0:
+                        out[oid] = str(obj.get("name") or "").strip()
                 except ValueError:
                     continue
     except Exception as exc:  # optional metadata
         logger.debug("slice_info objects unavailable: %s", exc)
     return out
+
+
+_M625_ID_RE = re.compile(r"^M625\s+(?:.*\s)?I(\d+)")
+_EXCL_OBJ_START_RE = re.compile(r"^EXCLUDE_OBJECT_START\s+.*NAME=([^\s;]+)")
 
 
 def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> GcodeAnalysis | None:
@@ -163,17 +209,20 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
             entry = wanted if wanted in gcodes else sorted(gcodes)[0]
             m_idx = re.search(r"plate_(\d+)\.gcode$", entry)
             out.objects = _read_slice_info_objects(zf, int(m_idx.group(1)) if m_idx else p_idx)
+            obj_name_to_id = {name: oid for oid, name in out.objects.items() if name}
 
             layer = 0
             tool: int | None = None
             rel_e = True
             last_e = 0.0
+            retract_debt = 0.0
             last_r = -1
             in_flush = False
             in_change = False
             in_tower = False
             in_config = False
             cur_obj: int | None = None
+
             with zf.open(entry) as fh:
                 for raw in fh:
                     line = raw.decode("utf-8", errors="ignore").strip()
@@ -198,10 +247,12 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             layer += 1
                         elif line.startswith("; FLUSH_START"):
                             in_flush = True
+                            retract_debt = 0.0
                         elif line.startswith("; FLUSH_END"):
                             in_flush = False
                         elif line.startswith("; FilamentChangeGCodeStart"):
                             in_change = True
+                            retract_debt = 0.0
                         elif line.startswith("; FilamentChangeGCodeEnd"):
                             in_change = False
                         elif line.startswith("; WIPE_TOWER_START"):
@@ -220,17 +271,30 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                     if not code:
                         continue
                     c0 = code[0]
+                    if c0 == "E":
+                        if code.startswith("EXCLUDE_OBJECT_START"):
+                            me = _EXCL_OBJ_START_RE.match(code)
+                            if me:
+                                raw_name = me.group(1).strip().strip('"').strip("'")
+                                cur_obj = obj_name_to_id.get(raw_name)
+                        elif code.startswith("EXCLUDE_OBJECT_END"):
+                            cur_obj = None
+                        continue
                     if c0 == "M":
                         if code.startswith("M73 ") or code.startswith("M73\t"):
                             ml = _M73_L_RE.match(code)
                             if ml:
                                 layer = int(ml.group(1))
-                                continue
                             mr = _M73_R_RE.match(code)
                             if mr:
                                 last_r = int(mr.group(1))
                                 if layer >= 1 and layer not in out.layer_remaining_min:
                                     out.layer_remaining_min[layer] = last_r
+                        elif code.startswith("M625 ") or code.startswith("M625\t"):
+                            m625 = _M625_ID_RE.match(code)
+                            if m625:
+                                oid = int(m625.group(1))
+                                cur_obj = oid if oid > 0 else None
                         elif code == "M83":
                             rel_e = True
                         elif code == "M82":
@@ -245,6 +309,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                 out.start_tool = tool
                             out.color_changes.append({"layer": layer, "tool": t_idx, "remaining_min": max(0, last_r)})
                         tool = t_idx
+                        retract_debt = 0.0
                         continue
                     if c0 == "G":
                         if code.startswith("G92"):
@@ -265,13 +330,22 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                 delta = ev if rel_e else (ev - last_e)
                                 if not rel_e:
                                     last_e = ev
-                                if delta > 0:
-                                    t_use = tool if tool is not None else 0
-                                    _add(out.mm_layer_tool, layer, t_use, delta)
-                                    if in_flush or in_change or in_tower:
-                                        _add(out.waste_layer_tool, layer, t_use, delta)
-                                    elif cur_obj is not None:
-                                        _add(out.obj_layer_tool.setdefault(cur_obj, {}), layer, t_use, delta)
+                                if delta < 0:
+                                    if not (in_flush or in_change):
+                                        retract_debt = min(retract_debt + (-delta), 15.0)
+                                elif delta > 0:
+                                    net_delta = delta
+                                    if retract_debt > 0.0 and not (in_flush or in_change):
+                                        paid = min(retract_debt, net_delta)
+                                        retract_debt -= paid
+                                        net_delta -= paid
+                                    if net_delta > 0.0:
+                                        t_use = tool if tool is not None else 0
+                                        _add(out.mm_layer_tool, layer, t_use, net_delta)
+                                        if in_flush or in_change or in_tower:
+                                            _add(out.waste_layer_tool, layer, t_use, net_delta)
+                                        elif cur_obj is not None:
+                                            _add(out.obj_layer_tool.setdefault(cur_obj, {}), layer, t_use, net_delta)
                                 break
             out.total_layers = max([layer] + list(out.mm_layer_tool.keys()))
             ids = out.settings.get("filament_ids", "")

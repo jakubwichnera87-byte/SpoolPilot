@@ -65,6 +65,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -1231,8 +1232,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             for (Parcelable p : rawMsgs) {
                 if (p instanceof NdefMessage) {
                     for (NdefRecord r : ((NdefMessage) p).getRecords()) {
-                        Uri u = r.toUri();
-                        if (u != null && dispatchIncomingUri(u.toString())) {
+                        String recStr = extractNdefRecordPayload(r);
+                        if (recStr != null && dispatchIncomingUri(recStr)) {
                             return;
                         }
                     }
@@ -1244,6 +1245,31 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 }
             }
         }
+    }
+
+    private String extractNdefRecordPayload(NdefRecord r) {
+        if (r == null) return null;
+        Uri u = r.toUri();
+        if (u != null) return u.toString();
+        try {
+            if (r.getTnf() == NdefRecord.TNF_WELL_KNOWN && Arrays.equals(r.getType(), NdefRecord.RTD_TEXT)) {
+                byte[] payload = r.getPayload();
+                if (payload != null && payload.length > 1) {
+                    int status = payload[0] & 0xFF;
+                    boolean isUtf16 = (status & 0x80) != 0;
+                    int langLen = status & 0x3F;
+                    if (1 + langLen < payload.length) {
+                        return new String(
+                            payload,
+                            1 + langLen,
+                            payload.length - 1 - langLen,
+                            isUtf16 ? StandardCharsets.UTF_16 : StandardCharsets.UTF_8
+                        ).trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private boolean dispatchIncomingUri(String full) {
@@ -1275,9 +1301,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private int parseSpoolIdFromNdef(NdefMessage msg) {
         if (msg == null) return -1;
         for (NdefRecord r : msg.getRecords()) {
-            Uri u = r.toUri();
-            if (u != null) {
-                int sid = parseSpoolIdFromUri(u.toString());
+            String recStr = extractNdefRecordPayload(r);
+            if (recStr != null) {
+                int sid = parseSpoolIdFromUri(recStr);
                 if (sid > 0) return sid;
             }
         }
@@ -1465,7 +1491,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.18";
+            return "8.3.19";
         }
 
         @JavascriptInterface

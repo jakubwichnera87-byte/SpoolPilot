@@ -4,6 +4,17 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.19] - 2026-12-01
+
+### Added
+- Bambu Studio / OrcaSlicer Cheat Sheets (PC & Android offline): practical bilingual (EN/PL) reference built into PC's Bambu Studio tab and Android's More -> Studio Guides view, covering 7 topics (Layers & Line Widths, AMS Purge Volume & Flush Multipliers, What to Enable & When, Materials & Temps/Drying, Tolerances & Hardware Fits, Quick Troubleshooting, and Keyboard Shortcuts) with category filters and instant search.
+
+### Fixed
+- Security, downloads & zip-bomb protection: tightened SSRF IP validation using `is_global` (blocking CGNAT/Tailscale `100.64.0.0/10`, link-local, and multicast) with fail-closed DNS checks; validated upstream MakerWorld, Thangs, and GitHub identifiers against path traversal; enforced streamed 150 MB download/upload caps (HTTP 413 on `/api/library/upload`) and streamed zip-member byte caps in `threemf.py`, `gcode_analysis.py`, and `mesh_engine.py`; stopped permanently caching transient NASA 3D search errors and isolated failures in `inspiration_hub.py` `asyncio.gather`.
+- Multi-plate `.3mf` & G-code analysis: extracted the active `plate_N` index from `sess.gcode_file` (and auto-selected single-gcode plates in `parse_3mf_file`) so multi-plate projects no longer sum all plates' grams and print time; parsed combined `M73 L.. R..` lines and interpolated sparse layers in `minutes_until_layer()`; filtered invalid `identify_id <= 0` objects; added `M625` / `EXCLUDE_OBJECT_START` object tracking; tracked retraction debt so deretractions are not double-counted as extruded filament.
+- Print queue, orders, quotes & slicer exports: returned the created `id` from `POST /api/queue` for Android temp-ID remapping; aligned paid order status to `"rozliczone"` across `GET`/`POST`/`PATCH /api/orders`; fixed locale prefix checks (`pl-PL`), friend-mode margin forwarding, and VAT breakdown rows in `/quote/sheet` and `qr_nfc_pricing.py`; aligned `hide_printed` normalization regex; prevented Windows Downloads watcher from skipping files 5+ and guarded `stat()` against `OSError`; hardened `bambu_studio.py` (`utf-8-sig`, malformed `conf` guards) and `slicer_bridge.py` (cross-platform config dir, OrcaSlicer `user/<uid>/filament` + `user_id`, composite `-CF` material preservation, 110-char filename cap, active `printer_spec` forwarding, and accurate `ok` result).
+- Android offline spools, drying, stats & NFC: switched offline `spool_create` to negative temp IDs (`_nextMobTempId`) that fold edits/deletes locally without colliding with PC spools and block permanent NFC tag writes until synced; expanded `#se-mat` with engineering/composite materials and dynamic preservation of custom materials; fixed offline drying snooze expiration, cancel state reset, and added a 30-second active dryer countdown tick; hardened `mobParseTs` timezone parsing, color HEX sanitization in stats, 14-day chart date anchoring, `okRate` exclusion of active prints, async PC fallback on NFC spool scan, `core_weight ?? 250` tare handling, QR pairing URL scheme validation, and `RTD_TEXT` NDEF fallback in `MainActivity.java`.
+
 ## [8.3.18] - 2026-12-01
 
 ### Fixed

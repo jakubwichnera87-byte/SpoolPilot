@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -268,6 +269,7 @@ def _build_json_filament_preset(
     app_prefix: str = "SpoolPilot",
     version_str: str = "2.2.0.0",
     include_remaining_in_name: bool = True,
+    user_id: str = "default",
 ) -> tuple[str, dict[str, Any], str]:
     mat_raw = str(sp.get("material") or "PLA").upper().strip()
     mat = _safe_filename_part(mat_raw)
@@ -278,12 +280,13 @@ def _build_json_filament_preset(
         or MATERIAL_SLICER_DEFAULTS.get(base_key)
         or MATERIAL_SLICER_DEFAULTS["PLA"]
     )
+    eff_filament_type = mat_raw if mat_raw in MATERIAL_SLICER_DEFAULTS else (mat if mat in MATERIAL_SLICER_DEFAULTS else base_key)
 
     brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
     color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
     rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
     weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
-    preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}")
+    preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}")[:110].rstrip(" ._-")
     preset_id = f"SP_FIL_{int(sp.get('id') or 0):04d}"
 
     color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
@@ -331,7 +334,7 @@ def _build_json_filament_preset(
         "setting_id": preset_id,
         "filament_settings_id": [preset_name],
         "filament_vendor": [brand],
-        "filament_type": [base_key],
+        "filament_type": [eff_filament_type],
         "filament_colour": [color_hex],
         "filament_cost": [f"{cost_val:.2f}"],
         "filament_density": [f"{density:.2f}"],
@@ -354,9 +357,10 @@ def _build_json_filament_preset(
         except (ValueError, TypeError):
             pass
     now_ts = int(time.time())
+    eff_uid = str(user_id or "default").strip() or "default"
     info_text = (
         "sync_info = create\n"
-        "user_id = default\n"
+        f"user_id = {eff_uid}\n"
         f"setting_id = {preset_id}\n"
         "base_id = GFSA04\n"
         f"updated_time = {now_ts}\n"
@@ -364,12 +368,23 @@ def _build_json_filament_preset(
     return preset_name, payload, info_text
 
 
+def _resolve_slicer_appdata(appdata_override: Path | None = None) -> Path | None:
+    if appdata_override is not None:
+        return appdata_override
+    if os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"])
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    return Path(xdg) if xdg else (Path.home() / ".config")
+
+
 def export_spools_to_orcaslicer(
     spools: list[dict[str, Any]],
     include_remaining_in_name: bool = True,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
-    base_appdata = appdata_override or (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None)
+    base_appdata = _resolve_slicer_appdata(appdata_override)
     if base_appdata is None:
         return {"ok": False, "slicer": "orcaslicer", "written": 0, "error": "APPDATA not set"}
 
@@ -378,33 +393,38 @@ def export_spools_to_orcaslicer(
     conf_file = orca_root / "OrcaSlicer.conf"
     if conf_file.is_file():
         try:
-            conf_json = json.loads(conf_file.read_text(encoding="utf-8", errors="ignore"))
-            raw_v = str((conf_json.get("header") or {}).get("version") or "").strip()
+            conf_json = json.loads(conf_file.read_text(encoding="utf-8-sig", errors="ignore"))
+            raw_v = str((conf_json.get("header") or {}).get("version") or "").strip() if isinstance(conf_json, dict) else ""
             if re.match(r"^\d+\.\d+\.\d+", raw_v):
                 parts = raw_v.split(".")
                 version_str = ".".join((parts + ["0", "0", "0", "0"])[:4])
         except Exception:
             pass
 
-    target_dirs: list[Path] = [orca_root / "user" / "default" / "filament"]
+    target_entries: list[tuple[Path, str]] = [(orca_root / "user" / "default" / "filament", "default")]
+    seen_dirs: set[Path] = {target_entries[0][0]}
     user_root = orca_root / "user"
     if user_root.is_dir():
         for child in user_root.iterdir():
             if child.is_dir() and child.name.isdigit():
-                for sub in (child / "filament" / "base", child / "filament"):
-                    if sub.is_dir() and sub not in target_dirs:
-                        target_dirs.append(sub)
-                        break
+                sub = child / "filament"
+                if sub not in seen_dirs:
+                    seen_dirs.add(sub)
+                    target_entries.append((sub, child.name))
 
     active_spools = [s for s in spools if not s.get("archived")]
     written = 0
-    for f_dir in target_dirs:
+    for f_dir, eff_uid in target_entries:
         f_dir.mkdir(parents=True, exist_ok=True)
         for old in list(f_dir.glob("SpoolPilot #*.json")) + list(f_dir.glob("SpoolPilot #*.info")):
             old.unlink(missing_ok=True)
         for sp in active_spools:
             p_name, data, info_txt = _build_json_filament_preset(
-                sp, app_prefix="SpoolPilot", version_str=version_str, include_remaining_in_name=include_remaining_in_name
+                sp,
+                app_prefix="SpoolPilot",
+                version_str=version_str,
+                include_remaining_in_name=include_remaining_in_name,
+                user_id=eff_uid,
             )
             (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             (f_dir / f"{p_name}.info").write_text(info_txt, encoding="utf-8")
@@ -415,7 +435,7 @@ def export_spools_to_orcaslicer(
         "slicer": "orcaslicer",
         "written": written,
         "spools_count": len(active_spools),
-        "target_folders": [str(d) for d in target_dirs],
+        "target_folders": [str(d) for d, _ in target_entries],
     }
 
 
@@ -424,7 +444,7 @@ def export_spools_to_creality_print(
     include_remaining_in_name: bool = True,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
-    base_appdata = appdata_override or (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None)
+    base_appdata = _resolve_slicer_appdata(appdata_override)
     if base_appdata is None:
         return {"ok": False, "slicer": "creality_print", "written": 0, "error": "APPDATA not set"}
 
@@ -472,7 +492,7 @@ def export_spools_to_prusaslicer(
     include_remaining_in_name: bool = True,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
-    base_appdata = appdata_override or (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None)
+    base_appdata = _resolve_slicer_appdata(appdata_override)
     if base_appdata is None:
         return {"ok": False, "slicer": "prusaslicer", "written": 0, "error": "APPDATA not set"}
 
@@ -501,7 +521,7 @@ def export_spools_to_prusaslicer(
         color_name = _safe_ini_part(_safe_filename_part(str(sp.get("color_name") or "Color")))
         rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
         weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
-        preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"))
+        preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"))[:110].rstrip(" ._-")
 
         color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
         cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
@@ -596,6 +616,7 @@ def export_spools_to_all_slicers(
     include_remaining_in_name: bool = True,
     target_slicers: list[str] | None = None,
     appdata_override: Path | None = None,
+    printer_spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Export spools across Bambu Studio, OrcaSlicer, PrusaSlicer, and Creality Print."""
     targets = [s.lower() for s in target_slicers] if target_slicers else ["bambu_studio", "orcaslicer", "prusaslicer", "creality_print"]
@@ -608,6 +629,7 @@ def export_spools_to_all_slicers(
             spools,
             bambu_uid=bambu_uid,
             include_grams_in_name=include_remaining_in_name,
+            printer_spec=printer_spec,
         )
         results["bambu_studio"] = bs_res
         bs_written = int(
@@ -639,8 +661,9 @@ def export_spools_to_all_slicers(
         counts_by_slicer["creality_print"] = cr_written
         total_written += cr_written
 
+    any_ok = any(bool(r.get("ok")) for r in results.values()) if results else False
     return {
-        "ok": True,
+        "ok": any_ok,
         "total_written": total_written,
         "total_exported": total_written,
         "slicers": results,
