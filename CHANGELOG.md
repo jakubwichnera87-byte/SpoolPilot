@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.20] - 2026-12-01
+
+### Added
+- Android direct Bambu Cloud login (no PC required): added email/password sign-in, 6-digit email verification code flow, region selector (Global/China), connection status badge, and direct `Sync Cloud Now` / `Log out` actions inside Android Settings so prints and filament usage sync over 4G/5G even when the PC is powered off.
+
+### Fixed
+- Standalone Android Bambu Cloud print sync: seeded `baseline_task_id` from existing synced prints (and timestamp fallback for LAN-only history) so a print finished while the PC is off is never swallowed on first cloud sync; coerced numeric/string Bambu Cloud task `status` codes; triggered automatic Bambu Cloud sync on app resume (`visibilitychange`), on opening History/Stats/Spools tabs, every 45 seconds in the foreground, and at `+8s` / `+25s` after direct MQTT `FINISH` or `FAILED` transitions; surfaced clear HTTP 401/403 session-expiry notices; moved cloud filament inventory import to non-blocking execution after task processing with negative temp IDs.
+- Zero double-deduction across PC <-> Android offline handoff: preserved standalone mobile cloud prints across PC reconnect until PC finishes importing them into SQLite (and automatically nudged `POST /api/cloud/sync` + re-fetched the bundle); ran `sync_cloud_tasks()` on PC before applying incoming mobile `weigh` / `spool_update` / `print_quick_deduct` ops in `/api/mobile/sync-ops`; set `spools.updated_at` and `last_used_at` in `bambu_cloud.py` to the real cloud print completion timestamp (`dt_end_iso`) instead of PC boot time so weighings recorded after an offline print are applied cleanly while stale pre-print weighings are rejected.
+
 ## [8.3.19] - 2026-12-01
 
 ### Added

@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.20] - 2026-12-01
+
+### Dodano
+- Bezpośrednie logowanie do Bambu Cloud na Androidzie (bez PC): dodano logowanie e-mail/hasło, weryfikację 6-cyfrowym kodem z maila, wybór regionu (Global/China), status połączenia oraz przyciski `Synchronizuj Chmurę` / `Wyloguj` w Ustawieniach aplikacji, dzięki czemu wydruki i zużycie filamentu synchronizują się po 4G/5G nawet przy wyłączonym komputerze.
+
+### Poprawiono
+- Samodzielna synchronizacja wydruków z Bambu Cloud na Androidzie: inicjalizacja `baseline_task_id` korzysta najpierw z najwyższego `cloud_task_id` w historii (lub znacznika czasu wydruków LAN), więc świeżo zakończony wydruk przy wyłączonym PC nie jest już pomijany; ujednolicono parsowanie liczbowych/tekstowych kodów `status`; dodano automatyczną synchronizację z Bambu Cloud po powrocie do aplikacji (`visibilitychange`), po otwarciu zakładek Historia/Statystyki/Szpule, co 45 s oraz po `+8 s` i `+25 s` od zakończenia/przerwania wydruku po MQTT; dodano czytelny komunikat przy wygasłej sesji `HTTP 401/403`; przeniesiono import szpul z chmury po przetwarzaniu zadań z użyciem ujemnych tymczasowych ID.
+- Brak dublowania zużycia przy powrocie PC: zachowywanie wydruków pobranych samodzielnie z chmury na telefonie do czasu ich importu przez PC (z automatycznym `POST /api/cloud/sync` i odświeżeniem stanu); uruchamianie `sync_cloud_tasks()` na PC przed przetworzeniem mobilnych operacji `weigh` / `spool_update` / `print_quick_deduct` w `/api/mobile/sync-ops`; zapisywanie w `bambu_cloud.py` realnego czasu zakończenia wydruku (`dt_end_iso`) w `spools.updated_at` i `last_used_at` zamiast czasu startu PC, dzięki czemu ważenie szpuli wykonane po wydruku offline jest zachowywane, a stare sprzed wydruku odrzucane.
+
 ## [8.3.19] - 2026-12-01
 
 ### Dodano
