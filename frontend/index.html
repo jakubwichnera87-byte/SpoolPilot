@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.14 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.15 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -12,16 +12,13 @@
     <header class="topbar">
       <div class="brand-wrap">
         <div class="logo-mark">
-          <svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4">
+          <svg viewBox="0 0 32 32" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4">
             <circle cx="16" cy="16" r="12" />
             <circle cx="16" cy="16" r="4.5" />
             <path d="M16 4v7M16 21v7M4 16h7M21 16h7" stroke-linecap="round" />
           </svg>
         </div>
-        <div>
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.14 Universal</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
-          <div class="brand-sub" data-i18n="brand.sub">Universal 3D Printer &amp; Filament Command Center • Bambu Lab • Klipper • PrusaLink • OctoPrint • AI Guard</div>
-        </div>
+        <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.15</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
       </div>
 
       <nav class="nav-tabs" role="tablist">
@@ -35,18 +32,6 @@
       </nav>
 
       <div class="status-pills">
-        <button id="btn-open-pair-phone" class="status-pill cloud-btn" onclick="openPairPhoneModal()" data-i18n-title="topbar.pair_phone_title" title="Pair SpoolPilot Android Companion via QR Code">
-          <span data-i18n="topbar.pair_phone">Pair Phone</span>
-        </button>
-        <button id="btn-open-minihud" class="status-pill cloud-btn" data-i18n-title="topbar.minihud_title" title="Open floating Always-on-Top Mini-HUD">
-          <span data-i18n="topbar.minihud">Mini-HUD</span>
-        </button>
-        <button id="btn-toggle-tts" class="status-pill cloud-btn" data-i18n-title="topbar.tts_title" title="Voice notification assistant (TTS)">
-          <span id="tts-pill-lbl">Voice</span>
-        </button>
-        <button id="btn-open-quote-top" class="status-pill cloud-btn" data-i18n-title="topbar.quote_title" title="Print pricing calculator for friends or clients">
-          <span data-i18n="topbar.quote">Quote</span>
-        </button>
         <select id="sel-active-printer" class="status-pill cloud-btn" data-i18n-title="topbar.switch_printer_title" title="Switch active 3D printer">
           <option value="">3D Printer</option>
         </select>
@@ -66,6 +51,23 @@
           <option value="fr">🇫🇷 FR</option>
           <option value="cs">🇨🇿 CS</option>
         </select>
+        <details class="ui-menu-pop topbar-tools-menu" id="topbar-tools-menu">
+          <summary class="status-pill cloud-btn" data-i18n="topbar.tools">Tools ▾</summary>
+          <div class="ui-menu-panel">
+            <button id="btn-open-quote-top" class="ui-menu-item" data-i18n-title="topbar.quote_title" title="Print pricing calculator for friends or clients">
+              <span>💰</span> <span data-i18n="topbar.quote">Quote</span>
+            </button>
+            <button id="btn-open-pair-phone" class="ui-menu-item" onclick="openPairPhoneModal()" data-i18n-title="topbar.pair_phone_title" title="Pair SpoolPilot Android Companion via QR Code">
+              <span>📱</span> <span data-i18n="topbar.pair_phone">Pair Phone</span>
+            </button>
+            <button id="btn-open-minihud" class="ui-menu-item" data-i18n-title="topbar.minihud_title" title="Open floating Always-on-Top Mini-HUD">
+              <span>🪟</span> <span data-i18n="topbar.minihud">Mini-HUD</span>
+            </button>
+            <button id="btn-toggle-tts" class="ui-menu-item" data-i18n-title="topbar.tts_title" title="Voice notification assistant (TTS)">
+              <span>🔊</span> <span id="tts-pill-lbl">Voice</span>
+            </button>
+          </div>
+        </details>
         <button id="btn-open-notifs" class="status-pill notif-bell-btn" data-i18n-title="topbar.notifs_title" title="Notification Center">
           <span>🔔</span>
           <span id="notif-unread-badge" class="notif-badge hidden">0</span>
@@ -131,9 +133,6 @@
                 <span id="live-driver-badge" class="driver-badge-pill verified">✓ Bambu Lab • Verified</span>
                 <span id="live-state-badge" class="state-badge idle">Ready</span>
                 <span class="muted-line" style="margin:0"><span id="live-printer-ip">—</span> • <span id="live-printer-fw">FW: —</span><span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span></span>
-              </div>
-              <div class="role-split-note" data-i18n="live.role_split_note">
-                🧭 SpoolPilot is your universal workshop brain for spools, burn-rate, finances, 3D search &amp; AI Spaghetti Guard across Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint.
               </div>
             </div>
 
@@ -317,31 +316,16 @@
       <!-- TAB 2: PERSONALIZED RECOMMENDATIONS (200-280+/PAGE), RPG GAMIFICATION MAX, 48 CATEGORIES, 260 BLUEPRINTS & 6-ENGINE MEGA-SEARCH 3.0 -->
       <section id="tab-models" class="tab-pane">
         <div class="card highlight-card" id="mega-search-card">
-          <div class="card-header" style="margin-bottom:10px">
-            <div>
-              <h2 data-i18n="disc.search_title">🌐 Mega-Wyszukiwarka 3.0 (6 Baz • 24 Filtry PRO • 28 Sortowań • TOP Wszech Czasów)</h2>
-              <div class="muted-line" data-i18n="disc.search_sub">Zaznacz dowolne bazy jednocześnie, kliknij „🏆 TOP Wszech Czasów” (puste pole = globalny ranking pobrań!) lub użyj 24 filtrów PRO [Ctrl+K].</div>
-            </div>
+          <div class="card-header" style="margin-bottom:8px">
+            <h2 data-i18n="disc.search_title">🌐 Mega-Wyszukiwarka 3.0</h2>
             <div class="btn-row wrap">
-              <button type="button" id="btn-search-alltime-top" class="btn btn-primary btn-sm" data-i18n="disc.alltime_top_btn">🏆 Globalny TOP Wszech Czasów</button>
+              <button type="button" id="btn-search-alltime-top" class="btn btn-secondary btn-sm" data-i18n="disc.alltime_top_btn">🏆 Globalny TOP Wszech Czasów</button>
             </div>
           </div>
 
-          <!-- 6 Live Engines Multi-Select + Bookmarks Source Pills -->
-          <div id="model-sources-bar" class="sources-pill-bar">
-            <button type="button" class="source-engine-pill active" data-src-plat="all"><span data-i18n="disc.src_all">Wszystkie 6 baz (120+/str.)</span></button>
-            <button type="button" class="source-engine-pill" data-src-plat="makerworld">🟢 MakerWorld</button>
-            <button type="button" class="source-engine-pill" data-src-plat="printables">🟠 Printables</button>
-            <button type="button" class="source-engine-pill" data-src-plat="thangs">🔵 Thangs 3D</button>
-            <button type="button" class="source-engine-pill" data-src-plat="myminifactory">🟣 MyMiniFactory</button>
-            <button type="button" class="source-engine-pill" data-src-plat="github">🐙 GitHub &amp; NASA 3D</button>
-            <button type="button" class="source-engine-pill" data-src-plat="smithsonian">🏛️ Smithsonian CC0</button>
-            <button type="button" class="source-engine-pill bookmark-src-pill" data-src-plat="bookmarks"><span data-i18n="disc.src_bookmarks">⭐ Zapisane zakładki</span> (<span id="bookmarks-pill-count">0</span>)</button>
-          </div>
-
-          <form id="form-model-search" class="search-hero-bar" style="margin-top:10px">
-            <input type="search" id="inp-model-query" class="input input-lg" style="flex:1" data-i18n-placeholder="disc.search_placeholder" placeholder="Wpisz hasło PL/EN lub zostaw PUSTE dla Globalnego TOP Wszech Czasów! [Ctrl+K]…" value="" />
-            <select id="sel-model-platform" class="input" style="width:215px">
+          <form id="form-model-search" class="search-hero-bar">
+            <input type="search" id="inp-model-query" class="input input-lg" style="flex:1" data-i18n-placeholder="disc.search_placeholder" placeholder="Search 3D models or leave empty for Global TOP [Ctrl+K]…" value="" />
+            <select id="sel-model-platform" class="input" style="width:205px">
               <option value="all" data-i18n="disc.plat_all">Wszystkie 6 baz (120+/str.)</option>
               <option value="makerworld" data-i18n="disc.plat_mw">🟢 MakerWorld (profile .3mf)</option>
               <option value="printables" data-i18n="disc.plat_pr">🟠 Printables (.3mf / .stl / .step)</option>
@@ -354,49 +338,64 @@
             <button type="submit" class="btn btn-primary" data-i18n="disc.search_btn">🔍 Szukaj / Pokaż TOP</button>
           </form>
 
-          <!-- Primary Quick Filter & 28-Sort Bar -->
-          <div class="search-filters-pro-bar">
-            <label class="filter-inline-lbl">
-              <span data-i18n="disc.sort_lbl">Sortuj (28):</span>
-              <select id="sel-model-sort" class="input select-sm js-sort-28-select">
-                <option value="smart" data-i18n="disc.sort_smart">🧠 AI Smart Ranking</option>
-              </select>
-            </label>
-
-            <label class="filter-toggle-pill">
-              <input type="checkbox" id="chk-filter-only-3mf" />
-              <span data-i18n="disc.flt_3mf">📦 Tylko .3mf</span>
-            </label>
-
-            <label class="filter-toggle-pill">
-              <input type="checkbox" id="chk-filter-my-spools" />
-              <span data-i18n="disc.flt_my_spools">🎯 Z moich szpul</span>
-            </label>
-
-            <label class="filter-toggle-pill">
-              <input type="checkbox" id="chk-filter-ams-palette" />
-              <span data-i18n="disc.flt_ams_palette">🎨 Paleta AMS</span>
-            </label>
-
-            <button type="button" id="btn-filter-spool-end" class="chip-btn" data-i18n-title="disc.flt_spool_end_tip" title="Spool Killer: modele idealne na końcówkę szpuli">
-              <span data-i18n="disc.flt_spool_end">♻️ Spool Killer</span>
-            </button>
-
-            <label class="filter-toggle-pill">
-              <input type="checkbox" id="chk-filter-bilingual" checked />
-              <span data-i18n="disc.flt_bilingual">🌐 PL + EN</span>
-            </label>
-
-            <!-- Finish-By Clock Quick Pills -->
-            <div class="filter-inline-lbl" style="gap:5px">
-              <span data-i18n="disc.finish_by_lbl">⏰ Skończ przed:</span>
-              <input type="time" id="inp-filter-finish-by" class="input select-sm" style="width:98px" />
-              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="+45" data-i18n="disc.fin_45m">Za 45m</button>
-              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="+120" data-i18n="disc.fin_2h">Za 2h</button>
-              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="22:00">22:00</button>
-              <button type="button" class="chip-btn js-finish-preset" data-finish-preset="07:00">07:00</button>
+          <details class="search-opts-fold" id="search-opts-fold">
+            <summary class="search-opts-summary" data-i18n="disc.filters_toggle">⚙️ Sources, Sort &amp; Quick Filters</summary>
+            <!-- 6 Live Engines Multi-Select + Bookmarks Source Pills -->
+            <div id="model-sources-bar" class="sources-pill-bar" style="margin-top:8px">
+              <button type="button" class="source-engine-pill active" data-src-plat="all"><span data-i18n="disc.src_all">Wszystkie 6 baz (120+/str.)</span></button>
+              <button type="button" class="source-engine-pill" data-src-plat="makerworld">🟢 MakerWorld</button>
+              <button type="button" class="source-engine-pill" data-src-plat="printables">🟠 Printables</button>
+              <button type="button" class="source-engine-pill" data-src-plat="thangs">🔵 Thangs 3D</button>
+              <button type="button" class="source-engine-pill" data-src-plat="myminifactory">🟣 MyMiniFactory</button>
+              <button type="button" class="source-engine-pill" data-src-plat="github">🐙 GitHub &amp; NASA 3D</button>
+              <button type="button" class="source-engine-pill" data-src-plat="smithsonian">🏛️ Smithsonian CC0</button>
+              <button type="button" class="source-engine-pill bookmark-src-pill" data-src-plat="bookmarks"><span data-i18n="disc.src_bookmarks">⭐ Zapisane zakładki</span> (<span id="bookmarks-pill-count">0</span>)</button>
             </div>
-          </div>
+
+            <!-- Primary Quick Filter & 28-Sort Bar -->
+            <div class="search-filters-pro-bar">
+              <label class="filter-inline-lbl">
+                <span data-i18n="disc.sort_lbl">Sortuj (28):</span>
+                <select id="sel-model-sort" class="input select-sm js-sort-28-select">
+                  <option value="smart" data-i18n="disc.sort_smart">🧠 AI Smart Ranking</option>
+                </select>
+              </label>
+
+              <label class="filter-toggle-pill">
+                <input type="checkbox" id="chk-filter-only-3mf" />
+                <span data-i18n="disc.flt_3mf">📦 Tylko .3mf</span>
+              </label>
+
+              <label class="filter-toggle-pill">
+                <input type="checkbox" id="chk-filter-my-spools" />
+                <span data-i18n="disc.flt_my_spools">🎯 Z moich szpul</span>
+              </label>
+
+              <label class="filter-toggle-pill">
+                <input type="checkbox" id="chk-filter-ams-palette" />
+                <span data-i18n="disc.flt_ams_palette">🎨 Paleta AMS</span>
+              </label>
+
+              <button type="button" id="btn-filter-spool-end" class="chip-btn" data-i18n-title="disc.flt_spool_end_tip" title="Spool Killer: modele idealne na końcówkę szpuli">
+                <span data-i18n="disc.flt_spool_end">♻️ Spool Killer</span>
+              </button>
+
+              <label class="filter-toggle-pill">
+                <input type="checkbox" id="chk-filter-bilingual" checked />
+                <span data-i18n="disc.flt_bilingual">🌐 PL + EN</span>
+              </label>
+
+              <!-- Finish-By Clock Quick Pills -->
+              <div class="filter-inline-lbl" style="gap:5px">
+                <span data-i18n="disc.finish_by_lbl">⏰ Skończ przed:</span>
+                <input type="time" id="inp-filter-finish-by" class="input select-sm" style="width:98px" />
+                <button type="button" class="chip-btn js-finish-preset" data-finish-preset="+45" data-i18n="disc.fin_45m">Za 45m</button>
+                <button type="button" class="chip-btn js-finish-preset" data-finish-preset="+120" data-i18n="disc.fin_2h">Za 2h</button>
+                <button type="button" class="chip-btn js-finish-preset" data-finish-preset="22:00">22:00</button>
+                <button type="button" class="chip-btn js-finish-preset" data-finish-preset="07:00">07:00</button>
+              </div>
+            </div>
+          </details>
 
           <!-- Collapsible 24 PRO Filters Panel with Counter Badge & Clear -->
           <details id="pro-filters-panel" class="adv-settings-box pro-filters-details">
@@ -885,25 +884,38 @@
       <!-- TAB 4: SPOOLS, QR/NFC & DRYING -->
       <section id="tab-spools" class="tab-pane">
         <div class="section-toolbar">
-          <div>
-            <h2 data-i18n="spools.title">Magazyn szpul, etykiety QR / tagi NFC i dziennik suszenia</h2>
-            <p class="muted-line" data-i18n="spools.sub">Wydrukuj naklejki QR lub zapisz linki na tagach NFC (NTAG213/215) — po przyłożeniu telefonu od razu wyskoczy okno danej szpuli!</p>
+          <div class="subtab-pills" id="spools-subtabs" role="tablist">
+            <button type="button" class="subtab-pill active" data-spools-sub="inventory" onclick="setPcSpoolsSub('inventory')">
+              <span>🧵</span> <span data-i18n="spools.sub_inventory">Spool Inventory</span>
+            </button>
+            <button type="button" class="subtab-pill" data-spools-sub="shopping" onclick="setPcSpoolsSub('shopping')">
+              <span>🛒</span> <span data-i18n="spools.sub_shopping">Shopping List</span> <span id="spools-shop-sub-cnt" class="tab-count hidden">0</span>
+            </button>
           </div>
           <div class="btn-row wrap">
+            <details class="ui-menu-pop spools-tools-menu" id="spools-tools-menu">
+              <summary class="btn btn-secondary" data-i18n="spools.tools_btn">🧰 Tools ▾</summary>
+              <div class="ui-menu-panel">
+                <button type="button" id="btn-open-preflight" class="ui-menu-item" data-i18n="preflight.open_btn">✈️ Pre-Flight .3mf</button>
+                <button type="button" id="btn-open-spoolman-import" class="ui-menu-item" data-i18n="spoolman.import_btn">📥 Import Spoolman</button>
+                <button type="button" id="btn-export-spools-csv" class="ui-menu-item" data-i18n="spools.export_csv">📄 Export CSV</button>
+                <a href="/spools/labels" target="_blank" class="ui-menu-item" style="text-decoration:none" data-i18n="spools.print_labels">🏷️ Print QR Labels / NFC</a>
+              </div>
+            </details>
             <button type="button" id="btn-scan-spool-label" class="btn btn-secondary" data-i18n="spools.scan_label_btn">📷 Scan Spool Label (AI)</button>
-            <button type="button" id="btn-open-preflight" class="btn btn-secondary" data-i18n="preflight.open_btn">✈️ Pre-Flight .3mf</button>
-            <button type="button" id="btn-open-spoolman-import" class="btn btn-secondary" data-i18n="spoolman.import_btn">📥 Import Spoolman</button>
-            <button type="button" id="btn-export-spools-csv" class="btn btn-secondary" data-i18n="spools.export_csv">📄 Export CSV</button>
-            <a href="/spools/labels" target="_blank" class="btn btn-secondary" style="text-decoration:none" data-i18n="spools.print_labels">🏷️ Print QR Labels / NFC</a>
             <button id="btn-add-spool" class="btn btn-primary" data-i18n="spools.add_btn">+ Add New Spool</button>
           </div>
           <input type="file" id="inp-spool-label-file" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden" />
         </div>
         <div id="spools-csv-banner" class="csv-saved-banner hidden"></div>
-        <div id="spools-shopping-list-card" class="card shopping-list-card hidden"></div>
-        <div id="my-shopping-list-card" class="card shopping-list-card"></div>
-        <div id="spools-toolbar" class="filters-bar spools-toolbar"></div>
-        <div id="spools-grid" class="spools-grid"></div>
+        <div id="spools-pane-shopping" class="hidden">
+          <div id="my-shopping-list-card" class="card shopping-list-card hidden"></div>
+          <div id="spools-shopping-list-card" class="card shopping-list-card hidden"></div>
+        </div>
+        <div id="spools-pane-inventory">
+          <div id="spools-toolbar" class="filters-bar spools-toolbar"></div>
+          <div id="spools-grid" class="spools-grid"></div>
+        </div>
       </section>
 
       <!-- TAB 5: PRINT HISTORY & QUOTES -->
@@ -999,6 +1011,14 @@
 
       <!-- TAB 7: GAMIFICATION SWITCH, BACKUP CENTER, APK / EXE, STUDIO SYNC, AI GUARD, SMART PLUG & CLOUD SETTINGS -->
       <section id="tab-settings" class="tab-pane">
+        <div class="subtab-pills settings-cat-bar" id="settings-cat-bar" role="tablist">
+          <button type="button" class="subtab-pill active" data-set-filter="all" onclick="setPcSettingsCat('all')" data-i18n="set.cat_all">All</button>
+          <button type="button" class="subtab-pill" data-set-filter="printers" onclick="setPcSettingsCat('printers')" data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</button>
+          <button type="button" class="subtab-pill" data-set-filter="backups" onclick="setPcSettingsCat('backups')" data-i18n="set.cat_backups">💾 Backups &amp; Updates</button>
+          <button type="button" class="subtab-pill" data-set-filter="slicers" onclick="setPcSettingsCat('slicers')" data-i18n="set.cat_slicers">🎨 Slicers &amp; Phone</button>
+          <button type="button" class="subtab-pill" data-set-filter="ai" onclick="setPcSettingsCat('ai')" data-i18n="set.cat_ai">🤖 AI &amp; Smart Plug</button>
+          <button type="button" class="subtab-pill" data-set-filter="workshop" onclick="setPcSettingsCat('workshop')" data-i18n="set.cat_workshop">🔔 Alerts &amp; RPG</button>
+        </div>
         <div class="settings-grid">
           <!-- GAMIFICATION MASTER SWITCH & SMART REORDER LEAD DAYS -->
           <div class="card highlight-card" id="gamification-reorder-card" style="grid-column: 1 / -1">
@@ -1130,7 +1150,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.14 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.15 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

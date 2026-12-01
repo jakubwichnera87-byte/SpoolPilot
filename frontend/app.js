@@ -1569,7 +1569,27 @@ function renderDryingBanner(alerts, dueMaintCount) {
     `);
   });
   banner.classList.toggle("hidden", !rows.length);
-  banner.innerHTML = rows.join("");
+  if (rows.length > 1) {
+    const pl = isPlLang();
+    const dryCnt = (alerts || []).length;
+    const summaryParts = [];
+    if (dryCnt > 0) summaryParts.push(pl ? `💧 ${dryCnt} szpul wymaga suszenia` : `💧 ${dryCnt} spools need drying`);
+    if (dueMaintCount > 0) summaryParts.push(pl ? `🛠️ ${dueMaintCount} zadań serwisowych` : `🛠️ ${dueMaintCount} service tasks due`);
+    const names = (alerts || []).slice(0, 3).map((sp) => `${sp.material} ${sp.color_name}`).join(", ");
+    banner.innerHTML = `
+      <details class="drying-fold">
+        <summary class="drying-fold-summary">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">
+            <strong>${esc(summaryParts.join(" • "))}</strong>
+            ${names ? `<span class="muted-line" style="margin:0">${esc(names)}${dryCnt > 3 ? "…" : ""}</span>` : ""}
+          </div>
+          <span class="btn btn-secondary btn-sm">${pl ? "Pokaż / Susz ▾" : "Show / Dry ▾"}</span>
+        </summary>
+        <div class="drying-fold-body">${rows.join("")}</div>
+      </details>`;
+  } else {
+    banner.innerHTML = rows.join("");
+  }
 }
 
 function trSlotTitle(raw) {
@@ -2522,6 +2542,8 @@ async function renderMyShoppingList() {
       </div>
     </details>
     ${done.length ? `<details style="margin-top:6px"><summary class="muted-line" style="cursor:pointer">✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary><div class="shopping-list-grid">${done.map(row).join("")}</div></details>` : ""}`;
+  card.classList.remove("hidden");
+  if (typeof updatePcShoppingSubBadge === "function") updatePcShoppingSubBadge();
   shopCatalogChanged("brand");
   if (keep.mat && [...$("#shop-add-material").options].some((o) => o.value === keep.mat)) {
     $("#shop-add-material").value = keep.mat;
@@ -2908,19 +2930,74 @@ function renderSpoolsInventory(allSpools) {
               ? `<button class="btn btn-secondary btn-sm" onclick="stopSpoolDryer(${sp.id}, true)">${esc(_t("dry.stop_btn", "Stop & Complete"))}</button>`
               : `<button class="btn ${mState === "wet" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="openDryModal(${sp.id})">${esc(_t("spools.dry_btn"))}</button>`}
           </div>
-          <div class="btn-row wrap">
-            <button class="btn btn-secondary btn-sm" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
+          <div class="btn-row spool-card-footer">
             <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
-            <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj nową, pełną szpulę z tymi samymi ustawieniami" : "Add a new full spool with the same settings"}" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Same again"}</button>
-            <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj ten filament do listy zakupów" : "Add this filament to the shopping list"}" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy" : "To list"}</button>
-            <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
-            <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
+            <details class="ui-menu-pop card-more-menu" style="margin-left:auto">
+              <summary class="btn btn-ghost btn-sm" title="${pl ? "Więcej akcji" : "More actions"}">⋯</summary>
+              <div class="ui-menu-panel">
+                <button class="ui-menu-item" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
+                <button class="ui-menu-item" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy zakupów" : "To shopping list"}</button>
+                <button class="ui-menu-item" onclick="duplicateSpool(${sp.id})">➕ ${pl ? "Kup taką samą" : "Same again"}</button>
+                <button class="ui-menu-item" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
+                <button class="ui-menu-item danger" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
+              </div>
+            </details>
           </div>
         </div>`;
     })
     .join("");
 }
+
+function updatePcShoppingSubBadge() {
+  const badge = document.getElementById("spools-shop-sub-cnt");
+  if (!badge) return;
+  const openManual = (state.shopping?.items || []).filter((x) => !x.bought).length;
+  const urgentAuto = (state.dashboard?.filament_shopping_list?.items || []).length;
+  const total = openManual + urgentAuto;
+  badge.textContent = String(total);
+  badge.classList.toggle("hidden", total <= 0);
+}
+
+window.setPcSpoolsSub = (sub) => {
+  const target = sub === "shopping" ? "shopping" : "inventory";
+  state._spoolsSub = target;
+  document.querySelectorAll("#spools-subtabs [data-spools-sub]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.spoolsSub === target);
+  });
+  document.getElementById("spools-pane-inventory")?.classList.toggle("hidden", target !== "inventory");
+  document.getElementById("spools-pane-shopping")?.classList.toggle("hidden", target !== "shopping");
+  if (target === "shopping") {
+    loadShoppingList();
+  }
+};
+
+window.setPcSettingsCat = (cat) => {
+  const target = String(cat || "all");
+  document.querySelectorAll("#settings-cat-bar [data-set-filter]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.setFilter === target);
+  });
+  const resolveCat = (card) => {
+    if (card.id === "gamification-reorder-card" || card.querySelector("#form-notifications")) return "workshop";
+    if (card.querySelector("#btn-backup-run-now") || card.querySelector("#sel-update-channel")) return "backups";
+    if (card.querySelector("#apk-qr-img") || card.querySelector("#btn-export-all-slicers-set")) return "slicers";
+    if (card.querySelector("#form-ai-guard") || card.querySelector("#form-smart-plug")) return "ai";
+    if (card.id === "card-bambu-cloud" || card.querySelector("#btn-add-printer-fleet")) return "printers";
+    return "all";
+  };
+  document.querySelectorAll("#tab-settings .settings-grid > .card").forEach((card) => {
+    const c = resolveCat(card);
+    card.classList.toggle("hidden", target !== "all" && c !== target);
+  });
+};
+
+document.addEventListener("click", (ev) => {
+  document.querySelectorAll("details.ui-menu-pop[open]").forEach((det) => {
+    if (!det.contains(ev.target) || ev.target.closest(".ui-menu-item")) {
+      det.open = false;
+    }
+  });
+});
 
 /* TAB 2: 6-ENGINE PRO 3D META-SEARCH, BOOKMARKS, LIVE CONTESTS, CHALLENGES & IDEA GENERATOR */
 function getPlatformBadgeHtml(it) {
@@ -7414,12 +7491,16 @@ document.addEventListener("DOMContentLoaded", () => {
       "#client-orders-list",
       "#analytics-waste-strip",
       "#analytics-shopping-list-card",
+      "#my-shopping-list-card",
       "#studio-projects-grid",
       "#print-queue-list",
     ].forEach((sel) => {
       const el = $(sel);
       if (el) el.innerHTML = "";
     });
+    if (state.shopping) {
+      renderMyShoppingList();
+    }
     [
       "#maint-total-hours-badge",
       "#analytics-summary-line",
@@ -8960,7 +9041,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.14";
+    const curVer = info?.current_version || "8.3.15";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

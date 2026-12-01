@@ -3320,3 +3320,177 @@ body.gamification-off [data-lane-id="xp_quests"] {
   line-height: 1.4;
 }
 
+/* --- v8.3.15 Clean UI Declutter: Compact Topbar, Popover Menus, Sub-Tabs & Collapsible Strips --- */
+.topbar {
+  padding: 10px 0;
+  margin-bottom: 14px;
+  gap: 10px;
+}
+.logo-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.brand-title {
+  font-size: 1rem;
+  gap: 6px;
+}
+.nav-tabs {
+  padding: 4px;
+  gap: 3px;
+}
+.nav-tab {
+  padding: 6px 10px;
+  font-size: 0.81rem;
+}
+.status-pills {
+  gap: 6px;
+}
+.status-pill {
+  padding: 5px 9px;
+  font-size: 0.76rem;
+}
+.kpi-grid {
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.kpi-card {
+  padding: 13px 16px;
+}
+.kpi-value {
+  font-size: 1.45rem;
+}
+
+.ui-menu-pop {
+  position: relative;
+  display: inline-block;
+}
+.ui-menu-pop > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.ui-menu-pop > summary::-webkit-details-marker {
+  display: none;
+}
+.ui-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 195px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+.ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 0.81rem;
+  font-weight: 600;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.ui-menu-item:hover {
+  background: var(--bg-elev);
+}
+.ui-menu-item.danger {
+  color: #f87171;
+}
+.ui-menu-item.danger:hover {
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.subtab-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 4px;
+  flex-wrap: wrap;
+}
+.subtab-pill {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 7px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.subtab-pill:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.subtab-pill.active {
+  background: var(--accent);
+  color: #fff;
+}
+.settings-cat-bar {
+  margin-bottom: 14px;
+  width: 100%;
+}
+
+.drying-fold > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.drying-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.drying-fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.drying-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(245, 158, 11, 0.25);
+}
+
+.search-opts-fold {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.search-opts-summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  user-select: none;
+}
+.search-opts-summary:hover {
+  color: var(--text);
+}
+
+.spool-card-footer {
+  align-items: center;
+  margin-top: 2px;
+}
+
+
