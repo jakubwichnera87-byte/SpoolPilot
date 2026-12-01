@@ -1491,7 +1491,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.22";
+            return "8.3.23";
         }
 
         @JavascriptInterface
@@ -1711,6 +1711,15 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         conn.setConnectTimeout(isLan ? 3000 : 10000);
                         conn.setReadTimeout(isLan ? 30000 : 45000);
                         conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                        if (isLocalOrVpn) {
+                            try {
+                                JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
+                                String pairTok = stJson.optString("pc_pair_token", "").trim();
+                                if (!pairTok.isEmpty()) {
+                                    conn.setRequestProperty("Authorization", "Bearer " + pairTok);
+                                }
+                            } catch (Exception ignored) {}
+                        }
 
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {

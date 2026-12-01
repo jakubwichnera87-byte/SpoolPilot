@@ -77,6 +77,8 @@ public class PrintProgressService extends Service {
     private volatile double bedTemp = 0.0;
     private volatile double bedTargetCooldownC = 35.0;
     private volatile boolean bedCooldownArmed = false;
+    private volatile boolean plateCleared = false;
+    private volatile boolean inForeground = false;
 
     // Stale-data watchdog: the printer can disappear after a print (smart plug auto-off, sleep, Wi-Fi drop, or a
     // cloud MQTT session that stays connected with no printer messages). Without fresh data the last state
@@ -158,12 +160,14 @@ public class PrintProgressService extends Service {
                 return;
             }
             svc.stopMqttLoop();
-            try { svc.stopForeground(true); } catch (Exception ignored) {}
+            svc.detachForeground(true);
             try {
                 NotificationManager nm = (NotificationManager) svc.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm != null) nm.cancel(NOTIF_PROGRESS_ID);
             } catch (Exception ignored) {}
             try { svc.stopSelf(); } catch (Exception ignored) {}
+        } else if (!svc.inForeground && !svc.printerDataStale) {
+            svc.promoteForeground(svc.buildProgressNotification());
         }
     }
 
@@ -193,7 +197,7 @@ public class PrintProgressService extends Service {
         if (svc != null) {
             svc.previewForced = false;
             svc.bedCooldownArmed = false;
-            try { svc.stopForeground(true); } catch (Exception ignored) {}
+            svc.detachForeground(true);
             if (uiListener == null) {
                 if (isBgWatchEnabled(svc)) {
                     svc.enterIdleWatch();
@@ -243,7 +247,13 @@ public class PrintProgressService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private void detachForeground(boolean removeNotification) {
+        inForeground = false;
+        try { stopForeground(removeNotification); } catch (Exception ignored) {}
+    }
+
     private void applyClearFinishedInternal() {
+        plateCleared = true;
         gcodeState = "IDLE";
         lastState = "IDLE";
         jobName = "";
@@ -258,13 +268,14 @@ public class PrintProgressService extends Service {
             enterIdleWatch();
         } else if (uiListener == null) {
             stopMqttLoop();
-            try { stopForeground(true); } catch (Exception ignored) {}
+            detachForeground(true);
             cancelProgressNotif();
             try { stopSelf(); } catch (Exception ignored) {}
         } else if (lockBarSuppressed) {
-            try { stopForeground(true); } catch (Exception ignored) {}
+            detachForeground(true);
             cancelProgressNotif();
         } else {
+            detachForeground(false);
             refreshLockScreenNotification(true);
         }
     }
@@ -312,7 +323,7 @@ public class PrintProgressService extends Service {
         if (isActivePrint && silentMs > STALE_ACTIVE_WARN_MS && !printerDataStale) {
             printerDataStale = true;
             // A foreground-service notification can't be swiped away: detach it (keep it visible) first.
-            try { stopForeground(false); } catch (Exception ignored) {}
+            detachForeground(false);
             refreshLockScreenNotification(true); // becomes swipeable + "no data since HH:mm"
         }
     }
@@ -323,14 +334,14 @@ public class PrintProgressService extends Service {
             enterIdleWatch();
         } else if (uiListener == null) {
             stopMqttLoop();
-            try { stopForeground(true); } catch (Exception ignored) {}
+            detachForeground(true);
             cancelProgressNotif();
             try { stopSelf(); } catch (Exception ignored) {}
         } else if (lockBarSuppressed) {
-            try { stopForeground(true); } catch (Exception ignored) {}
+            detachForeground(true);
             cancelProgressNotif();
         } else {
-            try { stopForeground(false); } catch (Exception ignored) {}
+            detachForeground(false);
             refreshLockScreenNotification(true);
         }
     }
@@ -397,14 +408,14 @@ public class PrintProgressService extends Service {
 
         if (!isBambuConfigured(this)) {
             stopMqttLoop();
-            try { stopForeground(true); } catch (Exception ignored) {}
+            detachForeground(true);
             cancelProgressNotif();
             try { stopSelf(); } catch (Exception ignored) {}
             return START_NOT_STICKY;
         }
 
         if (lockBarSuppressed && !previewForced && !idleWatching) {
-            try { stopForeground(true); } catch (Exception ignored) {}
+            detachForeground(true);
             cancelProgressNotif();
         }
 
@@ -436,6 +447,7 @@ public class PrintProgressService extends Service {
         watchdogHandler.removeCallbacks(staleWatchdog);
         unregisterNetworkHandoff();
         stopMqttLoop();
+        inForeground = false;
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -452,6 +464,7 @@ public class PrintProgressService extends Service {
             } else {
                 startForeground(NOTIF_PROGRESS_ID, notif);
             }
+            inForeground = true;
         } catch (Exception ignored) {}
     }
 
@@ -575,7 +588,7 @@ public class PrintProgressService extends Service {
                     serial = "";
                     running = false;
                     if (!previewForced) {
-                        try { stopForeground(true); } catch (Exception ignored) {}
+                        detachForeground(true);
                         cancelProgressNotif();
                         try { stopSelf(); } catch (Exception ignored) {}
                     }
@@ -598,6 +611,12 @@ public class PrintProgressService extends Service {
                     nozzleTemp = 0.0;
                     bedTemp = 0.0;
                     bedCooldownArmed = false;
+                    plateCleared = false;
+                    lastPrinterDataMs = 0L;
+                    finishSeenMs = 0L;
+                    printerDataStale = false;
+                    ccSched = null;
+                    ccLoadedMs = 0L;
                     persistSnapshotAndUpdateWidget();
                 }
 
@@ -791,15 +810,30 @@ public class PrintProgressService extends Service {
             }
             if (pr.has("nozzle_temper")) { nozzleTemp = pr.optDouble("nozzle_temper", nozzleTemp); changed = true; }
             if (pr.has("bed_temper")) { bedTemp = pr.optDouble("bed_temper", bedTemp); changed = true; }
-            if (pr.has("mc_percent")) { pct = pr.optInt("mc_percent", pct); changed = true; }
-            if (pr.has("mc_remaining_time")) { etaMin = pr.optInt("mc_remaining_time", etaMin); changed = true; }
-            if (pr.has("layer_num")) { layer = pr.optInt("layer_num", layer); changed = true; }
-            if (pr.optInt("total_layer_num", 0) > 0) { totLayers = pr.optInt("total_layer_num", totLayers); changed = true; }
-            if (!pr.optString("subtask_name", "").isEmpty()) { jobName = pr.optString("subtask_name"); changed = true; }
+
+            String rawState = pr.has("gcode_state") ? pr.optString("gcode_state", "").toUpperCase(Locale.ROOT) : "";
+            boolean isClearedFinish = plateCleared && ("FINISH".equals(rawState) || (rawState.isEmpty() && "IDLE".equals(gcodeState)));
+            if (!isClearedFinish) {
+                if (pr.has("mc_percent")) { pct = pr.optInt("mc_percent", pct); changed = true; }
+                if (pr.has("mc_remaining_time")) { etaMin = pr.optInt("mc_remaining_time", etaMin); changed = true; }
+                if (pr.has("layer_num")) { layer = pr.optInt("layer_num", layer); changed = true; }
+                if (pr.optInt("total_layer_num", 0) > 0) { totLayers = pr.optInt("total_layer_num", totLayers); changed = true; }
+                if (!pr.optString("subtask_name", "").isEmpty()) { jobName = pr.optString("subtask_name"); changed = true; }
+            }
 
             if (pr.has("gcode_state")) {
-                String ns = pr.optString("gcode_state", gcodeState).toUpperCase(Locale.ROOT);
+                String ns = rawState.isEmpty() ? gcodeState : rawState;
                 if (!ns.isEmpty()) {
+                    if (plateCleared && "FINISH".equals(ns)) {
+                        ns = "IDLE";
+                        pct = 0;
+                        layer = 0;
+                        totLayers = 0;
+                        etaMin = 0;
+                        jobName = "";
+                    } else if ("RUNNING".equals(ns) || "PREPARE".equals(ns) || "PAUSE".equals(ns)) {
+                        plateCleared = false;
+                    }
                     if (!ns.equals(lastState)) {
                         stateJustChanged = true;
                     }
@@ -813,7 +847,7 @@ public class PrintProgressService extends Service {
                             lockBarSuppressed = false;
                             idleWatching = false;
                             promoteForeground(buildProgressNotification());
-                        } else if (idleWatching && !lockBarSuppressed) {
+                        } else if ((idleWatching || !inForeground) && !lockBarSuppressed) {
                             idleWatching = false;
                             promoteForeground(buildProgressNotification());
                         }
@@ -840,6 +874,9 @@ public class PrintProgressService extends Service {
                                 ? ("Sprawdź drukarkę " + printerName + " (" + jobName + ").")
                                 : ("Check printer " + printerName + " (" + jobName + ").")
                         );
+                    } else if (wasActivePrint && "IDLE".equals(ns)) {
+                        etaMin = 0;
+                        bedCooldownArmed = false;
                     }
                     lastState = ns;
                     changed = true;
@@ -882,7 +919,7 @@ public class PrintProgressService extends Service {
                     enterIdleWatch();
                 } else if (uiListener == null) {
                     stopMqttLoop();
-                    stopForeground(true);
+                    detachForeground(true);
                     cancelProgressNotif();
                     stopSelf();
                 } else {
@@ -898,7 +935,7 @@ public class PrintProgressService extends Service {
                     enterIdleWatch();
                 } else if (uiListener == null) {
                     stopMqttLoop();
-                    stopForeground(true);
+                    detachForeground(true);
                     cancelProgressNotif();
                     stopSelf();
                 } else {
@@ -965,7 +1002,8 @@ public class PrintProgressService extends Service {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject c = arr.optJSONObject(i);
                 if (c == null) continue;
-                if (c.optInt("layer", 0) < layer || c.optInt("remaining_min", 0) >= etaMin) continue;
+                int cLayer = c.optInt("layer", 0);
+                if (cLayer < layer || (cLayer == layer && c.optInt("remaining_min", 0) >= etaMin)) continue;
                 left++;
                 if (next == null) next = c;
             }

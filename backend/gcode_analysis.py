@@ -365,9 +365,13 @@ def slot_grams_from_analysis(
     """Grams per 3MF filament slot (1-based): slicer weight x share of that filament's G-code millimetres actually
     run (up to `stop_layer`, without skipped objects). Never more than the slicer weight."""
     out: dict[int, float] = {}
+    all_tools = analysis.tools()
     for sid, used_g in slot_used_g.items():
         tool = int(sid) - 1
         tot = analysis.tool_total_mm(tool)
+        if tot <= 0 and len(slot_used_g) == 1 and all_tools == [0]:
+            tool = 0
+            tot = analysis.tool_total_mm(0)
         if tot <= 0:
             out[int(sid)] = round(float(used_g), 2) if stop_layer is None and not skipped else 0.0
             continue

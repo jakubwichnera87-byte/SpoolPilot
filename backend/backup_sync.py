@@ -1106,14 +1106,11 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
         if printers_in:
             conn.execute("DELETE FROM slot_assignments")
             conn.execute("DELETE FROM printers")
-            has_active = False
+            valid_printers = [p for p in printers_in if isinstance(p, dict)]
+            active_idx = next((i for i, p in enumerate(valid_printers) if p.get("is_active")), 0)
             used_serials: set[str] = set()
-            for idx, p in enumerate(printers_in):
-                if not isinstance(p, dict):
-                    continue
-                is_act = 1 if (p.get("is_active") or (idx == 0 and not has_active)) else 0
-                if is_act:
-                    has_active = True
+            for idx, p in enumerate(valid_printers):
+                is_act = 1 if idx == active_idx else 0
                 drv = str(p.get("driver_type") or "bambu").strip().lower()
                 raw_sn = str(p.get("serial_number") or "").strip()
                 if not raw_sn or raw_sn in used_serials:
@@ -1122,14 +1119,17 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     while raw_sn in used_serials:
                         raw_sn = f"{raw_sn}_{len(used_serials) + 1}"
                 used_serials.add(raw_sn)
+                pid_val = int(p["id"]) if p.get("id") else None
                 conn.execute(
                     """
                     INSERT INTO printers (
-                        name, serial_number, ip_address, access_code, model, brand, driver_type, port, api_key, camera_url,
-                        bed_x, bed_y, bed_z, avg_watts, mounted_spool_id, ams_type, ams_count, ht_count, is_active, print_hours_offset
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        id, name, serial_number, ip_address, access_code, model, brand, driver_type, port, api_key, camera_url,
+                        bed_x, bed_y, bed_z, avg_watts, mounted_spool_id, ams_type, ams_count, ht_count, is_active,
+                        print_hours_offset, runtime_seconds
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        pid_val,
                         str(p.get("name") or p.get("model") or f"Printer {idx + 1}"),
                         raw_sn,
                         str(p.get("ip_address") or ""),
@@ -1150,6 +1150,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         int(p.get("ht_count") or p.get("ams_ht_count") or 0),
                         is_act,
                         float(p.get("print_hours_offset") or 0.0),
+                        int(p.get("runtime_seconds") or 0),
                     ),
                 )
                 imported_printers += 1
@@ -1163,6 +1164,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             except Exception:
                 pass
             conn.execute("DELETE FROM spools")
+            pending_slot_assigns: list[tuple[int, int, int, int]] = []
             for sp in spools_in:
                 if not isinstance(sp, dict):
                     continue
@@ -1179,14 +1181,19 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     wu = max(0.0, lw - raw_rem) if math.isfinite(raw_rem) else 0.0
                 else:
                     wu = 0.0
-                conn.execute(
+                dry_obj = sp.get("drying") if isinstance(sp.get("drying"), dict) else {}
+                last_dried = sp.get("last_dried_at") or dry_obj.get("last_dried_at")
+                last_dried_h = sp.get("last_dried_hours") if sp.get("last_dried_hours") is not None else dry_obj.get("last_dried_hours")
+                last_dried_t = sp.get("last_dried_temp") if sp.get("last_dried_temp") is not None else dry_obj.get("last_dried_temp")
+                dry_int_days = sp.get("dry_interval_days") if sp.get("dry_interval_days") is not None else dry_obj.get("dry_interval_days")
+                cur_sp = conn.execute(
                     """
                     INSERT INTO spools (
                         id, brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
                         cost_per_kg, is_rfid, tag_uid, tray_uuid, client_uuid, ean_barcode, is_refill,
                         nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
-                        notes, archived, last_dried_at, cloud_spool_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        notes, archived, last_dried_at, last_dried_hours, last_dried_temp, dry_interval_days, cloud_spool_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         int(sp["id"]) if sp.get("id") else None,
@@ -1212,14 +1219,44 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         float(sp["diameter_mm"]) if sp.get("diameter_mm") is not None else None,
                         str(sp.get("notes") or ""),
                         1 if sp.get("archived") else 0,
-                        sp.get("last_dried_at"),
+                        last_dried,
+                        float(last_dried_h) if last_dried_h is not None else None,
+                        int(last_dried_t) if last_dried_t is not None else None,
+                        int(dry_int_days) if dry_int_days is not None else None,
                         int(sp["cloud_spool_id"]) if sp.get("cloud_spool_id") else None,
                     ),
                 )
+                real_sid = int(sp["id"]) if sp.get("id") else int(cur_sp.lastrowid or 0)
+                if real_sid > 0 and isinstance(sp.get("assigned_slots"), list):
+                    for asl in sp["assigned_slots"]:
+                        if isinstance(asl, dict) and asl.get("printer_id") is not None:
+                            pending_slot_assigns.append(
+                                (int(asl["printer_id"]), int(asl.get("ams_id") or 0), int(asl.get("slot_id") or 0), real_sid)
+                            )
                 imported_spools += 1
+
+            # Restore slot assignments from spool assigned_slots or top-level slots list
+            if not pending_slot_assigns and isinstance(parsed.get("slots"), list):
+                cur_ap = conn.execute("SELECT id FROM printers WHERE is_active = 1 LIMIT 1").fetchone()
+                act_pid = int(cur_ap[0]) if cur_ap else None
+                if act_pid is not None:
+                    for sl in parsed["slots"]:
+                        if isinstance(sl, dict) and sl.get("spool_id"):
+                            pending_slot_assigns.append(
+                                (int(sl.get("printer_id") or act_pid), int(sl.get("ams_id") or 0), int(sl.get("slot_id") or 0), int(sl["spool_id"]))
+                            )
+            for pid_a, ams_a, slot_a, sid_a in pending_slot_assigns:
+                try:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, ?, ?, ?)",
+                        (pid_a, ams_a, slot_a, sid_a),
+                    )
+                except Exception:
+                    pass
 
         if prints_in:
             conn.execute("DELETE FROM prints")
+            existing_spool_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
             for pr in prints_in:
                 if not isinstance(pr, dict):
                     continue
@@ -1232,15 +1269,15 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 sb_raw = pr.get("slot_breakdown_json")
                 if sb_raw is None and isinstance(pr.get("slot_breakdown"), list):
                     sb_raw = json.dumps(pr["slot_breakdown"], ensure_ascii=False)
-                conn.execute(
+                cur_pr = conn.execute(
                     """
                     INSERT INTO prints (
                         printer_id, cloud_task_id, subtask_id, title, status, source,
-                        filament_grams, planned_grams, filament_type, filament_color,
+                        filament_grams, planned_grams, purge_grams, filament_type, filament_color,
                         cost_pln, duration_seconds, energy_kwh, energy_cost_pln,
                         started_at, completed_at, notes, is_favorite,
                         grams_deducted, slot_breakdown_json, makerworld_url
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         int(pr["printer_id"]) if pr.get("printer_id") else None,
@@ -1251,6 +1288,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(pr.get("source") or "import"),
                         float(pr.get("filament_grams") or 0.0),
                         float(pr["planned_grams"]) if pr.get("planned_grams") is not None else None,
+                        float(pr.get("purge_grams") or 0.0),
                         str(pr.get("filament_type") or ""),
                         str(pr.get("filament_color") or ""),
                         float(pr.get("cost_pln") or 0.0),
@@ -1266,6 +1304,37 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(pr.get("makerworld_url") or "") or None,
                     ),
                 )
+                new_print_id = int(cur_pr.lastrowid or 0)
+                if gd_val == 1 and new_print_id > 0 and sb_raw:
+                    try:
+                        bd_list = json.loads(str(sb_raw)) if isinstance(sb_raw, str) else sb_raw
+                    except Exception:
+                        bd_list = []
+                    log_ts = pr.get("completed_at") or pr.get("started_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                    if isinstance(bd_list, list):
+                        for b_item in bd_list:
+                            if not isinstance(b_item, dict):
+                                continue
+                            b_sid = b_item.get("spool_id")
+                            b_g = float(b_item.get("grams") or 0.0)
+                            if b_sid and int(b_sid) in existing_spool_ids and b_g > 0:
+                                conn.execute(
+                                    """
+                                    INSERT INTO spool_usage_logs (
+                                        spool_id, print_id, printer_id, print_title, grams_used, cost_pln, status, source, created_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'import', ?)
+                                    """,
+                                    (
+                                        int(b_sid),
+                                        new_print_id,
+                                        int(pr["printer_id"]) if pr.get("printer_id") else None,
+                                        str(pr.get("title") or "3D Print"),
+                                        round(b_g, 2),
+                                        round(float(b_item.get("cost_pln") or 0.0), 2),
+                                        st_str,
+                                        log_ts,
+                                    ),
+                                )
                 imported_prints += 1
 
         del_tasks_in = parsed.get("deleted_cloud_task_ids") or parsed.get("deleted_cloud_tasks") or []

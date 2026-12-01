@@ -396,8 +396,11 @@ def compute_partial_slot_grams(
                                         break
                     if total_mm_by_tool:
                         result: dict[int, float] = {}
+                        only_tool0 = list(total_mm_by_tool.keys()) == [0]
                         for slot in parsed.slots:
                             tool = slot.slot_id - 1
+                            if total_mm_by_tool.get(tool, 0.0) <= 0 and len(parsed.slots) == 1 and only_tool0:
+                                tool = 0
                             tot_mm = total_mm_by_tool.get(tool, 0.0)
                             used_mm = mm_by_tool.get(tool, 0.0)
                             if tot_mm > 0:

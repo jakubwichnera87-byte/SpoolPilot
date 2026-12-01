@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import shutil
 import ssl
 import time
@@ -228,6 +229,8 @@ def decode_tray_index(raw: Any) -> tuple[int, int] | None:
         return (v // 4, v % 4)
     if AMS_HT_BASE_ID <= v < 253:
         return (v, 0)
+    if AMS_HT_BASE_ID * 4 <= v < 1024:
+        return (v // 4, v % 4)
     return None
 
 
@@ -259,8 +262,9 @@ def plan_slots_to_trays(
 ) -> dict[int, tuple[int, int]]:
     """Which AMS tray fed which project filament (3MF slot_id -> (ams_id, slot_id)).
 
-    1. The printer's own mapping (MQTT print.mapping), used only when it is complete and every tray it names was
-       actually seen feeding — all-or-nothing, so a partial plan can never double-assign a tray.
+    1. The printer's own mapping (MQTT print.mapping), used whenever it maps every used slot to a valid tray
+       and accounts for every tray actually observed feeding (allowing two project filaments mapped to the same
+       physical spool, and allowing trays that haven't fed yet during live print / early abort).
     2. Otherwise a one-to-one match over the trays seen: same material first, then closest colour, and the
        "filament N -> slot N" default only breaks ties. (Taking the default first swapped spools whenever the user
        mapped e.g. filament 1 -> slot A2 in Bambu Studio.)
@@ -272,11 +276,11 @@ def plan_slots_to_trays(
         for s in parsed_slots:
             idx = max(0, int(s.slot_id) - 1)
             pair = decode_tray_index(ams_mapping[idx]) if idx < len(ams_mapping) else None
-            if pair is None or (seen and pair not in seen) or pair in plan.values():
+            if pair is None:
                 plan = {}
                 break
             plan[int(s.slot_id)] = pair
-        if plan and len(plan) == len(parsed_slots):
+        if plan and len(plan) == len(parsed_slots) and (not seen or all(tp in plan.values() for tp in seen)):
             return plan
         plan = {}
     if not seen:
@@ -390,6 +394,7 @@ class PrinterHub:
         self._last_gcode_state: str = "OFFLINE"
         self._active_session: ActivePrintSession | None = None
         self._ams_mapping_mono: float = 0.0
+        self._ams_mapping_from_command: bool = False
         # A1 / P1 printers send only the CHANGED fields of a tray (e.g. just `remain` or just the colour). Keep the
         # last full raw dict per tray and merge, so a partial report never blanks the slot's material and colour.
         self._raw_trays: dict[str, dict[str, Any]] = {}
@@ -1727,9 +1732,16 @@ class PrinterHub:
 
         s_obj = pr.get("s_obj")
         sess_o = self._active_session
-        if isinstance(s_obj, list) and sess_o is not None and not sess_o.finalized:
+        cur_state_o = str(self.state.get("gcode_state") or "").upper()
+        lay_o = int(self.state.get("current_layer") or 0)
+        if (
+            isinstance(s_obj, list)
+            and sess_o is not None
+            and not sess_o.finalized
+            and cur_state_o in ("RUNNING", "PAUSE")
+            and lay_o >= 1
+        ):
             # Objects skipped on the printer ("Skip objects"): remember from which layer, so they are not charged.
-            lay_o = int(self.state.get("current_layer") or 0)
             added_skip = False
             for ov in s_obj:
                 oid = _int_or_none(ov)
@@ -1910,69 +1922,95 @@ class PrinterHub:
                     if (hum_pct is not None and hum_pct > 0) or (hum_idx is not None and hum_idx > 0):
                         await self._maybe_record_ams_humidity(ams_id, hum_pct, hum_idx, temp_c)
 
-                    exist_mask = None
+                    global_exist_mask = None
+                    if ams_block.get("tray_exist_bits") is not None:
+                        try:
+                            global_exist_mask = int(str(ams_block["tray_exist_bits"]), 16)
+                        except ValueError:
+                            global_exist_mask = None
+
+                    unit_exist_mask = None
                     if unit.get("tray_exist_bits") is not None:
                         try:
-                            exist_mask = int(str(unit["tray_exist_bits"]), 16)
+                            unit_exist_mask = int(str(unit["tray_exist_bits"]), 16)
                         except ValueError:
-                            exist_mask = None
+                            unit_exist_mask = None
+
+                    def _slot_present_from_mask(s_id: int) -> bool | None:
+                        if unit_exist_mask is not None:
+                            return bool(unit_exist_mask & (1 << s_id))
+                        if global_exist_mask is not None and 0 <= ams_id < 4 and 0 <= s_id < 4:
+                            return bool(global_exist_mask & (1 << (ams_id * 4 + s_id)))
+                        return None
 
                     reported_slots: set[int] = set()
-                    for t in unit.get("tray") or []:
-                        if not isinstance(t, dict):
+                    for raw_t in unit.get("tray") or []:
+                        if not isinstance(raw_t, dict):
                             continue
                         try:
-                            slot_id = int(t.get("id") or 0)
+                            slot_id = int(raw_t.get("id") or 0)
                         except (ValueError, TypeError):
                             continue
                         reported_slots.add(slot_id)
-                        t = self._merge_raw_tray(ams_id, slot_id, t)
-                        present = True
-                        if exist_mask is not None:
-                            present = bool(exist_mask & (1 << slot_id))
-                            if not present:
-                                self._raw_trays.pop(f"{ams_id}:{slot_id}", None)
-                        elif not t.get("tray_type") and not _is_real_rfid(t.get("tray_uuid")):
+                        mask_present = _slot_present_from_mask(slot_id)
+                        is_empty_report = set(raw_t.keys()) <= {"id"}
+                        if mask_present is False or (mask_present is None and is_empty_report):
+                            self._raw_trays.pop(f"{ams_id}:{slot_id}", None)
+                            t = {}
                             present = False
+                        else:
+                            t = self._merge_raw_tray(ams_id, slot_id, raw_t)
+                            present = True if mask_present is True else bool(t.get("tray_type") or _is_real_rfid(t.get("tray_uuid")))
 
                         tray_info = self._build_tray_dict(ams_id, slot_id, t, present=present)
                         self.state["ams_trays"][f"{ams_id}:{slot_id}"] = tray_info
                         trays_updated = True
                         await self._sync_rfid_slot(ams_id, slot_id, tray_info)
 
-                    if exist_mask is not None:
-                        unit_slots = 1 if ams_id >= AMS_HT_BASE_ID else 4
-                        for slot_id in range(unit_slots):
-                            if slot_id not in reported_slots and not (exist_mask & (1 << slot_id)):
-                                key = f"{ams_id}:{slot_id}"
-                                self.state["ams_trays"][key] = {
-                                    "ams_id": ams_id,
-                                    "slot_id": slot_id,
-                                    "present": False,
-                                    "tray_type": "",
-                                    "tray_sub_brands": "",
-                                    "rgba": "FFFFFFFF",
-                                    "hex": "#FFFFFF",
-                                    "tag_uid": "",
-                                    "tray_uuid": "",
-                                    "is_rfid": False,
-                                    "remain": -1,
-                                }
+                    unit_slots = 1 if ams_id >= AMS_HT_BASE_ID else 4
+                    for slot_id in range(unit_slots):
+                        if slot_id not in reported_slots and _slot_present_from_mask(slot_id) is False:
+                            key = f"{ams_id}:{slot_id}"
+                            self._raw_trays.pop(key, None)
+                            self.state["ams_trays"][key] = {
+                                "ams_id": ams_id,
+                                "slot_id": slot_id,
+                                "present": False,
+                                "tray_type": "",
+                                "tray_sub_brands": "",
+                                "rgba": "FFFFFFFF",
+                                "hex": "#FFFFFF",
+                                "tag_uid": "",
+                                "tray_uuid": "",
+                                "is_rfid": False,
+                                "remain": -1,
+                            }
 
         # Two sources, two encodings, one normalised form (global tray index list, -1 = unused):
         #  * the echoed print command (command == project_file) "ams_mapping": plain global indices
         #    (ams_id*4 + slot, 254/255 external, -1 unused) — the user's exact choice; preferred (as Bambuddy does);
         #  * the status field "mapping": "snow" encoded, (ams_id << 8) | slot, 0xFFFF = unused.
         raw_mapping = None
-        if str(pr.get("command") or "") == "project_file" and isinstance(pr.get("ams_mapping"), list):
-            raw_mapping = [mi if (mi := _int_or_none(mv)) is not None else -1 for mv in pr["ams_mapping"]]
+        is_cmd_mapping = str(pr.get("command") or "") == "project_file" and isinstance(pr.get("ams_mapping"), list)
+        if is_cmd_mapping:
+            raw_mapping = []
+            for mv in pr["ams_mapping"]:
+                mi = _int_or_none(mv)
+                if mi is None:
+                    raw_mapping.append(-1)
+                elif mi == 255:
+                    raw_mapping.append(254)
+                else:
+                    raw_mapping.append(mi)
         elif isinstance(pr.get("mapping"), list) and not (
-            self._active_session is not None and self._active_session.mapping_from_command
+            (self._active_session is not None and self._active_session.mapping_from_command)
+            or (self._ams_mapping_from_command and (time.monotonic() - self._ams_mapping_mono) < 180.0)
         ):
             raw_mapping = [snow_to_global_tray(mv) for mv in pr["mapping"]]
-        if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64:
+        if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64 and any(v >= 0 for v in raw_mapping):
             parsed_map = raw_mapping
-            if self._active_session is not None and str(pr.get("command") or "") == "project_file":
+            self._ams_mapping_from_command = bool(is_cmd_mapping)
+            if self._active_session is not None and is_cmd_mapping:
                 self._active_session.mapping_from_command = True
             self.state["ams_mapping"] = parsed_map
             self._ams_mapping_mono = time.monotonic()
@@ -2734,7 +2772,7 @@ class PrinterHub:
         conn = await get_db()
         try:
             cur = await conn.execute(
-                "SELECT title, filename, subtask_id FROM prints WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                "SELECT title, filename, subtask_id FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
                 (printer_id,),
             )
             rows = await cur.fetchall()
@@ -2749,7 +2787,7 @@ class PrinterHub:
         return False
 
     async def _reconcile_orphaned_printing_rows(self, initial_state: str) -> None:
-        """Close orphaned `status = 'printing'` SQLite records found when connecting to an already IDLE/FINISH/FAILED printer."""
+        """Close orphaned `status IN ('printing', 'finalizing')` SQLite records found when connecting to an already IDLE/FINISH/FAILED printer."""
         printer_id = self.state.get("printer_id")
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -2759,7 +2797,7 @@ class PrinterHub:
         closed_count = 0
         try:
             cur = await conn.execute(
-                "SELECT id, title, started_at, duration_seconds FROM prints WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                "SELECT id, title, started_at, duration_seconds FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
                 (printer_id,),
             )
             orphans = await cur.fetchall()
@@ -2908,25 +2946,26 @@ class PrinterHub:
                     (subtask_id,),
                 )
                 r2 = await cur2.fetchone()
-                # Never re-attach to a finished record whose grams were already deducted: a repeated subtask_id
-                # (e.g. a reprint from the printer's history) would otherwise be silently skipped at finalize.
-                r2_reusable = bool(r2) and (r2["status"] == "printing" or not int(r2["grams_deducted"] or 0))
-                if r2 and r2_reusable and (
-                    r2["status"] == "printing"
-                    or len(str(subtask_id)) >= 5
-                    or (attaching_mid_print and _norm_title(r2["title"]) == cur_norm)
-                ):
+                # Only re-attach to an open printing row (or a stuck finalizing row when attaching mid-print).
+                # Never hijack a terminal failed/cancelled/completed row on a fresh reprint of the same subtask_id,
+                # which would otherwise keep status='failed' and inflate duration/energy by days.
+                r2_status = str(r2["status"] or "") if r2 else ""
+                r2_reusable = bool(r2) and (
+                    r2_status == "printing"
+                    or (attaching_mid_print and r2_status == "finalizing" and not int(r2["grams_deducted"] or 0))
+                )
+                if r2 and r2_reusable:
                     existing_id = int(r2["id"])
                     existing_thumb = r2["thumbnail_file"]
                     existing_started_at = r2["started_at"]
 
             orphan_titles: list[str] = []
-            # Inspect open 'printing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
+            # Inspect open 'printing'/'finalizing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
             cur_act = await conn.execute(
                 """
                 SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted
                 FROM prints
-                WHERE status = 'printing' AND (printer_id = ? OR printer_id IS NULL)
+                WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)
                 ORDER BY id DESC
                 """,
                 (printer_id,),
@@ -3068,6 +3107,7 @@ class PrinterHub:
         # adopt it only if it is fresh, never a previous job's.
         if self.state.get("ams_mapping") and (time.monotonic() - self._ams_mapping_mono) < 180.0:
             sess.ams_mapping = list(self.state["ams_mapping"])
+            sess.mapping_from_command = bool(self._ams_mapping_from_command)
         self._active_session = sess
         if restored_skipped:
             self._sync_skipped_state(sess)
@@ -3202,7 +3242,7 @@ class PrinterHub:
                 conn_fin = await get_db()
                 try:
                     await conn_fin.execute(
-                        "UPDATE prints SET status = 'finalizing' WHERE id = ? AND status = 'printing'",
+                        "UPDATE prints SET status = 'finalizing', completed_at = COALESCE(completed_at, datetime('now')) WHERE id = ? AND status = 'printing'",
                         (sess.print_db_id,),
                     )
                     await conn_fin.commit()
@@ -3233,7 +3273,10 @@ class PrinterHub:
                 await asyncio.sleep(0.5)
                 waited += 0.5
             if sess.parsed_3mf is None:
-                await self._fetch_and_parse_active_3mf(sess)
+                try:
+                    await self._fetch_and_parse_active_3mf(sess)
+                except Exception as exc:
+                    logger.warning("FTPS .3mf fetch during finalization failed for '%s': %s", sess.subtask_name, exc)
 
         if sess.late_finalize:
             # Wall-clock "now - start" also counts the hours the printer sat finished while we were offline,
@@ -3537,6 +3580,7 @@ class PrinterHub:
                     else 1
                 )
                 unassigned_fixable_in_history = deducted_flag == 0
+                overwrite_purge = 1 if (ga is not None or outcome != "completed") else 0
                 cur_claim = await conn.execute(
                     """
                     UPDATE prints
@@ -3556,7 +3600,7 @@ class PrinterHub:
                         grams_deducted = ?,
                         slot_breakdown_json = ?,
                         completed_at = ?,
-                        purge_grams = CASE WHEN ? > 0 THEN ? ELSE COALESCE(purge_grams, 0) END
+                        purge_grams = CASE WHEN ? = 1 OR ? > 0 THEN ? ELSE COALESCE(purge_grams, 0) END
                     WHERE id = ? AND grams_deducted = 0
                     """,
                     (
@@ -3576,6 +3620,7 @@ class PrinterHub:
                         deducted_flag,
                         json.dumps(breakdown, ensure_ascii=False),
                         now_iso,
+                        overwrite_purge,
                         purge_g_val,
                         purge_g_val,
                         sess.print_db_id,

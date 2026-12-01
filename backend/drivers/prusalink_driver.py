@@ -142,6 +142,8 @@ class PrusaLinkDriver(BasePrinterDriver):
             fil_g = max(0.0, finite_float(j_data.get("filament_used_g") or st_job.get("filament_used_g"), 0.0))
 
             def _sum_meta_float(val: Any) -> float:
+                if isinstance(val, (list, tuple)):
+                    return sum(max(0.0, finite_float(part, 0.0)) for part in val)
                 if isinstance(val, str) and "," in val:
                     return sum(max(0.0, finite_float(part.strip(), 0.0)) for part in val.split(",") if part.strip())
                 return max(0.0, finite_float(val, 0.0))

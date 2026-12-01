@@ -1726,7 +1726,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.22",
+      getAppVersion: () => "8.3.23",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3334,7 +3334,7 @@
             opObj.spool_id = Number(idMap[String(opObj.spool_id)]);
           }
           if (typeof opObj._path === "string" && opObj._path.includes("/api/spools/")) {
-            opObj._path = opObj._path.replace(/(\/api\/spools\/)(\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
+            opObj._path = opObj._path.replace(/(\/api\/spools\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
               return idMap[String(oldId)] ? `${pfx}${idMap[String(oldId)]}` : full;
             });
           }
@@ -3592,21 +3592,52 @@
       let mergedPrints = incomingPrintsList;
       if (opts.fromPc && Array.isArray(bundle.prints) && Array.isArray(prevPrints) && prevPrints.length) {
         const pcTaskIds = new Set();
+        const pcLanPrints = [];
         bundle.prints.forEach(p => {
           if (p?.cloud_task_id) pcTaskIds.add(String(p.cloud_task_id));
           if (p?.subtask_id) pcTaskIds.add(String(p.subtask_id));
+          if (p && !p.cloud_task_id) {
+            pcLanPrints.push({
+              titleNorm: String(p.title || "").trim().toLowerCase().replace(/\.(gcode\.3mf|3mf|gcode)$/i, ""),
+              ts: mobParseTs(p.completed_at || p.started_at || p.created_at)
+            });
+          }
         });
         const delTaskIds = new Set((bundle.deleted_cloud_task_ids || []).map(x => String(x)));
-        const mobileAheadPrints = prevPrints.filter(p =>
-          p && p.source === "cloud" && p.cloud_task_id &&
-          !pcTaskIds.has(String(p.cloud_task_id)) &&
-          !delTaskIds.has(String(p.cloud_task_id))
-        );
+        const mobileAheadPrints = prevPrints.filter(p => {
+          if (!p || p.source !== "cloud" || !p.cloud_task_id) return false;
+          if (pcTaskIds.has(String(p.cloud_task_id)) || delTaskIds.has(String(p.cloud_task_id))) return false;
+          const mTitle = String(p.title || "").trim().toLowerCase().replace(/\.(gcode\.3mf|3mf|gcode)$/i, "");
+          const mTs = mobParseTs(p.completed_at || p.started_at || p.created_at);
+          if (mTitle && Number.isFinite(mTs)) {
+            const matchedLan = pcLanPrints.some(lp =>
+              lp.titleNorm && Number.isFinite(lp.ts) &&
+              (lp.titleNorm === mTitle || lp.titleNorm.includes(mTitle) || mTitle.includes(lp.titleNorm)) &&
+              Math.abs(lp.ts - mTs) <= 15 * 60 * 1000
+            );
+            if (matchedLan) return false;
+          }
+          return true;
+        });
         if (mobileAheadPrints.length > 0) {
           mergedPrints = [...mobileAheadPrints, ...bundle.prints];
           window._pcNeedsCloudNudge = true;
         }
       }
+      const prevSlotsByPrinterId = new Map();
+      (store.printers_list || []).forEach(pr => {
+        if (pr && pr.id != null && Array.isArray(pr.slots) && pr.slots.length) {
+          prevSlotsByPrinterId.set(String(pr.id), pr.slots);
+        }
+      });
+      const mergedPrintersList = Array.isArray(incomingList)
+        ? incomingList.map(pr => {
+            if (!pr || typeof pr !== "object") return pr;
+            if (Array.isArray(pr.slots) && pr.slots.length) return pr;
+            const cached = prevSlotsByPrinterId.get(String(pr.id));
+            return cached ? { ...pr, slots: cached } : pr;
+          })
+        : store.printers_list;
       store = {
         ...store,
         ...bundle,
@@ -3636,7 +3667,7 @@
         _catalogColors: (Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length)
           ? bundle.catalog_colors
           : (Array.isArray(store._catalogColors) ? store._catalogColors : []),
-        printers_list: Array.isArray(incomingList) ? incomingList : store.printers_list
+        printers_list: mergedPrintersList
       };
       const hasPendingSettingsPatch = prevPendingOps.some(op => op && op.kind === "settings_patch");
       const incSt = bundle.settings || {};
@@ -3674,6 +3705,8 @@
       if (!Array.isArray(store.slots) || !store.slots.length) {
         store.slots = buildSlotsForPrinterConfig(store.printer, []);
       }
+      const activePrEntry = (store.printers_list || []).find(p => p && String(p.id) === String(store.printer?.id));
+      if (activePrEntry) activePrEntry.slots = store.slots;
     }
 
     // --- Fleet Switching & Adding Printers (Native Bottom-Sheet Modals) ---
@@ -3706,6 +3739,8 @@
         fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, mode: tM("connecting"), amsUnits: {}
       };
       plateClearedByUser = false;
+      prevStateForTransition = "IDLE";
+      bedWatchArmed = false;
       store.sanitized_seed = false;
       persist(true);
       renderAll();
@@ -3912,7 +3947,7 @@
       store.printer = { ...newPr };
       store.slots = newPr.slots;
       store.has_configured_printer = true;
-      persist();
+      persist(true);
       document.getElementById("printer-add-modal").classList.add("hidden");
       populateSettingsModalFields();
       renderAll();
@@ -5680,9 +5715,8 @@
           const coreW = Number(srcSpool?.core_weight ?? 250);
           const costKg = srcSpool?.cost_per_kg ?? null;
           const hex = String(it.hex || it.color_hex || "#FFFFFF").toUpperCase();
-          let nextLocalId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
           for (let i = 0; i < qty; i++) {
-            const localId = nextLocalId++;
+            const localId = _nextMobTempId();
             const clientUuid = makeMobOpId();
             const spoolPayload = {
               brand: it.brand || "Bambu Lab",
@@ -6464,7 +6498,7 @@
       if (!sp) return;
       const gross = Math.max(0, Number(document.getElementById("sm-weigh-gross").value || 0));
       const tare = Math.max(0, Number(document.getElementById("sm-weigh-tare").value ?? 250));
-      const labelW = Math.max(100, Number(sp.label_weight || 1000));
+      const labelW = Math.max(50, Number(sp.label_weight || 1000));
       const net = Math.max(0, gross - tare);
       sp.core_weight = tare;
       sp.weight_used = Number(Math.max(0, labelW - net).toFixed(2));
@@ -6847,16 +6881,40 @@
       if (!Array.isArray(store.slots) || !store.slots.length) {
         store.slots = buildSlotsForPrinterConfig(store.printer, []);
       }
-      let target = store.slots.find(x => Number(x.ams_id) === Number(amsId) && Number(x.slot_id) === Number(slotId));
+      const numSpool = spoolId != null ? Number(spoolId) : null;
+      const numAms = Number(amsId);
+      const numSlot = Number(slotId);
+      if (numSpool != null) {
+        store.slots.forEach(s => {
+          if (Number(s.spool_id) === numSpool && (Number(s.ams_id) !== numAms || Number(s.slot_id) !== numSlot)) {
+            s.spool_id = null;
+          }
+        });
+      }
+      let target = store.slots.find(x => Number(x.ams_id) === numAms && Number(x.slot_id) === numSlot);
       if (!target) {
-        target = { ams_id: Number(amsId), slot_id: Number(slotId), title: formatSlotDisplayTitle({ ams_id: amsId, slot_id: slotId }), spool_id: spoolId };
+        target = { ams_id: numAms, slot_id: numSlot, title: formatSlotDisplayTitle({ ams_id: numAms, slot_id: numSlot }), spool_id: numSpool };
         store.slots.push(target);
       } else {
-        target.spool_id = spoolId;
+        target.spool_id = numSpool;
+      }
+      if (numAms === 255 && store.printer) {
+        store.printer.mounted_spool_id = numSpool;
+      }
+      const pid = store.printer?.id || null;
+      const activePr = (store.printers_list || []).find(p => p && String(p.id) === String(pid));
+      if (activePr) {
+        activePr.slots = store.slots;
+        if (numAms === 255) activePr.mounted_spool_id = numSpool;
       }
       const label = formatSlotDisplayTitle(target);
       persist();
-      queueOrPushOp({ kind: "slot", spool_id: spoolId, ams_id: amsId, slot_id: slotId }, "POST", "/api/slots/assign", { ams_id: amsId, slot_id: slotId, spool_id: spoolId, manual_lock: true });
+      queueOrPushOp(
+        { kind: "slot", spool_id: numSpool, ams_id: numAms, slot_id: numSlot, printer_id: pid },
+        "POST",
+        "/api/slots/assign",
+        { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: true }
+      );
       vibrateIfEnabled();
       renderAll();
       closeSpoolSheet();
@@ -6885,7 +6943,7 @@
       return Date.parse(hasTz ? norm : (norm + "Z"));
     }
 
-    function computeMobStats(prints, spools, periodDays, nowMs) {
+    function computeMobStats(prints, spools, periodDays, nowMs, defaultCostPerKg = 0) {
       const now = Number.isFinite(nowMs) ? nowMs : Date.now();
       const DAY = 86400000;
       const since = periodDays > 0 ? now - periodDays * DAY : -Infinity;
@@ -6981,7 +7039,7 @@
       act.forEach(s => {
         const rem = s.remaining_g !== undefined && s.remaining_g !== null ? num(s.remaining_g) : Math.max(0, num(s.label_weight || 1000) - num(s.weight_used));
         out.stock_g += rem;
-        out.stock_value += rem / 1000 * num(s.cost_per_kg || s.effective_cost_per_kg || 0);
+        out.stock_value += rem / 1000 * num(s.cost_per_kg || s.effective_cost_per_kg || defaultCostPerKg || 0);
         if (s.is_refill) out.refill_spools++;
       });
       return out;
@@ -7000,7 +7058,7 @@
       if (!box) return;
       const pl = isMobPl();
       const cur = getCurrencySuffix();
-      const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now());
+      const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now(), Number(store.settings?.default_cost_per_kg || 65));
       const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
       const kg = (g) => g >= 1000 ? `${f1(g / 1000)} kg` : `${Math.round(g)} g`;
       const money = (v) => `${Math.round(v).toLocaleString(pl ? "pl-PL" : undefined)} ${cur}`;
@@ -7231,6 +7289,7 @@
           pushSpoolWeightToBambuCloud(targetSpool);
         }
       }
+      store.waste_summary = null;
       persist();
       renderPrintsHistoryList();
       vibrateIfEnabled();
@@ -7453,8 +7512,10 @@
       const filCost = (effGrams / 1000) * kgCost;
       const kwhRate = useNight ? nightRate : dayRate;
       const elecCost = ((hours * (store.settings?.printer_avg_watts || 95)) / 1000) * kwhRate;
-      const deprCost = hours * (store.settings?.machine_depreciation_pln_h || 1.5);
-      const laborCost = (prepMin / 60) * (store.settings?.labor_rate_pln_h || 40);
+      const deprRate = Number(store.settings?.machine_depreciation_pln_h ?? 1.5);
+      const laborRate = Number(store.settings?.labor_rate_pln_h ?? 40);
+      const deprCost = hours * (Number.isFinite(deprRate) ? deprRate : 1.5);
+      const laborCost = (prepMin / 60) * (Number.isFinite(laborRate) ? laborRate : 40);
       const selfCost = filCost + elecCost + deprCost;
       const friendPrice = Math.max(5, Math.ceil(selfCost * 1.15));
       const clientPrice = Math.max(15, Math.ceil((selfCost * 1.10 + laborCost) * (1 + clientM / 100)));
@@ -8133,14 +8194,14 @@
       let matchedSlot = null;
       if (live.activeSlot && live.activeSlot.ams_id !== undefined) {
         matchedSlot = slots.find(s => Number(s.ams_id) === Number(live.activeSlot.ams_id) && Number(s.slot_id) === Number(live.activeSlot.slot_id || 0));
-      } else if (live.activeTrayNow !== null && live.activeTrayNow !== undefined && live.activeTrayNow !== 255) {
+      } else if (live.activeTrayNow !== null && live.activeTrayNow !== undefined) {
         const tn = Number(live.activeTrayNow);
-        if (tn === 254) matchedSlot = slots.find(s => Number(s.ams_id) === 254) || slots.find(s => Number(s.ams_id) === 255);
-        else if (tn >= 0 && tn <= 15) matchedSlot = slots.find(s => Number(s.ams_id) === Math.floor(tn / 4) && Number(s.slot_id) === (tn % 4));
-      } else if (live.activeTrayNow === 255) {
-        matchedSlot = slots.find(s => Number(s.ams_id) === 255);
+        if (tn === 254) matchedSlot = slots.find(s => Number(s.ams_id) === 255) || slots.find(s => Number(s.ams_id) === 254);
+        else if (tn === 253) matchedSlot = slots.find(s => Number(s.ams_id) === 254) || slots.find(s => Number(s.ams_id) === 255);
+        else if (tn >= 128 && tn <= 252) matchedSlot = slots.find(s => Number(s.ams_id) === tn && Number(s.slot_id) === 0);
+        else if (tn >= 0 && tn <= 63) matchedSlot = slots.find(s => Number(s.ams_id) === Math.floor(tn / 4) && Number(s.slot_id) === (tn % 4));
       }
-      if (!matchedSlot) matchedSlot = slots.find(s => s.spool_id);
+      if (!matchedSlot && Number(live.activeTrayNow) !== 255) matchedSlot = slots.find(s => s.spool_id);
       if (!matchedSlot) return null;
       const sp = (store.spools || []).find(x => Number(x.id) === Number(matchedSlot.spool_id));
       const estG = Number(live.jobGrams || 0);
@@ -8203,7 +8264,9 @@
       if (!pack || remMin <= 0) { el.classList.add("hidden"); return; }
       const pl = isMobPl();
       const layer = Number(live.layer || 0);
-      const items = pack.schedule.map(c => Object.assign({}, c, { done: Number(c.layer) < layer || Number(c.remaining_min) >= remMin }));
+      const items = pack.schedule.map(c => Object.assign({}, c, {
+        done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= remMin)
+      }));
       const upcoming = items.filter(c => !c.done);
       const total = Math.max(Number(pack.total_min || 0), remMin, ...items.map(c => Number(c.remaining_min) || 0), 1);
       const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
@@ -11770,8 +11833,19 @@
         const pcBundle = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: manualClick });
         if (pcBundle && pcBundle.ok) {
           try {
+            window._pcNeedsCloudNudge = false;
             mergeBundleIntoStore(JSON.parse(pcBundle.body || "{}"), { fromPc: true });
             syncedWithPc = true;
+            if (window._pcNeedsCloudNudge) {
+              window._pcNeedsCloudNudge = false;
+              const csNudge = await callPcIfReachable("POST", "/api/cloud/sync", {}, { force: false }).catch(() => null);
+              if (csNudge && csNudge.ok) {
+                const freshBundle = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: false }).catch(() => null);
+                if (freshBundle && freshBundle.ok) {
+                  mergeBundleIntoStore(JSON.parse(freshBundle.body || "{}"), { fromPc: true });
+                }
+              }
+            }
           } catch (_) {}
         }
       }
@@ -11808,13 +11882,18 @@
         parsedTasks = {};
       }
       const rawHits = Array.isArray(parsedTasks.hits) ? parsedTasks.hits : [];
-      if (rawHits[0]?.cover) { live.cover = rawHits[0].cover; renderLive(); }
-      const runningHit = rawHits.find(h => {
+      const activeSerial = String(store.printer?.serial_number || "").trim().toUpperCase();
+      const matchingHits = activeSerial
+        ? rawHits.filter(h => !h?.deviceId || String(h.deviceId).trim().toUpperCase() === activeSerial)
+        : rawHits;
+      if (matchingHits[0]?.cover) { live.cover = matchingHits[0].cover; renderLive(); }
+      const runningHit = matchingHits.find(h => {
         const hs = Number(h?.status || 0);
         return hs === 1 || hs === 4;
       });
-      if (runningHit && !live.active && runningHit.title) {
-        live.title = runningHit.designTitle || runningHit.title;
+      const isLiveActiveNow = ["RUNNING", "PREPARE", "PAUSE"].includes(String(live.state || "").toUpperCase());
+      if (runningHit && (!isLiveActiveNow || !live.job) && (runningHit.designTitle || runningHit.title)) {
+        live.job = runningHit.designTitle || runningHit.title;
         if (runningHit.cover) live.cover = runningHit.cover;
         renderLive();
       }
@@ -11837,17 +11916,20 @@
       }
       const hasExistingHistoryTimeAnchor = baseline <= 0 && maxKnownPrintTid <= 0 && Number.isFinite(latestKnownPrintMs);
       // Safety baseline initialization (mirrors backend/bambu_cloud.py): on a truly empty first standalone login,
-      // set baseline to newest existing task so 500 historical prints NEVER wipe user spools to 0 g!
-      const isBaselineInit = baseline <= 0 && !hasExistingHistoryTimeAnchor && rawHits.length > 0;
+      // initialize ONLY from terminal tasks (status 2/3) so an in-progress print (status 1/4) is never skipped on finish!
+      const terminalHits = rawHits.filter(x => {
+        const st = Number(x?.status || 0);
+        return st === 2 || st === 3;
+      });
+      const isBaselineInit = baseline <= 0 && !hasExistingHistoryTimeAnchor && terminalHits.length > 0;
       if (isBaselineInit) {
-        const maxTid = rawHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), 0);
+        const maxTid = terminalHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), 0);
         if (maxTid > 0) {
           baseline = maxTid;
           store.cloud.baseline_task_id = String(maxTid);
         }
       }
       const deletedTaskSet = new Set((store.deleted_cloud_task_ids || []).map(x => String(x)));
-      const activeSerial = String(store.printer?.serial_number || "").trim().toUpperCase();
       const printersBySerial = new Map();
       (store.printers_list || []).forEach(p => {
         const sn = String(p?.serial_number || "").trim().toUpperCase();
@@ -11882,20 +11964,38 @@
           effSlots = Array.isArray(matchedP.slots) && matchedP.slots.length ? matchedP.slots : [];
         }
 
-        const details = h.amsDetailMapping || [];
-        const plannedG = Number((details.reduce((a, b) => a + Number(b.weight || 0), 0) || Number(h.weight || 0)).toFixed(2));
+        const details = Array.isArray(h.amsDetailMapping) ? h.amsDetailMapping : [];
+        const detailSum = details.reduce((a, b) => a + Math.max(0, Number(b?.weight || 0)), 0);
+        const plannedG = Number((detailSum > 0 ? detailSum : Number(h.weight || 0)).toFixed(2));
         const isCancelled = hStatus === 3;
         const grams = isCancelled ? 0 : plannedG;
         const breakdown = [];
         let taskDeductedAny = false;
         const shouldDeductNow = !isBaselineInit && (hasExistingHistoryTimeAnchor || tid > baseline) && !isCancelled;
 
+        // Aggregate detail mappings that target the same physical (amsId, slotId)
+        const aggDetails = [];
+        const aggByKey = new Map();
+        if (details.length > 0 && detailSum > 0) {
+          details.forEach(d => {
+            const w = Number(d?.weight || 0);
+            if (!(w > 0)) return;
+            const coords = parseCloudAmsCoords(d);
+            const k = `${coords.amsId}:${coords.slotId}`;
+            const prev = aggByKey.get(k);
+            if (prev) {
+              prev.weight = Number((prev.weight + w).toFixed(2));
+            } else {
+              const entry = { raw: d, coords, weight: w };
+              aggByKey.set(k, entry);
+              aggDetails.push(entry);
+            }
+          });
+        }
+
         if (shouldDeductNow) {
-          if (details.length > 0) {
-            details.forEach(d => {
-              const w = Number(d.weight || 0);
-              if (w <= 0) return;
-              const coords = parseCloudAmsCoords(d);
+          if (aggDetails.length > 0) {
+            aggDetails.forEach(({ raw: d, coords, weight: w }) => {
               const sl = resolveCloudAmsSlot(d, effSlots);
               let sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
               if (!sp && (coords.amsId === 254 || coords.amsId === 255) && taskPrinter?.mounted_spool_id) {
@@ -11958,26 +12058,25 @@
           }
           baseline = Math.max(baseline, tid);
           store.cloud.baseline_task_id = String(baseline);
-        } else if (isCancelled && details.length > 0) {
-          details.forEach(d => {
-            const w = Number(d.weight || 0);
-            if (w <= 0) return;
+        } else if (isCancelled && aggDetails.length > 0) {
+          aggDetails.forEach(({ raw: d, coords, weight: w }) => {
             const sl = resolveCloudAmsSlot(d, effSlots);
             const sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
-            if (sl || sp) {
-              breakdown.push({
-                ams_id: sl ? sl.ams_id : 0,
-                slot_id: sl ? sl.slot_id : 0,
-                slot_label: sl ? formatSlotDisplayTitle(sl) : "AMS",
-                grams: 0,
-                planned_grams: Number(w.toFixed(1)),
-                filament_type: sp?.material || d.filamentType || "PLA",
-                color: sp?.hex || "",
-                spool_id: sp ? sp.id : null,
-                spool_name: sp ? `${sp.brand} ${sp.material} ${sp.color_name}` : "",
-                cost_pln: 0
-              });
-            }
+            const ftype = String(d.targetFilamentType || d.filamentType || "").trim();
+            const rawHex = String(d.targetColor || d.sourceColor || "").replace(/^#/, "").slice(0, 6);
+            const fhex = /^[0-9a-fA-F]{6}$/.test(rawHex) ? `#${rawHex.toUpperCase()}` : "";
+            breakdown.push({
+              ams_id: sl ? sl.ams_id : coords.amsId,
+              slot_id: sl ? sl.slot_id : coords.slotId,
+              slot_label: sl ? formatSlotDisplayTitle(sl) : formatSlotDisplayTitle({ ams_id: coords.amsId, slot_id: coords.slotId }),
+              grams: 0,
+              planned_grams: Number(w.toFixed(1)),
+              filament_type: sp?.material || ftype || "PLA",
+              color: sp?.hex || fhex,
+              spool_id: sp ? sp.id : null,
+              spool_name: sp ? `${sp.brand} ${sp.material} ${sp.color_name}` : "",
+              cost_pln: 0
+            });
           });
         }
         if (tid > baseline) {
@@ -11988,6 +12087,19 @@
         const finalCostPln = sumBreakdownCost > 0
           ? Number(sumBreakdownCost.toFixed(2))
           : Number(((grams / 1000) * (store.settings.default_cost_per_kg || 65)).toFixed(2));
+        // Compute real elapsed duration for cancelled tasks (or when costTime <= 0)
+        let durSec = Number(h.costTime || 0);
+        const startMs = mobParseTs(h.startTime);
+        const endMs = mobParseTs(h.endTime);
+        const elapsedSec = (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs)
+          ? Math.round((endMs - startMs) / 1000)
+          : 0;
+        if (isCancelled && elapsedSec > 0 && (durSec <= 0 || elapsedSec < durSec)) {
+          durSec = elapsedSec;
+        } else if (durSec <= 0 && elapsedSec > 0) {
+          durSec = elapsedSec;
+        }
+        const primaryBd = breakdown[0] || null;
         store.prints.unshift({
           id: Math.floor(Date.now() / 10) + Math.floor(Math.random() * 999),
           cloud_task_id: String(tid),
@@ -11996,8 +12108,10 @@
           source: "cloud",
           filament_grams: Number(grams.toFixed(2)),
           planned_grams: plannedG,
+          filament_type: primaryBd?.filament_type || "PLA",
+          filament_color: primaryBd?.color || "#00AE42",
           grams_deducted: isCancelled ? false : (shouldDeductNow ? taskDeductedAny : true),
-          duration_seconds: Number(h.costTime || 0),
+          duration_seconds: durSec,
           cost_pln: finalCostPln,
           slot_breakdown: breakdown,
           thumbnail_url: h.cover || "",
@@ -12007,13 +12121,16 @@
         newlyImportedCount++;
       });
 
-      // After anchoring on timestamp, advance baseline_task_id to max seen task so subsequent polls are O(1)
-      if (hasExistingHistoryTimeAnchor && rawHits.length > 0) {
-        const maxSeen = rawHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), baseline);
+      // After anchoring on timestamp, advance baseline_task_id ONLY across terminal tasks
+      if (hasExistingHistoryTimeAnchor && terminalHits.length > 0) {
+        const maxSeen = terminalHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), baseline);
         if (maxSeen > baseline) {
           baseline = maxSeen;
           store.cloud.baseline_task_id = String(maxSeen);
         }
+      }
+      if (newlyImportedCount > 0) {
+        store.waste_summary = null;
       }
 
       // Bidirectional Cloud Filament Manager import (non-blocking, AFTER print history so it never delays tasks!)
@@ -12481,12 +12598,11 @@
           const d = JSON.parse(pcSt.body || "{}");
           const p = d.printer;
           const pcOnline = Boolean(p && p.online !== false && String(p.gcode_state || "").toUpperCase() !== "OFFLINE");
+          const directBambuConnected = drv === "bambu" && Boolean(live.mode) && !String(live.mode).startsWith("PC ") && !String(live.mode).includes(tM("connecting"));
           const canApplyPcState = Boolean(
             p && pcOnline && (
               drv !== "bambu" ||
-              !live.mode ||
-              String(live.mode).startsWith("PC ") ||
-              String(live.state || "IDLE").toUpperCase() === "IDLE"
+              !directBambuConnected
             )
           );
           if (canApplyPcState) {
@@ -12618,7 +12734,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.22";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.23";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -13138,7 +13254,7 @@
         if (bridgeParsed && typeof bridgeParsed === "object") {
           mergeBundleIntoStore(bridgeParsed, { isSeed: true });
         }
-        persist();
+        persist(true);
       } else if (bridgeParsed && (bridgeParsed.spools || bridgeParsed.printer || bridgeParsed.smart_blueprints)) {
         const bridgeIsSeed = isSanitizedSeedBundle(bridgeParsed);
         if (!bridgeIsSeed || !lsHasUser) {
@@ -13147,9 +13263,10 @@
         if (lsHasUser && bridgeIsSeed) {
           mergeBundleIntoStore(lsParsed, { fromRestore: true });
         }
-        persist();
+        persist(true);
       } else if (lsParsed && (lsParsed.spools || lsParsed.printer)) {
         mergeBundleIntoStore(lsParsed, { fromRestore: true });
+        persist(true);
       }
 
       // Web preview fallback: gently load seed_bundle.json ONLY for catalog/85 blueprints without overwriting localStorage!
@@ -13195,7 +13312,7 @@
       const hadActiveDryer = (store.spools || []).some(sp => sp && (sp.drying?.drying_until || sp.drying_until));
       const completedAny = autoCompleteExpiredDryersInStore();
       if (completedAny || hadActiveDryer) {
-        if (typeof renderSpools === "function") renderSpools();
+        if (typeof renderSpoolsInventory === "function") renderSpoolsInventory();
         if (activeSpoolModalId && !document.getElementById("spool-modal")?.classList.contains("hidden")) {
           const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
           if (sp) {

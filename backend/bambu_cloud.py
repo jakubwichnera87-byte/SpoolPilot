@@ -796,7 +796,12 @@ async def sync_cloud_tasks(
                                 hits.append(ph)
 
             if baseline_raw is None:
-                max_existing_id = max((_safe_tid(h) for h in hits), default=0)
+                # Only anchor baseline on terminal tasks (2=completed, 3=cancelled/failed) so an actively
+                # running task (1/4) is never swallowed forever once it finishes!
+                max_existing_id = max(
+                    (_safe_tid(h) for h in hits if int(h.get("status") or 0) in (2, 3)),
+                    default=0,
+                )
                 await set_setting(conn, "cloud_baseline_task_id", str(max_existing_id))
                 await conn.commit()
                 baseline_id = max_existing_id
@@ -870,6 +875,22 @@ async def sync_cloud_tasks(
                 start_str = h.get("startTime")
                 end_str = h.get("endTime")
                 cost_time = int(float(h.get("costTime") or 0))
+                dt_s_task = _parse_iso(start_str)
+                dt_e_task = _parse_iso(end_str)
+                elapsed_sec = (
+                    int((dt_e_task - dt_s_task).total_seconds())
+                    if (dt_s_task and dt_e_task and dt_e_task > dt_s_task)
+                    else 0
+                )
+                if is_cancelled_cloud:
+                    if elapsed_sec > 0 and cost_time > 0:
+                        eff_task_dur = min(cost_time, elapsed_sec)
+                    elif elapsed_sec > 0:
+                        eff_task_dur = elapsed_sec
+                    else:
+                        eff_task_dur = cost_time
+                else:
+                    eff_task_dur = cost_time if cost_time > 0 else elapsed_sec
                 plate_idx = h.get("plateIndex")
                 thumb_file = thumb_map.get(tid_str)
 
@@ -882,32 +903,43 @@ async def sync_cloud_tasks(
 
                 # Race guard: if LAN finalizer is actively finalizing/printing this job, defer Cloud sync until next tick
                 # so we never double-deduct or clobber LAN Skip Object / AMS backup split-spool accounting!
+                now_utc_dt = datetime.now(timezone.utc)
                 if existing is not None and str(existing["status"] or "") in ("printing", "finalizing"):
-                    logger.debug("Deferring cloud task %s while LAN print #%s is %s", tid_str, existing["id"], existing["status"])
-                    continue
+                    dt_fin = _parse_iso(existing["completed_at"]) if existing["completed_at"] else None
+                    stale_fin = (
+                        str(existing["status"] or "") == "finalizing"
+                        and dt_fin is not None
+                        and (now_utc_dt - dt_fin).total_seconds() > 600
+                    )
+                    if not stale_fin:
+                        logger.debug("Deferring cloud task %s while LAN print #%s is %s", tid_str, existing["id"], existing["status"])
+                        continue
 
                 if existing is None:
                     if task_printer_id is not None:
                         cur_act = await conn.execute(
-                            "SELECT id, status, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
+                            "SELECT id, status, started_at, completed_at, created_at FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
                             (task_printer_id,),
                         )
                     else:
                         cur_act = await conn.execute(
-                            "SELECT id, status, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing')"
+                            "SELECT id, status, started_at, completed_at, created_at FROM prints WHERE status IN ('printing', 'finalizing')"
                         )
                     act_rows = await cur_act.fetchall()
                     dt_cloud_check = _parse_iso(start_str) if start_str else None
                     should_defer = False
                     for ar in act_rows:
+                        dt_ar = _parse_iso(ar["started_at"] or ar["created_at"])
                         if str(ar["status"] or "") == "finalizing":
-                            should_defer = True
-                            break
-                        if dt_cloud_check is not None:
-                            dt_ar = _parse_iso(ar["started_at"] or ar["created_at"])
-                            if dt_ar is not None and abs((dt_cloud_check - dt_ar).total_seconds()) <= 900:
+                            # Staleness guard: measure from completed_at (stamped when finalizing starts),
+                            # never started_at (which is hours old on long prints).
+                            dt_ar_fin = _parse_iso(ar["completed_at"]) if ar["completed_at"] else None
+                            if dt_ar_fin is None or (now_utc_dt - dt_ar_fin).total_seconds() <= 600:
                                 should_defer = True
                                 break
+                        if dt_cloud_check is not None and dt_ar is not None and abs((dt_cloud_check - dt_ar).total_seconds()) <= 900:
+                            should_defer = True
+                            break
                     if should_defer:
                         logger.debug("Deferring cloud task %s while printer %s has an active printing/finalizing LAN row", tid_str, task_printer_id)
                         continue
@@ -967,7 +999,8 @@ async def sync_cloud_tasks(
 
                 if existing is not None and already_deducted:
                     local_dur = int(existing["duration_seconds"] or 0)
-                    needs_dur_fix = local_dur < 90 and cost_time > 90
+                    # Never overwrite a short aborted/cancelled LAN duration with Bambu Cloud's full predicted costTime
+                    needs_dur_fix = (not is_cancelled_cloud) and str(existing["status"] or "") == "completed" and local_dur < 90 and eff_task_dur > 90
                     if (
                         existing["cloud_task_id"] != tid_str
                         or (thumb_file and not existing["thumbnail_file"])
@@ -975,9 +1008,9 @@ async def sync_cloud_tasks(
                         or needs_dur_fix
                     ):
                         new_source = "hybrid" if existing["source"] == "lan" else existing["source"]
-                        upd_dur = cost_time if needs_dur_fix else local_dur
+                        upd_dur = eff_task_dur if needs_dur_fix else local_dur
                         upd_kwh = (
-                            round((cost_time / 3600.0) * (task_avg_watts / 1000.0), 3)
+                            round((eff_task_dur / 3600.0) * (task_avg_watts / 1000.0), 3)
                             if needs_dur_fix
                             else float(existing["energy_kwh"] or 0.0)
                         )
@@ -1014,8 +1047,35 @@ async def sync_cloud_tasks(
                         linked_count += 1
                     continue
 
-                # If this cancelled cloud task was already recorded awaiting user quick-deduct, don't re-process it!
-                if existing is not None and existing["cloud_task_id"] == tid_str and is_cancelled_cloud:
+                # Never re-process ANY already-imported cloud task (cancelled OR completed-unassigned):
+                # otherwise an unassigned completed print silently charges a future unrelated spool loaded weeks later!
+                if existing is not None and existing["cloud_task_id"] == tid_str:
+                    continue
+
+                # Preserve terminal LAN records (e.g. failed 0g at layer 0 or unassigned LAN print with G-code breakdown):
+                # link Cloud metadata without clobbering LAN grams/duration/breakdown.
+                if (
+                    existing is not None
+                    and str(existing["source"] or "") == "lan"
+                    and str(existing["status"] or "") in ("completed", "failed", "cancelled")
+                    and (
+                        (str(existing["status"] or "") == "failed" and float(existing["filament_grams"] or 0.0) <= 0.0)
+                        or (existing["slot_breakdown_json"] and existing["slot_breakdown_json"] not in ("[]", ""))
+                    )
+                ):
+                    await conn.execute(
+                        """
+                        UPDATE prints
+                        SET cloud_task_id = ?,
+                            thumbnail_file = COALESCE(thumbnail_file, ?),
+                            makerworld_url = COALESCE(makerworld_url, ?),
+                            notes = COALESCE(notes, ?),
+                            source = 'hybrid'
+                        WHERE id = ?
+                        """,
+                        (tid_str, thumb_file, mw_url, auto_notes, existing["id"]),
+                    )
+                    linked_count += 1
                     continue
 
                 ams_details = h.get("amsDetailMapping") or []
@@ -1074,9 +1134,13 @@ async def sync_cloud_tasks(
                         spool = None
                         if should_deduct_spools or is_cancelled_cloud:
                             spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
+                            if spool is None and ams_id == EXTERNAL_AMS_ID_2:
+                                spool = await resolve_spool_for_slot(
+                                    conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None
+                                )
                             if (
                                 spool is None
-                                and (ams_id, slot_id) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+                                and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)
                                 and task_printer is not None
                                 and "mounted_spool_id" in task_printer.keys()
                                 and task_printer["mounted_spool_id"]
@@ -1164,7 +1228,7 @@ async def sync_cloud_tasks(
                 dt_end_iso = (
                     _parse_iso(end_str).strftime("%Y-%m-%d %H:%M:%S") if _parse_iso(end_str) else now_iso
                 )
-                e_kwh = round((cost_time / 3600.0) * (task_avg_watts / 1000.0), 3) if cost_time > 0 else 0.0
+                e_kwh = round((eff_task_dur / 3600.0) * (task_avg_watts / 1000.0), 3) if eff_task_dur > 0 else 0.0
                 e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
                 has_mapped_deduction = any(
                     b.get("spool_id") and float(b.get("grams") or 0.0) > 0.0 for b in breakdown
@@ -1179,9 +1243,9 @@ async def sync_cloud_tasks(
                 if existing is not None:
                     print_id = existing["id"]
                     eff_cloud_dur = (
-                        cost_time
-                        if cost_time > 90
-                        else max(int(existing["duration_seconds"] or 0), cost_time)
+                        eff_task_dur
+                        if eff_task_dur > 0 and (is_cancelled_cloud or eff_task_dur > 90)
+                        else max(int(existing["duration_seconds"] or 0), eff_task_dur)
                     )
                     eff_e_kwh = round((eff_cloud_dur / 3600.0) * (task_avg_watts / 1000.0), 3) if eff_cloud_dur > 0 else e_kwh
                     eff_e_pln = round(eff_e_kwh * energy_rate, 2) if eff_e_kwh > 0 else e_pln
@@ -1266,7 +1330,7 @@ async def sync_cloud_tasks(
                             total_cost_pln,
                             e_kwh,
                             e_pln,
-                            cost_time,
+                            eff_task_dur,
                             thumb_file,
                             mw_url,
                             auto_notes,
@@ -1964,3 +2028,121 @@ async def sync_cloud_filament_manager(
         finally:
             if own_conn and conn is not None:
                 await conn.close()
+
+
+async def fetch_cloud_breakdown_for_print(
+    conn: aiosqlite.Connection,
+    print_row: aiosqlite.Row,
+) -> dict[str, Any]:
+    """Re-fetch a saved print's exact per-slot AMS breakdown from Bambu Cloud using fixed map_cloud_ams_detail()."""
+    settings = await get_all_settings(conn)
+    token = (settings.get("bambu_cloud_token") or "").strip()
+    if not token:
+        return {"ok": False, "error": "Bambu Cloud is not connected."}
+    region = (settings.get("bambu_cloud_region") or "global").strip() or "global"
+    default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+
+    target_tid = str(print_row["cloud_task_id"] or print_row["subtask_id"] or "").strip()
+    if not target_tid:
+        return {"ok": False, "error": "This print has no Bambu Cloud task ID."}
+
+    task_printer = None
+    task_printer_id = print_row["printer_id"]
+    if task_printer_id is not None:
+        cur_p = await conn.execute("SELECT * FROM printers WHERE id = ?", (int(task_printer_id),))
+        task_printer = await cur_p.fetchone()
+    task_ams_type = (
+        task_printer["ams_type"]
+        if (task_printer and "ams_type" in task_printer.keys() and task_printer["ams_type"])
+        else "ams_lite"
+    )
+
+    matched_task: dict[str, Any] | None = None
+    for page in range(5):
+        data = await fetch_cloud_tasks(token, region, limit=30, offset=page * 30)
+        hits = list(data.get("hits") or [])
+        if not hits:
+            break
+        for h in hits:
+            if str(h.get("id") or "") == target_tid:
+                matched_task = h
+                break
+        if matched_task is not None or len(hits) < 30:
+            break
+
+    if matched_task is None:
+        return {"ok": False, "error": f"Cloud task #{target_tid} not found in recent Bambu Cloud history."}
+
+    ams_details = matched_task.get("amsDetailMapping") or []
+    detail_sum = sum(float(d.get("weight") or 0.0) for d in ams_details) if ams_details else 0.0
+    if not ams_details or detail_sum <= 0:
+        return {"ok": False, "error": "Bambu Cloud task has no per-slot amsDetailMapping weights."}
+
+    aggregated: dict[tuple[int, int], dict[str, Any]] = {}
+    for item in ams_details:
+        raw_w = float(item.get("weight") or 0.0)
+        if raw_w <= 0:
+            continue
+        ams_id, slot_id = map_cloud_ams_detail(item)
+        ftype = (item.get("targetFilamentType") or item.get("filamentType") or "").strip()
+        fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
+        key = (ams_id, slot_id)
+        if key not in aggregated:
+            aggregated[key] = {
+                "ams_id": ams_id,
+                "slot_id": slot_id,
+                "raw_grams": 0.0,
+                "filament_type": ftype,
+                "rgba": fcol,
+            }
+        aggregated[key]["raw_grams"] += raw_w
+
+    breakdown: list[dict[str, Any]] = []
+    total_g = 0.0
+    for (ams_id, slot_id), info in aggregated.items():
+        grams = round(info["raw_grams"], 2)
+        ftype = info["filament_type"]
+        fcol = info["rgba"]
+        spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
+        if spool is None and ams_id == EXTERNAL_AMS_ID_2:
+            spool = await resolve_spool_for_slot(conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None)
+        if (
+            spool is None
+            and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)
+            and task_printer is not None
+            and "mounted_spool_id" in task_printer.keys()
+            and task_printer["mounted_spool_id"]
+        ):
+            cur_ms = await conn.execute(
+                "SELECT * FROM spools WHERE id = ? AND archived = 0",
+                (int(task_printer["mounted_spool_id"]),),
+            )
+            spool = await cur_ms.fetchone()
+        if spool is None:
+            spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
+        cost_kg = float(spool["cost_per_kg"]) if (spool is not None and spool["cost_per_kg"] is not None) else default_cost_kg
+        slot_cost = round((grams / 1000.0) * cost_kg, 2)
+        total_g = round(total_g + grams, 2)
+        breakdown.append(
+            {
+                "ams_id": ams_id,
+                "slot_id": slot_id,
+                "slot_label": format_slot_label(ams_id, slot_id, task_ams_type),
+                "grams": grams,
+                "planned_grams": grams,
+                "filament_type": ftype or (spool["material"] if spool else "PLA"),
+                "color": hex6(fcol),
+                "spool_id": int(spool["id"]) if spool else None,
+                "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                if spool
+                else f"{ftype or 'PLA'} ({hex6(fcol)})",
+                "cost_pln": slot_cost,
+            }
+        )
+
+    return {
+        "ok": True,
+        "cloud_task_id": target_tid,
+        "total_grams": total_g,
+        "breakdown": breakdown,
+    }

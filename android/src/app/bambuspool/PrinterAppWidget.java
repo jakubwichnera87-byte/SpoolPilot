@@ -365,13 +365,16 @@ public class PrinterAppWidget extends AppWidgetProvider {
     }
 
     public static void updateAllWidgets(Context context) {
+        WidgetData d;
         try {
-            WidgetData d = loadWidgetData(context);
-            updateCommandCenterWidgets(context, d);
-            MiniPrinterWidget.updateWidgets(context, d);
-            SlimStatusWidget.updateWidgets(context, d);
-            SpoolRackWidget.updateWidgets(context, d);
-        } catch (Exception ignored) {}
+            d = loadWidgetData(context);
+        } catch (Exception ignored) {
+            return;
+        }
+        try { updateCommandCenterWidgets(context, d); } catch (Exception ignored) {}
+        try { MiniPrinterWidget.updateWidgets(context, d); } catch (Exception ignored) {}
+        try { SlimStatusWidget.updateWidgets(context, d); } catch (Exception ignored) {}
+        try { SpoolRackWidget.updateWidgets(context, d); } catch (Exception ignored) {}
     }
 
     private static void updateCommandCenterWidgets(Context context, WidgetData d) {
@@ -406,10 +409,11 @@ public class PrinterAppWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.w_time, d.timeHHMM);
 
             for (int k = 0; k < 4; k++) {
-                if (k < d.rackSpools.size()) {
+                SpoolSlotSnap slotInfo = (d.rackSpools != null && k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
+                if (slotInfo != null) {
                     rv.setTextColor(
                         dotIds[k],
-                        PrinterAppWidget.safeReadableTextColor(d.rackSpools.get(k).colorInt, Color.parseColor("#64748B"))
+                        PrinterAppWidget.safeReadableTextColor(slotInfo.colorInt, Color.parseColor("#64748B"))
                     );
                     rv.setTextViewText(dotIds[k], "●");
                 } else {
