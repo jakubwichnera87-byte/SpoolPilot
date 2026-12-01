@@ -946,7 +946,7 @@ class SpoolPilotStreamDeckPlugin {
         res = await httpJsonRequest("POST", `${this.resolvedBaseUrl}/api/ai-guard/check-now`, {}, 15000);
       }
       this.inspectingAi = false;
-      if (res.ok && res.data) {
+      if (res.ok && res.data && res.data.ok !== false) {
         this._mergeAiResult(res.data);
         this.renderAllInstances([ACTION_UUIDS.AIGUARD, ACTION_UUIDS.PROGRESS]);
         if (String(this.snapshot.aiGuard.status).toLowerCase() === "alert") {

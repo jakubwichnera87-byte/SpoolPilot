@@ -213,7 +213,7 @@ def _read_manifest_version_name() -> str:
     manifest_path = REPO_ROOT / "android" / "AndroidManifest.xml"
     raw = manifest_path.read_text(encoding="utf-8")
     m = re.search(r'android:versionName="([^"]+)"', raw)
-    return m.group(1).strip() if m else "8.3.15"
+    return m.group(1).strip() if m else "8.3.16"
 
 
 def _resolve_git_short_sha() -> str:
@@ -235,9 +235,10 @@ def _resolve_git_short_sha() -> str:
     return ""
 
 
-def _inject_build_meta_into_staged_html(staged_html_path: Path) -> tuple[str, str]:
+def _inject_build_meta_into_staged_html(staged_html_path: Path, channel: str = "stable") -> tuple[str, str]:
     manifest_ver = _read_manifest_version_name()
     short_sha = _resolve_git_short_sha()
+    norm_ch = "alpha" if str(channel or "").strip().lower() == "alpha" else "stable"
     html_src = staged_html_path.read_text(encoding="utf-8")
     updated, n_ver = re.subn(
         r'(const\s+MOB_APP_VERSION\s*=\s*[^;\n]*?)"[0-9]+\.[0-9]+\.[0-9]+[^"]*"',
@@ -251,8 +252,15 @@ def _inject_build_meta_into_staged_html(staged_html_path: Path) -> tuple[str, st
         updated,
         count=1,
     )
+    updated, n_ch = re.subn(
+        r'const\s+MOB_BUILD_CHANNEL\s*=\s*"[^"]*";',
+        f'const MOB_BUILD_CHANNEL = "{norm_ch}";',
+        updated,
+        count=1,
+    )
     assert n_ver == 1, "Failed to inject MOB_APP_VERSION into staged assets/www/index.html!"
     assert n_sha == 1, "Failed to inject MOB_BUILD_SHA into staged assets/www/index.html!"
+    assert n_ch == 1, "Failed to inject MOB_BUILD_CHANNEL into staged assets/www/index.html!"
     staged_html_path.write_text(updated, encoding="utf-8")
     return manifest_ver, short_sha
 
@@ -341,8 +349,9 @@ def build_apk_linux(
                 Image.open(brand_src).resize((192, 192), Image.Resampling.LANCZOS).save(launcher_dst, format="PNG")
 
             staged_html = staged_assets / "www" / "index.html"
-            inj_ver, inj_sha = _inject_build_meta_into_staged_html(staged_html)
-            print(f"Injected build metadata into staged index.html: MOB_APP_VERSION={inj_ver!r}, MOB_BUILD_SHA={inj_sha!r}")
+            apk_channel = "alpha" if "alpha" in output_apk.name.lower() else "stable"
+            inj_ver, inj_sha = _inject_build_meta_into_staged_html(staged_html, channel=apk_channel)
+            print(f"Injected build metadata into staged index.html: MOB_APP_VERSION={inj_ver!r}, MOB_BUILD_SHA={inj_sha!r}, MOB_BUILD_CHANNEL={apk_channel!r}")
 
             staged_seed = staged_assets / "www" / "seed_bundle.json"
             _export_sanitized_seed_bundle(clean_db_dir, staged_seed)

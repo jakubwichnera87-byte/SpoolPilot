@@ -405,6 +405,7 @@ class AICameraGuard:
                         "spaghetti_score": spag,
                         "blob_score": blob,
                         "diagonal_chaos_pct": 0.0,
+                        "anomaly_score": round(min(100.0, max(0.0, anom_score)), 1),
                         "confidence": round(min(100.0, max(0.0, anom_score)), 1),
                         "summary": summary_txt,
                         "summary_pl": summary_txt,
