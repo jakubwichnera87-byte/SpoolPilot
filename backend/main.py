@@ -1999,9 +1999,10 @@ def _next_color_change(sess: Any, pr_state: dict[str, Any], rem_min: int, is_pri
     except (TypeError, ValueError, AttributeError):
         pass
     nxt = upcoming[0]
+    _tf = hub.pace_factor() if getattr(hub, "_active_session", None) is sess else 1.0
     slot_id = int(nxt.get("tool", 0)) + 1
     out: dict[str, Any] = {
-        "minutes": max(0, rem_min - int(nxt.get("remaining_min", 0))),
+        "minutes": int(round(max(0, rem_min - int(nxt.get("remaining_min", 0))) * _tf)),
         "layer": int(nxt.get("layer", 0)),
         "filament": slot_id,
         "remaining_changes": len(upcoming),
@@ -2025,6 +2026,8 @@ def _next_color_change(sess: Any, pr_state: dict[str, Any], rem_min: int, is_pri
             for c in changes[:300]
         ],
         "total_min": _gcode_total_min(sess),
+        # Real minutes per slicer minute measured on THIS print (pauses excluded); clients multiply countdowns by it
+        "time_factor": hub.pace_factor() if getattr(hub, "_active_session", None) is sess else 1.0,
         # filament printing before the first change, so the whole bar can be coloured by segment
         "start": _start_filament_with_tray(sess, labels, colors, trays_of),
         "total_layers": int(getattr(getattr(sess, "gcode", None), "total_layers", 0) or pr_state.get("total_layers") or 0),
@@ -5264,7 +5267,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = ""):
         filament_shopping_list = await enrich_spools_with_burn_rate(conn, spools, settings)
         waste_summary = await _compute_waste_summary(conn)
         cur_pr = await conn.execute(
-            "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC LIMIT 120"
+            "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC LIMIT 400"
         )
         prints = [_serialize_print(r) for r in await cur_pr.fetchall()]
         cur_q = await conn.execute("SELECT * FROM print_queue ORDER BY id DESC LIMIT 50")

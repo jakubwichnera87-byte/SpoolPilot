@@ -220,8 +220,14 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   const upcoming = items.filter((c) => !c.done);
   const total = Math.max(Number(ncc.total_min || 0), remMin, ...items.map((c) => Number(c.remaining_min) || 0), 1);
   const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
-  const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
-  const fmtIn = (m) => (m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
+  // Slicer minutes -> real minutes, using the pace measured on this print (pauses excluded)
+  const tf = Number(ncc.time_factor) > 0 ? Number(ncc.time_factor) : 1;
+  const real = (m) => Math.max(0, Math.round(m * tf));
+  const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+  const fmtIn = (m0) => {
+    const m = real(m0);
+    return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+  };
   const dot = (col, size = 11) => `<span style="display:inline-block;width:${size}px;height:${size}px;border-radius:50%;background:${esc(col || "#64748b")};border:1px solid rgba(255,255,255,.45);vertical-align:middle"></span>`;
   const who = (c) => {
     const nm = ccSpoolName(c);
@@ -260,7 +266,7 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   el.innerHTML = `${head}
     <div style="position:relative;height:16px;margin:8px 0 3px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,0.08)">${bar}
       <span style="position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:#fff;box-shadow:0 0 4px #000;left:${nowP.toFixed(2)}%"></span></div>
-    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>
+    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span title="${esc(pl ? `Tempo tego wydruku: ×${tf.toFixed(2)} względem szacunku slicera (bez pauz)` : `This print runs at ×${tf.toFixed(2)} of the slicer estimate (pauses excluded)`)}">${pl ? "koniec" : "end"} ${clock(remMin)}${Math.abs(tf - 1) >= 0.03 ? ` (${tf < 1 ? "−" : "+"}${Math.round(Math.abs(tf - 1) * 100)}% ${pl ? "tempo" : "pace"})` : ""}</span></div>
     ${upcoming.length ? `<details style="margin-top:5px"${wasOpen ? " open" : ""}><summary style="cursor:pointer">📋 ${pl ? `Lista zmian (${upcoming.length})` : `All changes (${upcoming.length})`}</summary><div style="margin-top:4px;max-height:320px;overflow:auto">${rows}</div></details>` : ""}`;
 }
 

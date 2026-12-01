@@ -357,6 +357,10 @@ class ActivePrintSession:
     skipped_objects: dict[int, int] = field(default_factory=dict)
     mapping_warned: bool = False
     mapping_from_command: bool = False
+    # Pace calibration: real printing seconds vs slicer minutes consumed (M73 R) -> how this print really runs
+    pace_anchor_rem: int = -1
+    pace_run_secs: float = 0.0
+    pace_last_mono: float = 0.0
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
@@ -2411,6 +2415,35 @@ class PrinterHub:
             broadcast_ws_cb=self.broadcast_raw,
         )
 
+    def _update_pace(self, sess: ActivePrintSession, now_mono: float | None = None) -> None:
+        """Counts real RUNNING seconds since an anchor remaining-time; pauses and preparation are not counted."""
+        now = time.monotonic() if now_mono is None else now_mono
+        state = str(self.state.get("gcode_state") or "").upper()
+        rem = int(self.state.get("remaining_minutes") or 0)
+        if state != "RUNNING" or rem <= 0 or int(self.state.get("current_layer") or 0) < 1:
+            sess.pace_last_mono = 0.0  # stop the clock (paused / preparing / finished)
+            return
+        if sess.pace_anchor_rem < 0 or rem > sess.pace_anchor_rem:
+            sess.pace_anchor_rem = rem  # first sample, or the printer re-estimated upwards: restart the anchor
+            sess.pace_run_secs = 0.0
+            sess.pace_last_mono = now
+            return
+        if sess.pace_last_mono > 0:
+            sess.pace_run_secs += max(0.0, min(now - sess.pace_last_mono, 1800.0))
+        sess.pace_last_mono = now
+
+    def pace_factor(self) -> float:
+        """Real minutes per slicer minute for the running print (1.0 until ~8 slicer minutes have passed)."""
+        sess = self._active_session
+        if sess is None or sess.pace_anchor_rem < 0:
+            return 1.0
+        rem = int(self.state.get("remaining_minutes") or 0)
+        consumed = sess.pace_anchor_rem - rem
+        if consumed < 8 or sess.pace_run_secs <= 0:
+            return 1.0
+        f = (sess.pace_run_secs / 60.0) / consumed
+        return round(max(0.7, min(1.4, f)), 3)
+
     async def _update_active_session_metrics(self) -> None:
         sess = self._active_session
         if sess is None or sess.finalized:
@@ -2434,6 +2467,8 @@ class PrinterHub:
             sess.max_progress = 0
             sess.max_layer = 0
             sess.notified_milestones = set()
+
+        self._update_pace(sess)
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer

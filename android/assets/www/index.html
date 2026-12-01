@@ -834,6 +834,7 @@
   <div id="p-cfg" class="pane">
     <div class="chips-scroll" style="margin-bottom:9px">
       <button class="pill-tab act" id="hist-sub-prints" onclick="setMobHistSub('prints')"><span data-i18n="sub_hist_csv">History &amp; CSV</span> (<span id="mob-prints-cnt">0</span>)</button>
+      <button class="pill-tab" id="hist-sub-stats" onclick="setMobHistSub('stats')">📊 <span data-i18n="sub_stats">Statistics</span></button>
       <button class="pill-tab" id="hist-sub-maint" onclick="setMobHistSub('maint')" data-i18n="sub_maint_fleet">Service &amp; Fleet</button>
       <button class="pill-tab" onclick="openSettingsModal('backup')" data-i18n="sub_backup_drive">Backup &amp; Drive</button>
     </div>
@@ -870,6 +871,18 @@
     </div>
 
     <!-- SUB 6B: SERVICE BOOK & QUICK SYNC -->
+    <!-- SUB 6B: STATISTICS (computed on the phone from the synced history, works offline) -->
+    <div id="pane-hist-stats" class="hidden">
+      <div class="chips-scroll" id="stats-period-chips" style="margin-bottom:9px">
+        <button class="pill-tab" data-sp="7" onclick="setMobStatsPeriod(7)">7 d</button>
+        <button class="pill-tab act" data-sp="30" onclick="setMobStatsPeriod(30)">30 d</button>
+        <button class="pill-tab" data-sp="90" onclick="setMobStatsPeriod(90)">90 d</button>
+        <button class="pill-tab" data-sp="365" onclick="setMobStatsPeriod(365)">365 d</button>
+        <button class="pill-tab" data-sp="0" onclick="setMobStatsPeriod(0)" data-i18n="flt_all">All</button>
+      </div>
+      <div id="mob-stats-body"></div>
+    </div>
+
     <div id="pane-hist-maint" class="hidden">
       <div id="pending-ops-banner" class="path-box hidden" style="border-color:var(--amber);color:#fde68a;background:rgba(245,158,11,0.14)"></div>
 
@@ -2110,7 +2123,7 @@
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
         full_cfg_desc: "Flota drukarek, moduły AMS, Bambu Cloud, stawki prądu/ROI oraz eksport kopii .json / .csv / .db do Pobrane i Google Drive.",
         lbl_spool: "Szpula", btn_edit: "Edytuj", weigh_hdr: "Ważenie na wadze kuchennej (Brutto − Tara = Netto)",
-        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", btn_to_shop: "Do listy zakupów", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
+        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", sub_stats: "Statystyki", btn_to_shop: "Do listy zakupów", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
         dry_hdr: "Suszenie filamentu", btn_snooze_3d: "Wycisz na 3 dni", lbl_hours: "Czas (godz.)", lbl_temp_c: "Temperatura (°C)",
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
@@ -5668,8 +5681,190 @@
     function setMobHistSub(sub) {
       document.getElementById("hist-sub-prints").classList.toggle("act", sub === "prints");
       document.getElementById("hist-sub-maint").classList.toggle("act", sub === "maint");
+      document.getElementById("hist-sub-stats")?.classList.toggle("act", sub === "stats");
       document.getElementById("pane-hist-prints").classList.toggle("hidden", sub !== "prints");
       document.getElementById("pane-hist-maint").classList.toggle("hidden", sub !== "maint");
+      document.getElementById("pane-hist-stats")?.classList.toggle("hidden", sub !== "stats");
+      if (sub === "stats") renderMobStats();
+    }
+
+    // <mob-stats> — pure statistics over the synced print history (unit-tested in tests/test_v8315_mobile_stats.py)
+    function mobParseTs(v) {
+      if (!v) return NaN;
+      const raw = String(v);
+      return new Date(raw.includes("T") ? raw : raw.replace(" ", "T") + "Z").getTime();
+    }
+
+    function computeMobStats(prints, spools, periodDays, nowMs) {
+      const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const DAY = 86400000;
+      const since = periodDays > 0 ? now - periodDays * DAY : -Infinity;
+      const prevSince = periodDays > 0 ? now - 2 * periodDays * DAY : -Infinity;
+      const list = (prints || []).filter(p => p && p.status !== "printing").map(p => ({ p, t: mobParseTs(p.completed_at || p.started_at || p.created_at) }))
+        .filter(x => Number.isFinite(x.t));
+      const cur = list.filter(x => x.t >= since && x.t <= now);
+      const prev = periodDays > 0 ? list.filter(x => x.t >= prevSince && x.t < since) : [];
+      const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const out = {
+        count: cur.length, completed: 0, failed: 0, cancelled: 0, success_pct: null,
+        grams: 0, filament_cost: 0, energy_cost: 0, energy_kwh: 0, hours: 0,
+        avg_grams: 0, avg_minutes: 0, waste_g: 0, waste_pct: 0, failed_g: 0,
+        longest: null, heaviest: null, by_material: [], by_color: [], by_weekday: [0, 0, 0, 0, 0, 0, 0], by_hour: new Array(24).fill(0),
+        active_days: 0, streak_best: 0, streak_now: 0, grams_prev: 0, trend_pct: null,
+        per_week_g: 0, stock_g: 0, stock_value: 0, spools_active: 0, refill_spools: 0, colour_changes_note: null
+      };
+      const mats = {}, cols = {}, days = new Set();
+      const spoolById = {};
+      (spools || []).forEach(s => { if (s && s.id !== undefined) spoolById[Number(s.id)] = s; });
+      // Same filament on several spools counts as one colour: "PLA Basic Black", whatever spool it came from
+      const filamentName = (b, p) => {
+        const sp = b && b.spool_id !== undefined && b.spool_id !== null ? spoolById[Number(b.spool_id)] : null;
+        if (sp) return { name: [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" "), hex: sp.color_hex || sp.hex || b.color };
+        const nm = String((b && b.spool_name) || "").replace(/^Bambu Lab\s+/i, "").trim();
+        return { name: nm || String((b && b.filament_type) || p.filament_type || "?"), hex: (b && b.color) || p.filament_color };
+      };
+      let dur = 0, durN = 0;
+      cur.forEach(({ p, t }) => {
+        const st = String(p.status || "");
+        if (st === "completed") out.completed++;
+        else if (st === "cancelled") out.cancelled++;
+        else out.failed++;
+        const g = num(p.filament_grams);
+        out.grams += g;
+        out.filament_cost += num(p.cost_pln);
+        out.energy_cost += num(p.energy_cost_pln);
+        out.energy_kwh += num(p.energy_kwh);
+        out.waste_g += num(p.purge_grams);
+        if (st !== "completed") out.failed_g += g;
+        const d = num(p.duration_seconds);
+        if (d > 0) { dur += d; durN++; out.hours += d / 3600; }
+        if (!out.longest || d > num(out.longest.duration_seconds)) out.longest = { title: p.title, duration_seconds: d, id: p.id };
+        if (!out.heaviest || g > num(out.heaviest.grams)) out.heaviest = { title: p.title, grams: g, id: p.id };
+        const local = new Date(t);
+        out.by_weekday[(local.getDay() + 6) % 7]++; // Monday first
+        out.by_hour[local.getHours()]++;
+        days.add(`${local.getFullYear()}-${local.getMonth()}-${local.getDate()}`);
+        const bd = Array.isArray(p.slot_breakdown) ? p.slot_breakdown.filter(b => b && num(b.grams) > 0) : [];
+        if (bd.length) {
+          bd.forEach(b => {
+            const mat = String(b.filament_type || p.filament_type || "?").toUpperCase();
+            mats[mat] = (mats[mat] || 0) + num(b.grams);
+            const fn = filamentName(b, p);
+            const key = `${fn.name.toLowerCase()}|${String(fn.hex || "").toUpperCase()}`;
+            const c = cols[key] || (cols[key] = { name: fn.name, hex: fn.hex || "#888888", grams: 0 });
+            c.grams += num(b.grams);
+          });
+        } else if (g > 0) {
+          const mat = String(p.filament_type || "?").toUpperCase();
+          mats[mat] = (mats[mat] || 0) + g;
+          const key = `${mat}|${String(p.filament_color || "").toUpperCase()}`;
+          const c = cols[key] || (cols[key] = { name: mat, hex: p.filament_color || "#888888", grams: 0 });
+          c.grams += g;
+        }
+      });
+      const finished = out.completed + out.failed + out.cancelled;
+      out.success_pct = finished ? Math.round((out.completed / finished) * 1000) / 10 : null;
+      out.avg_grams = out.count ? out.grams / out.count : 0;
+      out.avg_minutes = durN ? dur / durN / 60 : 0;
+      out.waste_pct = out.grams > 0 ? (out.waste_g / out.grams) * 100 : 0;
+      out.by_material = Object.entries(mats).map(([k, v]) => ({ material: k, grams: v })).sort((a, b) => b.grams - a.grams);
+      out.by_color = Object.values(cols).sort((a, b) => b.grams - a.grams);
+      out.active_days = days.size;
+      // streaks over ALL history (not only the period): consecutive local days with at least one print
+      const allDays = Array.from(new Set(list.map(x => { const d = new Date(x.t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY; }))).sort((a, b) => a - b);
+      let best = 0, run = 0, last = null;
+      allDays.forEach(d => { run = last !== null && d === last + 1 ? run + 1 : 1; best = Math.max(best, run); last = d; });
+      out.streak_best = best;
+      const nd = new Date(now);
+      const today = Date.UTC(nd.getFullYear(), nd.getMonth(), nd.getDate()) / DAY;
+      const set = new Set(allDays);
+      let s0 = set.has(today) ? today : (set.has(today - 1) ? today - 1 : null);
+      let streak = 0;
+      while (s0 !== null && set.has(s0)) { streak++; s0--; }
+      out.streak_now = streak;
+      out.grams_prev = prev.reduce((a, x) => a + num(x.p.filament_grams), 0);
+      out.trend_pct = periodDays > 0 && out.grams_prev > 0 ? Math.round(((out.grams - out.grams_prev) / out.grams_prev) * 100) : null;
+      const spanDays = periodDays > 0 ? periodDays : (list.length ? Math.max(1, (now - Math.min(...list.map(x => x.t))) / DAY) : 1);
+      out.per_week_g = out.grams / spanDays * 7;
+      const act = (spools || []).filter(s => s && !s.archived);
+      out.spools_active = act.length;
+      act.forEach(s => {
+        const rem = s.remaining_g !== undefined && s.remaining_g !== null ? num(s.remaining_g) : Math.max(0, num(s.label_weight || 1000) - num(s.weight_used));
+        out.stock_g += rem;
+        out.stock_value += rem / 1000 * num(s.cost_per_kg || s.effective_cost_per_kg || 0);
+        if (s.is_refill) out.refill_spools++;
+      });
+      return out;
+    }
+    // </mob-stats>
+
+    let mobStatsPeriod = 30;
+    function setMobStatsPeriod(d) {
+      mobStatsPeriod = Number(d) || 0;
+      document.querySelectorAll("#stats-period-chips .pill-tab").forEach(b => b.classList.toggle("act", Number(b.getAttribute("data-sp")) === mobStatsPeriod));
+      renderMobStats();
+    }
+
+    function renderMobStats() {
+      const box = document.getElementById("mob-stats-body");
+      if (!box) return;
+      const pl = isMobPl();
+      const cur = getCurrencySuffix();
+      const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now());
+      const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
+      const kg = (g) => g >= 1000 ? `${f1(g / 1000)} kg` : `${Math.round(g)} g`;
+      const money = (v) => `${Math.round(v).toLocaleString(pl ? "pl-PL" : undefined)} ${cur}`;
+      const hm = (min) => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
+      const kpi = (lbl, val, color) => `<div class="kpi"><div class="muted">${lbl}</div><div class="kpi-v" style="font-size:0.95rem${color ? `;color:${color}` : ""}">${val}</div></div>`;
+      if (!st.count) {
+        box.innerHTML = `<div class="card"><div class="muted">${pl ? "Brak wydruków w tym okresie. Historia synchronizuje się z PC." : "No prints in this period. History syncs from the PC."}</div></div>`;
+        return;
+      }
+      const bars = (arr, labels, color) => {
+        const mx = Math.max(1, ...arr);
+        return `<div style="display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:6px">${arr.map((v, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><div title="${v}" style="width:100%;height:${Math.max(2, (v / mx) * 56)}px;background:${color};border-radius:3px;opacity:${v ? 1 : 0.25}"></div><span style="font-size:0.58rem;color:var(--muted)">${labels[i]}</span></div>`).join("")}</div>`;
+      };
+      const wd = pl ? ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+      const hours6 = [0, 1, 2, 3].map(q => st.by_hour.slice(q * 6, q * 6 + 6).reduce((a, b) => a + b, 0));
+      const topCols = st.by_color.slice(0, 6);
+      const maxCol = Math.max(1, ...topCols.map(c => c.grams));
+      const trend = st.trend_pct === null ? "" : ` <span style="color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"} ${Math.abs(st.trend_pct)}%</span>`;
+      box.innerHTML = `
+        <div class="card">
+          <div class="grid3">
+            ${kpi(pl ? "Wydruki" : "Prints", `${st.count}`)}
+            ${kpi(pl ? "Udane" : "Success", st.success_pct === null ? "—" : `${f1(st.success_pct)}%`, "#4ade80")}
+            ${kpi(pl ? "Filament" : "Filament", `${kg(st.grams)}${trend}`)}
+            ${kpi(pl ? "Koszt filamentu" : "Filament cost", money(st.filament_cost), "#7dd3fc")}
+            ${kpi(pl ? "Prąd" : "Energy", `${money(st.energy_cost)} • ${f1(st.energy_kwh)} kWh`)}
+            ${kpi(pl ? "Czas druku" : "Print time", `${f1(st.hours)} h`)}
+            ${kpi(pl ? "Średnio / wydruk" : "Avg / print", `${Math.round(st.avg_grams)} g • ${hm(st.avg_minutes)}`)}
+            ${kpi(pl ? "Odpad (płukanie)" : "Waste (purge)", `${kg(st.waste_g)} • ${f1(st.waste_pct)}%`, "#fbbf24")}
+            ${kpi(pl ? "Na nieudanych" : "On failed prints", kg(st.failed_g), "#f87171")}
+          </div>
+          <div class="muted" style="margin-top:6px">${pl ? "Statusy" : "Statuses"}: ✅ ${st.completed} • ❌ ${st.failed} • ⏹ ${st.cancelled} • ${pl ? "dni z drukiem" : "active days"}: ${st.active_days} • ${pl ? "tempo" : "pace"}: ~${kg(st.per_week_g)}/${pl ? "tydz." : "week"}</div>
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">🎨 ${pl ? "Najczęściej używane kolory / szpule" : "Most used colours / spools"}</strong>
+          ${topCols.map(c => `<div style="margin-top:6px"><div class="row" style="font-size:0.74rem"><span><span class="cc-dot" style="background:${escM(c.hex)};display:inline-block;vertical-align:middle"></span> ${escM(c.name)}</span><strong>${kg(c.grams)}</strong></div><div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:3px"><div style="height:100%;width:${(c.grams / maxCol * 100).toFixed(1)}%;background:${escM(c.hex)};border-radius:3px;border:1px solid rgba(255,255,255,.25)"></div></div></div>`).join("")}
+          <div class="muted" style="margin-top:8px">${pl ? "Materiały" : "Materials"}: ${st.by_material.map(m => `${escM(m.material)} ${kg(m.grams)}`).join(" • ")}</div>
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">📅 ${pl ? "Kiedy drukujesz" : "When you print"}</strong>
+          ${bars(st.by_weekday, wd, "#38bdf8")}
+          ${bars(hours6, ["0–6", "6–12", "12–18", "18–24"], "#a78bfa")}
+          <div class="muted" style="margin-top:6px">🔥 ${pl ? "Seria dni z drukiem" : "Printing streak"}: ${st.streak_now} • ${pl ? "rekord" : "best"}: ${st.streak_best}</div>
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">🏆 ${pl ? "Rekordy w okresie" : "Records in the period"}</strong>
+          ${st.longest ? `<div class="muted" style="margin-top:4px">⏱ ${pl ? "Najdłuższy" : "Longest"}: <strong>${escM(st.longest.title || "")}</strong> — ${hm(st.longest.duration_seconds / 60)}</div>` : ""}
+          ${st.heaviest ? `<div class="muted">⚖️ ${pl ? "Najcięższy" : "Heaviest"}: <strong>${escM(st.heaviest.title || "")}</strong> — ${Math.round(st.heaviest.grams)} g</div>` : ""}
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">🧵 ${pl ? "Magazyn" : "Inventory"}</strong>
+          <div class="muted" style="margin-top:4px">${st.spools_active} ${pl ? "szpul" : "spools"} • ${kg(st.stock_g)} ${pl ? "filamentu" : "of filament"} • ${pl ? "wartość" : "worth"} ~${money(st.stock_value)} • ♻️ refill: ${st.refill_spools}</div>
+          ${st.per_week_g > 0 ? `<div class="muted">${pl ? "Przy obecnym tempie zapas starczy na" : "At the current pace your stock lasts"} ~${Math.round(st.stock_g / st.per_week_g)} ${pl ? "tyg." : "weeks"}</div>` : ""}
+        </div>`;
     }
 
     function setHistFilter(hf) {
@@ -6722,7 +6917,7 @@
       const ncc = store.active_print_filament && store.active_print_filament.next_color_change;
       const job = String(live.job || "");
       if (ncc && Array.isArray(ncc.schedule) && ncc.schedule.length) {
-        const pack = { job, schedule: ncc.schedule, start: ncc.start || null, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0) };
+        const pack = { job, schedule: ncc.schedule, start: ncc.start || null, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0), time_factor: Number(ncc.time_factor || 1) };
         // Kept in the app store: the native notification service reads it too (works with the app closed).
         const prevKey = store.cc_sched ? JSON.stringify(store.cc_sched) : "";
         if (job && prevKey !== JSON.stringify(pack)) {
@@ -6761,8 +6956,10 @@
       const upcoming = items.filter(c => !c.done);
       const total = Math.max(Number(pack.total_min || 0), remMin, ...items.map(c => Number(c.remaining_min) || 0), 1);
       const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
-      const fmtIn = (m) => m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
-      const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+      const tf = Number(pack.time_factor) > 0 ? Number(pack.time_factor) : 1; // real min per slicer min on this print
+      const real = (m) => Math.max(0, Math.round(m * tf));
+      const fmtIn = (m0) => { const m = real(m0); return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
+      const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
       const dot = (col, sz) => `<span class="cc-dot" style="background:${escM(col || "#64748b")}${sz ? `;width:${sz}px;height:${sz}px` : ""}"></span>`;
       const who = (c) => { const nm = mobTraySpoolName(c); return `<strong>${escM(c.slot_label || "F" + Number(c.filament || 0))}</strong>${nm ? ` ${escM(nm)}` : ""}`; };
       let head;
