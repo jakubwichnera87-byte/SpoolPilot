@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.19] - 2026-12-01
+
+### Dodano
+- Ściągawki Bambu Studio / OrcaSlicer (PC i Android offline): rzeczowy dwujęzyczny (PL/EN) poradnik wbudowany w zakładkę Bambu Studio na PC oraz w menu Więcej -> Ściągawki Studio na Androidzie (działa w 100% offline), obejmujący 7 tematów (Warstwy i grubości linii, Purge Volume / płukanie AMS, Co kiedy zaznaczać, Materiały, temperatury i suszenie, Tolerancje i pasowanie pod śruby/magnesy, Szybka diagnostyka błędów oraz Skróty klawiszowe) z filtrami kategorii i wyszukiwarką na żywo.
+
+### Poprawiono
+- Bezpieczeństwo, pobieranie i ochrona przed zip-bombami: uszczelniono walidację SSRF za pomocą `is_global` (blokada CGNAT/Tailscale `100.64.0.0/10`, link-local i multicast) z bezpiecznym odrzucaniem przy błędzie DNS (fail-closed); dodano walidację ID MakerWorld, Thangs i GitHub przeciwko path traversal; wprowadzono strumieniowy limit 150 MB (HTTP 413 w `/api/library/upload`) oraz strumieniowe limity bajtów wpisów ZIP w `threemf.py`, `gcode_analysis.py` i `mesh_engine.py`; usunięto trwałe keszowanie błędów NASA 3D i odizolowano błędy źródeł w `inspiration_hub.py`.
+- Wielopłytowe pliki `.3mf` i analiza G-code: wyciąganie aktywnego numeru płyty `plate_N` z `sess.gcode_file` (oraz automatyczny wybór jedynej płyty z G-code w `parse_3mf_file`), dzięki czemu projekty wielopłytowe nie sumują już gramów i czasu wszystkich płyt naraz; obsługa połączonych linii `M73 L.. R..` i interpolacja rzadkich warstw w `minutes_until_layer()`; pomijanie błędnych obiektów `identify_id <= 0`; obsługa markerów `M625` i `EXCLUDE_OBJECT_START`; śledzenie długu retrakcji, aby deretrakcje nie zawyżały obliczeń ekstruzji.
+- Kolejka druku, zlecenia, wyceny i eksport do slicerów: zwracanie `id` z `POST /api/queue` dla poprawnego mapowania tymczasowych ID z Androida; ujednolicenie statusu opłaconych zleceń do `"rozliczone"` w `GET`/`POST`/`PATCH /api/orders`; obsługa prefiksu języka (`pl-PL`), marży w trybie koleżeńskim i wiersza VAT w `/quote/sheet` i `qr_nfc_pricing.py`; ujednolicenie normalizacji `hide_printed`; naprawa pomijania plików 5+ w obserwatorze folderu Pobrane i zabezpieczenie `stat()` przed `OSError`; poprawki `bambu_studio.py` (`utf-8-sig`, ochrona przed uszkodzonym `conf`) i `slicer_bridge.py` (katalogi wieloplatformowe, OrcaSlicer `user/<uid>/filament` + `user_id`, zachowanie materiałów `-CF`, limit 110 znaków nazwy, przekazywanie `printer_spec` i poprawna flaga `ok`).
+- Android (szpule offline, suszenie, statystyki i NFC): przełączenie offline `spool_create` na ujemne tymczasowe ID (`_nextMobTempId`), lokalne scalanie edycji/usuwania bez kolizji ze szpulami na PC oraz blokada zapisu stałego tagu NFC do czasu synchronizacji; rozszerzenie listy materiałów `#se-mat` i dynamiczne zachowywanie niestandardowych materiałów; naprawa wygasania drzemki suszenia offline, resetu statusu przy anulowaniu i dodanie 30-sekundowego odświeżania timera suszarki; poprawki `mobParseTs`, sanityzacji kolorów HEX w statystykach, kotwiczenia wykresu 14-dniowego, wykluczenia aktywnych wydruków z `okRate`, asynchronicznego dociągania z PC po skanie NFC, tary `core_weight ?? 250`, walidacji URL parowania QR oraz odczytu rekordów `RTD_TEXT` w `MainActivity.java`.
+
 ## [8.3.18] - 2026-12-01
 
 ### Poprawiono

@@ -171,13 +171,40 @@ def _read_obj_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
     return tris
 
 
+def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:
+    """Stream-reads a zip member up to `max_bytes` regardless of central-directory header size."""
+    try:
+        chunks: list[bytes] = []
+        total = 0
+        with zf.open(name) as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    return None
+                chunks.append(chunk)
+        return b"".join(chunks)
+    except Exception:
+        return None
+
+
 def _read_3mf_triangles(path: Path) -> list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]:
     tris: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
     try:
         with zipfile.ZipFile(path, "r") as zf:
             model_files = [n for n in zf.namelist() if n.lower().endswith(".model")]
+            cum_bytes = 0
+            max_cum_bytes = 128 * 1024 * 1024
             for mf in model_files[:8]:
-                xml_bytes = zf.read(mf)
+                budget = min(64 * 1024 * 1024, max_cum_bytes - cum_bytes)
+                if budget <= 0:
+                    break
+                xml_bytes = _read_zip_member_capped(zf, mf, budget)
+                if not xml_bytes:
+                    continue
+                cum_bytes += len(xml_bytes)
                 root = ET.fromstring(xml_bytes)
                 for mesh in root.iter():
                     if not mesh.tag.endswith("mesh"):
@@ -681,22 +708,27 @@ def ingest_3d_file_or_zip(
                 pack_thumb_url = ""
                 if img_members:
                     img_m = img_members[0]
-                    if zf.getinfo(img_m).file_size <= 20 * 1024 * 1024:
-                        img_bytes = zf.read(img_m)
+                    img_bytes = _read_zip_member_capped(zf, img_m, 20 * 1024 * 1024)
+                    if img_bytes:
                         h_img = hashlib.sha256(img_bytes).hexdigest()[:12]
                         ext_img = Path(img_m).suffix.lower()
                         tpath = thumbs_dir / f"lib_{h_img}{ext_img}"
                         tpath.write_bytes(img_bytes)
                         pack_thumb_url = f"/thumbnails/{tpath.name}"
 
+                cum_zip_bytes = 0
+                max_cum_zip_bytes = 250 * 1024 * 1024
                 for mm in model_members[:25]:
-                    minfo = zf.getinfo(mm)
-                    if minfo.file_size <= 0 or minfo.file_size > 150 * 1024 * 1024:
-                        continue
+                    remaining_budget = min(150 * 1024 * 1024, max_cum_zip_bytes - cum_zip_bytes)
+                    if remaining_budget <= 0:
+                        break
                     safe_fn = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(mm).name).lstrip(".")
                     if not safe_fn:
                         continue
-                    member_bytes = zf.read(mm)
+                    member_bytes = _read_zip_member_capped(zf, mm, remaining_budget)
+                    if not member_bytes:
+                        continue
+                    cum_zip_bytes += len(member_bytes)
                     dst = _disambiguate_library_dest(pack_dir, safe_fn, payload_bytes=member_bytes).resolve()
                     if pack_dir not in dst.parents:
                         continue

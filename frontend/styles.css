@@ -3631,5 +3631,104 @@ body.gamification-off [data-lane-id="xp_quests"] {
   white-space: nowrap;
 }
 
+/* Bambu Studio / OrcaSlicer Cheat Sheets */
+.cs-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.cs-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cs-pill:hover {
+  border-color: var(--accent);
+}
+.cs-pill.active {
+  background: rgba(0, 174, 66, 0.18);
+  border-color: var(--accent);
+  color: #bbf7d0;
+}
+.cs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+}
+.cs-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.cs-card h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cs-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.cs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+.cs-table th,
+.cs-table td {
+  text-align: left;
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.cs-table th {
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.cs-table tr:last-child td {
+  border-bottom: none;
+}
+.cs-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+.cs-tip {
+  font-size: 0.77rem;
+  line-height: 1.45;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(0, 174, 66, 0.1);
+  border: 1px solid rgba(0, 174, 66, 0.3);
+}
+.cs-warn {
+  font-size: 0.77rem;
+  line-height: 1.45;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
 
 

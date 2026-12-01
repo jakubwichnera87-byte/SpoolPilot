@@ -195,19 +195,24 @@ async def get_trending_and_curated_feed(
     cat = next((c for c in cats_all if c["id"] == category_id), cats_all[0])
 
     if cat["id"] == "hot":
-        mw_items, pr_items, th_items, live_contests = await asyncio.gather(
+        raw_res = await asyncio.gather(
             search_makerworld("", bambu_token, limit=40, sort="hot"),
             _fetch_printables_7day_trending(limit=40),
             search_thangs("3d print gadget", page=1, page_size=24),
             _fetch_printables_live_contests(limit=10),
+            return_exceptions=True,
         )
     else:
-        mw_items, pr_items, th_items, live_contests = await asyncio.gather(
+        raw_res = await asyncio.gather(
             search_makerworld(cat["mw_q"], bambu_token, limit=36, sort="downloads"),
             search_printables(cat["pr_q"], limit=36, sort="downloads"),
             search_thangs(cat["pr_q"], page=1, page_size=24),
             _fetch_printables_live_contests(limit=10),
+            return_exceptions=True,
         )
+    mw_items, pr_items, th_items, live_contests = [
+        (r if isinstance(r, list) else []) for r in raw_res
+    ]
 
     live_trending: list[dict[str, Any]] = []
     seen_tr: set[str] = set()

@@ -84,7 +84,7 @@ def _read_studio_conf(appdata_override: Path | None = None) -> dict[str, Any]:
     if not conf_path.is_file():
         return {}
     try:
-        raw = conf_path.read_text(encoding="utf-8", errors="ignore").lstrip()
+        raw = conf_path.read_text(encoding="utf-8-sig", errors="ignore").lstrip()
         if not raw:
             return {}
         data, _ = json.JSONDecoder().raw_decode(raw)
@@ -130,7 +130,7 @@ def detect_bambu_studio_preset_version(appdata_override: Path | None = None) -> 
     for bbl_p in bbl_candidates:
         if bbl_p.is_file():
             try:
-                raw = bbl_p.read_text(encoding="utf-8", errors="ignore").lstrip()
+                raw = bbl_p.read_text(encoding="utf-8-sig", errors="ignore").lstrip()
                 if raw:
                     data, _ = json.JSONDecoder().raw_decode(raw)
                     if isinstance(data, dict):
@@ -322,7 +322,7 @@ def get_bambu_studio_overview(
 ) -> dict[str, Any]:
     exe = find_bambu_studio_exe()
     conf = _read_studio_conf()
-    presets = conf.get("presets") or {}
+    presets = conf.get("presets") if isinstance(conf.get("presets"), dict) else {}
 
     colors_csv = str(presets.get("filament_colors") or "")
     preset_colors = [hex6(c) for c in colors_csv.split(",") if c.strip()]
@@ -347,30 +347,43 @@ def get_bambu_studio_overview(
     for folder in (data_dir / "downloads", data_dir / "library"):
         if not folder.is_dir():
             continue
-        for dl_f in sorted(folder.glob("*.3mf"), key=lambda x: x.stat().st_mtime, reverse=True)[:12]:
+        def _safe_mtime(p: Path) -> float:
+            try:
+                return p.stat().st_mtime
+            except OSError:
+                return 0.0
+        for dl_f in sorted(folder.glob("*.3mf"), key=_safe_mtime, reverse=True)[:12]:
             if str(dl_f).lower() not in seen_lower:
                 seen_lower.add(str(dl_f).lower())
                 candidate_paths.insert(0, dl_f)
 
     calibrations: list[dict[str, Any]] = []
-    for cal in (conf.get("calis") or []):
+    raw_calis = conf.get("calis") if isinstance(conf.get("calis"), list) else []
+    for cal in raw_calis:
         if not isinstance(cal, dict):
             continue
-        fr = round(float(cal.get("flow_ratio") or 0.98), 3)
-        for pr_item in (cal.get("presets") or []):
+        try:
+            fr = round(float(cal.get("flow_ratio") or 0.98), 3)
+        except (ValueError, TypeError):
+            fr = 0.98
+        for pr_item in (cal.get("presets") if isinstance(cal.get("presets"), list) else []):
             if isinstance(pr_item, dict):
+                try:
+                    nd = round(float(pr_item.get("nozzle_diameter") or 0.4), 2)
+                except (ValueError, TypeError):
+                    nd = 0.4
                 calibrations.append(
                     {
                         "dev_id": cal.get("dev_id") or "",
                         "filament_name": pr_item.get("name") or "",
                         "filament_id": pr_item.get("filament_id") or "",
-                        "nozzle_diameter": round(float(pr_item.get("nozzle_diameter") or 0.4), 2),
+                        "nozzle_diameter": nd,
                         "tray_id": pr_item.get("tray_id"),
                         "flow_ratio": fr,
                     }
                 )
 
-    ams_filament_ids = conf.get("ams_filament_ids") or {}
+    ams_filament_ids = conf.get("ams_filament_ids") if isinstance(conf.get("ams_filament_ids"), dict) else {}
 
     custom_profiles: list[dict[str, str]] = []
     studio_root = get_bambu_studio_appdata_dir()
@@ -808,12 +821,16 @@ def export_spools_to_bambu_studio_presets(
 
     conf = _read_studio_conf(appdata_override=appdata_override)
     cali_map: dict[str, str] = {}
-    for cal in (conf.get("calis") or []):
-        if isinstance(cal, dict) and cal.get("flow_ratio"):
-            fr_str = str(round(float(cal["flow_ratio"]), 3))
-            for p in (cal.get("presets") or []):
+    raw_calis = conf.get("calis") if isinstance(conf.get("calis"), list) else []
+    for cal in raw_calis:
+        if isinstance(cal, dict) and cal.get("flow_ratio") is not None:
+            try:
+                fr_str = str(round(float(cal["flow_ratio"]), 3))
+            except (ValueError, TypeError):
+                continue
+            for p in (cal.get("presets") if isinstance(cal.get("presets"), list) else []):
                 if isinstance(p, dict) and p.get("name"):
-                    cali_map[p["name"].upper()] = fr_str
+                    cali_map[str(p["name"]).upper()] = fr_str
 
     slicer_sfx = str((printer_spec or {}).get("slicer_suffix") or "@BBL A1M")
     studio_machine = str((printer_spec or {}).get("studio_machine") or "Bambu Lab A1 mini")

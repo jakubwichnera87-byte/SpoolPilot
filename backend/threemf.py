@@ -57,6 +57,25 @@ def _read_plate_idx(plate_el: ET.Element) -> int | None:
     return None
 
 
+def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:
+    """Stream-reads a zip member up to `max_bytes`, ignoring spoofable central-directory sizes."""
+    try:
+        chunks: list[bytes] = []
+        total = 0
+        with zf.open(name) as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    return None
+                chunks.append(chunk)
+        return b"".join(chunks)
+    except Exception:
+        return None
+
+
 def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3MF:
     out = Parsed3MF()
     if not file_path.is_file():
@@ -65,10 +84,20 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
             names = set(zf.namelist())
+            gcode_candidates = [n for n in names if n.endswith(".gcode")]
+            effective_wanted_plate = wanted_plate
+            if effective_wanted_plate is None and len(gcode_candidates) == 1:
+                m_single = re.search(r"plate_(\d+)\.gcode$", gcode_candidates[0], re.IGNORECASE)
+                if m_single:
+                    effective_wanted_plate = int(m_single.group(1))
 
             # 1. Parse Metadata/slice_info.config
-            if "Metadata/slice_info.config" in names and zf.getinfo("Metadata/slice_info.config").file_size <= 16 * 1024 * 1024:
-                xml_text = zf.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
+            if "Metadata/slice_info.config" in names:
+                raw_slice = _read_zip_member_capped(zf, "Metadata/slice_info.config", 16 * 1024 * 1024)
+            else:
+                raw_slice = None
+            if raw_slice is not None:
+                xml_text = raw_slice.decode("utf-8", errors="ignore")
                 try:
                     root = ET.fromstring(xml_text)
                 except ET.ParseError as exc:
@@ -76,13 +105,13 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     root = None
                 plates = root.findall(".//plate") if root is not None else []
                 selected_plates = plates
-                if wanted_plate is not None and len(plates) > 1:
-                    matched = [p for p in plates if _read_plate_idx(p) == wanted_plate]
+                if effective_wanted_plate is not None and len(plates) > 1:
+                    matched = [p for p in plates if _read_plate_idx(p) == effective_wanted_plate]
                     if matched:
                         selected_plates = matched
-                        out.plate_index = wanted_plate
+                        out.plate_index = effective_wanted_plate
                 elif len(plates) == 1:
-                    out.plate_index = _read_plate_idx(plates[0]) or wanted_plate or 1
+                    out.plate_index = _read_plate_idx(plates[0]) or effective_wanted_plate or 1
 
                 total_sec = 0
                 has_sec = False
@@ -168,7 +197,8 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
             # 2. Extract density per slot from project_settings.config (for partial-layer math)
             if "Metadata/project_settings.config" in names:
                 try:
-                    proj = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+                    raw_proj = _read_zip_member_capped(zf, "Metadata/project_settings.config", 16 * 1024 * 1024)
+                    proj = json.loads(raw_proj.decode("utf-8", errors="ignore")) if raw_proj else {}
                     densities = proj.get("filament_density") or []
                     if isinstance(densities, list):
                         for idx, d in enumerate(densities):
@@ -183,15 +213,20 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
             if "3D/3dmodel.model" in names:
                 try:
                     with zf.open("3D/3dmodel.model") as fh:
-                        head = fh.read(32768).decode("utf-8", errors="ignore")
-                        # Also check tail where Bambu Studio often writes Title metadata
-                        zf_info = zf.getinfo("3D/3dmodel.model")
+                        head_b = fh.read(32768)
+                        head = head_b.decode("utf-8", errors="ignore")
                         tail = ""
-                        if zf_info.file_size > 32768:
-                            # Read only if reasonably sized (< 30 MB) to stay snappy
-                            if zf_info.file_size < 30 * 1024 * 1024:
-                                full_bytes = zf.read("3D/3dmodel.model")
-                                tail = full_bytes[-32768:].decode("utf-8", errors="ignore")
+                        if len(head_b) == 32768:
+                            # Stream-read safely up to 30 MB to capture trailing Title metadata without zip-bomb risk
+                            tail_buf = head_b
+                            total_model_b = len(head_b)
+                            while total_model_b < 30 * 1024 * 1024:
+                                chunk = fh.read(65536)
+                                if not chunk:
+                                    break
+                                total_model_b += len(chunk)
+                                tail_buf = (tail_buf + chunk)[-32768:]
+                            tail = tail_buf.decode("utf-8", errors="ignore")
                         blob = head + "\n" + tail
                         for m_name, m_val in re.findall(r'<metadata\s+name="([^"]+)"[^>]*>([^<]*)</metadata>', blob):
                             if m_name == "Title" and m_val.strip():
@@ -206,9 +241,8 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     pass
 
             # 4. Parse G-code header (total layers & fallback grams) + per-layer extrusion
-            gcode_candidates = [n for n in names if n.endswith(".gcode")]
             if gcode_candidates:
-                plate_num = out.plate_index or wanted_plate or 1
+                plate_num = out.plate_index or effective_wanted_plate or 1
                 wanted_gcode = f"Metadata/plate_{plate_num}.gcode"
                 gcode_entry = wanted_gcode if wanted_gcode in gcode_candidates else sorted(gcode_candidates)[0]
                 try:
@@ -422,7 +456,6 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
                         m_l = m73_l_re.match(code)
                         if m_l:
                             cur_layer = int(m_l.group(1))
-                            continue
                         m = m73_r_re.match(code)
                         if m:
                             last_r = int(m.group(1))

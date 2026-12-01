@@ -907,7 +907,10 @@ async def search_thangs(query: str, page: int = 1, page_size: int = 25) -> list[
 
 async def inspect_thangs_model(model_id: str | int) -> dict[str, Any]:
     """Queries `https://thangs.com/api/models/{model_id}` for model metadata and `parts` file list."""
-    url = f"https://thangs.com/api/models/{model_id}"
+    clean_id = str(model_id or "").strip()
+    if not re.fullmatch(r"\d{1,20}", clean_id):
+        raise ValueError("Invalid Thangs model ID.")
+    url = f"https://thangs.com/api/models/{clean_id}"
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
         resp = await client.get(url, headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"})
         resp.raise_for_status()
@@ -944,15 +947,15 @@ async def inspect_thangs_model(model_id: str | int) -> dict[str, Any]:
 
     return {
         "platform": "thangs",
-        "id": str(m.get("id") or model_id),
-        "title": m.get("name") or f"Thangs #{model_id}",
+        "id": str(m.get("id") or clean_id),
+        "title": m.get("name") or f"Thangs #{clean_id}",
         "description": (m.get("description") or "")[:600],
         "author": author,
         "cover_url": cover,
         "likes": int(m.get("likesCount") or 0),
         "downloads": int(m.get("downloadCount") or 0),
         "weight_g": round(float(m.get("weight") or 0.0), 1),
-        "web_url": f"https://thangs.com/m/{model_id}",
+        "web_url": f"https://thangs.com/m/{clean_id}",
         "parts": parts_out[:50],
         "files": parts_out[:50],
     }
@@ -1033,14 +1036,17 @@ async def search_myminifactory(query: str, page: int = 1, sort: str = "smart") -
         return []
 
 
+_nasa_tree_retry_after: float = 0.0
+
+
 async def _search_nasa_3d_resources(query: str, limit: int = 8) -> list[dict[str, Any]]:
     """Searches official `nasa/NASA-3D-Resources` GitHub tree when query touches aerospace/NASA topics."""
-    global _nasa_tree_cache
+    global _nasa_tree_cache, _nasa_tree_retry_after
     q_words = {w.lower() for w in re.split(r"\W+", query) if len(w) >= 3}
     if not (q_words & _SPACE_NASA_KEYWORDS):
         return []
 
-    if _nasa_tree_cache is None:
+    if _nasa_tree_cache is None and time.monotonic() >= _nasa_tree_retry_after:
         try:
             async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
                 r = await client.get(
@@ -1055,9 +1061,9 @@ async def _search_nasa_3d_resources(query: str, limit: int = 8) -> list[dict[str
                     and Path(str(n.get("path") or "")).suffix.lower() in {".stl", ".3mf", ".obj"}
                 ]
             else:
-                _nasa_tree_cache = []
+                _nasa_tree_retry_after = time.monotonic() + 120.0
         except Exception:
-            _nasa_tree_cache = []
+            _nasa_tree_retry_after = time.monotonic() + 120.0
 
     if not _nasa_tree_cache:
         return []
@@ -2309,7 +2315,10 @@ async def inspect_makerworld_design(
     energy_rate_kwh: float = 1.15,
     avg_watts: float = 95.0,
 ) -> dict[str, Any]:
-    url = f"https://api.bambulab.com/v1/design-service/design/{design_id}"
+    clean_did = str(design_id or "").strip()
+    if not re.fullmatch(r"\d{1,20}", clean_did):
+        raise ValueError("Invalid MakerWorld design ID.")
+    url = f"https://api.bambulab.com/v1/design-service/design/{clean_did}"
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         resp = await client.get(url, headers=_bambu_headers(token))
         resp.raise_for_status()
@@ -2411,13 +2420,13 @@ async def inspect_makerworld_design(
 
     return {
         "platform": "makerworld",
-        "id": str(d.get("id") or design_id),
-        "title": d.get("title") or f"MakerWorld #{design_id}",
+        "id": str(d.get("id") or clean_did),
+        "title": d.get("title") or f"MakerWorld #{clean_did}",
         "author": (d.get("designCreator") or {}).get("name") or "",
         "cover_url": d.get("coverUrl") or "",
         "likes": int(d.get("likeCount") or 0),
         "downloads": int(d.get("downloadCount") or 0),
-        "web_url": f"https://makerworld.com/en/models/{design_id}",
+        "web_url": f"https://makerworld.com/en/models/{clean_did}",
         "profiles": profiles,
     }
 
@@ -2431,31 +2440,32 @@ async def download_and_open_makerworld_instance(
 ) -> dict[str, Any]:
     if not token:
         return {"ok": False, "error": "Log in to Bambu Cloud to download .3mf profiles directly from MakerWorld."}
+    clean_iid = str(instance_id or "").strip()
+    if not re.fullmatch(r"\d{1,20}", clean_iid):
+        return {"ok": False, "error": "Invalid MakerWorld profile ID."}
     ensure_dirs()
     downloads_dir = get_data_dir() / "downloads"
-    url = f"https://api.bambulab.com/v1/design-service/instance/{instance_id}/f3mf"
+    url = f"https://api.bambulab.com/v1/design-service/instance/{clean_iid}/f3mf"
     try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
             r = await client.get(url, params={"type": "download"}, headers=_bambu_headers(token))
             if r.status_code != 200:
                 return {"ok": False, "error": f"MakerWorld refused the profile download (HTTP {r.status_code})"}
             info = r.json()
             dl_url = info.get("url") or ""
-            fname = Path(info.get("name") or f"makerworld_{instance_id}.3mf").name
+            fname = Path(info.get("name") or f"makerworld_{clean_iid}.3mf").name
             if not fname.lower().endswith(".3mf"):
                 fname += ".3mf"
             if not dl_url:
                 return {"ok": False, "error": "No .3mf link in the MakerWorld response"}
 
-            file_resp = await client.get(dl_url)
-            file_resp.raise_for_status()
-            content = file_resp.content
+            ok_dl, content, dl_err = await _stream_safe_public_download(client, dl_url)
+            if not ok_dl:
+                return {"ok": False, "error": dl_err}
     except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "error": f"MakerWorld download failed: {exc}"}
     if not content:
         return {"ok": False, "error": "The downloaded file is empty (0 bytes)."}
-    if len(content) > 150 * 1024 * 1024:
-        return {"ok": False, "error": "The download exceeds the maximum allowed file size (150 MB)."}
     dest = _disambiguate_download_dest(downloads_dir, fname, content)
     fname = dest.name
     dest.write_bytes(content)
@@ -2463,7 +2473,7 @@ async def download_and_open_makerworld_instance(
     ingested = ingest_3d_file_or_zip(
         dest,
         platform="makerworld",
-        source_url=f"https://makerworld.com/en/models/{instance_id}",
+        source_url=f"https://makerworld.com/en/models/{clean_iid}",
         preferred_title=design_title or dest.stem,
     )
 
@@ -2560,7 +2570,7 @@ async def download_and_open_printables_file(
         "variables": {"id": str(file_id), "modelId": str(model_id)},
     }
     try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
             r = await client.post(
                 "https://api.printables.com/graphql/",
                 json=gql,
@@ -2572,15 +2582,13 @@ async def download_and_open_printables_file(
                 return {"ok": False, "error": "Printables did not return a direct download link."}
 
             safe_name = Path(filename or f"printables_{file_id}.stl").name
-            fr = await client.get(dl_url)
-            fr.raise_for_status()
-            content = fr.content
+            ok_dl, content, dl_err = await _stream_safe_public_download(client, dl_url)
+            if not ok_dl:
+                return {"ok": False, "error": dl_err}
     except (httpx.HTTPError, ValueError) as exc:
         return {"ok": False, "error": f"Printables download failed: {exc}"}
     if not content:
         return {"ok": False, "error": "The downloaded file is empty (0 bytes)."}
-    if len(content) > 150 * 1024 * 1024:
-        return {"ok": False, "error": "The download exceeds the maximum allowed file size (150 MB)."}
     if content[:512].lstrip().lower().startswith((b"<!doctype html", b"<html")):
         return {"ok": False, "error": "Printables returned an HTML page instead of the 3D model file."}
     dest = _disambiguate_download_dest(downloads_dir, safe_name, content)
@@ -2616,16 +2624,19 @@ async def download_and_open_printables_file(
 
 async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
     """Lists all downloadable .stl, .3mf, .step, .obj, and .zip files inside a GitHub repository & its Releases!"""
+    clean_repo = (full_repo or "").strip().strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", clean_repo) or ".." in clean_repo.split("/"):
+        raise ValueError("Invalid GitHub repository identifier.")
     headers = {"User-Agent": "BambuSpool/6.5", "Accept": "application/vnd.github+json"}
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
-        r_repo = await client.get(f"https://api.github.com/repos/{full_repo}")
+        r_repo = await client.get(f"https://api.github.com/repos/{clean_repo}")
         r_repo.raise_for_status()
         repo = r_repo.json()
-        branch = repo.get("default_branch") or "main"
+        branch = quote(str(repo.get("default_branch") or "main"), safe="")
 
         r_tree, r_rel = await asyncio.gather(
-            client.get(f"https://api.github.com/repos/{full_repo}/git/trees/{branch}?recursive=1"),
-            client.get(f"https://api.github.com/repos/{full_repo}/releases?per_page=3"),
+            client.get(f"https://api.github.com/repos/{clean_repo}/git/trees/{branch}?recursive=1"),
+            client.get(f"https://api.github.com/repos/{clean_repo}/releases?per_page=3"),
         )
 
     files: list[dict[str, Any]] = []
@@ -2674,48 +2685,87 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
     }
 
 
+def _is_public_ip(ip_obj: Any) -> bool:
+    return bool(
+        ip_obj.is_global
+        and not ip_obj.is_multicast
+        and not ip_obj.is_loopback
+        and not ip_obj.is_private
+        and not ip_obj.is_link_local
+        and not ip_obj.is_unspecified
+        and not ip_obj.is_reserved
+    )
+
+
 def _is_safe_public_http_url(raw_url: str) -> tuple[bool, str]:
-    """Validate HTTP(S) scheme and block SSRF to loopback, link-local, RFC1918 private, or local files."""
+    """Validate HTTP(S) scheme and block SSRF to non-global IPs (loopback, LAN, CGNAT/Tailscale, link-local, metadata)."""
     import ipaddress
     import socket as _sock
 
     if not raw_url or any(ch in raw_url for ch in ("\r", "\n", "\x00")):
-        return False, "Nieprawidłowy adres URL."
+        return False, "Invalid URL."
     p = urlparse(raw_url.strip())
     if p.scheme.lower() not in ("http", "https") or not p.hostname:
-        return False, "Dozwolone są wyłącznie publiczne adresy http:// oraz https://."
-    host = p.hostname.strip().lower()
-    if host in ("localhost", "0.0.0.0") or host.endswith((".local", ".lan", ".internal")):
-        return False, "Zablokowano adres lokalny / wewnętrzny (ochrona SSRF)."
+        return False, "Only public http:// and https:// URLs are allowed."
+    host = p.hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "0.0.0.0") or host.endswith((".local", ".lan", ".internal", ".localhost")):
+        return False, "Local or internal address blocked (SSRF protection)."
     try:
         ip_obj = ipaddress.ip_address(host)
-        if (
-            ip_obj.is_loopback
-            or ip_obj.is_private
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_unspecified
-            or ip_obj.is_reserved
-        ):
-            return False, "Zablokowano prywatny lub lokalny adres IP (ochrona SSRF)."
+        if not _is_public_ip(ip_obj):
+            return False, "Private, CGNAT, or local IP address blocked (SSRF protection)."
     except ValueError:
         try:
             infos = _sock.getaddrinfo(host, p.port or (443 if p.scheme.lower() == "https" else 80))
-            for fam, _st, _pr, _cn, sockaddr in infos:
-                if fam in (_sock.AF_INET, _sock.AF_INET6):
-                    ip_r = ipaddress.ip_address(sockaddr[0])
-                    if (
-                        ip_r.is_loopback
-                        or ip_r.is_private
-                        or ip_r.is_link_local
-                        or ip_r.is_multicast
-                        or ip_r.is_unspecified
-                        or ip_r.is_reserved
-                    ):
-                        return False, "Domena wskazuje na adres wewnętrzny / lokalny (ochrona SSRF)."
-        except Exception:
-            pass
+        except OSError:
+            return False, "Could not resolve domain to a public IP address (SSRF protection)."
+        resolved_any = False
+        for fam, _st, _pr, _cn, sockaddr in infos:
+            if fam in (_sock.AF_INET, _sock.AF_INET6):
+                resolved_any = True
+                ip_r = ipaddress.ip_address(sockaddr[0])
+                if not _is_public_ip(ip_r):
+                    return False, "Domain resolves to an internal or non-public IP address (SSRF protection)."
+        if not resolved_any:
+            return False, "Domain did not resolve to any valid public IP address (SSRF protection)."
     return True, ""
+
+
+async def _stream_safe_public_download(
+    client: httpx.AsyncClient,
+    start_url: str,
+    max_bytes: int = 150 * 1024 * 1024,
+    max_redirects: int = 5,
+) -> tuple[bool, bytes, str]:
+    """Safely stream-downloads an upstream URL with SSRF validation on every redirect hop and strict RAM cap."""
+    current_url = (start_url or "").strip()
+    for hop in range(max_redirects + 1):
+        ok_hop, hop_err = _is_safe_public_http_url(current_url)
+        if not ok_hop:
+            return False, b"", hop_err
+        async with client.stream("GET", current_url) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                loc = (resp.headers.get("location") or "").strip()
+                if not loc:
+                    return False, b"", "Upstream redirect missing Location header."
+                if hop >= max_redirects:
+                    return False, b"", f"Too many HTTP redirects (limit: {max_redirects})."
+                next_url = urljoin(str(resp.url), loc)
+                ok_next, next_err = _is_safe_public_http_url(next_url)
+                if not ok_next:
+                    return False, b"", next_err
+                current_url = next_url
+                continue
+            resp.raise_for_status()
+            chunks: list[bytes] = []
+            total_read = 0
+            async for chunk in resp.aiter_bytes(65536):
+                total_read += len(chunk)
+                if total_read > max_bytes:
+                    return False, b"", "The download exceeds the maximum allowed file size (150 MB)."
+                chunks.append(chunk)
+            return True, b"".join(chunks), ""
+    return False, b"", f"Too many HTTP redirects (limit: {max_redirects})."
 
 
 async def download_direct_3d_url(
