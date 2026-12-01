@@ -62,21 +62,21 @@ public class PrintProgressService extends Service {
     private ConnectivityManager.NetworkCallback netCallback;
     private volatile String lastTransport = "";
 
-    private String printerName = "Bambu Lab 3D";
-    private String serial = "";
-    private String gcodeState = "IDLE";
-    private String jobName = "";
-    private int pct = 0;
-    private int layer = 0;
-    private int totLayers = 0;
-    private int etaMin = 0;
+    private volatile String printerName = "Bambu Lab 3D";
+    private volatile String serial = "";
+    private volatile String gcodeState = "IDLE";
+    private volatile String jobName = "";
+    private volatile int pct = 0;
+    private volatile int layer = 0;
+    private volatile int totLayers = 0;
+    private volatile int etaMin = 0;
     // Absolute print end time; only re-anchored when the printer reports a new ETA so it does not drift.
-    private int etaEndForMin = -1;
-    private long etaEndMs = 0L;
-    private double nozzleTemp = 0.0;
-    private double bedTemp = 0.0;
-    private double bedTargetCooldownC = 35.0;
-    private boolean bedCooldownArmed = false;
+    private volatile int etaEndForMin = -1;
+    private volatile long etaEndMs = 0L;
+    private volatile double nozzleTemp = 0.0;
+    private volatile double bedTemp = 0.0;
+    private volatile double bedTargetCooldownC = 35.0;
+    private volatile boolean bedCooldownArmed = false;
 
     // Stale-data watchdog: the printer can disappear after a print (smart plug auto-off, sleep, Wi-Fi drop, or a
     // cloud MQTT session that stays connected with no printer messages). Without fresh data the last state
@@ -382,7 +382,13 @@ public class PrintProgressService extends Service {
             return START_STICKY;
         }
 
-        promoteForeground(buildProgressNotification());
+        boolean activePrintNow = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
+        if (uiListener == null && !activePrintNow && isBgWatchEnabled(this)) {
+            idleWatching = true;
+            promoteForeground(buildWatchNotification());
+        } else {
+            promoteForeground(buildProgressNotification());
+        }
 
         if (NotificationActionReceiver.ACTION_DISMISS_BAR.equals(act) || ACTION_STOP.equals(act)) {
             dismissFromNotificationStatic(this);
@@ -615,7 +621,8 @@ public class PrintProgressService extends Service {
                     connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 1800);
                 }
                 if (!connectedOk && running && !token.isEmpty() && !uid.isEmpty()) {
-                    String cloudHost = "china".equalsIgnoreCase(region) ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
+                    String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
+                            ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
                     String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud (Away)";
                     connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 7000);
                 }
@@ -635,7 +642,6 @@ public class PrintProgressService extends Service {
                 try { sock.close(); } catch (Exception ignored) {}
                 return false;
             }
-            mqttSocket = sock;
 
             final OutputStream out = sock.getOutputStream();
             DataInputStream in = new DataInputStream(sock.getInputStream());
@@ -656,6 +662,7 @@ public class PrintProgressService extends Service {
             out.write(MqttHelper.buildSubscribePacket(1, "device/" + sn + "/report"));
             out.write(MqttHelper.buildPublishPacket("device/" + sn + "/request", "{\"pushing\":{\"sequence_id\":\"1\",\"command\":\"pushall\"}}"));
             out.flush();
+            mqttSocket = sock;
 
             notifyUiStatus("connected", modeLabel);
 
@@ -790,12 +797,12 @@ public class PrintProgressService extends Service {
                     gcodeState = ns;
                     if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
                         bedCooldownArmed = true;
-                        if (idleWatching) {
-                            idleWatching = false;
-                            promoteForeground(buildProgressNotification());
-                        }
                         if (!wasActivePrint && lockBarSuppressed) {
                             lockBarSuppressed = false;
+                            idleWatching = false;
+                            promoteForeground(buildProgressNotification());
+                        } else if (idleWatching && !lockBarSuppressed) {
+                            idleWatching = false;
                             promoteForeground(buildProgressNotification());
                         }
                     }

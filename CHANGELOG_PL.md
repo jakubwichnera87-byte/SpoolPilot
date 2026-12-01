@@ -6,6 +6,20 @@ Wszystkie istotne zmiany w **SpoolPilot** (kanał Stable) są zebrane w tym plik
 
 ---
 
+## [v8.3.16] — 2026-12-01
+
+### 📱 Android — Dedykowana zakładka AI / Kamera (`#p-ai`) i poprawka aktualizatora
+- **Prawdziwa zakładka `🛡️ AI / Kam.`:** Podgląd kamery drukarki na żywo (przez PC `/api/camera/snapshot` lub bezpośrednio z kamery LAN), **🔄 Odśwież**, **🔁 Live 5s**, **💡 LED komory**, **📱 Bambu Handy**, sterowanie **AI Spaghetti Guard** (Skanuj, Guard WŁ./WYŁ., Auto-Pauza WŁ./WYŁ., Ostatnie inspekcje AI), **Smart Plug Auto-Off** oraz skrót do **Skanera etykiet AI**.
+- **Naprawiony baner „Dostępna aktualizacja” po aktualizacji:** Telefon porównuje wersję wyłącznie z własnym `MOB_APP_VERSION` / `MOB_BUILD_SHA` / `MOB_BUILD_CHANNEL` (zamiast flagi z PC) i zawsze ukrywa baner po aktualizacji.
+- **Stabilność Java i WebView:** Naprawiono wracający przycisk **✖ Dismiss** na ekranie blokady, fałszywe powiadomienie „Ready • 0.0°C” po restarcie telefonu, nieskończoną pętlę 100% CPU w `MqttHelper.java`, wyścig `mqttSocket` przed `CONNECT`/`CONNACK`, zgodność regionu `"china"`/`"cn"`, nadpisywanie Bambu MQTT przez `pollDirectMultiVendorLan`, normalizację materiałów skanera etykiet AI i ochronę kolejki offline w `pullBundleFromPc`.
+
+### 🔒 Bezpieczeństwo, rozliczanie filamentu, sterowniki i Stream Deck
+- **Ochrona kopii zapasowych w LAN i sprzątanie plików temp:** Wymagana autoryzacja localhost/Bearer dla `/api/backup/download`, maskowanie sekretów w `/api/backup/export-json` dla niesparowanych klientów LAN oraz automatyczne usuwanie plików tymczasowych.
+- **Rozliczanie i sterowniki:** Poprawiona kolejność `_update_active_session_metrics()` przed `sess.finalized = True`, obsługa `ams_mapping` dla druków 1-kolorowych i późno finalizowanych, działanie „Wyczyść stół” w sterownikach REST, czyszczenie `job_settings`, walidacja `mounted_spool_id` w `POST /api/printers`, granice tokenów w `filament_math` oraz sumowanie wag wieloekstruderowego PrusaLink.
+- **Backup JSON, AI Guard i Stream Deck:** Naprawiony crash `UNIQUE serial_number` przy imporcie ≥2 drukarek nie-Bambu oraz zachowanie `is_refill`/UUID/kalibracji; zachowane `anomaly_score` Gemini przy warpingu/odklejeniu; poprawione sygnalizowanie błędu kamery na Stream Decku.
+
+---
+
 ## [v8.3.15] — 2026-12-01
 
 ### ✨ Czystszy interfejs PC i Android (bez usuwania funkcji)

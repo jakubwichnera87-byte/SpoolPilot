@@ -52,9 +52,11 @@ def get_material_density(material: str | None) -> float:
     norm = " ".join(str(material).upper().replace("_", "-").split()).strip()
     if norm in MATERIAL_DENSITY_G_CM3:
         return MATERIAL_DENSITY_G_CM3[norm]
-    # Check longest matching token/substring first (e.g. "PLA-CF" before "PLA", "PETG-CF" before "PETG")
+    # Check longest matching token first (e.g. "PLA-CF" before "PLA", "PETG-CF" before "PETG")
+    # using token boundaries so words like "SUPPORT" or "PASTEL" do not false-match "PP" or "PA".
+    import re as _re
     for key in sorted(MATERIAL_DENSITY_G_CM3.keys(), key=len, reverse=True):
-        if key in norm:
+        if _re.search(rf"(?:^|[^A-Z0-9]){_re.escape(key)}(?:$|[^A-Z0-9])", norm):
             return MATERIAL_DENSITY_G_CM3[key]
     first = norm.partition(" ")[0].split("-")[0]
     return MATERIAL_DENSITY_G_CM3.get(first, 1.24)

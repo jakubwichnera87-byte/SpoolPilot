@@ -6,6 +6,20 @@ All notable changes to **SpoolPilot** (Stable channel) are documented in this fi
 
 ---
 
+## [v8.3.16] — 2026-12-01
+
+### 📱 Android — Dedicated AI & Camera Tab (`#p-ai`) & Updater Fix
+- **Real `🛡️ AI / Cam` tab:** Live printer camera snapshot viewer (PC `/api/camera/snapshot` or direct LAN webcam), **🔄 Refresh**, **🔁 Live 5s** auto-refresh, **💡 Chamber LED**, **📱 Bambu Handy** shortcut, inline **AI Spaghetti Guard** controls (Inspect, Guard ON/OFF, Auto-Pause ON/OFF, Recent AI Inspections log), **Smart Plug Auto-Off**, and 1-tap **AI Spool Label Scanner**.
+- **Fixed false "Update available" after updating:** Evaluates updates strictly against the phone's own installed `MOB_APP_VERSION` / `MOB_BUILD_SHA` / `MOB_BUILD_CHANNEL` (never inheriting PC's `update_available`) and hides the banner cleanly when up to date.
+- **Native Java & WebView stability:** Fixed lock-screen **✖ Dismiss** re-appearing mid-print, fixed fake `"Ready • 0.0°C"` boot notification, eliminated chunked HTTPS EOF 100% CPU loop in `MqttHelper.java`, fixed MQTT handshake socket race + `volatile` fields, unified `"china"`/`"cn"` region checks, stopped `pollDirectMultiVendorLan` from overwriting live Bambu MQTT telemetry, normalized AI label scanner materials, and protected offline pending ops in `pullBundleFromPc`.
+
+### 🔒 Security, Filament Accounting, Drivers & Stream Deck
+- **LAN backup hardening & temp cleanup:** Required localhost/pair auth on `/api/backup/download`, redacted secrets on `/api/backup/export-json` for unauthenticated LAN clients, and added `BackgroundTask` temp file cleanup.
+- **Accounting & drivers:** Fixed `_update_active_session_metrics()` order before `sess.finalized = True`, enabled `ams_mapping` for single-colour and late-finalized prints, fixed **Clear Plate** on REST drivers, cleared stale `job_settings` on finish/switch, validated `mounted_spool_id` in `POST /api/printers`, fixed `filament_math` token boundaries, and added PrusaLink multi-extruder summing.
+- **Backup restore, AI Guard & Stream Deck:** Fixed JSON backup restore crash with 2+ non-Bambu printers and preserved `is_refill`/UUID/calibration fields; preserved Gemini `anomaly_score` for warping/detachment; fixed Stream Deck AI Guard showing green `showOk` on inspection failure.
+
+---
+
 ## [v8.3.15] — 2026-12-01
 
 ### ✨ Cleaner PC & Android UI (zero features removed)

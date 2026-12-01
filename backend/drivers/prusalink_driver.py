@@ -141,8 +141,13 @@ class PrusaLinkDriver(BasePrinterDriver):
             )
             fil_g = max(0.0, finite_float(j_data.get("filament_used_g") or st_job.get("filament_used_g"), 0.0))
 
-            meta_mm = max(0.0, finite_float(meta.get("filament used [mm]") or meta.get("filament_used_mm"), 0.0))
-            meta_g = max(0.0, finite_float(meta.get("filament used [g]") or meta.get("filament_used_g"), 0.0))
+            def _sum_meta_float(val: Any) -> float:
+                if isinstance(val, str) and "," in val:
+                    return sum(max(0.0, finite_float(part.strip(), 0.0)) for part in val.split(",") if part.strip())
+                return max(0.0, finite_float(val, 0.0))
+
+            meta_mm = _sum_meta_float(meta.get("filament used [mm]") or meta.get("filament_used_mm"))
+            meta_g = _sum_meta_float(meta.get("filament used [g]") or meta.get("filament_used_g"))
             scale = 1.0 if mapped_state == "FINISH" else (max(0.0, min(100.0, float(pct))) / 100.0)
 
             if fil_mm <= 0.0 and meta_mm > 0.0 and scale > 0.0:

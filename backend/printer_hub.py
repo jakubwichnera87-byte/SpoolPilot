@@ -589,6 +589,7 @@ class PrinterHub:
                     "plate_cleared": False,
                     "finish_ready_to_clear": False,
                     "last_finished_title": "",
+                    "job_settings": None,
                 }
             )
 
@@ -795,6 +796,7 @@ class PrinterHub:
         self.state["remaining_minutes"] = 0
         self.state["cooling_fan_pct"] = 0
         self.state["subtask_name"] = ""
+        self.state["job_settings"] = None
 
         if washed_pei:
             self.state["prints_since_pei_wash"] = 0
@@ -1211,20 +1213,31 @@ class PrinterHub:
 
             new_state = tel.state
             prev_state = self._last_gcode_state
-            self.state["gcode_state"] = new_state
-            self.state["state_pl"] = self._state_label(new_state)
-            if new_state == "IDLE":
-                self.state["stage_pl"] = "Gotowa do druku" if self._is_pl() else "Ready to print"
-            elif new_state == "RUNNING":
-                self.state["stage_pl"] = "Drukowanie" if self._is_pl() else "Printing"
-            elif new_state == "PAUSE":
-                self.state["stage_pl"] = "Wstrzymano" if self._is_pl() else "Paused"
-            elif new_state == "FINISH":
-                if self.state.get("subtask_name"):
-                    self.state["last_finished_title"] = self.state["subtask_name"]
-                self.state["stage_pl"] = "Wydruk ukończony" if self._is_pl() else "Print finished"
-            elif new_state == "FAILED":
-                self.state["stage_pl"] = "Wydruk przerwany" if self._is_pl() else "Print stopped"
+            if self.state.get("plate_cleared") and new_state in ("FINISH", "FAILED", "IDLE"):
+                self.state["gcode_state"] = "IDLE"
+                self.state["state_pl"] = self._state_label("IDLE")
+                self.state["stage_pl"] = "Gotowa na kolejny wydruk" if self._is_pl() else "Ready for next print"
+                self.state["progress_pct"] = 0
+                self.state["current_layer"] = 0
+                self.state["total_layers"] = 0
+                self.state["remaining_minutes"] = 0
+                self.state["subtask_name"] = ""
+                new_state = "IDLE"
+            else:
+                self.state["gcode_state"] = new_state
+                self.state["state_pl"] = self._state_label(new_state)
+                if new_state == "IDLE":
+                    self.state["stage_pl"] = "Gotowa do druku" if self._is_pl() else "Ready to print"
+                elif new_state == "RUNNING":
+                    self.state["stage_pl"] = "Drukowanie" if self._is_pl() else "Printing"
+                elif new_state == "PAUSE":
+                    self.state["stage_pl"] = "Wstrzymano" if self._is_pl() else "Paused"
+                elif new_state == "FINISH":
+                    if self.state.get("subtask_name"):
+                        self.state["last_finished_title"] = self.state["subtask_name"]
+                    self.state["stage_pl"] = "Wydruk ukończony" if self._is_pl() else "Print finished"
+                elif new_state == "FAILED":
+                    self.state["stage_pl"] = "Wydruk przerwany" if self._is_pl() else "Print stopped"
 
             # Record peak filament usage BEFORE state transition finalizes a cancelled/finished session!
             if self._active_session is not None and not self._active_session.finalized:
@@ -3047,8 +3060,9 @@ class PrinterHub:
         sess = self._active_session
         if sess is None or sess.finalized:
             return
-        sess.finalized = True
         await self._update_active_session_metrics()
+        sess.finalized = True
+        self.state["job_settings"] = None
         await self._flush_runtime_seconds()
 
         now_dt = datetime.now(timezone.utc)
@@ -3190,9 +3204,12 @@ class PrinterHub:
                 default_pairs = {(max(0, s.slot_id - 1) // 4, max(0, s.slot_id - 1) % 4) for s in parsed.slots}
                 claimed_seen_trays: set[tuple[int, int]] = default_pairs & set(sess.active_trays_seen)
                 ams_trays_live = self.state.get("ams_trays") or {}
-                # Multi-colour with 2+ trays seen: printer mapping, else material/colour matching (see helper).
+                # Resolve slot->tray plan when printer reported explicit ams_mapping OR multi-colour with 2+ trays seen.
                 multi_plan: dict[int, tuple[int, int]] = {}
-                if len(parsed.slots) >= 2 and len(set(sess.active_trays_seen)) >= 2 and ams_type_cur != "none":
+                if ams_type_cur != "none" and (
+                    bool(sess.ams_mapping)
+                    or (len(parsed.slots) >= 2 and len(set(sess.active_trays_seen)) >= 2)
+                ):
                     multi_plan = plan_slots_to_trays(
                         parsed.slots, sess.active_trays_seen, sess.ams_mapping, ams_trays_live,
                         getattr(sess.gcode, "filament_ids", None),

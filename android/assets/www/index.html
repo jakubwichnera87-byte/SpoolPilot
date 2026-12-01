@@ -319,26 +319,6 @@
       </div>
     </div>
 
-    <!-- CUSTOM AI SPAGHETTI GUARD STATUS CARD -->
-    <div class="card" id="mob-ai-guard-card" style="border-color:rgba(56,189,248,0.42)">
-      <div class="row">
-        <div>
-          <strong style="font-size:0.84rem">AI Spaghetti Guard (PC Vision)</strong>
-          <div class="muted" style="font-size:0.69rem" id="mob-ai-card-sub">Universal spaghetti &amp; blob detection (Gemini 3 Flash + CV v2)</div>
-        </div>
-        <span class="badge" id="mob-ai-pill">Ready</span>
-      </div>
-      <div id="ai-snap-wrap" class="hidden" style="margin-top:8px;position:relative">
-        <img id="ai-snap-img" style="width:100%;max-height:132px;object-fit:cover;border-radius:10px;border:1px solid var(--border)" alt="AI Guard Frame" onerror="this.onerror=null;document.getElementById('ai-snap-wrap').classList.add('hidden')" />
-        <span id="ai-conf-badge" class="badge" style="position:absolute;top:7px;right:7px;background:rgba(10,14,19,0.88)">AI OK</span>
-      </div>
-      <div class="muted" id="pc-extras-status" style="margin-top:6px">Background single-frame camera inspection via PC server.</div>
-      <div class="grid2" style="margin-top:7px">
-        <button class="btn btn-sm" onclick="triggerPcAiCheck()" data-i18n="btn_ai_scan">Inspect AI Frame</button>
-        <button class="btn btn-sm" id="btn-auto-off-toggle" onclick="togglePcNightAutoOff()">Auto-Off: OFF</button>
-      </div>
-    </div>
-
     <!-- COMPACT PERSONALIZED NEXT-PRINT & RPG MAX CARD ON HOME SCREEN -->
     <div class="card" style="background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
       <div class="row">
@@ -1576,6 +1556,67 @@
     </div>
   </div>
 
+  <!-- TAB: DEDICATED LIVE CAMERA, AI SPAGHETTI GUARD, SMART PLUG & LABEL SCANNER -->
+  <div id="p-ai" class="pane">
+    <div class="card" style="border-color:rgba(56,189,248,0.42)">
+      <div class="row" style="margin-bottom:6px">
+        <div>
+          <strong style="font-size:0.9rem" id="mob-cam-title">📷 Live Printer Camera</strong>
+          <div class="muted" style="font-size:0.7rem" id="mob-cam-sub">Live snapshot via PC server or direct LAN webcam</div>
+        </div>
+        <span class="badge info" id="ai-cam-mode-pill">Idle</span>
+      </div>
+      <div id="ai-cam-live-wrap" style="position:relative;background:#0a0f18;border:1px solid var(--border);border-radius:10px;min-height:175px;display:flex;align-items:center;justify-content:center;overflow:hidden">
+        <img id="ai-cam-live-img" class="hidden" style="width:100%;max-height:240px;object-fit:contain;display:block" alt="Printer Camera" />
+        <div id="ai-cam-empty-msg" class="muted" style="padding:18px;text-align:center;font-size:0.76rem">Tap Refresh to capture a live frame from your printer camera.</div>
+      </div>
+      <div class="grid2" style="margin-top:8px">
+        <button class="btn btn-p btn-sm" id="btn-mob-cam-refresh" onclick="refreshMobCameraSnapshot()">🔄 Refresh Frame</button>
+        <button class="btn btn-sm" id="btn-mob-cam-auto" onclick="toggleMobCamAutoRefresh()">🔁 Live 5s: OFF</button>
+        <button class="btn btn-sm" id="btn-mob-cam-led" onclick="toggleMobChamberLed()">💡 Chamber LED</button>
+        <button class="btn btn-sm" id="btn-mob-cam-handy" onclick="openBambuHandy()">📱 Bambu Handy</button>
+      </div>
+    </div>
+
+    <div class="card" id="mob-ai-guard-card" style="border-color:rgba(56,189,248,0.42)">
+      <div class="row">
+        <div>
+          <strong style="font-size:0.88rem">🛡️ AI Spaghetti Guard</strong>
+          <div class="muted" style="font-size:0.7rem" id="mob-ai-card-sub">Spaghetti &amp; blob detection (Gemini Vision + CV v2)</div>
+        </div>
+        <span class="badge" id="mob-ai-pill">Ready</span>
+      </div>
+      <div id="ai-snap-wrap" class="hidden" style="margin-top:8px;position:relative">
+        <img id="ai-snap-img" style="width:100%;max-height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--border)" alt="AI Guard Frame" onerror="this.onerror=null;document.getElementById('ai-snap-wrap').classList.add('hidden')" />
+        <span id="ai-conf-badge" class="badge" style="position:absolute;top:7px;right:7px;background:rgba(10,14,19,0.88)">AI OK</span>
+      </div>
+      <div class="muted" id="pc-extras-status" style="margin-top:6px;font-size:0.75rem">Background single-frame camera inspection via PC server.</div>
+      <div class="grid2" style="margin-top:8px">
+        <button class="btn btn-p btn-sm" id="btn-mob-ai-inspect" onclick="triggerPcAiCheck()" data-i18n="btn_ai_scan">Inspect AI Frame</button>
+        <button class="btn btn-sm" id="btn-mob-ai-toggle" onclick="toggleMobAiGuardSetting('ai_guard_enabled')">🛡️ Guard: ON</button>
+        <button class="btn btn-sm" id="btn-mob-ai-autopause" onclick="toggleMobAiGuardSetting('ai_guard_auto_pause')">⏸ Auto-Pause: OFF</button>
+        <button class="btn btn-sm" id="btn-auto-off-toggle" onclick="togglePcNightAutoOff()">Auto-Off: OFF</button>
+      </div>
+      <div id="mob-ai-logs-wrap" style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">
+        <div class="row" style="margin-bottom:5px">
+          <strong style="font-size:0.78rem" id="mob-ai-logs-hdr">Recent AI Inspections</strong>
+          <button class="btn btn-sm" onclick="loadMobAiLogs()">↻</button>
+        </div>
+        <div id="mob-ai-logs-list" class="muted" style="font-size:0.73rem">—</div>
+      </div>
+    </div>
+
+    <div class="card" style="border-color:rgba(0,174,66,0.35)">
+      <div class="row">
+        <div>
+          <strong style="font-size:0.86rem" id="mob-ai-scanner-hdr">📷 AI Spool Label Scanner</strong>
+          <div class="muted" style="font-size:0.7rem" id="mob-ai-scanner-sub">Works anywhere (Wi-Fi or 4G/5G standalone) — snap a spool box or barcode to add filament</div>
+        </div>
+        <button class="btn btn-p btn-sm" onclick="openMobileLabelScanner()" id="btn-mob-ai-scanner-go">📷 Scan</button>
+      </div>
+    </div>
+  </div>
+
   <!-- HIDDEN CAMERA INPUT FOR AI SPOOL LABEL SCANNER (PC + 4G/5G STANDALONE) -->
   <input type="file" id="mob-label-scan-inp" accept="image/*" capture="environment" class="hidden" onchange="handleMobileLabelPhoto(this)" />
 
@@ -1594,7 +1635,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.15",
+      getAppVersion: () => "8.3.16",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2005,7 +2046,7 @@
         if (pcOnline && !opts.force) return { ok: false, skipped: "pc_online" };
 
         const region = String(store.cloud?.region || "global").trim().toLowerCase();
-        const baseHost = region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+        const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
         const hits = await fetchCloudFilamentInventoryHits(baseHost, token);
         if (!hits || !hits.length) return { ok: false, skipped: "no_hits" };
 
@@ -3783,24 +3824,198 @@
     function closeMoreDrawer() {
       document.getElementById("mob-more-modal")?.classList.add("hidden");
     }
-    function openAiCamTabMobile(btn) {
-      mobTab("live", btn);
-      document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
-      document.getElementById("nav-ai")?.classList.add("act");
-      const aiCard = document.getElementById("mob-ai-guard-card");
-      if (aiCard) aiCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    let _mobCamTimer = null;
+    let _mobCamAutoOn = false;
+    let _mobLedState = false;
+
+    function stopMobCamAutoRefresh() {
+      _mobCamAutoOn = false;
+      if (_mobCamTimer) { clearInterval(_mobCamTimer); _mobCamTimer = null; }
+      const b = document.getElementById("btn-mob-cam-auto");
+      if (b) {
+        b.textContent = isMobPl() ? "🔁 Live 5s: WYŁ." : "🔁 Live 5s: OFF";
+        b.classList.remove("btn-p");
+      }
+    }
+
+    function toggleMobCamAutoRefresh() {
+      if (_mobCamAutoOn) { stopMobCamAutoRefresh(); return; }
+      _mobCamAutoOn = true;
+      const b = document.getElementById("btn-mob-cam-auto");
+      if (b) {
+        b.textContent = isMobPl() ? "🔁 Live 5s: WŁ." : "🔁 Live 5s: ON";
+        b.classList.add("btn-p");
+      }
+      refreshMobCameraSnapshot();
+      _mobCamTimer = setInterval(() => {
+        if (currentMobTab !== "ai") { stopMobCamAutoRefresh(); return; }
+        refreshMobCameraSnapshot(true);
+      }, 5000);
+    }
+
+    function refreshMobCameraSnapshot(silent = false) {
+      const pl = isMobPl();
+      const img = document.getElementById("ai-cam-live-img");
+      const empty = document.getElementById("ai-cam-empty-msg");
+      const pill = document.getElementById("ai-cam-mode-pill");
+      if (!img || !empty) return;
+      const base = getReachablePcBase();
+      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      const camCfg = String(store.printer?.camera_url || "").trim();
+      const ip = String(store.printer?.ip_address || "").trim();
+      let snapUrl = "";
+      let modeLabel = "";
+      if (base) {
+        snapUrl = `${base}/api/camera/snapshot?t=${Date.now()}`;
+        modeLabel = lastActiveConnMode === "tailscale" ? "🛡️ Tailscale PC" : "🏠 PC LAN";
+      } else if (!isOnMobileData() && drv !== "bambu" && (camCfg || ip)) {
+        const directUrl = camCfg && camCfg.startsWith("http")
+          ? camCfg
+          : (ip ? `http://${ip}${camCfg && camCfg.startsWith("/") ? camCfg : "/webcam/?action=snapshot"}` : "");
+        if (directUrl) {
+          snapUrl = directUrl + (directUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
+          modeLabel = `📡 LAN ${drv.toUpperCase()}`;
+        }
+      }
+      if (!snapUrl) {
+        img.classList.add("hidden");
+        empty.classList.remove("hidden");
+        empty.textContent = pl
+          ? (isOnMobileData()
+              ? "Brak połączenia z domowym PC (4G/5G) — ustaw adres Tailscale w Ustawieniach albo otwórz Bambu Handy poniżej."
+              : "Połącz się z domowym PC w sieci Wi-Fi (lub ustaw adres kamery LAN), aby wyświetlać podgląd.")
+          : (isOnMobileData()
+              ? "Home PC unreachable on 4G/5G — configure Tailscale URL in Settings or open Bambu Handy below."
+              : "Connect to your home PC on Wi-Fi (or set a LAN webcam URL) to view live camera frames.");
+        if (pill) { pill.textContent = pl ? "Offline" : "Offline"; pill.className = "badge warn"; }
+        return;
+      }
+      if (!silent) {
+        empty.textContent = pl ? "Pobieranie klatki z kamery…" : "Fetching camera frame…";
+        empty.classList.remove("hidden");
+      }
+      if (pill) { pill.textContent = modeLabel; pill.className = "badge info"; }
+      img.onload = () => {
+        img.classList.remove("hidden");
+        empty.classList.add("hidden");
+        if (pill) { pill.textContent = `${modeLabel} • ${new Date().toTimeString().slice(0, 5)}`; pill.className = "badge"; }
+      };
+      img.onerror = () => {
+        img.classList.add("hidden");
+        empty.classList.remove("hidden");
+        empty.textContent = pl
+          ? "Kamera nie odpowiedziała — sprawdź czy drukarka jest włączona oraz czy PC ma dostęp do kamery."
+          : "Camera did not respond — check that the printer is powered on and reachable by your PC.";
+        if (pill) { pill.textContent = pl ? "Brak obrazu" : "No feed"; pill.className = "badge warn"; }
+      };
+      img.src = snapUrl;
+    }
+
+    async function toggleMobChamberLed() {
+      const pl = isMobPl();
+      const next = !_mobLedState;
+      const r = await callPcIfReachable("POST", "/api/printer/light", { on: next }, { force: true });
+      if (!r || !r.ok) {
+        alert(pl ? "Sterowanie LED wymaga połączenia z domowym PC." : "Chamber LED control requires connection to your home PC.");
+        return;
+      }
+      _mobLedState = next;
+      const b = document.getElementById("btn-mob-cam-led");
+      if (b) b.textContent = next ? (pl ? "💡 LED: WŁ." : "💡 LED: ON") : (pl ? "💡 LED: WYŁ." : "💡 LED: OFF");
+      vibrateIfEnabled();
+      setTimeout(() => refreshMobCameraSnapshot(true), 700);
+    }
+
+    function updateMobAiControlButtons() {
+      const pl = isMobPl();
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setT("mob-cam-title", pl ? "📷 Podgląd kamery drukarki" : "📷 Live Printer Camera");
+      setT("mob-cam-sub", pl ? "Klatka na żywo przez serwer PC lub bezpośrednio z kamery LAN" : "Live snapshot via PC server or direct LAN webcam");
+      setT("btn-mob-cam-refresh", pl ? "🔄 Odśwież obraz" : "🔄 Refresh Frame");
+      setT("mob-ai-card-sub", pl ? "Wykrywanie spaghetti i odklejenia (Gemini Vision + CV v2)" : "Spaghetti & blob detection (Gemini Vision + CV v2)");
+      setT("mob-ai-logs-hdr", pl ? "Ostatnie inspekcje AI" : "Recent AI Inspections");
+      setT("mob-ai-scanner-hdr", pl ? "📷 Skaner etykiet szpul AI" : "📷 AI Spool Label Scanner");
+      setT("mob-ai-scanner-sub", pl ? "Działa wszędzie (Wi-Fi i 4G/5G) — zrób zdjęcie pudełka lub kodu kreskowego, aby dodać szpulę" : "Works anywhere (Wi-Fi or 4G/5G standalone) — snap a spool box or barcode to add filament");
+      setT("btn-mob-ai-scanner-go", pl ? "📷 Skanuj" : "📷 Scan");
+      const guardOn = store.ai_guard?.enabled !== false && String(store.settings?.ai_guard_enabled ?? "1") !== "0";
+      const apOn = Boolean(store.settings?.ai_guard_auto_pause);
+      const bGuard = document.getElementById("btn-mob-ai-toggle");
+      if (bGuard) {
+        bGuard.textContent = pl ? `🛡️ Guard: ${guardOn ? "WŁ." : "WYŁ."}` : `🛡️ Guard: ${guardOn ? "ON" : "OFF"}`;
+        bGuard.classList.toggle("btn-p", guardOn);
+      }
+      const bAp = document.getElementById("btn-mob-ai-autopause");
+      if (bAp) {
+        bAp.textContent = pl ? `⏸ Auto-Pauza: ${apOn ? "WŁ." : "WYŁ."}` : `⏸ Auto-Pause: ${apOn ? "ON" : "OFF"}`;
+        bAp.classList.toggle("btn-p", apOn);
+      }
+    }
+
+    async function toggleMobAiGuardSetting(key) {
+      const pl = isMobPl();
+      if (!store.settings) store.settings = {};
+      const cur = key === "ai_guard_enabled"
+        ? (store.ai_guard?.enabled !== false && String(store.settings.ai_guard_enabled ?? "1") !== "0")
+        : Boolean(store.settings[key]);
+      const next = !cur;
+      const r = await callPcIfReachable("PUT", "/api/settings", { [key]: next ? "1" : "0" }, { force: true });
+      if (!r || !r.ok) {
+        alert(pl ? "Zmiana ustawień AI Guard wymaga połączenia z domowym PC." : "Changing AI Guard settings requires connection to your home PC.");
+        return;
+      }
+      store.settings[key] = next ? "1" : "0";
+      if (key === "ai_guard_enabled" && store.ai_guard) store.ai_guard.enabled = next;
+      persist();
+      updateMobAiControlButtons();
       pollPcExtras();
+      vibrateIfEnabled();
+    }
+
+    async function loadMobAiLogs() {
+      const pl = isMobPl();
+      const box = document.getElementById("mob-ai-logs-list");
+      if (!box) return;
+      const r = await callPcIfReachable("GET", "/api/ai-guard/logs", null);
+      if (!r || !r.ok) {
+        box.textContent = pl ? "Logi AI są dostępne po połączeniu z domowym PC." : "AI inspection logs are available when connected to your home PC.";
+        return;
+      }
+      try {
+        const d = JSON.parse(r.body || "{}");
+        const items = (d.items || []).slice(0, 8);
+        if (!items.length) {
+          box.textContent = pl ? "Brak zapisanych inspekcji — kliknij „Skanuj klatkę AI” powyżej." : "No inspections recorded yet — tap Inspect AI Frame above.";
+          return;
+        }
+        box.innerHTML = items.map(it => {
+          const st = String(it.status || "ok").toLowerCase();
+          const ico = st === "alert" ? "🚨" : st === "warning" ? "⚠️" : "✅";
+          const ts = String(it.created_at || "").slice(5, 16).replace("T", " ");
+          const sc = Math.round(Number(it.anomaly_score ?? it.spaghetti_score ?? it.confidence ?? 0));
+          const msg = escM(it.summary || it.summary_pl || st.toUpperCase());
+          return `<div style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06)"><div><strong>${ico} ${sc}%</strong> <span class="muted">${escM(ts)}</span></div><div class="muted" style="font-size:0.71rem">${msg}</div></div>`;
+        }).join("");
+      } catch (_) {}
+    }
+
+    function openAiCamTabMobile(btn) {
+      mobTab("ai", btn);
+      updateMobAiControlButtons();
+      refreshMobCameraSnapshot();
+      pollPcExtras();
+      loadMobAiLogs();
     }
 
     window.mobTab = function(name, btn) {
       const cleanName = (name === "hist" || name === "history") ? "cfg" : name;
+      if (cleanName !== "ai" && _mobCamAutoOn) stopMobCamAutoRefresh();
       currentMobTab = cleanName;
       document.querySelectorAll(".pane").forEach(p => p.classList.remove("act"));
       const target = document.getElementById("p-" + cleanName);
       if (target) target.classList.add("act");
       document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
       if (btn && btn.classList) btn.classList.add("act");
-      else if (["live", "spools", "search"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
+      else if (["live", "spools", "search", "ai"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
       else document.getElementById("nav-more")?.classList.add("act");
 
       // Show floating AI Scanner FAB on Dashboard & Spools tabs only
@@ -4821,7 +5036,11 @@
     async function mobShopBought(id) {
       const pl = isMobPl();
       const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
-      if (!it || Number(id) < 0) return;
+      if (!it) return;
+      if (Number(id) < 0) {
+        alert(pl ? "Ta pozycja została dodana offline — połącz się z domowym PC, aby oznaczyć ją jako kupioną i dodać szpule do magazynu." : "This item was added offline — reconnect to your home PC to mark it bought and add spools to inventory.");
+        return;
+      }
       const toStock = confirm(pl
         ? `Kupione: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = dodaj ${it.qty} pełne szpule do magazynu\nAnuluj = tylko odhacz`
         : `Bought: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = add ${it.qty} full spool(s) to the inventory\nCancel = just tick it off`);
@@ -6881,6 +7100,17 @@
       setT("bnav-lbl-search", pl ? "Modele 3D" : "3D Picks");
       setT("bnav-lbl-ai", pl ? "AI / Kam." : "AI / Cam");
       setT("bnav-lbl-more", pl ? "Więcej" : "More");
+      if (typeof updateMobAiControlButtons === "function") updateMobAiControlButtons();
+      const camAutoB = document.getElementById("btn-mob-cam-auto");
+      if (camAutoB) camAutoB.textContent = _mobCamAutoOn ? (pl ? "🔁 Live 5s: WŁ." : "🔁 Live 5s: ON") : (pl ? "🔁 Live 5s: WYŁ." : "🔁 Live 5s: OFF");
+      const camLedB = document.getElementById("btn-mob-cam-led");
+      if (camLedB) camLedB.textContent = pl ? "💡 LED komory" : "💡 Chamber LED";
+      const camEmptyEl = document.getElementById("ai-cam-empty-msg");
+      if (camEmptyEl && !camEmptyEl.classList.contains("hidden")) {
+        camEmptyEl.textContent = pl ? "Kliknij Odśwież obraz, aby pobrać klatkę z kamery drukarki." : "Tap Refresh to capture a live frame from your printer camera.";
+      }
+      const aiLogsBox = document.getElementById("mob-ai-logs-list");
+      if (aiLogsBox && currentMobTab !== "ai") aiLogsBox.textContent = "—";
 
       const spec = getActivePrinterSpec();
       setT("btn-mob-tts", store.tts_on ? "🔊" : "🔇");
@@ -10099,12 +10329,28 @@
     }
 
     async function triggerPcAiCheck() {
-      const r = await callPcIfReachable("POST", "/api/ai-guard/check-now", {}, { force: true });
-      if (!r.ok) { alert(isMobPl() ? "Skan AI wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "AI scan requires home PC connection (Wi-Fi or Tailscale)."); return; }
-      const d = JSON.parse(r.body || "{}");
-      vibrateIfEnabled();
-      pollPcExtras();
-      alert(`🤖 AI: ${d.summary || d.summary_pl || d.status || "OK"}`);
+      const pl = isMobPl();
+      const btn = document.getElementById("btn-mob-ai-inspect");
+      const stEl = document.getElementById("pc-extras-status");
+      if (btn) btn.disabled = true;
+      if (stEl) stEl.textContent = pl ? "🔍 Analizuję klatkę z kamery…" : "🔍 Inspecting camera frame…";
+      try {
+        const r = await callPcIfReachable("POST", "/api/ai-guard/check-now", {}, { force: true });
+        if (!r || !r.ok) {
+          if (stEl) stEl.textContent = pl ? "Skan AI wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "AI scan requires home PC connection (Wi-Fi or Tailscale).";
+          return;
+        }
+        const d = JSON.parse(r.body || "{}");
+        vibrateIfEnabled();
+        await pollPcExtras();
+        refreshMobCameraSnapshot(true);
+        loadMobAiLogs();
+        if (d.ok === false && stEl) {
+          stEl.textContent = `⚠️ ${d.error || (pl ? "Błąd kamery" : "Camera error")}`;
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function togglePcNightAutoOff() {
@@ -10384,7 +10630,7 @@
       }
 
       const region = String(store.cloud?.region || "global").trim().toLowerCase();
-      const baseHost = region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+      const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
       const limit = full ? 100 : 30;
       const raw = await httpAsync("GET", `${baseHost}/v1/user-service/my/tasks?limit=${limit}&offset=0`, "", store.cloud.token);
       if (!raw || !raw.ok) {
@@ -10615,18 +10861,24 @@
       if (!f) return;
       const pl = isMobPl();
       try {
-        if (typeof window.BarcodeDetector === "function") {
-          const bmp = await createImageBitmap(f);
-          const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
-          const codes = await detector.detect(bmp);
-          if (codes && codes.length > 0 && codes[0].rawValue) {
-            closeQrScannerModal();
-            handleScannedQrPayload(String(codes[0].rawValue).trim());
-            return;
-          }
+        if (typeof window.BarcodeDetector !== "function") {
+          alert(pl ? "Przeglądarka WebView na tym telefonie nie obsługuje dekodowania QR ze zdjęcia — wpisz adres IP PC poniżej lub użyj skanera w aparacie telefonu." : "This device's WebView does not support photo QR decoding — enter your PC IP below or scan with your phone's Camera app.");
+          return;
+        }
+        const bmp = await createImageBitmap(f);
+        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        const codes = await detector.detect(bmp);
+        if (codes && codes.length > 0 && codes[0].rawValue) {
+          closeQrScannerModal();
+          handleScannedQrPayload(String(codes[0].rawValue).trim());
+          return;
         }
         alert(pl ? "Nie wykryto kodu QR na zdjęciu — przybliż aparat lub wpisz adres IP PC poniżej." : "No QR code detected in photo — move closer or enter PC IP below.");
-      } catch (_) {}
+      } catch (_) {
+        alert(pl ? "Nie udało się odczytać zdjęcia QR — wpisz adres IP PC poniżej." : "Could not read QR photo — enter your PC IP below.");
+      } finally {
+        if (inp) inp.value = "";
+      }
     }
 
     function submitManualQrInput() {
@@ -10765,7 +11017,8 @@
             eta: Math.max(0, Math.round(Number(live.eta || 0))),
             noz: Number(live.noz || 0),
             bed: Number(live.bed || 0),
-            bedTargetCooldownC: Number(store.settings?.bed_cooled_temp_c || 35)
+            bedTargetCooldownC: Number(store.settings?.bed_cooled_temp_c || 35),
+            savedAtMs: Date.now()
           }));
         }
       } catch (_) {}
@@ -10778,17 +11031,27 @@
       if (pcSt && pcSt.ok) {
         try {
           const d = JSON.parse(pcSt.body || "{}");
-          if (d.printer) {
-            live.state = String(d.printer.gcode_state || "IDLE").toUpperCase();
-            live.pct = Number(d.printer.progress_pct || 0);
-            live.eta = Number(d.printer.remaining_minutes || 0);
-            live.layer = Number(d.printer.current_layer || 0);
-            live.totLayers = Number(d.printer.total_layers || 0);
-            live.job = d.printer.job_name || live.job || "";
-            live.noz = Number(d.printer.nozzle_temp || 0);
-            live.nozTarget = Number(d.printer.nozzle_target || 0);
-            live.bed = Number(d.printer.bed_temp || 0);
-            live.bedTarget = Number(d.printer.bed_target || 0);
+          const p = d.printer;
+          const pcOnline = Boolean(p && p.online !== false && String(p.gcode_state || "").toUpperCase() !== "OFFLINE");
+          const canApplyPcState = Boolean(
+            p && pcOnline && (
+              drv !== "bambu" ||
+              !live.mode ||
+              String(live.mode).startsWith("PC ") ||
+              String(live.state || "IDLE").toUpperCase() === "IDLE"
+            )
+          );
+          if (canApplyPcState) {
+            live.state = String(p.gcode_state || "IDLE").toUpperCase();
+            live.pct = Number(p.progress_pct || 0);
+            live.eta = Number(p.remaining_minutes || 0);
+            live.layer = Number(p.current_layer || 0);
+            live.totLayers = Number(p.total_layers || 0);
+            live.job = p.job_name || live.job || "";
+            live.noz = Number(p.nozzle_temp || 0);
+            live.nozTarget = Number(p.nozzle_target || 0);
+            live.bed = Number(p.bed_temp || 0);
+            live.bedTarget = Number(p.bed_target || 0);
             live.mode = `PC • ${drv.toUpperCase()}`;
             renderLive();
             if (drv !== "bambu") pushMultiVendorLiveWidgetSnapshot();
@@ -10887,13 +11150,16 @@
         await syncBambuCloudNow(false, true);
         return;
       }
+      if (!allFlushed && (store.pending_ops || []).length > 0) {
+        alert(isMobPl() ? "Część zmian offline nie została jeszcze wysłana na PC — zachowano lokalną kolejkę." : "Some offline changes could not be pushed to PC yet — keeping local pending queue.");
+        return;
+      }
       try {
         mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
       } catch (e) {
         alert(isMobPl() ? "Błąd odpowiedzi z PC (nieprawidłowy JSON)." : "Invalid response from PC server (expected JSON).");
         return;
       }
-      if (allFlushed) store.pending_ops = [];
       persist(true);
       applyMobLang(getMobLang());
       connectMqttAuto();
@@ -10904,7 +11170,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.15";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.16";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -10918,12 +11184,12 @@
       const sel = document.getElementById("st-update-channel");
       if (sel) sel.value = ch;
       const verEl = document.getElementById("st-upd-ver-info");
-      const sha = store?.settings?.installed_sha || MOB_BUILD_SHA;
+      const sha = MOB_BUILD_SHA;
       if (verEl) {
-        verEl.textContent = (pl ? "Zainstalowano: " : "Installed: ") + "v" + MOB_APP_VERSION + (sha ? ` (${String(sha).slice(0, 7)})` : "") + ` • ${ch === "alpha" ? "Alpha" : "Stable"}`;
+        verEl.textContent = (pl ? "Zainstalowano: " : "Installed: ") + "v" + MOB_APP_VERSION + (sha ? ` (${String(sha).slice(0, 7)})` : "") + ` • ${MOB_BUILD_CHANNEL === "alpha" ? "Alpha" : "Stable"}`;
       }
-      document.getElementById("st-upd-alpha-pill")?.classList.toggle("hidden", ch !== "alpha");
-      document.getElementById("btn-mob-switch-stable")?.classList.toggle("hidden", ch !== "alpha");
+      document.getElementById("st-upd-alpha-pill")?.classList.toggle("hidden", ch !== "alpha" && MOB_BUILD_CHANNEL !== "alpha");
+      document.getElementById("btn-mob-switch-stable")?.classList.toggle("hidden", ch !== "alpha" && MOB_BUILD_CHANNEL !== "alpha");
     }
     async function onMobileUpdateChannelChange(val) {
       const ch = val === "alpha" ? "alpha" : "stable";
@@ -10958,14 +11224,12 @@
     async function checkMobileAppUpdates(manual = false) {
       const pl = isMobPl();
       const ch = getMobileUpdateChannel();
+      const banner = document.getElementById("mob-update-banner");
       try {
         let info = null;
         const pcRes = await callPcIfReachable("GET", `/api/updater/check?channel=${encodeURIComponent(ch)}&force=${manual ? "true" : "false"}`, null, { force: manual });
         if (pcRes && pcRes.ok) {
           info = JSON.parse(pcRes.body || "{}");
-          if (info.installed_sha && store.settings) {
-            store.settings.installed_sha = info.installed_sha;
-          }
         } else {
           const ghUrl = ch === "alpha"
             ? "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/tags/alpha-latest"
@@ -10979,15 +11243,7 @@
               ? assets.find(a => String(a.name || "").toLowerCase() === "spoolpilot-alpha.apk")
               : null) || assets.find(a => String(a.name || "").toLowerCase().endsWith(".apk"));
             const remoteSha = extractAlphaSha(raw.body || "");
-            const installedSha = String(store?.settings?.installed_sha || MOB_BUILD_SHA || "").slice(0, 7).toLowerCase();
             const pubAt = String(raw.published_at || "");
-            let hasUpd = false;
-            if (ch === "alpha") {
-              const seenPub = localStorage.getItem("sp_mob_alpha_seen_pub") || "";
-              hasUpd = Boolean(apkAsset) && ((remoteSha && remoteSha !== installedSha) || (pubAt && pubAt !== seenPub) || !installedSha);
-            } else {
-              hasUpd = isMobVersionNewer(latestVer, MOB_APP_VERSION);
-            }
             info = {
               ok: true,
               update_channel: ch,
@@ -10995,7 +11251,6 @@
               latest_version: ch === "alpha" ? (remoteSha ? `alpha-${remoteSha}` : (latestVer || "alpha-latest")) : latestVer,
               build_sha: remoteSha,
               published_at: pubAt,
-              update_available: hasUpd,
               release_url: raw.html_url || "https://github.com/jakubwichnera87-byte/SpoolPilot/releases",
               html_url: raw.html_url || "https://github.com/jakubwichnera87-byte/SpoolPilot/releases",
               assets: { android_apk: apkAsset ? { name: apkAsset.name, url: apkAsset.browser_download_url } : null }
@@ -11003,15 +11258,30 @@
           }
         }
         refreshMobileUpdateChannelUi();
-        const isAlphaOffer = Boolean(info && (info.is_prerelease || info.update_channel === "alpha"));
-        const canOffer = Boolean(info && info.ok !== false && (
-          info.update_available ||
-          info.switch_to_stable_available ||
-          (!isAlphaOffer && isMobVersionNewer(info.latest_version, MOB_APP_VERSION))
-        ));
+        // Always compare against THIS phone's installed APK version/SHA/channel — NEVER blindly trust PC's update_available!
+        const isAlphaOffer = Boolean(info && (ch === "alpha" || info.is_prerelease || info.update_channel === "alpha"));
+        const ownBuildCh = String(MOB_BUILD_CHANNEL || "stable").toLowerCase();
+        const ownSha = String(MOB_BUILD_SHA || "").slice(0, 7).toLowerCase();
+        const remoteSha = String(info?.build_sha || "").slice(0, 7).toLowerCase();
+        const hasApkAsset = Boolean(info?.assets?.android_apk?.url);
+        let mobSwitchToStable = false;
+        let canOffer = false;
+        if (info && info.ok !== false) {
+          if (isAlphaOffer) {
+            const seenPub = localStorage.getItem("sp_mob_alpha_seen_pub") || "";
+            const pubAt = String(info.published_at || "");
+            canOffer = hasApkAsset && (
+              ownBuildCh !== "alpha" ||
+              (remoteSha && ownSha && remoteSha !== ownSha) ||
+              (!ownSha && pubAt && pubAt !== seenPub)
+            );
+          } else {
+            mobSwitchToStable = (ownBuildCh === "alpha");
+            canOffer = mobSwitchToStable || isMobVersionNewer(info.latest_version, MOB_APP_VERSION);
+          }
+        }
         if (canOffer) {
           mobLatestReleaseInfo = info;
-          const banner = document.getElementById("mob-update-banner");
           const alphaBadge = document.getElementById("mob-update-alpha-badge");
           const txt = document.getElementById("mob-update-text");
           const dlBtn = document.getElementById("btn-mob-update-dl");
@@ -11021,7 +11291,7 @@
             ? (info.build_sha ? `alpha (${String(info.build_sha).slice(0, 7)})` : (info.latest_version || "alpha-latest"))
             : `v${info.latest_version}`;
           if (txt) {
-            txt.textContent = info.switch_to_stable_available
+            txt.textContent = mobSwitchToStable
               ? (pl ? `Dostępny powrót do Stable (${verLabel})` : `Stable release ready (${verLabel})`)
               : (pl ? `Dostępna aktualizacja SpoolPilot ${verLabel}` : `Update available: SpoolPilot ${verLabel}`);
           }
@@ -11031,10 +11301,14 @@
               : (pl ? "Pobierz APK" : "Download APK");
           }
           if (banner) banner.classList.remove("hidden");
-        } else if (manual) {
-          alert(pl
-            ? `Masz najnowszą wersję SpoolPilot v${MOB_APP_VERSION} (${ch === "alpha" ? "Alpha" : "Stable"}).`
-            : `You are up to date (SpoolPilot v${MOB_APP_VERSION} • ${ch === "alpha" ? "Alpha" : "Stable"}).`);
+        } else {
+          mobLatestReleaseInfo = null;
+          if (banner) banner.classList.add("hidden");
+          if (manual) {
+            alert(pl
+              ? `Masz najnowszą wersję SpoolPilot v${MOB_APP_VERSION} (${ch === "alpha" ? "Alpha" : "Stable"}).`
+              : `You are up to date (SpoolPilot v${MOB_APP_VERSION} • ${ch === "alpha" ? "Alpha" : "Stable"}).`);
+          }
         }
       } catch (_) {
         if (manual) alert(pl ? "Nie udało się sprawdzić aktualizacji." : "Could not check for updates.");
@@ -11197,7 +11471,17 @@
         openSpoolEditorModal(null);
         const setV = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
         setV("se-brand", scanned.brand || "Generic");
-        setV("se-mat", scanned.material || "PLA");
+        const _rawMat = String(scanned.material || "PLA").trim().toUpperCase();
+        const _normMat = _rawMat.includes("PLA-CF") ? "PLA-CF"
+          : _rawMat.startsWith("PLA") ? "PLA"
+          : _rawMat.startsWith("PETG") ? "PETG"
+          : _rawMat.startsWith("TPU") || _rawMat.includes("FLEX") ? "TPU"
+          : _rawMat.startsWith("ASA") ? "ASA"
+          : _rawMat.startsWith("ABS") ? "ABS"
+          : (_rawMat.startsWith("PA") || _rawMat.includes("NYLON")) ? "PA"
+          : _rawMat.startsWith("PC") ? "PC"
+          : "PLA";
+        setV("se-mat", _normMat);
         setV("se-subtype", scanned.subtype || "");
         setV("se-color-name", scanned.color_name || "");
         if (scanned.color_hex) {

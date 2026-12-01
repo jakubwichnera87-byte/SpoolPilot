@@ -1102,6 +1102,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             conn.execute("DELETE FROM slot_assignments")
             conn.execute("DELETE FROM printers")
             has_active = False
+            used_serials: set[str] = set()
             for idx, p in enumerate(printers_in):
                 if not isinstance(p, dict):
                     continue
@@ -1109,6 +1110,13 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 if is_act:
                     has_active = True
                 drv = str(p.get("driver_type") or "bambu").strip().lower()
+                raw_sn = str(p.get("serial_number") or "").strip()
+                if not raw_sn or raw_sn in used_serials:
+                    base_ip = str(p.get("ip_address") or f"p{idx + 1}").strip().replace(".", "_")
+                    raw_sn = f"{drv.upper()}-{base_ip}-{idx + 1}"
+                    while raw_sn in used_serials:
+                        raw_sn = f"{raw_sn}_{len(used_serials) + 1}"
+                used_serials.add(raw_sn)
                 conn.execute(
                     """
                     INSERT INTO printers (
@@ -1118,7 +1126,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     """,
                     (
                         str(p.get("name") or p.get("model") or f"Printer {idx + 1}"),
-                        str(p.get("serial_number") or ""),
+                        raw_sn,
                         str(p.get("ip_address") or ""),
                         str(p.get("access_code") or ""),
                         str(p.get("model") or "A1 Mini"),
@@ -1166,8 +1174,10 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     """
                     INSERT INTO spools (
                         id, brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
-                        cost_per_kg, is_rfid, tag_uid, notes, archived, last_dried_at, cloud_spool_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        cost_per_kg, is_rfid, tag_uid, tray_uuid, client_uuid, ean_barcode, is_refill,
+                        nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
+                        notes, archived, last_dried_at, cloud_spool_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         int(sp["id"]) if sp.get("id") else None,
@@ -1182,6 +1192,15 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else None,
                         1 if sp.get("is_rfid") else 0,
                         str(sp.get("tag_uid") or "") or None,
+                        str(sp.get("tray_uuid") or "") or None,
+                        str(sp.get("client_uuid") or "") or None,
+                        str(sp.get("ean_barcode") or "") or None,
+                        1 if sp.get("is_refill") else 0,
+                        int(sp["nozzle_temp"]) if sp.get("nozzle_temp") is not None else None,
+                        int(sp["bed_temp"]) if sp.get("bed_temp") is not None else None,
+                        float(sp["flow_ratio"]) if sp.get("flow_ratio") is not None else None,
+                        float(sp["pa_k"]) if sp.get("pa_k") is not None else None,
+                        float(sp["diameter_mm"]) if sp.get("diameter_mm") is not None else None,
                         str(sp.get("notes") or ""),
                         1 if sp.get("archived") else 0,
                         sp.get("last_dried_at"),

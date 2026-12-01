@@ -328,7 +328,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.15\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.16\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -355,6 +355,7 @@ public final class MqttHelper {
 
             InputStream in = ssl.getInputStream();
             String statusLine = readAsciiLine(in);
+            if (statusLine == null) statusLine = "";
             int statusCode = 0;
             String[] sParts = statusLine.split(" ");
             if (sParts.length >= 2) {
@@ -364,7 +365,7 @@ public final class MqttHelper {
             int contentLength = -1;
             boolean chunked = false;
             String hdr;
-            while (!(hdr = readAsciiLine(in)).isEmpty()) {
+            while ((hdr = readAsciiLine(in)) != null && !hdr.isEmpty()) {
                 int colon = hdr.indexOf(':');
                 if (colon > 0) {
                     String k = hdr.substring(0, colon).trim().toLowerCase(Locale.ROOT);
@@ -380,14 +381,16 @@ public final class MqttHelper {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             if (chunked) {
                 while (true) {
-                    String szLine = readAsciiLine(in).trim();
+                    String rawSzLine = readAsciiLine(in);
+                    if (rawSzLine == null) break;
+                    String szLine = rawSzLine.trim();
                     int semi = szLine.indexOf(';');
                     if (semi > 0) szLine = szLine.substring(0, semi).trim();
                     if (szLine.isEmpty()) continue;
                     int chunkLen = Integer.parseInt(szLine, 16);
                     if (chunkLen <= 0) break;
                     readExact(in, bos, chunkLen);
-                    readAsciiLine(in);
+                    if (readAsciiLine(in) == null) break;
                 }
             } else if (contentLength >= 0) {
                 readExact(in, bos, contentLength);
@@ -423,7 +426,7 @@ public final class MqttHelper {
             if (b == '\n') break;
             if (b != '\r') bos.write(b);
         }
-        if (b == -1 && bos.size() == 0) return "";
+        if (b == -1 && bos.size() == 0) return null;
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
 
