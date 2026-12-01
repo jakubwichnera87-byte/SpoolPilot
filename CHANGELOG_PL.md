@@ -1,145 +1,148 @@
-# Historia zmian (Polski)
+# Historia zmian
 
-> 🇬🇧 **[English Changelog (CHANGELOG.md)](CHANGELOG.md)** | 🇵🇱 **[README (PL)](README_PL.md)** | 🇬🇧 **[README (EN)](README.md)**
+[English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md)
 
-Wszystkie istotne zmiany w **SpoolPilot** (kanał Stable) są zebrane w tym pliku.
+Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
----
+## [8.3.17] - 2026-12-01
 
-## [v8.3.16] — 2026-12-01
+### Dodano
+- Wizualny wybór kolorów (PC i Android): zastąpiono tekstowe listy rozwijane w katalogu listy zakupów i edytorze szpul przewijanymi siatkami kafelków z widocznymi próbkami kolorów, kontrastowymi obwódkami dla ciemnych/białych barw, paskiem podglądu (`nazwa + #HEX`), filtrowaniem i priorytetem `PLA Basic` / `PLA Matte` / `PETG` na górze.
+- Tryb samodzielny Androida bez PC: bezpośrednie sterowanie LED komory oraz Pauza/Wznów po MQTT Bambu (i LAN dla Moonrakera), bezpośrednie sterowanie i lokalny Auto-Off po ostygnięciu dla gniazdek Shelly (Gen1/Gen2) i Tasmota po Wi-Fi, offline `Kupione -> Dodaj do magazynu` z idempotentną synchronizacją `spool_create` oraz wbudowany katalog 59 kolorów w `seed_bundle.json`.
+- Obsługa Skip Object na żywo: trwałe zapisywanie `skipped_objects` w SQLite między restartami PC, korekta prognozy `estimated_total_g` / `spool_after_g` / `to_use_g` w trakcie druku bez podwójnego skalowania `used_so_far_g` oraz wskaźnik pominiętych obiektów na Dashboardzie PC i Androida (także bezpośrednio z MQTT `s_obj` bez PC).
 
-### 📱 Android — Dedykowana zakładka AI / Kamera (`#p-ai`) i poprawka aktualizatora
-- **Prawdziwa zakładka `🛡️ AI / Kam.`:** Podgląd kamery drukarki na żywo (przez PC `/api/camera/snapshot` lub bezpośrednio z kamery LAN), **🔄 Odśwież**, **🔁 Live 5s**, **💡 LED komory**, **📱 Bambu Handy**, sterowanie **AI Spaghetti Guard** (Skanuj, Guard WŁ./WYŁ., Auto-Pauza WŁ./WYŁ., Ostatnie inspekcje AI), **Smart Plug Auto-Off** oraz skrót do **Skanera etykiet AI**.
-- **Naprawiony baner „Dostępna aktualizacja” po aktualizacji:** Telefon porównuje wersję wyłącznie z własnym `MOB_APP_VERSION` / `MOB_BUILD_SHA` / `MOB_BUILD_CHANNEL` (zamiast flagi z PC) i zawsze ukrywa baner po aktualizacji.
-- **Stabilność Java i WebView:** Naprawiono wracający przycisk **✖ Dismiss** na ekranie blokady, fałszywe powiadomienie „Ready • 0.0°C” po restarcie telefonu, nieskończoną pętlę 100% CPU w `MqttHelper.java`, wyścig `mqttSocket` przed `CONNECT`/`CONNACK`, zgodność regionu `"china"`/`"cn"`, nadpisywanie Bambu MQTT przez `pollDirectMultiVendorLan`, normalizację materiałów skanera etykiet AI i ochronę kolejki offline w `pullBundleFromPc`.
+### Poprawiono
+- Synchronizacja listy zakupów PC <-> Android: usunięto 20-sekundowe opóźnienie odświeżania na PC przy zdarzeniach WebSocket `refresh`, dodano wysyłkę kolejki offline przed pobraniem w `mobShopRefresh`, ochronę oczekujących zmian listy zakupów i ustawień w `mergeBundleIntoStore`, scalanie powtarzanych `shop_patch` i `settings_patch`, przycisk ręcznego Sync oraz odświeżanie przy powrocie do aplikacji i co 35 s w LAN/Tailscale.
+- Synchronizacja offline i rozliczanie z chmury na Androidzie: usunięto wracanie usuniętych offline pozycji kolejki druku i zleceń klientów, dodano natychmiastowe przyjmowanie ID z serwera online, aktualizację `baseline_task_id` dla anulowanych wydruków z chmury, wyliczanie `cost_pln` z realnych cen poszczególnych szpul oraz wyzwalanie `/api/cloud/sync` na PC po wykryciu nowego wydruku.
+- Backend, Android Java, Desktop i Stream Deck: przywracanie `shopping_list` przy imporcie kopii JSON, blokady `_backup_locks` per pętla zdarzeń w `backup_sync`, uwzględnienie `pace_factor()` w `/api/printer/layer-eta`, respektowanie progu `low_spool_threshold_g` w `burn_rate`, poprawiony komunikat PL w AI Guard, poprawka 4-bajtowego `readVarLen` w `MqttHelper.java`, atomowe pobieranie APK przez `.tmp`, cache ikony traya w `desktop_app.py` oraz poprawki stanu `IDLE` i pauzy na Stream Decku.
 
-### 🔒 Bezpieczeństwo, rozliczanie filamentu, sterowniki i Stream Deck
-- **Ochrona kopii zapasowych w LAN i sprzątanie plików temp:** Wymagana autoryzacja localhost/Bearer dla `/api/backup/download`, maskowanie sekretów w `/api/backup/export-json` dla niesparowanych klientów LAN oraz automatyczne usuwanie plików tymczasowych.
-- **Rozliczanie i sterowniki:** Poprawiona kolejność `_update_active_session_metrics()` przed `sess.finalized = True`, obsługa `ams_mapping` dla druków 1-kolorowych i późno finalizowanych, działanie „Wyczyść stół” w sterownikach REST, czyszczenie `job_settings`, walidacja `mounted_spool_id` w `POST /api/printers`, granice tokenów w `filament_math` oraz sumowanie wag wieloekstruderowego PrusaLink.
-- **Backup JSON, AI Guard i Stream Deck:** Naprawiony crash `UNIQUE serial_number` przy imporcie ≥2 drukarek nie-Bambu oraz zachowanie `is_refill`/UUID/kalibracji; zachowane `anomaly_score` Gemini przy warpingu/odklejeniu; poprawione sygnalizowanie błędu kamery na Stream Decku.
+## [8.3.16] - 2026-12-01
 
----
+### Dodano
+- Android: dedykowana zakładka `AI / Kam.` (`#p-ai`) z podglądem kamery drukarki na żywo (przez serwer PC lub bezpośrednio z kamery LAN), ręcznym odświeżaniem, auto-odświeżaniem co 5 s, przełącznikiem LED komory, skrótem do Bambu Handy, sterowaniem AI Spaghetti Guard (skanowanie, włączanie/wyłączanie, auto-pauza, ostatnie inspekcje), Smart Plug Auto-Off i skrótem do skanera etykiet AI.
 
-## [v8.3.15] — 2026-12-01
+### Poprawiono
+- Aktualizator Androida: usunięto fałszywy baner „Dostępna aktualizacja” po zainstalowaniu nowej wersji — aplikacja porównuje teraz wyłącznie własną wersję, hash kompilacji i kanał wydania zamiast przejmować flagę z PC.
+- Powiadomienia i sieć Androida: przycisk odrzucenia na ekranie blokady pozostaje aktywny do kolejnego wydruku, usunięto fałszywe powiadomienie `Ready • 0.0°C` po starcie systemu, naprawiono nieskończoną pętlę przy urwanym EOF w odpowiedziach chunked HTTPS (`MqttHelper.java`), przesunięto publikację gniazda MQTT po zakończeniu `CONNECT`/`CONNACK` i ujednolicono obsługę regionu `"china"`/`"cn"`.
+- Telemetria i synchronizacja offline Androida: polling LAN innych producentów nie nadpisuje już żywej telemetrii Bambu MQTT, znormalizowano nazwy materiałów ze skanera etykiet AI, dodano reset pola wyboru zdjęcia QR i zabezpieczono kolejkę operacji offline w `pullBundleFromPc`.
+- Bezpieczeństwo i kopie zapasowe: wymagana autoryzacja localhost/Bearer dla `/api/backup/download`, maskowanie sekretów w `/api/backup/export-json` dla niesparowanych klientów LAN, sprzątanie plików tymczasowych po pobraniu, naprawa błędu importu JSON przy wielu drukarkach nie-Bambu oraz zachowanie pól `is_refill`/UUID/kalibracji przy przywracaniu z JSON.
+- Rozliczanie, sterowniki i integracje: aktualizacja metryk aktywnej sesji przed oznaczeniem wydruku jako zakończonego, obsługa `ams_mapping` dla wydruków jednokolorowych i późno finalizowanych, naprawa „Wyczyść stół” w sterownikach REST, czyszczenie nieaktualnego `job_settings` przy końcu druku/zmianie drukarki, walidacja `mounted_spool_id` przy dodawaniu drukarki, poprawne granice nazw materiałów w `filament_math`, sumowanie wag z wielu ekstruderów w PrusaLink, zachowanie `anomaly_score` z Gemini oraz poprawne raportowanie błędów AI Guard na Stream Decku.
 
-### ✨ Czystszy interfejs PC i Android (bez usuwania funkcji)
-- **Jednowierszowy górny pasek PC:** Rzadziej używane narzędzia (*Wycena*, *Paruj telefon*, *Mini HUD*, *Lektor TTS*) przeniesiono do kompaktowego menu **Narzędzia ▾**, zostawiając wybór drukarki, status, synchronizację, język i powiadomienia bezpośrednio pod ręką.
-- **Szpule rozdzielone na 2 podzakładki (PC i Android):** Oddzielny widok **Magazyn szpul** i **Lista zakupów** (z licznikiem pozycji na żywo). Na PC narzędzia dodatkowe (*Pre-Flight `.3mf`*, *Import Spoolman*, *Eksport CSV*, *Etykiety QR*) trafiły do menu **Narzędzia ▾**, a na kartach szpul zostały główne przyciski **Zważ** i **Edytuj** oraz menu `⋯` z pozostałymi akcjami. Na Androidzie karty szpul widać od razu na pierwszym ekranie.
-- **Zwijane alerty, filtry i kategorie Ustawień:** Wiele alertów suszenia na Dashboardzie PC zwija się w jeden rozwijany pasek; silniki i filtry wyszukiwarki modeli są zwijane; w Ustawieniach dodano przyklejony pasek kategorii (**Wszystkie**, **Drukarki i chmura**, **Kopie i aktualizacje**, **Slicery i telefon**, **AI i gniazdko**, **Alerty i RPG**).
-- **Szlify Androida:** Kompaktowy nagłówek ~52 px, mniejszy przycisk pływający `46×46` z dodatkowym marginesem przewijania, 2-kolumnowe kafelki KPI w Statystykach (koniec z ucinaniem na `…`) oraz zwijany profil gustu w zakładce Odkrywaj.
+## [8.3.15] - 2026-12-01
 
-### 🛠️ Poprawki błędów
-- **Synchronizacja listy zakupów offline na Androidzie:** Edycja ilości / `Refill` oraz usuwanie pozycji dodanych w trybie offline poprawnie aktualizują lub usuwają zakolejkowaną operację (usunięte pozycje nie wracają już po połączeniu z PC).
-- **Bezpośredni polling LAN (Moonraker / PrusaLink) na Androidzie:** Moonraker używa fallbacku `display_status.progress` i wylicza ETA z `print_stats.print_duration`; PrusaLink odczytuje `live.job` i zeruje ETA w stanie bezczynności.
-- **Pełny parytet tłumaczeń i brak migotania:** Uzupełniono 5 brakujących kluczy EN na Androidzie (`ph_top_search`, `sub_stats`, `btn_to_shop`, `lbl_bg_watch`, `lbl_bg_watch_hint`), naprawiono przełączanie PL→EN karty listy zakupów na PC i usunięto migotanie pustego żółtego boksu przed załadowaniem katalogu.
-- **Czyste zamykanie aplikacji Windows Desktop:** `quit_app()` czeka na zakończenie wątku uvicorn, aby FastAPI `lifespan` zamknął MQTT i wykonał checkpoint SQLite WAL przed wyjściem.
+### Zmieniono
+- Górny pasek PC: przeniesiono rzadsze narzędzia (Wycena, Paruj telefon, Mini HUD, Lektor TTS) do jednego menu Narzędzia, zostawiając wybór drukarki, status, synchronizację, język i powiadomienia bezpośrednio pod ręką.
+- Widok szpul (PC i Android): rozdzielono Magazyn szpul i Listę zakupów na osobne podzakładki z licznikiem pozycji; na PC przeniesiono narzędzia pomocnicze do menu Narzędzia, a drugorzędne akcje na kartach szpul do menu `⋯`, pozostawiając Zważ i Edytuj bezpośrednio widoczne.
+- Nawigacja i układ: zwinięto wiele alertów suszenia na PC w jeden rozwijany pasek, dodano zwijane filtry wyszukiwania w Odkrywaj, dodano pasek kategorii w Ustawieniach, zmniejszono nagłówek i pływający przycisk na Androidzie oraz zmieniono kafelki KPI w Statystykach Androida na układ 2-kolumnowy.
 
----
+### Poprawiono
+- Lista zakupów offline na Androidzie: edycja lub usuwanie pozycji dodanych offline aktualizuje lub anuluje zakolejkowaną operację, dzięki czemu usunięte pozycje nie wracają po połączeniu z PC.
+- Bezpośredni polling LAN na Androidzie: dodano fallback `display_status.progress` i wyliczanie ETA z czasu trwania dla Moonraker oraz odczyt `live.job` i zerowanie ETA w spoczynku dla PrusaLink.
+- Tłumaczenia i interfejs: dodano 5 brakujących kluczy EN na Androidzie, naprawiono przełączanie PL->EN na karcie listy zakupów na PC oraz usunięto mignięcie pustej karty przed załadowaniem katalogu.
+- Zamykanie aplikacji Windows Desktop: `quit_app()` czeka na zakończenie wątku uvicorn, aby FastAPI `lifespan` czysto zamknął MQTT i wykonał checkpoint SQLite WAL przed wyjściem.
 
-## [v8.3.14] — 2026-12-01
+## [8.3.14] - 2026-12-01
 
-### ✨ Nowości
-- **Dokładniejsze czasy zmian kolorów (korekta tempa):** SpoolPilot mierzy realne tempo bieżącego wydruku względem estymacji slicera (bez pauz i przygotowania) i koryguje wszystkie pozostałe czasy zmian kolorów oraz ETA (`±N% tempa`) na PC, w aplikacji Android i na ekranie blokady (również po LTE).
-- **Statystyki offline w aplikacji Android (`Historia → 📊 Statystyki`):** Okresy 7 / 30 / 90 / 365 dni i od początku z trendem, skuteczność druków, koszty filamentu i energii, odpady (*purge*), najpopularniejsze kolory i materiały, seria dni drukowania, rekordy oraz prognoza na ile tygodni wystarczy zapas.
-- **Lista zakupów filamentu (PC i Android):** Dodawanie z dowolnej szpuli, z podpowiedzi **💡 Kończą się** lub z katalogu 638 kolorów; przełącznik **Ze szpulą / ♻️ Refill**, ilość (− / +), link do sklepu, kopiowanie/udostępnianie tekstem oraz **✅ Kupione** dodające nowe szpule do magazynu (działa też offline na telefonie).
-- **Katalog Bambu Lab PETG Basic:** Dodano 12 kolorów PETG Basic (automatycznie dla nowych i istniejących instalacji).
-- **Znacznik Refill na szpuli:** Oznaczanie szpuli jako **♻️ Refill** lub ze szpulą na PC i telefonie (przenoszone na listę zakupów).
-- **✏️ Popraw zużycie w Historii:** Różnicowa korekta zużytych gramów dla każdej szpuli w zakończonym wydruku bez podwójnego odliczania, z synchronizacją nowych wag do Bambu Handy / Studio.
-- **Szybka edycja ilości filamentu bez wagi:** Bezpośrednie wpisywanie pozostałych gramów na PC (slot AMS / karta szpuli) oraz na telefonie.
+### Dodano
+- Korekta czasów zmian kolorów i ETA na podstawie rzeczywistego tempa wydruku względem estymacji slicera na PC, Androidzie i ekranie blokady.
+- Zakładka statystyk offline na Androidzie (`Historia -> Statystyki`) dla okresów 7/30/90/365 dni i od początku: skuteczność druków, koszty filamentu i energii, odpady, najpopularniejsze kolory/materiały, serie dni i prognoza zapasu.
+- Lista zakupów filamentu na PC i Androidzie z podpowiedziami kończących się szpul, wyborem z katalogu, przełącznikiem Refill / ze szpulą, ilościami, linkami do sklepów, kopiowaniem/udostępnianiem tekstu oraz dodawaniem kupionych szpul do magazynu.
+- Katalog Bambu Lab PETG Basic (12 kolorów) dodawany automatycznie dla nowych i istniejących instalacji.
+- Znacznik Refill per szpula na PC i Androidzie.
+- Różnicowa korekta zużycia filamentu w historii wydruków z synchronizacją nowych wag do Bambu Cloud.
+- Szybka edycja pozostałej wagi netto bez wagi kuchennej na PC i Androidzie.
 
-### 🧹 Usunięto
-- Usunięto powielane kody błędów HMS (Bambu Handy wyświetla pełne instrukcje krok po kroku dla błędów drukarki).
+### Usunięto
+- Powielane opisy kodów błędów HMS (dostępne bezpośrednio w Bambu Handy).
 
----
+## [8.3.13] - 2026-11-30
 
-## [v8.3.13] — 2026-11-30
+### Zmieniono
+- Rozdzielono eksport presetów do Bambu Studio od synchronizacji wag z Bambu Cloud — wyłączenie eksportu presetów nie zatrzymuje już aktualizacji wag w chmurze.
+- Dopasowano linki pomocy Wiki do skonfigurowanej rodziny drukarki (A1 mini, A1, P1, H2, X1).
 
-- **Rozdzielenie eksportu presetów slicera od synchronizacji wag w chmurze:** Wyłączenie opcji *„Auto-Sync szpul do Bambu Studio”* nie zatrzymuje już wysyłania aktualnych wag szpul do Bambu Cloud Filament Manager.
-- **Linki Wiki dopasowane do modelu drukarki:** Linki pomocy otwierają stronę dla właściwego modelu (A1 mini, A1, P1, H2, X1).
+## [8.3.12] - 2026-11-30
 
----
+### Dodano
+- Oś czasu zmian kolorów na PC i Androidzie z odliczaniem do kolejnej zmiany, docelowym slotem, nazwą szpuli, paskiem postępu i listą pozostałych zmian.
+- Pełne ustawienia slicera (profil, wysokość warstwy, ścianki, wypełnienie, podpory, brim, wieża czyszcząca, płyta, dysza, temperatury, profile filamentów, podział odpadów, wagi obiektów) na PC i Androidzie.
+- Rozszerzona telemetria drukarki: zamontowana dysza z ostrzeżeniem o niezgodności, postęp pobierania pliku, prędkość `%`, ostrzeżenie o braku karty SD, status timelapse i kamery AI, powiadomienie o nowym firmware, link do MakerWorld oraz współczynnik `K` (pressure advance) per slot.
+- Stały klucz podpisujący Androida i aktualizator APK wewnątrz aplikacji z weryfikacją podpisu.
+- Stały pasek wyszukiwania modeli na górze zakładki Modele na Androidzie.
 
-## [v8.3.12] — 2026-11-30
+## [8.3.11] - 2026-11-30
 
-- **Czytelna oś zmian kolorów (PC i telefon):** Wyraźny komunikat kolejnej zmiany (godzina, czas do zmiany, slot i nazwa szpuli), kolorowy pasek postępu ze znacznikiem „teraz” oraz rozwijana lista wszystkich pozostałych zmian.
-- **Pełne ustawienia slicera w obu aplikacjach:** Profil, wysokość warstwy, ścianki, wypełnienie, podpory, brim, wieża czyszcząca, płyta, dysza, temperatury, profile filamentów, odpady i gramy dla poszczególnych obiektów.
-- **Więcej danych z drukarki:** Zamontowana dysza (rozmiar i typ) z ostrzeżeniem o niezgodności, postęp pobierania pliku, prędkość `%`, brak karty SD, timelapse, ustawienia kamery AI, powiadomienie o nowym firmware, link do MakerWorld oraz współczynnik `K` (pressure advance) na slot AMS.
-- **Stały klucz podpisujący i aktualizator w aplikacji Android:** Pobieranie, weryfikacja podpisu i instalacja aktualizacji bez utraty danych użytkownika.
-- **Zawsze widoczna wyszukiwarka modeli** na górze zakładki Modele na Androidzie.
+### Dodano
+- Rozliczanie filamentu na podstawie G-code: odliczanie per warstwa dla anulowanych/nieudanych wydruków i pominiętych obiektów, podział przy zapasowej szpuli AMS i zmianie szpuli w trakcie druku, śledzenie odpadów z czyszczenia/wieży oraz dopasowanie kodów filamentu (`Matte` vs `Basic`).
+- Oś zmian kolorów oraz kalkulator „Kiedy zacznie się warstwa N?” na Dashboardzie.
+- Usługa Czuwania w tle na Androidzie utrzymująca pasek postępu i powiadomienia o zakończeniu druku przy zamkniętej aplikacji oraz po restarcie telefonu lub aktualizacji.
+- Data ostatniego suszenia widoczna na slotach AMS i kartach szpul.
 
----
+## [8.3.10] - 2026-11-30
 
-## [v8.3.11] — 2026-11-30
+### Dodano
+- Odliczanie do kolejnej zmiany koloru na podstawie znaczników czasu z G-code na PC i Androidzie.
 
-- **Rozliczanie filamentu prosto z G-code:** Dokładne odliczanie po warstwach dla anulowanych/nieudanych wydruków i pominiętych obiektów, podział gramów przy zapasowej szpuli AMS oraz przy zamianie szpuli w trakcie druku, zliczanie odpadów (*purge/tower*) i dopasowanie po kodzie filamentu (`Matte` vs `Basic`).
-- **Oś czasu zmian kolorów + kalkulator „Kiedy zacznie się warstwa N?”** na Dashboardzie.
-- **Czuwanie w tle na Androidzie:** Pasek postępu i powiadomienie o końcu druku działają nawet przy zamkniętej aplikacji oraz startują automatycznie po restarcie telefonu lub aktualizacji.
-- **Data ostatniego suszenia** widoczna na slotach AMS i kartach szpul.
+### Poprawiono
+- Restart aplikacji podczas grzania lub poziomowania nie przejmuje już 100% postępu z poprzedniego wydruku.
 
----
+## [8.3.9] - 2026-11-30
 
-## [v8.3.10] — 2026-11-30
+### Dodano
+- Automatyczny test budowania APK w CI dla każdego Pull Requesta.
 
-- **Odliczanie do kolejnej zmiany koloru** na podstawie znaczników czasu z G-code na PC i telefonie.
-- **Poprawka rozliczania anulowanych wydruków:** Restart aplikacji podczas grzania/poziomowania nie przejmuje już 100% postępu z poprzedniego wydruku.
+### Poprawiono
+- Mapowanie slotów AMS przy druku wielokolorowym korzysta z mapowania raportowanego przez drukarkę (z fallbackiem materiał/kolor), dzięki czemu gramy są odejmowane z właściwych szpul.
+- Powiadomienia o drukowaniu i chłodzeniu stołu na Androidzie wygasają automatycznie po wyłączeniu lub rozłączeniu drukarki.
 
----
+## [8.3.8] - 2026-11-30
 
-## [v8.3.9] — 2026-11-30
+### Poprawiono
+- Aktualizator Windows w aplikacji zamyka wyłącznie proces SpoolPilot (bez przerywania własnego instalatora) i automatycznie uruchamia aplikację ponownie po cichej instalacji.
 
-- **Poprawka mapowania slotów AMS przy druku wielokolorowym:** Korzysta z realnego mapowania raportowanego przez drukarkę (lub dopasowania materiał → kolor), dzięki czemu gramy są zawsze odejmowane z właściwych szpul.
-- **Automatyczne wygaszanie powiadomień Androida:** Powiadomienie o chłodzeniu stołu lub drukowaniu znika samoczynnie, gdy drukarka zniknie z sieci lub wyłączy ją inteligentne gniazdko.
-- **Automatyczny test budowania APK w CI** na każdym Pull Requeście.
+## [8.3.7] - 2026-11-30
 
----
+### Poprawiono
+- Usunięto podwójne otwieranie plików `.3mf` z MakerWorld w Bambu Studio i utrzymano wyszukiwarkę modeli na górze zakładki Modele.
+- Zablokowano ponowny import usuniętych wydruków z chmury, usunięcie aktywnej drukarki lub trwającego wydruku, fałszywe zakończenia na 100% przy wczesnym anulowaniu oraz dodano czyszczenie osieroconych zdjęć wydruków i AI Guard.
+- Naprawiono fałszywe nieudane wydruki na PrusaLink, ciągłość po pauzie/wznowieniu na OctoPrint i wykrywanie stanu startowego na Moonraker.
+- Ograniczono czyszczenie portu `8090` przy starcie w Windows wyłącznie do procesów SpoolPilot/BambuSpool.
 
-## [v8.3.8] — 2026-11-30
+## [8.3.6] - 2026-11-29
 
-- **Poprawka aktualizatora Windows w aplikacji:** Instalator zamyka już tylko sam proces SpoolPilot (bez zabijania samego siebie) i automatycznie uruchamia SpoolPilot ponownie po cichej aktualizacji.
+### Dodano
+- Wyszukiwarka szpul (`/`), szybkie filtry (Mało, W AMS, Do suszenia, Archiwum), sortowanie, cofanie archiwizacji, klonowanie szpuli („Kup ponownie”), ostrzeżenie o niewystarczającej ilości filamentu oraz postęp druku w tytule karty przeglądarki.
+- Proporcjonalne rozliczanie taryfy dziennej i nocnej energii elektrycznej.
 
----
+### Poprawiono
+- Odczyty mocy Tuya DPS 19 w nowszych gniazdkach.
+- Kolejkowanie kopii zapasowych i blokada przywracania w trakcie druku, statystyki w lokalnej strefie czasowej, ochrona przed formułami CSV, weryfikacja certyfikatu TLS Bambu Cloud na Androidzie i walidacja zakresów wyników skanera etykiet AI.
 
-## [v8.3.7] — 2026-11-30
+## [8.3.5] - 2026-11-29
 
-- **Poprawki Bambu Studio i MakerWorld:** Usunięto podwójne otwieranie modeli pobranych z MakerWorld i przywrócono wyszukiwarkę modeli na samą górę zakładki.
-- **Stabilność rozliczania i czyszczenie dysku:** Usunięte wydruki nie wracają już z chmury, zablokowano usuwanie drukarki lub wydruku w trakcie drukowania oraz dodano czyszczenie starych zdjęć AI Guard i załączników.
-- **Poprawki sterowników Klipper / Prusa / OctoPrint:** Wyeliminowano fałszywe „nieudane” wydruki na PrusaLink oraz przerywanie ciągłości po Pauzie/Wznowieniu na OctoPrint.
-- **Bezpieczny start na Windows:** Na porcie `8090` zastępowane są wyłącznie stare instancje SpoolPilot/BambuSpool, nigdy inne programy użytkownika.
+### Poprawiono
+- Bezpieczeństwo: ograniczenie auto-updatera do wydań tego repozytorium z weryfikacją SHA-256, zawężenie CORS i utrzymanie sekretów parowania wyłącznie lokalnie.
+- Księgowanie filamentu: rozliczanie wydruków zakończonych offline, brak zgadywania nieprzypisanych slotów AMS, eliminacja podwójnych odliczeń LAN+Cloud, poprawne zliczanie ponownych wydruków oraz przyciski szybkiego odliczania (25/50/75/100%/własne) w Historii.
 
----
+## [8.3.0 - 8.3.4] - 2026-11-28 do 2026-11-29
 
-## [v8.3.6] — 2026-11-29
+### Dodano
+- Timer suszarki, profile kalibracji per szpula, analityka odpadów i przełącznik kanału aktualizacji Stable/Alpha (`8.3.0`).
+- Wykres wilgotności AMS, pasek szpuli przed/teraz/po oraz godzina końca druku na PC, Mini-HUD i Androidzie (`8.3.1` - `8.3.4`).
+- Zestaw testów regresyjnych i skrypt audytu przeglądarkowego.
 
-- **Wyszukiwarka szpul (`/`), szybkie filtry, sortowanie i Archiwum z Cofnij:** Filtry (*Mało*, *W AMS*, *Do suszenia*, *Archiwum*), przycisk **„Kup ponownie”**, ostrzeżenie **„Czy starczy szpuli?”** oraz postęp druku w tytule karty przeglądarki.
-- **Sprawiedliwa taryfa dzienna/nocna i poprawka gniazdek Tuya DPS 19:** Proporcjonalne naliczanie kosztów energii i poprawne odczyty mocy w nowszych gniazdkach Tuya / Smart Life.
-- **Poprawki bezpieczeństwa i stabilności:** Blokada przywracania kopii podczas druku, kolejkowanie backupów, statystyki w lokalnej strefie czasowej, ochrona przed formułami CSV w Excelu, weryfikacja certyfikatu TLS Bambu Cloud na Androidzie oraz limity sensowności dla skanera etykiet AI.
+### Poprawiono
+- Poprawki stabilności, walidacji API i zgodności między platformami w backendzie, frontendzie i Androidzie.
 
----
+## [8.2.0] - 2026-11-28
 
-## [v8.3.5] — 2026-11-29
+### Dodano
+- Asynchroniczna obsługa sieci, opóźniony zapis stanu, leniwe renderowanie zakładek, paginacja po 25 pozycji, 5-ikonowa dolna nawigacja i pływający przycisk kamery na Androidzie.
+- Wieloźródłowa synchronizacja szpul, auto-updater GitHub, skaner etykiet AI (Gemini), kontrola `.3mf` przed drukiem, importer Spoolman i 4 widżety ekranu głównego Androida.
 
-- **Wzmocnienie bezpieczeństwa (audyt):** Auto-updater akceptuje wyłącznie wydania z tego repozytorium z weryfikacją SHA-256, zawężony CORS (localhost/LAN/Tailscale/WebView) oraz ochrona sekretów parowania.
-- **Poprawki księgowości filamentu:** Rozliczanie wydruków zakończonych przy wyłączonym PC, brak zgadywania losowych szpul dla nieprzypisanych slotów AMS, eliminacja podwójnych odliczeń LAN+Cloud oraz przyciski szybkiego odliczania 25/50/75/100%/własne w Historii.
+## [8.1.0 - 8.1.1] - 2026-11-28
 
----
-
-## [v8.3.0 – v8.3.4] — 2026-11-28 – 2026-11-29
-
-- **Timer suszarki, kalibracja per szpula, analityka odpadów i przełącznik kanału Stable/Alpha** (`v8.3.0`).
-- **Wykres wilgotności AMS, pasek szpuli przed/teraz/po oraz godzina końca druku** na PC, Mini-HUD i Androidzie (`v8.3.1`–`v8.3.4`).
-- **Ponad 65 poprawek stabilności, walidacji API i sterowników** wraz z zestawem testów regresyjnych i audytu przeglądarkowego.
-
----
-
-## [v8.2.0] — 2026-11-28
-
-- **Przebudowa Androida pod 120 Hz:** 100% asynchroniczna sieć, leniwe renderowanie zakładek, paginacja po 25 pozycji, dolna nawigacja i pływający przycisk aparatu.
-- **4-kierunkowa synchronizacja szpul bez podwójnego odliczania**, **1-klik Auto-Updater GitHub**, **Skaner Etykiet AI (Gemini 3 Flash)**, **Kontrola przed drukiem `.3mf` (Pre-Flight)**, **Importer Spoolman** oraz **4 widżety Androida**.
-
----
-
-## [v8.1.0 – v8.1.1] — 2026-11-28
-
-- **Uniwersalna obsługa wielu producentów** (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint) z **30-sekundowym skanerem sieci Wi-Fi** i ponad **43 profilami drukarek**.
-- **Oficjalna wtyczka Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`)** z 6 żywymi akcjami SVG i obsługą Touch Strip.
-- **Parowanie telefonu 1 skanem QR**, ujednolicony port `8090` oraz pełny import/eksport kopii `.db`/`.zip`/`.json`.
+### Dodano
+- Obsługa drukarek wielu producentów (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint) z automatycznym wykrywaniem w sieci LAN i ponad 43 profilami drukarek.
+- Wtyczka Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`) z 6 akcjami na żywo.
+- Parowanie telefonu kodem QR, ujednolicony port `8090` oraz import/eksport kopii `.db`/`.zip`/`.json`.

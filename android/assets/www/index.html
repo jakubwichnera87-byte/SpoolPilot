@@ -79,9 +79,18 @@
     .ams-unit-hdr { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 9px; margin: 7px 0 5px; border-radius: 8px; background: rgba(56,189,248,0.08); font-size: 0.72rem; font-weight: 700; }
     .fleet-scroll { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 9px; scrollbar-width: none; }
     .fleet-scroll::-webkit-scrollbar { display: none; }
-    .swatch-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; margin: 6px 0 8px; }
-    .swatch { width: 100%; aspect-ratio: 1; border-radius: 50%; border: 2px solid rgba(255,255,255,0.28); cursor: pointer; }
-    .swatch.sel { outline: 2.5px solid #4ade80; outline-offset: 2px; }
+    .swatch-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 6px 0 8px; }
+    .swatch { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 7px; border-radius: 9px; border: 1px solid var(--border); background: var(--elev); color: var(--text); font-size: 0.7rem; font-weight: 700; text-align: left; cursor: pointer; min-width: 0; }
+    .swatch.sel { border-color: #4ade80; background: rgba(0,174,66,0.18); }
+    .swatch-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+    .mob-color-dot { width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid rgba(255,255,255,0.3); display: inline-block; }
+    .mob-color-dot.lg { width: 22px; height: 22px; }
+    .mob-color-dot.dark-ring { border-color: rgba(226,232,240,0.88); }
+    .mob-color-dot.light-ring { border-color: rgba(15,23,42,0.58); }
+    .mob-color-preview { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--border); background: var(--elev); margin: 5px 0 7px; font-size: 0.78rem; }
+    .mob-swatch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; max-height: 210px; overflow-y: auto; padding: 6px; border-radius: 10px; border: 1px solid var(--border); background: rgba(9,13,18,0.72); margin: 6px 0; }
+    .mob-swatch-chip { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 7px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 0.72rem; font-weight: 700; text-align: left; cursor: pointer; min-width: 0; }
+    .mob-swatch-chip.sel { border-color: #4ade80; background: rgba(0,174,66,0.18); }
     .chk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; background: var(--elev); border-radius: 10px; margin-bottom: 6px; font-size: 0.79rem; }
     .chk-row input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); flex-shrink: 0; }
     .sec-hdr { font-size: 0.84rem; font-weight: 800; color: #7dd3fc; margin: 12px 0 7px; display: flex; align-items: center; gap: 6px; }
@@ -257,6 +266,10 @@
           <span><span data-i18n="lbl_layer">Layer</span>: <strong id="pr-layer" style="color:#fff">0/0</strong></span>
           <span><span data-i18n="lbl_fan">Fan</span>: <strong id="pr-fan" style="color:#fff">0%</strong></span>
           <span>ETA: <strong id="pr-eta" style="color:#fff">—</strong></span>
+        </div>
+        <div id="pr-direct-controls" class="row hidden" style="gap:6px;margin-top:8px">
+          <button type="button" class="btn btn-sm" id="btn-mob-pause" style="flex:1" onclick="mobSendPrintAction('pause')">⏸ Pause</button>
+          <button type="button" class="btn btn-p btn-sm hidden" id="btn-mob-resume" style="flex:1" onclick="mobSendPrintAction('resume')">▶ Resume</button>
         </div>
       </div>
 
@@ -1047,15 +1060,24 @@
 
       <div class="grid2">
         <label class="muted"><span data-i18n="lbl_variant">Variant (Basic, Matte, HF, Silk)</span><input id="se-subtype" class="inp" data-i18n-ph="ph_variant" placeholder="e.g. Basic / Matte" /></label>
-        <label class="muted"><span data-i18n="lbl_color_name">Color name</span><input id="se-color-name" class="inp" value="Black" /></label>
+        <label class="muted"><span data-i18n="lbl_color_name">Color name</span><input id="se-color-name" class="inp" value="Black" oninput="updateMobSpoolColorPreview()" /></label>
       </div>
 
+      <div class="mob-color-preview">
+        <span id="se-preview-dot" class="mob-color-dot lg" style="background:#00AE42"></span>
+        <strong id="se-preview-name" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Bambu Green</strong>
+        <span id="se-preview-hex" class="muted" style="font-family:monospace">#00AE42</span>
+      </div>
       <div class="muted" data-i18n="lbl_palette">18-color palette + custom HEX:</div>
       <div class="swatch-grid" id="se-swatches"></div>
       <div class="row" style="margin-bottom:7px">
-        <input id="se-color-picker" type="color" value="#00ae42" style="width:52px;height:38px;border:1px solid var(--border);background:#090d12;border-radius:8px;padding:2px" oninput="document.getElementById('se-hex').value=this.value" />
-        <input id="se-hex" class="inp" value="#00AE42" style="margin:0;flex:1" oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value))document.getElementById('se-color-picker').value=this.value" />
+        <input id="se-color-picker" type="color" value="#00ae42" style="width:52px;height:38px;border:1px solid var(--border);background:#090d12;border-radius:8px;padding:2px" oninput="document.getElementById('se-hex').value=this.value.toUpperCase();renderPaletteSwatches(this.value);updateMobSpoolColorPreview()" />
+        <input id="se-hex" class="inp" value="#00AE42" style="margin:0;flex:1;font-family:monospace" oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value)){document.getElementById('se-color-picker').value=this.value.toLowerCase();renderPaletteSwatches(this.value);updateMobSpoolColorPreview()}" />
       </div>
+      <details id="se-cat-details" class="adv-details" style="margin-bottom:8px" ontoggle="if(this.open) mobSpoolOpenCatalog()">
+        <summary id="se-cat-summary" data-i18n="se_cat_hdr">🎨 Color catalog (Bambu Lab &amp; others)</summary>
+        <div id="se-cat-body" class="adv-details-body"></div>
+      </details>
 
       <div class="grid2">
         <label class="muted"><span data-i18n="lbl_init_net">Initial net weight (g)</span><input id="se-label-w" type="number" value="1000" class="inp" /></label>
@@ -1597,6 +1619,10 @@
         <button class="btn btn-sm" id="btn-mob-ai-autopause" onclick="toggleMobAiGuardSetting('ai_guard_auto_pause')">⏸ Auto-Pause: OFF</button>
         <button class="btn btn-sm" id="btn-auto-off-toggle" onclick="togglePcNightAutoOff()">Auto-Off: OFF</button>
       </div>
+      <div id="mob-plug-direct-row" class="row hidden" style="gap:6px;margin-top:6px">
+        <button type="button" class="btn btn-sm" id="btn-mob-plug-on" style="flex:1" onclick="toggleMobPlugPowerNow(true)">🔌 Plug ON</button>
+        <button type="button" class="btn btn-sm" id="btn-mob-plug-off" style="flex:1" onclick="toggleMobPlugPowerNow(false)">⏻ Plug OFF</button>
+      </div>
       <div id="mob-ai-logs-wrap" style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">
         <div class="row" style="margin-bottom:5px">
           <strong style="font-size:0.78rem" id="mob-ai-logs-hdr">Recent AI Inspections</strong>
@@ -1635,7 +1661,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.16",
+      getAppVersion: () => "8.3.17",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2188,7 +2214,7 @@
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
         lbl_brand: "Marka", lbl_variant: "Wariant (Basic, Matte, HF, Silk)", ph_variant: "np. Basic / Matte",
-        lbl_color_name: "Nazwa koloru", lbl_palette: "Paleta 18 kolorów + własny HEX:",
+        lbl_color_name: "Nazwa koloru", lbl_palette: "Paleta 18 kolorów + własny HEX:", se_cat_hdr: "🎨 Katalog kolorów (Bambu Lab i inne)",
         lbl_init_net: "Waga początkowa netto (g)", lbl_rem_net: "Pozostało netto (g)", lbl_spool_price: "Cena szpuli (/kg)",
         lbl_notes: "Notatki (np. temp. druku, nr partii, worek próżniowy)", ph_notes: "Opcjonalne notatki…",
         btn_save_spool: "Zapisz szpulę", btn_dup_spool: "Duplikuj szpulę", btn_del_spool: "Archiwizuj / Usuń", pd_hdr: "Szczegóły wydruku",
@@ -2324,7 +2350,7 @@
         btn_log_dry: "Log Spool Drying", btn_show_qr: "Show QR Code", se_new_hdr: "New Filament Spool",
         se_brand_cat: "Brand & empty spool tare catalog", se_other_brand: "Other brand (enter below)",
         lbl_brand: "Brand", lbl_variant: "Variant (Basic, Matte, HF, Silk)", ph_variant: "e.g. Basic / Matte",
-        lbl_color_name: "Color name", lbl_palette: "18-color palette + custom HEX:",
+        lbl_color_name: "Color name", lbl_palette: "18-color palette + custom HEX:", se_cat_hdr: "🎨 Color catalog (Bambu Lab & others)",
         lbl_init_net: "Initial net weight (g)", lbl_rem_net: "Remaining net (g)", lbl_spool_price: "Spool price (/kg)",
         lbl_notes: "Notes (e.g. print temp, batch, vacuum bag)", ph_notes: "Optional notes…",
         btn_save_spool: "Save Spool", btn_dup_spool: "Duplicate Spool", btn_del_spool: "Archive / Delete", pd_hdr: "Print Details",
@@ -3381,6 +3407,9 @@
       // CRITICAL #6: Empty/sanitized seed_bundle.json on APK update MUST NEVER overwrite existing user state in localStorage!
       if (isSeed && hasExistingUserStoreData(store)) {
         if (bundle.hardware_catalog && !store.hardware_catalog) store.hardware_catalog = bundle.hardware_catalog;
+        if (Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length && (!store._catalogColors || store._catalogColors.length < bundle.catalog_colors.length)) {
+          store._catalogColors = bundle.catalog_colors;
+        }
         if (Array.isArray(bundle.smart_blueprints) && bundle.smart_blueprints.length && (!store.smart_blueprints || store.smart_blueprints.length < bundle.smart_blueprints.length)) {
           store.smart_blueprints = bundle.smart_blueprints;
           store.curated_ideas = bundle.smart_blueprints;
@@ -3409,6 +3438,8 @@
       const prevPrints = Array.isArray(store.prints) ? store.prints : [];
       const prevOrders = Array.isArray(store.orders) ? store.orders : [];
       const prevQueue = Array.isArray(store.queue) ? store.queue : [];
+      const prevShopping = Array.isArray(store.shopping_items) ? store.shopping_items : [];
+      const hasPendingShopOps = prevPendingOps.some(op => op && String(op.kind || "").startsWith("shop_"));
 
       const prevSt = store.settings || {};
       const localCustomSettings = {
@@ -3487,6 +3518,7 @@
         prints: (Array.isArray(bundle.prints) && (opts.fromPc || opts.fromRestore || bundle.prints.length)) ? bundle.prints : prevPrints,
         orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
         queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
+        shopping_items: (!hasPendingShopOps && Array.isArray(bundle.shopping_items) && (opts.fromPc || opts.fromRestore || bundle.shopping_items.length)) ? bundle.shopping_items : prevShopping,
         saved_models: mergedBookmarks,
         bookmarks: mergedBookmarks,
         dismissed_models: Array.isArray(bundle.dismissed_models) && bundle.dismissed_models.length
@@ -3497,10 +3529,16 @@
           : (Array.isArray(bundle.pinned_themes) && bundle.pinned_themes.length ? bundle.pinned_themes : prevPinnedThemes),
         last_auto_backup_date: bundle.last_auto_backup_date || prevAutoBackupDate,
         pending_ops: prevPendingOps,
+        _catalogColors: (Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length)
+          ? bundle.catalog_colors
+          : (Array.isArray(store._catalogColors) ? store._catalogColors : []),
         printers_list: Array.isArray(incomingList) ? incomingList : store.printers_list
       };
+      const hasPendingSettingsPatch = prevPendingOps.some(op => op && op.kind === "settings_patch");
       const incSt = bundle.settings || {};
-      store.settings = { ...localCustomSettings, ...incSt };
+      store.settings = hasPendingSettingsPatch
+        ? { ...incSt, ...localCustomSettings, ...prevSt }
+        : { ...localCustomSettings, ...incSt };
       const syncedLowSpool = incSt.low_spool_threshold_g !== undefined
         ? Number(incSt.low_spool_threshold_g)
         : (incSt.low_spool_grams !== undefined
@@ -3911,15 +3949,122 @@
       img.src = snapUrl;
     }
 
+    function sendBambuMqttDirect(payloadObj) {
+      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      const sn = String(store.printer?.serial_number || "").trim();
+      if (drv !== "bambu" || !sn || !Bridge || typeof Bridge.sendMqttCommand !== "function") return false;
+      try {
+        return Boolean(Bridge.sendMqttCommand(sn, JSON.stringify(payloadObj)));
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function mobSendPrintAction(action) {
+      const pl = isMobPl();
+      if (action !== "pause" && action !== "resume") return;
+      const msg = action === "pause"
+        ? (pl ? "Wstrzymać bieżący wydruk?" : "Pause the current print?")
+        : (pl ? "Wznowić wstrzymany wydruk?" : "Resume the paused print?");
+      if (!confirm(msg)) return;
+      const r = await callPcIfReachable("POST", `/api/printer/${action}`, {}, { force: true });
+      if (r && r.ok) {
+        vibrateIfEnabled();
+        Bridge.notifyUser && Bridge.notifyUser("🖨️ SpoolPilot", action === "pause" ? (pl ? "⏸ Wysłano pauzę" : "⏸ Pause sent") : (pl ? "▶ Wysłano wznowienie" : "▶ Resume sent"));
+        return;
+      }
+      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      if (drv === "bambu") {
+        const okMqtt = sendBambuMqttDirect({
+          print: { sequence_id: String(Date.now() % 900000), command: action, param: "" }
+        });
+        if (okMqtt) {
+          vibrateIfEnabled();
+          Bridge.notifyUser && Bridge.notifyUser("🖨️ MQTT", action === "pause" ? (pl ? "⏸ Wysłano pauzę bezpośrednio (MQTT)" : "⏸ Pause sent directly (MQTT)") : (pl ? "▶ Wysłano wznowienie bezpośrednio (MQTT)" : "▶ Resume sent directly (MQTT)"));
+          return;
+        }
+      } else if (drv === "moonraker" && !isOnMobileData()) {
+        const ip = String(store.printer?.ip_address || "").trim();
+        const port = Number(store.printer?.port || 7125) || 7125;
+        if (ip) {
+          const mr = await httpAsync("POST", `http://${ip}:${port}/printer/print/${action}`, "", "");
+          if (mr && mr.ok) {
+            vibrateIfEnabled();
+            Bridge.notifyUser && Bridge.notifyUser("🖨️ Moonraker", action === "pause" ? (pl ? "⏸ Wysłano pauzę (LAN)" : "⏸ Pause sent (LAN)") : (pl ? "▶ Wysłano wznowienie (LAN)" : "▶ Resume sent (LAN)"));
+            return;
+          }
+        }
+      }
+      alert(pl ? "Nie udało się wysłać komendy — brak połączenia z PC i aktywnego MQTT drukarki." : "Could not send command — neither home PC nor direct printer MQTT is connected.");
+    }
+
+    async function mobDirectSmartPlugSwitch(turnOn) {
+      const ptype = String(store.settings?.smart_plug_type || "shelly").trim().toLowerCase();
+      const ip = String(store.settings?.smart_plug_ip || "").trim();
+      if (!ip || isOnMobileData()) return { ok: false, reason: "offline_or_no_ip" };
+      if (ptype === "shelly") {
+        const base = ip.startsWith("http") ? ip.replace(/\/+$/, "") : `http://${ip}`;
+        const r2 = await httpAsync("GET", `${base}/rpc/Switch.Set?id=0&on=${turnOn ? "true" : "false"}`, "", "");
+        if (r2 && r2.ok) return { ok: true, via: "shelly_gen2" };
+        const r1 = await httpAsync("GET", `${base}/relay/0?turn=${turnOn ? "on" : "off"}`, "", "");
+        if (r1 && r1.ok) return { ok: true, via: "shelly_gen1" };
+        return { ok: false, reason: "shelly_unreachable" };
+      }
+      if (ptype === "tasmota") {
+        const base = ip.startsWith("http") ? ip.replace(/\/+$/, "") : `http://${ip}`;
+        const rt = await httpAsync("GET", `${base}/cm?cmnd=${encodeURIComponent(turnOn ? "Power On" : "Power Off")}`, "", "");
+        if (rt && rt.ok) return { ok: true, via: "tasmota" };
+        return { ok: false, reason: "tasmota_unreachable" };
+      }
+      return { ok: false, reason: "unsupported_direct_type" };
+    }
+
+    async function toggleMobPlugPowerNow(turnOn) {
+      const pl = isMobPl();
+      if (!turnOn && !confirm(pl ? "Wyłączyć zasilanie na gniazdku Smart Plug?" : "Cut power on the Smart Plug now?")) return;
+      const rPc = await callPcIfReachable("POST", "/api/smart-plug/switch", { on: Boolean(turnOn) }, { force: true });
+      if (rPc && rPc.ok) {
+        pcExtrasState.plugOn = Boolean(turnOn);
+        vibrateIfEnabled();
+        Bridge.notifyUser && Bridge.notifyUser("🔌 Smart Plug", turnOn ? (pl ? "Zasilanie WŁĄCZONE (PC)" : "Power ON (PC)") : (pl ? "Zasilanie WYŁĄCZONE (PC)" : "Power OFF (PC)"));
+        pollPcExtras();
+        return;
+      }
+      const rDir = await mobDirectSmartPlugSwitch(Boolean(turnOn));
+      if (rDir && rDir.ok) {
+        pcExtrasState.plugOn = Boolean(turnOn);
+        vibrateIfEnabled();
+        Bridge.notifyUser && Bridge.notifyUser("🔌 Smart Plug (Wi-Fi)", turnOn ? (pl ? "Zasilanie WŁĄCZONE bezpośrednio" : "Power ON directly") : (pl ? "Zasilanie WYŁĄCZONE bezpośrednio" : "Power OFF directly"));
+        return;
+      }
+      alert(pl ? "Nie udało się sterować gniazdkiem — bezpośrednie Wi-Fi bez PC obsługuje Shelly i Tasmota." : "Could not control smart plug — direct Wi-Fi without PC supports Shelly and Tasmota.");
+    }
+
     async function toggleMobChamberLed() {
       const pl = isMobPl();
       const next = !_mobLedState;
       const r = await callPcIfReachable("POST", "/api/printer/light", { on: next }, { force: true });
-      if (!r || !r.ok) {
-        alert(pl ? "Sterowanie LED wymaga połączenia z domowym PC." : "Chamber LED control requires connection to your home PC.");
+      let ok = Boolean(r && r.ok);
+      if (!ok) {
+        ok = sendBambuMqttDirect({
+          system: {
+            sequence_id: String(Date.now() % 900000),
+            command: "ledctrl",
+            led_node: "chamber_light",
+            led_mode: next ? "on" : "off",
+            led_on_time: 500,
+            led_off_time: 500,
+            loop_times: 0,
+            interval_time: 0
+          }
+        });
+      }
+      if (!ok) {
+        alert(pl ? "Brak połączenia z PC i aktywnego MQTT drukarki do sterowania LED." : "No PC or active printer MQTT connection available for Chamber LED control.");
         return;
       }
       _mobLedState = next;
+      live.light = next;
       const b = document.getElementById("btn-mob-cam-led");
       if (b) b.textContent = next ? (pl ? "💡 LED: WŁ." : "💡 LED: ON") : (pl ? "💡 LED: WYŁ." : "💡 LED: OFF");
       vibrateIfEnabled();
@@ -3937,6 +4082,17 @@
       setT("mob-ai-scanner-hdr", pl ? "📷 Skaner etykiet szpul AI" : "📷 AI Spool Label Scanner");
       setT("mob-ai-scanner-sub", pl ? "Działa wszędzie (Wi-Fi i 4G/5G) — zrób zdjęcie pudełka lub kodu kreskowego, aby dodać szpulę" : "Works anywhere (Wi-Fi or 4G/5G standalone) — snap a spool box or barcode to add filament");
       setT("btn-mob-ai-scanner-go", pl ? "📷 Skanuj" : "📷 Scan");
+      setT("btn-mob-plug-on", pl ? "🔌 Gniazdko WŁ." : "🔌 Plug ON");
+      setT("btn-mob-plug-off", pl ? "⏻ Gniazdko WYŁ." : "⏻ Plug OFF");
+      const plugRow = document.getElementById("mob-plug-direct-row");
+      if (plugRow) {
+        const hasPlug = Boolean(String(store.settings?.smart_plug_ip || "").trim());
+        plugRow.classList.toggle("hidden", !hasPlug);
+      }
+      if (store.local_plug_auto_off && !pcExtrasState.autoOffArmed) {
+        pcExtrasState.autoOffArmed = true;
+        updateAutoOffToggleUi();
+      }
       const guardOn = store.ai_guard?.enabled !== false && String(store.settings?.ai_guard_enabled ?? "1") !== "0";
       const apOn = Boolean(store.settings?.ai_guard_auto_pause);
       const bGuard = document.getElementById("btn-mob-ai-toggle");
@@ -4298,12 +4454,31 @@
       renderMobileQueue();
     }
 
+    let _mobTempIdSeq = 0;
+    function _nextMobTempId() {
+      _mobTempIdSeq = (_mobTempIdSeq + 1) % 1000;
+      return -(Date.now() * 1000 + _mobTempIdSeq);
+    }
+
     function pushJobToMobileQueue(itemPayload) {
       if (!Array.isArray(store.queue)) store.queue = [];
-      const localItem = { id: Date.now() % 1000000, status: "queued", ...itemPayload };
+      const tempId = _nextMobTempId();
+      const localItem = { id: tempId, status: "queued", ...itemPayload };
       store.queue.unshift(localItem);
       persist();
-      queueOrPushOp({ kind: "queue_add" }, "POST", "/api/queue", itemPayload);
+      queueOrPushOp({ kind: "queue_add", _temp_queue_id: tempId }, "POST", "/api/queue", { ...itemPayload })
+        .then(r => {
+          if (r && r.ok && r.body) {
+            try {
+              const srv = JSON.parse(r.body);
+              const realId = Number(srv.id || (srv.item && srv.item.id));
+              if (realId > 0) {
+                localItem.id = realId;
+                persist();
+              }
+            } catch (_) {}
+          }
+        });
       document.getElementById("cnt-queue-sub").textContent = store.queue.length;
       vibrateIfEnabled();
     }
@@ -4369,9 +4544,15 @@
     function deleteQueueItemMobile(idx) {
       const q = (store.queue || [])[idx];
       if (!q) return;
+      const qid = Number(q.id);
       store.queue.splice(idx, 1);
-      persist();
-      queueOrPushOp({ kind: "queue_del", queue_id: Number(q.id) }, "DELETE", `/api/queue/${encodeURIComponent(q.id)}`, null);
+      if (qid < 0) {
+        store.pending_ops = (store.pending_ops || []).filter(op => !(op && op.kind === "queue_add" && Number(op._temp_queue_id) === qid));
+        persist();
+      } else {
+        persist();
+        queueOrPushOp({ kind: "queue_del", queue_id: qid }, "DELETE", `/api/queue/${encodeURIComponent(qid)}`, null);
+      }
       renderMobileQueue();
     }
 
@@ -4939,24 +5120,49 @@
         `).join("")}`;
     }
 
+    function mobColorRingCls(hex) {
+      const clean = String(hex || "").replace("#", "").trim();
+      if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "";
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (lum < 48) return " dark-ring";
+      if (lum > 215) return " light-ring";
+      return "";
+    }
+
     // ---- My filament shopping list (same list as on the PC; works offline through the op queue) ----
-    async function mobShopRefresh() {
-      const r = await callPcIfReachable("GET", "/api/shopping-list");
+    async function mobShopRefresh(force = false) {
+      // Flush queued offline ops FIRST so PC never wipes local offline edits/additions!
+      if ((store.pending_ops || []).length) {
+        await flushPendingOpsToPc(force);
+      }
+      const stillPendingShop = (store.pending_ops || []).some(op => op && String(op.kind || "").startsWith("shop_"));
+      if (stillPendingShop) {
+        renderMobMyShopping();
+        return false;
+      }
+      const r = await callPcIfReachable("GET", "/api/shopping-list", null, { force });
       if (r && r.ok) {
         try {
           const d = JSON.parse(r.body || "{}");
           store.shopping_items = Array.isArray(d.items) ? d.items : [];
           store.shopping_suggestions = Array.isArray(d.suggestions) ? d.suggestions : null;
           persist();
+          renderMobMyShopping();
+          return true;
         } catch (_) {}
       }
       renderMobMyShopping();
+      return false;
     }
 
     async function mobShopAdd(item) {
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : (store.shopping_items = []);
       const same = items.find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [item.brand, item.material, item.subtype, item.color_name].join("|").toLowerCase() && Boolean(x.is_refill) === Boolean(item.is_refill));
       let tempId = null;
+      let createdLocal = null;
       if (same) {
         same.qty = Math.min(99, Number(same.qty || 1) + Number(item.qty || 1));
         if (Number(same.id) < 0) {
@@ -4971,14 +5177,26 @@
           }
         }
       } else {
-        tempId = -Date.now();
-        items.unshift({ ...item, id: tempId, hex: item.color_hex, bought: false, _pending: true });
+        tempId = _nextMobTempId();
+        createdLocal = { ...item, id: tempId, hex: item.color_hex, bought: false, _pending: true };
+        items.unshift(createdLocal);
       }
       persist();
       renderMobMyShopping();
       const opMeta = tempId !== null ? { kind: "shop_add", _temp_shop_id: tempId } : { kind: "shop_add" };
       const r = await queueOrPushOp(opMeta, "POST", "/api/shopping-list", { ...item });
-      if (r && r.ok) mobShopRefresh();
+      if (r && r.ok) {
+        if (createdLocal && r.body) {
+          try {
+            const srv = JSON.parse(r.body);
+            if (Number(srv.id) > 0) {
+              Object.assign(createdLocal, srv, { _pending: false });
+              persist();
+            }
+          } catch (_) {}
+        }
+        await mobShopRefresh(true);
+      }
       vibrateIfEnabled();
     }
 
@@ -5002,13 +5220,14 @@
     }
 
     async function mobShopPatch(id, patch) {
-      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      const numId = Number(id);
+      const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
       if (!it) return;
       Object.assign(it, patch);
-      if (Number(id) < 0 && Array.isArray(store.pending_ops)) {
+      if (numId < 0 && Array.isArray(store.pending_ops)) {
         // Keep the queued offline POST payload in sync with local qty/refill/note edits!
         for (const op of store.pending_ops) {
-          if (op && op.kind === "shop_add" && Number(op._temp_shop_id) === Number(id) && op._payload && typeof op._payload === "object") {
+          if (op && op.kind === "shop_add" && Number(op._temp_shop_id) === numId && op._payload && typeof op._payload === "object") {
             Object.assign(op._payload, patch);
           }
         }
@@ -5018,44 +5237,122 @@
       }
       persist();
       renderMobMyShopping();
-      const r = await queueOrPushOp({ kind: "shop_patch" }, "PATCH", `/api/shopping-list/${Number(id)}`, patch);
-      if (r && r.ok) mobShopRefresh();
+      // Coalesce if an offline shop_patch for this exact item is already queued
+      const existingPatch = (store.pending_ops || []).find(op => op && op.kind === "shop_patch" && Number(op.shop_id) === numId && op._payload && typeof op._payload === "object");
+      if (existingPatch) {
+        Object.assign(existingPatch._payload, patch);
+        persist();
+        const flushed = await flushPendingOpsToPc(true);
+        if (flushed) await mobShopRefresh(true);
+        return;
+      }
+      const r = await queueOrPushOp({ kind: "shop_patch", shop_id: numId }, "PATCH", `/api/shopping-list/${numId}`, { ...patch });
+      if (r && r.ok) await mobShopRefresh(true);
     }
 
     async function mobShopDelete(id) {
-      store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
-      if (Number(id) < 0 && Array.isArray(store.pending_ops)) {
-        // Cancel unsynced offline add so the deleted item does not resurrect on reconnect!
-        store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "shop_add" && Number(op._temp_shop_id) === Number(id)));
+      const numId = Number(id);
+      store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== numId);
+      if (Array.isArray(store.pending_ops)) {
+        if (numId < 0) {
+          // Cancel unsynced offline add so the deleted item does not resurrect on reconnect!
+          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "shop_add" && Number(op._temp_shop_id) === numId));
+        } else {
+          // Drop any superseded queued patches for the item being deleted
+          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "shop_patch" && Number(op.shop_id) === numId));
+        }
       }
       persist();
       renderMobMyShopping();
-      if (Number(id) > 0) await queueOrPushOp({ kind: "shop_del" }, "DELETE", `/api/shopping-list/${Number(id)}`, null);
+      if (numId > 0) await queueOrPushOp({ kind: "shop_del", shop_id: numId }, "DELETE", `/api/shopping-list/${numId}`, null);
     }
 
     async function mobShopBought(id) {
       const pl = isMobPl();
-      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      const numId = Number(id);
+      const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
       if (!it) return;
-      if (Number(id) < 0) {
-        alert(pl ? "Ta pozycja została dodana offline — połącz się z domowym PC, aby oznaczyć ją jako kupioną i dodać szpule do magazynu." : "This item was added offline — reconnect to your home PC to mark it bought and add spools to inventory.");
-        return;
-      }
+      const qty = Math.max(1, Math.min(99, Number(it.qty) || 1));
       const toStock = confirm(pl
-        ? `Kupione: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = dodaj ${it.qty} pełne szpule do magazynu\nAnuluj = tylko odhacz`
-        : `Bought: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = add ${it.qty} full spool(s) to the inventory\nCancel = just tick it off`);
+        ? `Kupione: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = dodaj ${qty} pełne szpule do magazynu\nAnuluj = tylko odhacz`
+        : `Bought: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = add ${qty} full spool(s) to the inventory\nCancel = just tick it off`);
       if (toStock) {
-        const r = await callPcIfReachable("POST", `/api/shopping-list/${Number(id)}/to-stock`, {}, { force: true });
-        if (!r || !r.ok) {
-          alert(pl ? "Dodawanie do magazynu wymaga połączenia z PC. Spróbuj w domowej sieci." : "Adding to the inventory needs the PC. Try on your home network.");
-          return;
+        let handledByPc = false;
+        let targetId = numId;
+        if (targetId < 0) {
+          // Try flushing right away in case the user is back on Wi-Fi!
+          await mobShopRefresh(true);
+          const refreshed = (store.shopping_items || []).find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase() && Number(x.id) > 0);
+          if (refreshed) targetId = Number(refreshed.id);
         }
-        store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
-        persist();
-        try { await pullSilentBundleFromPc(true); } catch (_) {}
+        if (targetId > 0) {
+          const r = await callPcIfReachable("POST", `/api/shopping-list/${targetId}/to-stock`, {}, { force: true });
+          if (r && r.ok) {
+            handledByPc = true;
+            store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== targetId);
+            persist();
+            try { await pullSilentBundleFromPc(true); } catch (_) {}
+          }
+        }
+        if (!handledByPc) {
+          // Full offline support: create local spool(s) + queue Hard-ID idempotent spool_create ops, then remove shopping item!
+          if (!Array.isArray(store.spools)) store.spools = [];
+          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+          const srcSpool = it.source_spool_id ? store.spools.find(s => Number(s.id) === Number(it.source_spool_id)) : null;
+          const lw = Math.max(50, Number(it.label_weight) || 1000);
+          const coreW = Number(srcSpool?.core_weight ?? 250);
+          const costKg = srcSpool?.cost_per_kg ?? null;
+          const hex = String(it.hex || it.color_hex || "#FFFFFF").toUpperCase();
+          let nextLocalId = (store.spools.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1) || 1;
+          for (let i = 0; i < qty; i++) {
+            const localId = nextLocalId++;
+            const clientUuid = makeMobOpId();
+            const spoolPayload = {
+              brand: it.brand || "Bambu Lab",
+              material: it.material || "PLA",
+              subtype: it.subtype || "",
+              color_name: it.color_name || "",
+              color_hex: hex,
+              label_weight: lw,
+              remaining_grams: lw,
+              core_weight: coreW,
+              cost_per_kg: costKg,
+              is_refill: Boolean(it.is_refill),
+              notes: it.note || "",
+              client_uuid: clientUuid
+            };
+            store.spools.push({
+              id: localId,
+              archived: false,
+              hex,
+              remaining_g: lw,
+              weight_used: 0,
+              ...spoolPayload
+            });
+            store.pending_ops.push({
+              op_id: makeMobOpId(),
+              ts: new Date().toISOString(),
+              kind: "spool_create",
+              spool_id: localId,
+              client_temp_id: localId,
+              client_uuid: clientUuid,
+              spool_data: spoolPayload,
+              _method: "POST",
+              _path: "/api/spools",
+              _payload: spoolPayload,
+              _ts: Date.now()
+            });
+          }
+          await mobShopDelete(targetId);
+          Bridge.notifyUser && Bridge.notifyUser(
+            pl ? "📦 Dodano do magazynu (offline)" : "📦 Added to inventory (offline)",
+            pl ? `${qty}× ${it.material} ${it.color_name} — zsynchronizuje się z PC po połączeniu.` : `${qty}× ${it.material} ${it.color_name} — will sync to PC when connected.`
+          );
+        }
       } else {
-        await mobShopPatch(id, { bought: true });
+        await mobShopPatch(numId, { bought: true });
       }
+      renderSpoolsInventory();
       renderMobMyShopping();
     }
 
@@ -5063,7 +5360,13 @@
       if (store._catalogColors && store._catalogColors.length) return true;
       const r = await callPcIfReachable("GET", "/api/catalogs", null, { force: true });
       if (r && r.ok) {
-        try { store._catalogColors = JSON.parse(r.body || "{}").colors || []; } catch (_) {}
+        try {
+          const cols = JSON.parse(r.body || "{}").colors || [];
+          if (cols.length) {
+            store._catalogColors = cols;
+            persist();
+          }
+        } catch (_) {}
       }
       return Boolean(store._catalogColors && store._catalogColors.length);
     }
@@ -5078,9 +5381,18 @@
       }
       const brands = [...new Set(store._catalogColors.map(c => c.manufacturer))].sort((a, b) => a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b));
       box.innerHTML = `
-        <select id="ms-brand" class="inp" onchange="mobShopCat('brand')">${brands.map(b => `<option>${escM(b)}</option>`).join("")}</select>
-        <select id="ms-mat" class="inp" onchange="mobShopCat('mat')"></select>
-        <div class="row" style="gap:6px"><span id="ms-swatch" class="cc-dot" style="width:22px;height:22px"></span><select id="ms-color" class="inp" style="flex:1;margin:0" onchange="mobShopCat('color')"></select></div>
+        <div class="grid2" style="gap:6px">
+          <select id="ms-brand" class="inp" style="margin:0" onchange="mobShopCat('brand')">${brands.map(b => `<option>${escM(b)}</option>`).join("")}</select>
+          <select id="ms-mat" class="inp" style="margin:0" onchange="mobShopCat('mat')"></select>
+        </div>
+        <input id="ms-color-filter" type="search" class="inp" style="margin:6px 0 0" placeholder="${pl ? "Szukaj koloru…" : "Filter color…"}" oninput="mobShopRenderColorGrid()" />
+        <select id="ms-color" class="hidden" onchange="mobShopCat('color')"></select>
+        <div class="mob-color-preview">
+          <span id="ms-swatch" class="mob-color-dot lg"></span>
+          <strong id="ms-color-name-lbl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</strong>
+          <span id="ms-color-hex-lbl" class="muted" style="font-family:monospace">#888888</span>
+        </div>
+        <div id="ms-color-grid" class="mob-swatch-grid"></div>
         <div class="row" style="gap:6px;margin-top:6px">
           <label class="btn btn-sm" style="gap:6px"><input type="checkbox" id="ms-refill"> ♻️ Refill</label>
           <input id="ms-qty" type="number" min="1" max="99" value="1" class="inp" style="width:70px;margin:0">
@@ -5089,20 +5401,72 @@
       mobShopCat("brand");
     }
 
+    function mobShopRenderColorGrid() {
+      const grid = document.getElementById("ms-color-grid");
+      const sel = document.getElementById("ms-color");
+      if (!grid || !sel) return;
+      const q = String(document.getElementById("ms-color-filter")?.value || "").trim().toLowerCase();
+      const activeVal = sel.value;
+      const opts = [...sel.options].filter(o => !q || o.value.toLowerCase().includes(q) || String(o.dataset.hex || "").toLowerCase().includes(q));
+      if (!opts.length) {
+        grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:6px">${isMobPl() ? "Brak pasujących kolorów" : "No matching colors"}</div>`;
+        return;
+      }
+      grid.innerHTML = opts.map(o => {
+        const hex = o.dataset.hex || "#888888";
+        const isSel = o.value === activeVal;
+        return `<button type="button" class="mob-swatch-chip ${isSel ? "sel" : ""}" data-color="${escM(o.value)}" onclick="mobShopPickColor(this.dataset.color)">
+          <span class="mob-color-dot${mobColorRingCls(hex)}" style="background:${escM(hex)}"></span>
+          <span class="swatch-lbl">${escM(o.value)}</span>
+        </button>`;
+      }).join("");
+    }
+
+    function mobShopPickColor(colorName) {
+      const sel = document.getElementById("ms-color");
+      if (!sel) return;
+      sel.value = colorName;
+      mobShopCat("color");
+      mobShopRenderColorGrid();
+      vibrateIfEnabled();
+    }
+
+    function mobSortCatalogMats(mats) {
+      const prio = ["PLA Basic", "PLA Matte", "PETG Basic", "PETG HF", "PLA Silk", "PLA"];
+      return [...new Set(mats)].sort((a, b) => {
+        const ia = prio.indexOf(a);
+        const ib = prio.indexOf(b);
+        if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+        return a.localeCompare(b);
+      });
+    }
+
     function mobShopCat(level) {
       const cols = store._catalogColors || [];
       const brand = document.getElementById("ms-brand").value;
       if (level === "brand") {
-        const mats = [...new Set(cols.filter(c => c.manufacturer === brand).map(c => c.material))].sort();
+        const mats = mobSortCatalogMats(cols.filter(c => c.manufacturer === brand).map(c => c.material));
         document.getElementById("ms-mat").innerHTML = mats.map(m => `<option>${escM(m)}</option>`).join("");
       }
       if (level !== "color") {
         const mat = document.getElementById("ms-mat").value;
         document.getElementById("ms-color").innerHTML = cols.filter(c => c.manufacturer === brand && c.material === mat)
           .map(c => `<option value="${escM(c.color_name)}" data-hex="${escM(c.hex_color)}">${escM(c.color_name)}</option>`).join("");
+        const flt = document.getElementById("ms-color-filter");
+        if (flt) flt.value = "";
       }
       const o = document.getElementById("ms-color").selectedOptions[0];
-      document.getElementById("ms-swatch").style.background = o?.dataset?.hex || "#888";
+      const hex = (o?.dataset?.hex || "#888888").toUpperCase();
+      const sw = document.getElementById("ms-swatch");
+      if (sw) {
+        sw.style.background = hex;
+        sw.className = `mob-color-dot lg${mobColorRingCls(hex)}`;
+      }
+      const nEl = document.getElementById("ms-color-name-lbl");
+      if (nEl) nEl.textContent = o?.value || "—";
+      const hEl = document.getElementById("ms-color-hex-lbl");
+      if (hEl) hEl.textContent = hex;
+      if (level !== "color") mobShopRenderColorGrid();
     }
 
     function mobShopAddCatalog() {
@@ -5145,7 +5509,7 @@
       document.getElementById("mob-spools-inv-pane")?.classList.toggle("hidden", target !== "inv");
       document.getElementById("mob-spools-shop-pane")?.classList.toggle("hidden", target !== "shop");
       if (target === "shop") {
-        mobShopRefresh();
+        mobShopRefresh(true);
       }
     }
 
@@ -5167,7 +5531,7 @@
         (groups[k] = groups[k] || { rem: 0, sp: s }).rem += rem;
       });
       const sugg = Object.entries(groups).filter(([k, g]) => !onList.has(k) && g.rem <= lowThr).sort((a, b) => a[1].rem - b[1].rem);
-      const dot = (h) => `<span class="cc-dot" style="background:${escM(h || "#888")}"></span>`;
+      const dot = (h) => `<span class="mob-color-dot${mobColorRingCls(h)}" style="background:${escM(h || "#888")}"></span>`;
       const row = (it) => `
         <div style="padding:7px 0;border-top:1px solid var(--border)${it.bought ? ";opacity:.5" : ""}">
           <div class="row" style="gap:6px;justify-content:flex-start">${dot(it.hex)}<strong style="font-size:0.78rem;flex:1">${escM(`${it.brand} ${it.material} ${it.subtype || ""} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>${it._pending ? "<span class='badge warn'>⏳</span>" : ""}</div>
@@ -5184,7 +5548,8 @@
           </div>`}
         </div>`;
       card.innerHTML = `
-        <div class="row"><strong style="font-size:0.86rem">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}${open.length ? ` (${rolls}×)` : ""}</strong>
+        <div class="row" style="gap:6px"><strong style="font-size:0.86rem;flex:1">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}${open.length ? ` (${rolls}×)` : ""}</strong>
+          <button class="btn btn-sm" onclick="mobShopRefresh(true)" title="${pl ? "Synchronizuj z PC" : "Sync with PC"}">🔄</button>
           ${open.length ? `<button class="btn btn-sm" onclick="mobShopShare()">📤 ${pl ? "Udostępnij" : "Share"}</button>` : ""}</div>
         ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:4px">${pl ? "Pusta. Dodaj ze szpuli (🛒 w karcie szpuli), z podpowiedzi albo z katalogu." : "Empty. Add from a spool (🛒 in the spool sheet), a suggestion or the catalog."}</div>`}
         ${sugg.length ? `<div class="muted" style="margin:8px 0 3px">💡 ${pl ? "Kończą się:" : "Running low:"}</div><div class="chips">${sugg.map(([k, g]) => `<button class="btn btn-sm" onclick="mobShopAddFromSpool(${Number(g.sp.id)})">${dot(g.sp.color_hex || g.sp.hex)} ➕ ${escM(`${g.sp.material} ${g.sp.subtype || ""} ${g.sp.color_name || ""}`.replace(/\s+/g, " "))} (${Math.round(g.rem)} g)</button>`).join("")}</div>` : ""}
@@ -5273,22 +5638,118 @@
       }).join("");
     }
 
+    function updateMobSpoolColorPreview() {
+      const hexRaw = String(document.getElementById("se-hex")?.value || "#00AE42").trim();
+      const hex = /^#[0-9a-fA-F]{6}$/.test(hexRaw) ? hexRaw.toUpperCase() : "#00AE42";
+      const name = String(document.getElementById("se-color-name")?.value || "").trim() || hex;
+      const dot = document.getElementById("se-preview-dot");
+      if (dot) {
+        dot.style.background = hex;
+        dot.className = `mob-color-dot lg${mobColorRingCls(hex)}`;
+      }
+      const nEl = document.getElementById("se-preview-name");
+      if (nEl) nEl.textContent = name;
+      const hEl = document.getElementById("se-preview-hex");
+      if (hEl) hEl.textContent = hex;
+    }
+
     function renderPaletteSwatches(selectedHex) {
       const norm = String(selectedHex || "#00AE42").toUpperCase();
       document.getElementById("se-swatches").innerHTML = SPOOL_PALETTE_18.map((sw, idx) => {
         const isSel = sw.hex.toUpperCase() === norm;
-        const darkBorder = sw.hex === "#000000" ? "border:2px solid rgba(226,232,240,0.9)" : "";
-        return `<button type="button" class="swatch ${isSel ? 'sel' : ''}" style="background:${escM(sw.hex)};${darkBorder}" onclick="pickPaletteSwatch(${idx})" title="${escM(sw.name)}"></button>`;
+        return `<button type="button" class="swatch ${isSel ? "sel" : ""}" onclick="pickPaletteSwatch(${idx})" title="${escM(sw.name)} (${escM(sw.hex)})">
+          <span class="mob-color-dot${mobColorRingCls(sw.hex)}" style="background:${escM(sw.hex)}"></span>
+          <span class="swatch-lbl">${escM(sw.name)}</span>
+        </button>`;
       }).join("");
+      updateMobSpoolColorPreview();
     }
 
     function pickPaletteSwatch(idx) {
       const sw = SPOOL_PALETTE_18[idx];
       if (!sw) return;
       document.getElementById("se-hex").value = sw.hex;
-      document.getElementById("se-color-picker").value = sw.hex;
+      document.getElementById("se-color-picker").value = sw.hex.toLowerCase();
       document.getElementById("se-color-name").value = sw.name;
       renderPaletteSwatches(sw.hex);
+      vibrateIfEnabled();
+    }
+
+    async function mobSpoolOpenCatalog() {
+      const box = document.getElementById("se-cat-body");
+      if (!box) return;
+      const pl = isMobPl();
+      if (!(await mobShopLoadCatalog())) {
+        box.innerHTML = `<div class="muted">${pl ? "Katalog kolorów ładuje się z PC — połącz się z PC w Wi-Fi lub Tailscale." : "Color catalog loads from PC — connect via Wi-Fi or Tailscale."}</div>`;
+        return;
+      }
+      const brands = [...new Set(store._catalogColors.map(c => c.manufacturer))].sort((a, b) => a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b));
+      box.innerHTML = `
+        <div class="grid2" style="gap:6px">
+          <select id="se-cat-brand" class="inp" style="margin:0" onchange="mobSpoolCat('brand')">${brands.map(b => `<option>${escM(b)}</option>`).join("")}</select>
+          <select id="se-cat-mat" class="inp" style="margin:0" onchange="mobSpoolCat('mat')"></select>
+        </div>
+        <input id="se-cat-filter" type="search" class="inp" style="margin:6px 0 0" placeholder="${pl ? "Szukaj koloru w katalogu…" : "Search catalog color…"}" oninput="mobSpoolRenderCatGrid()" />
+        <div id="se-cat-grid" class="mob-swatch-grid"></div>`;
+      mobSpoolCat("brand");
+    }
+
+    function mobSpoolCat(level) {
+      const cols = store._catalogColors || [];
+      const brand = document.getElementById("se-cat-brand")?.value || "Bambu Lab";
+      if (level === "brand") {
+        const mats = mobSortCatalogMats(cols.filter(c => c.manufacturer === brand).map(c => c.material));
+        const mEl = document.getElementById("se-cat-mat");
+        if (mEl) mEl.innerHTML = mats.map(m => `<option>${escM(m)}</option>`).join("");
+      }
+      const flt = document.getElementById("se-cat-filter");
+      if (flt) flt.value = "";
+      mobSpoolRenderCatGrid();
+    }
+
+    function mobSpoolRenderCatGrid() {
+      const grid = document.getElementById("se-cat-grid");
+      if (!grid) return;
+      const cols = store._catalogColors || [];
+      const brand = document.getElementById("se-cat-brand")?.value || "Bambu Lab";
+      const mat = document.getElementById("se-cat-mat")?.value || "";
+      const q = String(document.getElementById("se-cat-filter")?.value || "").trim().toLowerCase();
+      const list = cols.filter(c => c.manufacturer === brand && c.material === mat && (!q || String(c.color_name || "").toLowerCase().includes(q)));
+      window._mobSpoolCatMatches = list;
+      if (!list.length) {
+        grid.innerHTML = `<div class="muted" style="grid-column:1/-1;padding:6px">${isMobPl() ? "Brak pasujących kolorów" : "No matching colors"}</div>`;
+        return;
+      }
+      const curHex = String(document.getElementById("se-hex")?.value || "").toUpperCase();
+      grid.innerHTML = list.map((c, idx) => {
+        const hex = String(c.hex_color || "#888888").toUpperCase();
+        const isSel = hex === curHex;
+        return `<button type="button" class="mob-swatch-chip ${isSel ? "sel" : ""}" onclick="mobSpoolPickCatColor(${idx})">
+          <span class="mob-color-dot${mobColorRingCls(hex)}" style="background:${escM(hex)}"></span>
+          <span class="swatch-lbl">${escM(c.color_name)}</span>
+        </button>`;
+      }).join("");
+    }
+
+    function mobSpoolPickCatColor(idx) {
+      const c = (window._mobSpoolCatMatches || [])[idx];
+      if (!c) return;
+      const brand = c.manufacturer || "Bambu Lab";
+      const matParts = String(c.material || "PLA").trim().split(/\s+/);
+      const baseMat = (matParts[0] || "PLA").toUpperCase();
+      const sub = matParts.slice(1).join(" ");
+      document.getElementById("se-brand").value = brand;
+      const matSel = document.getElementById("se-mat");
+      if (matSel && [...matSel.options].some(o => o.value === baseMat)) matSel.value = baseMat;
+      if (sub) document.getElementById("se-subtype").value = sub;
+      document.getElementById("se-color-name").value = c.color_name || "";
+      const hex = String(c.hex_color || "#00AE42").toUpperCase();
+      document.getElementById("se-hex").value = hex;
+      document.getElementById("se-color-picker").value = hex.toLowerCase();
+      renderPaletteSwatches(hex);
+      const det = document.getElementById("se-cat-details");
+      if (det) det.open = false;
+      vibrateIfEnabled();
     }
 
     function onSpoolBrandPresetChange(val) {
@@ -5302,6 +5763,10 @@
       const sp = spoolId ? (store.spools || []).find(s => Number(s.id) === Number(spoolId)) : null;
       document.getElementById("se-id").value = sp ? String(sp.id) : "";
       document.getElementById("se-hdr").textContent = sp ? tM("se_edit_hdr", { id: sp.id }) : tM("se_new_hdr");
+      const catSum = document.getElementById("se-cat-summary");
+      if (catSum) catSum.textContent = isMobPl() ? "🎨 Katalog kolorów (Bambu Lab i inne)" : "🎨 Color catalog (Bambu Lab & others)";
+      const catDet = document.getElementById("se-cat-details");
+      if (catDet) catDet.open = false;
       document.getElementById("se-brand").value = sp ? (sp.brand || "Bambu Lab") : "Bambu Lab";
       document.getElementById("se-mat").value = sp && ["PLA","PLA-CF","PETG","TPU","ASA","ABS","PA","PC"].includes(String(sp.material || "").toUpperCase()) ? String(sp.material).toUpperCase() : "PLA";
       document.getElementById("se-subtype").value = sp ? (sp.subtype || "") : "Basic";
@@ -5952,7 +6417,7 @@
       }
     }
 
-    function closeSpoolSheet() { Bridge.cancelNfcWrite(); document.getElementById("spool-modal").classList.add("hidden"); }
+    function closeSpoolSheet() { if (Bridge && typeof Bridge.cancelNfcWrite === "function") Bridge.cancelNfcWrite(); document.getElementById("spool-modal").classList.add("hidden"); }
 
     function assignSlotMobile(spoolId, amsId, slotId) {
       if (!Array.isArray(store.slots) || !store.slots.length) {
@@ -6605,10 +7070,23 @@
       };
 
       if (!Array.isArray(store.orders)) store.orders = [];
-      let newId = Date.now() % 1000000;
-      store.orders.unshift({ id: newId, ...payload, profit_pln: profit, status: "wycenione", created_at: new Date().toISOString() });
+      let newId = _nextMobTempId();
+      const localOrder = { id: newId, ...payload, profit_pln: profit, status: "wycenione", created_at: new Date().toISOString() };
+      store.orders.unshift(localOrder);
       persist();
-      queueOrPushOp({ kind: "order_create" }, "POST", "/api/orders", payload);
+      queueOrPushOp({ kind: "order_create", _temp_order_id: newId }, "POST", "/api/orders", { ...payload, status: "wycenione" })
+        .then(r => {
+          if (r && r.ok && r.body) {
+            try {
+              const srv = JSON.parse(r.body);
+              const realId = Number(srv.id || (srv.order && srv.order.id));
+              if (realId > 0) {
+                localOrder.id = realId;
+                persist();
+              }
+            } catch (_) {}
+          }
+        });
       vibrateIfEnabled();
       renderAll();
       Bridge.notifyUser(pl ? "Zapisano zlecenie" : "Order Saved", `${title} (+${profit.toFixed(2)} ${getCurrencySuffix()})`);
@@ -6627,8 +7105,15 @@
       const curIdx = ORDER_STATES.findIndex(s => s.id === ord.status);
       const next = ORDER_STATES[(curIdx + 1) % ORDER_STATES.length];
       ord.status = next.id;
-      persist();
-      queueOrPushOp({ kind: "order_status", order_id: ord.id }, "PATCH", `/api/orders/${encodeURIComponent(ord.id)}`, { status: next.id });
+      const oid = Number(ord.id);
+      if (oid < 0) {
+        const queued = (store.pending_ops || []).find(op => op && op.kind === "order_create" && Number(op._temp_order_id) === oid);
+        if (queued && queued._payload) queued._payload.status = next.id;
+        persist();
+      } else {
+        persist();
+        queueOrPushOp({ kind: "order_status", order_id: oid }, "PATCH", `/api/orders/${encodeURIComponent(oid)}`, { status: next.id });
+      }
       vibrateIfEnabled();
       renderAll();
     }
@@ -6648,9 +7133,15 @@
       const ord = (store.orders || [])[idx];
       if (!ord) return;
       if (!confirm(isMobPl() ? `Usunąć zlecenie „${ord.title}”?` : `Delete order "${ord.title}"?`)) return;
+      const oid = Number(ord.id);
       store.orders.splice(idx, 1);
-      persist();
-      queueOrPushOp({ kind: "order_delete", order_id: ord.id }, "DELETE", `/api/orders/${encodeURIComponent(ord.id)}`, null);
+      if (oid < 0) {
+        store.pending_ops = (store.pending_ops || []).filter(op => !(op && op.kind === "order_create" && Number(op._temp_order_id) === oid));
+        persist();
+      } else {
+        persist();
+        queueOrPushOp({ kind: "order_delete", order_id: oid }, "DELETE", `/api/orders/${encodeURIComponent(oid)}`, null);
+      }
       renderAll();
     }
 
@@ -6970,7 +7461,7 @@
       document.getElementById("q-kg").value = s.default_cost_per_kg;
       applyMobGamifVisibility();
 
-      queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", {
+      const stPatchPayload = {
         default_cost_per_kg: s.default_cost_per_kg,
         currency: s.currency,
         gamification_enabled: s.gamification_enabled,
@@ -6993,7 +7484,15 @@
         smart_plug_type: s.smart_plug_type,
         smart_plug_ip: s.smart_plug_ip,
         update_channel: s.update_channel || "stable"
-      });
+      };
+      const existingStOp = (store.pending_ops || []).find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object");
+      if (existingStOp) {
+        Object.assign(existingStOp._payload, stPatchPayload);
+        persist();
+        flushPendingOpsToPc(true);
+      } else {
+        queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", stPatchPayload);
+      }
 
       saveCfgAndReconnect(true);
       closeSettingsModal();
@@ -7437,12 +7936,27 @@
         readyBox.classList.add("hidden");
         progSec.classList.remove("hidden");
         document.getElementById("pr-job").textContent = live.job || (hasConfiguredMobileWorkshop() ? tM("ready_job") : (pl ? "Brak aktywnego wydruku" : "No active print job"));
-        document.getElementById("pr-stage").textContent = live.stage || (hasConfiguredMobileWorkshop() ? (pl ? "Pasek statusu NA ŻYWO (tylko do odczytu)" : "Live telemetry bar (read-only)") : (pl ? "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli" : "Connect a printer to track layers, ETA & spool usage"));
+        const baseMobStage = live.stage || (hasConfiguredMobileWorkshop() ? (pl ? "Pasek statusu NA ŻYWO (tylko do odczytu)" : "Live telemetry bar (read-only)") : (pl ? "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli" : "Connect a printer to track layers, ETA & spool usage"));
+        const mobSkipCnt = isPrinting ? Math.max(Number(live.skippedCount || 0), Number(store.active_print_filament?.skipped_objects_count || 0)) : 0;
+        const mobSkipSaved = Number(store.active_print_filament?.skipped_saved_g || 0);
+        document.getElementById("pr-stage").textContent = mobSkipCnt > 0
+          ? `${baseMobStage} • ⏭️ ${pl ? `Pominięto ${mobSkipCnt}` : `Skipped ${mobSkipCnt}`}${mobSkipSaved > 0 ? ` (−${mobSkipSaved.toFixed(1)} g)` : ""}`
+          : baseMobStage;
         const shownPct = isPrinting ? live.pct : 0;
         document.getElementById("pr-pct").textContent = shownPct + "%";
         document.getElementById("pr-bar").style.width = shownPct + "%";
         document.getElementById("pr-layer").textContent = isPrinting ? (live.layer + "/" + live.totLayers) : "0/0";
         document.getElementById("pr-fan").textContent = live.fan + "%";
+        const dirCtrl = document.getElementById("pr-direct-controls");
+        if (dirCtrl) {
+          const canPause = stUpper === "RUNNING";
+          const canResume = stUpper === "PAUSE";
+          dirCtrl.classList.toggle("hidden", !(canPause || canResume));
+          const bp = document.getElementById("btn-mob-pause");
+          const br = document.getElementById("btn-mob-resume");
+          if (bp) { bp.classList.toggle("hidden", !canPause); bp.textContent = pl ? "⏸ Pauza" : "⏸ Pause"; }
+          if (br) { br.classList.toggle("hidden", !canResume); br.textContent = pl ? "▶ Wznów" : "▶ Resume"; }
+        }
         {
           const fc = isPrinting ? mobFinishClock() : "";
           document.getElementById("pr-eta").textContent = (isPrinting && live.eta > 0)
@@ -10354,15 +10868,37 @@
     }
 
     async function togglePcNightAutoOff() {
+      const pl = isMobPl();
       const nextArmed = !pcExtrasState.autoOffArmed;
       const r = await callPcIfReachable("POST", "/api/smart-plug/auto-off", { armed: nextArmed }, { force: true });
-      if (!r.ok) { alert(isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires home PC connection (Wi-Fi or Tailscale)."); return; }
+      if (!r || !r.ok) {
+        const ptype = String(store.settings?.smart_plug_type || "shelly").trim().toLowerCase();
+        const ip = String(store.settings?.smart_plug_ip || "").trim();
+        if ((ptype === "shelly" || ptype === "tasmota") && ip && !isOnMobileData()) {
+          store.local_plug_auto_off = nextArmed;
+          pcExtrasState.autoOffArmed = nextArmed;
+          persist();
+          vibrateIfEnabled();
+          updateAutoOffToggleUi();
+          Bridge.notifyUser && Bridge.notifyUser(
+            "🔌 Smart Plug (Wi-Fi)",
+            nextArmed
+              ? (pl ? "🌙 Auto-Off uzbrojony na telefonie (Shelly/Tasmota) — wyłączy po ostygnięciu dyszy (<50°C) i stołu." : "🌙 Auto-Off armed locally on phone (Shelly/Tasmota) — will power off after nozzle (<50°C) & bed cooldown.")
+              : (pl ? "🌙 Lokalny Auto-Off wyłączony." : "🌙 Local Auto-Off disabled.")
+          );
+          return;
+        }
+        alert(pl ? "Auto-Off bez PC działa dla gniazdek Shelly i Tasmota po Wi-Fi (wpisz IP gniazdka w Ustawieniach); pozostałe wymagają PC." : "Auto-Off without PC works for Shelly & Tasmota over Wi-Fi (set plug IP in Settings); other plug types require PC.");
+        return;
+      }
+      store.local_plug_auto_off = false;
       try {
         const d = JSON.parse(r.body || "{}");
         pcExtrasState.autoOffArmed = d.auto_off_armed !== undefined ? Boolean(d.auto_off_armed) : nextArmed;
       } catch (_) {
         pcExtrasState.autoOffArmed = nextArmed;
       }
+      persist();
       vibrateIfEnabled();
       updateAutoOffToggleUi();
       const el = document.getElementById("pc-extras-status");
@@ -10517,11 +11053,25 @@
           if (pr.xcam && pr.xcam.first_layer_inspector !== undefined) pi.first_layer_inspector = Boolean(pr.xcam.first_layer_inspector);
           if (pr.xcam && pr.xcam.spaghetti_detector !== undefined) pi.spaghetti_detector = Boolean(pr.xcam.spaghetti_detector);
         }
-        if (Array.isArray(pr.lights_report)) pr.lights_report.forEach(l => { if (l.node === "chamber_light") live.light = l.mode === "on"; });
+        if (Array.isArray(pr.s_obj)) live.skippedCount = pr.s_obj.length;
+        if (Array.isArray(pr.lights_report)) {
+          pr.lights_report.forEach(l => {
+            if (l.node === "chamber_light") {
+              live.light = l.mode === "on";
+              _mobLedState = live.light;
+              const lb = document.getElementById("btn-mob-cam-led");
+              if (lb) lb.textContent = live.light ? (isMobPl() ? "💡 LED: WŁ." : "💡 LED: ON") : (isMobPl() ? "💡 LED: WYŁ." : "💡 LED: OFF");
+            }
+          });
+        }
 
         if (pr.gcode_state) {
           const nextState = String(pr.gcode_state).toUpperCase();
           live.state = nextState;
+
+          if (nextState === "IDLE" || nextState === "FINISH" || nextState === "FAILED" || nextState === "PREPARE") {
+            if (!Array.isArray(pr.s_obj) || !pr.s_obj.length) live.skippedCount = 0;
+          }
 
           if (nextState === "RUNNING" || nextState === "PREPARE") {
             plateClearedByUser = false;
@@ -10557,6 +11107,28 @@
           vibrateIfEnabled();
           Bridge.notifyUser(`❄️ ${Number(live.bed).toFixed(1)}°C`, tM("tts_bed_cooled"));
           speakIfEnabled(tM("tts_bed_cooled"));
+        }
+
+        // Local phone Smart Plug Auto-Off (Shelly / Tasmota direct over Wi-Fi when PC is off!)
+        if (
+          store.local_plug_auto_off
+          && live.state === "FINISH"
+          && live.bed > 1 && live.bed <= coolLim
+          && (live.noz <= 0 || live.noz < Number(store.settings?.smart_plug_off_nozzle_c || 50))
+        ) {
+          store.local_plug_auto_off = false;
+          pcExtrasState.autoOffArmed = false;
+          persist();
+          updateAutoOffToggleUi();
+          mobDirectSmartPlugSwitch(false).then(res => {
+            if (res && res.ok) {
+              pcExtrasState.plugOn = false;
+              Bridge.notifyUser && Bridge.notifyUser(
+                "🔌 Smart Plug Auto-Off",
+                isMobPl() ? "Drukarka ostygła — zasilanie wyłączone bezpośrednio z telefonu." : "Printer cooled down — power cut directly from phone."
+              );
+            }
+          });
         }
 
         renderLive();
@@ -10732,6 +11304,14 @@
             }
           });
         }
+        if (tid > baseline) {
+          baseline = Math.max(baseline, tid);
+          store.cloud.baseline_task_id = String(baseline);
+        }
+        const sumBreakdownCost = breakdown.reduce((a, b) => a + Number(b.cost_pln || 0), 0);
+        const finalCostPln = sumBreakdownCost > 0
+          ? Number(sumBreakdownCost.toFixed(2))
+          : Number(((grams / 1000) * (store.settings.default_cost_per_kg || 65)).toFixed(2));
         store.prints.unshift({
           id: Math.floor(Date.now() / 10) + Math.floor(Math.random() * 999),
           cloud_task_id: String(tid),
@@ -10742,15 +11322,22 @@
           planned_grams: plannedG,
           grams_deducted: !isCancelled,
           duration_seconds: Number(h.costTime || 0),
-          cost_pln: Number(((grams / 1000) * (store.settings.default_cost_per_kg || 65)).toFixed(2)),
+          cost_pln: finalCostPln,
           slot_breakdown: breakdown,
           completed_at: h.endTime || h.startTime || new Date().toISOString()
         });
       });
       store.sanitized_seed = false;
       persist(true);
-      if (syncedWithPc) applyMobLang(getMobLang());
-      else renderAll();
+      if (syncedWithPc) {
+        applyMobLang(getMobLang());
+        if (deductedSpoolsMap.size > 0) {
+          // Nudge PC to pull the same brand-new cloud task into SQLite immediately so PC & Android match 1:1
+          callPcIfReachable("POST", "/api/cloud/sync", {}, { force: false });
+        }
+      } else {
+        renderAll();
+      }
       // Autonomous Filament Manager v2 Sync when PC is unreachable!
       if (deductedSpoolsMap.size > 0 && !syncedWithPc && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
         deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
@@ -11170,7 +11757,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.16";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.17";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -11718,10 +12305,32 @@
     setInterval(() => {
       pollDirectMultiVendorLan();
     }, 8000);
+    setInterval(async () => {
+      if (store.lan_base_url || store.remote_base_url) {
+        if (!isOnMobileData() || store.remote_base_url) {
+          const hadPending = (store.pending_ops || []).length > 0;
+          if (hadPending) {
+            const drained = await flushPendingOpsToPc();
+            if (drained) await pullSilentBundleFromPc(true);
+          } else {
+            await pullSilentBundleFromPc(false);
+          }
+        }
+      }
+    }, 35000);
     setInterval(() => {
       if (store.cloud?.token) syncBambuCloudNow(false, false);
-      if (store.pending_ops?.length) flushPendingOpsToPc();
+      if (store.pending_ops?.length) {
+        flushPendingOpsToPc().then(ok => { if (ok) pullSilentBundleFromPc(true); });
+      }
     }, 90000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && (store.lan_base_url || store.remote_base_url)) {
+        if (!isOnMobileData() || store.remote_base_url) {
+          pullSilentBundleFromPc(false);
+        }
+      }
+    });
   </script>
 </body>
 </html>

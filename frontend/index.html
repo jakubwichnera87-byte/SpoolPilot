@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.16 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.17 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -18,7 +18,7 @@
             <path d="M16 4v7M16 21v7M4 16h7M21 16h7" stroke-linecap="round" />
           </svg>
         </div>
-        <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.16</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
+        <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.17</span> <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span></div>
       </div>
 
       <nav class="nav-tabs" role="tablist">
@@ -1150,7 +1150,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.16 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.17 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1811,8 +1811,12 @@
           <button type="button" id="btn-modal-scan-label" class="btn btn-primary btn-sm" data-i18n="scanner.pick_photo">📷 Scan Photo</button>
         </div>
         <label><span data-i18n="modal.sp_catalog">🎨 Quick pick from color catalog (638 Bambu Lab &amp; other colors)</span>
-          <input type="search" id="spool-catalog-color-search" list="datalist-colors" class="input" placeholder="Scarlet Red, Ivory White, Bambu Green…" />
+          <div class="spool-color-control-row">
+            <input type="search" id="spool-catalog-color-search" list="datalist-colors" class="input" style="flex:1" placeholder="Scarlet Red, Ivory White, Bambu Green…" />
+            <button type="button" id="btn-toggle-spool-catalog-picker" class="btn btn-secondary btn-sm" onclick="toggleSpoolCatalogVisualPicker()" title="Color palette">🎨</button>
+          </div>
           <datalist id="datalist-colors"></datalist>
+          <div id="spool-catalog-visual-picker" class="catalog-visual-picker hidden"></div>
         </label>
         <div class="form-row two-col">
           <label><span data-i18n="modal.sp_tare_cat">⚖️ Katalog wagi pustej szpuli — tara (91 rolek)</span><select id="spool-brand-preset" class="input"></select></label>
@@ -1845,10 +1849,16 @@
           <label><span data-i18n="modal.sp_colname">Nazwa koloru</span><input type="text" id="spool-color-name" class="input" required /></label>
         </div>
         <div class="form-row three-col">
-          <label><span data-i18n="modal.sp_color">Kolor</span><input type="color" id="spool-color-hex" class="input color-input" value="#00ae42" /></label>
+          <label><span data-i18n="modal.sp_color">Kolor</span>
+            <div class="spool-color-control-row">
+              <input type="color" id="spool-color-hex" class="input color-input" value="#00ae42" style="width:48px;min-width:48px;padding:2px" />
+              <input type="text" id="spool-color-hex-text" class="input" value="#00AE42" maxlength="7" style="font-family:monospace;text-transform:uppercase" />
+            </div>
+          </label>
           <label><span data-i18n="modal.sp_label_w">Waga pełnej netto (g)</span><input type="number" min="1" id="spool-label-weight" class="input" value="1000" required /></label>
           <label><span data-i18n="modal.sp_rem_w">Pozostało netto (g)</span><input type="number" min="0" step="0.1" id="spool-remaining" class="input" value="1000" required /></label>
         </div>
+        <div id="spool-quick-swatches" class="spool-quick-swatches"></div>
         <div class="form-row two-col">
           <label><span data-i18n="modal.sp_core_w">Waga pustej rolki — tara (g)</span><input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
           <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="spool-is-refill" /> <span data-i18n="modal.sp_refill">♻️ Refill (filament only, no spool of its own)</span></label>

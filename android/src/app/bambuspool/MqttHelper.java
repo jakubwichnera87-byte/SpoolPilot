@@ -328,7 +328,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.16\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.17\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -467,8 +467,10 @@ public final class MqttHelper {
         do {
             encodedByte = in.readUnsignedByte();
             value += (encodedByte & 127) * multiplier;
-            multiplier *= 128;
-            if (multiplier > 128 * 128 * 128) throw new Exception("Malformed MQTT length");
+            if ((encodedByte & 128) != 0) {
+                if (multiplier > 128 * 128) throw new Exception("Malformed MQTT length");
+                multiplier *= 128;
+            }
         } while ((encodedByte & 128) != 0);
         return value;
     }

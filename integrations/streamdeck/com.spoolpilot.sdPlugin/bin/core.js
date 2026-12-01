@@ -622,18 +622,19 @@ class SpoolPilotStreamDeckPlugin {
     if (msg.type === "state" && msg.printer) {
       const p = msg.printer;
       this.snapshot.serverReachable = true;
+      const nextState = String(p.gcode_state ?? this.snapshot.printer.gcode_state ?? "IDLE").toUpperCase();
       this.snapshot.printer = {
         ...this.snapshot.printer,
         name: p.name ?? this.snapshot.printer.name,
         model: p.model ?? this.snapshot.printer.model,
         driver_type: p.driver_type ?? this.snapshot.printer.driver_type,
         online: Boolean(p.lan_connected ?? this.snapshot.printer.online),
-        gcode_state: String(p.gcode_state ?? this.snapshot.printer.gcode_state ?? "IDLE").toUpperCase(),
+        gcode_state: nextState,
         progress_pct: Number(p.progress_pct ?? this.snapshot.printer.progress_pct ?? 0),
         remaining_minutes: Number(p.remaining_minutes ?? this.snapshot.printer.remaining_minutes ?? 0),
         current_layer: Number(p.current_layer ?? this.snapshot.printer.current_layer ?? 0),
         total_layers: Number(p.total_layers ?? this.snapshot.printer.total_layers ?? 0),
-        job_name: p.subtask_name || p.gcode_file || this.snapshot.printer.job_name || "",
+        job_name: nextState === "IDLE" ? (p.subtask_name || p.gcode_file || "") : (p.subtask_name || p.gcode_file || this.snapshot.printer.job_name || ""),
         nozzle_temp: Number(p.nozzle_temp ?? this.snapshot.printer.nozzle_temp ?? 0),
         nozzle_target: Number(p.nozzle_target ?? this.snapshot.printer.nozzle_target ?? 0),
         bed_temp: Number(p.bed_temp ?? this.snapshot.printer.bed_temp ?? 0),
@@ -1010,6 +1011,11 @@ class SpoolPilotStreamDeckPlugin {
       return false;
     }
     const st = String(this.snapshot.printer?.gcode_state || "IDLE").toUpperCase();
+    if (!["RUNNING", "PREPARE", "PAUSE"].includes(st)) {
+      this.sendToHost({ event: "showAlert", context });
+      this.renderInstance(context, { holdProgress: 0 });
+      return false;
+    }
     const cmdAction = st === "PAUSE" ? "resume" : "pause";
     try {
       const res = await httpJsonRequest(

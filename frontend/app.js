@@ -1176,10 +1176,24 @@ function renderPrinterLive(pr) {
     } else {
       $("#live-job-title").textContent =
         pr.subtask_name || (effectiveState === "RUNNING" ? pr.gcode_file : "") || _t("live.ready_next", "Gotowa na kolejny wydruk");
-      $("#live-job-stage").textContent =
+      const baseStageTxt =
         typeof window.translatePrinterStage === "function"
           ? window.translatePrinterStage(pr.stage_code, pr.stage_pl, effectiveState)
           : pr.stage_pl || "—";
+      const filInfo = pr.active_print_filament || state.dashboard?.active_print_filament || null;
+      const skipCnt = Number(pr.skipped_objects_count || filInfo?.skipped_objects_count || 0);
+      const skipSaved = Number(filInfo?.skipped_saved_g || 0);
+      if (skipCnt > 0) {
+        const skipLbl = isPlLang()
+          ? `⏭️ Pominięto ${skipCnt} ${skipCnt === 1 ? "obiekt" : (skipCnt < 5 ? "obiekty" : "obiektów")}${skipSaved > 0 ? ` (−${skipSaved.toFixed(1)} g)` : ""}`
+          : `⏭️ Skipped ${skipCnt} ${skipCnt === 1 ? "object" : "objects"}${skipSaved > 0 ? ` (−${skipSaved.toFixed(1)} g)` : ""}`;
+        $("#live-job-stage").textContent = `${baseStageTxt} • ${skipLbl}`;
+        const skipNames = pr.skipped_object_names || filInfo?.skipped_object_names || [];
+        if (skipNames.length) $("#live-job-stage").title = skipNames.join(", ");
+      } else {
+        $("#live-job-stage").textContent = baseStageTxt;
+        $("#live-job-stage").title = "";
+      }
 
       const pct = Number(pr.progress_pct || 0);
       $("#live-progress-pct").textContent = `${pct}%`;
@@ -2396,9 +2410,26 @@ window.addSpoolToShopping = async (spoolId, qty = 1) => {
   loadShoppingList();
 };
 
-async function loadShoppingList() {
+function isLightHexColor(hex) {
+  const clean = String(hex || "").replace("#", "").trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 215;
+}
+
+function colorDotRingClass(hex) {
+  if (isDarkHexColor(hex)) return " dark-ring";
+  if (isLightHexColor(hex)) return " light-ring";
+  return "";
+}
+
+async function loadShoppingList(manual = false) {
   try {
     state.shopping = await api("/api/shopping-list");
+    state._shopLoadedAt = Date.now();
+    if (manual) toast(isPlLang() ? "🔄 Lista zakupów zsynchronizowana" : "🔄 Shopping list synced");
   } catch (_) {
     state.shopping = state.shopping || { items: [], suggestions: [] };
   }
@@ -2449,7 +2480,7 @@ window.shopAddFromCatalog = async () => {
   const brand = $("#shop-add-brand").value;
   const mat = $("#shop-add-material").value;
   const colorSel = $("#shop-add-color");
-  const opt = colorSel.selectedOptions[0];
+  const opt = colorSel?.selectedOptions?.[0];
   if (!mat || !opt || !opt.value) return toast(pl ? "Wybierz materiał i kolor" : "Pick a material and colour");
   const [baseMat, ...sub] = mat.split(" ");
   await api("/api/shopping-list", {
@@ -2466,21 +2497,66 @@ window.shopAddFromCatalog = async () => {
   });
   loadShoppingList();
 };
+window.shopRenderColorGrid = () => {
+  const grid = $("#shop-color-swatch-grid");
+  const sel = $("#shop-add-color");
+  if (!grid || !sel) return;
+  const q = String($("#shop-color-filter")?.value || "").trim().toLowerCase();
+  const activeVal = sel.value;
+  const opts = [...sel.options].filter((o) => !q || o.value.toLowerCase().includes(q) || String(o.dataset.hex || "").toLowerCase().includes(q));
+  if (!opts.length) {
+    grid.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:6px">${isPlLang() ? "Brak pasujących kolorów" : "No matching colors"}</div>`;
+    return;
+  }
+  grid.innerHTML = opts
+    .map((o) => {
+      const hex = o.dataset.hex || "#888888";
+      const isSel = o.value === activeVal;
+      return `<button type="button" class="color-swatch-chip${isSel ? " selected" : ""}" data-color="${esc(o.value)}" onclick="shopPickColor(this.dataset.color)" title="${esc(o.value)} (${esc(hex)})">
+        <span class="color-swatch-dot${colorDotRingClass(hex)}" style="background:${esc(hex)}"></span>
+        <span class="color-swatch-chip-name">${esc(o.value)}</span>
+      </button>`;
+    })
+    .join("");
+};
+window.shopPickColor = (colorName) => {
+  const sel = $("#shop-add-color");
+  if (!sel) return;
+  sel.value = colorName;
+  shopColorSwatch();
+  shopRenderColorGrid();
+};
 window.shopCatalogChanged = (level) => {
   const colors = state.catalogs?.colors || [];
   const brand = $("#shop-add-brand").value;
   if (level === "brand") {
-    const mats = [...new Set(colors.filter((c) => c.manufacturer === brand).map((c) => c.material))].sort();
+    const prio = ["PLA Basic", "PLA Matte", "PETG Basic", "PETG HF", "PLA Silk", "PLA"];
+    const mats = [...new Set(colors.filter((c) => c.manufacturer === brand).map((c) => c.material))].sort((a, b) => {
+      const ia = prio.indexOf(a);
+      const ib = prio.indexOf(b);
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      return a.localeCompare(b);
+    });
     $("#shop-add-material").innerHTML = mats.map((m) => `<option>${esc(m)}</option>`).join("");
   }
   const mat = $("#shop-add-material").value;
   const cols = colors.filter((c) => c.manufacturer === brand && c.material === mat);
   $("#shop-add-color").innerHTML = cols.map((c) => `<option value="${esc(c.color_name)}" data-hex="${esc(c.hex_color)}">${esc(c.color_name)}</option>`).join("");
+  if ($("#shop-color-filter")) $("#shop-color-filter").value = "";
   shopColorSwatch();
+  shopRenderColorGrid();
 };
 window.shopColorSwatch = () => {
   const o = $("#shop-add-color")?.selectedOptions?.[0];
-  if ($("#shop-add-swatch")) $("#shop-add-swatch").style.background = o?.dataset?.hex || "#888";
+  const hex = (o?.dataset?.hex || "#888888").toUpperCase();
+  const name = o?.value || "—";
+  const sw = $("#shop-add-swatch");
+  if (sw) {
+    sw.style.background = hex;
+    sw.className = `color-swatch-dot lg${colorDotRingClass(hex)}`;
+  }
+  if ($("#shop-add-color-label")) $("#shop-add-color-label").textContent = name;
+  if ($("#shop-add-color-hex-lbl")) $("#shop-add-color-hex-lbl").textContent = hex;
 };
 
 async function renderMyShoppingList() {
@@ -2526,20 +2602,29 @@ async function renderMyShoppingList() {
     <div class="card-header" style="margin-bottom:8px">
       <div><h3 style="font-size:0.96rem">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}</h3>
       <div class="muted-line">${open.length ? `${rolls}× ${pl ? "szpul do kupienia" : "rolls to buy"}` : pl ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z podpowiedzi albo z katalogu kolorów." : "Empty — add from a spool (🛒 To list), a suggestion or the colour catalog."}</div></div>
-      ${open.length ? `<button class="btn btn-secondary btn-sm" onclick="shopCopy()">📋 ${pl ? "Kopiuj listę" : "Copy list"}</button>` : ""}
+      <div class="btn-row" style="gap:6px">
+        <button class="btn btn-ghost btn-sm" onclick="loadShoppingList(true)" title="${pl ? "Odśwież / zsynchronizuj listę" : "Refresh / sync list"}">🔄 ${pl ? "Sync" : "Sync"}</button>
+        ${open.length ? `<button class="btn btn-secondary btn-sm" onclick="shopCopy()">📋 ${pl ? "Kopiuj listę" : "Copy list"}</button>` : ""}
+      </div>
     </div>
     <div class="shopping-list-grid">${open.map(row).join("")}</div>
     ${sugg ? `<div class="muted-line" style="margin:8px 0 4px">💡 ${pl ? "Kończą się (kliknij, żeby dodać):" : "Running low (click to add):"}</div><div class="btn-row wrap" style="gap:4px">${sugg}</div>` : ""}
     <details class="shop-add" style="margin-top:8px"${keep.open ? " open" : ""}><summary class="muted-line" style="cursor:pointer">➕ ${pl ? "Dodaj z katalogu kolorów (Bambu Lab i inne marki)" : "Add from the colour catalog (Bambu Lab and other brands)"}</summary>
-      <div class="btn-row wrap" style="gap:6px;margin-top:6px;align-items:center">
+      <div class="btn-row wrap" style="gap:6px;margin-top:8px;align-items:center">
         <select id="shop-add-brand" class="input" style="width:auto" onchange="shopCatalogChanged('brand')">${brands.map((b) => `<option${b === keepBrand ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
         <select id="shop-add-material" class="input" style="width:auto" onchange="shopCatalogChanged('material')"></select>
-        <span id="shop-add-swatch" style="display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid #fff6"></span>
-        <select id="shop-add-color" class="input" style="width:auto" onchange="shopColorSwatch()"></select>
+        <input id="shop-color-filter" type="search" class="input" style="width:170px" placeholder="${pl ? "Filtruj kolor…" : "Filter color…"}" oninput="shopRenderColorGrid()" />
+        <select id="shop-add-color" class="hidden" onchange="shopColorSwatch();shopRenderColorGrid()"></select>
         <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="shop-add-refill"> ♻️ Refill</label>
         <input id="shop-add-qty" type="number" min="1" max="99" value="1" class="input" style="width:64px">
         <button class="btn btn-primary btn-sm" onclick="shopAddFromCatalog()">${pl ? "Dodaj" : "Add"}</button>
       </div>
+      <div class="color-picker-preview-bar" style="margin-top:6px">
+        <span id="shop-add-swatch" class="color-swatch-dot lg"></span>
+        <strong id="shop-add-color-label">—</strong>
+        <span id="shop-add-color-hex-lbl" class="muted-line" style="font-family:monospace;margin-left:auto">#000000</span>
+      </div>
+      <div id="shop-color-swatch-grid" class="color-swatch-grid"></div>
     </details>
     ${done.length ? `<details style="margin-top:6px"><summary class="muted-line" style="cursor:pointer">✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary><div class="shopping-list-grid">${done.map(row).join("")}</div></details>` : ""}`;
   card.classList.remove("hidden");
@@ -2552,6 +2637,7 @@ async function renderMyShoppingList() {
   if (keep.color && [...$("#shop-add-color").options].some((o) => o.value === keep.color)) {
     $("#shop-add-color").value = keep.color;
     shopColorSwatch();
+    shopRenderColorGrid();
   }
   if (keep.refill) $("#shop-add-refill").checked = true;
   if (keep.qty) $("#shop-add-qty").value = keep.qty;
@@ -6363,6 +6449,100 @@ window.performMaint = async (itemId) => {
   loadDashboard();
 };
 
+const PC_QUICK_SWATCHES = [
+  { hex: "#000000", name: "Black" },
+  { hex: "#FFFFFF", name: "Ivory White" },
+  { hex: "#00AE42", name: "Bambu Green" },
+  { hex: "#DE4343", name: "Scarlet Red" },
+  { hex: "#0056B8", name: "Cobalt Blue" },
+  { hex: "#FF6A13", name: "Orange" },
+  { hex: "#F7D959", name: "Lemon Yellow" },
+  { hex: "#9B9EA0", name: "Ash Gray" },
+  { hex: "#475569", name: "Charcoal" },
+  { hex: "#A3D8E1", name: "Ice Blue" },
+  { hex: "#38BDF8", name: "Cyan Sky" },
+  { hex: "#8B5CF6", name: "Royal Purple" },
+  { hex: "#EC4899", name: "Magenta" },
+  { hex: "#E8AFCF", name: "Sakura Pink" },
+  { hex: "#AE835B", name: "Latte Brown" },
+  { hex: "#D97706", name: "Gold Silk" },
+  { hex: "#84CC16", name: "Neon Lime" },
+  { hex: "#14B8A6", name: "Teal" },
+];
+
+function syncPcSpoolHexInputs(hexVal) {
+  const clean = /^#[0-9a-fA-F]{6}$/.test(String(hexVal || "").trim()) ? String(hexVal).trim() : "#00ae42";
+  if ($("#spool-color-hex")) $("#spool-color-hex").value = clean.toLowerCase();
+  if ($("#spool-color-hex-text")) $("#spool-color-hex-text").value = clean.toUpperCase();
+  renderPcSpoolQuickSwatches(clean);
+}
+
+function renderPcSpoolQuickSwatches(selectedHex) {
+  const box = $("#spool-quick-swatches");
+  if (!box) return;
+  const norm = String(selectedHex || "").toUpperCase();
+  box.innerHTML = PC_QUICK_SWATCHES.map((sw, idx) => {
+    const isSel = sw.hex.toUpperCase() === norm;
+    return `<button type="button" class="spool-quick-swatch-btn${isSel ? " selected" : ""}" onclick="pickPcSpoolQuickSwatch(${idx})" title="${esc(sw.name)} (${esc(sw.hex)})">
+      <span class="color-swatch-dot${colorDotRingClass(sw.hex)}" style="width:13px;height:13px;background:${esc(sw.hex)}"></span>
+      <span>${esc(sw.name)}</span>
+    </button>`;
+  }).join("");
+}
+
+window.pickPcSpoolQuickSwatch = (idx) => {
+  const sw = PC_QUICK_SWATCHES[idx];
+  if (!sw) return;
+  if ($("#spool-color-name")) $("#spool-color-name").value = sw.name;
+  syncPcSpoolHexInputs(sw.hex);
+};
+
+window.renderSpoolCatalogVisualPicker = (query = "") => {
+  const box = $("#spool-catalog-visual-picker");
+  if (!box) return;
+  const all = state.catalogs?.colors || [];
+  const q = String(query || "").trim().toLowerCase();
+  const matches = q
+    ? all.filter((c) => `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase().includes(q)).slice(0, 60)
+    : all.filter((c) => c.manufacturer === "Bambu Lab").slice(0, 60);
+  state._pcCatalogVisualMatches = matches;
+  if (!matches.length) {
+    box.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:6px">${isPlLang() ? "Brak pasujących kolorów w katalogu" : "No matching catalog colors"}</div>`;
+    return;
+  }
+  box.innerHTML = matches
+    .map((c, idx) => {
+      const hex = c.hex_color || "#888888";
+      return `<button type="button" class="catalog-visual-item" onclick="pickSpoolCatalogVisualColor(${idx})" title="${esc(c.manufacturer)} ${esc(c.material)} — ${esc(c.color_name)} (${esc(hex)})">
+        <span class="color-swatch-dot${colorDotRingClass(hex)}" style="background:${esc(hex)}"></span>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.color_name)}</div>
+          <div class="catalog-visual-meta">${esc(c.manufacturer)} · ${esc(c.material)} · ${esc(hex.toUpperCase())}</div>
+        </div>
+      </button>`;
+    })
+    .join("");
+};
+
+window.toggleSpoolCatalogVisualPicker = (forceOpen) => {
+  const box = $("#spool-catalog-visual-picker");
+  if (!box) return;
+  const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
+  box.classList.toggle("hidden", !open);
+  if (open) renderSpoolCatalogVisualPicker($("#spool-catalog-color-search")?.value || "");
+};
+
+window.pickSpoolCatalogVisualColor = (idx) => {
+  const c = (state._pcCatalogVisualMatches || [])[idx];
+  if (!c) return;
+  if ($("#spool-brand")) $("#spool-brand").value = c.manufacturer || "Bambu Lab";
+  setSpoolMaterialSafe(c.material || "PLA");
+  if ($("#spool-color-name")) $("#spool-color-name").value = c.color_name || "";
+  syncPcSpoolHexInputs(c.hex_color || "#00ae42");
+  if ($("#spool-catalog-color-search")) $("#spool-catalog-color-search").value = `${c.manufacturer} | ${c.material} | ${c.color_name} (${c.hex_color})`;
+  toggleSpoolCatalogVisualPicker(false);
+};
+
 async function ensureCatalogsLoaded() {
   if (state.catalogs) return;
   try {
@@ -6370,12 +6550,13 @@ async function ensureCatalogsLoaded() {
     $("#datalist-colors").innerHTML = state.catalogs.colors
       .map((c) => `<option value="${esc(c.manufacturer)} | ${esc(c.material)} | ${esc(c.color_name)} (${esc(c.hex_color)})"></option>`)
       .join("");
+    const pl = isPlLang();
     const topPresets = [
-      { name: "Bambu Lab — Wielorazowa / Karton", core_weight: 250 },
-      { name: "Devil Design — Plastik", core_weight: 245 },
-      { name: "Fiberlogy — Plastik", core_weight: 235 },
-      { name: "Spectrum Filaments — Plastik", core_weight: 240 },
-      { name: "Sunlu / Jayo — Plastik", core_weight: 195 },
+      { name: pl ? "Bambu Lab — Wielorazowa / Karton" : "Bambu Lab — Reusable / Cardboard", core_weight: 250 },
+      { name: pl ? "Devil Design — Plastik" : "Devil Design — Plastic", core_weight: 245 },
+      { name: pl ? "Fiberlogy — Plastik" : "Fiberlogy — Plastic", core_weight: 235 },
+      { name: pl ? "Spectrum Filaments — Plastik" : "Spectrum Filaments — Plastic", core_weight: 240 },
+      { name: pl ? "Sunlu / Jayo — Plastik" : "Sunlu / Jayo — Plastic", core_weight: 195 },
       ...(state.catalogs.spool_tares || []),
     ];
     $("#spool-brand-preset").innerHTML = topPresets.map((t) => `<option value="${esc(t.name)}|${t.core_weight}">${esc(t.name)} (${t.core_weight} g)</option>`).join("");
@@ -6828,6 +7009,8 @@ async function openNewSpoolModal() {
   $("#spool-id").value = "";
   $("#spool-catalog-color-search").value = "";
   $("#spool-color-name").value = "";
+  syncPcSpoolHexInputs("#00ae42");
+  toggleSpoolCatalogVisualPicker(false);
   if ($("#spool-subtype")) $("#spool-subtype").value = "";
   if ($("#spool-label-weight")) $("#spool-label-weight").value = "1000";
   if ($("#spool-remaining")) $("#spool-remaining").value = "1000";
@@ -6858,7 +7041,8 @@ window.openEditSpoolModal = async (spoolId) => {
   $("#spool-brand").value = sp.brand;
   setSpoolMaterialSafe(sp.material, sp.subtype || "");
   $("#spool-color-name").value = sp.color_name;
-  $("#spool-color-hex").value = sp.hex;
+  syncPcSpoolHexInputs(sp.hex || "#00ae42");
+  toggleSpoolCatalogVisualPicker(false);
   $("#spool-label-weight").value = sp.label_weight;
   $("#spool-remaining").value = sp.remaining_g;
   // Remember what the form showed: if the weights are not touched, saving must not write them back (a print that
@@ -6944,7 +7128,7 @@ window.duplicateSpool = async (spoolId) => {
   $("#spool-brand").value = sp.brand || "";
   setSpoolMaterialSafe(sp.material, sp.subtype || "");
   $("#spool-color-name").value = sp.color_name || "";
-  $("#spool-color-hex").value = sp.hex || "#00AE42";
+  syncPcSpoolHexInputs(sp.hex || "#00AE42");
   const lw = Number(sp.label_weight) > 0 ? Number(sp.label_weight) : 1000;
   $("#spool-label-weight").value = lw;
   $("#spool-remaining").value = lw;
@@ -7009,7 +7193,9 @@ function connectWebSocket() {
         if (state.activeTab === "studio") loadBambuStudioTab();
       }
       else if (msg.type === "refresh" || msg.type === "slots_updated") {
+        state._shopLoadedAt = 0;
         loadDashboard();
+        loadShoppingList();
         if (state.activeTab === "prints") loadPrints();
       }
     } catch (_) {}
@@ -8380,7 +8566,28 @@ window.reopenPrintInStudio = async (printId) => {
       $("#spool-brand").value = m[1].trim();
       setSpoolMaterialSafe(m[2].trim());
       $("#spool-color-name").value = m[3].trim();
-      $("#spool-color-hex").value = m[4].toLowerCase();
+      syncPcSpoolHexInputs(m[4]);
+      toggleSpoolCatalogVisualPicker(false);
+    }
+  });
+  $("#spool-catalog-color-search").addEventListener("focus", () => {
+    if (state.catalogs?.colors?.length) toggleSpoolCatalogVisualPicker(true);
+  });
+  $("#spool-catalog-color-search").addEventListener("input", (e) => {
+    if (state.catalogs?.colors?.length) {
+      toggleSpoolCatalogVisualPicker(true);
+      renderSpoolCatalogVisualPicker(e.target.value);
+    }
+  });
+  $("#spool-color-hex")?.addEventListener("input", (e) => {
+    syncPcSpoolHexInputs(e.target.value);
+  });
+  $("#spool-color-hex-text")?.addEventListener("input", (e) => {
+    const raw = String(e.target.value || "").trim();
+    const norm = raw.startsWith("#") ? raw : (raw.length === 6 ? `#${raw}` : raw);
+    if (/^#[0-9a-fA-F]{6}$/.test(norm)) {
+      if ($("#spool-color-hex")) $("#spool-color-hex").value = norm.toLowerCase();
+      renderPcSpoolQuickSwatches(norm);
     }
   });
   $("#spool-brand-preset").addEventListener("change", (e) => {
@@ -9041,7 +9248,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.16";
+    const curVer = info?.current_version || "8.3.17";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -9304,7 +9511,7 @@ window.reopenPrintInStudio = async (printId) => {
         $("#spool-subtype").value = sp.subtype;
       }
       if ($("#spool-color-name") && sp.color_name) $("#spool-color-name").value = sp.color_name;
-      if ($("#spool-color-hex") && sp.color_hex) $("#spool-color-hex").value = sp.color_hex;
+      if (sp.color_hex) syncPcSpoolHexInputs(sp.color_hex);
       if ($("#spool-label-weight") && sp.initial_grams) $("#spool-label-weight").value = sp.initial_grams;
       if (!isEditing && $("#spool-remaining") && sp.initial_grams) {
         $("#spool-remaining").value = sp.initial_grams;

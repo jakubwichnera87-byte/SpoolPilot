@@ -1449,7 +1449,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.16";
+            return "8.3.17";
         }
 
         @JavascriptInterface
@@ -1725,6 +1725,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 public void run() {
                     HttpURLConnection conn = null;
                     File out = new File(getCacheDir(), UPDATE_APK_NAME);
+                    File tmpOut = new File(getCacheDir(), UPDATE_APK_NAME + ".tmp");
                     try {
                         URL u = new URL(urlStr);
                         String host = u.getHost().toLowerCase(Locale.ROOT);
@@ -1748,7 +1749,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         long total = conn.getContentLengthLong();
                         long got = 0;
                         int lastPct = -1;
-                        try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
+                        try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmpOut)) {
                             byte[] buf = new byte[32768];
                             int n;
                             while ((n = is.read(buf)) > 0) {
@@ -1764,12 +1765,20 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                             }
                         }
                         if (got < 50_000) {
+                            tmpOut.delete();
                             updateProgressToJs("error", 0, "download too small (" + got + " B)");
+                            return;
+                        }
+                        if (out.exists()) out.delete();
+                        if (!tmpOut.renameTo(out)) {
+                            tmpOut.delete();
+                            updateProgressToJs("error", 0, "failed to stage APK");
                             return;
                         }
                         updateProgressToJs("verifying", 100, "");
                         android.content.pm.PackageInfo ai = getPackageManager().getPackageArchiveInfo(out.getAbsolutePath(), 0);
                         if (ai == null || !getPackageName().equals(ai.packageName)) {
+                            out.delete();
                             updateProgressToJs("error", 0, "not a SpoolPilot APK");
                             return;
                         }
@@ -1788,6 +1797,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     } catch (Exception e) {
                         updateProgressToJs("error", 0, String.valueOf(e.getMessage()));
                     } finally {
+                        if (tmpOut.exists()) tmpOut.delete();
                         if (conn != null) conn.disconnect();
                     }
                 }

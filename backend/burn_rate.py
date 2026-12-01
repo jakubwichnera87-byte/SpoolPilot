@@ -129,6 +129,11 @@ async def enrich_spools_with_burn_rate(
     now_utc = datetime.now(timezone.utc)
     today_date = now_utc.date()
 
+    try:
+        low_thresh = max(10.0, float(settings.get("low_spool_threshold_g") or 120.0))
+    except (ValueError, TypeError):
+        low_thresh = 120.0
+
     for sp in spools:
         sid = int(sp["id"])
         if "free_after_queue_g" not in sp:
@@ -181,11 +186,11 @@ async def enrich_spools_with_burn_rate(
         else:
             days_remaining = None
             est_runout_str = None
-            reorder_by_str = today_date.strftime("%Y-%m-%d") if avail_g < 120.0 else None
+            reorder_by_str = today_date.strftime("%Y-%m-%d") if avail_g < low_thresh else None
 
         if sp.get("archived"):
             status = "idle"
-        elif avail_g < 120.0 or (days_remaining is not None and days_remaining <= lead_days):
+        elif avail_g < low_thresh or (days_remaining is not None and days_remaining <= lead_days):
             status = "order_now"
             if reorder_by_str is None:
                 reorder_by_str = today_date.strftime("%Y-%m-%d")

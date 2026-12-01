@@ -182,13 +182,30 @@ async def export_seed():
         "estimated_total_pln": 0.0,
         "lead_days": 5,
     }
+    from backend.db import get_db
+    conn_c = await get_db()
+    try:
+        cur_c = await conn_c.execute(
+            "SELECT manufacturer, material, color_name, hex_color FROM color_catalog ORDER BY manufacturer ASC, material ASC, color_name ASC"
+        )
+        bundle["catalog_colors"] = [
+            {
+                "manufacturer": r["manufacturer"],
+                "material": r["material"],
+                "color_name": r["color_name"],
+                "hex_color": r["hex_color"],
+            }
+            for r in await cur_c.fetchall()
+        ]
+    finally:
+        await conn_c.close()
     out_path = Path(os.environ["SPOOLPILOT_SEED_OUT"])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
     print(
         f"Exported sanitized seed_bundle.json "
         f"({len(bundle['spools'])} spools, {len(bundle['prints'])} prints, "
-        f"{len(bundle['smart_blueprints'])} blueprints)"
+        f"{len(bundle['smart_blueprints'])} blueprints, {len(bundle['catalog_colors'])} colors)"
     )
 
 asyncio.run(export_seed())
@@ -213,7 +230,7 @@ def _read_manifest_version_name() -> str:
     manifest_path = REPO_ROOT / "android" / "AndroidManifest.xml"
     raw = manifest_path.read_text(encoding="utf-8")
     m = re.search(r'android:versionName="([^"]+)"', raw)
-    return m.group(1).strip() if m else "8.3.16"
+    return m.group(1).strip() if m else "8.3.17"
 
 
 def _resolve_git_short_sha() -> str:
