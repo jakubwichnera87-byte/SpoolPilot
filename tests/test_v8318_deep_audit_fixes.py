@@ -370,5 +370,5 @@ def test_android_v8318_contracts_and_baseline_guard() -> None:
     assert '"/api/printer/action"' in mob_html
     assert 'callPcIfReachable("PUT", "/api/settings"' not in mob_html
     assert "let _cloudSyncPromise = null;" in mob_html
-    assert "const isBaselineInit = baseline <= 0 && !hasExistingHistoryTimeAnchor && rawHits.length > 0;" in mob_html
+    assert "const isBaselineInit = baseline <= 0 && !hasExistingHistoryTimeAnchor && terminalHits.length > 0;" in mob_html
     assert r"Build\s+SHA[*:\s`]+" in mob_html

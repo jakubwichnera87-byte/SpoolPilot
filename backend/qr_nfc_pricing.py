@@ -173,7 +173,7 @@ def calculate_print_quote(
         "client_unit_net_pln": client_unit_net,
         "client_unit_gross_pln": client_unit_gross,
         "client_total_pln": client_total_gross,
-        "vat_pct": round(max(0.0, float(vat_pct or 0.0)), 2),
+        "vat_pct": round(v_pct, 2),
         "estimated_profit_pln": profit_total,
         "share_text": share_text,
     }
@@ -546,10 +546,12 @@ def render_printable_quote_sheet_html(
     mode: str = "client",
     printer_name: str = "3D Printer",
     lang: str = "en",
+    currency: str = "PLN",
 ) -> str:
     """Renders a clean A4/PDF printable EN/PL Quote & Order Specification sheet."""
     is_pl = str(lang or "en").strip().lower().startswith("pl")
     is_friend = str(mode or "client").strip().lower() == "friend"
+    cur = html.escape(str(currency or "PLN").strip().upper()[:8] or "PLN", quote=True)
     title = html.escape(str(quote.get("title") or ("Wydruk 3D" if is_pl else "3D Print")), quote=True)
     cname = html.escape(str(client_name or ("Klient" if is_pl else "Client")), quote=True)
     pname = html.escape(str(printer_name or "3D Printer"), quote=True)
@@ -599,7 +601,7 @@ def render_printable_quote_sheet_html(
         r_sum = ("Podsumowanie wyceny brutto" if qty > 1 else "Cena jednostkowa brutto") if is_pl else ("Gross Quote Summary" if qty > 1 else "Gross Unit Price")
     u_sfx = "szt." if is_pl else "pc"
     lbl_total = "DO ZAPŁATY" if is_pl else "TOTAL DUE"
-    vat_row_html = f"<tr><td>{r_vat}</td><td>{vat_u:.2f} PLN</td><td>{vat_tot:.2f} PLN</td></tr>" if vat_pct > 0 else ""
+    vat_row_html = f"<tr><td>{r_vat}</td><td>{vat_u:.2f} {cur}</td><td>{vat_tot:.2f} {cur}</td></tr>" if vat_pct > 0 else ""
 
     return f"""<!DOCTYPE html>
 <html lang="{'pl' if is_pl else 'en'}">
@@ -636,13 +638,13 @@ def render_printable_quote_sheet_html(
   <table>
     <thead><tr><th>{th_item}</th><th>{th_unit}</th><th>{th_tot}</th></tr></thead>
     <tbody>
-      <tr><td>{r_mat}</td><td>{fil_u:.2f} PLN</td><td>{fil_u * qty:.2f} PLN</td></tr>
-      <tr><td>{r_en}</td><td>{en_wear_u:.2f} PLN</td><td>{en_wear_u * qty:.2f} PLN</td></tr>
-      <tr><td>{r_lab}</td><td>{service_u:.2f} PLN</td><td>{service_tot:.2f} PLN</td></tr>
+      <tr><td>{r_mat}</td><td>{fil_u:.2f} {cur}</td><td>{fil_u * qty:.2f} {cur}</td></tr>
+      <tr><td>{r_en}</td><td>{en_wear_u:.2f} {cur}</td><td>{en_wear_u * qty:.2f} {cur}</td></tr>
+      <tr><td>{r_lab}</td><td>{service_u:.2f} {cur}</td><td>{service_tot:.2f} {cur}</td></tr>
       {vat_row_html}
-      <tr><td><strong>{r_sum}</strong></td><td><strong>{unit_pln:.2f} PLN / {u_sfx}</strong></td><td><strong>{total_pln:.2f} PLN</strong></td></tr>
+      <tr><td><strong>{r_sum}</strong></td><td><strong>{unit_pln:.2f} {cur} / {u_sfx}</strong></td><td><strong>{total_pln:.2f} {cur}</strong></td></tr>
     </tbody>
   </table>
-  <div class="sum">{lbl_total}: {total_pln:.2f} PLN</div>
+  <div class="sum">{lbl_total}: {total_pln:.2f} {cur}</div>
 </body>
 </html>"""

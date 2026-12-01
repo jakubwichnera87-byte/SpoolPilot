@@ -80,23 +80,23 @@ class OctoPrintDriver(BasePrinterDriver):
                 mapped_state = "FINISH"
                 pct = 100
                 self._was_printing = False
-            elif flags.get("printing") or "printing" in low_text:
-                mapped_state = "RUNNING"
+            elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
+                mapped_state = "FAILED"
+                self._was_printing = False
+            elif flags.get("paused") or flags.get("pausing") or "paused" in low_text or "pausing" in low_text:
+                mapped_state = "PAUSE"
                 self._was_printing = True
             elif flags.get("resuming") or low_text.startswith("resuming"):
                 # Transitional state after "Resume": still the same print. Mapping it to IDLE made the hub close the
                 # job as failed and open a second one a few seconds later.
                 mapped_state = "RUNNING"
                 self._was_printing = True
+            elif flags.get("printing") or "printing" in low_text:
+                mapped_state = "RUNNING"
+                self._was_printing = True
             elif low_text.startswith("starting") and (self._was_printing or as_dict(as_dict(j_data.get("job")).get("file")).get("name")):
                 mapped_state = "PREPARE"
                 self._was_printing = True
-            elif flags.get("paused") or flags.get("pausing") or "paused" in low_text:
-                mapped_state = "PAUSE"
-                self._was_printing = True
-            elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
-                mapped_state = "FAILED"
-                self._was_printing = False
             elif self._was_printing and pct >= 99:
                 mapped_state = "FINISH"
                 pct = 100
@@ -129,7 +129,7 @@ class OctoPrintDriver(BasePrinterDriver):
                 if str(k).startswith("tool")
             )
             if total_len_mm <= 0.0:
-                total_len_mm = max(0.0, finite_float(as_dict(fil_blk.get("tool0")).get("length"), 0.0))
+                total_len_mm = max(0.0, finite_float(fil_blk.get("length"), 0.0))
             direct_used_mm = max(0.0, finite_float(prog.get("filament_used") or prog.get("filamentUsed"), 0.0))
 
             if direct_used_mm > 0.0:

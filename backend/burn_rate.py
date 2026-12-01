@@ -130,7 +130,7 @@ async def enrich_spools_with_burn_rate(
     today_date = now_utc.date()
 
     try:
-        low_thresh = max(10.0, float(settings.get("low_spool_threshold_g") or 120.0))
+        low_thresh = max(10.0, float(cfg.get("low_spool_threshold_g") or 120.0))
     except (ValueError, TypeError):
         low_thresh = 120.0
 

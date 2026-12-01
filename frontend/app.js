@@ -216,7 +216,10 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
     anchor.insertAdjacentElement("afterend", el);
   }
   const pl = isPlLang();
-  const items = sched.map((c) => ({ ...c, done: Number(c.layer) < layer || Number(c.remaining_min) >= remMin }));
+  const items = sched.map((c) => ({
+    ...c,
+    done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= remMin),
+  }));
   const upcoming = items.filter((c) => !c.done);
   const total = Math.max(Number(ncc.total_min || 0), remMin, ...items.map((c) => Number(c.remaining_min) || 0), 1);
   const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
@@ -319,7 +322,7 @@ function renderWasteStrip(waste, containerId) {
   const el = document.getElementById(containerId);
   if (!el) return;
   const w = waste || {};
-  const purgeG = Number(w.total_purge_grams || 0);
+  const purgeG = Number(w.completed_purge_grams ?? w.total_purge_grams ?? 0);
   const scrapG = Number(w.failed_scrap_grams || 0);
   const wastePct = Number(w.waste_pct || 0);
   const wasteCost = Number(w.total_waste_cost_pln || 0);
@@ -6545,8 +6548,12 @@ function renderLiveJobInfo(anchor, pr) {
 // Correct what a finished print used, per spool (e.g. a cancelled print charged in full, or the wrong spool).
 window.openUsageCorrection = async (printId) => {
   const pl = isPlLang();
-  const list = await api("/api/prints?limit=300");
-  const p = (list.items || list).find((x) => Number(x.id) === Number(printId));
+  let p = null;
+  try {
+    p = await api(`/api/prints/${Number(printId)}`);
+  } catch (_) {
+    p = null;
+  }
   if (!p) return toast(pl ? "Nie znaleziono wydruku" : "Print not found");
   const allDashSpools = state.dashboard?.spools || [];
   const spools = allDashSpools.filter((s) => !s.archived);
@@ -6570,13 +6577,18 @@ window.openUsageCorrection = async (printId) => {
       assigned_slots: [],
     });
   });
+  const hasCloudTid = Boolean(String(p.cloud_task_id || p.subtask_id || "").trim());
   document.getElementById("modal-usage-fix")?.remove();
   const wrap = document.createElement("div");
   wrap.id = "modal-usage-fix";
   wrap.className = "modal-backdrop";
-  wrap.innerHTML = `<div class="modal" style="max-width:520px">
+  wrap.innerHTML = `<div class="modal" style="max-width:540px">
     <div class="modal-header"><h3>✏️ ${pl ? "Popraw zużycie" : "Correct usage"}: ${esc(p.title)}</h3><button class="modal-close" onclick="document.getElementById('modal-usage-fix').remove()">✕</button></div>
     <p class="muted-line">${pl ? "Wpisz, ile naprawdę zeszło z każdej szpuli. Szpule zmienią się tylko o różnicę względem tego, co już odjęto." : "Enter what each spool really used. Spools change only by the difference to what was already deducted."}</p>
+    ${hasCloudTid ? `<div style="margin:8px 0">
+      <button type="button" class="btn btn-sm" id="usage-fix-cloud-resync">🔄 ${pl ? "Pobierz dokładne gramy z Bambu Cloud" : "Fetch exact grams from Bambu Cloud"}</button>
+      <div id="usage-fix-cloud-preview" class="muted-line" style="margin-top:6px"></div>
+    </div>` : ""}
     <div style="display:grid;gap:6px;margin:8px 0;max-height:50vh;overflow-y:auto;padding-right:4px">${spools
       .map(
         (s) => `<label style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(s.hex || "#888")};border:1px solid #fff6"></span>
@@ -6588,19 +6600,61 @@ window.openUsageCorrection = async (printId) => {
     <div class="btn-row" style="margin-top:10px;justify-content:flex-end"><button class="btn btn-primary" id="usage-fix-save">${pl ? "Zapisz" : "Save"}</button></div>
   </div>`;
   document.body.appendChild(wrap);
-  wrap.querySelector("#usage-fix-save").addEventListener("click", async () => {
-    const entries = [...wrap.querySelectorAll(".usage-fix-inp")]
-      .map((i) => ({ spool_id: Number(i.dataset.spool), grams: Number(i.value || 0) }))
-      .filter((e) => e.grams > 0);
-    const res = await api(`/api/prints/${Number(printId)}/correct-usage`, {
-      method: "POST",
-      body: JSON.stringify({ entries, adjust_spools: wrap.querySelector("#usage-fix-adjust").checked }),
+  const resyncBtn = wrap.querySelector("#usage-fix-cloud-resync");
+  if (resyncBtn) {
+    resyncBtn.addEventListener("click", async () => {
+      const prevEl = wrap.querySelector("#usage-fix-cloud-preview");
+      resyncBtn.disabled = true;
+      if (prevEl) prevEl.textContent = pl ? "Pobieranie dokładnych danych z Bambu Cloud..." : "Fetching exact breakdown from Bambu Cloud...";
+      try {
+        const cr = await api(`/api/prints/${Number(printId)}/resync-cloud`, { method: "POST" });
+        if (!cr || !cr.ok || !Array.isArray(cr.breakdown) || !cr.breakdown.length) {
+          const errTxt = cr?.error || (pl ? "Brak danych slotów w Bambu Cloud." : "No per-slot data returned from Bambu Cloud.");
+          if (prevEl) prevEl.textContent = `⚠️ ${errTxt}`;
+          return;
+        }
+        const bySpool = {};
+        const chips = cr.breakdown.map((b) => {
+          const g = Number(b.grams || 0);
+          if (b.spool_id) bySpool[Number(b.spool_id)] = (bySpool[Number(b.spool_id)] || 0) + g;
+          return `<span class="bd-chip"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(b.color || "#888")};margin-right:4px"></span>${esc(b.slot_label || "AMS")} • ${esc(b.filament_type || "PLA")}: <strong>${g.toFixed(1)} g</strong></span>`;
+        });
+        wrap.querySelectorAll(".usage-fix-inp").forEach((inp) => {
+          const sid = Number(inp.dataset.spool);
+          inp.value = bySpool[sid] ? Number(bySpool[sid]).toFixed(2) : "";
+        });
+        if (prevEl) {
+          prevEl.innerHTML = `<div class="breakdown-chips" style="margin-top:4px">${chips.join("")}</div><div style="margin-top:4px">${pl ? `Pobrano z Chmury (${Number(cr.total_grams || 0).toFixed(1)} g). Sprawdź przypisane pola i kliknij Zapisz.` : `Loaded from Cloud (${Number(cr.total_grams || 0).toFixed(1)} g). Review the filled values and click Save.`}</div>`;
+        }
+      } catch (err) {
+        if (prevEl) prevEl.textContent = `⚠️ ${err?.message || (pl ? "Błąd połączenia z Bambu Cloud." : "Bambu Cloud request failed.")}`;
+      } finally {
+        resyncBtn.disabled = false;
+      }
     });
-    if (res?.ok) {
-      wrap.remove();
-      toast(pl ? `✅ Poprawiono: ${Number(res.print?.filament_grams || 0).toFixed(1)} g` : `✅ Corrected: ${Number(res.print?.filament_grams || 0).toFixed(1)} g`);
-      loadPrints();
-      loadDashboard();
+  }
+  const saveBtn = wrap.querySelector("#usage-fix-save");
+  saveBtn.addEventListener("click", async () => {
+    if (saveBtn.disabled) return;
+    saveBtn.disabled = true;
+    try {
+      const entries = [...wrap.querySelectorAll(".usage-fix-inp")]
+        .map((i) => ({ spool_id: Number(i.dataset.spool), grams: Number(i.value || 0) }))
+        .filter((e) => e.grams > 0);
+      const res = await api(`/api/prints/${Number(printId)}/correct-usage`, {
+        method: "POST",
+        body: JSON.stringify({ entries, adjust_spools: wrap.querySelector("#usage-fix-adjust").checked }),
+      });
+      if (res?.ok) {
+        wrap.remove();
+        toast(pl ? `✅ Poprawiono: ${Number(res.print?.filament_grams || 0).toFixed(1)} g` : `✅ Corrected: ${Number(res.print?.filament_grams || 0).toFixed(1)} g`);
+        loadPrints();
+        loadDashboard();
+      }
+    } catch (err) {
+      toast(err?.message || (pl ? "Błąd zapisu korekty" : "Failed to save correction"), "error");
+    } finally {
+      saveBtn.disabled = false;
     }
   });
 };
@@ -7033,12 +7087,12 @@ document.addEventListener("input", (e) => {
   const core = Number($("#weigh-core").value || 0);
   if (id === "weigh-net-direct") {
     const net = Math.max(0, Number($("#weigh-net-direct").value || 0));
-    $("#weigh-gross").value = Math.round(net + core);
+    $("#weigh-gross").value = Number((net + core).toFixed(1));
     $("#weigh-net-preview").textContent = `${net.toFixed(1)} g`;
   } else {
     const net = Math.max(0, Number($("#weigh-gross").value || 0) - core);
     $("#weigh-net-preview").textContent = `${net.toFixed(1)} g`;
-    if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(net);
+    if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Number(net.toFixed(1));
   }
 });
 
@@ -8182,6 +8236,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("#btn-print-quote-pdf")?.addEventListener("click", () => {
     const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
+    const curCode = state.dashboard?.settings?.currency || "PLN";
     const qs = new URLSearchParams({
       title: $("#qt-title").value,
       client: $("#qt-client")?.value || (isPlLang() ? "Klient" : "Client"),
@@ -8190,6 +8245,11 @@ document.addEventListener("DOMContentLoaded", () => {
       qty: $("#qt-qty").value,
       margin: $("#qt-margin").value,
       vat: $("#qt-vat").value,
+      fil_rate: $("#qt-fil-rate")?.value ?? "",
+      waste: $("#qt-waste")?.value ?? "",
+      prep: $("#qt-prep")?.value ?? "",
+      risk: $("#qt-risk")?.value ?? "",
+      currency: curCode,
       lang: curLang,
     });
     window.open(`/quote/sheet?${qs}`, "_blank");
@@ -8204,9 +8264,16 @@ document.addEventListener("DOMContentLoaded", () => {
         ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
         : "Save at Commercial client price (OK) or Friend price (Cancel)?"
     );
-    const charged = useCommercial ? r.client_total_pln : r.friend_total_pln;
-    const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
     const orderQty = Math.max(1, Number($("#qt-qty").value || 1));
+    const vatPct = Math.max(0, Number($("#qt-vat")?.value || 0));
+    const commercialNetTotal = Number(r.client_unit_net_pln || 0) * orderQty;
+    const charged = useCommercial
+      ? (vatPct > 0 && commercialNetTotal > 0 ? Number(commercialNetTotal.toFixed(2)) : r.client_total_pln)
+      : r.friend_total_pln;
+    const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
+    const vatNote = useCommercial && vatPct > 0
+      ? (pl ? `Netto (brutto z VAT ${vatPct}%: ${Number(r.client_total_pln || 0).toFixed(2)})` : `Net (gross incl. ${vatPct}% VAT: ${Number(r.client_total_pln || 0).toFixed(2)})`)
+      : "";
     await api("/api/orders", {
       method: "POST",
       body: JSON.stringify({
@@ -8217,6 +8284,7 @@ document.addEventListener("DOMContentLoaded", () => {
         print_seconds: Number($("#qt-minutes").value || 30) * 60 * orderQty,
         cost_self_pln: selfCost,
         price_charged_pln: charged,
+        notes: vatNote,
       }),
     });
     closeModal("modal-quote");
@@ -8815,10 +8883,13 @@ window.reopenPrintInStudio = async (printId) => {
     e.preventDefault();
     try {
       const intRaw = $("#dry-interval-days").value.trim();
+      const rawWhen = ($("#dry-when").value || "").trim();
+      const parsedWhen = rawWhen ? new Date(rawWhen) : null;
+      const driedAtIso = parsedWhen && Number.isFinite(parsedWhen.getTime()) ? parsedWhen.toISOString() : rawWhen;
       await api(`/api/spools/${$("#dry-spool-id").value}/dry`, {
         method: "POST",
         body: JSON.stringify({
-          dried_at: $("#dry-when").value,
+          dried_at: driedAtIso,
           duration_hours: Number($("#dry-hours").value),
           temp_c: Number($("#dry-temp").value),
           dry_interval_days: intRaw !== "" ? Number(intRaw) : null,
@@ -9624,7 +9695,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.22";
+    const curVer = info?.current_version || "8.3.23";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

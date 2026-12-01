@@ -77,9 +77,10 @@ def test_next_color_change_countdown() -> None:
     # after the first change: next one
     st["current_layer"] = 8
     assert _next_color_change(sess, st, 141, True)["minutes"] == 1
-    # past all changes
+    # past all changes (schedule still preserved so timeline bar stays visible)
     st["current_layer"] = 20
-    assert _next_color_change(sess, st, 90, True) == {"minutes": None, "remaining_changes": 0}
+    done = _next_color_change(sess, st, 90, True)
+    assert done["minutes"] is None and done["remaining_changes"] == 0 and len(done["schedule"]) == 2
     # single-colour job / not printing
     assert _next_color_change(SimpleNamespace(color_changes=[], parsed_3mf=None), st, 90, True) is None
     assert _next_color_change(sess, {"current_layer": 3}, 170, False) is None
