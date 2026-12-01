@@ -667,6 +667,7 @@ async def _stream_verified_download(
                 "GET",
                 current_url,
                 headers={"User-Agent": f"SpoolPilot/{current_version}"},
+                follow_redirects=False,
             ) as resp:
                 if resp.status_code in (301, 302, 303, 307, 308):
                     loc = resp.headers.get("location") or ""
@@ -739,6 +740,20 @@ def _get_install_lock() -> asyncio.Lock:
     return lock
 
 
+def _validate_forced_asset_url(dl_url: str, expected_suffix: str) -> tuple[bool, str, str]:
+    """Validate that a user-supplied force_download_url points to a real release asset with the expected extension."""
+    if not is_allowed_initial_download_url(dl_url):
+        return False, "", "Blocked untrusted update URL (strict GitHub allowlist)."
+    parsed = urlparse(dl_url)
+    path_dec = unquote(parsed.path or "")
+    if "/releases/download/" not in path_dec:
+        return False, "", "Blocked update URL: must point directly to a /releases/download/ asset."
+    asset_name = Path(path_dec).name
+    if not asset_name or not asset_name.lower().endswith(expected_suffix.lower()):
+        return False, "", f"Blocked update URL: expected a {expected_suffix} release asset."
+    return True, asset_name, ""
+
+
 async def install_windows_update(
     current_version: str,
     printer_gcode_state: str = "IDLE",
@@ -787,11 +802,10 @@ async def _install_windows_update_locked(
 
     if force_download_url:
         dl_url = force_download_url.strip()
-        if not is_allowed_initial_download_url(dl_url):
-            msg = "Blocked untrusted update URL (strict GitHub allowlist)."
-            _set_status(status="error", error=msg, message=msg)
-            return {"ok": False, "blocked": True, "error": msg}
-        asset_name = Path(unquote(urlparse(dl_url).path)).name or "SpoolPilot_Setup_update.exe"
+        ok_u, asset_name, err_u = _validate_forced_asset_url(dl_url, ".exe")
+        if not ok_u:
+            _set_status(status="error", error=err_u, message=err_u)
+            return {"ok": False, "blocked": True, "error": err_u}
         target_ver = ""
         expected_sha = ""
     else:
@@ -883,12 +897,30 @@ async def download_streamdeck_update(
     channel: str = "stable",
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
+    lock = _get_install_lock()
+    if lock.locked():
+        return {"ok": False, "error": "Another update download or installation is already in progress."}
+    async with lock:
+        return await _download_streamdeck_update_locked(
+            current_version=current_version,
+            force_download_url=force_download_url,
+            channel=channel,
+            http_client=http_client,
+        )
+
+
+async def _download_streamdeck_update_locked(
+    current_version: str,
+    force_download_url: str | None = None,
+    channel: str = "stable",
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
     norm_ch = normalize_channel(channel)
     if force_download_url:
         dl_url = force_download_url.strip()
-        if not is_allowed_initial_download_url(dl_url):
-            return {"ok": False, "blocked": True, "error": "Blocked untrusted download URL (strict GitHub allowlist)."}
-        asset_name = Path(unquote(urlparse(dl_url).path)).name or "SpoolPilot-StreamDeck.streamDeckPlugin"
+        ok_u, asset_name, err_u = _validate_forced_asset_url(dl_url, ".streamdeckplugin")
+        if not ok_u:
+            return {"ok": False, "blocked": True, "error": err_u}
         target_ver = ""
         expected_sha = ""
     else:

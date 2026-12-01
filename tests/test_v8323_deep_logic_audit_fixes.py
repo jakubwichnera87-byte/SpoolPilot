@@ -269,6 +269,13 @@ def test_fetch_cloud_breakdown_for_print_separates_pla_and_petg(tmp_path: Path, 
 def test_api_print_detail_correct_usage_and_backdated_drying(tmp_path: Path, monkeypatch) -> None:
     db, main = _setup_isolated_env(tmp_path, monkeypatch)
 
+    from datetime import datetime, timedelta, timezone
+
+    now_utc = datetime.now(timezone.utc)
+    recent_dried = (now_utc - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+    active_start = (now_utc - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    active_until = (now_utc + timedelta(hours=5)).strftime("%Y-%m-%d %H:%M:%S")
+
     async def _seed() -> None:
         await db.init_db()
         conn = await db.get_db()
@@ -278,14 +285,16 @@ def test_api_print_detail_correct_usage_and_backdated_drying(tmp_path: Path, mon
             )
             await conn.execute(
                 "INSERT INTO spools (id, brand, material, color_name, rgba, label_weight, weight_used, last_dried_at, drying_started_at, drying_until) "
-                "VALUES (1, 'Bambu Lab', 'PLA', 'White', 'FFFFFFFF', 1000, 100, '2026-12-01 12:00:00', '2026-12-01 18:00:00', '2026-12-01 23:00:00')"
+                "VALUES (1, 'Bambu Lab', 'PLA', 'White', 'FFFFFFFF', 1000, 100, ?, ?, ?)",
+                (recent_dried, active_start, active_until),
             )
             await conn.execute(
                 "INSERT INTO spools (id, brand, material, color_name, rgba, label_weight, weight_used) "
                 "VALUES (2, 'Bambu Lab', 'PETG', 'Black', '000000FF', 1000, 50)"
             )
             await conn.execute(
-                "INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c) VALUES (1, '2026-12-01 12:00:00', 6.0, 55)"
+                "INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c) VALUES (1, ?, 6.0, 55)",
+                (recent_dried,),
             )
             await conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (1, 0, 0, 1)")
             await conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (1, 0, 1, 2)")
@@ -340,8 +349,8 @@ def test_api_print_detail_correct_usage_and_backdated_drying(tmp_path: Path, mon
     )
     assert r_dry.status_code == 200
     sp_out = r_dry.json()
-    assert sp_out["drying"]["last_dried_at"] == "2026-12-01 12:00:00"
-    assert sp_out["drying"]["drying_started_at"] == "2026-12-01 18:00:00"
+    assert sp_out["drying"]["last_dried_at"] == recent_dried
+    assert sp_out["drying"]["drying_started_at"] == active_start
 
 
 def test_next_color_change_keeps_schedule_and_future_layers() -> None:

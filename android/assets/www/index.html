@@ -1726,7 +1726,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.23",
+      getAppVersion: () => "8.3.24",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2101,14 +2101,17 @@
         const usedW = Number(Math.max(0, totW - netW).toFixed(2));
         const vendor = String(h.filamentVendor || "Bambu Lab").trim() || "Bambu Lab";
         const mat = String(h.filamentType || "PLA").trim() || "PLA";
+        const escapedMat = mat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const hex = "#" + String(h.color || "FFFFFF").replace(/^#/, "").slice(0, 6).toUpperCase();
         const nextId = _nextMobTempId();
-        store.spools.push({
+        const clientUuid = makeMobOpId();
+        const newSpoolObj = {
           id: nextId,
           cloud_spool_id: cid,
+          client_uuid: clientUuid,
           brand: vendor,
           material: mat,
-          subtype: String(h.filamentName || "").replace(new RegExp("^" + mat + "\\s*", "i"), "").trim(),
+          subtype: String(h.filamentName || "").replace(new RegExp("^" + escapedMat + "\\s*", "i"), "").trim(),
           color_name: String(h.colorName || hex),
           hex,
           color_hex: hex,
@@ -2123,6 +2126,40 @@
           is_rfid: Boolean(validRfid),
           notes: String(h.note || "Imported from Bambu Handy Cloud"),
           archived: false
+        };
+        store.spools.push(newSpoolObj);
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        const createPayload = {
+          brand: newSpoolObj.brand,
+          material: newSpoolObj.material,
+          subtype: newSpoolObj.subtype,
+          color_name: newSpoolObj.color_name,
+          color_hex: newSpoolObj.hex,
+          rgba: newSpoolObj.rgba,
+          label_weight: newSpoolObj.label_weight,
+          core_weight: newSpoolObj.core_weight,
+          weight_used: newSpoolObj.weight_used,
+          remaining_grams: newSpoolObj.remaining_g,
+          tray_uuid: newSpoolObj.tray_uuid,
+          tag_uid: newSpoolObj.tag_uid,
+          is_rfid: newSpoolObj.is_rfid,
+          cloud_spool_id: cid,
+          client_uuid: clientUuid,
+          notes: newSpoolObj.notes
+        };
+        store.pending_ops.push({
+          op_id: makeMobOpId(),
+          ts: new Date().toISOString(),
+          kind: "spool_create",
+          spool_id: nextId,
+          client_temp_id: nextId,
+          client_uuid: clientUuid,
+          cloud_spool_id: cid,
+          spool_data: createPayload,
+          _method: "POST",
+          _path: "/api/spools",
+          _payload: createPayload,
+          _ts: Date.now()
         });
         imported++;
       }
@@ -3356,9 +3393,11 @@
           }
         };
 
+        let batchFailed = false;
         if (batchOps.length) {
           const rb = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps }, { force });
           if (!rb || !rb.ok) {
+            batchFailed = true;
             failedOps.push(...batchOps);
           } else {
             try {
@@ -3396,6 +3435,9 @@
                   }
                   (store.printers_list || []).forEach(pr => {
                     if (pr && Number(pr.mounted_spool_id) === tmpId) pr.mounted_spool_id = realId;
+                    if (pr && Array.isArray(pr.slots)) {
+                      pr.slots.forEach(sl => { if (sl && Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
+                    }
                   });
                 }
               });
@@ -3407,6 +3449,13 @@
           const m = cop._method || "POST";
           const p = cop._path || "";
           if (!p) continue;
+          const hasUnmappedTempSpool =
+            (cop.spool_id != null && Number(cop.spool_id) < 0) ||
+            /\/api\/spools\/-\d+\b/.test(String(p));
+          if (batchFailed || hasUnmappedTempSpool) {
+            failedOps.push(cop);
+            continue;
+          }
           const bodyObj = cop._payload !== undefined
             ? cop._payload
             : (typeof cop._body === "string"
@@ -4851,6 +4900,16 @@
     }
 
     async function refreshQueueMobile() {
+      if (Array.isArray(store.pending_ops) && store.pending_ops.length) {
+        try { await flushPendingOpsToPc(true); } catch (_) {}
+      }
+      const hasPendingQueueOps = (store.pending_ops || []).some(
+        op => op && (String(op.kind || "").startsWith("queue_") || String(op._path || "").includes("/api/queue"))
+      );
+      if (hasPendingQueueOps) {
+        renderMobileQueue();
+        return;
+      }
       const r = await callPcIfReachable("GET", "/api/queue", null, { force: true });
       if (r.ok) {
         store.queue = (JSON.parse(r.body || "{}").items) || [];
@@ -5628,7 +5687,7 @@
       if (!sp) return;
       sp.is_refill = Boolean(val);
       persist();
-      await queueOrPushOp({ kind: "spool_refill" }, "PATCH", `/api/spools/${encodeURIComponent(sp.id)}`, { is_refill: Boolean(val) });
+      await queueOrPushOp({ kind: "spool_refill", spool_id: Number(sp.id) }, "PATCH", `/api/spools/${encodeURIComponent(sp.id)}`, { is_refill: Boolean(val) });
     }
 
     async function mobShopPatch(id, patch) {
@@ -6295,13 +6354,52 @@
             store.spools[idx] = { ...store.spools[idx], ...data };
           }
           if (Number.isFinite(editNum) && editNum < 0) {
-            // Unsynced offline temp spool: fold edits directly into its queued spool_create op
+            // Unsynced offline temp spool: fold edits into queued spool_create ONLY when flush is not in-flight
             if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-            const createOp = store.pending_ops.find(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === editNum);
+            const createOp = !_flushPendingOpsPromise
+              ? store.pending_ops.find(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === editNum)
+              : null;
             if (createOp) {
               createOp.spool_data = { ...(createOp.spool_data || {}), ...data };
               createOp._payload = { ...(createOp._payload || {}), ...data };
               createOp._ts = Date.now();
+            } else if (_flushPendingOpsPromise) {
+              // Flush is currently running and may resolve editNum -> real PC id via idMap; queue a follow-up update
+              store.pending_ops.push({
+                op_id: makeMobOpId(),
+                ts: new Date().toISOString(),
+                kind: "spool_update",
+                spool_id: editNum,
+                spool_data: data,
+                _method: "PATCH",
+                _path: `/api/spools/${encodeURIComponent(editId)}`,
+                _payload: data,
+                _ts: Date.now()
+              });
+            } else {
+              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.24): enqueue create
+              const curSp = idx >= 0 ? store.spools[idx] : data;
+              const cUuid = curSp.client_uuid || makeMobOpId();
+              if (idx >= 0) store.spools[idx].client_uuid = cUuid;
+              const cPayload = {
+                ...data,
+                client_uuid: cUuid,
+                cloud_spool_id: curSp.cloud_spool_id ? Number(curSp.cloud_spool_id) : undefined
+              };
+              store.pending_ops.push({
+                op_id: makeMobOpId(),
+                ts: new Date().toISOString(),
+                kind: "spool_create",
+                spool_id: editNum,
+                client_temp_id: editNum,
+                client_uuid: cUuid,
+                cloud_spool_id: curSp.cloud_spool_id ? Number(curSp.cloud_spool_id) : null,
+                spool_data: cPayload,
+                _method: "POST",
+                _path: "/api/spools",
+                _payload: cPayload,
+                _ts: Date.now()
+              });
             }
           } else {
             const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, data, { force: true });
@@ -6380,9 +6478,30 @@
       }
       store.spools = (store.spools || []).filter(s => String(s.id) !== String(editId));
       (store.slots || []).forEach(sl => { if (String(sl.spool_id) === String(editId)) sl.spool_id = null; });
+      if (store.printer && String(store.printer.mounted_spool_id) === String(editId)) {
+        store.printer.mounted_spool_id = null;
+      }
+      (store.printers_list || []).forEach(pr => {
+        if (!pr) return;
+        if (String(pr.mounted_spool_id) === String(editId)) pr.mounted_spool_id = null;
+        if (Array.isArray(pr.slots)) {
+          pr.slots.forEach(sl => { if (sl && String(sl.spool_id) === String(editId)) sl.spool_id = null; });
+        }
+      });
       if (Number.isFinite(editNum) && editNum < 0) {
         if (Array.isArray(store.pending_ops)) {
           store.pending_ops = store.pending_ops.filter(op => op && Number(op.spool_id ?? op.client_temp_id) !== editNum);
+        }
+        if (deletedCloudId) {
+          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+          store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
+            kind: "spool_delete",
+            spool_id: null,
+            cloud_spool_id: deletedCloudId,
+            _ts: Date.now()
+          });
         }
         persist();
       } else {
@@ -7242,12 +7361,21 @@
         return;
       }
       targetG = Number(targetG.toFixed(2));
-      p.filament_grams = targetG;
-      p.grams_deducted = true;
-
       let targetSpool = null;
       const defCostKg = Number(store.settings?.default_cost_per_kg || 65);
       if (hasMultiSlot) {
+        const hasAnyMatchedSlotSpool = p.slot_breakdown.some(
+          b => b?.spool_id && (store.spools || []).some(s => Number(s.id) === Number(b.spool_id))
+        );
+        if (!hasAnyMatchedSlotSpool) {
+          showMobToast(
+            pl ? "⚠️ Brak dopasowanej szpuli w magazynie — przypisz szpulę przed odjęciem." : "⚠️ No matching spool found in inventory — assign a spool before deducting.",
+            "warn"
+          );
+          return;
+        }
+        p.filament_grams = targetG;
+        p.grams_deducted = true;
         const planSum = p.slot_breakdown.reduce((acc, b) => acc + Number(b?.planned_grams ?? b?.grams ?? 0), 0);
         let totalCost = 0;
         p.slot_breakdown = p.slot_breakdown.map(b => {
@@ -7276,7 +7404,16 @@
           const firstAssigned = (store.slots || []).find(sl => sl.spool_id);
           if (firstAssigned) targetSpool = (store.spools || []).find(s => Number(s.id) === Number(firstAssigned.spool_id));
         }
-        if (targetSpool && targetG > 0) {
+        if (!targetSpool) {
+          showMobToast(
+            pl ? "⚠️ Brak przypisanej szpuli — przypisz szpulę do slotu lub uchwytu przed odjęciem." : "⚠️ No assigned spool found — assign a spool to a slot or holder before deducting.",
+            "warn"
+          );
+          return;
+        }
+        p.filament_grams = targetG;
+        p.grams_deducted = true;
+        if (targetG > 0) {
           targetSpool.weight_used = Number((Number(targetSpool.weight_used || 0) + targetG).toFixed(2));
           const lw = Math.max(50, Number(targetSpool.label_weight || 1000));
           targetSpool.remaining_g = Number(Math.max(0, lw - targetSpool.weight_used).toFixed(1));
@@ -7385,9 +7522,14 @@
       box.innerHTML = html;
     }
 
-    function openPrintDetailSheet(filteredIdx) {
-      const p = lastFilteredPrints[filteredIdx];
+    let _activePrintDetailObj = null;
+
+    function openPrintDetailSheet(filteredIdxOrObj) {
+      const p = (filteredIdxOrObj && typeof filteredIdxOrObj === "object")
+        ? filteredIdxOrObj
+        : lastFilteredPrints[filteredIdxOrObj];
       if (!p) return;
+      _activePrintDetailObj = p;
       const cur = getCurrencySuffix();
       const base = getReachablePcBase();
       document.getElementById("pd-title").textContent = p.title || "Wydruk";
@@ -7443,8 +7585,8 @@
         </div>` : ""}
         ${(() => { const cleanNotes = formatMobPrintNotes(p.notes, !!p.settings); return cleanNotes ? `<div class="muted" style="margin-bottom:8px;overflow-wrap:anywhere">${escM(cleanNotes)}</div>` : ""; })()}
         <div class="grid2" style="margin-top:8px">
-          <button class="btn btn-p" onclick="quoteFromFilteredPrint(${filteredIdx})">${pl ? "Wyceń wydruk" : "Quote Print"}</button>
-          <button class="btn ${p.is_favorite ? 'btn-w' : ''}" onclick="togglePrintFavMobile(${filteredIdx})">${p.is_favorite ? (pl ? '★ W ulubionych' : '★ Favorited') : (pl ? '☆ Dodaj do ulubionych' : '☆ Add to Favorites')}</button>
+          <button class="btn btn-p" onclick="quoteFromFilteredPrint(-1)">${pl ? "Wyceń wydruk" : "Quote Print"}</button>
+          <button class="btn ${p.is_favorite ? 'btn-w' : ''}" onclick="togglePrintFavMobile(-1)">${p.is_favorite ? (pl ? '★ W ulubionych' : '★ Favorited') : (pl ? '☆ Dodaj do ulubionych' : '☆ Add to Favorites')}</button>
         </div>
         ${/^https?:\/\//i.test(rawMw) ? `<button class="btn" style="width:100%;margin-top:6px" onclick='Bridge.openExternalUrl(${jsArgM(rawMw)})'>${pl ? "Otwórz stronę modelu (MakerWorld)" : "Open model page (MakerWorld)"}</button>` : ""}
       `;
@@ -7452,17 +7594,18 @@
     }
 
     function closePrintDetailSheet() {
+      _activePrintDetailObj = null;
       document.getElementById("print-detail-modal").classList.add("hidden");
     }
 
     function quoteFromFilteredPrint(filteredIdx) {
-      const p = lastFilteredPrints[filteredIdx];
+      const p = (filteredIdx === -1 && _activePrintDetailObj) ? _activePrintDetailObj : lastFilteredPrints[filteredIdx];
       closePrintDetailSheet();
       if (p) openQuoteCustom(p.title, Number(p.filament_grams || 25), Number(p.duration_seconds || 3600));
     }
 
     function togglePrintFavMobile(filteredIdx) {
-      const p = lastFilteredPrints[filteredIdx];
+      const p = (filteredIdx === -1 && _activePrintDetailObj) ? _activePrintDetailObj : lastFilteredPrints[filteredIdx];
       if (!p) return;
       p.is_favorite = !p.is_favorite;
       persist();
@@ -7470,8 +7613,8 @@
         queueOrPushOp({ kind: "print_fav", print_id: p.id }, "PATCH", `/api/prints/${encodeURIComponent(p.id)}`, { is_favorite: p.is_favorite });
       }
       vibrateIfEnabled();
-      openPrintDetailSheet(filteredIdx);
       renderPrintsHistoryList();
+      openPrintDetailSheet(p);
     }
 
     // --- Tab 5: Quote Calculator + Client Orders List & Status Cycle ---
@@ -11661,8 +11804,15 @@
           if (nextState === "RUNNING" || nextState === "PREPARE") {
             plateClearedByUser = false;
             if (!["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition)) {
-              // Brand-new print started while PC may be off: clear stale active_print_filament from previous job
+              // Brand-new print started while PC may be off: clear stale progress/layer/ETA/cover & filament estimate
               store.active_print_filament = null;
+              if (pr.mc_percent === undefined) live.pct = 0;
+              if (pr.mc_remaining_time === undefined) live.eta = 0;
+              if (pr.layer_num === undefined) live.layer = 0;
+              if (!(pr.total_layer_num > 0)) live.totLayers = 0;
+              live._finEta = null;
+              live._finEpoch = null;
+              live.cover = "";
             }
           }
 
@@ -12734,7 +12884,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.23";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.24";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

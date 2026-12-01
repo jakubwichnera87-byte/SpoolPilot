@@ -145,7 +145,15 @@ async def _probe_prusalink(client: httpx.AsyncClient, ip: str, port: int) -> dic
         srv_hdr = (r.headers.get("server") or "").lower()
         if r.status_code == 200:
             data = r.json()
-            if isinstance(data, dict) and any(k in data for k in ("name", "serial", "nozzle_diameter", "mmu", "hostname")):
+            name_hint = str(data.get("name") or data.get("hostname") or "").lower() if isinstance(data, dict) else ""
+            is_prusa = isinstance(data, dict) and (
+                "nozzle_diameter" in data
+                or "mmu" in data
+                or "min_extrusion_temp" in data
+                or "prusa" in name_hint
+                or "prusa" in srv_hdr
+            )
+            if is_prusa:
                 name_raw = str(data.get("name") or data.get("hostname") or "Prusa Printer").strip()
                 low = name_raw.lower()
                 if "core" in low:
@@ -231,7 +239,13 @@ async def _probe_octoprint(client: httpx.AsyncClient, ip: str, port: int) -> dic
                     "source": "http_probe",
                     "details": ver_txt,
                 }
-        elif r.status_code in (401, 403) and ("octoprint" in body_low or "octoprint" in hdrs_low or "invalid api key" in body_low or "api key" in body_low):
+        elif r.status_code in (401, 403) and (
+            "octoprint" in body_low
+            or "octoprint" in hdrs_low
+            or "x-api-key" in body_low
+            or "x-api-key" in hdrs_low
+            or body_low.strip() in ("invalid api key", "no api key provided")
+        ):
             return {
                 "id": f"octoprint:{ip}:{port}",
                 "driver_type": "octoprint",
@@ -257,6 +271,25 @@ async def _probe_octoprint(client: httpx.AsyncClient, ip: str, port: int) -> dic
     return None
 
 
+def _bambu_model_from_serial(serial_number: str) -> tuple[str, str, int, int, int, int]:
+    sn = (serial_number or "").strip().upper()
+    if sn.startswith("030"):
+        return ("A1 Mini", "bambu_a1_mini", 180, 180, 180, 85)
+    if sn.startswith("039"):
+        return ("A1", "bambu_a1", 256, 256, 256, 110)
+    if sn.startswith("01S"):
+        return ("P1P", "bambu_p1p", 256, 256, 256, 105)
+    if sn.startswith("01P"):
+        return ("P1S", "bambu_p1s", 256, 256, 256, 110)
+    if sn.startswith("00M"):
+        return ("X1C", "bambu_x1c", 256, 256, 256, 120)
+    if sn.startswith("03W"):
+        return ("X1E", "bambu_x1e", 256, 256, 256, 145)
+    if sn.startswith("094"):
+        return ("H2D", "bambu_h2d", 350, 320, 325, 220)
+    return ("A1 Mini", "bambu_a1_mini", 180, 180, 180, 85)
+
+
 async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
     """Read-only TLS handshake check on :8883 to confirm a Bambu Lab LAN broker without sending MQTT packets."""
     try:
@@ -280,21 +313,22 @@ async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
             await writer.wait_closed()
         except Exception:
             pass
+        model, preset_id, bx, by, bz, watts = _bambu_model_from_serial(cert_cn)
         return {
             "id": f"bambu:{ip}:{port}",
             "driver_type": "bambu",
             "brand": "Bambu Lab",
-            "model": "A1 Mini",
+            "model": model,
             "name": f"Bambu Lab ({ip})",
             "ip_address": ip,
             "port": port,
             "serial_number": cert_cn,
-            "preset_id": "bambu_a1_mini",
+            "preset_id": preset_id,
             "camera_url": "",
-            "bed_x": 256,
-            "bed_y": 256,
-            "bed_z": 256,
-            "avg_watts": 110,
+            "bed_x": bx,
+            "bed_y": by,
+            "bed_z": bz,
+            "avg_watts": watts,
             "auth_required": True,
             "badge": "Bambu Lab LAN",
             "source": "tls_probe",
@@ -307,29 +341,44 @@ async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
 def _ssdp_scan_bambu_sync(timeout_sec: float = 1.4) -> list[dict[str, Any]]:
     """Listens briefly for Bambu Lab SSDP discovery packets (UDP 1990 / 2021)."""
     found: dict[str, dict[str, Any]] = {}
-    msearch = (
-        "M-SEARCH * HTTP/1.1\r\n"
-        "HOST: 239.255.255.250:1990\r\n"
-        'MAN: "ssdp:discover"\r\n'
-        "MX: 1\r\n"
-        "ST: urn:bambulab-com:device:3dprinter:1\r\n\r\n"
-    ).encode("ascii")
 
-    for udp_port in (1990, 2021):
+    for udp_port in (2021, 1990):
+        msearch = (
+            "M-SEARCH * HTTP/1.1\r\n"
+            f"HOST: 239.255.255.250:{udp_port}\r\n"
+            'MAN: "ssdp:discover"\r\n'
+            "MX: 1\r\n"
+            "ST: urn:bambulab-com:device:3dprinter:1\r\n\r\n"
+        ).encode("ascii")
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.settimeout(0.35)
+            if hasattr(socket, "SO_REUSEPORT"):
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                except OSError:
+                    pass
+            try:
+                sock.bind(("", udp_port))
+                mreq = socket.inet_aton("239.255.255.250") + socket.inet_aton("0.0.0.0")
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            except OSError:
+                # Port already bound or multicast unavailable — still attempt active M-SEARCH fallback
+                pass
             try:
                 sock.sendto(msearch, ("239.255.255.250", udp_port))
             except Exception:
                 pass
             deadline = time.monotonic() + (timeout_sec / 2.0)
-            while time.monotonic() < deadline:
+            while True:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                sock.settimeout(min(0.35, rem))
                 try:
                     raw, addr = sock.recvfrom(4096)
                 except socket.timeout:
-                    break
+                    continue
                 except Exception:
                     break
                 txt = raw.decode("utf-8", errors="ignore")
@@ -356,7 +405,7 @@ def _ssdp_scan_bambu_sync(timeout_sec: float = 1.4) -> list[dict[str, Any]]:
                 dev_model_code = hdrs.get("devmodel.bambu.com") or ""
                 model, preset_id, bx, by, bz, watts = _BAMBU_MODEL_MAP.get(
                     dev_model_code.upper(),
-                    ("A1 Mini", "bambu_a1_mini", 256, 256, 256, 110),
+                    _bambu_model_from_serial(sn),
                 )
                 found[loc_ip] = {
                     "id": f"bambu:{loc_ip}:8883",

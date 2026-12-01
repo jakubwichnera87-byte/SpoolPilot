@@ -161,8 +161,11 @@ def _download_3mf_sync(
                 ftp.prot_p()
             ftp.set_pasv(True)
 
+            had_data_error = False
             # 1. Direct path probes (fast SIZE check first)
             for name in candidate_names:
+                if had_data_error:
+                    break
                 for directory in SEARCH_DIRS:
                     remote_path = f"{directory}{name}"
                     try:
@@ -192,12 +195,16 @@ def _download_3mf_sync(
                         local_path.unlink(missing_ok=True)
                         if str(perm_err).startswith("550"):
                             continue
+                        had_data_error = True
+                        break
                     except OSError as os_err:
                         local_path.unlink(missing_ok=True)
+                        had_data_error = True
                         logger.debug("FTPS transfer/IO error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, os_err)
                         break
                     except Exception as dl_err:
                         local_path.unlink(missing_ok=True)
+                        had_data_error = True
                         logger.debug("FTPS transfer error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, dl_err)
                         break
 
@@ -207,13 +214,20 @@ def _download_3mf_sync(
                 for n in candidate_names
                 if len(n) > 4
             ]
-            if stems:
+            if stems and not had_data_error:
                 for directory in ("/cache", "/"):
                     lines: list[str] = []
                     try:
                         ftp.retrlines(f"LIST {directory}", lines.append)
-                    except Exception:
-                        continue
+                    except ftplib.error_perm as perm_err:
+                        if str(perm_err).startswith("550"):
+                            continue
+                        had_data_error = True
+                        break
+                    except Exception as list_err:
+                        had_data_error = True
+                        logger.debug("FTPS LIST error on %s (skip_ssl=%s): %s", directory, skip_data_ssl, list_err)
+                        break
                     for line in lines:
                         parts = line.split(None, 8)
                         if len(parts) < 9 or parts[0].startswith("d"):
@@ -232,9 +246,20 @@ def _download_3mf_sync(
                                     _working_skip_ssl_cache[ip_address] = skip_data_ssl
                                     logger.info("Downloaded 3MF via LIST match: %s", remote_path)
                                     return local_path
+                            except ftplib.error_perm as perm_err:
+                                local_path.unlink(missing_ok=True)
+                                if not str(perm_err).startswith("550"):
+                                    had_data_error = True
+                                    break
                             except Exception:
                                 local_path.unlink(missing_ok=True)
+                                had_data_error = True
+                                break
+                    if had_data_error:
+                        break
 
+            if had_data_error:
+                continue
             return None
 
         except ftplib.error_perm as auth_err:
@@ -276,12 +301,22 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
             ftp.set_pasv(True)
 
             items: list[dict[str, Any]] = []
+            listed_any = False
+            had_data_error = False
             for d in dirs_to_scan:
                 lines: list[str] = []
                 try:
                     ftp.retrlines(f"LIST {d}", lines.append)
-                except Exception:
-                    continue
+                    listed_any = True
+                except ftplib.error_perm as perm_err:
+                    if str(perm_err).startswith("550"):
+                        continue
+                    had_data_error = True
+                    break
+                except Exception as list_err:
+                    had_data_error = True
+                    logger.debug("FTPS LIST %s failed (skip_ssl=%s): %s", d, skip_data_ssl, list_err)
+                    break
                 for line in lines:
                     parts = line.split(None, 8)
                     if len(parts) < 9 or parts[0].startswith("d"):
@@ -307,6 +342,9 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
                             "kind": kind,
                         }
                     )
+
+            if not listed_any and had_data_error:
+                continue
 
             _working_skip_ssl_cache[ip_address] = skip_data_ssl
             items.sort(key=lambda x: (0 if x["kind"] == "timelapse" else 1, -x["size_bytes"]))

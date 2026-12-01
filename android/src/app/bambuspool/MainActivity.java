@@ -69,6 +69,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -113,6 +114,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private int notifCounter = 100;
     private final ExecutorService httpPool = Executors.newFixedThreadPool(6);
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
+    private final AtomicLong saveStateSeq = new AtomicLong(0L);
+    private final Object saveStateLock = new Object();
+    private long lastSavedStateSeq = 0L;
 
     private static final class SavedFileResult {
         final boolean ok;
@@ -483,7 +487,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
                 Uri uri = data.getData();
                 try {
-                    OutputStream os = getContentResolver().openOutputStream(uri, "wt");
+                    OutputStream os = null;
+                    try {
+                        os = getContentResolver().openOutputStream(uri, "wt");
+                    } catch (Exception ignored) {}
                     if (os == null) os = getContentResolver().openOutputStream(uri);
                     if (os != null) {
                         os.write(content.getBytes(StandardCharsets.UTF_8));
@@ -1039,11 +1046,17 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 resolver.update(uri, done, null, null);
                 return new SavedFileResult(true, publicDisplayPath, uri, null);
             } else {
-                if (checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) {
+                boolean hasLegacyWritePerm =
+                    checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") == PackageManager.PERMISSION_GRANTED;
+                File baseDir;
+                if (hasLegacyWritePerm) {
+                    baseDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
+                    if (!baseDir.exists() && !baseDir.mkdirs()) {
+                        baseDir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
+                        baseDir.mkdirs();
+                    }
+                } else {
                     requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 102);
-                }
-                File baseDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
-                if (!baseDir.exists() && !baseDir.mkdirs()) {
                     baseDir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
                     baseDir.mkdirs();
                 }
@@ -1491,7 +1504,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.23";
+            return "8.3.24";
         }
 
         @JavascriptInterface
@@ -1501,7 +1514,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public boolean saveState(String json) {
-            boolean ok = MqttHelper.saveStoreRaw(MainActivity.this, json);
+            if (json == null) return false;
+            final long seq = saveStateSeq.incrementAndGet();
+            boolean ok;
+            synchronized (saveStateLock) {
+                if (seq < lastSavedStateSeq) {
+                    return true;
+                }
+                ok = MqttHelper.saveStoreRaw(MainActivity.this, json);
+                if (ok) {
+                    lastSavedStateSeq = seq;
+                }
+            }
             ioPool.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -1514,10 +1538,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         @JavascriptInterface
         public void saveStateAsync(final String json) {
             if (json == null) return;
+            final long seq = saveStateSeq.incrementAndGet();
             ioPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    MqttHelper.saveStoreRaw(MainActivity.this, json);
+                    synchronized (saveStateLock) {
+                        if (seq < lastSavedStateSeq) {
+                            return;
+                        }
+                        if (MqttHelper.saveStoreRaw(MainActivity.this, json)) {
+                            lastSavedStateSeq = seq;
+                        }
+                    }
                     PrinterAppWidget.updateAllWidgets(MainActivity.this);
                 }
             });

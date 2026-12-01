@@ -1393,6 +1393,9 @@ async def get_personalized_recommendations(
     q_explore_2 = unexp_t2["queries"][(rng_idx + 1) % len(unexp_t2["queries"])]
 
     # Launch 11 high-volume multi-engine query streams in parallel -> 300+ raw candidates, 200+ unique clean models!
+    async def _empty_stream() -> list[dict[str, Any]]:
+        return []
+
     (
         fy1_raw,
         fy2_raw,
@@ -1411,8 +1414,16 @@ async def get_personalized_recommendations(
         _cached_multi_engine_stream(q_fy_2, bambu_token, page=api_page, per_engine=16, include_extra_engines=False),
         _cached_multi_engine_stream(q_recent_1, bambu_token, page=api_page, per_engine=16, include_extra_engines=True),
         _cached_multi_engine_stream(q_recent_2, bambu_token, page=api_page, per_engine=16, include_extra_engines=False),
-        _cached_multi_engine_stream(q_quest_1, bambu_token, page=api_page, per_engine=16, include_extra_engines=False),
-        _cached_multi_engine_stream(q_quest_2, bambu_token, page=api_page, per_engine=14, include_extra_engines=False),
+        (
+            _cached_multi_engine_stream(q_quest_1, bambu_token, page=api_page, per_engine=16, include_extra_engines=False)
+            if gamification_enabled
+            else _empty_stream()
+        ),
+        (
+            _cached_multi_engine_stream(q_quest_2, bambu_token, page=api_page, per_engine=14, include_extra_engines=False)
+            if gamification_enabled
+            else _empty_stream()
+        ),
         _cached_multi_engine_stream(q_spool, bambu_token, page=api_page, per_engine=18, include_extra_engines=False),
         _cached_multi_engine_stream(q_time, bambu_token, page=api_page, per_engine=18, include_extra_engines=False),
         _cached_multi_engine_stream(q_mech, bambu_token, page=api_page, per_engine=18, include_extra_engines=True),
@@ -1553,7 +1564,7 @@ async def get_personalized_recommendations(
             f"👑 {'Wyzwanie' if is_pl else 'Challenge'}: {second_quest.get('title', 'Boss Print')[:42]}",
             "👑 Boss / Quest", int(second_quest.get("xp") or second_quest.get("xp_bonus") or 250), max_items=18
         )
-    )
+    ) if gamification_enabled else []
     max_g_spool = float(selected_spool["remaining_g"]) if selected_spool else 0.0
     lane_spools = _collect_lane(
         sp_raw, "spool_match", spool_lane_reason,

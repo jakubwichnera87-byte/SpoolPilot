@@ -255,30 +255,38 @@ public final class MqttHelper {
     }
 
     public static SSLSocket connectTlsWithSni(Context ctx, String host, int port, int timeoutMs) throws Exception {
-        boolean isLocalOrVpn = isDirectOverlayOrLanHost(host);
+        String cleanHost = host == null ? "" : host.trim();
+        if (cleanHost.isEmpty()) {
+            throw new UnknownHostException("Empty host");
+        }
+        boolean isLocalOrVpn = isDirectOverlayOrLanHost(cleanHost);
         // Printers on the LAN / Tailscale use self-signed certificates, so only they get the permissive factory.
         // Bambu Cloud (MQTT with the account token as password) has a publicly trusted certificate: validate the
         // chain AND the host name, otherwise anyone on a public Wi-Fi could intercept the cloud token.
         // Only known Bambu cloud hosts are validated, so a printer reached by a bare host name (e.g. "a1mini")
         // keeps working exactly as before.
-        String hl = host == null ? "" : host.trim().toLowerCase(Locale.ROOT);
+        String hl = cleanHost.toLowerCase(Locale.ROOT);
         boolean validate = !isLocalOrVpn && (hl.endsWith(".bambulab.com") || hl.endsWith(".bambulab.cn"));
         SSLSocketFactory factory = validate ? (SSLSocketFactory) SSLSocketFactory.getDefault() : buildPermissiveSslFactory();
-        String targetIp = host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$") ? host : resolveHostSmart(ctx, host, false);
+        boolean isIpLiteral = cleanHost.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$");
+        String targetIp = isIpLiteral ? cleanHost : resolveHostSmart(ctx, cleanHost, false);
         Network bestNet = isLocalOrVpn ? null : findBestValidatedInternetNetwork(ctx);
         Socket raw = null;
         SSLSocket ssl = null;
         try {
             raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
             raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
-            ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+            ssl = (SSLSocket) factory.createSocket(raw, cleanHost, port, true);
             ssl.setSoTimeout(40000);
             ssl.startHandshake();
-            if (validate && !javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
-                throw new javax.net.ssl.SSLPeerUnverifiedException("Certificate does not match host " + host);
+            if (validate && !javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(cleanHost, ssl.getSession())) {
+                throw new javax.net.ssl.SSLPeerUnverifiedException("Certificate does not match host " + cleanHost);
             }
             return ssl;
         } catch (Exception e) {
+            if (!isIpLiteral) {
+                DNS_CACHE.remove(hl);
+            }
             if (ssl != null) {
                 try { ssl.close(); } catch (Exception ignored) {}
             }
@@ -301,7 +309,7 @@ public final class MqttHelper {
         String bearerToken,
         boolean forceDoh
     ) throws Exception {
-        String host = url.getHost();
+        String host = url.getHost() == null ? "" : url.getHost().trim();
         int port = url.getPort() > 0 ? url.getPort() : 443;
         String resolvedIp = resolveHostSmart(ctx, host, forceDoh);
 
@@ -328,7 +336,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.23\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.24\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -400,6 +408,11 @@ public final class MqttHelper {
                 while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
             }
             return new HttpsRawResult(statusCode, new String(bos.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            if (!host.isEmpty() && !host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
+                DNS_CACHE.remove(host.toLowerCase(Locale.ROOT));
+            }
+            throw e;
         } finally {
             if (ssl != null) {
                 try { ssl.close(); } catch (Exception ignored) {}

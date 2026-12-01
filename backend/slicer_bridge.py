@@ -271,7 +271,7 @@ def _build_json_filament_preset(
     include_remaining_in_name: bool = True,
     user_id: str = "default",
 ) -> tuple[str, dict[str, Any], str]:
-    mat_raw = str(sp.get("material") or "PLA").upper().strip()
+    mat_raw = str(sp.get("material") or "PLA").upper().strip().replace("PET-G", "PETG")
     mat = _safe_filename_part(mat_raw)
     base_key = _safe_filename_part(mat.split("-")[0].strip().partition(" ")[0])
     m_def = (
@@ -289,7 +289,7 @@ def _build_json_filament_preset(
     preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}")[:110].rstrip(" ._-")
     preset_id = f"SP_FIL_{int(sp.get('id') or 0):04d}"
 
-    color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
+    color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
     cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
     density = get_material_density(mat)
     raw_flow = sp.get("flow_ratio")
@@ -474,7 +474,6 @@ def export_spools_to_creality_print(
             p_name, data, _ = _build_json_filament_preset(
                 sp, app_prefix="SpoolPilot", version_str=ver_str, include_remaining_in_name=include_remaining_in_name
             )
-            data["inherits"] = f"Generic {data['filament_type'][0]}"
             (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             written += 1
 
@@ -508,7 +507,7 @@ def export_spools_to_prusaslicer(
     written = 0
 
     for sp in active_spools:
-        mat_raw = str(sp.get("material") or "PLA").upper().strip()
+        mat_raw = str(sp.get("material") or "PLA").upper().strip().replace("PET-G", "PETG")
         mat = _safe_ini_part(_safe_filename_part(mat_raw))
         base_key = _safe_ini_part(_safe_filename_part(mat.split("-")[0].strip().partition(" ")[0]))
         m_def = (
@@ -523,7 +522,7 @@ def export_spools_to_prusaslicer(
         weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
         preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"))[:110].rstrip(" ._-")
 
-        color_hex = hex6(sp.get("rgba") or sp.get("color_hex") or "#CCCCCC")
+        color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
         cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
         density = get_material_density(mat)
 
@@ -624,11 +623,12 @@ def export_spools_to_all_slicers(
     counts_by_slicer: dict[str, int] = {}
     total_written = 0
 
-    if "bambu_studio" in targets and appdata_override is None:
+    if "bambu_studio" in targets:
         bs_res = export_spools_to_bambu_studio_presets(
             spools,
             bambu_uid=bambu_uid,
             include_grams_in_name=include_remaining_in_name,
+            appdata_override=(appdata_override / "BambuStudio") if appdata_override is not None else None,
             printer_spec=printer_spec,
         )
         results["bambu_studio"] = bs_res

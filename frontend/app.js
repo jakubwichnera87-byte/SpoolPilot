@@ -1202,7 +1202,8 @@ function renderPrinterLive(pr) {
       $("#live-progress-pct").textContent = `${pct}%`;
       progBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
       $("#live-layers").textContent = `${pr.current_layer || 0} / ${pr.total_layers || 0}`;
-      const finClock = fmtFinishClock(pr.active_print_filament?.finish_epoch, pr.remaining_minutes);
+      const effFinEpoch = pr.active_print_filament?.finish_epoch ?? state.dashboard?.active_print_filament?.finish_epoch ?? null;
+      const finClock = fmtFinishClock(effFinEpoch, pr.remaining_minutes);
       $("#live-eta").textContent = fmtEtaMinutes(pr.remaining_minutes) + (finClock ? ` • ${isPlLang() ? "koniec" : "ends"} ${finClock}` : "");
       $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
     }
@@ -1293,11 +1294,22 @@ function renderPrinterLive(pr) {
       if (isPrintingOrPaused && Number(fil.estimated_total_g || 0) > 0) {
         const ap = fil.is_approx_estimate ? "~" : "";
         const g0 = (v) => Math.round(Number(v || 0));
-        const before = g0(fil.spool_before_g ?? fil.remaining_now_g);
-        const live = g0(fil.spool_live_g ?? fil.remaining_now_g);
+        const estTotal = Number(fil.estimated_total_g || 0);
+        const beforeRaw = Number(fil.spool_before_g ?? fil.remaining_now_g ?? 0);
+        const before = g0(beforeRaw);
+        let liveRaw = Number(fil.spool_live_g ?? fil.remaining_now_g ?? beforeRaw);
+        let toUse = Number(fil.to_use_g || 0);
+        // Recompute live used/remaining grams on WebSocket "state" ticks where pr.active_print_filament is omitted
+        if (!pr.active_print_filament && estTotal > 0) {
+          const pctFrac = Math.max(0, Math.min(1, Number(pr.progress_pct || 0) / 100));
+          const prUsed = Number(pr.filament_used_g || 0);
+          const usedSoFar = prUsed > 0.05 ? Math.min(estTotal, prUsed) : estTotal * pctFrac;
+          liveRaw = Math.max(0, beforeRaw - usedSoFar);
+          toUse = Math.max(0, estTotal - usedSoFar);
+        }
+        const live = g0(liveRaw);
         const after = g0(fil.spool_after_g ?? fil.after_print_g);
-        const toUse = Number(fil.to_use_g || 0);
-        const srcTxt = fil.used_source === "printer"
+        const srcTxt = (Number(pr.filament_used_g || 0) > 0.05 || fil.used_source === "printer")
           ? (pl ? "z drukarki" : "from printer")
           : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
         const tip = pl
@@ -1305,8 +1317,8 @@ function renderPrinterLive(pr) {
           : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTxt}).`;
         spoolChip.title = tip;
         spoolChip.innerHTML = pl
-          ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${Number(fil.estimated_total_g).toFixed(1)} g)</span>`
-          : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${Number(fil.estimated_total_g).toFixed(1)} g total)</span>`;
+          ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${estTotal.toFixed(1)} g)</span>`
+          : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${estTotal.toFixed(1)} g total)</span>`;
         const ncc = fil.next_color_change; // shown in full in the colour-change box below the chip
         renderColorTimeline(spoolChip, ncc, Number(pr.remaining_minutes || 0), Number(pr.current_layer || 0));
         const shortG = Math.round(Number(fil.shortfall_g || 0));
@@ -1943,7 +1955,7 @@ function renderTopbarAndFleetPrinters(printersList, activeCfg) {
   const sel = $("#sel-active-printer");
   if (sel && document.activeElement !== sel) {
     if (!hasRealPrinters) {
-      sel.innerHTML = `<option value="add_new">${pl ? "🖨️ + Podłącz drukarkę…" : "🖨️ + Connect printer…"}</option>`;
+      sel.innerHTML = `<option value="" selected>${pl ? "🖨️ Brak drukarki…" : "🖨️ No printer…"}</option><option value="add_new">${pl ? "➕ Podłącz drukarkę…" : "➕ Connect printer…"}</option>`;
     } else {
       sel.innerHTML = list
         .map((p) => {
@@ -2027,6 +2039,9 @@ window.activatePrinterById = async (printerId) => {
     state.dashHeroPicks = [];
     state.recData = null;
     state.discoverData = null;
+    state.locallyClearedJobKey = null;
+    state.autoClearTriggeredFor = null;
+    state._shortfallWarnKey = null;
     await loadDashboard();
     const activeName = res?.printer?.name || state.dashboard?.printer_config?.name || `#${printerId}`;
     toast(_t("toast.printer_activated", { name: activeName }));
@@ -2042,6 +2057,9 @@ window.activatePrinterById = async (printerId) => {
     if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
   } catch (err) {
     toast(err.message, "error");
+    const sel = $("#sel-active-printer");
+    const curActId = state.dashboard?.printer_config?.id;
+    if (sel && curActId) sel.value = String(curActId);
   }
 };
 
@@ -2243,7 +2261,7 @@ function renderDashboard(data) {
   }
 
   renderFilamentShoppingListCard(data.filament_shopping_list, "spools-shopping-list-card");
-  if (!state._shopLoadedAt || Date.now() - state._shopLoadedAt > 20000) {
+  if ((!state._shopLoadedAt || Date.now() - state._shopLoadedAt > 20000) && document.activeElement?.id !== "shop-color-filter") {
     state._shopLoadedAt = Date.now();
     loadShoppingList();
   }
@@ -2597,6 +2615,7 @@ async function renderMyShoppingList() {
   const keep = {
     mat: $("#shop-add-material")?.value,
     color: $("#shop-add-color")?.value,
+    filter: $("#shop-color-filter")?.value || "",
     refill: $("#shop-add-refill")?.checked,
     qty: $("#shop-add-qty")?.value,
     open: card.querySelector("details.shop-add")?.open,
@@ -2636,6 +2655,10 @@ async function renderMyShoppingList() {
   if (keep.mat && [...$("#shop-add-material").options].some((o) => o.value === keep.mat)) {
     $("#shop-add-material").value = keep.mat;
     shopCatalogChanged("material");
+  }
+  if (keep.filter && $("#shop-color-filter")) {
+    $("#shop-color-filter").value = keep.filter;
+    shopRenderColorGrid();
   }
   if (keep.color && [...$("#shop-add-color").options].some((o) => o.value === keep.color)) {
     $("#shop-add-color").value = keep.color;
@@ -6722,7 +6745,7 @@ async function loadMaintenanceAndAnalytics() {
               <div class="muted-line"><strong>${fmtPln(o.price_charged_pln)}</strong> • <strong style="color:#4ade80">+${fmtPln(o.profit_pln)}</strong> • <strong>${esc(orderStatusLabel(o.status))}</strong></div>
             </div>
             <div class="btn-row">
-              ${o.status !== "rozliczone" ? `<button class="btn btn-primary btn-sm" onclick="markOrderPaid(${o.id})">${esc(_t("maint.mark_paid"))}</button>` : `<span class="slot-tag rfid">${esc(_t("maint.paid_badge"))}</span>`}
+              ${!["rozliczone", "paid"].includes(String(o.status || "").trim().toLowerCase()) ? `<button class="btn btn-primary btn-sm" onclick="markOrderPaid(${o.id})">${esc(_t("maint.mark_paid"))}</button>` : `<span class="slot-tag rfid">${esc(_t("maint.paid_badge"))}</span>`}
               <button class="btn btn-danger-ghost btn-sm" onclick="removeClientOrder(${o.id})">🗑️</button>
             </div>
           </div>`
@@ -7590,7 +7613,15 @@ function connectWebSocket() {
         handleLiveNotification(msg.notification);
         speakPolishTts(`${msg.notification.title}. ${msg.notification.body}`);
       }
-      else if (msg.type === "ai_guard_alert" && msg.alert) renderAiAndSmartPlug(msg.alert, state.dashboard?.smart_plug);
+      else if (msg.type === "ai_guard_alert" && msg.alert) {
+        if (state.dashboard) state.dashboard.ai_guard = msg.alert;
+        renderAiAndSmartPlug(msg.alert, state.dashboard?.smart_plug);
+      }
+      else if (msg.type === "ai_guard_update" && (msg.ai_guard || msg.alert)) {
+        const aiObj = msg.ai_guard || msg.alert;
+        if (state.dashboard) state.dashboard.ai_guard = aiObj;
+        renderAiAndSmartPlug(aiObj, state.dashboard?.smart_plug);
+      }
       else if (msg.type === "library_caught" && msg.items?.length) {
         toast(isPlLang() ? `📥 Przechwycono automatycznie model 3D z Pobranych: ${msg.items[0].title}!` : `📥 Auto-imported 3D model from Downloads: ${msg.items[0].title}!`);
         loadDashboard();
@@ -7599,9 +7630,6 @@ function connectWebSocket() {
       else if (msg.type === "refresh" || msg.type === "slots_updated") {
         state._shopLoadedAt = 0;
         loadDashboard();
-        if (document.activeElement?.id !== "shop-color-filter") {
-          loadShoppingList();
-        }
         if (state.activeTab === "prints") loadPrints();
         else if (state.activeTab === "studio") loadBambuStudioTab();
         else if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
@@ -9695,7 +9723,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.23";
+    const curVer = info?.current_version || "8.3.24";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

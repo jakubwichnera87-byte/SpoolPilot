@@ -127,8 +127,11 @@ def enrich_scanned_spool(
     material = str(raw.get("material") or "PLA").strip().upper() or "PLA"
     # Normalize common compound materials like "PLA+" or "PETG HF"
     subtype = str(raw.get("subtype") or "").strip()
-    for base in ("PETG", "PLA", "TPU", "ABS", "ASA", "PC", "PA", "PVA"):
+    for base in ("PCTG", "PETG", "PLA", "TPU", "ABS", "ASA", "PC", "PA", "PVA"):
         if material.startswith(base) and len(material) > len(base):
+            next_ch = material[len(base)]
+            if next_ch not in (" ", "-", "+", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
+                continue
             rest = material[len(base):].strip(" -")
             if rest and not subtype:
                 subtype = rest
@@ -204,8 +207,10 @@ def enrich_scanned_spool(
             tare_source = "generic_default"
 
     t_min_def, t_max_def, bed_def = MATERIAL_TEMP_DEFAULTS.get(material, (200, 225, 60))
-    noz_min = _safe_int(raw.get("nozzle_temp_min"), t_min_def) or t_min_def
-    noz_max = _safe_int(raw.get("nozzle_temp_max"), t_max_def) or t_max_def
+    noz_min = _safe_int(raw.get("nozzle_temp_min"), t_min_def)
+    noz_min = t_min_def if noz_min is None else noz_min
+    noz_max = _safe_int(raw.get("nozzle_temp_max"), t_max_def)
+    noz_max = t_max_def if noz_max is None else noz_max
     # Model output is untrusted: keep temperatures physically plausible (a misread "2100" must not become a preset).
     if not (150 <= noz_min <= 450):
         noz_min = t_min_def
@@ -213,7 +218,8 @@ def enrich_scanned_spool(
         noz_max = t_max_def
     if noz_max < noz_min:
         noz_min, noz_max = noz_max, noz_min
-    bed_temp = _safe_int(raw.get("bed_temp"), bed_def) or bed_def
+    raw_bed_i = _safe_int(raw.get("bed_temp"), bed_def)
+    bed_temp = bed_def if raw_bed_i is None else raw_bed_i
     if not (0 <= bed_temp <= 150):
         bed_temp = bed_def
 
@@ -222,7 +228,8 @@ def enrich_scanned_spool(
         diam = 1.75
 
     ean = re.sub(r"[^0-9]", "", str(raw.get("ean_barcode") or ""))
-    conf = _safe_float(raw.get("confidence"), 0.85) or 0.85
+    raw_conf = _safe_float(raw.get("confidence"), 0.85)
+    conf = 0.85 if raw_conf is None else raw_conf
     conf = round(max(0.0, min(1.0, conf)), 2)
 
     return {
@@ -315,7 +322,14 @@ async def scan_spool_label_with_gemini(
                 data = resp.json()
                 cands = data.get("candidates") or []
                 parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                text_out = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+                non_thought = [
+                    str(p.get("text") or "")
+                    for p in parts
+                    if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                ]
+                if not non_thought:
+                    non_thought = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
+                text_out = "".join(non_thought).strip()
                 parsed_raw = _parse_json_object(text_out)
                 if barcode_hint and not parsed_raw.get("ean_barcode"):
                     parsed_raw["ean_barcode"] = barcode_hint
