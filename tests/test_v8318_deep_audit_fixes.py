@@ -259,14 +259,16 @@ async def test_smart_plug_thermal_safety_and_disarm_after_success(tmp_path: Path
 
     monkeypatch.setattr(ctrl, "switch_power", _fail_switch)
 
+    import time
+
     # 1. Uninitialized/failed nozzle thermistor (0°C) with warm ambient bed (24°C) MUST NOT cut power!
-    ctrl._cooldown_reached_mono = 0.0
+    ctrl._cooldown_reached_mono = time.monotonic() - 70.0
     await ctrl.check_night_auto_off(_DummyHub(noz=0.0, bed=24.0))
     assert calls == []
     assert ctrl._auto_off_armed is True
 
     # 2. Valid cool temps (30°C / 28°C), but switch_power fails -> MUST remain armed for retry!
-    ctrl._cooldown_reached_mono = 0.0
+    ctrl._cooldown_reached_mono = time.monotonic() - 70.0
     await ctrl.check_night_auto_off(_DummyHub(noz=30.0, bed=28.0))
     assert calls == [False]
     assert ctrl._auto_off_armed is True
