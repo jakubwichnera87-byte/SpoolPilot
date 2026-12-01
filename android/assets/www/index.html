@@ -1661,7 +1661,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.17",
+      getAppVersion: () => "8.3.18",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3174,6 +3174,12 @@
             updateNetworkBadge();
             return r1;
           }
+          if (r1 && Number(r1.status) >= 400 && Number(r1.status) < 500 && Number(r1.status) !== 401) {
+            resetPcReachableBackoff();
+            lastActiveConnMode = "wifi_lan";
+            updateNetworkBadge();
+            return r1;
+          }
           __lastPcErrorDetail = `LAN ${lan} -> ${r1?.error || ("HTTP " + (r1?.status || 0))}`;
         } catch (e) {
           __lastPcErrorDetail = `LAN ${lan} -> ${e?.message || e}`;
@@ -3183,6 +3189,12 @@
         try {
           const r2 = await httpAsync(method, rem + path, bodyStr, pcAuth);
           if (r2 && r2.ok) {
+            resetPcReachableBackoff();
+            lastActiveConnMode = "tailscale";
+            updateNetworkBadge();
+            return r2;
+          }
+          if (r2 && Number(r2.status) >= 400 && Number(r2.status) < 500 && Number(r2.status) !== 401) {
             resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
             updateNetworkBadge();
@@ -3539,23 +3551,25 @@
       store.settings = hasPendingSettingsPatch
         ? { ...incSt, ...localCustomSettings, ...prevSt }
         : { ...localCustomSettings, ...incSt };
-      const syncedLowSpool = incSt.low_spool_threshold_g !== undefined
-        ? Number(incSt.low_spool_threshold_g)
-        : (incSt.low_spool_grams !== undefined
-          ? Number(incSt.low_spool_grams)
-          : Number(localCustomSettings.low_spool_threshold_g ?? 150));
-      if (Number.isFinite(syncedLowSpool) && syncedLowSpool > 0) {
-        store.settings.low_spool_threshold_g = syncedLowSpool;
-        store.settings.low_spool_grams = syncedLowSpool;
-      }
-      const syncedNightRate = incSt.energy_night_rate_kwh !== undefined
-        ? Number(incSt.energy_night_rate_kwh)
-        : (incSt.night_energy_cost_per_kwh !== undefined
-          ? Number(incSt.night_energy_cost_per_kwh)
-          : Number(localCustomSettings.energy_night_rate_kwh ?? 0.72));
-      if (Number.isFinite(syncedNightRate) && syncedNightRate >= 0) {
-        store.settings.energy_night_rate_kwh = syncedNightRate;
-        store.settings.night_energy_cost_per_kwh = syncedNightRate;
+      if (!hasPendingSettingsPatch) {
+        const syncedLowSpool = incSt.low_spool_threshold_g !== undefined
+          ? Number(incSt.low_spool_threshold_g)
+          : (incSt.low_spool_grams !== undefined
+            ? Number(incSt.low_spool_grams)
+            : Number(localCustomSettings.low_spool_threshold_g ?? 150));
+        if (Number.isFinite(syncedLowSpool) && syncedLowSpool > 0) {
+          store.settings.low_spool_threshold_g = syncedLowSpool;
+          store.settings.low_spool_grams = syncedLowSpool;
+        }
+        const syncedNightRate = incSt.energy_night_rate_kwh !== undefined
+          ? Number(incSt.energy_night_rate_kwh)
+          : (incSt.night_energy_cost_per_kwh !== undefined
+            ? Number(incSt.night_energy_cost_per_kwh)
+            : Number(localCustomSettings.energy_night_rate_kwh ?? 0.72));
+        if (Number.isFinite(syncedNightRate) && syncedNightRate >= 0) {
+          store.settings.energy_night_rate_kwh = syncedNightRate;
+          store.settings.night_energy_cost_per_kwh = syncedNightRate;
+        }
       }
       if (store.settings.gamification_enabled === undefined || store.settings.gamification_enabled === null) {
         store.settings.gamification_enabled = true;
@@ -3576,8 +3590,9 @@
       const curIdx = store.printers_list.findIndex(x => String(x.id) === String(store.printer.id));
       if (curIdx >= 0) store.printers_list[curIdx].slots = store.slots;
 
+      const flushedOk = await flushPendingOpsToPc(true);
       const pcRes = await callPcIfReachable("POST", `/api/printers/${encodeURIComponent(id)}/activate`, {}, { force: true });
-      if (pcRes.ok) {
+      if (pcRes.ok && (flushedOk || !(store.pending_ops || []).length)) {
         const bRes = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: true });
         if (bRes.ok) {
           try { mergeBundleIntoStore(JSON.parse(bRes.body || "{}"), { fromPc: true }); } catch (_) {}
@@ -3967,7 +3982,7 @@
         ? (pl ? "Wstrzymać bieżący wydruk?" : "Pause the current print?")
         : (pl ? "Wznowić wstrzymany wydruk?" : "Resume the paused print?");
       if (!confirm(msg)) return;
-      const r = await callPcIfReachable("POST", `/api/printer/${action}`, {}, { force: true });
+      const r = await callPcIfReachable("POST", "/api/printer/action", { action }, { force: true });
       if (r && r.ok) {
         vibrateIfEnabled();
         Bridge.notifyUser && Bridge.notifyUser("🖨️ SpoolPilot", action === "pause" ? (pl ? "⏸ Wysłano pauzę" : "⏸ Pause sent") : (pl ? "▶ Wysłano wznowienie" : "▶ Resume sent"));
@@ -4022,7 +4037,7 @@
     async function toggleMobPlugPowerNow(turnOn) {
       const pl = isMobPl();
       if (!turnOn && !confirm(pl ? "Wyłączyć zasilanie na gniazdku Smart Plug?" : "Cut power on the Smart Plug now?")) return;
-      const rPc = await callPcIfReachable("POST", "/api/smart-plug/switch", { on: Boolean(turnOn) }, { force: true });
+      const rPc = await callPcIfReachable("POST", "/api/smart-plug/power", { on: Boolean(turnOn) }, { force: true });
       if (rPc && rPc.ok) {
         pcExtrasState.plugOn = Boolean(turnOn);
         vibrateIfEnabled();
@@ -4114,12 +4129,12 @@
         ? (store.ai_guard?.enabled !== false && String(store.settings.ai_guard_enabled ?? "1") !== "0")
         : Boolean(store.settings[key]);
       const next = !cur;
-      const r = await callPcIfReachable("PUT", "/api/settings", { [key]: next ? "1" : "0" }, { force: true });
+      const r = await callPcIfReachable("PATCH", "/api/settings", { [key]: next }, { force: true });
       if (!r || !r.ok) {
         alert(pl ? "Zmiana ustawień AI Guard wymaga połączenia z domowym PC." : "Changing AI Guard settings requires connection to your home PC.");
         return;
       }
-      store.settings[key] = next ? "1" : "0";
+      store.settings[key] = next;
       if (key === "ai_guard_enabled" && store.ai_guard) store.ai_guard.enabled = next;
       persist();
       updateMobAiControlButtons();
@@ -4286,11 +4301,12 @@
         if (store.cloud?.token) syncBambuCloudNow(false, false);
         return;
       }
+      const flushedOk = await flushPendingOpsToPc(true);
       const r = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: true });
       if (r && r.ok && r.body) {
         try {
           const b = JSON.parse(r.body);
-          if (b && typeof b === "object") {
+          if (b && typeof b === "object" && (flushedOk || !(store.pending_ops || []).length)) {
             mergeBundleIntoStore(b, { fromPc: true });
             persist(true);
             renderAll();
@@ -5147,7 +5163,10 @@
       if (r && r.ok) {
         try {
           const d = JSON.parse(r.body || "{}");
-          store.shopping_items = Array.isArray(d.items) ? d.items : [];
+          const pendingAfter = (store.pending_ops || []).some(op => op && String(op.kind || "").startsWith("shop_"));
+          if (!pendingAfter) {
+            store.shopping_items = Array.isArray(d.items) ? d.items : [];
+          }
           store.shopping_suggestions = Array.isArray(d.suggestions) ? d.suggestions : null;
           persist();
           renderMobMyShopping();
@@ -5282,7 +5301,7 @@
         if (targetId < 0) {
           // Try flushing right away in case the user is back on Wi-Fi!
           await mobShopRefresh(true);
-          const refreshed = (store.shopping_items || []).find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase() && Number(x.id) > 0);
+          const refreshed = (store.shopping_items || []).find(x => !x.bought && Boolean(x.is_refill) === Boolean(it.is_refill) && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase() && Number(x.id) > 0);
           if (refreshed) targetId = Number(refreshed.id);
         }
         if (targetId > 0) {
@@ -7457,6 +7476,8 @@
       s.smart_plug_enabled = Boolean(s.smart_plug_ip);
       const updChEl = document.getElementById("st-update-channel");
       if (updChEl) s.update_channel = updChEl.value === "alpha" ? "alpha" : "stable";
+      const prefSlEl = document.getElementById("st-pref-slicer");
+      if (prefSlEl) s.preferred_slicer = prefSlEl.value || "auto";
 
       document.getElementById("q-kg").value = s.default_cost_per_kg;
       applyMobGamifVisibility();
@@ -7483,11 +7504,14 @@
         smart_plug_enabled: s.smart_plug_enabled,
         smart_plug_type: s.smart_plug_type,
         smart_plug_ip: s.smart_plug_ip,
+        preferred_slicer: s.preferred_slicer || "auto",
         update_channel: s.update_channel || "stable"
       };
       const existingStOp = (store.pending_ops || []).find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object");
       if (existingStOp) {
-        Object.assign(existingStOp._payload, stPatchPayload);
+        existingStOp._payload = Object.assign({}, existingStOp._payload, stPatchPayload);
+        existingStOp.op_id = makeMobOpId();
+        existingStOp.ts = new Date().toISOString();
         persist();
         flushPendingOpsToPc(true);
       } else {
@@ -11075,6 +11099,10 @@
 
           if (nextState === "RUNNING" || nextState === "PREPARE") {
             plateClearedByUser = false;
+            if (!["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition)) {
+              // Brand-new print started while PC may be off: clear stale active_print_filament from previous job
+              store.active_print_filament = null;
+            }
           }
 
           // Transition from RUNNING / PREPARE / PAUSE -> FINISH!
@@ -11089,7 +11117,6 @@
             if (finishSyncTimer) clearTimeout(finishSyncTimer);
             finishSyncTimer = setTimeout(() => {
               syncBambuCloudNow(false, false);
-              pullSilentBundleFromPc();
             }, 6000);
           }
           prevStateForTransition = nextState;
@@ -11110,11 +11137,12 @@
         }
 
         // Local phone Smart Plug Auto-Off (Shelly / Tasmota direct over Wi-Fi when PC is off!)
+        // Hardware safety: require valid nozzle telemetry (> 5°C) before cutting power!
         if (
           store.local_plug_auto_off
           && live.state === "FINISH"
           && live.bed > 1 && live.bed <= coolLim
-          && (live.noz <= 0 || live.noz < Number(store.settings?.smart_plug_off_nozzle_c || 50))
+          && live.noz > 5 && live.noz < Number(store.settings?.smart_plug_off_nozzle_c || 50)
         ) {
           store.local_plug_auto_off = false;
           pcExtrasState.autoOffArmed = false;
@@ -11170,7 +11198,17 @@
       return slots.find(x => Number(x.ams_id) === amsId && Number(x.slot_id) === slotId) || null;
     }
 
+    let _cloudSyncPromise = null;
+
     async function syncBambuCloudNow(full = false, manualClick = false) {
+      if (_cloudSyncPromise) return _cloudSyncPromise;
+      _cloudSyncPromise = _syncBambuCloudNowImpl(full, manualClick).finally(() => {
+        _cloudSyncPromise = null;
+      });
+      return _cloudSyncPromise;
+    }
+
+    async function _syncBambuCloudNowImpl(full = false, manualClick = false) {
       const pl = isMobPl();
       if (!store.cloud?.token) {
         const allFlushed = await flushPendingOpsToPc(manualClick);
@@ -11222,34 +11260,73 @@
       const rawHits = (JSON.parse(raw.body || "{}")).hits || [];
       if (rawHits[0]?.cover) { live.cover = rawHits[0].cover; renderLive(); }
       let baseline = Number(store.cloud.baseline_task_id || 0);
-      const effSlots = getEffectiveSlots();
+      // Safety baseline initialization (mirrors backend/bambu_cloud.py): on first standalone login with baseline === 0,
+      // set baseline to newest existing task so historical prints NEVER wipe user spools to 0 g!
+      const isBaselineInit = baseline <= 0 && rawHits.length > 0;
+      if (isBaselineInit) {
+        const maxTid = rawHits.reduce((mx, x) => Math.max(mx, Number(x?.id || 0)), 0);
+        if (maxTid > 0) {
+          baseline = maxTid;
+          store.cloud.baseline_task_id = String(maxTid);
+        }
+      }
+      const deletedTaskSet = new Set((store.deleted_cloud_task_ids || []).map(x => String(x)));
+      const activeSerial = String(store.printer?.serial_number || "").trim().toUpperCase();
+      const printersBySerial = new Map();
+      (store.printers_list || []).forEach(p => {
+        const sn = String(p?.serial_number || "").trim().toUpperCase();
+        if (sn) printersBySerial.set(sn, p);
+      });
+      const defaultEffSlots = getEffectiveSlots();
       const deductedSpoolsMap = new Map();
 
       rawHits.slice().reverse().forEach(h => {
         const tid = Number(h.id || 0);
         if (!tid || (h.status !== 2 && h.status !== 3)) return;
-        if (!full && tid <= baseline) return;
+        if (deletedTaskSet.has(String(tid))) return;
+        if (!full && !isBaselineInit && tid <= baseline) return;
+        if (isBaselineInit && !full) return;
         if ((store.prints || []).some(p => String(p.cloud_task_id) === String(tid) || String(p.subtask_id) === String(tid))) return;
+
+        // Multi-printer deviceId guard: match task to its own printer's slots/mounted spool instead of active printer
+        const taskDevId = String(h.deviceId || "").trim().toUpperCase();
+        let taskPrinter = store.printer;
+        let effSlots = defaultEffSlots;
+        if (taskDevId && activeSerial && taskDevId !== activeSerial) {
+          const matchedP = printersBySerial.get(taskDevId);
+          if (!matchedP) return;
+          taskPrinter = matchedP;
+          effSlots = Array.isArray(matchedP.slots) && matchedP.slots.length ? matchedP.slots : [];
+        }
+
         const details = h.amsDetailMapping || [];
         const plannedG = Number((details.reduce((a, b) => a + Number(b.weight || 0), 0) || Number(h.weight || 0)).toFixed(2));
         const isCancelled = h.status === 3;
         const grams = isCancelled ? 0 : plannedG;
         const breakdown = [];
-        if (tid > baseline && !isCancelled) {
+        let taskDeductedAny = false;
+        const shouldDeductNow = !isBaselineInit && tid > baseline && !isCancelled;
+
+        if (shouldDeductNow) {
           if (details.length > 0) {
             details.forEach(d => {
               const w = Number(d.weight || 0);
               if (w <= 0) return;
               const sl = resolveCloudAmsSlot(d, effSlots);
-              const sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
+              let sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
+              const rawAms = Number(d.amsId ?? d.ams ?? -1);
+              if (!sp && (rawAms === 254 || rawAms === 255) && taskPrinter?.mounted_spool_id) {
+                sp = (store.spools || []).find(x => Number(x.id) === Number(taskPrinter.mounted_spool_id) && !x.archived) || null;
+              }
               if (sp) {
                 sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
                 const lw = Math.max(50, Number(sp.label_weight || 1000));
                 sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
                 sp.remaining_grams = sp.remaining_g;
                 deductedSpoolsMap.set(Number(sp.id), sp);
+                taskDeductedAny = true;
                 breakdown.push({
-                  ams_id: sl.ams_id, slot_id: sl.slot_id, slot_label: formatSlotDisplayTitle(sl),
+                  ams_id: sl ? sl.ams_id : 255, slot_id: sl ? sl.slot_id : 0, slot_label: sl ? formatSlotDisplayTitle(sl) : "External / Mounted Spool",
                   grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)), filament_type: sp.material, color: sp.hex,
                   spool_id: sp.id, spool_name: `${sp.brand} ${sp.material} ${sp.color_name}`,
                   cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
@@ -11257,10 +11334,10 @@
               }
             });
           } else if (grams > 0) {
-            // External Non-AMS Fallback: deduct from active mounted_spool_id (or external slot 255/0)!
+            // External Non-AMS Fallback: deduct from matched printer's mounted_spool_id (or external slot 255/0)!
             let extSp = null;
-            if (store.printer?.mounted_spool_id) {
-              extSp = (store.spools || []).find(x => Number(x.id) === Number(store.printer.mounted_spool_id) && !x.archived);
+            if (taskPrinter?.mounted_spool_id) {
+              extSp = (store.spools || []).find(x => Number(x.id) === Number(taskPrinter.mounted_spool_id) && !x.archived);
             }
             if (!extSp) {
               const extSl = effSlots.find(sl => Number(sl.ams_id) === 255 && sl.spool_id) || effSlots.find(sl => sl.spool_id);
@@ -11272,6 +11349,7 @@
               extSp.remaining_g = Number(Math.max(0, lw - extSp.weight_used).toFixed(1));
               extSp.remaining_grams = extSp.remaining_g;
               deductedSpoolsMap.set(Number(extSp.id), extSp);
+              taskDeductedAny = true;
               breakdown.push({
                 ams_id: 255, slot_id: 0, slot_label: "External / Mounted Spool",
                 grams: grams, planned_grams: plannedG, filament_type: extSp.material, color: extSp.hex,
@@ -11320,7 +11398,7 @@
           source: "cloud",
           filament_grams: Number(grams.toFixed(2)),
           planned_grams: plannedG,
-          grams_deducted: !isCancelled,
+          grams_deducted: isCancelled ? false : (shouldDeductNow ? taskDeductedAny : true),
           duration_seconds: Number(h.costTime || 0),
           cost_pln: finalCostPln,
           slot_breakdown: breakdown,
@@ -11385,7 +11463,10 @@
       document.getElementById("qr-scan-modal")?.classList.add("hidden");
     }
 
+    let qrCameraGen = 0;
+
     function stopLiveQrCamera() {
+      qrCameraGen += 1;
       if (qrScanTimer) { clearInterval(qrScanTimer); qrScanTimer = null; }
       if (qrVideoStream) {
         try { qrVideoStream.getTracks().forEach(t => t.stop()); } catch (_) {}
@@ -11397,6 +11478,7 @@
 
     async function startLiveQrCamera() {
       stopLiveQrCamera();
+      const myGen = qrCameraGen;
       const pl = isMobPl();
       const statusEl = document.getElementById("qr-scan-status");
       const vid = document.getElementById("qr-video");
@@ -11405,12 +11487,22 @@
         return;
       }
       try {
-        qrVideoStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false
         });
+        const modalHidden = document.getElementById("qr-scan-modal")?.classList.contains("hidden");
+        if (myGen !== qrCameraGen || modalHidden) {
+          try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+          return;
+        }
+        qrVideoStream = stream;
         vid.srcObject = qrVideoStream;
         await vid.play().catch(() => {});
+        if (myGen !== qrCameraGen) {
+          stopLiveQrCamera();
+          return;
+        }
         const hasDetector = typeof window.BarcodeDetector === "function";
         if (statusEl) {
           statusEl.textContent = hasDetector
@@ -11492,7 +11584,9 @@
         if (mHost && !store.lan_base_url) {
           store.lan_base_url = mHost[1];
           persist();
-          pullSilentBundleFromPc();
+        }
+        if (!(store.spools || []).some(sp => Number(sp.id) === sid)) {
+          try { await pullSilentBundleFromPc(true); } catch (_) {}
         }
         vibrateIfEnabled();
         mobTab("spools");
@@ -11757,7 +11851,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.17";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.18";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -11804,9 +11898,13 @@
       for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] > b[i]; }
       return false;
     }
-    function extractAlphaSha(body) {
-      const m = String(body || "").match(/Build SHA:\s*`?([0-9a-fA-F]{7,40})`?/i);
-      return m ? m[1].slice(0, 7).toLowerCase() : "";
+    function extractAlphaSha(body, rawRelease) {
+      const m = String(body || "").match(/Build\s+SHA[*:\s`]+([0-9a-fA-F]{7,40})\b/i);
+      if (m) return m[1].slice(0, 7).toLowerCase();
+      const target = String(rawRelease?.target_commitish || "").trim();
+      if (/^[0-9a-fA-F]{7,40}$/.test(target)) return target.slice(0, 7).toLowerCase();
+      const nameM = String(rawRelease?.name || "").match(/\(([0-9a-fA-F]{7,40})\)/);
+      return nameM ? nameM[1].slice(0, 7).toLowerCase() : "";
     }
     async function checkMobileAppUpdates(manual = false) {
       const pl = isMobPl();
@@ -11816,8 +11914,12 @@
         let info = null;
         const pcRes = await callPcIfReachable("GET", `/api/updater/check?channel=${encodeURIComponent(ch)}&force=${manual ? "true" : "false"}`, null, { force: manual });
         if (pcRes && pcRes.ok) {
-          info = JSON.parse(pcRes.body || "{}");
-        } else {
+          const pcInfo = JSON.parse(pcRes.body || "{}");
+          if (pcInfo && !pcInfo.skipped) {
+            info = pcInfo;
+          }
+        }
+        if (!info) {
           const ghUrl = ch === "alpha"
             ? "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/tags/alpha-latest"
             : "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/latest";
@@ -11829,7 +11931,7 @@
             const apkAsset = (ch === "alpha"
               ? assets.find(a => String(a.name || "").toLowerCase() === "spoolpilot-alpha.apk")
               : null) || assets.find(a => String(a.name || "").toLowerCase().endsWith(".apk"));
-            const remoteSha = extractAlphaSha(raw.body || "");
+            const remoteSha = extractAlphaSha(raw.body || "", raw);
             const pubAt = String(raw.published_at || "");
             info = {
               ok: true,
@@ -11853,18 +11955,19 @@
         const hasApkAsset = Boolean(info?.assets?.android_apk?.url);
         let mobSwitchToStable = false;
         let canOffer = false;
-        if (info && info.ok !== false) {
+        if (info && info.ok !== false && !info.skipped) {
           if (isAlphaOffer) {
             const seenPub = localStorage.getItem("sp_mob_alpha_seen_pub") || "";
             const pubAt = String(info.published_at || "");
-            canOffer = hasApkAsset && (
+            const sameSha = Boolean(remoteSha && ownSha && remoteSha === ownSha);
+            canOffer = hasApkAsset && !sameSha && (
               ownBuildCh !== "alpha" ||
               (remoteSha && ownSha && remoteSha !== ownSha) ||
               (!ownSha && pubAt && pubAt !== seenPub)
             );
           } else {
             mobSwitchToStable = (ownBuildCh === "alpha");
-            canOffer = mobSwitchToStable || isMobVersionNewer(info.latest_version, MOB_APP_VERSION);
+            canOffer = (mobSwitchToStable || isMobVersionNewer(info.latest_version, MOB_APP_VERSION)) && (hasApkAsset || Boolean(info.release_url || info.html_url));
           }
         }
         if (canOffer) {
@@ -11933,6 +12036,9 @@
       else if (stage === "verifying") say(pl ? "🔐 Sprawdzam podpis…" : "🔐 Checking signature…");
       else if (stage === "need_permission") {
         say(pl ? "Zezwól SpoolPilot na instalowanie aplikacji i wróć — instalacja ruszy sama." : "Allow SpoolPilot to install apps and come back — the install starts by itself.");
+      } else if (stage === "permission_denied") {
+        if (btn) btn.disabled = false;
+        say(pl ? "⚠️ Brak zgody na instalację z tego źródła — kliknij ponownie, aby spróbować." : "⚠️ Install permission not granted — tap again to retry.");
       } else if (stage === "installing") {
         say(pl ? "📦 Potwierdź „Aktualizuj” w oknie Androida. Dane zostają." : "📦 Confirm \"Update\" in the Android dialog. Your data stays.");
         if (btn) btn.disabled = false;

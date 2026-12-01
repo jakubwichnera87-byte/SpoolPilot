@@ -39,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.17"
+APP_VERSION = "8.3.18"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -232,7 +232,10 @@ class WindowsTaskbarProgress:
         if not self._ensure_com():
             return
         try:
-            hwnd = ctypes.windll.user32.FindWindowW(None, self.window_title)
+            find_win = ctypes.windll.user32.FindWindowW
+            find_win.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+            find_win.restype = wintypes.HWND
+            hwnd = find_win(None, self.window_title)
             if not hwnd:
                 return
             st = (state or "IDLE").upper()
@@ -396,7 +399,24 @@ class DesktopController:
     def ensure_backend_running(self) -> None:
         if is_port_open(PORT):
             run_title, run_ver = inspect_running_backend(PORT)
-            if run_title == "SpoolPilot" and run_ver == APP_VERSION:
+            same_build = run_title == "SpoolPilot" and run_ver == APP_VERSION
+            if same_build:
+                try:
+                    from backend.updater import get_installed_build_info
+
+                    own_bi = get_installed_build_info(APP_VERSION)
+                    r_st = httpx.get(f"http://127.0.0.1:{PORT}/api/updater/status", timeout=1.5)
+                    if r_st.status_code == 200:
+                        st_j = r_st.json() or {}
+                        run_ch = str(st_j.get("installed_channel") or "").strip().lower()
+                        run_sha = str(st_j.get("installed_sha") or "").strip().lower()[:7]
+                        own_ch = str(own_bi.get("channel") or "").strip().lower()
+                        own_sha = str(own_bi.get("commit_sha") or "").strip().lower()[:7]
+                        if (run_ch and own_ch and run_ch != own_ch) or (run_sha and own_sha and run_sha != own_sha):
+                            same_build = False
+                except Exception:
+                    pass
+            if same_build:
                 logging.info("Matching SpoolPilot v%s backend already running on port %d — attaching UI.", APP_VERSION, PORT)
                 return
             logging.warning(
@@ -521,7 +541,7 @@ class DesktopController:
                     eta = int(pr.get("remaining_minutes") or 0)
                     taskbar.update(st, pct)
                     if self.tray is not None and self.base_icon is not None:
-                        icon_sig = (st, pct if st in ("RUNNING", "PREPARE", "PAUSE") else 0, bed > 36.0)
+                        icon_sig = (st, pct if st in ("RUNNING", "PREPARE", "PAUSE") else 0, int(round(bed)) if bed > 36.0 else 0)
                         if getattr(self, "_last_tray_icon_sig", None) != icon_sig:
                             self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed)
                             self._last_tray_icon_sig = icon_sig
@@ -565,6 +585,8 @@ class DesktopController:
         return "en"
 
     def start_tray(self) -> None:
+        if pystray is None:
+            return
         self.base_icon = self.load_tray_image()
         is_pl = self._detect_saved_lang() == "pl"
         menu = pystray.Menu(

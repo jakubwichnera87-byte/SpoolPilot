@@ -864,18 +864,50 @@ async def sync_cloud_tasks(
                 )
                 existing = await cur.fetchone()
 
-                # 2. Fuzzy match against LAN-recorded print within +-15 minutes (excluding active 'printing' rows)
+                # Race guard: if LAN finalizer is actively finalizing/printing this job, defer Cloud sync until next tick
+                # so we never double-deduct or clobber LAN Skip Object / AMS backup split-spool accounting!
+                if existing is not None and str(existing["status"] or "") in ("printing", "finalizing"):
+                    logger.debug("Deferring cloud task %s while LAN print #%s is %s", tid_str, existing["id"], existing["status"])
+                    continue
+
+                if existing is None:
+                    if task_printer_id is not None:
+                        cur_act = await conn.execute(
+                            "SELECT id, status, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
+                            (task_printer_id,),
+                        )
+                    else:
+                        cur_act = await conn.execute(
+                            "SELECT id, status, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing')"
+                        )
+                    act_rows = await cur_act.fetchall()
+                    dt_cloud_check = _parse_iso(start_str) if start_str else None
+                    should_defer = False
+                    for ar in act_rows:
+                        if str(ar["status"] or "") == "finalizing":
+                            should_defer = True
+                            break
+                        if dt_cloud_check is not None:
+                            dt_ar = _parse_iso(ar["started_at"] or ar["created_at"])
+                            if dt_ar is not None and abs((dt_cloud_check - dt_ar).total_seconds()) <= 900:
+                                should_defer = True
+                                break
+                    if should_defer:
+                        logger.debug("Deferring cloud task %s while printer %s has an active printing/finalizing LAN row", tid_str, task_printer_id)
+                        continue
+
+                # 2. Fuzzy match against LAN-recorded print within +-15 minutes (excluding active 'printing'/'finalizing' rows)
                 if existing is None and start_str:
                     dt_cloud = _parse_iso(start_str)
                     if dt_cloud is not None:
                         if task_printer_id is not None:
                             cur = await conn.execute(
-                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') != 'printing' AND (printer_id = ? OR printer_id IS NULL)",
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') NOT IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
                                 (task_printer_id,),
                             )
                         else:
                             cur = await conn.execute(
-                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') != 'printing'"
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') NOT IN ('printing', 'finalizing')"
                             )
                         cand_rows = await cur.fetchall()
                         wanted_norm = _norm_title(title)
@@ -1118,7 +1150,15 @@ async def sync_cloud_tasks(
                 )
                 e_kwh = round((cost_time / 3600.0) * (task_avg_watts / 1000.0), 3) if cost_time > 0 else 0.0
                 e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
-                mark_deducted_flag = 0 if is_cancelled_cloud else 1
+                has_mapped_deduction = any(
+                    b.get("spool_id") and float(b.get("grams") or 0.0) > 0.0 for b in breakdown
+                )
+                if is_cancelled_cloud:
+                    mark_deducted_flag = 0
+                elif effective_deduct and breakdown and not has_mapped_deduction:
+                    mark_deducted_flag = 0
+                else:
+                    mark_deducted_flag = 1
 
                 if existing is not None:
                     print_id = existing["id"]

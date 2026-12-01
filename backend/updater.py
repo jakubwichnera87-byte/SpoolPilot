@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -97,8 +97,17 @@ def get_installed_build_info(current_version: str, base_dir: Path | None = None)
             if cand.is_file():
                 raw = json.loads(cand.read_text(encoding="utf-8-sig"))
                 if isinstance(raw, dict):
+                    raw_ver = str(raw.get("version") or "").strip()
+                    if raw_ver and current_version and parse_semver(raw_ver) != parse_semver(current_version):
+                        logger.debug(
+                            "Ignoring stale build_info.json at %s (version=%s != current=%s)",
+                            cand,
+                            raw_ver,
+                            current_version,
+                        )
+                        continue
                     return {
-                        "version": str(raw.get("version") or current_version).strip(),
+                        "version": raw_ver or str(current_version).strip(),
                         "channel": normalize_channel(raw.get("channel")),
                         "commit_sha": str(raw.get("commit_sha") or raw.get("build_sha") or "").strip().lower()[:12],
                         "built_at": str(raw.get("built_at") or "").strip(),
@@ -281,20 +290,24 @@ def _compute_channel_update_flags(
         return is_newer_version(latest_ver, current_version), False
 
     # Alpha channel comparison:
-    if inst_ch != "alpha":
-        return True, False
     if build_sha and installed_sha:
         a = build_sha.lower()
         b = installed_sha.lower()
         cmp_len = min(len(a), len(b), 12)
-        if cmp_len >= 7:
-            return (a[:cmp_len] != b[:cmp_len]), False
-        return (a != b), False
+        if cmp_len >= 7 and a[:cmp_len] == b[:cmp_len]:
+            return False, False
+        if cmp_len < 7 and a == b:
+            return False, False
+    if inst_ch != "alpha":
+        return True, False
+    if build_sha and installed_sha:
+        return True, False
     if published_at and installed_built_at:
         pub_dt = _parse_iso_dt(published_at)
         inst_dt = _parse_iso_dt(installed_built_at)
         if pub_dt is not None and inst_dt is not None:
-            return (pub_dt > inst_dt), False
+            # Allow 30-min CI build-to-publish delay so a fresh install never immediately reports an update
+            return ((pub_dt - inst_dt) > timedelta(minutes=30)), False
         return (published_at > installed_built_at), False
     return bool(build_sha or published_at), False
 
@@ -601,13 +614,17 @@ def create_pre_update_zip_backup() -> Path:
     try:
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             if db_file.is_file() and db_file.stat().st_size > 0:
-                src_conn = sqlite3.connect(str(db_file), timeout=15.0)
-                dst_conn = sqlite3.connect(str(snap_tmp), timeout=15.0)
+                src_conn = None
+                dst_conn = None
                 try:
+                    src_conn = sqlite3.connect(str(db_file), timeout=15.0)
+                    dst_conn = sqlite3.connect(str(snap_tmp), timeout=15.0)
                     src_conn.backup(dst_conn)
                 finally:
-                    dst_conn.close()
-                    src_conn.close()
+                    if dst_conn is not None:
+                        dst_conn.close()
+                    if src_conn is not None:
+                        src_conn.close()
                 zf.write(snap_tmp, arcname="bambuspool.db")
             else:
                 zf.writestr("EMPTY_DB_MARKER.txt", "Created pre-update safety archive before first DB write.")
@@ -710,6 +727,18 @@ def _launch_detached_installer(launch_cmd: list[str]) -> None:
         subprocess.Popen(launch_cmd, close_fds=True, start_new_session=True)
 
 
+_install_locks: dict[int, asyncio.Lock] = {}
+
+
+def _get_install_lock() -> asyncio.Lock:
+    lid = id(asyncio.get_running_loop())
+    lock = _install_locks.get(lid)
+    if lock is None:
+        lock = asyncio.Lock()
+        _install_locks[lid] = lock
+    return lock
+
+
 async def install_windows_update(
     current_version: str,
     printer_gcode_state: str = "IDLE",
@@ -719,12 +748,42 @@ async def install_windows_update(
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Safely back up DB, download SpoolPilot_Setup_*.exe from allowlisted GitHub, and launch silent Inno upgrade."""
+    lock = _get_install_lock()
+    if lock.locked():
+        return {"ok": False, "error": "An update installation is already in progress."}
+    async with lock:
+        return await _install_windows_update_locked(
+            current_version=current_version,
+            printer_gcode_state=printer_gcode_state,
+            force_download_url=force_download_url,
+            dry_run=dry_run,
+            channel=channel,
+            http_client=http_client,
+        )
+
+
+async def _install_windows_update_locked(
+    current_version: str,
+    printer_gcode_state: str = "IDLE",
+    force_download_url: str | None = None,
+    dry_run: bool = False,
+    channel: str = "stable",
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
     norm_ch = normalize_channel(channel)
     p_state = str(printer_gcode_state or "IDLE").upper()
     if p_state in ACTIVE_PRINT_STATES:
         msg = "Active print in progress! Wait until the print finishes before installing an update."
         _set_status(status="error", error=msg, message=msg)
         return {"ok": False, "printing_active": True, "error": msg}
+
+    # Transition out of "idle" immediately so the frontend progress poller does not abort during GitHub API check
+    _set_status(
+        status="backing_up",
+        progress_pct=0.0,
+        message="Preparing update & checking release asset…",
+        error=None,
+    )
 
     if force_download_url:
         dl_url = force_download_url.strip()
@@ -738,10 +797,14 @@ async def install_windows_update(
     else:
         info = await check_for_updates(current_version, force=True, channel=norm_ch, http_client=http_client)
         if not info.get("ok"):
-            return {"ok": False, "error": info.get("error") or "Update check failed"}
+            msg = info.get("error") or "Update check failed"
+            _set_status(status="error", error=msg, message=msg)
+            return {"ok": False, "error": msg}
         exe_asset = (info.get("assets") or {}).get("windows_exe")
         if not exe_asset or not exe_asset.get("url"):
-            return {"ok": False, "error": f"No Windows Setup .exe found in the latest {norm_ch} GitHub release."}
+            msg = f"No Windows Setup .exe found in the latest {norm_ch} GitHub release."
+            _set_status(status="error", error=msg, message=msg)
+            return {"ok": False, "error": msg}
         dl_url = exe_asset["url"]
         asset_name = exe_asset["name"]
         target_ver = info.get("latest_version") or ""

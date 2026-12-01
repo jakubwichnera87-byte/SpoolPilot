@@ -403,7 +403,7 @@ public class PrintProgressService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (lockBarSuppressed && !previewForced) {
+        if (lockBarSuppressed && !previewForced && !idleWatching) {
             try { stopForeground(true); } catch (Exception ignored) {}
             cancelProgressNotif();
         }
@@ -414,6 +414,7 @@ public class PrintProgressService extends Service {
         }
 
         if (ACTION_PUSHALL.equals(act)) {
+            PrinterAppWidget.updateAllWidgets(this);
             if (running && !serial.isEmpty()) {
                 publishRequestAsync(serial, PUSHALL_PAYLOAD);
             } else {
@@ -558,6 +559,7 @@ public class PrintProgressService extends Service {
     }
 
     private void runPersistentLoop() {
+        int mqttFailStreak = 0;
         while (isCurrentWorker()) {
             try {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
@@ -624,12 +626,20 @@ public class PrintProgressService extends Service {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
                     String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud (Away)";
-                    connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 7000);
+                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 7000);
                 }
-            } catch (Exception ignored) {}
+                if (connectedOk) {
+                    mqttFailStreak = 0;
+                } else {
+                    mqttFailStreak = Math.min(mqttFailStreak + 1, 5);
+                }
+            } catch (Exception ignored) {
+                mqttFailStreak = Math.min(mqttFailStreak + 1, 5);
+            }
 
             if (isCurrentWorker()) {
-                try { Thread.sleep(4500); } catch (InterruptedException ie) { break; }
+                long delayMs = mqttFailStreak <= 1 ? 4500L : Math.min(60000L, 4500L * (1L << Math.min(mqttFailStreak - 1, 4)));
+                try { Thread.sleep(delayMs); } catch (InterruptedException ie) { break; }
             }
         }
     }
@@ -795,8 +805,10 @@ public class PrintProgressService extends Service {
                     }
                     boolean wasActivePrint = "RUNNING".equals(lastState) || "PREPARE".equals(lastState) || "PAUSE".equals(lastState);
                     gcodeState = ns;
-                    if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
-                        bedCooldownArmed = true;
+                    if ("RUNNING".equals(ns) || "PREPARE".equals(ns) || "PAUSE".equals(ns)) {
+                        if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
+                            bedCooldownArmed = true;
+                        }
                         if (!wasActivePrint && lockBarSuppressed) {
                             lockBarSuppressed = false;
                             idleWatching = false;
@@ -820,6 +832,7 @@ public class PrintProgressService extends Service {
                         );
                     } else if (wasActivePrint && "FAILED".equals(ns)) {
                         etaMin = 0;
+                        bedCooldownArmed = false;
                         boolean pl = isPolishPref();
                         fireHighAlert(
                             pl ? "⚠️ Wydruk zatrzymany / błąd!" : "⚠️ Print stopped / failed!",

@@ -75,9 +75,11 @@ class Rfc6455WebSocketClient extends EventEmitter {
 
     const onConnect = () => {
       const pathWithQuery = (this.url.pathname || "/") + (this.url.search || "");
+      const defaultPort = isSecure ? 443 : 80;
+      const hostHeader = Number(port) === defaultPort ? host : `${host}:${port}`;
       const reqLines = [
         `GET ${pathWithQuery} HTTP/1.1`,
-        `Host: ${host}:${port}`,
+        `Host: ${hostHeader}`,
         "Upgrade: websocket",
         "Connection: Upgrade",
         `Sec-WebSocket-Key: ${wsKey}`,
@@ -510,6 +512,12 @@ class SpoolPilotStreamDeckPlugin {
       } catch (_) {}
     });
     ws.on("error", () => {});
+    ws.on("close", () => {
+      if (!this.stopped) {
+        this.stop();
+        if (this.sdPort) process.exit(0);
+      }
+    });
   }
 
   getConfiguredServerUrl(instanceSettings = null) {
@@ -749,12 +757,20 @@ class SpoolPilotStreamDeckPlugin {
       }
 
       case "dialDown": {
+        const now = Date.now();
+        if (!this._lastDialPressAt) this._lastDialPressAt = new Map();
+        if (now - (this._lastDialPressAt.get(context) || 0) < 250) break;
+        this._lastDialPressAt.set(context, now);
         await this._handleDialPress(action, context);
         break;
       }
 
       case "dialPress": {
         if (payload?.pressed === true) {
+          const now = Date.now();
+          if (!this._lastDialPressAt) this._lastDialPressAt = new Map();
+          if (now - (this._lastDialPressAt.get(context) || 0) < 250) break;
+          this._lastDialPressAt.set(context, now);
           await this._handleDialPress(action, context);
         }
         break;
@@ -887,8 +903,25 @@ class SpoolPilotStreamDeckPlugin {
       });
     } else if (action === ACTION_UUIDS.PAUSE) {
       const holdMs = Math.max(400, Number(settings?.holdDurationMs || DEFAULT_HOLD_MS));
-      const holdProg = overrides.holdProgress ?? 0;
-      const notice = overrides.noticeText ?? "";
+      let holdProg = overrides.holdProgress;
+      if (holdProg === undefined) {
+        const activeHold = this.pauseHolds.get(context);
+        if (activeHold) {
+          holdProg = activeHold.triggered
+            ? 1.0
+            : Math.max(0, Math.min(1, (Date.now() - activeHold.startedAt) / Math.max(1, activeHold.durationMs)));
+        } else {
+          holdProg = 0;
+        }
+      }
+      if (overrides.noticeText !== undefined) {
+        if (!this._activeNoticeText) this._activeNoticeText = new Map();
+        if (overrides.noticeText) this._activeNoticeText.set(context, overrides.noticeText);
+        else this._activeNoticeText.delete(context);
+      }
+      const notice = overrides.noticeText !== undefined
+        ? overrides.noticeText
+        : ((this._noticeTimers.has(context) && this._activeNoticeText?.get(context)) || "");
       this.sendToHost({
         event: "setImage",
         context,

@@ -413,8 +413,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     protected void onResume() {
         super.onResume();
-        if (pendingUpdateInstall && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
-            launchUpdateInstaller(); // back from the "install unknown apps" screen with the permission granted
+        if (pendingUpdateInstall) {
+            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                launchUpdateInstaller(); // back from the "install unknown apps" screen with the permission granted
+            } else {
+                pendingUpdateInstall = false;
+                updateProgressToJs("permission_denied", 0, "Install unknown apps permission was not granted.");
+            }
         }
         PrintProgressService.setUiListener(this);
         enableNfcReader();
@@ -1214,29 +1219,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
 
         Uri data = intent.getData();
-        if (data != null) {
-            String full = data.toString();
-            if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?") || full.endsWith("/pair")) {
-                pendingPairUri = full;
-                return;
-            }
-            if (full.startsWith("spoolpilot://scan") || full.startsWith("bambuspool://scan")) {
-                pendingActionShortcut = "scan_label";
-                return;
-            }
-            if (full.startsWith("spoolpilot://tab/")) {
-                pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
-                return;
-            }
-            if (full.startsWith("bambuspool://tab/")) {
-                pendingTabShortcut = full.substring("bambuspool://tab/".length()).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
-                return;
-            }
-            int sid = parseSpoolIdFromUri(full);
-            if (sid > 0) {
-                pendingSpoolDeepLinkId = sid;
-                return;
-            }
+        if (data != null && dispatchIncomingUri(data.toString())) {
+            return;
         }
 
         @SuppressWarnings("deprecation")
@@ -1246,6 +1230,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (rawMsgs != null) {
             for (Parcelable p : rawMsgs) {
                 if (p instanceof NdefMessage) {
+                    for (NdefRecord r : ((NdefMessage) p).getRecords()) {
+                        Uri u = r.toUri();
+                        if (u != null && dispatchIncomingUri(u.toString())) {
+                            return;
+                        }
+                    }
                     int sid = parseSpoolIdFromNdef((NdefMessage) p);
                     if (sid > 0) {
                         pendingSpoolDeepLinkId = sid;
@@ -1254,6 +1244,32 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 }
             }
         }
+    }
+
+    private boolean dispatchIncomingUri(String full) {
+        if (full == null || full.isEmpty()) return false;
+        if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?") || full.endsWith("/pair")) {
+            pendingPairUri = full;
+            return true;
+        }
+        if (full.startsWith("spoolpilot://scan") || full.startsWith("bambuspool://scan")) {
+            pendingActionShortcut = "scan_label";
+            return true;
+        }
+        if (full.startsWith("spoolpilot://tab/")) {
+            pendingTabShortcut = full.substring("spoolpilot://tab/".length()).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+            return true;
+        }
+        if (full.startsWith("bambuspool://tab/")) {
+            pendingTabShortcut = full.substring("bambuspool://tab/".length()).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+            return true;
+        }
+        int sid = parseSpoolIdFromUri(full);
+        if (sid > 0) {
+            pendingSpoolDeepLinkId = sid;
+            return true;
+        }
+        return false;
     }
 
     private int parseSpoolIdFromNdef(NdefMessage msg) {
@@ -1449,7 +1465,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.17";
+            return "8.3.18";
         }
 
         @JavascriptInterface

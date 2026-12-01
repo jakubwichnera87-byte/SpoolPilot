@@ -701,17 +701,21 @@ CATALOG_ADDITIONS: list[tuple[str, str, str, str]] = [
 async def get_db() -> aiosqlite.Connection:
     ensure_dirs()
     conn = await aiosqlite.connect(str(get_db_path()), timeout=15.0)
-    conn.row_factory = aiosqlite.Row
-    await conn.execute("PRAGMA journal_mode = WAL;")
-    await conn.execute("PRAGMA busy_timeout = 10000;")
-    await conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+    try:
+        conn.row_factory = aiosqlite.Row
+        await conn.execute("PRAGMA busy_timeout = 10000;")
+        await conn.execute("PRAGMA foreign_keys = ON;")
+        return conn
+    except Exception:
+        await conn.close()
+        raise
 
 
 async def init_db() -> None:
     ensure_dirs()
     conn = await get_db()
     try:
+        await conn.execute("PRAGMA journal_mode = WAL;")
         await conn.executescript(SCHEMA_SQL)
 
         for tbl, cols in TABLE_MIGRATIONS.items():
