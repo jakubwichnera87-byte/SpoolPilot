@@ -60,11 +60,12 @@ def test_cancelled_print_charged_in_full_on_wrong_spool_is_corrected(tmp_path, m
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["print"]["filament_grams"] == 7.1
-        assert round(rem(black) - b0, 2) == 39.01  # refunded
-        assert round(g0 - rem(gray), 2) == 2.7  # 7.1 - 4.4 more
+        near = lambda a, b: abs(a - b) < 0.06  # noqa: E731 - remaining_g is shown with 1 decimal
+        assert near(rem(black) - b0, 39.01)  # refunded
+        assert near(g0 - rem(gray), 2.7)  # 7.1 - 4.4 more
         # repeating the same correction changes nothing (ledger is the reference)
         client.post(f"/api/prints/{pid}/correct-usage", json={"entries": [{"spool_id": gray, "grams": 7.1}]})
-        assert round(rem(black) - b0, 2) == 39.01 and round(g0 - rem(gray), 2) == 2.7
+        assert near(rem(black) - b0, 39.01) and near(g0 - rem(gray), 2.7)
 
         # record-only fix (spools already corrected by hand)
         b1, g1 = rem(black), rem(gray)
