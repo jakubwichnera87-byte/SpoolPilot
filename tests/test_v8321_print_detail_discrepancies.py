@@ -5,13 +5,14 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+import pytest
 
 from backend.bambu_cloud import _extract_cloud_task_rich_fields
 from backend.gcode_analysis import GcodeAnalysis, analyze_gcode_in_3mf, settings_summary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ANDROID_HTML = REPO_ROOT / "android" / "assets" / "www" / "index.html"
+PC_APP_JS = REPO_ROOT / "frontend" / "app.js"
 
 
 def test_settings_summary_filters_unused_filament_slots(tmp_path: Path) -> None:
@@ -89,8 +90,23 @@ def test_cloud_task_rich_fields_use_neutral_labels() -> None:
     assert notes == "MakerWorld: 0.2mm layer, 2 walls, 15% infill • Source: slicer • Plate: textured plate"
 
 
+def test_v8321_static_parity() -> None:
+    """Static verification of v8.3.21 fixes across Android and PC frontend (always runs in CI)."""
+    mob = ANDROID_HTML.read_text(encoding="utf-8")
+    pc = PC_APP_JS.read_text(encoding="utf-8")
+    assert "function formatMobPrintNotes(notes, hasSettings)" in mob
+    assert "function mobSlicerRows(st, slotBreakdown)" in mob
+    assert "function mobObjectsChips(objs, totalGrams)" in mob
+    assert 'else if (m === "vpn")' in mob
+    assert "🛡️ VPN Standalone ▾" in mob
+    assert "Supports / brim / waste" in mob
+    assert "function slicerSettingsRows(st, slotBreakdown)" in pc
+    assert "Supports / brim / waste" in pc
+
+
 def test_android_print_detail_discrepancies_and_vpn_badge() -> None:
     """Verify all 5 screenshot discrepancies are resolved on Android 390px viewport."""
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
     sample_print = {
         "id": 999,
         "title": "Mechanical Counter - all printed parts!",
