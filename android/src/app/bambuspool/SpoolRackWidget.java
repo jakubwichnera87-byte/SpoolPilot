@@ -49,8 +49,8 @@ public class SpoolRackWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.wr_time, d.timeHHMM);
 
             for (int k = 0; k < 4; k++) {
-                if (k < d.rackSpools.size()) {
-                    PrinterAppWidget.SpoolSlotSnap sp = d.rackSpools.get(k);
+                PrinterAppWidget.SpoolSlotSnap sp = (k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
+                if (sp != null) {
                     rv.setInt(
                         barIds[k],
                         "setBackgroundColor",

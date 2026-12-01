@@ -76,7 +76,11 @@ class OctoPrintDriver(BasePrinterDriver):
             comp_float = max(0.0, min(100.0, finite_float(raw_comp, 0.0)))
             pct = int(round(comp_float))
 
-            if flags.get("printing") or "printing" in low_text:
+            if flags.get("finishing"):
+                mapped_state = "FINISH"
+                pct = 100
+                self._was_printing = False
+            elif flags.get("printing") or "printing" in low_text:
                 mapped_state = "RUNNING"
                 self._was_printing = True
             elif flags.get("resuming") or low_text.startswith("resuming"):
@@ -93,7 +97,7 @@ class OctoPrintDriver(BasePrinterDriver):
             elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
                 mapped_state = "FAILED"
                 self._was_printing = False
-            elif flags.get("finishing") or (self._was_printing and pct >= 99):
+            elif self._was_printing and pct >= 99:
                 mapped_state = "FINISH"
                 pct = 100
                 self._was_printing = False
@@ -119,8 +123,13 @@ class OctoPrintDriver(BasePrinterDriver):
             rem_min = max(0, safe_int(rem_sec / 60.0, 0)) if rem_sec > 0.0 else 0
 
             fil_blk = as_dict(job_blk.get("filament"))
-            tool0_fil = as_dict(fil_blk.get("tool0"))
-            total_len_mm = max(0.0, finite_float(tool0_fil.get("length"), 0.0))
+            total_len_mm = sum(
+                max(0.0, finite_float(as_dict(v).get("length"), 0.0))
+                for k, v in fil_blk.items()
+                if str(k).startswith("tool")
+            )
+            if total_len_mm <= 0.0:
+                total_len_mm = max(0.0, finite_float(as_dict(fil_blk.get("tool0")).get("length"), 0.0))
             direct_used_mm = max(0.0, finite_float(prog.get("filament_used") or prog.get("filamentUsed"), 0.0))
 
             if direct_used_mm > 0.0:

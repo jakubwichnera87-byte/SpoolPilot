@@ -1122,24 +1122,31 @@ class PrinterHub:
         auth_fail_streak = 0
         while not self._stop_event.is_set():
             self._reconnect_event.clear()
-            conn = await get_db()
-            mat_hint = "PLA"
             try:
-                cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-                printer = await cur.fetchone()
-                settings = await get_all_settings(conn)
-                self._notif_prefs = settings
-                self._prefs_loaded_mono = time.monotonic()
-                if printer:
-                    p_keys = printer.keys()
-                    msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
-                    if msid:
-                        cur_s = await conn.execute("SELECT material FROM spools WHERE id = ?", (int(msid),))
-                        srow = await cur_s.fetchone()
-                        if srow and srow["material"]:
-                            mat_hint = str(srow["material"])
-            finally:
-                await conn.close()
+                conn = await get_db()
+                mat_hint = "PLA"
+                try:
+                    cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+                    printer = await cur.fetchone()
+                    settings = await get_all_settings(conn)
+                    self._notif_prefs = settings
+                    self._prefs_loaded_mono = time.monotonic()
+                    if printer:
+                        p_keys = printer.keys()
+                        msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
+                        if msid:
+                            cur_s = await conn.execute("SELECT material FROM spools WHERE id = ?", (int(msid),))
+                            srow = await cur_s.fetchone()
+                            if srow and srow["material"]:
+                                mat_hint = str(srow["material"])
+                finally:
+                    await conn.close()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Printer supervisor DB read failed (will retry): %s", exc)
+                await asyncio.sleep(5.0)
+                continue
 
             if not printer:
                 await asyncio.sleep(5.0)
@@ -1152,7 +1159,13 @@ class PrinterHub:
             drv_type = str(self.state.get("driver_type") or "bambu").lower()
 
             if drv_type != "bambu":
-                await self._run_rest_driver_polling_loop()
+                try:
+                    await self._run_rest_driver_polling_loop()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("REST printer polling loop error (will retry): %s", exc)
+                    await asyncio.sleep(5.0)
                 continue
 
             if not printer["serial_number"]:
@@ -1375,6 +1388,13 @@ class PrinterHub:
             tls_ctx.verify_mode = ssl.CERT_NONE
         client.tls_set_context(tls_ctx)
 
+        def _safe_call_soon(fn: Any, *args: Any) -> None:
+            if not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(fn, *args)
+                except RuntimeError:
+                    pass
+
         def on_connect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             rc_val = getattr(reason_code, "value", reason_code)
             is_failure = getattr(reason_code, "is_failure", bool(rc_val != 0))
@@ -1384,27 +1404,27 @@ class PrinterHub:
                     exit_reason["reason"] = "auth_failed"
                 else:
                     exit_reason["reason"] = f"rc_{rc_val}"
-                loop.call_soon_threadsafe(disconnected_ev.set)
+                _safe_call_soon(disconnected_ev.set)
                 return
 
             logger.info("Connected to printer %s via %s (%s:%d)", serial, mode.upper(), host, port)
             cl.subscribe(f"device/{serial}/report", qos=0)
             self._request_initial_push(cl, serial)
-            loop.call_soon_threadsafe(self._mark_connected, mode)
+            _safe_call_soon(self._mark_connected, mode)
 
         def on_disconnect(_cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             rc_str = str(reason_code).lower()
             if "not authorized" in rc_str or "bad user" in rc_str:
                 exit_reason["reason"] = "auth_failed"
-            loop.call_soon_threadsafe(self._mark_disconnected)
-            loop.call_soon_threadsafe(disconnected_ev.set)
+            _safe_call_soon(self._mark_disconnected)
+            _safe_call_soon(disconnected_ev.set)
 
         def on_message(_cl: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
             try:
                 data = json.loads(msg.payload.decode("utf-8", errors="ignore"))
             except Exception:
                 return
-            loop.call_soon_threadsafe(
+            _safe_call_soon(
                 lambda d=data: asyncio.create_task(self._handle_mqtt_payload(d))
             )
 
@@ -1680,20 +1700,6 @@ class PrinterHub:
         await self._parse_printer_info(pr)
         await self._update_ams_and_trays(pr)
 
-        s_obj = pr.get("s_obj")
-        sess_o = self._active_session
-        if isinstance(s_obj, list) and sess_o is not None and not sess_o.finalized:
-            # Objects skipped on the printer ("Skip objects"): remember from which layer, so they are not charged.
-            lay_o = int(self.state.get("current_layer") or 0)
-            added_skip = False
-            for ov in s_obj:
-                oid = _int_or_none(ov)
-                if oid is not None and oid not in sess_o.skipped_objects:
-                    sess_o.skipped_objects[oid] = lay_o
-                    added_skip = True
-            if added_skip:
-                await self._save_skipped_objects(sess_o)
-
         if incoming_gstate:
             new_state = incoming_gstate
             prev_state = self._last_gcode_state
@@ -1718,6 +1724,20 @@ class PrinterHub:
             self._initial_state_seen = True
         elif self._active_session is not None:
             await self._update_active_session_metrics()
+
+        s_obj = pr.get("s_obj")
+        sess_o = self._active_session
+        if isinstance(s_obj, list) and sess_o is not None and not sess_o.finalized:
+            # Objects skipped on the printer ("Skip objects"): remember from which layer, so they are not charged.
+            lay_o = int(self.state.get("current_layer") or 0)
+            added_skip = False
+            for ov in s_obj:
+                oid = _int_or_none(ov)
+                if oid is not None and oid not in sess_o.skipped_objects:
+                    sess_o.skipped_objects[oid] = lay_o
+                    added_skip = True
+            if added_skip:
+                await self._save_skipped_objects(sess_o)
 
         await self._tick_runtime_counter()
 
@@ -3023,9 +3043,9 @@ class PrinterHub:
             wet_spool_checked=attaching_mid_print,
         )
         if self.state["active_slot"]:
-            sess.active_trays_seen.append(
-                (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
-            )
+            init_tray = (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
+            sess.active_trays_seen.append(init_tray)
+            sess.tray_log.append((cur_layer, init_tray))
         # The job's mapping may arrive in the same MQTT report as the state change, just before this session:
         # adopt it only if it is fresh, never a previous job's.
         if self.state.get("ams_mapping") and (time.monotonic() - self._ams_mapping_mono) < 180.0:
@@ -3156,8 +3176,20 @@ class PrinterHub:
         await self._update_active_session_metrics()
         sess.finalized = True
         self.state["job_settings"] = None
-        await self._clear_skipped_objects()
         await self._flush_runtime_seconds()
+        if sess.print_db_id:
+            try:
+                conn_fin = await get_db()
+                try:
+                    await conn_fin.execute(
+                        "UPDATE prints SET status = 'finalizing' WHERE id = ? AND status = 'printing'",
+                        (sess.print_db_id,),
+                    )
+                    await conn_fin.commit()
+                finally:
+                    await conn_fin.close()
+            except Exception as exc:
+                logger.debug("Could not mark print #%s finalizing: %s", sess.print_db_id, exc)
 
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -3477,9 +3509,13 @@ class PrinterHub:
                 unassigned_entries = [b for b in used_entries if not b.get("spool_id")]
                 unassigned_labels = [str(b.get("slot_label") or "") for b in unassigned_entries]
                 unassigned_g = round(sum(float(b.get("grams") or 0.0) for b in unassigned_entries), 1)
-                # If NO used slot maps to a spool, nothing will be deducted: keep grams_deducted = 0 so History
-                # still offers the manual deduct buttons instead of a record that looks done but moved no grams.
-                deducted_flag = 0 if (used_entries and len(unassigned_entries) == len(used_entries)) else 1
+                # If NO used slot maps to a spool (or a failed print has 0 g), nothing was deducted: keep
+                # grams_deducted = 0 so History still offers manual deduct buttons instead of locking the record.
+                deducted_flag = (
+                    0
+                    if ((used_entries and len(unassigned_entries) == len(used_entries)) or (outcome == "failed" and not used_entries))
+                    else 1
+                )
                 unassigned_fixable_in_history = deducted_flag == 0
                 cur_claim = await conn.execute(
                     """
@@ -3750,6 +3786,7 @@ class PrinterHub:
             if sess.path_3mf and sess.path_3mf.is_file():
                 sess.path_3mf.unlink(missing_ok=True)
 
+        await self._clear_skipped_objects()
         self.state["last_finished_title"] = final_title
         self.state["remaining_minutes"] = 0
         self.state["cooling_fan_pct"] = 0

@@ -313,7 +313,11 @@ class CameraBroadcaster:
                         return stdout_data
             except asyncio.CancelledError:
                 if proc is not None and proc.returncode is None:
-                    proc.kill()
+                    try:
+                        proc.kill()
+                        await proc.wait()
+                    except Exception:
+                        pass
                 raise
             except Exception as exc:
                 logger.debug("RTSPS 322 ffmpeg frame grab failed (%s): %s", ip_address, exc)

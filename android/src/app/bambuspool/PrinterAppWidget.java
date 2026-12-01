@@ -137,7 +137,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
         double coolTargetC = snap.optDouble("bedTargetCooldownC", settingsCoolC);
         if (coolTargetC <= 0.0) coolTargetC = 35.0;
 
-        d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+        long savedAtMs = snap.optLong("savedAtMs", 0L);
+        d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(savedAtMs > 0L ? new Date(savedAtMs) : new Date());
         long finishAtMs = snap.optLong("finishAtMs", 0L);
         if ((finishAtMs <= 0L || "PAUSE".equals(d.state)) && eta > 0) finishAtMs = System.currentTimeMillis() + eta * 60000L;
         d.endHHMM = (eta > 0 && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state)))
@@ -231,17 +232,23 @@ public class PrinterAppWidget extends AppWidgetProvider {
         int lowThresh = st != null ? st.optInt("low_spool_threshold_g", 100) : 100;
         if (lowThresh <= 0) lowThresh = 100;
 
+        boolean hasAnySlotSpool = false;
         if (slotsArr != null && slotsArr.length() > 0) {
-            for (int i = 0; i < slotsArr.length() && d.rackSpools.size() < 4; i++) {
+            int limit = Math.min(slotsArr.length(), 4);
+            for (int i = 0; i < limit; i++) {
                 JSONObject sl = slotsArr.optJSONObject(i);
-                if (sl == null) continue;
-                int spId = sl.optInt("spool_id", 0);
-                if (spId <= 0) continue;
-                JSONObject sp = findSpoolById(activeSpools, spId);
+                int spId = sl != null ? sl.optInt("spool_id", 0) : 0;
+                JSONObject sp = spId > 0 ? findSpoolById(activeSpools, spId) : null;
                 if (sp != null) {
-                    String lbl = sl.optString("title", "S" + (d.rackSpools.size() + 1));
+                    String lbl = sl.optString("title", "S" + (i + 1));
                     d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
+                    hasAnySlotSpool = true;
+                } else {
+                    d.rackSpools.add(null);
                 }
+            }
+            if (!hasAnySlotSpool) {
+                d.rackSpools.clear();
             }
         }
         if (d.rackSpools.isEmpty()) {
@@ -258,8 +265,13 @@ public class PrinterAppWidget extends AppWidgetProvider {
                 d.activeSpool = buildSlotSnap(d.pl ? "Aktywna" : "Active", ms, lowThresh);
             }
         }
-        if (d.activeSpool == null && !d.rackSpools.isEmpty()) {
-            d.activeSpool = d.rackSpools.get(0);
+        if (d.activeSpool == null) {
+            for (SpoolSlotSnap cand : d.rackSpools) {
+                if (cand != null) {
+                    d.activeSpool = cand;
+                    break;
+                }
+            }
         }
 
         return d;
@@ -302,6 +314,13 @@ public class PrinterAppWidget extends AppWidgetProvider {
     }
 
     static PendingIntent makeRefreshPendingIntent(Context ctx, int reqCode) {
+        // On Android 12+ (targetSdk 34), starting a ForegroundService from a BroadcastReceiver throws
+        // ForegroundServiceStartNotAllowedException. Direct user-tap PendingIntent.getForegroundService is allowed.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && PrintProgressService.isBambuConfigured(ctx)) {
+            Intent svc = new Intent(ctx, PrintProgressService.class);
+            svc.setAction(PrintProgressService.ACTION_PUSHALL);
+            return PendingIntent.getForegroundService(ctx, reqCode, svc, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        }
         Intent refreshIntent = new Intent(ctx, PrinterAppWidget.class);
         refreshIntent.setAction(ACTION_WIDGET_REFRESH);
         return PendingIntent.getBroadcast(ctx, reqCode, refreshIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

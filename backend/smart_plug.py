@@ -128,24 +128,27 @@ class SmartPlugManager:
                     # Try Gen2/Gen3 RPC first, fallback to Gen1 /relay/0
                     r = await client.get(f"http://{ip}/rpc/Switch.Set", params={"id": 0, "on": str(turn_on).lower()})
                     if r.status_code != 200:
-                        await client.get(f"http://{ip}/relay/0", params={"turn": "on" if turn_on else "off"})
+                        r2 = await client.get(f"http://{ip}/relay/0", params={"turn": "on" if turn_on else "off"})
+                        r2.raise_for_status()
             elif ptype in ("tapo", "kasa"):
                 from kasa import Credentials, Discover
 
-                creds = Credentials(
-                    settings.get("smart_plug_user") or "",
-                    settings.get("smart_plug_password") or "",
-                )
+                user = (settings.get("smart_plug_user") or "").strip()
+                pw = settings.get("smart_plug_password") or ""
+                creds = Credentials(user, pw) if user else None
                 dev = await Discover.discover_single(ip, credentials=creds, timeout=8)
-                await dev.update()
-                if turn_on:
-                    await dev.turn_on()
-                else:
-                    await dev.turn_off()
-                await dev.disconnect()
+                try:
+                    await dev.update()
+                    if turn_on:
+                        await dev.turn_on()
+                    else:
+                        await dev.turn_off()
+                finally:
+                    await dev.disconnect()
             elif ptype == "tasmota":
                 async with httpx.AsyncClient(timeout=8.0) as client:
-                    await client.get(f"http://{ip}/cm", params={"cmnd": f"Power {'On' if turn_on else 'Off'}"})
+                    r = await client.get(f"http://{ip}/cm", params={"cmnd": f"Power {'On' if turn_on else 'Off'}"})
+                    r.raise_for_status()
             elif ptype == "tuya":
                 def _tuya_sw() -> None:
                     import tinytuya
@@ -164,7 +167,8 @@ class SmartPlugManager:
             elif ptype == "webhook":
                 url = ip  # Full webhook URL stored in ip field
                 async with httpx.AsyncClient(timeout=8.0) as client:
-                    await client.post(url, json={"state": "on" if turn_on else "off"})
+                    r = await client.post(url, json={"state": "on" if turn_on else "off"})
+                    r.raise_for_status()
 
             self.state["is_on"] = turn_on
             if not turn_on:
@@ -189,14 +193,14 @@ class SmartPlugManager:
         if gstate != "FINISH" and not print_just_finished and self._cooldown_reached_mono is None:
             return
 
-        # Hardware safety: NEVER cut AC power if printer telemetry is disconnected or reading 0°C (uninitialized sensor),
-        # otherwise cutting power while the hotend is still at 200-260°C stops the hotend fan and causes heat-creep jams!
+        # Hardware safety: NEVER cut AC power if printer telemetry is disconnected or nozzle sensor reads <= 5°C
+        # (uninitialized / failed thermistor), otherwise cutting power while hot causes heat-creep jams!
         is_online = bool(
             hub.state.get("connected") or hub.state.get("lan_connected") or hub.state.get("cloud_mqtt_connected") or hub.state.get("cloud_connected")
         )
         nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
         bed_c = float(hub.state.get("bed_temp") or 0.0)
-        if not is_online or gstate == "OFFLINE" or (nozzle_c <= 5.0 and bed_c <= 5.0):
+        if not is_online or gstate == "OFFLINE" or nozzle_c <= 5.0:
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
             self.state["auto_off_status_pl"] = "⚠️ Oczekiwanie na ważną telemetrię temperatury drukarki przed wyłączeniem…"
@@ -223,12 +227,12 @@ class SmartPlugManager:
         self.state["auto_off_status_pl"] = f"🔌 Drukarka ostygła! Wyłączenie zasilania za {rem} s…"
 
         if rem <= 0:
-            self._auto_off_armed = False
-            self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
-            await self.set_auto_off_armed(False)
             sw = await self.switch_power(False)
             if sw.get("ok"):
+                self._auto_off_armed = False
+                self._cooldown_reached_mono = None
+                await self.set_auto_off_armed(False)
                 prefs = getattr(hub, "_notif_prefs", None) or {}
                 is_pl = str(prefs.get("language") or "en").strip().lower() == "pl"
                 await emit_notification(
@@ -242,6 +246,10 @@ class SmartPlugManager:
                     ),
                     broadcast_ws_cb=hub.broadcast_raw,
                 )
+            else:
+                # Keep armed so transient Wi-Fi blip retries on next cycle after a brief backoff
+                self._cooldown_reached_mono = time.monotonic() - 45.0
+                self.state["auto_off_status_pl"] = f"⚠️ Nie udało się wyłączyć gniazdka ({sw.get('error') or 'błąd sieci'}) — ponowię próbę…"
 
     # --- Protocol Pollers ---
 

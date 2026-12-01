@@ -244,11 +244,6 @@ def _open_sync_sqlite(conn_or_db_path: sqlite3.Connection | Path | str | None) -
     if isinstance(conn_or_db_path, sqlite3.Connection):
         conn_or_db_path.row_factory = sqlite3.Row
         return conn_or_db_path, False
-    # Handle aiosqlite.Connection transparently by resolving its underlying sqlite3 connection or path
-    if conn_or_db_path is not None and hasattr(conn_or_db_path, "_conn") and isinstance(getattr(conn_or_db_path, "_conn"), sqlite3.Connection):
-        raw_c = getattr(conn_or_db_path, "_conn")
-        raw_c.row_factory = sqlite3.Row
-        return raw_c, False
     p = Path(conn_or_db_path) if isinstance(conn_or_db_path, (str, Path)) else get_db_path()
     c = sqlite3.connect(str(p), timeout=15.0)
     c.row_factory = sqlite3.Row
@@ -1163,6 +1158,10 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             if not printers_in:
                 conn.execute("DELETE FROM slot_assignments")
                 conn.execute("UPDATE printers SET mounted_spool_id = NULL")
+            try:
+                conn.execute("DELETE FROM spool_usage_logs")
+            except Exception:
+                pass
             conn.execute("DELETE FROM spools")
             for sp in spools_in:
                 if not isinstance(sp, dict):
@@ -1224,29 +1223,69 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             for pr in prints_in:
                 if not isinstance(pr, dict):
                     continue
+                st_str = str(pr.get("status") or "completed")
+                # Default grams_deducted=1 for restored completed prints so next Cloud sync never double-deducts
+                if pr.get("grams_deducted") is not None:
+                    gd_val = 1 if pr.get("grams_deducted") else 0
+                else:
+                    gd_val = 1 if st_str == "completed" else 0
+                sb_raw = pr.get("slot_breakdown_json")
+                if sb_raw is None and isinstance(pr.get("slot_breakdown"), list):
+                    sb_raw = json.dumps(pr["slot_breakdown"], ensure_ascii=False)
                 conn.execute(
                     """
                     INSERT INTO prints (
-                        title, status, source, filament_grams, filament_type, filament_color,
-                        cost_pln, duration_seconds, started_at, completed_at, notes, is_favorite
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        printer_id, cloud_task_id, subtask_id, title, status, source,
+                        filament_grams, planned_grams, filament_type, filament_color,
+                        cost_pln, duration_seconds, energy_kwh, energy_cost_pln,
+                        started_at, completed_at, notes, is_favorite,
+                        grams_deducted, slot_breakdown_json, makerworld_url
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        int(pr["printer_id"]) if pr.get("printer_id") else None,
+                        str(pr["cloud_task_id"]) if pr.get("cloud_task_id") else None,
+                        str(pr["subtask_id"]) if pr.get("subtask_id") else None,
                         str(pr.get("title") or "3D Print"),
-                        str(pr.get("status") or "completed"),
+                        st_str,
                         str(pr.get("source") or "import"),
                         float(pr.get("filament_grams") or 0.0),
+                        float(pr["planned_grams"]) if pr.get("planned_grams") is not None else None,
                         str(pr.get("filament_type") or ""),
                         str(pr.get("filament_color") or ""),
                         float(pr.get("cost_pln") or 0.0),
                         int(pr.get("duration_seconds") or 0),
+                        float(pr.get("energy_kwh") or 0.0),
+                        float(pr.get("energy_cost_pln") or 0.0),
                         pr.get("started_at"),
                         pr.get("completed_at"),
                         str(pr.get("notes") or ""),
                         1 if pr.get("is_favorite") else 0,
+                        gd_val,
+                        str(sb_raw) if sb_raw is not None else None,
+                        str(pr.get("makerworld_url") or "") or None,
                     ),
                 )
                 imported_prints += 1
+
+        del_tasks_in = parsed.get("deleted_cloud_task_ids") or parsed.get("deleted_cloud_tasks") or []
+        if isinstance(del_tasks_in, list) and del_tasks_in:
+            for tid in del_tasks_in:
+                tid_s = str(tid.get("cloud_task_id") if isinstance(tid, dict) else tid).strip()
+                if tid_s:
+                    try:
+                        conn.execute("INSERT OR IGNORE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)", (tid_s,))
+                    except Exception:
+                        pass
+
+        del_spools_in = parsed.get("deleted_cloud_spool_ids") or parsed.get("deleted_cloud_spools") or []
+        if isinstance(del_spools_in, list) and del_spools_in:
+            for csid in del_spools_in:
+                try:
+                    val = int(csid.get("cloud_spool_id") if isinstance(csid, dict) else csid)
+                    conn.execute("INSERT OR IGNORE INTO deleted_cloud_spools (cloud_spool_id) VALUES (?)", (val,))
+                except Exception:
+                    pass
 
         if orders_in:
             conn.execute("DELETE FROM client_orders")

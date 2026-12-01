@@ -1188,7 +1188,7 @@ function renderPrinterLive(pr) {
           ? `⏭️ Pominięto ${skipCnt} ${skipCnt === 1 ? "obiekt" : (skipCnt < 5 ? "obiekty" : "obiektów")}${skipSaved > 0 ? ` (−${skipSaved.toFixed(1)} g)` : ""}`
           : `⏭️ Skipped ${skipCnt} ${skipCnt === 1 ? "object" : "objects"}${skipSaved > 0 ? ` (−${skipSaved.toFixed(1)} g)` : ""}`;
         $("#live-job-stage").textContent = `${baseStageTxt} • ${skipLbl}`;
-        const skipNames = pr.skipped_object_names || filInfo?.skipped_object_names || [];
+        const skipNames = (pr.skipped_object_names?.length ? pr.skipped_object_names : filInfo?.skipped_object_names) || [];
         if (skipNames.length) $("#live-job-stage").title = skipNames.join(", ");
       } else {
         $("#live-job-stage").textContent = baseStageTxt;
@@ -1274,7 +1274,7 @@ function renderPrinterLive(pr) {
   if (spoolChip) {
     const pl = isPlLang();
     spoolChip.title = "";
-    if (!fil?.next_color_change) renderColorTimeline(null, null, 0, 0); // drop a stale timeline after the job
+    if (!isPrintingOrPaused || !fil?.next_color_change) renderColorTimeline(null, null, 0, 0); // drop a stale timeline after the job
     try {
       renderLiveJobInfo(spoolChip, pr);
     } catch (e) {
@@ -2580,7 +2580,7 @@ async function renderMyShoppingList() {
         <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.max(1, it.qty - 1)}})">−</button>
         <strong style="min-width:26px;text-align:center">${it.qty}×</strong>
         <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.min(99, it.qty + 1)}})">+</button>
-        <a class="btn btn-ghost btn-sm" href="${esc(it.store_url)}" target="_blank" rel="noopener" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>
+        ${safeUrl(it.store_url) ? `<a class="btn btn-ghost btn-sm" href="${esc(safeUrl(it.store_url))}" target="_blank" rel="noopener" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>` : ""}
         <button class="btn btn-secondary btn-sm" onclick="shopBought(${it.id})">✅ ${pl ? "Kupione" : "Bought"}</button>
         <button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>
       </div>`}
@@ -5953,6 +5953,7 @@ window.launchQueueJob = async (id) => {
 window.removeQueueItem = async (id) => {
   await api(`/api/queue/${id}`, { method: "DELETE" });
   loadBambuStudioTab();
+  loadDashboard();
 };
 
 window.openProjectInStudio = async (projectPath) => {
@@ -6259,10 +6260,27 @@ window.openUsageCorrection = async (printId) => {
   const list = await api("/api/prints?limit=300");
   const p = (list.items || list).find((x) => Number(x.id) === Number(printId));
   if (!p) return toast(pl ? "Nie znaleziono wydruku" : "Print not found");
-  const spools = (state.dashboard?.spools || []).filter((s) => !s.archived);
+  const allDashSpools = state.dashboard?.spools || [];
+  const spools = allDashSpools.filter((s) => !s.archived);
   const cur = {};
   (p.slot_breakdown || []).forEach((b) => {
     if (b.spool_id) cur[b.spool_id] = (cur[b.spool_id] || 0) + Number(b.grams || 0);
+  });
+  const shownIds = new Set(spools.map((s) => Number(s.id)));
+  (p.slot_breakdown || []).forEach((b) => {
+    const sid = Number(b.spool_id || 0);
+    if (!sid || shownIds.has(sid)) return;
+    shownIds.add(sid);
+    const archivedSp = allDashSpools.find((s) => Number(s.id) === sid);
+    spools.push(archivedSp || {
+      id: sid,
+      material: b.filament_type || "",
+      subtype: "",
+      color_name: b.spool_name || `#${sid}`,
+      hex: b.color || "#888888",
+      archived: true,
+      assigned_slots: [],
+    });
   });
   document.getElementById("modal-usage-fix")?.remove();
   const wrap = document.createElement("div");
@@ -6271,10 +6289,10 @@ window.openUsageCorrection = async (printId) => {
   wrap.innerHTML = `<div class="modal" style="max-width:520px">
     <div class="modal-header"><h3>✏️ ${pl ? "Popraw zużycie" : "Correct usage"}: ${esc(p.title)}</h3><button class="modal-close" onclick="document.getElementById('modal-usage-fix').remove()">✕</button></div>
     <p class="muted-line">${pl ? "Wpisz, ile naprawdę zeszło z każdej szpuli. Szpule zmienią się tylko o różnicę względem tego, co już odjęto." : "Enter what each spool really used. Spools change only by the difference to what was already deducted."}</p>
-    <div style="display:grid;gap:6px;margin:8px 0">${spools
+    <div style="display:grid;gap:6px;margin:8px 0;max-height:50vh;overflow-y:auto;padding-right:4px">${spools
       .map(
         (s) => `<label style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(s.hex || "#888")};border:1px solid #fff6"></span>
-        <span style="flex:1">${esc(`${s.material} ${s.subtype || ""} ${s.color_name || ""}`.replace(/\s+/g, " "))}${(s.assigned_slots || []).length ? ` <span class="muted-line" style="display:inline">(${esc(s.assigned_slots.map((a) => a.label).join(", "))})</span>` : ""}</span>
+        <span style="flex:1">${esc(`${s.material} ${s.subtype || ""} ${s.color_name || ""}`.replace(/\s+/g, " "))}${s.archived ? ` <span class="muted-line" style="display:inline">(${pl ? "archiwum" : "archived"})</span>` : ""}${(s.assigned_slots || []).length ? ` <span class="muted-line" style="display:inline">(${esc(s.assigned_slots.map((a) => a.label).join(", "))})</span>` : ""}</span>
         <input type="number" min="0" step="0.1" class="usage-fix-inp" data-spool="${Number(s.id)}" value="${cur[s.id] ? Number(cur[s.id]).toFixed(2) : ""}" placeholder="0" style="width:90px"> g</label>`,
       )
       .join("")}</div>
@@ -6383,7 +6401,7 @@ async function loadMaintenanceAndAnalytics() {
                 <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">
                   <span>${esc(_t("maint.since_last"))} <strong>${it.hours_since.toFixed(1)}h</strong></span><span class="muted-line">${esc(stTxt)}</span>
                 </div>
-                <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${it.pct_worn}%"></div></div>
+                <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${Math.max(0, Math.min(100, Number(it.pct_worn) || 0))}%"></div></div>
               </div>
               <button class="btn ${it.status === "due" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="performMaint(${it.id})">${esc(_t("maint.perform_now"))}</button>
             </div>`;
@@ -6470,8 +6488,18 @@ const PC_QUICK_SWATCHES = [
   { hex: "#14B8A6", name: "Teal" },
 ];
 
+function normalizePcHex6(rawVal) {
+  let s = String(rawVal || "").trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(s)) {
+    s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+  } else if (/^[0-9a-fA-F]{8}$/.test(s)) {
+    s = s.slice(0, 6);
+  }
+  return /^[0-9a-fA-F]{6}$/.test(s) ? `#${s.toUpperCase()}` : null;
+}
+
 function syncPcSpoolHexInputs(hexVal) {
-  const clean = /^#[0-9a-fA-F]{6}$/.test(String(hexVal || "").trim()) ? String(hexVal).trim() : "#00ae42";
+  const clean = normalizePcHex6(hexVal) || "#00AE42";
   if ($("#spool-color-hex")) $("#spool-color-hex").value = clean.toLowerCase();
   if ($("#spool-color-hex-text")) $("#spool-color-hex-text").value = clean.toUpperCase();
   renderPcSpoolQuickSwatches(clean);
@@ -6501,10 +6529,17 @@ window.renderSpoolCatalogVisualPicker = (query = "") => {
   const box = $("#spool-catalog-visual-picker");
   if (!box) return;
   const all = state.catalogs?.colors || [];
-  const q = String(query || "").trim().toLowerCase();
-  const matches = q
-    ? all.filter((c) => `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase().includes(q)).slice(0, 60)
-    : all.filter((c) => c.manufacturer === "Bambu Lab").slice(0, 60);
+  const tokens = String(query || "").trim().toLowerCase().split(/[\s|()]+/).filter(Boolean);
+  let matches;
+  if (tokens.length) {
+    matches = all.filter((c) => {
+      const hay = `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    }).slice(0, 60);
+  } else {
+    const bambu = all.filter((c) => c.manufacturer === "Bambu Lab").slice(0, 60);
+    matches = bambu.length ? bambu : all.slice(0, 60);
+  }
   state._pcCatalogVisualMatches = matches;
   if (!matches.length) {
     box.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:6px">${isPlLang() ? "Brak pasujących kolorów w katalogu" : "No matching catalog colors"}</div>`;
@@ -6544,13 +6579,16 @@ window.pickSpoolCatalogVisualColor = (idx) => {
 };
 
 async function ensureCatalogsLoaded() {
-  if (state.catalogs) return;
+  const curLang = isPlLang() ? "pl" : "en";
+  if (state.catalogs && state._catalogsLang === curLang) return;
   try {
-    state.catalogs = await api("/api/catalogs");
-    $("#datalist-colors").innerHTML = state.catalogs.colors
-      .map((c) => `<option value="${esc(c.manufacturer)} | ${esc(c.material)} | ${esc(c.color_name)} (${esc(c.hex_color)})"></option>`)
-      .join("");
-    const pl = isPlLang();
+    if (!state.catalogs) {
+      state.catalogs = await api("/api/catalogs");
+      $("#datalist-colors").innerHTML = state.catalogs.colors
+        .map((c) => `<option value="${esc(c.manufacturer)} | ${esc(c.material)} | ${esc(c.color_name)} (${esc(c.hex_color)})"></option>`)
+        .join("");
+    }
+    const pl = curLang === "pl";
     const topPresets = [
       { name: pl ? "Bambu Lab — Wielorazowa / Karton" : "Bambu Lab — Reusable / Cardboard", core_weight: 250 },
       { name: pl ? "Devil Design — Plastik" : "Devil Design — Plastic", core_weight: 245 },
@@ -6560,6 +6598,7 @@ async function ensureCatalogsLoaded() {
       ...(state.catalogs.spool_tares || []),
     ];
     $("#spool-brand-preset").innerHTML = topPresets.map((t) => `<option value="${esc(t.name)}|${t.core_weight}">${esc(t.name)} (${t.core_weight} g)</option>`).join("");
+    state._catalogsLang = curLang;
   } catch (_) {}
 }
 
@@ -7007,6 +7046,8 @@ async function openNewSpoolModal() {
   syncSpoolHiddenFields({});
   $("#modal-spool-title").textContent = isPlLang() ? "Dodaj nową szpulę" : "Add New Spool";
   $("#spool-id").value = "";
+  if ($("#spool-brand")) $("#spool-brand").value = "Bambu Lab";
+  setSpoolMaterialSafe("PLA", "");
   $("#spool-catalog-color-search").value = "";
   $("#spool-color-name").value = "";
   syncPcSpoolHexInputs("#00ae42");
@@ -7038,10 +7079,11 @@ window.openEditSpoolModal = async (spoolId) => {
   });
   $("#modal-spool-title").textContent = isPlLang() ? "Edytuj szpulę" : "Edit Spool";
   $("#spool-id").value = sp.id;
+  if ($("#spool-catalog-color-search")) $("#spool-catalog-color-search").value = "";
   $("#spool-brand").value = sp.brand;
   setSpoolMaterialSafe(sp.material, sp.subtype || "");
   $("#spool-color-name").value = sp.color_name;
-  syncPcSpoolHexInputs(sp.hex || "#00ae42");
+  syncPcSpoolHexInputs(sp.hex || sp.rgba || "#00ae42");
   toggleSpoolCatalogVisualPicker(false);
   $("#spool-label-weight").value = sp.label_weight;
   $("#spool-remaining").value = sp.remaining_g;
@@ -7174,14 +7216,29 @@ const fetchDashboard = loadDashboard;
 window.fetchDashboard = loadDashboard;
 const debouncedFetchDashboard = debounce(() => loadDashboard(), 400);
 
+let _wsHasConnectedOnce = false;
+
 function connectWebSocket() {
+  if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
   state.ws = ws;
+  ws.onopen = () => {
+    if (_wsHasConnectedOnce) {
+      loadDashboard();
+    }
+    _wsHasConnectedOnce = true;
+  };
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(ev.data);
-      if (msg.type === "state" && msg.printer) renderPrinterLive(msg.printer);
+      if (msg.type === "state" && msg.printer) {
+        if (state.dashboard) state.dashboard.printer = msg.printer;
+        renderPrinterLive(msg.printer);
+        if (msg.ai_guard) renderAiAndSmartPlug(msg.ai_guard, state.dashboard?.smart_plug);
+      }
       else if (msg.type === "notification" && msg.notification) {
         handleLiveNotification(msg.notification);
         speakPolishTts(`${msg.notification.title}. ${msg.notification.body}`);
@@ -7195,12 +7252,19 @@ function connectWebSocket() {
       else if (msg.type === "refresh" || msg.type === "slots_updated") {
         state._shopLoadedAt = 0;
         loadDashboard();
-        loadShoppingList();
+        if (document.activeElement?.id !== "shop-color-filter") {
+          loadShoppingList();
+        }
         if (state.activeTab === "prints") loadPrints();
+        else if (state.activeTab === "studio") loadBambuStudioTab();
+        else if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
       }
     } catch (_) {}
   };
-  ws.onclose = () => setTimeout(connectWebSocket, 3500);
+  ws.onclose = () => {
+    if (state.ws === ws) state.ws = null;
+    setTimeout(connectWebSocket, 3500);
+  };
 }
 
 /* 60-Second Multi-Vendor Add-Printer Wizard & Connection Tester */
@@ -7804,12 +7868,23 @@ document.addEventListener("DOMContentLoaded", () => {
     })
   );
 
+  async function copyTextSafe(text, okMsg) {
+    const val = String(text || "");
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(val);
+        toast(okMsg);
+        return;
+      }
+    } catch (_) {}
+    window.prompt(isPlLang() ? "Skopiuj tekst (Ctrl+C):" : "Copy text (Ctrl+C):", val);
+  }
+
   // Topbar Quote Calculator
   $("#btn-open-quote-top").addEventListener("click", () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600));
   $("#form-quote").addEventListener("input", recalculateQuoteLive);
   $("#btn-copy-quote").addEventListener("click", async () => {
-    await navigator.clipboard.writeText(state.lastQuoteShareText || "");
-    toast(isPlLang() ? "Skopiowano gotową wycenę do schowka." : "Copied print quote to clipboard.");
+    await copyTextSafe(state.lastQuoteShareText || "", isPlLang() ? "Skopiowano gotową wycenę do schowka." : "Copied print quote to clipboard.");
   });
   $("#btn-print-quote-pdf")?.addEventListener("click", () => {
     const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
@@ -7837,14 +7912,15 @@ document.addEventListener("DOMContentLoaded", () => {
     );
     const charged = useCommercial ? r.client_total_pln : r.friend_total_pln;
     const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
+    const orderQty = Math.max(1, Number($("#qt-qty").value || 1));
     await api("/api/orders", {
       method: "POST",
       body: JSON.stringify({
         client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
         title: $("#qt-title").value,
-        quantity: Number($("#qt-qty").value || 1),
-        grams_total: Number($("#qt-grams").value || 0) * Number($("#qt-qty").value || 1),
-        print_seconds: Number($("#qt-minutes").value || 30) * 60,
+        quantity: orderQty,
+        grams_total: Number($("#qt-grams").value || 0) * orderQty,
+        print_seconds: Number($("#qt-minutes").value || 30) * 60 * orderQty,
         cost_self_pln: selfCost,
         price_charged_pln: charged,
       }),
@@ -7864,15 +7940,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("#btn-copy-nfc-url").addEventListener("click", async () => {
     const val = ($("#qr-modal-deep")?.value || $("#qr-modal-url").value || "").trim();
-    await navigator.clipboard.writeText(val);
-    toast(isPlLang() ? "Skopiowano link SpoolPilot. Wklej go jako rekord URI w NFC Tools." : "Copied SpoolPilot URI. Paste it as a URI record in NFC Tools.");
+    await copyTextSafe(val, isPlLang() ? "Skopiowano link SpoolPilot. Wklej go jako rekord URI w NFC Tools." : "Copied SpoolPilot URI. Paste it as a URI record in NFC Tools.");
   });
 
   $("#btn-copy-pair-url")?.addEventListener("click", async () => {
     if (!_lastPairInfo) return;
     const target = _pairModalMode === "apk" ? _lastPairInfo.apk_url : _lastPairInfo.pair_url;
-    await navigator.clipboard.writeText(target || "");
-    toast(isPlLang() ? "Skopiowano link parowania." : "Copied pairing link.");
+    await copyTextSafe(target || "", isPlLang() ? "Skopiowano link parowania." : "Copied pairing link.");
   });
 
   $("#btn-rotate-pair-token")?.addEventListener("click", async () => {
@@ -8391,13 +8465,17 @@ window.reopenPrintInStudio = async (printId) => {
   $("#inp-analyze-3mf").addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const fd = new FormData();
-    fd.append("file", f);
-    toast(isPlLang() ? "Analizowanie pliku .3mf…" : "Analyzing .3mf file…");
-    const res = await api("/api/studio/analyze-3mf", { method: "POST", body: fd });
-    const box = $("#studio-analyzed-result");
-    box.classList.remove("hidden");
-    box.innerHTML = renderProjectCard(res);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      toast(isPlLang() ? "Analizowanie pliku .3mf…" : "Analyzing .3mf file…");
+      const res = await api("/api/studio/analyze-3mf", { method: "POST", body: fd });
+      const box = $("#studio-analyzed-result");
+      box.classList.remove("hidden");
+      box.innerHTML = renderProjectCard(res);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   $("#btn-load-sdcard").addEventListener("click", async () => {
@@ -8583,12 +8661,15 @@ window.reopenPrintInStudio = async (printId) => {
     syncPcSpoolHexInputs(e.target.value);
   });
   $("#spool-color-hex-text")?.addEventListener("input", (e) => {
-    const raw = String(e.target.value || "").trim();
-    const norm = raw.startsWith("#") ? raw : (raw.length === 6 ? `#${raw}` : raw);
-    if (/^#[0-9a-fA-F]{6}$/.test(norm)) {
+    const norm = normalizePcHex6(e.target.value);
+    if (norm) {
       if ($("#spool-color-hex")) $("#spool-color-hex").value = norm.toLowerCase();
       renderPcSpoolQuickSwatches(norm);
     }
+  });
+  $("#spool-color-hex-text")?.addEventListener("change", (e) => {
+    const norm = normalizePcHex6(e.target.value);
+    syncPcSpoolHexInputs(norm || $("#spool-color-hex")?.value || "#00ae42");
   });
   $("#spool-brand-preset").addEventListener("change", (e) => {
     const [b, cw] = e.target.value.split("|");
@@ -9230,11 +9311,12 @@ window.reopenPrintInStudio = async (printId) => {
     if (selChannel && info?.update_channel) {
       selChannel.value = activeChannel;
     }
-    const isAlpha = activeChannel === "alpha" || Boolean(info?.is_prerelease) || info?.installed_channel === "alpha";
-    if (bannerAlphaBadge) bannerAlphaBadge.classList.toggle("hidden", !isAlpha);
-    if (setAlphaBadge) setAlphaBadge.classList.toggle("hidden", !isAlpha);
-    if (topbarAlphaBadge) topbarAlphaBadge.classList.toggle("hidden", !isAlpha);
-    if (banner) banner.classList.toggle("is-alpha", isAlpha);
+    const isAlphaBanner = (activeChannel === "alpha" || Boolean(info?.is_prerelease)) && !info?.switch_to_stable_available;
+    const isAlphaBadge = activeChannel === "alpha" || info?.installed_channel === "alpha";
+    if (bannerAlphaBadge) bannerAlphaBadge.classList.toggle("hidden", !isAlphaBanner);
+    if (setAlphaBadge) setAlphaBadge.classList.toggle("hidden", !isAlphaBadge);
+    if (topbarAlphaBadge) topbarAlphaBadge.classList.toggle("hidden", !isAlphaBadge);
+    if (banner) banner.classList.toggle("is-alpha", isAlphaBanner);
     if (switchStableBtn) switchStableBtn.classList.toggle("hidden", activeChannel !== "alpha" && info?.installed_channel !== "alpha");
 
     const apkAsset = info?.assets?.android_apk;
@@ -9248,7 +9330,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.17";
+    const curVer = info?.current_version || "8.3.18";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -9265,11 +9347,23 @@ window.reopenPrintInStudio = async (printId) => {
           ? `Obecna wersja: v${curVer} • Sprawdzanie aktualizacji niedostępne (${info?.error || "offline"}).`
           : `Current version: v${curVer} • Update check unavailable (${info?.error || "offline"}).`;
       }
+      if (setInstallBtn) setInstallBtn.classList.add("hidden");
+      if (banner) banner.classList.add("hidden");
+      return;
+    }
+    if (info.skipped) {
+      if (statusEl) {
+        statusEl.textContent = isPlLang()
+          ? `Obecna wersja: v${curVer} • Automatyczne sprawdzanie wyłączone.`
+          : `Current version: v${curVer} • Automatic update checks disabled.`;
+      }
+      if (setInstallBtn) setInstallBtn.classList.add("hidden");
+      if (banner) banner.classList.add("hidden");
       return;
     }
     const canInstall = Boolean(info.update_available || info.switch_to_stable_available);
     if (canInstall) {
-      const verLbl = info.is_prerelease || activeChannel === "alpha"
+      const verLbl = (info.is_prerelease || activeChannel === "alpha") && !info.switch_to_stable_available
         ? `alpha-latest${info.build_sha ? " (" + info.build_sha + ")" : ""}`
         : `v${info.latest_version}`;
       if (statusEl) {
@@ -9310,17 +9404,15 @@ window.reopenPrintInStudio = async (printId) => {
   };
 
   async function checkAppUpdates(force = false, channelOverride = null) {
-    const gen = state._langGen;
     try {
       const ch = channelOverride || (latestUpdaterInfo ? getSelectedUpdateChannel() : null);
       const q = new URLSearchParams({ force: force ? "true" : "false" });
       if (ch) q.set("channel", ch);
       const res = await api(`/api/updater/check?${q.toString()}`);
-      if (gen !== state._langGen) return;
       renderUpdaterUi(res);
       if (force) {
         if (res.update_available || res.switch_to_stable_available) {
-          const verTag = res.is_prerelease ? `alpha-latest${res.build_sha ? " (" + res.build_sha + ")" : ""}` : `v${res.latest_version}`;
+          const verTag = (res.is_prerelease && !res.switch_to_stable_available) ? `alpha-latest${res.build_sha ? " (" + res.build_sha + ")" : ""}` : `v${res.latest_version}`;
           toast(isPlLang() ? `Dostępna wersja SpoolPilot ${verTag}` : `SpoolPilot ${verTag} available`);
         } else if (res.ok) {
           toast(isPlLang() ? `Masz najnowszą wersję (v${res.current_version})` : `Already on latest version (v${res.current_version})`);
@@ -9331,13 +9423,17 @@ window.reopenPrintInStudio = async (printId) => {
     } catch (_) {}
   }
 
+  let updaterPollSeenActive = false;
+
   async function pollUpdaterProgress() {
     try {
       const st = await api("/api/updater/status");
+      const isActive = st.status === "downloading" || st.status === "backing_up";
+      if (isActive) updaterPollSeenActive = true;
       const pct = Math.max(0, Math.min(100, Number(st.progress_pct || 0)));
       ["#updater-banner-prog-wrap", "#updater-set-prog-wrap"].forEach((sel) => {
         const el = $(sel);
-        if (el) el.classList.toggle("hidden", st.status !== "downloading" && st.status !== "backing_up");
+        if (el) el.classList.toggle("hidden", !isActive);
       });
       ["#updater-banner-prog-fill", "#updater-set-prog-fill"].forEach((sel) => {
         const el = $(sel);
@@ -9348,7 +9444,7 @@ window.reopenPrintInStudio = async (printId) => {
         const extra = st.total_mb > 0 ? ` (${st.downloaded_mb}/${st.total_mb} MB • ${pct}%)` : "";
         statusEl.textContent = `${st.message}${extra}`;
       }
-      if (st.status === "ready" || st.status === "installing" || st.status === "error" || st.status === "idle") {
+      if (st.status === "ready" || st.status === "installing" || (updaterPollSeenActive && (st.status === "error" || st.status === "idle"))) {
         if (updaterPollTimer) { clearInterval(updaterPollTimer); updaterPollTimer = null; }
       }
     } catch (_) {}
@@ -9360,9 +9456,11 @@ window.reopenPrintInStudio = async (printId) => {
       ? `Utworzyć kopię bezpieczeństwa bazy (.zip) i zainstalować wydanie SpoolPilot (${ch === "alpha" ? "Alpha" : "Stable"})?`
       : `Create a verified .zip DB backup and install the latest SpoolPilot ${ch === "alpha" ? "Alpha" : "Stable"} release now?`;
     if (!confirm(promptMsg)) return;
+    updaterPollSeenActive = false;
     if (!updaterPollTimer) updaterPollTimer = setInterval(pollUpdaterProgress, 600);
     try {
       const res = await api("/api/updater/install-windows", { method: "POST", body: JSON.stringify({ channel: ch }) });
+      updaterPollSeenActive = true;
       toast(
         isPlLang()
           ? `Uruchomiono instalator (${res.target_version || ch}). Backup zapisany. SpoolPilot zamknie się na chwilę i sam uruchomi ponownie.`

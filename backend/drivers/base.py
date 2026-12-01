@@ -63,14 +63,22 @@ def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int
         parsed = urlparse(raw)
         scheme = parsed.scheme or "http"
         host = parsed.hostname or ""
+        path = (parsed.path or "").rstrip("/")
         eff_port = int(port) if int(port or 0) > 0 else (parsed.port or (443 if scheme == "https" else default_port))
         if (scheme == "http" and eff_port == 80) or (scheme == "https" and eff_port == 443):
-            base = f"{scheme}://{host}"
+            base = f"{scheme}://{host}{path}"
         else:
-            base = f"{scheme}://{host}:{eff_port}"
+            base = f"{scheme}://{host}:{eff_port}{path}"
         return host, eff_port, base.rstrip("/")
 
-    host = raw.rstrip("/")
+    raw_clean = raw.rstrip("/")
+    path = ""
+    if "/" in raw_clean:
+        host_part, path_part = raw_clean.split("/", 1)
+        host = host_part
+        path = "/" + path_part.rstrip("/")
+    else:
+        host = raw_clean
     parsed_port = 0
     if ":" in host and host.count(":") == 1:
         h_part, p_part = host.split(":", 1)
@@ -80,10 +88,10 @@ def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int
 
     eff_port = int(port) if int(port or 0) > 0 else (parsed_port or default_port)
     if eff_port == 80:
-        base = f"http://{host}"
+        base = f"http://{host}{path}"
     else:
-        base = f"http://{host}:{eff_port}"
-    return host, eff_port, base
+        base = f"http://{host}:{eff_port}{path}"
+    return host, eff_port, base.rstrip("/")
 
 
 def ensure_jpeg_bytes(raw_bytes: bytes | None) -> bytes | None:
