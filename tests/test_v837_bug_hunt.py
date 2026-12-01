@@ -170,13 +170,11 @@ def test_prepare_ignores_previous_jobs_progress(isolated_client) -> None:
         hub.state.update(prev_state)
 
 
-def test_hms_description_follows_language(isolated_client) -> None:
+def test_hms_codes_are_left_to_bambu_handy(isolated_client) -> None:
     client, main_mod = isolated_client
     hub = main_mod.hub
     client.portal.call(hub._handle_mqtt_payload, {"print": {"hms": [{"attr": 0x07002000, "code": 0x00020001}]}})
-    alert = hub.state["hms_alerts"][0]
-    assert alert["description"].startswith("AMS")  # fresh install language is English
-    assert "podajnik" in alert["description_pl"]
+    assert hub.state.get("hms_alerts", []) == []  # feature removed in v8.3.14 (Bambu Handy shows HMS guides)
 
 
 def test_active_printer_cannot_be_deleted_mid_print(isolated_client) -> None:

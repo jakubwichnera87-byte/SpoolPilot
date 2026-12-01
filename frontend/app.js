@@ -220,8 +220,14 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   const upcoming = items.filter((c) => !c.done);
   const total = Math.max(Number(ncc.total_min || 0), remMin, ...items.map((c) => Number(c.remaining_min) || 0), 1);
   const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
-  const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
-  const fmtIn = (m) => (m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
+  // Slicer minutes -> real minutes, using the pace measured on this print (pauses excluded)
+  const tf = Number(ncc.time_factor) > 0 ? Number(ncc.time_factor) : 1;
+  const real = (m) => Math.max(0, Math.round(m * tf));
+  const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+  const fmtIn = (m0) => {
+    const m = real(m0);
+    return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+  };
   const dot = (col, size = 11) => `<span style="display:inline-block;width:${size}px;height:${size}px;border-radius:50%;background:${esc(col || "#64748b")};border:1px solid rgba(255,255,255,.45);vertical-align:middle"></span>`;
   const who = (c) => {
     const nm = ccSpoolName(c);
@@ -260,7 +266,7 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   el.innerHTML = `${head}
     <div style="position:relative;height:16px;margin:8px 0 3px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,0.08)">${bar}
       <span style="position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:#fff;box-shadow:0 0 4px #000;left:${nowP.toFixed(2)}%"></span></div>
-    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>
+    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span title="${esc(pl ? `Tempo tego wydruku: ×${tf.toFixed(2)} względem szacunku slicera (bez pauz)` : `This print runs at ×${tf.toFixed(2)} of the slicer estimate (pauses excluded)`)}">${pl ? "koniec" : "end"} ${clock(remMin)}${Math.abs(tf - 1) >= 0.03 ? ` (${tf < 1 ? "−" : "+"}${Math.round(Math.abs(tf - 1) * 100)}% ${pl ? "tempo" : "pace"})` : ""}</span></div>
     ${upcoming.length ? `<details style="margin-top:5px"${wasOpen ? " open" : ""}><summary style="cursor:pointer">📋 ${pl ? `Lista zmian (${upcoming.length})` : `All changes (${upcoming.length})`}</summary><div style="margin-top:4px;max-height:320px;overflow:auto">${rows}</div></details>` : ""}`;
 }
 
@@ -1327,24 +1333,6 @@ function renderPrinterLive(pr) {
   }
 
   // HMS Diagnostics Box
-  const hmsBox = $("#hms-alerts-box");
-  if (hmsBox) {
-    const hms = pr.hms_alerts || [];
-    if (hms.length) {
-      hmsBox.classList.remove("hidden");
-      hmsBox.innerHTML = hms
-        .map(
-          (h) => `
-          <div class="drying-banner-row" style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:9px;padding:8px 10px;margin-top:4px">
-            <div><strong style="color:#fca5a5">⚠️ ${esc(h.code)}:</strong> ${esc(h.description || h.description_pl)}</div>
-            <a href="${esc(h.wiki_url)}" target="_blank" class="mw-link">Wiki ↗</a>
-          </div>`
-        )
-        .join("");
-    } else {
-      hmsBox.classList.add("hidden");
-    }
-  }
 }
 
 window.sendLiveDriverAction = async (action) => {
@@ -1650,7 +1638,7 @@ function renderSingleSlotCard(slot) {
       </div>
       <div>
         <div class="slot-grams-row">
-          <span class="slot-grams-strong">${sp.remaining_g.toFixed(0)} g</span>
+          <span class="slot-grams-strong" style="cursor:pointer" title="${isPlLang() ? "Kliknij, żeby poprawić ilość filamentu" : "Click to correct the amount of filament"}" onclick="openWeighModal(${sp.id}, true)">${sp.remaining_g.toFixed(0)} g ✏️</span>
           <span class="muted-line">${sp.pct_left.toFixed(0)}% • ${fmtPln(sp.remaining_value_pln)}</span>
         </div>
         <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
@@ -2218,6 +2206,10 @@ function renderDashboard(data) {
   }
 
   renderFilamentShoppingListCard(data.filament_shopping_list, "spools-shopping-list-card");
+  if (!state._shopLoadedAt || Date.now() - state._shopLoadedAt > 20000) {
+    state._shopLoadedAt = Date.now();
+    loadShoppingList();
+  }
   renderSpoolsInventory(data.spools);
 
   // Settings sync
@@ -2362,6 +2354,187 @@ function fmtShortDayMonth(isoDate) {
   return String(isoDate).slice(0, 10);
 }
 
+// ---- My filament shopping list (persistent; refill vs with spool, quantity, from spools or the colour catalog) ----
+window.addSpoolToShopping = async (spoolId, qty = 1) => {
+  const sp = [...(state.dashboard?.spools || []), ...(state._archivedCache || [])].find((s) => Number(s.id) === Number(spoolId));
+  if (!sp) return;
+  await api("/api/shopping-list", {
+    method: "POST",
+    body: JSON.stringify({
+      brand: sp.brand || "Bambu Lab",
+      material: sp.material || "PLA",
+      subtype: sp.subtype || "",
+      color_name: sp.color_name || "",
+      color_hex: sp.hex || "#FFFFFF",
+      is_refill: Boolean(sp.is_refill),
+      qty: Math.max(1, Math.min(99, Number(qty) || 1)),
+      label_weight: Number(sp.label_weight) || 1000,
+      source_spool_id: Number(sp.id),
+    }),
+  });
+  toast(isPlLang() ? "🛒 Dodano do listy zakupów" : "🛒 Added to the shopping list");
+  loadShoppingList();
+};
+
+async function loadShoppingList() {
+  try {
+    state.shopping = await api("/api/shopping-list");
+  } catch (_) {
+    state.shopping = state.shopping || { items: [], suggestions: [] };
+  }
+  renderMyShoppingList();
+}
+
+window.shopPatch = async (id, patch) => {
+  await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  loadShoppingList();
+};
+window.shopDelete = async (id) => {
+  await api(`/api/shopping-list/${Number(id)}`, { method: "DELETE" });
+  loadShoppingList();
+};
+window.shopBought = async (id) => {
+  const pl = isPlLang();
+  const it = (state.shopping?.items || []).find((x) => Number(x.id) === Number(id));
+  if (!it) return;
+  const toStock = confirm(
+    pl
+      ? `Kupione: ${it.qty}× ${it.material} ${it.subtype} ${it.color_name}${it.is_refill ? " (refill)" : ""}.\n\nOK = od razu dodaj ${it.qty} ${it.qty === 1 ? "pełną szpulę" : "pełne szpule"} do magazynu\nAnuluj = tylko odhacz na liście`
+      : `Bought: ${it.qty}× ${it.material} ${it.subtype} ${it.color_name}${it.is_refill ? " (refill)" : ""}.\n\nOK = add ${it.qty} full spool(s) to the inventory now\nCancel = just tick it off`,
+  );
+  if (toStock) {
+    const r = await api(`/api/shopping-list/${Number(id)}/to-stock`, { method: "POST" });
+    toast(pl ? `📦 Dodano ${r.spool_ids?.length || 0} szpul(e) do magazynu` : `📦 Added ${r.spool_ids?.length || 0} spool(s)`);
+    loadDashboard();
+  } else {
+    await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify({ bought: true }) });
+  }
+  loadShoppingList();
+};
+window.shopCopy = async () => {
+  const pl = isPlLang();
+  const items = (state.shopping?.items || []).filter((x) => !x.bought);
+  const txt = items
+    .map((it) => `• ${it.qty}× ${it.brand} ${it.material} ${it.subtype} ${it.color_name} — ${it.is_refill ? "refill" : pl ? "ze szpulą" : "with spool"}`.replace(/\s+/g, " "))
+    .join("\n");
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast(pl ? "📋 Lista skopiowana" : "📋 List copied");
+  } catch (_) {
+    prompt(pl ? "Skopiuj listę:" : "Copy the list:", txt);
+  }
+};
+window.shopAddFromCatalog = async () => {
+  const pl = isPlLang();
+  const brand = $("#shop-add-brand").value;
+  const mat = $("#shop-add-material").value;
+  const colorSel = $("#shop-add-color");
+  const opt = colorSel.selectedOptions[0];
+  if (!mat || !opt || !opt.value) return toast(pl ? "Wybierz materiał i kolor" : "Pick a material and colour");
+  const [baseMat, ...sub] = mat.split(" ");
+  await api("/api/shopping-list", {
+    method: "POST",
+    body: JSON.stringify({
+      brand,
+      material: baseMat,
+      subtype: sub.join(" "),
+      color_name: opt.value,
+      color_hex: opt.dataset.hex || "#FFFFFF",
+      is_refill: $("#shop-add-refill").checked,
+      qty: Math.max(1, Math.min(99, Number($("#shop-add-qty").value) || 1)),
+    }),
+  });
+  loadShoppingList();
+};
+window.shopCatalogChanged = (level) => {
+  const colors = state.catalogs?.colors || [];
+  const brand = $("#shop-add-brand").value;
+  if (level === "brand") {
+    const mats = [...new Set(colors.filter((c) => c.manufacturer === brand).map((c) => c.material))].sort();
+    $("#shop-add-material").innerHTML = mats.map((m) => `<option>${esc(m)}</option>`).join("");
+  }
+  const mat = $("#shop-add-material").value;
+  const cols = colors.filter((c) => c.manufacturer === brand && c.material === mat);
+  $("#shop-add-color").innerHTML = cols.map((c) => `<option value="${esc(c.color_name)}" data-hex="${esc(c.hex_color)}">${esc(c.color_name)}</option>`).join("");
+  shopColorSwatch();
+};
+window.shopColorSwatch = () => {
+  const o = $("#shop-add-color")?.selectedOptions?.[0];
+  if ($("#shop-add-swatch")) $("#shop-add-swatch").style.background = o?.dataset?.hex || "#888";
+};
+
+async function renderMyShoppingList() {
+  const card = document.getElementById("my-shopping-list-card");
+  if (!card) return;
+  const pl = isPlLang();
+  const data = state.shopping || { items: [], suggestions: [] };
+  const open = data.items.filter((x) => !x.bought);
+  const done = data.items.filter((x) => x.bought);
+  const rolls = open.reduce((a, x) => a + Number(x.qty || 0), 0);
+  const dot = (h) => `<span class="bd-dot${isDarkHexColor(h) ? " dark-spool-ring" : ""}" style="background:${esc(h || "#888")};width:14px;height:14px;flex-shrink:0"></span>`;
+  const row = (it) => `
+    <div class="shopping-item-row" style="align-items:center${it.bought ? ";opacity:.5" : ""}">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">${dot(it.hex)}
+        <div style="min-width:0"><strong style="font-size:0.82rem">${esc(`${it.brand} ${it.material} ${it.subtype} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>
+        ${it.note ? `<div class="muted-line">${esc(it.note)}</div>` : ""}</div></div>
+      ${it.bought ? `<span class="slot-tag">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>` : `
+      <div class="btn-row" style="gap:4px;flex-wrap:nowrap">
+        <button class="btn btn-sm ${it.is_refill ? "btn-ghost" : "btn-secondary"}" onclick="shopPatch(${it.id}, {is_refill:false})" title="${pl ? "Filament na własnej plastikowej szpuli" : "Filament on its own plastic spool"}">${pl ? "Ze szpulą" : "With spool"}</button>
+        <button class="btn btn-sm ${it.is_refill ? "btn-secondary" : "btn-ghost"}" onclick="shopPatch(${it.id}, {is_refill:true})" title="${pl ? "Sam filament na szpulę wielorazową (taniej)" : "Filament only, for a reusable spool (cheaper)"}">♻️ Refill</button>
+        <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.max(1, it.qty - 1)}})">−</button>
+        <strong style="min-width:26px;text-align:center">${it.qty}×</strong>
+        <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.min(99, it.qty + 1)}})">+</button>
+        <a class="btn btn-ghost btn-sm" href="${esc(it.store_url)}" target="_blank" rel="noopener" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>
+        <button class="btn btn-secondary btn-sm" onclick="shopBought(${it.id})">✅ ${pl ? "Kupione" : "Bought"}</button>
+        <button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>
+      </div>`}
+    </div>`;
+  const sugg = (data.suggestions || [])
+    .map((sg) => `<button class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(sg.source_spool_id)})">${dot(sg.hex)} ➕ ${esc(`${sg.material} ${sg.subtype} ${sg.color_name}`.replace(/\s+/g, " "))} <span class="muted-line" style="display:inline">(${Math.round(sg.remaining_g)} g)</span></button>`)
+    .join("");
+  await ensureCatalogsLoaded();
+  const brands = [...new Set((state.catalogs?.colors || []).map((c) => c.manufacturer))].sort((a, b) => (a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b)));
+  const keepBrand = $("#shop-add-brand")?.value || "Bambu Lab";
+  const keep = {
+    mat: $("#shop-add-material")?.value,
+    color: $("#shop-add-color")?.value,
+    refill: $("#shop-add-refill")?.checked,
+    qty: $("#shop-add-qty")?.value,
+    open: card.querySelector("details.shop-add")?.open,
+  };
+  card.innerHTML = `
+    <div class="card-header" style="margin-bottom:8px">
+      <div><h3 style="font-size:0.96rem">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}</h3>
+      <div class="muted-line">${open.length ? `${rolls}× ${pl ? "szpul do kupienia" : "rolls to buy"}` : pl ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z podpowiedzi albo z katalogu kolorów." : "Empty — add from a spool (🛒 To list), a suggestion or the colour catalog."}</div></div>
+      ${open.length ? `<button class="btn btn-secondary btn-sm" onclick="shopCopy()">📋 ${pl ? "Kopiuj listę" : "Copy list"}</button>` : ""}
+    </div>
+    <div class="shopping-list-grid">${open.map(row).join("")}</div>
+    ${sugg ? `<div class="muted-line" style="margin:8px 0 4px">💡 ${pl ? "Kończą się (kliknij, żeby dodać):" : "Running low (click to add):"}</div><div class="btn-row wrap" style="gap:4px">${sugg}</div>` : ""}
+    <details class="shop-add" style="margin-top:8px"${keep.open ? " open" : ""}><summary class="muted-line" style="cursor:pointer">➕ ${pl ? "Dodaj z katalogu kolorów (Bambu Lab i inne marki)" : "Add from the colour catalog (Bambu Lab and other brands)"}</summary>
+      <div class="btn-row wrap" style="gap:6px;margin-top:6px;align-items:center">
+        <select id="shop-add-brand" class="input" style="width:auto" onchange="shopCatalogChanged('brand')">${brands.map((b) => `<option${b === keepBrand ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
+        <select id="shop-add-material" class="input" style="width:auto" onchange="shopCatalogChanged('material')"></select>
+        <span id="shop-add-swatch" style="display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid #fff6"></span>
+        <select id="shop-add-color" class="input" style="width:auto" onchange="shopColorSwatch()"></select>
+        <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="shop-add-refill"> ♻️ Refill</label>
+        <input id="shop-add-qty" type="number" min="1" max="99" value="1" class="input" style="width:64px">
+        <button class="btn btn-primary btn-sm" onclick="shopAddFromCatalog()">${pl ? "Dodaj" : "Add"}</button>
+      </div>
+    </details>
+    ${done.length ? `<details style="margin-top:6px"><summary class="muted-line" style="cursor:pointer">✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary><div class="shopping-list-grid">${done.map(row).join("")}</div></details>` : ""}`;
+  shopCatalogChanged("brand");
+  if (keep.mat && [...$("#shop-add-material").options].some((o) => o.value === keep.mat)) {
+    $("#shop-add-material").value = keep.mat;
+    shopCatalogChanged("material");
+  }
+  if (keep.color && [...$("#shop-add-color").options].some((o) => o.value === keep.color)) {
+    $("#shop-add-color").value = keep.color;
+    shopColorSwatch();
+  }
+  if (keep.refill) $("#shop-add-refill").checked = true;
+  if (keep.qty) $("#shop-add-qty").value = keep.qty;
+}
+
 function renderFilamentShoppingListCard(shopData, targetId) {
   const card = document.getElementById(targetId);
   if (!card) return;
@@ -2412,6 +2585,7 @@ function renderFilamentShoppingListCard(shopData, targetId) {
               <div style="text-align:right;flex-shrink:0">
                 <span class="dry-pill ${isNow ? "due" : "soon"}">${esc(isNow ? _t("spools.order_now") : _t("spools.order_soon"))}</span>
                 <div class="muted-line" style="font-size:0.72rem;margin-top:2px"><strong>${it.recommended_rolls}×</strong> (~${fmtPln(it.estimated_cost_pln)})</div>
+                <button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="addSpoolToShopping(${Number(it.spool_id)}, ${Number(it.recommended_rolls) || 1})">🛒 ${pl ? "Do listy" : "To list"}</button>
               </div>
             </div>`;
         })
@@ -2704,6 +2878,7 @@ function renderSpoolsInventory(allSpools) {
               <div class="muted-line">${esc(sp.color_name || sp.hex)}</div>
               <div class="spool-badges">
                 ${sp.is_rfid ? `<span class="slot-tag rfid">RFID Bambu</span>` : `<span class="slot-tag manual">${esc(_t("slots.manual"))}</span>`}
+                ${sp.is_refill ? `<span class="slot-tag">♻️ Refill</span>` : ""}
                 ${slotPills}
                 ${lowBadge}
               </div>
@@ -2711,7 +2886,7 @@ function renderSpoolsInventory(allSpools) {
           </div>
           <div class="spool-stats-box">
             <div class="spool-big-nums">
-              <span class="spool-rem-big">${sp.remaining_g.toFixed(1)} g <span class="muted-line" style="font-weight:500">/ ${sp.label_weight.toFixed(0)} g</span></span>
+              <span class="spool-rem-big" style="cursor:pointer" title="${isPlLang() ? "Kliknij, żeby poprawić ilość filamentu" : "Click to correct the amount of filament"}" onclick="openWeighModal(${sp.id}, true)">${sp.remaining_g.toFixed(1)} g ✏️ <span class="muted-line" style="font-weight:500">/ ${sp.label_weight.toFixed(0)} g</span></span>
               <strong>${sp.pct_left.toFixed(0)}%</strong>
             </div>
             <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
@@ -2738,6 +2913,7 @@ function renderSpoolsInventory(allSpools) {
             <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
             <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj nową, pełną szpulę z tymi samymi ustawieniami" : "Add a new full spool with the same settings"}" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Same again"}</button>
+            <button class="btn btn-ghost btn-sm" title="${pl ? "Dodaj ten filament do listy zakupów" : "Add this filament to the shopping list"}" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy" : "To list"}</button>
             <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
             <button class="btn btn-danger-ghost btn-sm" style="margin-left:auto" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
           </div>
@@ -5815,6 +5991,7 @@ async function loadPrints() {
             <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
             ${bdHtml || Number(p.purge_grams) > 0 ? `<div class="breakdown-chips">${bdHtml}${Number(p.purge_grams) > 0 ? `<span class="bd-chip" title="${isPlLang() ? "Płukanie przy zmianie koloru + wieża czyszcząca (wliczone w sumę)" : "Colour-change purge + prime tower (included in the total)"}">♻️ ${isPlLang() ? "odpad" : "waste"} ${Number(p.purge_grams).toFixed(1)} g</span>` : ""}</div>` : ""}
             ${printDetailsHtml(p)}
+            ${p.grams_deducted && p.status !== "printing" ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="openUsageCorrection(${Number(p.id)})">✏️ ${isPlLang() ? "Popraw zużycie" : "Correct usage"}</button>` : ""}
             ${(p.status === "cancelled" || p.status === "failed" || p.status === "completed") && !p.grams_deducted ? `
               <div class="quick-deduct-pill">
                 <span>⚖️ ${esc(_t("prints.quick_deduct_q", "How much printed?"))} ${p.planned_grams > 0 ? `(${Number(p.planned_grams).toFixed(0)} g)` : ""}</span>
@@ -5887,7 +6064,6 @@ function renderLiveJobInfo(anchor, pr) {
   if (info.timelapse) chip("🎞️ Timelapse");
   if (info.first_layer_inspector) chip(pl ? "🔍 Inspekcja 1. warstwy" : "🔍 First-layer inspection");
   if (info.spaghetti_detector) chip(pl ? "🍝 Wykrywanie spaghetti" : "🍝 Spaghetti detection");
-  if (info.print_error) chip(`❗ ${pl ? "Błąd" : "Error"} ${info.print_error}`, true);
   if (info.firmware_new) chip(`⬆️ ${pl ? "Firmware" : "Firmware"} ${info.firmware_new} ${pl ? "dostępny" : "available"}`);
   const mw = info.makerworld_url && /^https:\/\/makerworld\.com\//.test(info.makerworld_url)
     ? ` <a href="${esc(info.makerworld_url)}" target="_blank" rel="noopener" class="dry-pill">🌐 MakerWorld</a>` : "";
@@ -5913,6 +6089,52 @@ function renderLiveJobInfo(anchor, pr) {
       : ""
   }`;
 }
+
+// Correct what a finished print used, per spool (e.g. a cancelled print charged in full, or the wrong spool).
+window.openUsageCorrection = async (printId) => {
+  const pl = isPlLang();
+  const list = await api("/api/prints?limit=300");
+  const p = (list.items || list).find((x) => Number(x.id) === Number(printId));
+  if (!p) return toast(pl ? "Nie znaleziono wydruku" : "Print not found");
+  const spools = (state.dashboard?.spools || []).filter((s) => !s.archived);
+  const cur = {};
+  (p.slot_breakdown || []).forEach((b) => {
+    if (b.spool_id) cur[b.spool_id] = (cur[b.spool_id] || 0) + Number(b.grams || 0);
+  });
+  document.getElementById("modal-usage-fix")?.remove();
+  const wrap = document.createElement("div");
+  wrap.id = "modal-usage-fix";
+  wrap.className = "modal-backdrop";
+  wrap.innerHTML = `<div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3>✏️ ${pl ? "Popraw zużycie" : "Correct usage"}: ${esc(p.title)}</h3><button class="modal-close" onclick="document.getElementById('modal-usage-fix').remove()">✕</button></div>
+    <p class="muted-line">${pl ? "Wpisz, ile naprawdę zeszło z każdej szpuli. Szpule zmienią się tylko o różnicę względem tego, co już odjęto." : "Enter what each spool really used. Spools change only by the difference to what was already deducted."}</p>
+    <div style="display:grid;gap:6px;margin:8px 0">${spools
+      .map(
+        (s) => `<label style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(s.hex || "#888")};border:1px solid #fff6"></span>
+        <span style="flex:1">${esc(`${s.material} ${s.subtype || ""} ${s.color_name || ""}`.replace(/\s+/g, " "))}${(s.assigned_slots || []).length ? ` <span class="muted-line" style="display:inline">(${esc(s.assigned_slots.map((a) => a.label).join(", "))})</span>` : ""}</span>
+        <input type="number" min="0" step="0.1" class="usage-fix-inp" data-spool="${Number(s.id)}" value="${cur[s.id] ? Number(cur[s.id]).toFixed(2) : ""}" placeholder="0" style="width:90px"> g</label>`,
+      )
+      .join("")}</div>
+    <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="usage-fix-adjust" checked> ${pl ? "Popraw też stan szpul (odznacz, jeśli szpule już poprawiłeś ręcznie)" : "Also adjust the spools (untick if you already fixed the spools by hand)"}</label>
+    <div class="btn-row" style="margin-top:10px;justify-content:flex-end"><button class="btn btn-primary" id="usage-fix-save">${pl ? "Zapisz" : "Save"}</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector("#usage-fix-save").addEventListener("click", async () => {
+    const entries = [...wrap.querySelectorAll(".usage-fix-inp")]
+      .map((i) => ({ spool_id: Number(i.dataset.spool), grams: Number(i.value || 0) }))
+      .filter((e) => e.grams > 0);
+    const res = await api(`/api/prints/${Number(printId)}/correct-usage`, {
+      method: "POST",
+      body: JSON.stringify({ entries, adjust_spools: wrap.querySelector("#usage-fix-adjust").checked }),
+    });
+    if (res?.ok) {
+      wrap.remove();
+      toast(pl ? `✅ Poprawiono: ${Number(res.print?.filament_grams || 0).toFixed(1)} g` : `✅ Corrected: ${Number(res.print?.filament_grams || 0).toFixed(1)} g`);
+      loadPrints();
+      loadDashboard();
+    }
+  });
+};
 
 function printDetailsHtml(p) {
   const st = p.settings;
@@ -6201,7 +6423,7 @@ window.openAssignModal = (amsId, slotId, slotTitle, currentSpoolId) => {
   openModal("modal-assign");
 };
 
-window.openWeighModal = (spoolId) => {
+window.openWeighModal = (spoolId, focusNet = false) => {
   const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
   if (!sp) return;
   $("#weigh-spool-id").value = sp.id;
@@ -6209,8 +6431,26 @@ window.openWeighModal = (spoolId) => {
   $("#weigh-core").value = sp.core_weight;
   $("#weigh-gross").value = Math.round(sp.gross_estimate_g);
   $("#weigh-net-preview").textContent = `${Math.max(0, Math.round(sp.gross_estimate_g) - sp.core_weight).toFixed(1)} g`;
+  if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(sp.remaining_g);
   openModal("modal-weigh");
+  if (focusNet) setTimeout(() => $("#weigh-net-direct")?.select(), 50);
 };
+
+// Keep "gross on the scale" and "filament left" in step, whichever one the user types
+document.addEventListener("input", (e) => {
+  const id = e.target?.id;
+  if (id !== "weigh-net-direct" && id !== "weigh-gross" && id !== "weigh-core") return;
+  const core = Number($("#weigh-core").value || 0);
+  if (id === "weigh-net-direct") {
+    const net = Math.max(0, Number($("#weigh-net-direct").value || 0));
+    $("#weigh-gross").value = Math.round(net + core);
+    $("#weigh-net-preview").textContent = `${net.toFixed(1)} g`;
+  } else {
+    const net = Math.max(0, Number($("#weigh-gross").value || 0) - core);
+    $("#weigh-net-preview").textContent = `${net.toFixed(1)} g`;
+    if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(net);
+  }
+});
 
 /* BACKUP CENTER (SQLite + Google Drive / OneDrive / Dropbox / MEGA / WebDAV + Polish Excel CSV) */
 function normalizePathsFromApiResponse(res) {
@@ -6522,6 +6762,7 @@ async function openNewSpoolModal() {
   if ($("#spool-nozzle-temp")) $("#spool-nozzle-temp").value = "";
   if ($("#spool-bed-temp")) $("#spool-bed-temp").value = "";
   if ($("#spool-cal-details")) $("#spool-cal-details").open = false;
+  if ($("#spool-is-refill")) $("#spool-is-refill").checked = false;
   openModal("modal-spool");
 }
 
@@ -6547,6 +6788,7 @@ window.openEditSpoolModal = async (spoolId) => {
   // finished while the form was open would otherwise be undone by the old value).
   state._editSpoolOrig = { id: String(sp.id), remaining: String(sp.remaining_g), label: String(sp.label_weight) };
   $("#spool-core-weight").value = sp.core_weight;
+  if ($("#spool-is-refill")) $("#spool-is-refill").checked = Boolean(sp.is_refill);
   $("#spool-cost").value = sp.cost_per_kg ?? "";
   $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
   $("#spool-pa-k").value = sp.pa_k ?? "";
@@ -6629,6 +6871,7 @@ window.duplicateSpool = async (spoolId) => {
   const lw = Number(sp.label_weight) > 0 ? Number(sp.label_weight) : 1000;
   $("#spool-label-weight").value = lw;
   $("#spool-remaining").value = lw;
+  if ($("#spool-is-refill")) $("#spool-is-refill").checked = Boolean(sp.is_refill);
   $("#spool-core-weight").value = sp.core_weight ?? 250;
   $("#spool-cost").value = sp.cost_per_kg ?? "";
   $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
@@ -8110,6 +8353,7 @@ window.reopenPrintInStudio = async (printId) => {
         nozzle_temp_min: parseOptNum("#spool-nozzle-temp-min", true, "nozzleTempMin"),
         nozzle_temp_max: parseOptNum("#spool-nozzle-temp-max", true, "nozzleTempMax"),
         notes: $("#spool-notes").value,
+        is_refill: Boolean($("#spool-is-refill")?.checked),
       };
       if (diamVal !== null) payload.diameter_mm = diamVal;
       const orig = state._editSpoolOrig;
@@ -8716,7 +8960,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.13";
+    const curVer = info?.current_version || "8.3.14";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

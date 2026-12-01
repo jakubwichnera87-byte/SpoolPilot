@@ -318,20 +318,6 @@ def _float_or_none(val: Any) -> float | None:
     return round(fv, 1) if math.isfinite(fv) else None
 
 
-def _hms_wiki_series(model: Any) -> str:
-    """Bambu wiki section for HMS pages: each printer family has its own (A1 mini pages differ from X1 ones)."""
-    m = str(model or "").lower().replace("-", " ").replace("_", " ")
-    if "a1" in m and "mini" in m:
-        return "a1-mini"
-    if "a1" in m:
-        return "a1"
-    if "h2" in m:
-        return "h2"
-    if "p1" in m:
-        return "p1"
-    return "x1"
-
-
 def _k_value(val: Any) -> float | None:
     """Pressure advance K (needs 3 decimals, unlike temperatures)."""
     try:
@@ -371,6 +357,10 @@ class ActivePrintSession:
     skipped_objects: dict[int, int] = field(default_factory=dict)
     mapping_warned: bool = False
     mapping_from_command: bool = False
+    # Pace calibration: real printing seconds vs slicer minutes consumed (M73 R) -> how this print really runs
+    pace_anchor_rem: int = -1
+    pace_run_secs: float = 0.0
+    pace_last_mono: float = 0.0
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
@@ -446,7 +436,7 @@ class PrinterHub:
             "ht_count": 0,
             "printer_spec": get_printer_spec("A1 Mini"),
             "firmware_version": "",
-            # Extra printer report fields (v8.3.13): nozzle, SD card, timelapse, download %, speed %, error,
+            # Extra printer report fields (v8.3.14): nozzle, SD card, timelapse, download %, speed %, error,
             # firmware update, MakerWorld ids, AI camera settings. Filled by _parse_printer_info().
             "printer_info": {},
             "job_settings": None,
@@ -1583,38 +1573,7 @@ class PrinterHub:
         if "big_fan2_speed" in pr:
             self.state["chamber_fan_pct"] = _fan_raw_to_pct(pr.get("big_fan2_speed"))
 
-        if "hms" in pr and isinstance(pr["hms"], list):
-            hms_out = []
-            p_lbl = self._printer_label()
-            for h in pr["hms"][:8]:
-                if not isinstance(h, dict):
-                    continue
-                attr = _int_or_none(h.get("attr")) or 0
-                code = _int_or_none(h.get("code")) or 0
-                hex_code = f"{(attr >> 16) & 0xFFFF:04X}_{attr & 0xFFFF:04X}_{(code >> 16) & 0xFFFF:04X}_{code & 0xFFFF:04X}"
-                prefix = hex_code[:4]
-                desc = {
-                    "0700": "System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)",
-                    "1200": f"Czujnik filamentu / ekstruder lub obcinak w głowicy ({p_lbl})",
-                    "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
-                    "0500": "Komunikacja chmurowa / karta microSD",
-                }.get(prefix, f"Komunikat diagnostyczny HMS drukarki {p_lbl}")
-                desc_en = {
-                    "0700": "AMS / filament feeder (check for a tangled spool or the PTFE tube)",
-                    "1200": f"Filament sensor / extruder or cutter in the toolhead ({p_lbl})",
-                    "0300": "Nozzle or bed heating, or X/Y/Z motion system",
-                    "0500": "Cloud communication / microSD card",
-                }.get(prefix, f"HMS diagnostic message from {p_lbl}")
-                hms_out.append(
-                    {
-                        "code": f"HMS_{hex_code.replace('_', '-')}",
-                        # The UI shows `description` first: it must follow the app language, not always Polish.
-                        "description": desc if self._is_pl() else desc_en,
-                        "description_pl": desc,
-                        "wiki_url": f"https://wiki.bambulab.com/en/{_hms_wiki_series(self.state.get('model'))}/troubleshooting/hmscode/{hex_code}",
-                    }
-                )
-            self.state["hms_alerts"] = hms_out
+        # HMS error codes are not handled here any more: Bambu Handy shows them with full guides.
 
         stage_changed_to: int | None = None
         if "stg_cur" in pr:
@@ -2456,6 +2415,35 @@ class PrinterHub:
             broadcast_ws_cb=self.broadcast_raw,
         )
 
+    def _update_pace(self, sess: ActivePrintSession, now_mono: float | None = None) -> None:
+        """Counts real RUNNING seconds since an anchor remaining-time; pauses and preparation are not counted."""
+        now = time.monotonic() if now_mono is None else now_mono
+        state = str(self.state.get("gcode_state") or "").upper()
+        rem = int(self.state.get("remaining_minutes") or 0)
+        if state != "RUNNING" or rem <= 0 or int(self.state.get("current_layer") or 0) < 1:
+            sess.pace_last_mono = 0.0  # stop the clock (paused / preparing / finished)
+            return
+        if sess.pace_anchor_rem < 0 or rem > sess.pace_anchor_rem:
+            sess.pace_anchor_rem = rem  # first sample, or the printer re-estimated upwards: restart the anchor
+            sess.pace_run_secs = 0.0
+            sess.pace_last_mono = now
+            return
+        if sess.pace_last_mono > 0:
+            sess.pace_run_secs += max(0.0, min(now - sess.pace_last_mono, 1800.0))
+        sess.pace_last_mono = now
+
+    def pace_factor(self) -> float:
+        """Real minutes per slicer minute for the running print (1.0 until ~8 slicer minutes have passed)."""
+        sess = self._active_session
+        if sess is None or sess.pace_anchor_rem < 0:
+            return 1.0
+        rem = int(self.state.get("remaining_minutes") or 0)
+        consumed = sess.pace_anchor_rem - rem
+        if consumed < 8 or sess.pace_run_secs <= 0:
+            return 1.0
+        f = (sess.pace_run_secs / 60.0) / consumed
+        return round(max(0.7, min(1.4, f)), 3)
+
     async def _update_active_session_metrics(self) -> None:
         sess = self._active_session
         if sess is None or sess.finalized:
@@ -2479,6 +2467,8 @@ class PrinterHub:
             sess.max_progress = 0
             sess.max_layer = 0
             sess.notified_milestones = set()
+
+        self._update_pace(sess)
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer

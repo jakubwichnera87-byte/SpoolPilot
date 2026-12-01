@@ -88,7 +88,6 @@
     .path-box { background: rgba(0,174,66,0.12); border: 1px solid rgba(0,174,66,0.5); border-radius: 10px; padding: 9px 10px; margin-bottom: 9px; font-size: 0.75rem; word-break: break-all; color: #bbf7d0; }
     .finish-ready-box { background: rgba(0,174,66,0.1); border: 1px solid rgba(74,222,128,0.55); border-radius: 12px; padding: 11px; margin-top: 9px; }
     .finish-cool-box { background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.5); border-radius: 12px; padding: 11px; margin-top: 9px; }
-    .hms-box { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.6); border-radius: 12px; padding: 10px; margin-bottom: 9px; }
     .pill-tab.foryou { border-color: rgba(74,222,128,0.55); color: #bbf7d0; background: rgba(0,174,66,0.12); }
     .pill-tab.foryou.act { background: var(--accent); border-color: var(--accent); color: #fff; }
     .rec-hero-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 4px 1px 6px; scroll-snap-type: x mandatory; scrollbar-width: none; }
@@ -189,7 +188,6 @@
   <!-- TAB 1: LIVE STATUS (READ-ONLY LIVE STATUS BAR + BAMBU HANDY 1-TAP + AI GUARD + NEXT PRINT + MULTI-AMS) -->
   <div id="p-live" class="pane act">
     <div id="mob-fleet-bar" class="fleet-scroll hidden"></div>
-    <div id="mob-hms-banner" class="hms-box hidden"></div>
     <div id="mob-dry-alert" class="card hidden" style="border-color:rgba(245,158,11,0.6)"></div>
 
     <!-- CLEAN-START FIRST-RUN ONBOARDING GUIDE FOR NEW GITHUB USERS -->
@@ -730,6 +728,7 @@
   <!-- TAB 4: FULL MOBILE SPOOLMAN + BURN-RATE & REORDER + NFC / QR -->
   <div id="p-spools" class="pane">
     <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
+    <div id="mob-my-shopping" class="card"></div>
     <div class="card" style="border-color:var(--border)">
       <div class="row">
         <strong data-i18n="hdr_nfc_tags">Spool Inventory + NFC / QR Tags</strong>
@@ -835,6 +834,7 @@
   <div id="p-cfg" class="pane">
     <div class="chips-scroll" style="margin-bottom:9px">
       <button class="pill-tab act" id="hist-sub-prints" onclick="setMobHistSub('prints')"><span data-i18n="sub_hist_csv">History &amp; CSV</span> (<span id="mob-prints-cnt">0</span>)</button>
+      <button class="pill-tab" id="hist-sub-stats" onclick="setMobHistSub('stats')">📊 <span data-i18n="sub_stats">Statistics</span></button>
       <button class="pill-tab" id="hist-sub-maint" onclick="setMobHistSub('maint')" data-i18n="sub_maint_fleet">Service &amp; Fleet</button>
       <button class="pill-tab" onclick="openSettingsModal('backup')" data-i18n="sub_backup_drive">Backup &amp; Drive</button>
     </div>
@@ -871,6 +871,18 @@
     </div>
 
     <!-- SUB 6B: SERVICE BOOK & QUICK SYNC -->
+    <!-- SUB 6B: STATISTICS (computed on the phone from the synced history, works offline) -->
+    <div id="pane-hist-stats" class="hidden">
+      <div class="chips-scroll" id="stats-period-chips" style="margin-bottom:9px">
+        <button class="pill-tab" data-sp="7" onclick="setMobStatsPeriod(7)">7 d</button>
+        <button class="pill-tab act" data-sp="30" onclick="setMobStatsPeriod(30)">30 d</button>
+        <button class="pill-tab" data-sp="90" onclick="setMobStatsPeriod(90)">90 d</button>
+        <button class="pill-tab" data-sp="365" onclick="setMobStatsPeriod(365)">365 d</button>
+        <button class="pill-tab" data-sp="0" onclick="setMobStatsPeriod(0)" data-i18n="flt_all">All</button>
+      </div>
+      <div id="mob-stats-body"></div>
+    </div>
+
     <div id="pane-hist-maint" class="hidden">
       <div id="pending-ops-banner" class="path-box hidden" style="border-color:var(--amber);color:#fde68a;background:rgba(245,158,11,0.14)"></div>
 
@@ -928,6 +940,9 @@
             <input id="sm-weigh-tare" type="number" step="1" class="inp" style="margin-bottom:0" oninput="updateLiveWeighNet()" />
           </label>
         </div>
+        <label class="muted" style="display:block;margin-top:6px"><span data-i18n="lbl_net_direct">…or just type how much filament is left (g)</span>
+          <input id="sm-weigh-net" type="number" step="1" min="0" class="inp" style="margin-bottom:0" oninput="updateWeighFromNet()" />
+        </label>
         <div class="row" style="margin-top:8px">
           <div class="muted"><span data-i18n="lbl_calc_net">Calculated net</span>: <strong id="sm-weigh-net-out" style="color:#4ade80;font-size:0.92rem">0 g</strong></div>
           <button class="btn btn-p" onclick="submitSpoolWeighForm()" data-i18n="btn_save_weight">Save Weight</button>
@@ -964,6 +979,11 @@
           <button class="btn btn-c" onclick="startSpoolDryerMobile()" data-i18n="btn_start_dryer">Start Dryer</button>
           <button class="btn btn-p" onclick="submitSpoolDryForm()" data-i18n="btn_log_dry">Log Spool Drying</button>
         </div>
+      </div>
+
+      <div class="row" style="gap:6px;margin-bottom:8px">
+        <button class="btn btn-sm" style="flex:1" onclick="mobShopAddFromSpool(activeSpoolModalId)">🛒 <span data-i18n="btn_to_shop">To shopping list</span></button>
+        <label class="btn btn-sm" style="flex:1;justify-content:center;gap:6px"><input type="checkbox" id="sm-is-refill" onchange="mobSetRefill(activeSpoolModalId, this.checked)"> ♻️ Refill</label>
       </div>
 
       <!-- MULTI-AMS ASSIGNMENT -->
@@ -1555,7 +1575,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.13",
+      getAppVersion: () => "8.3.14",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2103,7 +2123,7 @@
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
         full_cfg_desc: "Flota drukarek, moduły AMS, Bambu Cloud, stawki prądu/ROI oraz eksport kopii .json / .csv / .db do Pobrane i Google Drive.",
         lbl_spool: "Szpula", btn_edit: "Edytuj", weigh_hdr: "Ważenie na wadze kuchennej (Brutto − Tara = Netto)",
-        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", btn_save_weight: "Zapisz wagę",
+        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", sub_stats: "Statystyki", btn_to_shop: "Do listy zakupów", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
         dry_hdr: "Suszenie filamentu", btn_snooze_3d: "Wycisz na 3 dni", lbl_hours: "Czas (godz.)", lbl_temp_c: "Temperatura (°C)",
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
@@ -2239,7 +2259,7 @@
         hdr_maint: "Maintenance Log", hdr_full_cfg: "Full Configuration & Backups", btn_open_pro_settings: "Open Pro Settings",
         full_cfg_desc: "Printer fleet, AMS modules, Bambu Cloud, power/ROI rates, and .json / .csv / .db exports to Downloads and Google Drive are available under Settings.",
         lbl_spool: "Spool", btn_edit: "Edit", weigh_hdr: "Kitchen Scale Weighing (Gross − Tare = Net)",
-        lbl_gross_w: "Gross weight on scale (g)", lbl_tare_w: "Empty spool tare (g)", lbl_calc_net: "Calculated net", btn_save_weight: "Save Weight",
+        lbl_gross_w: "Gross weight on scale (g)", lbl_tare_w: "Empty spool tare (g)", lbl_calc_net: "Calculated net", lbl_net_direct: "…or just type how much filament is left (g)", btn_save_weight: "Save Weight",
         dry_hdr: "Filament Drying", btn_snooze_3d: "Snooze 3 days", lbl_hours: "Time (h)", lbl_temp_c: "Temperature (°C)",
         btn_log_dry: "Log Spool Drying", btn_show_qr: "Show QR Code", se_new_hdr: "New Filament Spool",
         se_brand_cat: "Brand & empty spool tare catalog", se_other_brand: "Other brand (enter below)",
@@ -4680,6 +4700,201 @@
         `).join("")}`;
     }
 
+    // ---- My filament shopping list (same list as on the PC; works offline through the op queue) ----
+    async function mobShopRefresh() {
+      const r = await callPcIfReachable("GET", "/api/shopping-list");
+      if (r && r.ok) {
+        try {
+          const d = JSON.parse(r.body || "{}");
+          store.shopping_items = Array.isArray(d.items) ? d.items : [];
+          store.shopping_suggestions = Array.isArray(d.suggestions) ? d.suggestions : null;
+          persist();
+        } catch (_) {}
+      }
+      renderMobMyShopping();
+    }
+
+    async function mobShopAdd(item) {
+      const items = Array.isArray(store.shopping_items) ? store.shopping_items : (store.shopping_items = []);
+      const same = items.find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [item.brand, item.material, item.subtype, item.color_name].join("|").toLowerCase() && Boolean(x.is_refill) === Boolean(item.is_refill));
+      if (same) same.qty = Math.min(99, Number(same.qty || 1) + Number(item.qty || 1));
+      else items.unshift({ ...item, id: -Date.now(), hex: item.color_hex, bought: false, _pending: true });
+      persist();
+      renderMobMyShopping();
+      const r = await queueOrPushOp({ kind: "shop_add" }, "POST", "/api/shopping-list", item);
+      if (r && r.ok) mobShopRefresh();
+      vibrateIfEnabled();
+    }
+
+    function mobShopAddFromSpool(spoolId) {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      if (!sp) return;
+      mobShopAdd({
+        brand: sp.brand || "Bambu Lab", material: sp.material || "PLA", subtype: sp.subtype || "", color_name: sp.color_name || "",
+        color_hex: sp.color_hex || sp.hex || "#FFFFFF", is_refill: Boolean(sp.is_refill), qty: 1,
+        label_weight: Number(sp.label_weight) || 1000, source_spool_id: Number(sp.id)
+      });
+      Bridge.notifyUser && Bridge.notifyUser(isMobPl() ? "🛒 Dodano do listy" : "🛒 Added to list", `${sp.material} ${sp.subtype || ""} ${sp.color_name || ""}`);
+    }
+
+    async function mobSetRefill(spoolId, val) {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      if (!sp) return;
+      sp.is_refill = Boolean(val);
+      persist();
+      await queueOrPushOp({ kind: "spool_refill" }, "PATCH", `/api/spools/${encodeURIComponent(sp.id)}`, { is_refill: Boolean(val) });
+    }
+
+    async function mobShopPatch(id, patch) {
+      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      if (!it) return;
+      Object.assign(it, patch);
+      persist();
+      renderMobMyShopping();
+      if (Number(id) < 0) return; // not on the PC yet: the queued add carries the item
+      const r = await queueOrPushOp({ kind: "shop_patch" }, "PATCH", `/api/shopping-list/${Number(id)}`, patch);
+      if (r && r.ok) mobShopRefresh();
+    }
+
+    async function mobShopDelete(id) {
+      store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
+      persist();
+      renderMobMyShopping();
+      if (Number(id) > 0) await queueOrPushOp({ kind: "shop_del" }, "DELETE", `/api/shopping-list/${Number(id)}`, null);
+    }
+
+    async function mobShopBought(id) {
+      const pl = isMobPl();
+      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      if (!it || Number(id) < 0) return;
+      const toStock = confirm(pl
+        ? `Kupione: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = dodaj ${it.qty} pełne szpule do magazynu\nAnuluj = tylko odhacz`
+        : `Bought: ${it.qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = add ${it.qty} full spool(s) to the inventory\nCancel = just tick it off`);
+      if (toStock) {
+        const r = await callPcIfReachable("POST", `/api/shopping-list/${Number(id)}/to-stock`, {}, { force: true });
+        if (!r || !r.ok) {
+          alert(pl ? "Dodawanie do magazynu wymaga połączenia z PC. Spróbuj w domowej sieci." : "Adding to the inventory needs the PC. Try on your home network.");
+          return;
+        }
+        store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== Number(id));
+        persist();
+        try { await pullSilentBundleFromPc(true); } catch (_) {}
+      } else {
+        await mobShopPatch(id, { bought: true });
+      }
+      renderMobMyShopping();
+    }
+
+    async function mobShopLoadCatalog() {
+      if (store._catalogColors && store._catalogColors.length) return true;
+      const r = await callPcIfReachable("GET", "/api/catalogs", null, { force: true });
+      if (r && r.ok) {
+        try { store._catalogColors = JSON.parse(r.body || "{}").colors || []; } catch (_) {}
+      }
+      return Boolean(store._catalogColors && store._catalogColors.length);
+    }
+
+    async function mobShopOpenCatalog() {
+      const box = document.getElementById("mob-shop-cat");
+      if (!box) return;
+      const pl = isMobPl();
+      if (!(await mobShopLoadCatalog())) {
+        box.innerHTML = `<div class="muted">${pl ? "Katalog kolorów jest na PC — połącz się z PC (Wi-Fi albo Tailscale)." : "The colour catalog lives on the PC — connect to the PC (Wi-Fi or Tailscale)."}</div>`;
+        return;
+      }
+      const brands = [...new Set(store._catalogColors.map(c => c.manufacturer))].sort((a, b) => a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b));
+      box.innerHTML = `
+        <select id="ms-brand" class="inp" onchange="mobShopCat('brand')">${brands.map(b => `<option>${escM(b)}</option>`).join("")}</select>
+        <select id="ms-mat" class="inp" onchange="mobShopCat('mat')"></select>
+        <div class="row" style="gap:6px"><span id="ms-swatch" class="cc-dot" style="width:22px;height:22px"></span><select id="ms-color" class="inp" style="flex:1;margin:0" onchange="mobShopCat('color')"></select></div>
+        <div class="row" style="gap:6px;margin-top:6px">
+          <label class="btn btn-sm" style="gap:6px"><input type="checkbox" id="ms-refill"> ♻️ Refill</label>
+          <input id="ms-qty" type="number" min="1" max="99" value="1" class="inp" style="width:70px;margin:0">
+          <button class="btn btn-p btn-sm" style="flex:1" onclick="mobShopAddCatalog()">${pl ? "Dodaj" : "Add"}</button>
+        </div>`;
+      mobShopCat("brand");
+    }
+
+    function mobShopCat(level) {
+      const cols = store._catalogColors || [];
+      const brand = document.getElementById("ms-brand").value;
+      if (level === "brand") {
+        const mats = [...new Set(cols.filter(c => c.manufacturer === brand).map(c => c.material))].sort();
+        document.getElementById("ms-mat").innerHTML = mats.map(m => `<option>${escM(m)}</option>`).join("");
+      }
+      if (level !== "color") {
+        const mat = document.getElementById("ms-mat").value;
+        document.getElementById("ms-color").innerHTML = cols.filter(c => c.manufacturer === brand && c.material === mat)
+          .map(c => `<option value="${escM(c.color_name)}" data-hex="${escM(c.hex_color)}">${escM(c.color_name)}</option>`).join("");
+      }
+      const o = document.getElementById("ms-color").selectedOptions[0];
+      document.getElementById("ms-swatch").style.background = o?.dataset?.hex || "#888";
+    }
+
+    function mobShopAddCatalog() {
+      const brand = document.getElementById("ms-brand").value;
+      const mat = document.getElementById("ms-mat").value || "";
+      const o = document.getElementById("ms-color").selectedOptions[0];
+      if (!mat || !o) return;
+      const [baseMat, ...sub] = mat.split(" ");
+      mobShopAdd({
+        brand, material: baseMat, subtype: sub.join(" "), color_name: o.value, color_hex: o.dataset.hex || "#FFFFFF",
+        is_refill: document.getElementById("ms-refill").checked,
+        qty: Math.max(1, Math.min(99, Number(document.getElementById("ms-qty").value) || 1)), label_weight: 1000
+      });
+    }
+
+    function mobShopShare() {
+      const pl = isMobPl();
+      const txt = (store.shopping_items || []).filter(x => !x.bought)
+        .map(it => `• ${it.qty}× ${it.brand} ${it.material} ${it.subtype || ""} ${it.color_name} — ${it.is_refill ? "refill" : (pl ? "ze szpulą" : "with spool")}`.replace(/\s+/g, " "))
+        .join("\n");
+      if (window.NativeBridge && typeof window.NativeBridge.shareText === "function") window.NativeBridge.shareText(pl ? "Lista zakupów filamentu" : "Filament shopping list", txt);
+      else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => alert(pl ? "Skopiowano listę" : "List copied"));
+    }
+
+    function renderMobMyShopping() {
+      const card = document.getElementById("mob-my-shopping");
+      if (!card) return;
+      const pl = isMobPl();
+      const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
+      const open = items.filter(x => !x.bought);
+      const done = items.filter(x => x.bought);
+      const rolls = open.reduce((a, x) => a + Number(x.qty || 0), 0);
+      const onList = new Set(open.map(x => [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase()));
+      const lowThr = Math.max(250, Number(store.settings?.low_spool_threshold_g ?? 150));
+      const groups = {};
+      (store.spools || []).filter(s => !s.archived).forEach(s => {
+        const k = [s.brand, s.material, s.subtype, s.color_name].join("|").toLowerCase();
+        const rem = Math.max(0, s.remaining_g !== undefined && s.remaining_g !== null ? Number(s.remaining_g) : Number(s.label_weight || 1000) - Number(s.weight_used || 0));
+        (groups[k] = groups[k] || { rem: 0, sp: s }).rem += rem;
+      });
+      const sugg = Object.entries(groups).filter(([k, g]) => !onList.has(k) && g.rem <= lowThr).sort((a, b) => a[1].rem - b[1].rem);
+      const dot = (h) => `<span class="cc-dot" style="background:${escM(h || "#888")}"></span>`;
+      const row = (it) => `
+        <div style="padding:7px 0;border-top:1px solid var(--border)${it.bought ? ";opacity:.5" : ""}">
+          <div class="row" style="gap:6px;justify-content:flex-start">${dot(it.hex)}<strong style="font-size:0.78rem;flex:1">${escM(`${it.brand} ${it.material} ${it.subtype || ""} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>${it._pending ? "<span class='badge warn'>⏳</span>" : ""}</div>
+          ${it.bought ? `<div class="row" style="margin-top:4px"><span class="badge">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button></div>` : `
+          <div class="row" style="gap:4px;margin-top:5px;flex-wrap:wrap">
+            <button class="btn btn-sm ${it.is_refill ? "" : "btn-p"}" onclick="mobShopPatch(${Number(it.id)}, {is_refill:false})">${pl ? "Ze szpulą" : "With spool"}</button>
+            <button class="btn btn-sm ${it.is_refill ? "btn-p" : ""}" onclick="mobShopPatch(${Number(it.id)}, {is_refill:true})">♻️ Refill</button>
+            <button class="btn btn-sm" onclick="mobShopPatch(${Number(it.id)}, {qty:${Math.max(1, Number(it.qty) - 1)}})">−</button>
+            <strong style="min-width:28px;text-align:center">${Number(it.qty)}×</strong>
+            <button class="btn btn-sm" onclick="mobShopPatch(${Number(it.id)}, {qty:${Math.min(99, Number(it.qty) + 1)}})">+</button>
+            ${it.store_url ? `<button class="btn btn-sm" onclick="Bridge.openExternalUrl && Bridge.openExternalUrl(${escM(JSON.stringify(it.store_url))})">🔗</button>` : ""}
+            <button class="btn btn-sm btn-p" onclick="mobShopBought(${Number(it.id)})">✅</button>
+            <button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button>
+          </div>`}
+        </div>`;
+      card.innerHTML = `
+        <div class="row"><strong style="font-size:0.86rem">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}${open.length ? ` (${rolls}×)` : ""}</strong>
+          ${open.length ? `<button class="btn btn-sm" onclick="mobShopShare()">📤 ${pl ? "Udostępnij" : "Share"}</button>` : ""}</div>
+        ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:4px">${pl ? "Pusta. Dodaj ze szpuli (🛒 w karcie szpuli), z podpowiedzi albo z katalogu." : "Empty. Add from a spool (🛒 in the spool sheet), a suggestion or the catalog."}</div>`}
+        ${sugg.length ? `<div class="muted" style="margin:8px 0 3px">💡 ${pl ? "Kończą się:" : "Running low:"}</div><div class="chips">${sugg.map(([k, g]) => `<button class="btn btn-sm" onclick="mobShopAddFromSpool(${Number(g.sp.id)})">${dot(g.sp.color_hex || g.sp.hex)} ➕ ${escM(`${g.sp.material} ${g.sp.subtype || ""} ${g.sp.color_name || ""}`.replace(/\s+/g, " "))} (${Math.round(g.rem)} g)</button>`).join("")}</div>` : ""}
+        <details class="adv-details" style="margin-top:8px" ontoggle="if(this.open) mobShopOpenCatalog()"><summary>➕ ${pl ? "Dodaj z katalogu kolorów (Bambu i inne)" : "Add from the colour catalog (Bambu and others)"}</summary><div id="mob-shop-cat" style="margin-top:6px"></div></details>
+        ${done.length ? `<details class="adv-details" style="margin-top:6px"><summary>✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary>${done.map(row).join("")}</details>` : ""}`;
+    }
+
     function setSpoolFilter(f) {
       activeSpoolFilter = f;
       document.querySelectorAll("#spool-filter-chips .pill-tab").forEach(b => b.classList.toggle("act", b.getAttribute("data-sf") === f));
@@ -4691,6 +4906,7 @@
       const pl = isMobPl();
       const all = (store.spools || []).filter(s => !s.archived);
       renderMobShoppingListCard(all);
+      try { renderMobMyShopping(); } catch (e) { console.warn("shopping list", e); }
       document.getElementById("spools-cnt").textContent = all.length;
       const lowThr = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 150);
       const lowBtn = document.getElementById("sf-low-btn");
@@ -5007,6 +5223,10 @@
       // Populate live weighing inputs
       document.getElementById("sm-weigh-gross").value = Math.round(rem + tareW);
       document.getElementById("sm-weigh-tare").value = Math.round(tareW);
+      const netInp = document.getElementById("sm-weigh-net");
+      if (netInp) netInp.value = Math.round(rem);
+      const refInp = document.getElementById("sm-is-refill");
+      if (refInp) refInp.checked = Boolean(sp.is_refill);
       updateLiveWeighNet();
 
       // Populate drying inputs & active dryer bar
@@ -5043,6 +5263,16 @@
       const gross = Number(document.getElementById("sm-weigh-gross").value || 0);
       const tare = Number(document.getElementById("sm-weigh-tare").value || 0);
       const net = Math.max(0, gross - tare);
+      document.getElementById("sm-weigh-net-out").textContent = `${net.toFixed(1)} g`;
+      const netEl = document.getElementById("sm-weigh-net");
+      if (netEl && document.activeElement !== netEl) netEl.value = Math.round(net);
+    }
+
+    // Typing the filament left directly: gross = net + tare (the server stores the same thing as a weighing)
+    function updateWeighFromNet() {
+      const net = Math.max(0, Number(document.getElementById("sm-weigh-net").value || 0));
+      const tare = Number(document.getElementById("sm-weigh-tare").value || 0);
+      document.getElementById("sm-weigh-gross").value = Math.round(net + tare);
       document.getElementById("sm-weigh-net-out").textContent = `${net.toFixed(1)} g`;
     }
 
@@ -5451,8 +5681,190 @@
     function setMobHistSub(sub) {
       document.getElementById("hist-sub-prints").classList.toggle("act", sub === "prints");
       document.getElementById("hist-sub-maint").classList.toggle("act", sub === "maint");
+      document.getElementById("hist-sub-stats")?.classList.toggle("act", sub === "stats");
       document.getElementById("pane-hist-prints").classList.toggle("hidden", sub !== "prints");
       document.getElementById("pane-hist-maint").classList.toggle("hidden", sub !== "maint");
+      document.getElementById("pane-hist-stats")?.classList.toggle("hidden", sub !== "stats");
+      if (sub === "stats") renderMobStats();
+    }
+
+    // <mob-stats> — pure statistics over the synced print history (unit-tested in tests/test_v8315_mobile_stats.py)
+    function mobParseTs(v) {
+      if (!v) return NaN;
+      const raw = String(v);
+      return new Date(raw.includes("T") ? raw : raw.replace(" ", "T") + "Z").getTime();
+    }
+
+    function computeMobStats(prints, spools, periodDays, nowMs) {
+      const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const DAY = 86400000;
+      const since = periodDays > 0 ? now - periodDays * DAY : -Infinity;
+      const prevSince = periodDays > 0 ? now - 2 * periodDays * DAY : -Infinity;
+      const list = (prints || []).filter(p => p && p.status !== "printing").map(p => ({ p, t: mobParseTs(p.completed_at || p.started_at || p.created_at) }))
+        .filter(x => Number.isFinite(x.t));
+      const cur = list.filter(x => x.t >= since && x.t <= now);
+      const prev = periodDays > 0 ? list.filter(x => x.t >= prevSince && x.t < since) : [];
+      const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const out = {
+        count: cur.length, completed: 0, failed: 0, cancelled: 0, success_pct: null,
+        grams: 0, filament_cost: 0, energy_cost: 0, energy_kwh: 0, hours: 0,
+        avg_grams: 0, avg_minutes: 0, waste_g: 0, waste_pct: 0, failed_g: 0,
+        longest: null, heaviest: null, by_material: [], by_color: [], by_weekday: [0, 0, 0, 0, 0, 0, 0], by_hour: new Array(24).fill(0),
+        active_days: 0, streak_best: 0, streak_now: 0, grams_prev: 0, trend_pct: null,
+        per_week_g: 0, stock_g: 0, stock_value: 0, spools_active: 0, refill_spools: 0, colour_changes_note: null
+      };
+      const mats = {}, cols = {}, days = new Set();
+      const spoolById = {};
+      (spools || []).forEach(s => { if (s && s.id !== undefined) spoolById[Number(s.id)] = s; });
+      // Same filament on several spools counts as one colour: "PLA Basic Black", whatever spool it came from
+      const filamentName = (b, p) => {
+        const sp = b && b.spool_id !== undefined && b.spool_id !== null ? spoolById[Number(b.spool_id)] : null;
+        if (sp) return { name: [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" "), hex: sp.color_hex || sp.hex || b.color };
+        const nm = String((b && b.spool_name) || "").replace(/^Bambu Lab\s+/i, "").trim();
+        return { name: nm || String((b && b.filament_type) || p.filament_type || "?"), hex: (b && b.color) || p.filament_color };
+      };
+      let dur = 0, durN = 0;
+      cur.forEach(({ p, t }) => {
+        const st = String(p.status || "");
+        if (st === "completed") out.completed++;
+        else if (st === "cancelled") out.cancelled++;
+        else out.failed++;
+        const g = num(p.filament_grams);
+        out.grams += g;
+        out.filament_cost += num(p.cost_pln);
+        out.energy_cost += num(p.energy_cost_pln);
+        out.energy_kwh += num(p.energy_kwh);
+        out.waste_g += num(p.purge_grams);
+        if (st !== "completed") out.failed_g += g;
+        const d = num(p.duration_seconds);
+        if (d > 0) { dur += d; durN++; out.hours += d / 3600; }
+        if (!out.longest || d > num(out.longest.duration_seconds)) out.longest = { title: p.title, duration_seconds: d, id: p.id };
+        if (!out.heaviest || g > num(out.heaviest.grams)) out.heaviest = { title: p.title, grams: g, id: p.id };
+        const local = new Date(t);
+        out.by_weekday[(local.getDay() + 6) % 7]++; // Monday first
+        out.by_hour[local.getHours()]++;
+        days.add(`${local.getFullYear()}-${local.getMonth()}-${local.getDate()}`);
+        const bd = Array.isArray(p.slot_breakdown) ? p.slot_breakdown.filter(b => b && num(b.grams) > 0) : [];
+        if (bd.length) {
+          bd.forEach(b => {
+            const mat = String(b.filament_type || p.filament_type || "?").toUpperCase();
+            mats[mat] = (mats[mat] || 0) + num(b.grams);
+            const fn = filamentName(b, p);
+            const key = `${fn.name.toLowerCase()}|${String(fn.hex || "").toUpperCase()}`;
+            const c = cols[key] || (cols[key] = { name: fn.name, hex: fn.hex || "#888888", grams: 0 });
+            c.grams += num(b.grams);
+          });
+        } else if (g > 0) {
+          const mat = String(p.filament_type || "?").toUpperCase();
+          mats[mat] = (mats[mat] || 0) + g;
+          const key = `${mat}|${String(p.filament_color || "").toUpperCase()}`;
+          const c = cols[key] || (cols[key] = { name: mat, hex: p.filament_color || "#888888", grams: 0 });
+          c.grams += g;
+        }
+      });
+      const finished = out.completed + out.failed + out.cancelled;
+      out.success_pct = finished ? Math.round((out.completed / finished) * 1000) / 10 : null;
+      out.avg_grams = out.count ? out.grams / out.count : 0;
+      out.avg_minutes = durN ? dur / durN / 60 : 0;
+      out.waste_pct = out.grams > 0 ? (out.waste_g / out.grams) * 100 : 0;
+      out.by_material = Object.entries(mats).map(([k, v]) => ({ material: k, grams: v })).sort((a, b) => b.grams - a.grams);
+      out.by_color = Object.values(cols).sort((a, b) => b.grams - a.grams);
+      out.active_days = days.size;
+      // streaks over ALL history (not only the period): consecutive local days with at least one print
+      const allDays = Array.from(new Set(list.map(x => { const d = new Date(x.t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY; }))).sort((a, b) => a - b);
+      let best = 0, run = 0, last = null;
+      allDays.forEach(d => { run = last !== null && d === last + 1 ? run + 1 : 1; best = Math.max(best, run); last = d; });
+      out.streak_best = best;
+      const nd = new Date(now);
+      const today = Date.UTC(nd.getFullYear(), nd.getMonth(), nd.getDate()) / DAY;
+      const set = new Set(allDays);
+      let s0 = set.has(today) ? today : (set.has(today - 1) ? today - 1 : null);
+      let streak = 0;
+      while (s0 !== null && set.has(s0)) { streak++; s0--; }
+      out.streak_now = streak;
+      out.grams_prev = prev.reduce((a, x) => a + num(x.p.filament_grams), 0);
+      out.trend_pct = periodDays > 0 && out.grams_prev > 0 ? Math.round(((out.grams - out.grams_prev) / out.grams_prev) * 100) : null;
+      const spanDays = periodDays > 0 ? periodDays : (list.length ? Math.max(1, (now - Math.min(...list.map(x => x.t))) / DAY) : 1);
+      out.per_week_g = out.grams / spanDays * 7;
+      const act = (spools || []).filter(s => s && !s.archived);
+      out.spools_active = act.length;
+      act.forEach(s => {
+        const rem = s.remaining_g !== undefined && s.remaining_g !== null ? num(s.remaining_g) : Math.max(0, num(s.label_weight || 1000) - num(s.weight_used));
+        out.stock_g += rem;
+        out.stock_value += rem / 1000 * num(s.cost_per_kg || s.effective_cost_per_kg || 0);
+        if (s.is_refill) out.refill_spools++;
+      });
+      return out;
+    }
+    // </mob-stats>
+
+    let mobStatsPeriod = 30;
+    function setMobStatsPeriod(d) {
+      mobStatsPeriod = Number(d) || 0;
+      document.querySelectorAll("#stats-period-chips .pill-tab").forEach(b => b.classList.toggle("act", Number(b.getAttribute("data-sp")) === mobStatsPeriod));
+      renderMobStats();
+    }
+
+    function renderMobStats() {
+      const box = document.getElementById("mob-stats-body");
+      if (!box) return;
+      const pl = isMobPl();
+      const cur = getCurrencySuffix();
+      const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now());
+      const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
+      const kg = (g) => g >= 1000 ? `${f1(g / 1000)} kg` : `${Math.round(g)} g`;
+      const money = (v) => `${Math.round(v).toLocaleString(pl ? "pl-PL" : undefined)} ${cur}`;
+      const hm = (min) => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
+      const kpi = (lbl, val, color) => `<div class="kpi"><div class="muted">${lbl}</div><div class="kpi-v" style="font-size:0.95rem${color ? `;color:${color}` : ""}">${val}</div></div>`;
+      if (!st.count) {
+        box.innerHTML = `<div class="card"><div class="muted">${pl ? "Brak wydruków w tym okresie. Historia synchronizuje się z PC." : "No prints in this period. History syncs from the PC."}</div></div>`;
+        return;
+      }
+      const bars = (arr, labels, color) => {
+        const mx = Math.max(1, ...arr);
+        return `<div style="display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:6px">${arr.map((v, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><div title="${v}" style="width:100%;height:${Math.max(2, (v / mx) * 56)}px;background:${color};border-radius:3px;opacity:${v ? 1 : 0.25}"></div><span style="font-size:0.58rem;color:var(--muted)">${labels[i]}</span></div>`).join("")}</div>`;
+      };
+      const wd = pl ? ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+      const hours6 = [0, 1, 2, 3].map(q => st.by_hour.slice(q * 6, q * 6 + 6).reduce((a, b) => a + b, 0));
+      const topCols = st.by_color.slice(0, 6);
+      const maxCol = Math.max(1, ...topCols.map(c => c.grams));
+      const trend = st.trend_pct === null ? "" : ` <span style="color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"} ${Math.abs(st.trend_pct)}%</span>`;
+      box.innerHTML = `
+        <div class="card">
+          <div class="grid3">
+            ${kpi(pl ? "Wydruki" : "Prints", `${st.count}`)}
+            ${kpi(pl ? "Udane" : "Success", st.success_pct === null ? "—" : `${f1(st.success_pct)}%`, "#4ade80")}
+            ${kpi(pl ? "Filament" : "Filament", `${kg(st.grams)}${trend}`)}
+            ${kpi(pl ? "Koszt filamentu" : "Filament cost", money(st.filament_cost), "#7dd3fc")}
+            ${kpi(pl ? "Prąd" : "Energy", `${money(st.energy_cost)} • ${f1(st.energy_kwh)} kWh`)}
+            ${kpi(pl ? "Czas druku" : "Print time", `${f1(st.hours)} h`)}
+            ${kpi(pl ? "Średnio / wydruk" : "Avg / print", `${Math.round(st.avg_grams)} g • ${hm(st.avg_minutes)}`)}
+            ${kpi(pl ? "Odpad (płukanie)" : "Waste (purge)", `${kg(st.waste_g)} • ${f1(st.waste_pct)}%`, "#fbbf24")}
+            ${kpi(pl ? "Na nieudanych" : "On failed prints", kg(st.failed_g), "#f87171")}
+          </div>
+          <div class="muted" style="margin-top:6px">${pl ? "Statusy" : "Statuses"}: ✅ ${st.completed} • ❌ ${st.failed} • ⏹ ${st.cancelled} • ${pl ? "dni z drukiem" : "active days"}: ${st.active_days} • ${pl ? "tempo" : "pace"}: ~${kg(st.per_week_g)}/${pl ? "tydz." : "week"}</div>
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">🎨 ${pl ? "Najczęściej używane kolory / szpule" : "Most used colours / spools"}</strong>
+          ${topCols.map(c => `<div style="margin-top:6px"><div class="row" style="font-size:0.74rem"><span><span class="cc-dot" style="background:${escM(c.hex)};display:inline-block;vertical-align:middle"></span> ${escM(c.name)}</span><strong>${kg(c.grams)}</strong></div><div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:3px"><div style="height:100%;width:${(c.grams / maxCol * 100).toFixed(1)}%;background:${escM(c.hex)};border-radius:3px;border:1px solid rgba(255,255,255,.25)"></div></div></div>`).join("")}
+          <div class="muted" style="margin-top:8px">${pl ? "Materiały" : "Materials"}: ${st.by_material.map(m => `${escM(m.material)} ${kg(m.grams)}`).join(" • ")}</div>
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">📅 ${pl ? "Kiedy drukujesz" : "When you print"}</strong>
+          ${bars(st.by_weekday, wd, "#38bdf8")}
+          ${bars(hours6, ["0–6", "6–12", "12–18", "18–24"], "#a78bfa")}
+          <div class="muted" style="margin-top:6px">🔥 ${pl ? "Seria dni z drukiem" : "Printing streak"}: ${st.streak_now} • ${pl ? "rekord" : "best"}: ${st.streak_best}</div>
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">🏆 ${pl ? "Rekordy w okresie" : "Records in the period"}</strong>
+          ${st.longest ? `<div class="muted" style="margin-top:4px">⏱ ${pl ? "Najdłuższy" : "Longest"}: <strong>${escM(st.longest.title || "")}</strong> — ${hm(st.longest.duration_seconds / 60)}</div>` : ""}
+          ${st.heaviest ? `<div class="muted">⚖️ ${pl ? "Najcięższy" : "Heaviest"}: <strong>${escM(st.heaviest.title || "")}</strong> — ${Math.round(st.heaviest.grams)} g</div>` : ""}
+        </div>
+        <div class="card">
+          <strong style="font-size:0.82rem">🧵 ${pl ? "Magazyn" : "Inventory"}</strong>
+          <div class="muted" style="margin-top:4px">${st.spools_active} ${pl ? "szpul" : "spools"} • ${kg(st.stock_g)} ${pl ? "filamentu" : "of filament"} • ${pl ? "wartość" : "worth"} ~${money(st.stock_value)} • ♻️ refill: ${st.refill_spools}</div>
+          ${st.per_week_g > 0 ? `<div class="muted">${pl ? "Przy obecnym tempie zapas starczy na" : "At the current pace your stock lasts"} ~${Math.round(st.stock_g / st.per_week_g)} ${pl ? "tyg." : "weeks"}</div>` : ""}
+        </div>`;
     }
 
     function setHistFilter(hf) {
@@ -6505,7 +6917,7 @@
       const ncc = store.active_print_filament && store.active_print_filament.next_color_change;
       const job = String(live.job || "");
       if (ncc && Array.isArray(ncc.schedule) && ncc.schedule.length) {
-        const pack = { job, schedule: ncc.schedule, start: ncc.start || null, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0) };
+        const pack = { job, schedule: ncc.schedule, start: ncc.start || null, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0), time_factor: Number(ncc.time_factor || 1) };
         // Kept in the app store: the native notification service reads it too (works with the app closed).
         const prevKey = store.cc_sched ? JSON.stringify(store.cc_sched) : "";
         if (job && prevKey !== JSON.stringify(pack)) {
@@ -6544,8 +6956,10 @@
       const upcoming = items.filter(c => !c.done);
       const total = Math.max(Number(pack.total_min || 0), remMin, ...items.map(c => Number(c.remaining_min) || 0), 1);
       const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
-      const fmtIn = (m) => m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
-      const clock = (m) => new Date(Date.now() + m * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+      const tf = Number(pack.time_factor) > 0 ? Number(pack.time_factor) : 1; // real min per slicer min on this print
+      const real = (m) => Math.max(0, Math.round(m * tf));
+      const fmtIn = (m0) => { const m = real(m0); return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
+      const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
       const dot = (col, sz) => `<span class="cc-dot" style="background:${escM(col || "#64748b")}${sz ? `;width:${sz}px;height:${sz}px` : ""}"></span>`;
       const who = (c) => { const nm = mobTraySpoolName(c); return `<strong>${escM(c.slot_label || "F" + Number(c.filament || 0))}</strong>${nm ? ` ${escM(nm)}` : ""}`; };
       let head;
@@ -6616,7 +7030,6 @@
       if (pi.speed_pct && pi.speed_pct !== 100) chip(`⚡ ${pl ? "Prędkość" : "Speed"} ${pi.speed_pct}%`);
       if (pi.sdcard === false) chip(pl ? "💾 Brak karty SD" : "💾 No SD card", true);
       if (pi.timelapse) chip("🎞️ Timelapse");
-      if (pi.print_error) chip(`❗ ${pl ? "Błąd" : "Error"} ${pi.print_error}`, true);
       if (pi.firmware_new) chip(`⬆️ Firmware ${pi.firmware_new}`);
       const rows = isPrinting && js?.settings ? mobSlicerRows(js.settings) : [];
       const objs = isPrinting && Array.isArray(js?.objects) ? js.objects : [];
@@ -6688,21 +7101,6 @@
       }
 
       // HMS Diagnostics Banner with Direct Bambu Wiki Link
-      const hmsBox = document.getElementById("mob-hms-banner");
-      if (Array.isArray(live.hmsAlerts) && live.hmsAlerts.length > 0) {
-        hmsBox.classList.remove("hidden");
-        hmsBox.innerHTML = live.hmsAlerts.map(h => `
-          <div class="row" style="margin-bottom:4px;flex-wrap:wrap">
-            <div style="flex:1;min-width:0">
-              <strong style="color:#fecaca;font-size:0.8rem">⚠️ ${escM(h.code)}</strong>
-              <div class="muted" style="color:#fee2e2">${escM(h.desc)}</div>
-            </div>
-            <button class="btn btn-sm btn-d" onclick='Bridge.openExternalUrl(${jsArgM(h.wiki)})'>📖 Bambu Wiki</button>
-          </div>`).join("");
-      } else {
-        hmsBox.classList.add("hidden");
-        hmsBox.innerHTML = "";
-      }
 
       // Progress vs Finish Cooldown vs Finish Cold Ready Box
       const progSec = document.getElementById("pr-progress-section");
@@ -9659,36 +10057,6 @@
       return n;
     }
 
-    function parseHmsAlertsList(hmsRaw) {
-      if (!Array.isArray(hmsRaw)) return null;
-      const pLbl = getActivePrinterShortName();
-      return hmsRaw.slice(0, 6).filter(h => h && typeof h === "object").map(h => {
-        const attr = Number(h.attr || 0) >>> 0;
-        const code = Number(h.code || 0) >>> 0;
-        const p1 = ((attr >>> 16) & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const p2 = (attr & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const p3 = ((code >>> 16) & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const p4 = (code & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const hexCode = `${p1}_${p2}_${p3}_${p4}`;
-        const pl = isMobPl();
-        const descMap = pl ? {
-          "0700": "System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)",
-          "1200": `Czujnik filamentu / ekstruder lub obcinak w głowicy (${pLbl})`,
-          "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
-          "0500": "Komunikacja chmurowa / karta microSD"
-        } : {
-          "0700": "AMS / filament feeder (check spool tangle or PTFE tube)",
-          "1200": `Filament sensor / extruder or toolhead cutter (${pLbl})`,
-          "0300": "Nozzle heater, PEI bed heater, or X/Y/Z axis drive",
-          "0500": "Cloud connection / microSD card"
-        };
-        return {
-          code: `HMS_${p1}-${p2}-${p3}-${p4}`,
-          desc: descMap[p1] || (pl ? `Komunikat diagnostyczny HMS (${pLbl})` : `HMS diagnostic alert (${pLbl})`),
-          wiki: `https://wiki.bambulab.com/en/${(() => { const m = String(store.printer?.model || "").toLowerCase(); return m.includes("a1") && m.includes("mini") ? "a1-mini" : m.includes("a1") ? "a1" : m.includes("h2") ? "h2" : m.includes("p1") ? "p1" : "x1"; })()}/troubleshooting/hmscode/${hexCode}`
-        };
-      });
-    }
 
     async function pullSilentBundleFromPc(force = false) {
       const allFlushed = await flushPendingOpsToPc(force);
@@ -9758,10 +10126,6 @@
         }
 
         // HMS Diagnostics
-        if (pr.hms !== undefined) {
-          const parsedHms = parseHmsAlertsList(pr.hms);
-          if (parsedHms !== null) live.hmsAlerts = parsedHms;
-        }
 
         // Print Stage (`stg_cur`) in 6 languages
         if (pr.stg_cur !== undefined && pr.stg_cur !== null) {
@@ -9825,10 +10189,6 @@
           if (pr.sdcard !== undefined) pi.sdcard = Boolean(pr.sdcard);
           if (pr.spd_mag !== undefined) pi.speed_pct = Number(pr.spd_mag);
           if (pr.gcode_file_prepare_percent !== undefined) pi.download_pct = Number(pr.gcode_file_prepare_percent);
-          if (pr.print_error !== undefined) {
-            const e = Number(pr.print_error) || 0;
-            pi.print_error = e ? `${((e >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, "0")}_${(e & 0xffff).toString(16).toUpperCase().padStart(4, "0")}` : "";
-          }
           if (pr.ipcam && pr.ipcam.timelapse !== undefined) pi.timelapse = String(pr.ipcam.timelapse).toLowerCase() === "enable";
           if (pr.xcam && pr.xcam.first_layer_inspector !== undefined) pi.first_layer_inspector = Boolean(pr.xcam.first_layer_inspector);
           if (pr.xcam && pr.xcam.spaghetti_detector !== undefined) pi.spaghetti_detector = Boolean(pr.xcam.spaghetti_detector);
@@ -10456,7 +10816,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.13";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.14";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

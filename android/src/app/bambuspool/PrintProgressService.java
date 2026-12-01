@@ -950,7 +950,9 @@ public class PrintProgressService extends Service {
                 if (next == null) next = c;
             }
             if (next == null) return arr.length() > 0 ? (pl ? "🎨 Wszystkie zmiany koloru za nami" : "🎨 All colour changes done") : "";
-            int mins = Math.max(0, etaMin - next.optInt("remaining_min", 0));
+            double tf = ccSched.optDouble("time_factor", 1.0);
+            if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
+            int mins = (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);
             String at = PrinterAppWidget.formatClock(now + mins * 60_000L, pl);
             String target = next.optString("slot_label", "");
             if (target.isEmpty()) target = "F" + next.optInt("filament", 0);
