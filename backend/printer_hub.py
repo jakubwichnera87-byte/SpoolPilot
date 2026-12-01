@@ -2439,6 +2439,15 @@ class PrinterHub:
 
             objects = [{"id": oid, "name": name, "grams": obj_grams(oid)} for oid, name in sorted(ga.objects.items())]
             summary = settings_summary(ga)
+            planned_purge_g = 0.0
+            for s_w in parsed.slots:
+                t_w = int(s_w.slot_id) - 1
+                tot_w = ga.tool_total_mm(t_w)
+                if tot_w > 0:
+                    planned_purge_g += float(s_w.used_g or 0.0) * min(1.0, ga.waste_mm(t_w) / tot_w)
+            if planned_purge_g <= 0 and float(parsed.purge_grams or 0.0) > 0:
+                planned_purge_g = float(parsed.purge_grams)
+            planned_purge_g = round(min(planned_purge_g, float(parsed.total_grams or planned_purge_g)), 2) if planned_purge_g > 0 else 0.0
             # Live copy for the dashboard / phone (cleared when the job ends)
             self.state["job_settings"] = {"settings": summary, "objects": objects, "title": sess.subtask_name or ""}
             await self._check_nozzle_mismatch(summary)
@@ -2446,11 +2455,20 @@ class PrinterHub:
             conn = await get_db()
             try:
                 await conn.execute(
-                    "UPDATE prints SET settings_json = ?, objects_json = ?, total_layers = COALESCE(NULLIF(total_layers, 0), ?) WHERE id = ?",
+                    """
+                    UPDATE prints
+                    SET settings_json = ?,
+                        objects_json = ?,
+                        total_layers = COALESCE(NULLIF(total_layers, 0), ?),
+                        purge_grams = CASE WHEN ? > 0 THEN ? ELSE COALESCE(purge_grams, 0) END
+                    WHERE id = ?
+                    """,
                     (
                         json.dumps(summary, ensure_ascii=False),
                         json.dumps(objects, ensure_ascii=False),
                         int(ga.total_layers or 0),
+                        planned_purge_g,
+                        planned_purge_g,
                         sess.print_db_id,
                     ),
                 )

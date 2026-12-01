@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.22] - 2026-12-01
+
+### Poprawiono
+- Mapowanie slotów AMS dla wydruków wielomateriałowych / wielokolorowych z Bambu Cloud (PC i Android): poprawiono `map_cloud_ams_detail()` w `backend/bambu_cloud.py` oraz `parseCloudAmsCoords()` / `resolveCloudAmsSlot()` w aplikacji Android tak, aby realne odpowiedzi `amsDetailMapping` z Bambu Cloud (wysyłające globalny indeks slotu w polu `ams`: `0=A1, 1=A2, 2=A3, 3=A4, 4=B1, 128=AMS HT, 255=External` przy wyzerowanych domyślnych `amsId: 0, slotId: 0`) nie scalały już wszystkich filamentów (np. korpusu z PLA + interfejsu podpór z PETG) do jednego slotu AMS A1; dodano priorytet dla `targetFilamentType` nad `filamentType` oraz zachowanie nieprzypisanych slotów w `slot_breakdown` na Androidzie.
+- Zachowanie odpadu płukania i wyświetlanie materiałów przy `prime_tower`: zapisywanie planowanego `purge_grams` (płukanie + wieża czyszcząca) już na starcie druku w `printer_hub._after_gcode_analysis()`, dzięki czemu wydruki kończone przez Bambu Cloud po wyłączeniu PC nie tracą wartości odpadu; wyłączenie starszego filtra jednego materiału w `slicerSettingsRows()` (PC) i `mobSlicerRows()` (Android), gdy włączona jest wieża czyszcząca (`prime_tower`), aby wydruki wielomateriałowe nigdy nie ukrywały drugiego materiału i jego temperatury.
+
 ## [8.3.21] - 2026-12-01
 
 ### Poprawiono

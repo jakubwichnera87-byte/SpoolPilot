@@ -1,8 +1,8 @@
-# 🟢 SpoolPilot v8.3.21 — Universal Multi-Vendor 3D Printer & Filament Command Center
+# 🟢 SpoolPilot v8.3.22 — Universal Multi-Vendor 3D Printer & Filament Command Center
 
 > 🌐 **Languages & Changelogs:** **🇬🇧 English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📋 **[Changelog (EN)](CHANGELOG.md)** | 📋 **[Historia zmian (PL)](CHANGELOG_PL.md)** | 📖 **[Pełna Dokumentacja PL](docs/DOKUMENTACJA_PL.md)**
 
-[![Stable Release](https://img.shields.io/badge/stable-v8.3.21-00ae42?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
+[![Stable Release](https://img.shields.io/badge/stable-v8.3.22-00ae42?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 [![Alpha Channel](https://img.shields.io/badge/alpha-rolling-f59e0b?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/alpha-latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20%7C%20Stream%20Deck%20%7C%20Web-0ea5e9?style=for-the-badge)](#elgato-stream-deck-plugin)
 [![Drivers](https://img.shields.io/badge/Drivers-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
@@ -11,10 +11,10 @@
 **SpoolPilot** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for **Windows 11**, **Web**, **Android**, and **Elgato Stream Deck**.
 
 ### 📥 Downloads (Stable & Alpha)
-- **Stable (`v8.3.21` — recommended):** [Download latest release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) — `SpoolPilot_Setup_v8.3.21.exe` (Windows), `SpoolPilot-v8.3.21.apk` (Android), `SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin` (Stream Deck).
+- **Stable (`v8.3.22` — recommended):** [Download latest release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) — `SpoolPilot_Setup_v8.3.22.exe` (Windows), `SpoolPilot-v8.3.22.apk` (Android), `SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin` (Stream Deck).
 - **Alpha (rolling pre-release):** [Download `alpha-latest`](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/alpha-latest) — experimental builds from `auto-alpha`. Switch between Stable and Alpha anytime inside **Settings → Updates**.
 
-### ✨ Highlights in v8.3.x (up to v8.3.21)
+### ✨ Highlights in v8.3.x (up to v8.3.22)
 - **Cleaner PC & Android UI (zero features removed):** Single-row PC topbar with a compact **Tools ▾** menu, **Spools** split into **Inventory | Shopping List** sub-tabs on both PC and Android, compact spool cards with `⋯` menus, sticky Settings category filters, compact Android header, and 2-column readable Statistics KPIs.
 - **G-Code Filament Accounting & Usage Correction:** Reads Bambu/slicer G-code directly to deduct exact extruded grams per spool (even on cancelled prints, skipped objects, AMS backup switches, and mid-print swaps), tracks purge/prime-tower waste, and includes **✏️ Correct usage** in History plus quick net-gram edits without a scale.
 - **Pace-Corrected Colour-Change Timeline:** Shows the full multi-colour change schedule with real-time print-pace correction (`±N% pace`), next swap countdown, target AMS slot, and clock time on PC, Android, and the Android lock screen (including over 4G/5G LTE).
@@ -98,7 +98,7 @@ SpoolPilot ships with **43+ built-in printer presets** in a **60-Second Add-Prin
 ## 🎛️ Elgato Stream Deck Plugin
 
 SpoolPilot includes an official **Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`)** for **Windows & macOS** supporting Stream Deck **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (Encoders & Touch Strip)**, **Mobile**, and **Pedal**:
-- **1-Second Installation:** Download `SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin` from [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) (or run `python integrations/streamdeck/build_plugin.py`) and double-click it.
+- **1-Second Installation:** Download `SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin` from [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) (or run `python integrations/streamdeck/build_plugin.py`) and double-click it.
 - **Live WebSocket + LAN Support:** Connects to `http://127.0.0.1:8090` by default (with configurable LAN URLs in Property Inspector).
 
 <p align="center">
@@ -118,7 +118,7 @@ SpoolPilot includes an official **Elgato Stream Deck SDK v2 plugin (`com.spoolpi
 
 ## 📱 Android Companion App (`120 Hz` • 4 Home-Screen Widgets • 1-Scan QR Pairing)
 
-`SpoolPilot-v8.3.21.apk` pairs in 1 scan from the PC topbar (`Tools → 📱 Pair Phone`), updates directly inside the app (permanent release signing key), includes **4 home-screen widgets**, and switches seamlessly between three network modes:
+`SpoolPilot-v8.3.22.apk` pairs in 1 scan from the PC topbar (`Tools → 📱 Pair Phone`), updates directly inside the app (permanent release signing key), includes **4 home-screen widgets**, and switches seamlessly between three network modes:
 1. 🏠 **Home Wi-Fi LAN (`http://192.168.x.x:8090`)** — Sub-second PC sync, live telemetry across Bambu / Klipper / PrusaLink / OctoPrint, NFC/QR spool scanning, kitchen-scale weighing, shopping list, and offline statistics.
 2. 🛡️ **Optional Tailscale VPN (`http://100.x.y.z:8090`)** — Full remote access to your home PC and camera snapshots over 4G/5G without opening router ports.
 3. 🌍 **Standalone 4G/5G LTE** — Direct Bambu Cloud & TLS MQTT telemetry with Background Watch, lock-screen progress & colour-change notifications, offline operation queue, and AI label scanning on the go.
@@ -144,16 +144,16 @@ python -m venv .venv
 ## 📦 Building Release Binaries (`Stream Deck` + `APK` + `Windows Setup`)
 
 ```powershell
-# 1. Build & validate Elgato Stream Deck Plugin -> dist\SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin
+# 1. Build & validate Elgato Stream Deck Plugin -> dist\SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin
 .\.venv\Scripts\python.exe .\integrations\streamdeck\build_plugin.py
 
-# 2. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.3.21.apk
+# 2. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.3.22.apk
 .\build_apk.ps1
 
 # 3. Build Windows 11 Portable App -> dist\SpoolPilot\SpoolPilot.exe
 .\.venv\Scripts\pyinstaller.exe --noconfirm .\build\SpoolPilot.spec
 
-# 4. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.3.21.exe
+# 4. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.3.22.exe
 iscc .\installer.iss
 ```
 
