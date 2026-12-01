@@ -1327,24 +1327,6 @@ function renderPrinterLive(pr) {
   }
 
   // HMS Diagnostics Box
-  const hmsBox = $("#hms-alerts-box");
-  if (hmsBox) {
-    const hms = pr.hms_alerts || [];
-    if (hms.length) {
-      hmsBox.classList.remove("hidden");
-      hmsBox.innerHTML = hms
-        .map(
-          (h) => `
-          <div class="drying-banner-row" style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:9px;padding:8px 10px;margin-top:4px">
-            <div><strong style="color:#fca5a5">⚠️ ${esc(h.code)}:</strong> ${esc(h.description || h.description_pl)}</div>
-            <a href="${esc(h.wiki_url)}" target="_blank" class="mw-link">Wiki ↗</a>
-          </div>`
-        )
-        .join("");
-    } else {
-      hmsBox.classList.add("hidden");
-    }
-  }
 }
 
 window.sendLiveDriverAction = async (action) => {
@@ -5815,6 +5797,7 @@ async function loadPrints() {
             <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
             ${bdHtml || Number(p.purge_grams) > 0 ? `<div class="breakdown-chips">${bdHtml}${Number(p.purge_grams) > 0 ? `<span class="bd-chip" title="${isPlLang() ? "Płukanie przy zmianie koloru + wieża czyszcząca (wliczone w sumę)" : "Colour-change purge + prime tower (included in the total)"}">♻️ ${isPlLang() ? "odpad" : "waste"} ${Number(p.purge_grams).toFixed(1)} g</span>` : ""}</div>` : ""}
             ${printDetailsHtml(p)}
+            ${p.grams_deducted && p.status !== "printing" ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="openUsageCorrection(${Number(p.id)})">✏️ ${isPlLang() ? "Popraw zużycie" : "Correct usage"}</button>` : ""}
             ${(p.status === "cancelled" || p.status === "failed" || p.status === "completed") && !p.grams_deducted ? `
               <div class="quick-deduct-pill">
                 <span>⚖️ ${esc(_t("prints.quick_deduct_q", "How much printed?"))} ${p.planned_grams > 0 ? `(${Number(p.planned_grams).toFixed(0)} g)` : ""}</span>
@@ -5887,7 +5870,6 @@ function renderLiveJobInfo(anchor, pr) {
   if (info.timelapse) chip("🎞️ Timelapse");
   if (info.first_layer_inspector) chip(pl ? "🔍 Inspekcja 1. warstwy" : "🔍 First-layer inspection");
   if (info.spaghetti_detector) chip(pl ? "🍝 Wykrywanie spaghetti" : "🍝 Spaghetti detection");
-  if (info.print_error) chip(`❗ ${pl ? "Błąd" : "Error"} ${info.print_error}`, true);
   if (info.firmware_new) chip(`⬆️ ${pl ? "Firmware" : "Firmware"} ${info.firmware_new} ${pl ? "dostępny" : "available"}`);
   const mw = info.makerworld_url && /^https:\/\/makerworld\.com\//.test(info.makerworld_url)
     ? ` <a href="${esc(info.makerworld_url)}" target="_blank" rel="noopener" class="dry-pill">🌐 MakerWorld</a>` : "";
@@ -5913,6 +5895,52 @@ function renderLiveJobInfo(anchor, pr) {
       : ""
   }`;
 }
+
+// Correct what a finished print used, per spool (e.g. a cancelled print charged in full, or the wrong spool).
+window.openUsageCorrection = async (printId) => {
+  const pl = isPlLang();
+  const list = await api("/api/prints?limit=300");
+  const p = (list.items || list).find((x) => Number(x.id) === Number(printId));
+  if (!p) return toast(pl ? "Nie znaleziono wydruku" : "Print not found");
+  const spools = (state.dashboard?.spools || []).filter((s) => !s.archived);
+  const cur = {};
+  (p.slot_breakdown || []).forEach((b) => {
+    if (b.spool_id) cur[b.spool_id] = (cur[b.spool_id] || 0) + Number(b.grams || 0);
+  });
+  document.getElementById("modal-usage-fix")?.remove();
+  const wrap = document.createElement("div");
+  wrap.id = "modal-usage-fix";
+  wrap.className = "modal-backdrop";
+  wrap.innerHTML = `<div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3>✏️ ${pl ? "Popraw zużycie" : "Correct usage"}: ${esc(p.title)}</h3><button class="modal-close" onclick="document.getElementById('modal-usage-fix').remove()">✕</button></div>
+    <p class="muted-line">${pl ? "Wpisz, ile naprawdę zeszło z każdej szpuli. Szpule zmienią się tylko o różnicę względem tego, co już odjęto." : "Enter what each spool really used. Spools change only by the difference to what was already deducted."}</p>
+    <div style="display:grid;gap:6px;margin:8px 0">${spools
+      .map(
+        (s) => `<label style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(s.hex || "#888")};border:1px solid #fff6"></span>
+        <span style="flex:1">${esc(`${s.material} ${s.subtype || ""} ${s.color_name || ""}`.replace(/\s+/g, " "))}${(s.assigned_slots || []).length ? ` <span class="muted-line" style="display:inline">(${esc(s.assigned_slots.map((a) => a.label).join(", "))})</span>` : ""}</span>
+        <input type="number" min="0" step="0.1" class="usage-fix-inp" data-spool="${Number(s.id)}" value="${cur[s.id] ? Number(cur[s.id]).toFixed(2) : ""}" placeholder="0" style="width:90px"> g</label>`,
+      )
+      .join("")}</div>
+    <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="usage-fix-adjust" checked> ${pl ? "Popraw też stan szpul (odznacz, jeśli szpule już poprawiłeś ręcznie)" : "Also adjust the spools (untick if you already fixed the spools by hand)"}</label>
+    <div class="btn-row" style="margin-top:10px;justify-content:flex-end"><button class="btn btn-primary" id="usage-fix-save">${pl ? "Zapisz" : "Save"}</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector("#usage-fix-save").addEventListener("click", async () => {
+    const entries = [...wrap.querySelectorAll(".usage-fix-inp")]
+      .map((i) => ({ spool_id: Number(i.dataset.spool), grams: Number(i.value || 0) }))
+      .filter((e) => e.grams > 0);
+    const res = await api(`/api/prints/${Number(printId)}/correct-usage`, {
+      method: "POST",
+      body: JSON.stringify({ entries, adjust_spools: wrap.querySelector("#usage-fix-adjust").checked }),
+    });
+    if (res?.ok) {
+      wrap.remove();
+      toast(pl ? `✅ Poprawiono: ${Number(res.print?.filament_grams || 0).toFixed(1)} g` : `✅ Corrected: ${Number(res.print?.filament_grams || 0).toFixed(1)} g`);
+      loadPrints();
+      loadDashboard();
+    }
+  });
+};
 
 function printDetailsHtml(p) {
   const st = p.settings;
@@ -8716,7 +8744,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.13";
+    const curVer = info?.current_version || "8.3.14";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

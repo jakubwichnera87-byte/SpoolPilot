@@ -88,7 +88,6 @@
     .path-box { background: rgba(0,174,66,0.12); border: 1px solid rgba(0,174,66,0.5); border-radius: 10px; padding: 9px 10px; margin-bottom: 9px; font-size: 0.75rem; word-break: break-all; color: #bbf7d0; }
     .finish-ready-box { background: rgba(0,174,66,0.1); border: 1px solid rgba(74,222,128,0.55); border-radius: 12px; padding: 11px; margin-top: 9px; }
     .finish-cool-box { background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.5); border-radius: 12px; padding: 11px; margin-top: 9px; }
-    .hms-box { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.6); border-radius: 12px; padding: 10px; margin-bottom: 9px; }
     .pill-tab.foryou { border-color: rgba(74,222,128,0.55); color: #bbf7d0; background: rgba(0,174,66,0.12); }
     .pill-tab.foryou.act { background: var(--accent); border-color: var(--accent); color: #fff; }
     .rec-hero-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 4px 1px 6px; scroll-snap-type: x mandatory; scrollbar-width: none; }
@@ -189,7 +188,6 @@
   <!-- TAB 1: LIVE STATUS (READ-ONLY LIVE STATUS BAR + BAMBU HANDY 1-TAP + AI GUARD + NEXT PRINT + MULTI-AMS) -->
   <div id="p-live" class="pane act">
     <div id="mob-fleet-bar" class="fleet-scroll hidden"></div>
-    <div id="mob-hms-banner" class="hms-box hidden"></div>
     <div id="mob-dry-alert" class="card hidden" style="border-color:rgba(245,158,11,0.6)"></div>
 
     <!-- CLEAN-START FIRST-RUN ONBOARDING GUIDE FOR NEW GITHUB USERS -->
@@ -1555,7 +1553,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.13",
+      getAppVersion: () => "8.3.14",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -6616,7 +6614,6 @@
       if (pi.speed_pct && pi.speed_pct !== 100) chip(`⚡ ${pl ? "Prędkość" : "Speed"} ${pi.speed_pct}%`);
       if (pi.sdcard === false) chip(pl ? "💾 Brak karty SD" : "💾 No SD card", true);
       if (pi.timelapse) chip("🎞️ Timelapse");
-      if (pi.print_error) chip(`❗ ${pl ? "Błąd" : "Error"} ${pi.print_error}`, true);
       if (pi.firmware_new) chip(`⬆️ Firmware ${pi.firmware_new}`);
       const rows = isPrinting && js?.settings ? mobSlicerRows(js.settings) : [];
       const objs = isPrinting && Array.isArray(js?.objects) ? js.objects : [];
@@ -6688,21 +6685,6 @@
       }
 
       // HMS Diagnostics Banner with Direct Bambu Wiki Link
-      const hmsBox = document.getElementById("mob-hms-banner");
-      if (Array.isArray(live.hmsAlerts) && live.hmsAlerts.length > 0) {
-        hmsBox.classList.remove("hidden");
-        hmsBox.innerHTML = live.hmsAlerts.map(h => `
-          <div class="row" style="margin-bottom:4px;flex-wrap:wrap">
-            <div style="flex:1;min-width:0">
-              <strong style="color:#fecaca;font-size:0.8rem">⚠️ ${escM(h.code)}</strong>
-              <div class="muted" style="color:#fee2e2">${escM(h.desc)}</div>
-            </div>
-            <button class="btn btn-sm btn-d" onclick='Bridge.openExternalUrl(${jsArgM(h.wiki)})'>📖 Bambu Wiki</button>
-          </div>`).join("");
-      } else {
-        hmsBox.classList.add("hidden");
-        hmsBox.innerHTML = "";
-      }
 
       // Progress vs Finish Cooldown vs Finish Cold Ready Box
       const progSec = document.getElementById("pr-progress-section");
@@ -9659,36 +9641,6 @@
       return n;
     }
 
-    function parseHmsAlertsList(hmsRaw) {
-      if (!Array.isArray(hmsRaw)) return null;
-      const pLbl = getActivePrinterShortName();
-      return hmsRaw.slice(0, 6).filter(h => h && typeof h === "object").map(h => {
-        const attr = Number(h.attr || 0) >>> 0;
-        const code = Number(h.code || 0) >>> 0;
-        const p1 = ((attr >>> 16) & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const p2 = (attr & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const p3 = ((code >>> 16) & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const p4 = (code & 0xFFFF).toString(16).toUpperCase().padStart(4, "0");
-        const hexCode = `${p1}_${p2}_${p3}_${p4}`;
-        const pl = isMobPl();
-        const descMap = pl ? {
-          "0700": "System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)",
-          "1200": `Czujnik filamentu / ekstruder lub obcinak w głowicy (${pLbl})`,
-          "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
-          "0500": "Komunikacja chmurowa / karta microSD"
-        } : {
-          "0700": "AMS / filament feeder (check spool tangle or PTFE tube)",
-          "1200": `Filament sensor / extruder or toolhead cutter (${pLbl})`,
-          "0300": "Nozzle heater, PEI bed heater, or X/Y/Z axis drive",
-          "0500": "Cloud connection / microSD card"
-        };
-        return {
-          code: `HMS_${p1}-${p2}-${p3}-${p4}`,
-          desc: descMap[p1] || (pl ? `Komunikat diagnostyczny HMS (${pLbl})` : `HMS diagnostic alert (${pLbl})`),
-          wiki: `https://wiki.bambulab.com/en/${(() => { const m = String(store.printer?.model || "").toLowerCase(); return m.includes("a1") && m.includes("mini") ? "a1-mini" : m.includes("a1") ? "a1" : m.includes("h2") ? "h2" : m.includes("p1") ? "p1" : "x1"; })()}/troubleshooting/hmscode/${hexCode}`
-        };
-      });
-    }
 
     async function pullSilentBundleFromPc(force = false) {
       const allFlushed = await flushPendingOpsToPc(force);
@@ -9758,10 +9710,6 @@
         }
 
         // HMS Diagnostics
-        if (pr.hms !== undefined) {
-          const parsedHms = parseHmsAlertsList(pr.hms);
-          if (parsedHms !== null) live.hmsAlerts = parsedHms;
-        }
 
         // Print Stage (`stg_cur`) in 6 languages
         if (pr.stg_cur !== undefined && pr.stg_cur !== null) {
@@ -9825,10 +9773,6 @@
           if (pr.sdcard !== undefined) pi.sdcard = Boolean(pr.sdcard);
           if (pr.spd_mag !== undefined) pi.speed_pct = Number(pr.spd_mag);
           if (pr.gcode_file_prepare_percent !== undefined) pi.download_pct = Number(pr.gcode_file_prepare_percent);
-          if (pr.print_error !== undefined) {
-            const e = Number(pr.print_error) || 0;
-            pi.print_error = e ? `${((e >>> 16) & 0xffff).toString(16).toUpperCase().padStart(4, "0")}_${(e & 0xffff).toString(16).toUpperCase().padStart(4, "0")}` : "";
-          }
           if (pr.ipcam && pr.ipcam.timelapse !== undefined) pi.timelapse = String(pr.ipcam.timelapse).toLowerCase() === "enable";
           if (pr.xcam && pr.xcam.first_layer_inspector !== undefined) pi.first_layer_inspector = Boolean(pr.xcam.first_layer_inspector);
           if (pr.xcam && pr.xcam.spaghetti_detector !== undefined) pi.spaghetti_detector = Boolean(pr.xcam.spaghetti_detector);
@@ -10456,7 +10400,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.13";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.14";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

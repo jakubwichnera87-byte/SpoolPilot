@@ -318,20 +318,6 @@ def _float_or_none(val: Any) -> float | None:
     return round(fv, 1) if math.isfinite(fv) else None
 
 
-def _hms_wiki_series(model: Any) -> str:
-    """Bambu wiki section for HMS pages: each printer family has its own (A1 mini pages differ from X1 ones)."""
-    m = str(model or "").lower().replace("-", " ").replace("_", " ")
-    if "a1" in m and "mini" in m:
-        return "a1-mini"
-    if "a1" in m:
-        return "a1"
-    if "h2" in m:
-        return "h2"
-    if "p1" in m:
-        return "p1"
-    return "x1"
-
-
 def _k_value(val: Any) -> float | None:
     """Pressure advance K (needs 3 decimals, unlike temperatures)."""
     try:
@@ -446,7 +432,7 @@ class PrinterHub:
             "ht_count": 0,
             "printer_spec": get_printer_spec("A1 Mini"),
             "firmware_version": "",
-            # Extra printer report fields (v8.3.13): nozzle, SD card, timelapse, download %, speed %, error,
+            # Extra printer report fields (v8.3.14): nozzle, SD card, timelapse, download %, speed %, error,
             # firmware update, MakerWorld ids, AI camera settings. Filled by _parse_printer_info().
             "printer_info": {},
             "job_settings": None,
@@ -1583,38 +1569,7 @@ class PrinterHub:
         if "big_fan2_speed" in pr:
             self.state["chamber_fan_pct"] = _fan_raw_to_pct(pr.get("big_fan2_speed"))
 
-        if "hms" in pr and isinstance(pr["hms"], list):
-            hms_out = []
-            p_lbl = self._printer_label()
-            for h in pr["hms"][:8]:
-                if not isinstance(h, dict):
-                    continue
-                attr = _int_or_none(h.get("attr")) or 0
-                code = _int_or_none(h.get("code")) or 0
-                hex_code = f"{(attr >> 16) & 0xFFFF:04X}_{attr & 0xFFFF:04X}_{(code >> 16) & 0xFFFF:04X}_{code & 0xFFFF:04X}"
-                prefix = hex_code[:4]
-                desc = {
-                    "0700": "System AMS / podajnik filamentu (sprawdź splątanie szpuli lub rurkę PTFE)",
-                    "1200": f"Czujnik filamentu / ekstruder lub obcinak w głowicy ({p_lbl})",
-                    "0300": "Układ grzania dyszy, stołu PEI lub napęd osi X/Y/Z",
-                    "0500": "Komunikacja chmurowa / karta microSD",
-                }.get(prefix, f"Komunikat diagnostyczny HMS drukarki {p_lbl}")
-                desc_en = {
-                    "0700": "AMS / filament feeder (check for a tangled spool or the PTFE tube)",
-                    "1200": f"Filament sensor / extruder or cutter in the toolhead ({p_lbl})",
-                    "0300": "Nozzle or bed heating, or X/Y/Z motion system",
-                    "0500": "Cloud communication / microSD card",
-                }.get(prefix, f"HMS diagnostic message from {p_lbl}")
-                hms_out.append(
-                    {
-                        "code": f"HMS_{hex_code.replace('_', '-')}",
-                        # The UI shows `description` first: it must follow the app language, not always Polish.
-                        "description": desc if self._is_pl() else desc_en,
-                        "description_pl": desc,
-                        "wiki_url": f"https://wiki.bambulab.com/en/{_hms_wiki_series(self.state.get('model'))}/troubleshooting/hmscode/{hex_code}",
-                    }
-                )
-            self.state["hms_alerts"] = hms_out
+        # HMS error codes are not handled here any more: Bambu Handy shows them with full guides.
 
         stage_changed_to: int | None = None
         if "stg_cur" in pr:
