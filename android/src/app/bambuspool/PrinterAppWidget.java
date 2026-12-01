@@ -137,8 +137,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
         double coolTargetC = snap.optDouble("bedTargetCooldownC", settingsCoolC);
         if (coolTargetC <= 0.0) coolTargetC = 35.0;
 
-        long savedAtMs = snap.optLong("savedAtMs", 0L);
-        d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(savedAtMs > 0L ? new Date(savedAtMs) : new Date());
+        long telemetrySavedAtMs = snap.optLong("savedAtMs", 0L);
+        d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(telemetrySavedAtMs > 0L ? new Date(telemetrySavedAtMs) : new Date());
         long finishAtMs = snap.optLong("finishAtMs", 0L);
         if ((finishAtMs <= 0L || "PAUSE".equals(d.state)) && eta > 0) finishAtMs = System.currentTimeMillis() + eta * 60000L;
         d.endHHMM = (eta > 0 && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state)))

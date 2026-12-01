@@ -418,7 +418,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 launchUpdateInstaller(); // back from the "install unknown apps" screen with the permission granted
             } else {
                 pendingUpdateInstall = false;
-                dispatchUpdateProgress("permission_denied", 0, "Install unknown apps permission was not granted.");
+                updateProgressToJs("permission_denied", 0, "Install unknown apps permission was not granted.");
             }
         }
         PrintProgressService.setUiListener(this);
