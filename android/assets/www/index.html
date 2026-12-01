@@ -926,6 +926,9 @@
             <input id="sm-weigh-tare" type="number" step="1" class="inp" style="margin-bottom:0" oninput="updateLiveWeighNet()" />
           </label>
         </div>
+        <label class="muted" style="display:block;margin-top:6px"><span data-i18n="lbl_net_direct">…or just type how much filament is left (g)</span>
+          <input id="sm-weigh-net" type="number" step="1" min="0" class="inp" style="margin-bottom:0" oninput="updateWeighFromNet()" />
+        </label>
         <div class="row" style="margin-top:8px">
           <div class="muted"><span data-i18n="lbl_calc_net">Calculated net</span>: <strong id="sm-weigh-net-out" style="color:#4ade80;font-size:0.92rem">0 g</strong></div>
           <button class="btn btn-p" onclick="submitSpoolWeighForm()" data-i18n="btn_save_weight">Save Weight</button>
@@ -2101,7 +2104,7 @@
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
         full_cfg_desc: "Flota drukarek, moduły AMS, Bambu Cloud, stawki prądu/ROI oraz eksport kopii .json / .csv / .db do Pobrane i Google Drive.",
         lbl_spool: "Szpula", btn_edit: "Edytuj", weigh_hdr: "Ważenie na wadze kuchennej (Brutto − Tara = Netto)",
-        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", btn_save_weight: "Zapisz wagę",
+        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
         dry_hdr: "Suszenie filamentu", btn_snooze_3d: "Wycisz na 3 dni", lbl_hours: "Czas (godz.)", lbl_temp_c: "Temperatura (°C)",
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
@@ -2237,7 +2240,7 @@
         hdr_maint: "Maintenance Log", hdr_full_cfg: "Full Configuration & Backups", btn_open_pro_settings: "Open Pro Settings",
         full_cfg_desc: "Printer fleet, AMS modules, Bambu Cloud, power/ROI rates, and .json / .csv / .db exports to Downloads and Google Drive are available under Settings.",
         lbl_spool: "Spool", btn_edit: "Edit", weigh_hdr: "Kitchen Scale Weighing (Gross − Tare = Net)",
-        lbl_gross_w: "Gross weight on scale (g)", lbl_tare_w: "Empty spool tare (g)", lbl_calc_net: "Calculated net", btn_save_weight: "Save Weight",
+        lbl_gross_w: "Gross weight on scale (g)", lbl_tare_w: "Empty spool tare (g)", lbl_calc_net: "Calculated net", lbl_net_direct: "…or just type how much filament is left (g)", btn_save_weight: "Save Weight",
         dry_hdr: "Filament Drying", btn_snooze_3d: "Snooze 3 days", lbl_hours: "Time (h)", lbl_temp_c: "Temperature (°C)",
         btn_log_dry: "Log Spool Drying", btn_show_qr: "Show QR Code", se_new_hdr: "New Filament Spool",
         se_brand_cat: "Brand & empty spool tare catalog", se_other_brand: "Other brand (enter below)",
@@ -5005,6 +5008,8 @@
       // Populate live weighing inputs
       document.getElementById("sm-weigh-gross").value = Math.round(rem + tareW);
       document.getElementById("sm-weigh-tare").value = Math.round(tareW);
+      const netInp = document.getElementById("sm-weigh-net");
+      if (netInp) netInp.value = Math.round(rem);
       updateLiveWeighNet();
 
       // Populate drying inputs & active dryer bar
@@ -5041,6 +5046,16 @@
       const gross = Number(document.getElementById("sm-weigh-gross").value || 0);
       const tare = Number(document.getElementById("sm-weigh-tare").value || 0);
       const net = Math.max(0, gross - tare);
+      document.getElementById("sm-weigh-net-out").textContent = `${net.toFixed(1)} g`;
+      const netEl = document.getElementById("sm-weigh-net");
+      if (netEl && document.activeElement !== netEl) netEl.value = Math.round(net);
+    }
+
+    // Typing the filament left directly: gross = net + tare (the server stores the same thing as a weighing)
+    function updateWeighFromNet() {
+      const net = Math.max(0, Number(document.getElementById("sm-weigh-net").value || 0));
+      const tare = Number(document.getElementById("sm-weigh-tare").value || 0);
+      document.getElementById("sm-weigh-gross").value = Math.round(net + tare);
       document.getElementById("sm-weigh-net-out").textContent = `${net.toFixed(1)} g`;
     }
 

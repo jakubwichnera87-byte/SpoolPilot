@@ -1632,7 +1632,7 @@ function renderSingleSlotCard(slot) {
       </div>
       <div>
         <div class="slot-grams-row">
-          <span class="slot-grams-strong">${sp.remaining_g.toFixed(0)} g</span>
+          <span class="slot-grams-strong" style="cursor:pointer" title="${isPlLang() ? "Kliknij, żeby poprawić ilość filamentu" : "Click to correct the amount of filament"}" onclick="openWeighModal(${sp.id}, true)">${sp.remaining_g.toFixed(0)} g ✏️</span>
           <span class="muted-line">${sp.pct_left.toFixed(0)}% • ${fmtPln(sp.remaining_value_pln)}</span>
         </div>
         <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
@@ -2693,7 +2693,7 @@ function renderSpoolsInventory(allSpools) {
           </div>
           <div class="spool-stats-box">
             <div class="spool-big-nums">
-              <span class="spool-rem-big">${sp.remaining_g.toFixed(1)} g <span class="muted-line" style="font-weight:500">/ ${sp.label_weight.toFixed(0)} g</span></span>
+              <span class="spool-rem-big" style="cursor:pointer" title="${isPlLang() ? "Kliknij, żeby poprawić ilość filamentu" : "Click to correct the amount of filament"}" onclick="openWeighModal(${sp.id}, true)">${sp.remaining_g.toFixed(1)} g ✏️ <span class="muted-line" style="font-weight:500">/ ${sp.label_weight.toFixed(0)} g</span></span>
               <strong>${sp.pct_left.toFixed(0)}%</strong>
             </div>
             <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
@@ -6229,7 +6229,7 @@ window.openAssignModal = (amsId, slotId, slotTitle, currentSpoolId) => {
   openModal("modal-assign");
 };
 
-window.openWeighModal = (spoolId) => {
+window.openWeighModal = (spoolId, focusNet = false) => {
   const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
   if (!sp) return;
   $("#weigh-spool-id").value = sp.id;
@@ -6237,8 +6237,26 @@ window.openWeighModal = (spoolId) => {
   $("#weigh-core").value = sp.core_weight;
   $("#weigh-gross").value = Math.round(sp.gross_estimate_g);
   $("#weigh-net-preview").textContent = `${Math.max(0, Math.round(sp.gross_estimate_g) - sp.core_weight).toFixed(1)} g`;
+  if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(sp.remaining_g);
   openModal("modal-weigh");
+  if (focusNet) setTimeout(() => $("#weigh-net-direct")?.select(), 50);
 };
+
+// Keep "gross on the scale" and "filament left" in step, whichever one the user types
+document.addEventListener("input", (e) => {
+  const id = e.target?.id;
+  if (id !== "weigh-net-direct" && id !== "weigh-gross" && id !== "weigh-core") return;
+  const core = Number($("#weigh-core").value || 0);
+  if (id === "weigh-net-direct") {
+    const net = Math.max(0, Number($("#weigh-net-direct").value || 0));
+    $("#weigh-gross").value = Math.round(net + core);
+    $("#weigh-net-preview").textContent = `${net.toFixed(1)} g`;
+  } else {
+    const net = Math.max(0, Number($("#weigh-gross").value || 0) - core);
+    $("#weigh-net-preview").textContent = `${net.toFixed(1)} g`;
+    if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(net);
+  }
+});
 
 /* BACKUP CENTER (SQLite + Google Drive / OneDrive / Dropbox / MEGA / WebDAV + Polish Excel CSV) */
 function normalizePathsFromApiResponse(res) {
