@@ -6463,7 +6463,7 @@ function slicerSettingsRows(st, slotBreakdown) {
   let rawTemps = st.nozzle_temps
     ? String(st.nozzle_temps).split(/[,;/]/).map((x) => x.trim()).filter(Boolean)
     : [];
-  if (usedMats.length && rawProfiles.length > 1) {
+  if (!st.prime_tower && usedMats.length && rawProfiles.length > 1) {
     const matchedIdx = rawProfiles
       .map((prof, idx) => (usedMats.some((mat) => new RegExp(`\\b${mat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(prof)) ? idx : -1))
       .filter((idx) => idx >= 0);
@@ -9624,7 +9624,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.21";
+    const curVer = info?.current_version || "8.3.22";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

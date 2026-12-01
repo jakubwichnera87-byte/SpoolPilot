@@ -501,6 +501,22 @@ def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
     if ams_int in (253, 254) or ams_id_int in (253, 254) or slot_id_int in (253, 254):
         return (EXTERNAL_AMS_ID_2, EXTERNAL_SLOT_ID)
 
+    # Real Bambu Cloud /v1/user-service/my/tasks responses (A1/P1/X1 & AMS Lite) commonly send the
+    # global tray index in `ams` (0=A1, 1=A2, 2=A3, 3=A4, 4=B1, 128=AMS HT...) while leaving
+    # `amsId: 0, slotId: 0` as Go zero-values. Honor `ams` whenever `amsId`/`slotId` are both 0/absent!
+    if (
+        ams_int is not None
+        and ams_int > 0
+        and (ams_id_int is None or ams_id_int == 0)
+        and (slot_id_int is None or slot_id_int == 0)
+    ):
+        if ams_int >= 512:
+            return (AMS_HT_BASE_ID + ((ams_int - 512) // 4), (ams_int - 512) % 4)
+        if AMS_HT_BASE_ID <= ams_int < 253:
+            return (ams_int, 0)
+        if ams_int < 64:
+            return (ams_int // 4, ams_int % 4)
+
     if slot_id_int is not None and slot_id_int >= 512:
         return (AMS_HT_BASE_ID + ((slot_id_int - 512) // 4), (slot_id_int - 512) % 4)
     if ams_int is not None and ams_int >= 512:
@@ -1032,7 +1048,7 @@ async def sync_cloud_tasks(
                         if raw_w <= 0:
                             continue
                         ams_id, slot_id = map_cloud_ams_detail(item)
-                        ftype = (item.get("filamentType") or "").strip()
+                        ftype = (item.get("targetFilamentType") or item.get("filamentType") or "").strip()
                         fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
                         key = (ams_id, slot_id)
                         if key not in aggregated:

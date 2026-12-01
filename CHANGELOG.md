@@ -4,6 +4,12 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.22] - 2026-12-01
+
+### Fixed
+- Bambu Cloud multi-material / multi-color AMS slot mapping (PC & Android): fixed `map_cloud_ams_detail()` in `backend/bambu_cloud.py` and `parseCloudAmsCoords()` / `resolveCloudAmsSlot()` in Android so real Bambu Cloud `amsDetailMapping` payloads (which carry the global tray index in `ams`: `0=A1, 1=A2, 2=A3, 3=A4, 4=B1, 128=AMS HT, 255=External` while leaving `amsId: 0, slotId: 0` as zero-defaults) no longer collapse all filaments (e.g. PLA body + PETG support interface) into AMS A1; preferred `targetFilamentType` over `filamentType` and preserved unassigned cloud slots in Android `slot_breakdown`.
+- Multi-material slicer settings & purge waste preservation: preserved `purge_grams` (flush + prime tower waste) from `.3mf` G-code analysis at print start in `printer_hub._after_gcode_analysis()` so prints finalized later by Bambu Cloud keep their waste grams; skipped the legacy single-material display filter in PC `slicerSettingsRows()` and Android `mobSlicerRows()` whenever `prime_tower` is enabled so multi-material prints never hide their secondary filament or nozzle temperature.
+
 ## [8.3.21] - 2026-12-01
 
 ### Fixed

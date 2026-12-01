@@ -1726,7 +1726,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.21",
+      getAppVersion: () => "8.3.22",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -8284,7 +8284,7 @@
       let rawTemps = st.nozzle_temps
         ? String(st.nozzle_temps).split(/[,;/]/).map(x => x.trim()).filter(Boolean)
         : [];
-      if (usedMats.length && rawProfiles.length > 1) {
+      if (!st.prime_tower && usedMats.length && rawProfiles.length > 1) {
         const matchedIdx = rawProfiles
           .map((prof, idx) => (usedMats.some(mat => new RegExp(`\\b${mat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(prof)) ? idx : -1))
           .filter(idx => idx >= 0);
@@ -11675,30 +11675,51 @@
 
     function armBedCooldown() { bedWatchArmed = !bedWatchArmed; vibrateIfEnabled(); renderLive(); }
 
-    // Accurate Multi-AMS resolver for Cloud LTE Sync
-    function resolveCloudAmsSlot(d, slots) {
-      const hasAmsId = d.amsId !== undefined && d.amsId !== null;
-      const rawAms = hasAmsId ? Number(d.amsId) : (d.ams !== undefined && d.ams !== null ? Number(d.ams) : 0);
-      const hasSlotId = d.slotId !== undefined && d.slotId !== null;
-      const rawSlot = hasSlotId ? Number(d.slotId) : null;
+    // Accurate Multi-AMS coordinate parser (mirrors backend/bambu_cloud.py map_cloud_ams_detail)
+    function parseCloudAmsCoords(d) {
+      const toInt = (v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v))) ? Math.trunc(Number(v)) : null;
+      const amsInt = toInt(d?.ams);
+      const amsIdInt = toInt(d?.amsId);
+      const slotIdInt = toInt(d?.slotId);
 
-      if (rawAms === 254 || rawAms === 255 || rawSlot === 254 || rawSlot === 255) {
-        const extId = (rawAms === 254 || rawSlot === 254) ? 254 : 255;
-        return slots.find(x => Number(x.ams_id) === extId && Number(x.slot_id) === 0)
+      if (amsInt === 255 || amsIdInt === 255 || slotIdInt === 255) return { amsId: 255, slotId: 0 };
+      if (amsInt === 253 || amsInt === 254 || amsIdInt === 253 || amsIdInt === 254 || slotIdInt === 253 || slotIdInt === 254) {
+        return { amsId: 254, slotId: 0 };
+      }
+
+      // Real Bambu Cloud /v1/user-service/my/tasks responses (A1/P1/X1 & AMS Lite) commonly send
+      // global tray index in `ams` (0=A1, 1=A2, 2=A3, 3=A4, 4=B1, 128=AMS HT...) with zero-default amsId=0, slotId=0.
+      if (amsInt !== null && amsInt > 0 && (amsIdInt === null || amsIdInt === 0) && (slotIdInt === null || slotIdInt === 0)) {
+        if (amsInt >= 512) return { amsId: 128 + Math.floor((amsInt - 512) / 4), slotId: (amsInt - 512) % 4 };
+        if (amsInt >= 128 && amsInt < 253) return { amsId: amsInt, slotId: 0 };
+        if (amsInt < 64) return { amsId: Math.floor(amsInt / 4), slotId: amsInt % 4 };
+      }
+
+      if (slotIdInt !== null && slotIdInt >= 512) return { amsId: 128 + Math.floor((slotIdInt - 512) / 4), slotId: (slotIdInt - 512) % 4 };
+      if (amsInt !== null && amsInt >= 512) return { amsId: 128 + Math.floor((amsInt - 512) / 4), slotId: (amsInt - 512) % 4 };
+      if (amsIdInt !== null && amsIdInt >= 128 && amsIdInt < 253) return { amsId: amsIdInt, slotId: (slotIdInt !== null && slotIdInt >= 0 && slotIdInt < 4) ? slotIdInt : 0 };
+      if (amsInt !== null && amsInt >= 128 && amsInt < 253) return { amsId: amsInt, slotId: (slotIdInt !== null && slotIdInt >= 0 && slotIdInt < 4) ? slotIdInt : 0 };
+
+      let amsId = 0;
+      if (amsIdInt !== null && amsIdInt >= 0 && amsIdInt < 16) amsId = amsIdInt;
+      else if (amsInt !== null && amsInt >= 0 && amsInt < 64) amsId = Math.floor(amsInt / 4);
+      else if (slotIdInt !== null && slotIdInt >= 4 && slotIdInt < 64) amsId = Math.floor(slotIdInt / 4);
+
+      let slotId = 0;
+      if (slotIdInt !== null && slotIdInt >= 0 && slotIdInt <= 3) slotId = slotIdInt;
+      else if (slotIdInt !== null && slotIdInt >= 4 && slotIdInt < 64) slotId = slotIdInt % 4;
+      else if (amsInt !== null && amsInt >= 0 && amsInt < 64) slotId = amsInt % 4;
+
+      return { amsId, slotId };
+    }
+
+    function resolveCloudAmsSlot(d, slots) {
+      const { amsId, slotId } = parseCloudAmsCoords(d);
+      if (amsId === 254 || amsId === 255) {
+        return slots.find(x => Number(x.ams_id) === amsId && Number(x.slot_id) === 0)
             || slots.find(x => (Number(x.ams_id) === 255 || Number(x.ams_id) === 254) && Number(x.slot_id) === 0)
             || null;
       }
-      if (rawAms >= 128) return slots.find(x => Number(x.ams_id) === rawAms && Number(x.slot_id) === (rawSlot ?? 0)) || null;
-      let amsId = rawAms, slotId = rawSlot;
-      if (!hasAmsId && rawAms >= 0 && rawAms <= 15 && slotId === null) {
-        amsId = Math.floor(rawAms / 4); slotId = rawAms % 4;
-      } else if (slotId !== null && slotId >= 4 && slotId <= 15) {
-        if (amsId === 0) amsId = Math.floor(slotId / 4);
-        slotId = slotId % 4;
-      }
-      if (slotId === null) slotId = rawAms % 4;
-      amsId = Math.max(0, Math.min(3, amsId));
-      slotId = Math.max(0, Math.min(3, slotId));
       return slots.find(x => Number(x.ams_id) === amsId && Number(x.slot_id) === slotId) || null;
     }
 
@@ -11874,12 +11895,16 @@
             details.forEach(d => {
               const w = Number(d.weight || 0);
               if (w <= 0) return;
+              const coords = parseCloudAmsCoords(d);
               const sl = resolveCloudAmsSlot(d, effSlots);
               let sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
-              const rawAms = Number(d.amsId ?? d.ams ?? -1);
-              if (!sp && (rawAms === 254 || rawAms === 255) && taskPrinter?.mounted_spool_id) {
+              if (!sp && (coords.amsId === 254 || coords.amsId === 255) && taskPrinter?.mounted_spool_id) {
                 sp = (store.spools || []).find(x => Number(x.id) === Number(taskPrinter.mounted_spool_id) && !x.archived) || null;
               }
+              const ftype = String(d.targetFilamentType || d.filamentType || "").trim();
+              const rawHex = String(d.targetColor || d.sourceColor || "").replace(/^#/, "").slice(0, 6);
+              const fhex = /^[0-9a-fA-F]{6}$/.test(rawHex) ? `#${rawHex.toUpperCase()}` : "#00AE42";
+              const fallbackLabel = formatSlotDisplayTitle({ ams_id: coords.amsId, slot_id: coords.slotId });
               if (sp) {
                 sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
                 const lw = Math.max(50, Number(sp.label_weight || 1000));
@@ -11888,10 +11913,21 @@
                 deductedSpoolsMap.set(Number(sp.id), sp);
                 taskDeductedAny = true;
                 breakdown.push({
-                  ams_id: sl ? sl.ams_id : 255, slot_id: sl ? sl.slot_id : 0, slot_label: sl ? formatSlotDisplayTitle(sl) : "External / Mounted Spool",
-                  grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)), filament_type: sp.material, color: sp.hex,
+                  ams_id: sl ? sl.ams_id : coords.amsId, slot_id: sl ? sl.slot_id : coords.slotId,
+                  slot_label: sl ? formatSlotDisplayTitle(sl) : fallbackLabel,
+                  grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)),
+                  filament_type: ftype || sp.material, color: sp.hex || fhex,
                   spool_id: sp.id, spool_name: `${sp.brand} ${sp.material} ${sp.color_name}`,
                   cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
+                });
+              } else {
+                breakdown.push({
+                  ams_id: coords.amsId, slot_id: coords.slotId,
+                  slot_label: sl ? formatSlotDisplayTitle(sl) : fallbackLabel,
+                  grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)),
+                  filament_type: ftype || "PLA", color: fhex,
+                  spool_id: null, spool_name: `${ftype || "PLA"} (${fhex})`,
+                  cost_pln: Number(((w / 1000) * Number(store.settings.default_cost_per_kg || 65)).toFixed(2))
                 });
               }
             });
@@ -12582,7 +12618,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.21";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.22";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
