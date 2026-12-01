@@ -6441,13 +6441,42 @@ async function loadPrints() {
 
 // Slicer settings + objects of a print (from its G-code), collapsed under "⚙️".
 // Slicer settings of a job (from the G-code config block) as label/value chips; shared by History and the live view.
-function slicerSettingsRows(st) {
+function slicerSettingsRows(st, slotBreakdown) {
   const pl = isPlLang();
   const rows = [];
   const add = (lbl, val) => {
     if (val !== undefined && val !== null && val !== false && String(val) !== "") rows.push(`<span><span class="muted-line">${esc(lbl)}:</span> ${esc(String(val))}</span>`);
   };
   const yes = pl ? "tak" : "yes";
+  const usedMats = Array.isArray(slotBreakdown)
+    ? [...new Set(
+        slotBreakdown
+          .filter((b) => Number(b.grams || 0) > 0)
+          .map((b) => String(b.filament_type || "").trim().toUpperCase().split(/[\s-]+/)[0].replace(/\+$/, ""))
+          .filter(Boolean),
+      )]
+    : [];
+  const origProfiles = Array.isArray(st.filament_profiles)
+    ? st.filament_profiles.map((x) => String(x || "").trim()).filter(Boolean)
+    : [];
+  let rawProfiles = origProfiles.slice();
+  let rawTemps = st.nozzle_temps
+    ? String(st.nozzle_temps).split(/[,;/]/).map((x) => x.trim()).filter(Boolean)
+    : [];
+  if (usedMats.length && rawProfiles.length > 1) {
+    const matchedIdx = rawProfiles
+      .map((prof, idx) => (usedMats.some((mat) => new RegExp(`\\b${mat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(prof)) ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (matchedIdx.length && matchedIdx.length < rawProfiles.length) {
+      rawProfiles = matchedIdx.map((idx) => origProfiles[idx]);
+      if (rawTemps.length === origProfiles.length) {
+        rawTemps = matchedIdx.map((idx) => rawTemps[idx]);
+      }
+    }
+  }
+  const cleanProfiles = [...new Set(rawProfiles.map((x) => x.replace(/\s*@.*$/, "").trim()).filter(Boolean))];
+  const cleanTemps = [...new Set(rawTemps)].map((t) => (/^\d+$/.test(t) ? `${t}°C` : t));
+
   add(pl ? "Profil" : "Profile", st.print_profile);
   add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm${st.first_layer_height ? ` (${pl ? "1." : "1st"} ${st.first_layer_height})` : ""}` : "");
   add(pl ? "Ścianki" : "Walls", st.walls);
@@ -6461,9 +6490,9 @@ function slicerSettingsRows(st) {
   add(pl ? "Kolejność" : "Sequence", st.sequence && st.sequence !== "by layer" ? st.sequence : "");
   add(pl ? "Stół" : "Bed", st.bed);
   add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
-  add(pl ? "Temp. dyszy" : "Nozzle temps", st.nozzle_temps ? String(st.nozzle_temps).replace(/;/g, " / ") : "");
+  if (cleanTemps.length) add(pl ? "Temp. dyszy" : (cleanTemps.length > 1 ? "Nozzle temps" : "Nozzle temp"), cleanTemps.join(" / "));
   add(pl ? "Szew" : "Seam", st.seam);
-  if (Array.isArray(st.filament_profiles) && st.filament_profiles.length) add(pl ? "Filamenty" : "Filaments", st.filament_profiles.join(", "));
+  if (cleanProfiles.length) add(pl ? (cleanProfiles.length > 1 ? "Filamenty" : "Filament") : (cleanProfiles.length > 1 ? "Filaments" : "Filament"), cleanProfiles.join(", "));
   add(pl ? "Drukarka" : "Printer", st.printer_profile);
   return rows;
 }
@@ -6582,11 +6611,16 @@ function printDetailsHtml(p) {
   if (!st && !objs.length) return "";
   const pl = isPlLang();
   const rows = [];
-  if (st) rows.push(...slicerSettingsRows(st));
+  if (st) rows.push(...slicerSettingsRows(st, p.slot_breakdown));
+  const objSum = objs.reduce((acc, o) => acc + (Number(o.grams) > 0 ? Number(o.grams) : 0), 0);
+  const extraG = Number(p.filament_grams || 0) - objSum;
+  const extraChip = objSum > 0 && extraG >= 0.5
+    ? `<span class="bd-chip" style="opacity:0.85">${pl ? "Podpory / brim / odpad" : "Supports / brim / waste"} • +${extraG.toFixed(1)} g</span>`
+    : "";
   const objHtml = objs.length
     ? `<div style="margin-top:6px"><strong>${pl ? "Obiekty na stole" : "Objects on the plate"} (${objs.length})</strong><div class="breakdown-chips">${objs
         .map((o) => `<span class="bd-chip">${esc(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`)
-        .join("")}</div></div>`
+        .join("")}${extraChip}</div></div>`
     : "";
   return `<details class="print-details" style="margin-top:4px"><summary class="muted-line" style="cursor:pointer">⚙️ ${pl ? "Ustawienia druku i obiekty" : "Print settings & objects"}</summary>
     <div class="btn-row wrap" style="gap:4px 14px;margin-top:4px">${rows.join("")}</div>${objHtml}</details>`;
@@ -9590,7 +9624,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.20";
+    const curVer = info?.current_version || "8.3.21";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

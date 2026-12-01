@@ -383,10 +383,27 @@ def settings_summary(analysis: GcodeAnalysis) -> dict[str, Any]:
     def first(key: str) -> str:
         return str(s.get(key, "")).split(";")[0].split(",")[0].strip().strip('"')
 
+    used_tools = [t for t in analysis.tools() if analysis.tool_total_mm(t) > 0.1]
+
+    raw_profiles = [x.strip().strip('"') for x in s.get("filament_settings_id", "").split(";") if x.strip()]
+    if used_tools and raw_profiles:
+        picked_profiles = [raw_profiles[t] for t in used_tools if 0 <= t < len(raw_profiles)]
+        filament_profiles = list(dict.fromkeys(picked_profiles or raw_profiles))
+    else:
+        filament_profiles = list(dict.fromkeys(raw_profiles))
+
+    raw_temps_str = str(s.get("nozzle_temperature", "")).strip()
+    raw_temps = [x.strip().strip('"') for x in re.split(r"[,;]", raw_temps_str) if x.strip()]
+    if used_tools and raw_temps:
+        picked_temps = [raw_temps[t] for t in used_tools if 0 <= t < len(raw_temps)]
+        nozzle_temps = " / ".join(dict.fromkeys(picked_temps or raw_temps))
+    else:
+        nozzle_temps = " / ".join(dict.fromkeys(raw_temps)) if raw_temps else raw_temps_str
+
     return {
         "print_profile": first("print_settings_id"),
         "printer_profile": first("printer_settings_id"),
-        "filament_profiles": [x.strip().strip('"') for x in s.get("filament_settings_id", "").split(";") if x.strip()],
+        "filament_profiles": filament_profiles,
         "layer_height": first("layer_height"),
         "first_layer_height": first("initial_layer_print_height"),
         "walls": first("wall_loops"),
@@ -399,7 +416,7 @@ def settings_summary(analysis: GcodeAnalysis) -> dict[str, Any]:
         "brim": first("brim_type"),
         "bed": first("curr_bed_type"),
         "nozzle": first("nozzle_diameter"),
-        "nozzle_temps": s.get("nozzle_temperature", ""),
+        "nozzle_temps": nozzle_temps,
         "seam": first("seam_position"),
         "ironing": first("ironing_type"),
         "sequence": first("print_sequence"),

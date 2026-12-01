@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.21] - 2026-12-01
+
+### Poprawiono
+- Dokładność ustawień slicera (backend, PC i Android): filtrowanie `filament_profiles` i `nozzle_temps` w `gcode_analysis.settings_summary()` wyłącznie do narzędzi, które faktycznie drukowały (`>0.1 mm`), wraz z deduplikacją, dzięki czemu nieużywane sloty z Bambu Studio (np. PETG 245°C przy wydruku wyłącznie z PLA) nie zaśmiecają szczegółów wydruku; dodano też filtrowanie po `slot_breakdown` i skracanie sufiksów `@BBL ...` na warstwie widoku dla starszych zapisanych wydruków.
+- Notatki z chmury i tłumaczenia EN: zmieniono automatyczne etykiety notatek w `bambu_cloud.py` na neutralne `MakerWorld:` / `Source:` / `Plate:`, ukryto nieaktualne notatki z tytułem profilu MakerWorld w szczegółach wydruku na Androidzie, gdy dostępne są realne ustawienia z `.3mf` (koniec sprzecznych liczb ścianek/wypełnienia i polskich słów w trybie EN), oraz dodano lokalizację tych etykiet w widoku bez `.3mf`.
+- Układ mobilny i przejrzystość gramatury obiektów: usunięto wymuszone `white-space:nowrap` w `mobSlicerRows()` na Androidzie i zabezpieczono zawijanie tekstu, dzięki czemu długie nazwy filamentów nie wychodzą poza prawą krawędź karty; dodano etykietę `Podpory / brim / odpad • +X.X g` obok wag obiektów na PC i Androidzie, gdy łączne zużycie przekracza sumę samych obiektów o co najmniej `0.5 g`.
+- Etykieta sieci na Androidzie przy VPN: dodano jawne stany `VPN Standalone` i `Offline` w `updateNetworkBadge()`, dzięki czemu telefon na 4G/5G z aktywnym VPN nie pokazuje już błędnie `Wi-Fi Standalone`.
+
 ## [8.3.20] - 2026-12-01
 
 ### Dodano
