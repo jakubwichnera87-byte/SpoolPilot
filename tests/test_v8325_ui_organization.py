@@ -1,0 +1,119 @@
+"""Regression tests for SpoolPilot v8.3.25 PC & Android UI organization (zero features removed)."""
+
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PC_HTML = REPO_ROOT / "frontend" / "index.html"
+PC_CSS = REPO_ROOT / "frontend" / "styles.css"
+PC_JS = REPO_ROOT / "frontend" / "app.js"
+PC_I18N = REPO_ROOT / "frontend" / "i18n.js"
+ANDROID_HTML = REPO_ROOT / "android" / "assets" / "www" / "index.html"
+
+
+def test_pc_sidebar_rail_and_single_row_topbar_preserve_all_nav_and_tools():
+    html = PC_HTML.read_text(encoding="utf-8")
+    css = PC_CSS.read_text(encoding="utf-8")
+
+    assert 'id="sidebar-rail"' in html
+    assert 'class="workspace-col"' in html
+    assert 'class="topbar-printer-cluster"' in html
+    for tab in ("dashboard", "spools", "prints", "studio", "models", "maintenance", "settings"):
+        assert f'data-tab="{tab}"' in html
+    for el_id in (
+        "sel-active-printer",
+        "pill-printer",
+        "btn-quick-sync",
+        "sel-lang",
+        "topbar-tools-menu",
+        "btn-open-notifs",
+    ):
+        assert f'id="{el_id}"' in html
+    assert ".sidebar-rail {" in css
+    assert "var(--muted)" not in css
+    assert "var(--elev," not in css
+
+
+def test_pc_megapages_have_subtabs_and_controllers():
+    html = PC_HTML.read_text(encoding="utf-8")
+    js = PC_JS.read_text(encoding="utf-8")
+    i18n = PC_I18N.read_text(encoding="utf-8")
+
+    # Models sub-tabs
+    assert 'id="models-subtabs"' in html
+    for sub in ("search", "picks", "radar", "rpg"):
+        assert f'id="models-pane-{sub}"' in html
+    assert "window.setPcModelsSub =" in js
+
+    # Studio sub-tabs (preserve studio-cheatsheets-card and SD card)
+    assert 'id="studio-subtabs"' in html
+    for sub in ("library", "slicers", "cheatsheets", "sdcard"):
+        assert f'id="studio-pane-{sub}"' in html
+    assert 'id="studio-cheatsheets-card"' in html
+    assert 'id="btn-studio-sub-sdcard"' in html
+    assert "window.setPcStudioSub =" in js
+
+    # Maintenance / Orders & Service sub-tabs (orders visible by default)
+    assert 'id="maint-subtabs"' in html
+    assert 'id="maint-pane-orders" class="subtab-pane-stack"' in html
+    assert 'id="maint-pane-service" class="subtab-pane-stack hidden"' in html
+    assert 'id="maint-pane-analytics" class="subtab-pane-stack hidden"' in html
+    assert "window.setPcMaintSub =" in js
+
+    # i18n keys present for both EN and PL
+    assert '"models.sub_search"' in i18n
+    assert '"studio.sub_library"' in i18n
+    assert '"maint.sub_orders"' in i18n
+
+
+def test_pc_dashboard_settings_and_modals_organization():
+    html = PC_HTML.read_text(encoding="utf-8")
+    js = PC_JS.read_text(encoding="utf-8")
+
+    # Dashboard: Recent Prints appears before Next-Print Recommendations, and expand toggle exists
+    assert html.index('id="recent-prints-grid"') < html.index('id="dash-recs-card"')
+    assert 'id="btn-dash-toggle-all-recs"' in html
+    assert 'id="ai-logs-fold"' in html
+    assert "window.toggleDashHeroExpand =" in js
+
+    # Settings: explicit data-settings-cat + split Workshop Rates card
+    for cat in ("workshop", "backups", "slicers", "ai", "printers"):
+        assert f'data-settings-cat="{cat}"' in html
+    assert "set.rates_card_title" in html
+    assert "card.dataset.settingsCat" in js
+
+    # Modals: #modal-spool refill checkbox outside 2-col row, #modal-quote results above folded params, #wiz-setup-guide folded
+    assert 'id="wiz-setup-guide-fold"' in html
+    quote_start = html.index('id="modal-quote"')
+    quote_end = html.index('id="modal-similar-models"')
+    quote_block = html[quote_start:quote_end]
+    assert quote_block.index('id="quote-results-box"') < quote_block.index('id="qt-fil-rate"')
+
+
+def test_android_header_tabbed_settings_grouped_more_and_collapsible_sections():
+    html = ANDROID_HTML.read_text(encoding="utf-8")
+
+    # Single-row header with relocated #mob-lang and #btn-mob-tts inside #mob-more-modal
+    hdr_block = html[html.index('<div class="hdr">'):html.index('id="mob-update-banner"')]
+    assert 'id="net-pill"' in hdr_block
+    assert 'id="mob-lang"' not in hdr_block
+    assert 'id="btn-mob-tts"' not in hdr_block
+
+    more_block = html[html.index('id="mob-more-modal"'):html.index('id="p-ai"')]
+    assert 'id="mob-lang"' in more_block
+    assert 'id="btn-mob-tts"' in more_block
+    assert "more-sec-lbl" in more_block
+
+    # Dashboard: AMS slots appear before collapsible What to Print Next
+    live_block = html[html.index('id="p-live"'):html.index('id="p-search"')]
+    assert live_block.index('id="mob-slots"') < live_block.index('id="mob-live-recs-fold"')
+
+    # Tabbed Settings modal: Fleet & Cloud default active, sticky Save footer, setMobSettingsTab controller
+    assert 'id="mob-settings-tabs"' in html
+    assert 'data-set-pane="fleet">' in html
+    assert 'data-set-pane="backup" class="hidden"' in html
+    assert 'class="modal-ftr-sticky"' in html
+    assert "function setMobSettingsTab(tab)" in html
+
+    # Discover duplicate search fix & collapsible Studio Cheat Sheets
+    assert 'document.getElementById("mob-top-search")?.classList.toggle("hidden", sub === "search");' in html
+    assert '<details class="mob-fold-card mob-cs-card"' in html
