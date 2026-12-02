@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.37] - 2026-12-02
+
+### Dodano
+- **Inteligentna Prognoza Zakupów: dokładny podział `♻️ Refill` vs `🧵 Ze szpulą` oraz daty „Kiedy kupić” (Backend, PC i Android)** (`backend/burn_rate.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - `enrich_spools_with_burn_rate()` oraz `build_filament_shopping_list()` zliczają wolne, puste szpule wielorazowe Bambu Lab z archiwum (`archived = 1`, `is_refill = 0`) i dla każdego kończącego się filamentu wyliczają dokładne `recommended_refills` vs `recommended_with_spool` (własna zwalniana szpula + pula pustych szpul z archiwum), a także sumaryczne `total_recommended_refills`, `total_recommended_with_spool`, `free_reusable_spools` oraz `next_order_by_date`.
+  - **Karty Inteligentnej Listy Zakupów na PC i Androidzie** (oraz lista „Obserwuj” w Planerze Zakupów PC) wyświetlają dokładny podział (`♻️ X Refill + 🧵 Y Ze szpulą`), liczbę wolnych szpul z archiwum oraz terminy `📆 Zamów do DD.MM`, a przyciski **🛒 Do listy** i **🛒 Dodaj wszystkie** przenoszą ten dokładny podział `refill_qty` / `spool_qty` na listę zakupów!
+- **Edycja czy zużyta (zarchiwizowana) szpula była Refillem czy ze szpulą (PC i Android)** (`frontend/app.js`, `android/assets/www/index.html`):
+  - Dodano przyciski 1-klik / 1-tap **`♻️ Refill` ↔ `🧵 Ze szpulą`** na każdej karcie w zakładce **📦 Archiwum** na PC (`renderArchivedSpools` + `toggleSpoolRefill`) oraz Androidzie (`renderSpoolsInventory` + `mobSetRefill`), działające online i offline oraz natychmiast przeliczające pulę wolnych pustych szpul i rekomendacje zakupowe.
+
 ## [8.3.36] - 2026-12-02
 
 ### Dodano

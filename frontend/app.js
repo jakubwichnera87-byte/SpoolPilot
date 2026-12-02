@@ -3021,6 +3021,61 @@ async function renderMyShoppingList() {
   shopUpdateAddTotal();
 }
 
+function _forecastSplitOf(it) {
+  const qty = Math.max(1, Math.min(99, Math.round(Number(it?.recommended_rolls) || 1)));
+  if (it && it.recommended_refills !== undefined && it.recommended_with_spool !== undefined) {
+    const refQ = Math.max(0, Math.min(qty, Math.round(Number(it.recommended_refills) || 0)));
+    const spQ = Math.max(0, qty - refQ);
+    return { qty, refillQty: refQ, spoolQty: spQ };
+  }
+  const isRef = Boolean(it?.refill_eligible || it?.is_refill);
+  return { qty, refillQty: isRef ? qty : 0, spoolQty: isRef ? 0 : qty };
+}
+
+function _fmtForecastSplitLabel(refQ, spQ, pl) {
+  if (refQ > 0 && spQ > 0) return `${refQ}× ♻️ Refill + ${spQ}× 🧵 ${pl ? "Ze szpulą" : "With spool"}`;
+  if (refQ > 0) return `${refQ}× ♻️ Refill`;
+  return `${spQ}× 🧵 ${pl ? "Ze szpulą" : "With spool"}`;
+}
+
+window.addForecastItemToShopping = async (spoolId, qty = 1, refillQty = 0, spoolQty = 1) => {
+  const pl = isPlLang();
+  const shopData = state._lastShopForecast || state.dashboard?.filament_shopping_list;
+  const fromForecast = [...(shopData?.items || []), ...(shopData?.watch_items || [])].find((x) => Number(x.spool_id) === Number(spoolId));
+  const fromSpools = (state._lastSpools || state.dashboard?.spools || []).find((s) => Number(s.id) === Number(spoolId));
+  const src = fromForecast || fromSpools;
+  if (!src) return;
+  const safeQty = Math.max(1, Math.min(99, Math.round(Number(qty) || 1)));
+  const safeRef = Math.max(0, Math.min(safeQty, Math.round(Number(refillQty) || 0)));
+  const safeSp = Math.max(0, safeQty - safeRef);
+  try {
+    await api("/api/shopping-list", {
+      method: "POST",
+      body: JSON.stringify({
+        brand: src.brand || "Bambu Lab",
+        material: src.material || "PLA",
+        subtype: src.subtype || "",
+        color_name: src.color_name || "",
+        color_hex: src.hex || src.color_hex || "#FFFFFF",
+        is_refill: safeRef > 0 && safeSp === 0,
+        qty: safeQty,
+        refill_qty: safeRef,
+        spool_qty: safeSp,
+        label_weight: Number(src.roll_weight_g || src.label_weight || 1000),
+        source_spool_id: Number(spoolId),
+      }),
+    });
+    toast(
+      pl
+        ? `🛒 Dodano: ${_fmtForecastSplitLabel(safeRef, safeSp, true)}`
+        : `🛒 Added: ${_fmtForecastSplitLabel(safeRef, safeSp, false)}`,
+    );
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Add failed"}`, "error");
+  }
+};
+
 window.addAllUrgentToShoppingList = async () => {
   if (state._shopBusy) return;
   const pl = isPlLang();
@@ -3032,8 +3087,7 @@ window.addAllUrgentToShoppingList = async () => {
   try {
     for (const it of items) {
       try {
-        const qty = Math.max(1, Math.min(99, Math.round(Number(it.recommended_rolls) || 1)));
-        const isRef = Boolean(it.refill_eligible || it.is_refill);
+        const sp = _forecastSplitOf(it);
         await api("/api/shopping-list", {
           method: "POST",
           body: JSON.stringify({
@@ -3042,10 +3096,10 @@ window.addAllUrgentToShoppingList = async () => {
             subtype: it.subtype || "",
             color_name: it.color_name || "",
             color_hex: it.hex || "#FFFFFF",
-            is_refill: isRef,
-            qty,
-            refill_qty: isRef ? qty : 0,
-            spool_qty: isRef ? 0 : qty,
+            is_refill: sp.refillQty > 0 && sp.spoolQty === 0,
+            qty: sp.qty,
+            refill_qty: sp.refillQty,
+            spool_qty: sp.spoolQty,
             label_weight: Number(it.roll_weight_g || 1000),
             source_spool_id: Number(it.spool_id),
           }),
@@ -3075,6 +3129,13 @@ function renderFilamentShoppingListCard(shopData, targetId) {
   const pl = isPlLang();
   const lead = Number(shopData.reorder_lead_days || 5);
   const totRolls = Number(shopData.total_recommended_rolls || items.length);
+  const totRefills = Number(
+    shopData.total_recommended_refills ?? items.reduce((a, x) => a + _forecastSplitOf(x).refillQty, 0),
+  );
+  const totWithSpool = Number(
+    shopData.total_recommended_with_spool ?? Math.max(0, totRolls - totRefills),
+  );
+  const freeShells = Number(shopData.free_reusable_spools || 0);
   const totPln = Number(shopData.total_estimated_cost_pln || 0);
   const bb = shopData.bulk_bundle || null;
   let bundleHtml = "";
@@ -3099,17 +3160,24 @@ function renderFilamentShoppingListCard(shopData, targetId) {
     if (r === "low_stock") return pl ? "📉 Niski stan" : "📉 Low stock";
     return pl ? "⏳ Wkrótce koniec" : "⏳ Running low soon";
   };
+  const nextByTag = shopData.next_order_by_date
+    ? `<span class="slot-tag">📆 ${pl ? "Zamów do" : "Order by"} <strong>${fmtShortDayMonth(shopData.next_order_by_date)}</strong></span>`
+    : "";
+  const freeShellNote = freeShells > 0
+    ? ` • ♻️ ${freeShells} ${pl ? "wolnych szpul z archiwum" : "free reusable spools from archive"}`
+    : "";
   card.classList.remove("hidden");
   card.innerHTML = `
     <div class="card-header" style="margin-bottom:8px">
       <div>
         <h3 style="font-size:0.96rem">${esc(_t("spools.shopping_title"))}</h3>
-        <div class="muted-line">${esc(_t("spools.shopping_sub"))} (${pl ? `dostawa ~${lead} dni` : `lead time ~${lead}d`})</div>
+        <div class="muted-line">${esc(_t("spools.shopping_sub"))} (${pl ? `dostawa ~${lead} dni` : `lead time ~${lead}d`})${freeShellNote}</div>
       </div>
       <div class="btn-row wrap">
         ${shopData.order_now_count > 0 ? `<span class="dry-pill due">🚨 ${shopData.order_now_count} ${pl ? "pilne" : "urgent"}</span>` : ""}
         ${shopData.order_soon_count > 0 ? `<span class="dry-pill soon">🛒 ${shopData.order_soon_count} ${pl ? "wkrótce" : "soon"}</span>` : ""}
-        <span class="slot-tag rfid">📦 ${totRolls}× ${pl ? "rolka" : "rolls"} • ~<strong>${fmtPln(totPln)}</strong></span>
+        ${nextByTag}
+        <span class="slot-tag rfid">📦 ${totRolls}× (♻️ ${totRefills} refill • 🧵 ${totWithSpool} ${pl ? "ze szpulą" : "with spool"}) • ~<strong>${fmtPln(totPln)}</strong></span>
         <button type="button" class="btn btn-primary btn-sm" onclick="addAllUrgentToShoppingList()">🛒 ${pl ? "Dodaj wszystkie do listy" : "Add all to list"}</button>
       </div>
     </div>
@@ -3120,16 +3188,22 @@ function renderFilamentShoppingListCard(shopData, targetId) {
           const isNow = it.reorder_status === "order_now";
           const dotCls = isDarkHexColor(it.hex) ? " dark-spool-ring" : "";
           const daysStr = it.days_remaining != null ? `⏳ ~${it.days_remaining} ${pl ? "dni" : "d"}` : "";
-          const byStr = it.reorder_by_date ? `${pl ? "Zamów do" : "Order by"} ${fmtShortDayMonth(it.reorder_by_date)}` : "";
+          const byStr = it.reorder_by_date ? `📆 ${pl ? "Zamów do" : "Order by"} ${fmtShortDayMonth(it.reorder_by_date)}` : "";
           const filTitle = it.filament_label || `${it.material || ""} ${it.subtype || ""} ${it.color_name || ""}`.replace(/\s+/g, " ").trim();
           const wkStr = Number(it.grams_per_week || 0) > 0 ? ` • 🔥 ${Math.round(it.grams_per_week)} g/${pl ? "tydz." : "wk"}` : "";
-          const refTip = it.refill_eligible ? ` <span class="slot-tag" title="${pl ? "Masz wielorazowe szpule Bambu — kup tańszy Refill!" : "You own reusable Bambu spools — buy cheaper Refill!"}">♻️ Refill</span>` : "";
+          const sp = _forecastSplitOf(it);
+          const splitBadgeStyle = sp.refillQty > 0 && sp.spoolQty === 0
+            ? "background:rgba(16,185,129,.16);color:#6ee7b7;border:1px solid rgba(16,185,129,.42)"
+            : sp.refillQty > 0 && sp.spoolQty > 0
+              ? "background:rgba(56,189,248,.14);color:#bae6fd;border:1px solid rgba(56,189,248,.38)"
+              : "background:rgba(59,130,246,.12);color:#93c5fd;border:1px solid rgba(59,130,246,.38)";
+          const splitTag = ` <span class="slot-tag" style="${splitBadgeStyle}">${esc(_fmtForecastSplitLabel(sp.refillQty, sp.spoolQty, pl))}</span>`;
           return `
             <div class="shopping-item-row ${isNow ? "urgent" : "soon"}">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
                 <span class="bd-dot${dotCls}" style="background:${esc(it.hex || "#00ae42")};width:14px;height:14px;flex-shrink:0"></span>
                 <div style="min-width:0">
-                  <strong style="font-size:0.84rem">#${it.spool_id} ${esc(filTitle)}</strong> <span class="muted-line" style="display:inline;font-size:0.72rem">(${esc(it.brand)})</span>${refTip}
+                  <strong style="font-size:0.84rem">#${it.spool_id} ${esc(filTitle)}</strong> <span class="muted-line" style="display:inline;font-size:0.72rem">(${esc(it.brand)})</span>${splitTag}
                   <div class="muted-line" style="font-size:0.73rem">
                     <strong>${Math.round(it.free_after_queue_g ?? it.remaining_g ?? 0)} g</strong> ${pl ? "wolne" : "free"}${wkStr}
                     ${daysStr ? ` • ${daysStr}` : ""}
@@ -3140,8 +3214,8 @@ function renderFilamentShoppingListCard(shopData, targetId) {
               </div>
               <div style="text-align:right;flex-shrink:0">
                 <span class="dry-pill ${isNow ? "due" : "soon"}">${esc(isNow ? _t("spools.order_now") : _t("spools.order_soon"))}</span>
-                <div class="muted-line" style="font-size:0.72rem;margin-top:2px"><strong>${it.recommended_rolls}×</strong> (~${fmtPln(it.estimated_cost_pln)})</div>
-                <button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="addSpoolToShopping(${Number(it.spool_id)}, ${Number(it.recommended_rolls) || 1})">🛒 ${pl ? "Do listy" : "To list"}</button>
+                <div class="muted-line" style="font-size:0.72rem;margin-top:2px"><strong>${sp.qty}×</strong> (~${fmtPln(it.estimated_cost_pln)})</div>
+                <button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="addForecastItemToShopping(${Number(it.spool_id)}, ${sp.qty}, ${sp.refillQty}, ${sp.spoolQty})">🛒 ${pl ? "Do listy" : "To list"}</button>
               </div>
             </div>`;
         })
@@ -3343,14 +3417,20 @@ async function renderArchivedSpools(box, countEl) {
     return;
   }
   box.innerHTML = list
-    .map(
-      (sp) => `
+    .map((sp) => {
+      const isRef = Boolean(sp.is_refill);
+      const refillToggleBtn = `<button type="button" class="slot-tag" style="cursor:pointer;border:1px solid ${isRef ? "rgba(16,185,129,.45)" : "rgba(59,130,246,.38)"};background:${isRef ? "rgba(16,185,129,.16)" : "rgba(59,130,246,.12)"};color:${isRef ? "#6ee7b7" : "#93c5fd"}" onclick="toggleSpoolRefill(${sp.id}, ${!isRef})" title="${pl ? "Kliknij, aby edytować czy ta szpula była Refillem czy ze szpulą (wpływa na liczbę wolnych pustych szpul!)" : "Click to edit whether this finished spool was a Refill or With spool (updates available reusable spool count!)"}">${isRef ? "♻️ Refill" : pl ? "🧵 Ze szpulą" : "🧵 With spool"}</button>`;
+      return `
       <div class="spool-card spool-card-archived">
         <div class="spool-card-head">
           <div class="spool-swatch-lg${isDarkHexColor(sp.hex) ? " dark-spool-ring" : ""}" style="background:${esc(sp.hex)}"></div>
           <div class="spool-title-wrap">
             <h3>${esc(sp.brand)} • ${esc(sp.material)} ${esc(sp.subtype)}</h3>
             <div class="muted-line">${esc(sp.color_name || sp.hex)} — ${Number(sp.remaining_g || 0).toFixed(0)} g / ${Number(sp.label_weight || 0).toFixed(0)} g</div>
+            <div style="margin-top:5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              ${refillToggleBtn}
+              <span class="muted-line" style="font-size:0.72rem">${isRef ? (pl ? "Sam wkład (bez plastikowej szpuli)" : "Filament-only refill") : (pl ? "Pusta szpula wielorazowa dostępna pod Refill" : "Reusable empty spool available for Refills")}</span>
+            </div>
           </div>
         </div>
         <div class="btn-row wrap">
@@ -3358,8 +3438,8 @@ async function renderArchivedSpools(box, countEl) {
           <button class="btn btn-secondary btn-sm" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Add same again"}</button>
           <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
         </div>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
 }
 
@@ -3368,12 +3448,17 @@ window.toggleSpoolRefill = async (id, nextVal) => {
   const isRef = Boolean(nextVal);
   try {
     await api(`/api/spools/${Number(id)}`, { method: "PATCH", body: JSON.stringify({ is_refill: isRef }) });
-    for (const arr of [state._lastSpools, state.dashboard?.spools]) {
+    for (const arr of [state._lastSpools, state.dashboard?.spools, state._archivedCache]) {
       const hit = (arr || []).find((s) => Number(s.id) === Number(id));
       if (hit) hit.is_refill = isRef;
     }
-    renderSpoolsInventory(state._lastSpools || []);
+    if (getSpoolView().filter === "archived") {
+      renderArchivedSpools($("#spools-grid"), $("#spools-count"));
+    } else {
+      renderSpoolsInventory(state._lastSpools || []);
+    }
     if (state.shopping) loadShoppingList();
+    if (typeof loadDashboard === "function") loadDashboard();
     toast(
       isRef
         ? pl
@@ -8263,15 +8348,16 @@ async function loadMaintenanceAndAnalytics() {
           <div class="shopping-list-grid">${watch.map((w) => {
             const dotCls = isDarkHexColor(w.hex) ? " dark-spool-ring" : "";
             const lbl = w.filament_label || `${w.material} ${w.subtype || ""} ${w.color_name || ""}`.replace(/\s+/g, " ").trim();
+            const sp = _forecastSplitOf(w);
             return `<div class="shopping-item-row" style="border-color:rgba(56,189,248,0.35)">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
                 <span class="bd-dot${dotCls}" style="background:${esc(w.hex || "#38bdf8")};width:12px;height:12px;flex-shrink:0"></span>
                 <div style="min-width:0">
-                  <strong style="font-size:0.8rem">#${w.spool_id} ${esc(lbl)}</strong>
-                  <div class="muted-line" style="font-size:0.72rem">${Math.round(w.free_after_queue_g)} g • ~${Math.round(w.grams_per_week || 0)} g/${pl ? "tydz." : "wk"} • ⏳ ~${w.days_remaining} ${pl ? "dni" : "d"}${w.reorder_by_date ? ` • ${pl ? "Zamów do" : "Order by"} <strong>${fmtShortDayMonth(w.reorder_by_date)}</strong>` : ""}</div>
+                  <strong style="font-size:0.8rem">#${w.spool_id} ${esc(lbl)}</strong> <span class="slot-tag" style="font-size:0.7rem">${esc(_fmtForecastSplitLabel(sp.refillQty, sp.spoolQty, pl))}</span>
+                  <div class="muted-line" style="font-size:0.72rem">${Math.round(w.free_after_queue_g)} g • ~${Math.round(w.grams_per_week || 0)} g/${pl ? "tydz." : "wk"} • ⏳ ~${w.days_remaining} ${pl ? "dni" : "d"}${w.reorder_by_date ? ` • 📆 ${pl ? "Zamów do" : "Order by"} <strong>${fmtShortDayMonth(w.reorder_by_date)}</strong>` : ""}</div>
                 </div>
               </div>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(w.spool_id)}, 1)">🛒 +1</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="addForecastItemToShopping(${Number(w.spool_id)}, ${sp.qty}, ${sp.refillQty}, ${sp.spoolQty})">🛒 +${sp.qty}</button>
             </div>`;
           }).join("")}</div>
         </div>`
@@ -11418,7 +11504,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.36";
+    const curVer = info?.current_version || "8.3.37";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.37] - 2026-12-02
+
+### Added
+- **Smart Restock Forecast: Exact `♻️ Refill` vs `🧵 With Spool` Split & "Order By" Dates (Backend, PC & Android)** (`backend/burn_rate.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - `enrich_spools_with_burn_rate()` and `build_filament_shopping_list()` now count free reusable empty Bambu Lab plastic spools from your archive (`archived = 1`, `is_refill = 0`) and compute exact `recommended_refills` vs `recommended_with_spool` per filament (using the spool's own emptying shell + free archived shells) along with `total_recommended_refills`, `total_recommended_with_spool`, `free_reusable_spools`, and `next_order_by_date`.
+  - **PC & Android Smart Filament Shopping List cards** (plus PC Restock Planner Watch List) display the exact `♻️ Refill` / `🧵 With spool` breakdown, free archived reusable spool count, and `📆 Order by DD.MM` deadlines — and clicking **🛒 To list** or **🛒 Add all** carries the exact `refill_qty` / `spool_qty` split directly onto your shopping list!
+- **Edit Which Finished (Archived) Spools Were Refill vs With-Spool (PC & Android)** (`frontend/app.js`, `android/assets/www/index.html`):
+  - Added 1-click / 1-tap **`♻️ Refill` ↔ `🧵 With spool`** toggle buttons directly on archived spool cards on both PC (`renderArchivedSpools` + `toggleSpoolRefill`) and Android (`renderSpoolsInventory` Archived tab + `mobSetRefill`), updating both active & archived caches offline/online and immediately recalculating available empty spools and Refill recommendations.
+
 ## [8.3.36] - 2026-12-02
 
 ### Added

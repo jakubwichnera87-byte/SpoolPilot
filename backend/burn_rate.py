@@ -256,22 +256,39 @@ async def enrich_spools_with_burn_rate(
             "source": source,
         }
 
-    return build_filament_shopping_list(spools, default_cost_kg=default_cost_kg, lead_days=lead_days)
+    archived_reusable_bambu = 0
+    try:
+        cur_arch_r = await conn.execute(
+            "SELECT COUNT(*) AS c FROM spools WHERE archived = 1 AND COALESCE(is_refill, 0) = 0 AND LOWER(COALESCE(brand, '')) LIKE '%bambu%'"
+        )
+        row_arch_r = await cur_arch_r.fetchone()
+        archived_reusable_bambu = int(row_arch_r["c"] or 0) if row_arch_r else 0
+    except Exception:  # noqa: BLE001 - optional fallback
+        archived_reusable_bambu = 0
+
+    return build_filament_shopping_list(
+        spools,
+        default_cost_kg=default_cost_kg,
+        lead_days=lead_days,
+        archived_reusable_spools=archived_reusable_bambu,
+    )
 
 
 def build_filament_shopping_list(
     spools: list[dict[str, Any]],
     default_cost_kg: float = 60.0,
     lead_days: int = 5,
+    archived_reusable_spools: int = 0,
 ) -> dict[str, Any]:
-    """Builds the Smart Filament Shopping List (`order_now` + `order_soon`) with roll recommendations,
-    watch list (15-45d), 30/60-day material demand forecast, and bulk-order bundle advisor."""
+    """Builds the Smart Filament Shopping List (`order_now` + `order_soon`) with roll & Refill/With-Spool split
+    recommendations, watch list (15-45d), 30/60-day material demand forecast, and bulk-order bundle advisor."""
     from .db import format_spool_filament_label
 
     candidates: list[dict[str, Any]] = []
     watch_items: list[dict[str, Any]] = []
     mat_agg: dict[str, dict[str, Any]] = {}
-    has_reusable_bambu_spool = any(
+    free_archived_reusable = max(0, int(archived_reusable_spools or 0))
+    has_reusable_bambu_spool = free_archived_reusable > 0 or any(
         (not sp.get("archived"))
         and ("bambu" in str(sp.get("brand") or "").lower())
         and (not bool(sp.get("is_refill")))
@@ -361,6 +378,8 @@ def build_filament_shopping_list(
             "reorder_status": st,
             "urgency_reason": reason,
             "recommended_rolls": rec_rolls,
+            "recommended_refills": 0,
+            "recommended_with_spool": rec_rolls,
             "roll_weight_g": int(round(label_w)),
             "unit_roll_price_pln": roll_price_pln,
             "estimated_cost_pln": est_cost,
@@ -380,9 +399,29 @@ def build_filament_shopping_list(
     )
     watch_items.sort(key=lambda x: (x["days_remaining"] if x["days_remaining"] is not None else 999, x["free_after_queue_g"]))
 
+    # Allocate Refill vs With-Spool recommendations using the spool's own emptying reusable shell + free archived Bambu shells
+    shelf_reusable_pool = free_archived_reusable
+    for entry in (*candidates, *watch_items):
+        rec_r = max(1, int(entry["recommended_rolls"]))
+        if entry["refill_eligible"]:
+            # 1st replacement roll reuses the plastic shell freed by this spool emptying; extra rolls draw from archived free shells
+            own_shell = 1
+            extra_needed = max(0, rec_r - own_shell)
+            from_shelf = min(extra_needed, shelf_reusable_pool)
+            shelf_reusable_pool -= from_shelf
+            rec_refills = min(rec_r, own_shell + from_shelf)
+            rec_with_spool = max(0, rec_r - rec_refills)
+        else:
+            rec_refills = 0
+            rec_with_spool = rec_r
+        entry["recommended_refills"] = rec_refills
+        entry["recommended_with_spool"] = rec_with_spool
+
     order_now_cnt = sum(1 for c in candidates if c["reorder_status"] == "order_now")
     order_soon_cnt = sum(1 for c in candidates if c["reorder_status"] == "order_soon")
     tot_rolls = sum(int(c["recommended_rolls"]) for c in candidates)
+    tot_refills = sum(int(c["recommended_refills"]) for c in candidates)
+    tot_with_spool = sum(int(c["recommended_with_spool"]) for c in candidates)
     tot_pln = round(sum(float(c["estimated_cost_pln"]) for c in candidates), 2)
 
     # Bulk-order bundle advisor (Bambu / common EU 4+ roll bulk discount tier ~15%)
@@ -432,6 +471,9 @@ def build_filament_shopping_list(
         "watch_count": len(watch_items),
         "total_spools_to_order": len(candidates),
         "total_recommended_rolls": tot_rolls,
+        "total_recommended_refills": tot_refills,
+        "total_recommended_with_spool": tot_with_spool,
+        "free_reusable_spools": free_archived_reusable,
         "total_estimated_cost_pln": tot_pln,
         "next_order_by_date": next_order_date,
         "bulk_bundle": {
