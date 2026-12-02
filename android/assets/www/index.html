@@ -1800,7 +1800,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.30",
+      getAppVersion: () => "8.3.31",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -9474,11 +9474,57 @@
     // The PC sends the job's whole change schedule (slicer remaining-time mark of every tool change). It is cached
     // per job, so the phone keeps counting down from the printer's own remaining time even outside Wi-Fi or with
     // the PC asleep.
+    function mobPhysicalTrayKey(c) {
+      if (!c) return "";
+      if (c.ams_id !== null && c.ams_id !== undefined && c.slot_id !== null && c.slot_id !== undefined) {
+        return `t:${Number(c.ams_id)}:${Number(c.slot_id)}`;
+      }
+      const lbl = String(c.slot_label || "").trim().toUpperCase();
+      if (lbl) return `l:${lbl}`;
+      return `f:${Number(c.filament || 0)}`;
+    }
+
+    function mobCollapseSameTraySchedule(sched, startObj) {
+      if (!Array.isArray(sched) || !sched.length) return [];
+      let prevKey = startObj ? mobPhysicalTrayKey(startObj) : "";
+      const seenKeys = new Set();
+      if (prevKey) seenKeys.add(prevKey);
+      const out = [];
+      for (const c of sched) {
+        if (!c) continue;
+        const key = mobPhysicalTrayKey(c);
+        if (key) seenKeys.add(key);
+        if (prevKey && key === prevKey) continue;
+        out.push(c);
+        prevKey = key;
+      }
+      return seenKeys.size <= 1 ? [] : out;
+    }
+
     function mobColorSchedule() {
-      const ncc = store.active_print_filament && store.active_print_filament.next_color_change;
+      const apf = store.active_print_filament;
+      const ncc = apf && apf.next_color_change;
       const job = String(live.job || "");
       if (ncc && Array.isArray(ncc.schedule) && ncc.schedule.length) {
-        const pack = { job, schedule: ncc.schedule, start: ncc.start || null, total_min: Number(ncc.total_min || 0), total_layers: Number(ncc.total_layers || 0), time_factor: Number(ncc.time_factor || 1) };
+        const cleanSched = mobCollapseSameTraySchedule(ncc.schedule, ncc.start || null);
+        if (!cleanSched.length) {
+          if (store.cc_sched) {
+            store.cc_sched = null;
+            try { persist(); } catch (_) {}
+          }
+          return null;
+        }
+        const pack = {
+          job,
+          schedule: cleanSched,
+          start: ncc.start || null,
+          total_min: Number(ncc.total_min || 0),
+          slicer_rem_cur: (ncc.slicer_rem_cur !== null && ncc.slicer_rem_cur !== undefined) ? Number(ncc.slicer_rem_cur) : null,
+          total_layers: Number(ncc.total_layers || 0),
+          time_factor: Number(ncc.time_factor || 1),
+          minutes: (ncc.minutes !== null && ncc.minutes !== undefined) ? Number(ncc.minutes) : null,
+          next_layer: Number(ncc.layer || 0),
+        };
         // Kept in the app store: the native notification service reads it too (works with the app closed).
         const prevKey = store.cc_sched ? JSON.stringify(store.cc_sched) : "";
         if (job && prevKey !== JSON.stringify(pack)) {
@@ -9487,8 +9533,24 @@
         }
         return pack;
       }
+      // If PC explicitly reports an active print with no colour changes, purge any stale cached schedule!
+      if (apf && apf.is_printing && !ncc) {
+        if (store.cc_sched) {
+          store.cc_sched = null;
+          try { persist(); } catch (_) {}
+        }
+        return null;
+      }
       const c = store.cc_sched;
-      if (c && Array.isArray(c.schedule) && job && c.job === job) return c;
+      if (c && Array.isArray(c.schedule) && job && c.job === job) {
+        const cleanCached = mobCollapseSameTraySchedule(c.schedule, c.start || null);
+        if (!cleanCached.length) {
+          store.cc_sched = null;
+          try { persist(); } catch (_) {}
+          return null;
+        }
+        return { ...c, schedule: cleanCached };
+      }
       return null;
     }
 
@@ -9510,27 +9572,35 @@
       if (!el) return;
       const pack = isPrinting ? mobColorSchedule() : null;
       const remMin = Number(live.eta || 0);
-      if (!pack || remMin <= 0) { el.classList.add("hidden"); return; }
+      if (!pack || !Array.isArray(pack.schedule) || !pack.schedule.length || remMin <= 0) { el.classList.add("hidden"); return; }
       const pl = isMobPl();
       const layer = Number(live.layer || 0);
+      const total = Math.max(Number(pack.total_min || 0), remMin, ...pack.schedule.map(c => Number(c.remaining_min) || 0), 1);
+      const slicerCur = layer <= 0
+        ? total
+        : (Number(pack.slicer_rem_cur) > 0 ? Number(pack.slicer_rem_cur) : Math.min(total, remMin));
       const items = pack.schedule.map(c => Object.assign({}, c, {
-        done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= remMin)
+        done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= slicerCur)
       }));
       const upcoming = items.filter(c => !c.done);
-      const total = Math.max(Number(pack.total_min || 0), remMin, ...items.map(c => Number(c.remaining_min) || 0), 1);
       const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
       const tf = Number(pack.time_factor) > 0 ? Number(pack.time_factor) : 1; // real min per slicer min on this print
       const real = (m) => Math.max(0, Math.round(m * tf));
-      const fmtIn = (m0) => { const m = real(m0); return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
-      const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+      const etaForChange = (c) => {
+        const cRem = Number(c.remaining_min || 0);
+        if (slicerCur > 0) return Math.max(0, Math.round(remMin * (Math.max(0, slicerCur - cRem) / slicerCur)));
+        return real(Math.max(0, remMin - cRem));
+      };
+      const fmtInReal = (mRaw) => { const m = Math.max(0, Math.round(mRaw)); return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
       const clockReal = (m) => new Date(Date.now() + Math.max(0, Math.round(m)) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
       const dot = (col, sz) => `<span class="cc-dot" style="background:${escM(col || "#64748b")}${sz ? `;width:${sz}px;height:${sz}px` : ""}"></span>`;
       const who = (c) => { const nm = mobTraySpoolName(c); return `<strong>${escM(c.slot_label || "F" + Number(c.filament || 0))}</strong>${nm ? ` ${escM(nm)}` : ""}`; };
       let head;
       if (upcoming.length) {
         const n = upcoming[0];
-        const m = Math.max(0, remMin - Number(n.remaining_min));
-        head = `<div class="cc-next">${dot(n.color, 18)}<div>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.9rem">${clock(m)}</strong> (${pl ? "za" : "in"} ${fmtIn(m)})<br>→ ${who(n)}<br><span style="opacity:.75">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div></div>`;
+        const hasExactNext = Number.isFinite(Number(pack.minutes)) && pack.minutes !== null && Number(pack.next_layer) === Number(n.layer);
+        const mReal = hasExactNext ? Math.max(0, Number(pack.minutes)) : etaForChange(n);
+        head = `<div class="cc-next">${dot(n.color, 18)}<div>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.9rem">${clockReal(mReal)}</strong> (${pl ? "za" : "in"} ${fmtInReal(mReal)})<br>→ ${who(n)}<br><span style="opacity:.75">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div></div>`;
       } else {
         head = `<div class="cc-next">🎨 ${pl ? `Wszystkie zmiany koloru za nami (${items.length}) — do końca jednym kolorem` : `All ${items.length} colour changes done — one colour to the end`}</div>`;
       }
@@ -9539,13 +9609,13 @@
       let fromP = 0, col = (pack.start && pack.start.color) || "#94a3b8";
       items.forEach(c => { const p = pos(Number(c.remaining_min)); if (p > fromP) segs.push({ a: fromP, b: p, col }); fromP = p; col = c.color || "#94a3b8"; });
       segs.push({ a: fromP, b: 100, col });
-      const nowPos = pos(remMin);
+      const nowPos = layer <= 0 ? 0 : pos(slicerCur);
       const bar = `<div class="cc-bar" style="height:16px">${segs.map(g => `<span style="position:absolute;top:0;bottom:0;left:${g.a.toFixed(2)}%;width:${Math.max(0.3, g.b - g.a).toFixed(2)}%;background:${escM(g.col)};opacity:${g.b <= nowPos ? 0.35 : 0.95}"></span>`).join("")}<span class="cc-now" style="left:${nowPos.toFixed(2)}%;width:3px;box-shadow:0 0 4px #000"></span></div>
         <div class="cc-axis"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowPos)}%</span><span>${pl ? "koniec" : "end"} ${clockReal(remMin)}</span></div>`;
       const wasOpen = el.querySelector("details")?.open;
       const list = upcoming.map((c, i) => {
-        const m = Math.max(0, remMin - Number(c.remaining_min));
-        return `<div class="cc-row" style="padding:4px 0;border-top:1px solid rgba(255,255,255,.07)${i === 0 ? ";font-weight:700" : ""}"><span style="min-width:40px">${clock(m)}</span>${dot(c.color)}<span style="flex:1">→ ${who(c)}</span><span style="opacity:.6;white-space:nowrap">${fmtIn(m)} • ${pl ? "w." : "L"}${Number(c.layer)}</span></div>`;
+        const mReal = etaForChange(c);
+        return `<div class="cc-row" style="padding:4px 0;border-top:1px solid rgba(255,255,255,.07)${i === 0 ? ";font-weight:700" : ""}"><span style="min-width:40px">${clockReal(mReal)}</span>${dot(c.color)}<span style="flex:1">→ ${who(c)}</span><span style="opacity:.6;white-space:nowrap">${fmtInReal(mReal)} • ${pl ? "w." : "L"}${Number(c.layer)}</span></div>`;
       }).join("");
       el.innerHTML = head + bar + (upcoming.length ? `<details class="adv-details"${wasOpen ? " open" : ""}><summary>📋 ${pl ? `Lista zmian (${upcoming.length})` : `All changes (${upcoming.length})`}</summary><div style="margin-top:4px;max-height:300px;overflow:auto">${list}</div></details>` : "");
       el.classList.remove("hidden");
@@ -14074,7 +14144,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.30";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.31";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.31] - 2026-12-02
+
+### Poprawiono
+- **Koniec z fałszywymi zmianami koloru na każdej warstwie przy druku jednokolorowym (PC + Android + powiadomienia ekranu blokady)** (`backend/main.py`, `backend/gcode_analysis.py`, `backend/threemf.py`, `frontend/app.js`, `android/assets/www/index.html`, `android/src/app/bambuspool/PrintProgressService.java`):
+  - Dodano redukcję kolejnych przełączeń narzędzi zmapowanych na ten sam fizyczny slot AMS `(ams_id, slot_id)` w `_next_color_change()` (zwraca `None`, gdy cały wydruk leci z jednej szpuli), w PC `renderColorTimeline()`, w Android `mobColorSchedule()`/`renderMobColorTimeline()` (wraz z czyszczeniem starego `store.cc_sched`) oraz w powiadomieniach `PrintProgressService.nextColorChangeText()` — projekty wielokolorowe drukowane jednym kolorem nie wypisują już każdej warstwy jako `→ A2`.
+  - Wykluczono niefunkcyjne kody narzędzi `T >= 64` (np. `T254`/`T255`/`T1000`) w analizatorze G-code i `threemf.py`.
+  - Zsumowano `used_g` oraz zużycie G-code ze wszystkich filamentów projektu zmapowanych na ten sam fizyczny slot AMS w `_compute_active_print_filament()`.
+  - Dodano proporcjonalne skalowanie postępu paska i czasów zmian przez `slicer_rem_cur`, dzięki czemu na warstwie 0 pasek nie pokazuje już `70%` ani `teraz` dla każdej przyszłej zmiany.
+
 ## [8.3.30] - 2026-12-02
 
 ### Poprawiono
