@@ -542,7 +542,7 @@ public class PrintProgressService extends Service {
 
     private synchronized void stopMqttLoop() {
         running = false;
-        final Socket sock = mqttSocket;
+        final SSLSocket sock = mqttSocket;
         mqttSocket = null;
         if (sock != null) {
             Thread closer = new Thread(new Runnable() {
