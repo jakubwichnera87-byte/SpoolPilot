@@ -17,7 +17,7 @@ def test_pc_sidebar_rail_and_single_row_topbar_preserve_all_nav_and_tools():
     assert 'id="sidebar-rail"' in html
     assert 'class="workspace-col"' in html
     assert 'class="topbar-printer-cluster"' in html
-    for tab in ("dashboard", "spools", "prints", "studio", "models", "maintenance", "settings"):
+    for tab in ("dashboard", "spools", "prints", "studio", "models", "rpg", "maintenance", "settings"):
         assert f'data-tab="{tab}"' in html
     for el_id in (
         "sel-active-printer",
@@ -38,10 +38,11 @@ def test_pc_megapages_have_subtabs_and_controllers():
     js = PC_JS.read_text(encoding="utf-8")
     i18n = PC_I18N.read_text(encoding="utf-8")
 
-    # Models sub-tabs
+    # Models sub-tabs (search, picks, radar — RPG separated into dedicated #tab-rpg!)
     assert 'id="models-subtabs"' in html
-    for sub in ("search", "picks", "radar", "rpg"):
+    for sub in ("search", "picks", "radar"):
         assert f'id="models-pane-{sub}"' in html
+    assert 'id="tab-rpg"' in html
     assert "window.setPcModelsSub =" in js
 
     # Studio sub-tabs (preserve studio-cheatsheets-card and SD card)
@@ -63,15 +64,25 @@ def test_pc_megapages_have_subtabs_and_controllers():
     assert '"models.sub_search"' in i18n
     assert '"studio.sub_library"' in i18n
     assert '"maint.sub_orders"' in i18n
+    assert '"nav.grp_explore"' in i18n
+    assert '"nav.rpg"' in i18n
 
 
 def test_pc_dashboard_settings_and_modals_organization():
     html = PC_HTML.read_text(encoding="utf-8")
     js = PC_JS.read_text(encoding="utf-8")
 
-    # Dashboard: Recent Prints appears before Next-Print Recommendations, and expand toggle exists
-    assert html.index('id="recent-prints-grid"') < html.index('id="dash-recs-card"')
-    assert 'id="btn-dash-toggle-all-recs"' in html
+    # Main Dashboard is strictly Workshop Operations — NO RPG, NO search, NO recommendations!
+    dash_block = html[html.index('id="tab-dashboard"'):html.index('id="tab-models"')]
+    assert 'id="recent-prints-grid"' in dash_block
+    assert 'id="dash-recs-card"' not in dash_block
+    assert 'id="rpg-hero-card"' not in dash_block
+
+    # Dedicated RPG & Community tab holds both #rpg-hero-card and #dash-recs-card
+    rpg_block = html[html.index('id="tab-rpg"'):html.index('id="tab-studio"')]
+    assert 'id="rpg-hero-card"' in rpg_block
+    assert 'id="dash-recs-card"' in rpg_block
+    assert 'id="btn-dash-toggle-all-recs"' in rpg_block
     assert 'id="ai-logs-fold"' in html
     assert "window.toggleDashHeroExpand =" in js
 
@@ -89,6 +100,35 @@ def test_pc_dashboard_settings_and_modals_organization():
     assert quote_block.index('id="quote-results-box"') < quote_block.index('id="qt-fil-rate"')
 
 
+def test_bambu_3d_tips_expanded_to_15_categories_pc_and_android():
+    pc_js = PC_JS.read_text(encoding="utf-8")
+    mob_html = ANDROID_HTML.read_text(encoding="utf-8")
+
+    pc_cs = pc_js[pc_js.index("function getStudioCheatSheetsData(pl)"):pc_js.index("window.setStudioCsCat")]
+    mob_cs = mob_html[mob_html.index("function getMobCheatSheetsData(pl)"):mob_html.index("window.setMobCsCat")]
+
+    expected_cats = (
+        "lines",
+        "walls",
+        "infill",
+        "supports",
+        "purge",
+        "adhesion",
+        "speed",
+        "seams",
+        "calibration",
+        "checkboxes",
+        "materials",
+        "tolerances",
+        "mechanics",
+        "troubleshoot",
+        "shortcuts",
+    )
+    for cid in expected_cats:
+        assert f'id: "{cid}"' in pc_cs, f"Missing PC Bambu 3D Tips category: {cid}"
+        assert f'id: "{cid}"' in mob_cs, f"Missing Android Bambu 3D Tips category: {cid}"
+
+
 def test_android_header_tabbed_settings_grouped_more_and_collapsible_sections():
     html = ANDROID_HTML.read_text(encoding="utf-8")
 
@@ -103,9 +143,14 @@ def test_android_header_tabbed_settings_grouped_more_and_collapsible_sections():
     assert 'id="btn-mob-tts"' in more_block
     assert "more-sec-lbl" in more_block
 
-    # Dashboard: AMS slots appear before collapsible What to Print Next
+    # Mobile Dashboard (#p-live) is pure Printer + AMS Slots — RPG & Next-Print moved to #msub-ch
     live_block = html[html.index('id="p-live"'):html.index('id="p-search"')]
-    assert live_block.index('id="mob-slots"') < live_block.index('id="mob-live-recs-fold"')
+    assert 'id="mob-slots"' in live_block
+    assert 'id="mob-live-recs-fold"' not in live_block
+
+    rpg_sub_block = html[html.index('id="msub-ch"'):html.index('id="msub-ideas"')]
+    assert 'id="mob-rpg-top-card"' in rpg_sub_block
+    assert 'id="mob-live-recs-fold"' in rpg_sub_block
 
     # Tabbed Settings modal: Fleet & Cloud default active, sticky Save footer, setMobSettingsTab controller
     assert 'id="mob-settings-tabs"' in html

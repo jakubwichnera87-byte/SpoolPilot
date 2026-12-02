@@ -365,8 +365,8 @@ def _audit_pc_live(browser, base_url: str) -> list[str]:
             )
             page.wait_for_timeout(450)
 
-            # Click through ALL 7 PC tabs
-            tabs = ["dashboard", "models", "studio", "spools", "prints", "maintenance", "settings"]
+            # Click through ALL 8 PC tabs (including dedicated RPG & Community)
+            tabs = ["dashboard", "models", "rpg", "studio", "spools", "prints", "maintenance", "settings"]
             for tab in tabs:
                 btn = page.locator(f".nav-tab[data-tab='{tab}']")
                 if btn.count() > 0:

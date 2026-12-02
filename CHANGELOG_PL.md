@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.26] - 2026-12-01
+
+### Dodano
+- **Mocno rozbudowane Wskazówki Bambu 3D (15 kategorii, 135+ praktycznych porad na PC i Android)** (`frontend/app.js`, `android/assets/www/index.html`, `frontend/i18n.js`): ponad dwukrotnie powiększono offline'ową bazę wskazówek do Bambu Studio / OrcaSlicer (z 7 do **15 kompletnych kategorii** w języku polskim i angielskim) w dokładnie tej samej czytelnej formie tabel, pro-tipów i ostrzeżeń — *Warstwy i dysze (0.2–0.8 mm)*, *Ściany i powłoki*, *Wypełnienie (Infill)*, *Podpory i interfejs PLA↔PETG*, *Purge (AMS / AMS Lite)*, *Płyty PEI i 1. warstwa*, *Prędkość, Max Volumetric Flow i Wentylatory*, *Szwy Scarf, Ironing, Fuzzy Skin i Mosty*, *Kalibracja (K-Factor, Flow, Retrakcja)*, *Co zaznaczać (Checkboxy)*, *Materiały, Suszenie i Dysze*, *Tolerancje, Śruby i Magnesy*, *Konstrukcja FDM i Orientacja*, *Diagnostyka błędów (Objaw → Naprawa)* oraz *Skróty i triki*.
+
+### Ulepszono
+- **Pełne rozdzielenie Pulpitu głównego od wyszukiwarki modeli, funkcji społecznościowych i RPG (PC i Android)** (`frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - **Pulpit główny PC (`#tab-dashboard`)** to teraz w 100% czysty panel warsztatu (KPI, podgląd na żywo, sloty AMS, Strażnik AI, Ostatnie wydruki) — bez rekomendacji, wyszukiwarki i elementów RPG.
+  - **Pasek boczny PC** otrzymał osobną sekcję **Odkrywaj i Społeczność** z dwiema oddzielnymi zakładkami głównymi: **Modele i AI** (*Wyszukiwarka i Import*, *Dla Ciebie 200+*, *Kategorie i Konkursy*) oraz **RPG i Społeczność** (nowa zakładka `#tab-rpg` z kartą 50 rang, 16 drzewkami umiejętności, 60 wyzwaniami, Bossem tygodnia, ruletką pomysłów i rekomendacjami „Co wydrukować dalej?”).
+  - **Ekran główny Android (`#p-live`)** zawiera teraz wyłącznie telemetrię drukarki i sloty AMS — karta RPG oraz sekcja *Co wydrukować dalej? (+XP)* zostały przeniesione do dedykowanej podzakładki **RPG MAX** (`#msub-ch`).
+
 ## [8.3.25] - 2026-12-01
 
 ### Ulepszono

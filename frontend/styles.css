@@ -2826,6 +2826,8 @@ html[lang="cs"] .adv-settings-box[open] summary::after { content: "▴ Sbalit"; 
 
 body.gamification-off #rpg-hero-card,
 body.gamification-off .rpg-subtab-btn,
+body.gamification-off .rpg-nav-tab,
+body.gamification-off #tab-rpg,
 body.gamification-off #models-pane-rpg,
 body.gamification-off .dash-rpg-row,
 body.gamification-off .rec-xp-gold,
@@ -3660,22 +3662,27 @@ body.gamification-off [data-lane-id="xp_quests"] {
 }
 .cs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+  gap: 14px;
+}
+@media (max-width: 640px) {
+  .cs-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .cs-card {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-elev);
-  padding: 12px 14px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 .cs-card h3 {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3687,14 +3694,16 @@ body.gamification-off [data-lane-id="xp_quests"] {
 .cs-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
+  line-height: 1.42;
 }
 .cs-table th,
 .cs-table td {
   text-align: left;
-  padding: 5px 7px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 .cs-table th {
   color: var(--text-muted);
@@ -3707,13 +3716,16 @@ body.gamification-off [data-lane-id="xp_quests"] {
   border-bottom: none;
 }
 .cs-code {
+  display: inline-block;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.75rem;
+  line-height: 1.35;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 1px 5px;
-  white-space: nowrap;
+  padding: 2px 6px;
+  white-space: normal;
+  word-break: break-word;
 }
 .cs-tip {
   font-size: 0.77rem;
