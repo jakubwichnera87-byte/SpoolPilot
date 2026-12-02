@@ -2501,25 +2501,38 @@ function fmtShortDayMonth(isoDate) {
 }
 
 // ---- My filament shopping list (persistent; refill vs with spool, quantity, from spools or the colour catalog) ----
-window.addSpoolToShopping = async (spoolId, qty = 1) => {
+window.addSpoolToShopping = async (spoolId, qty = 1, forceRefill = null) => {
   const sp = [...(state.dashboard?.spools || []), ...(state._archivedCache || [])].find((s) => Number(s.id) === Number(spoolId));
   if (!sp) return;
-  await api("/api/shopping-list", {
-    method: "POST",
-    body: JSON.stringify({
-      brand: sp.brand || "Bambu Lab",
-      material: sp.material || "PLA",
-      subtype: sp.subtype || "",
-      color_name: sp.color_name || "",
-      color_hex: sp.hex || "#FFFFFF",
-      is_refill: Boolean(sp.is_refill),
-      qty: Math.max(1, Math.min(99, Number(qty) || 1)),
-      label_weight: Number(sp.label_weight) || 1000,
-      source_spool_id: Number(sp.id),
-    }),
-  });
-  toast(isPlLang() ? "🛒 Dodano do listy zakupów" : "🛒 Added to the shopping list");
-  loadShoppingList();
+  const safeQty = Math.max(1, Math.min(99, Math.round(Number(qty) || 1)));
+  const isRef = forceRefill === null || forceRefill === undefined ? Boolean(sp.is_refill) : Boolean(forceRefill);
+  try {
+    await api("/api/shopping-list", {
+      method: "POST",
+      body: JSON.stringify({
+        brand: sp.brand || "Bambu Lab",
+        material: sp.material || "PLA",
+        subtype: sp.subtype || "",
+        color_name: sp.color_name || "",
+        color_hex: sp.hex || "#FFFFFF",
+        is_refill: isRef,
+        qty: safeQty,
+        refill_qty: isRef ? safeQty : 0,
+        spool_qty: isRef ? 0 : safeQty,
+        label_weight: Number(sp.label_weight) || 1000,
+        source_spool_id: Number(sp.id),
+      }),
+    });
+    const pl = isPlLang();
+    toast(
+      pl
+        ? `🛒 Dodano ${safeQty}× (${isRef ? "♻️ Refill" : "🧵 Ze szpulą"}) do listy`
+        : `🛒 Added ${safeQty}× (${isRef ? "♻️ Refill" : "🧵 With spool"}) to list`,
+    );
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Failed to add item"}`, "error");
+  }
 };
 
 function isLightHexColor(hex) {
@@ -2538,21 +2551,25 @@ function colorDotRingClass(hex) {
 }
 
 async function loadShoppingList(manual = false) {
+  const reqSeq = (state._shopReqSeq = (state._shopReqSeq || 0) + 1);
   try {
-    state.shopping = await api("/api/shopping-list");
+    const fresh = await api("/api/shopping-list");
+    if (reqSeq !== state._shopReqSeq) return;
+    state.shopping = fresh;
     state._shopLoadedAt = Date.now();
     if (manual) toast(isPlLang() ? "🔄 Lista zakupów zsynchronizowana" : "🔄 Shopping list synced");
   } catch (_) {
+    if (reqSeq !== state._shopReqSeq) return;
     state.shopping = state.shopping || { items: [], suggestions: [] };
   }
   renderMyShoppingList();
 }
 
 function shopSplitOf(it) {
-  const qty = Math.max(1, Math.min(99, Number(it?.qty || 1)));
+  const qty = Math.max(1, Math.min(99, Math.round(Number(it?.qty || 1))));
   const refillQty =
     it?.refill_qty !== undefined && it?.refill_qty !== null
-      ? Math.max(0, Math.min(qty, Number(it.refill_qty) || 0))
+      ? Math.max(0, Math.min(qty, Math.round(Number(it.refill_qty) || 0)))
       : it?.is_refill
       ? qty
       : 0;
@@ -2569,8 +2586,8 @@ function shopSplitText(it, pl) {
 }
 window.shopUpdateAddTotal = () => {
   const pl = isPlLang();
-  const rq = Math.max(0, Math.min(99, Number($("#shop-add-refill-qty")?.value) || 0));
-  const sq = Math.max(0, Math.min(99, Number($("#shop-add-spool-qty")?.value) || 0));
+  const rq = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-refill-qty")?.value) || 0)));
+  const sq = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-spool-qty")?.value) || 0)));
   const tot = rq + sq;
   const el = $("#shop-add-total-lbl");
   if (el) el.textContent = pl ? `Razem: ${tot}×` : `Total: ${tot}×`;
@@ -2582,9 +2599,9 @@ window.shopAdjustSplit = async (id, field, delta) => {
   let nextRefill = cur.refillQty;
   let nextSpool = cur.spoolQty;
   if (field === "refill") {
-    nextRefill = Math.max(0, Math.min(99, nextRefill + Number(delta || 0)));
+    nextRefill = Math.max(0, Math.min(99, nextRefill + Math.round(Number(delta || 0))));
   } else if (field === "spool") {
-    nextSpool = Math.max(0, Math.min(99, nextSpool + Number(delta || 0)));
+    nextSpool = Math.max(0, Math.min(99, nextSpool + Math.round(Number(delta || 0))));
   }
   if (nextRefill + nextSpool <= 0 || nextRefill + nextSpool > 99) return;
   const nextQty = nextRefill + nextSpool;
@@ -2596,12 +2613,40 @@ window.shopAdjustSplit = async (id, field, delta) => {
   });
 };
 window.shopPatch = async (id, patch) => {
-  await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
-  loadShoppingList();
+  const numId = Number(id);
+  const it = (state.shopping?.items || []).find((x) => Number(x.id) === numId);
+  // Optimistic local update so rapid + / - clicks never read stale state
+  if (it) {
+    Object.assign(it, patch);
+    renderMyShoppingList();
+  }
+  state._shopPatchChains = state._shopPatchChains || {};
+  const prev = state._shopPatchChains[numId] || Promise.resolve();
+  const next = prev.then(async () => {
+    try {
+      const updated = await api(`/api/shopping-list/${numId}`, { method: "PATCH", body: JSON.stringify(patch) });
+      const curItem = (state.shopping?.items || []).find((x) => Number(x.id) === numId);
+      if (curItem && updated && typeof updated === "object") {
+        Object.assign(curItem, updated);
+      }
+      if (state._shopPatchChains[numId] === next) {
+        loadShoppingList();
+      }
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "Shopping update failed"}`, "error");
+      loadShoppingList();
+    }
+  });
+  state._shopPatchChains[numId] = next;
+  return next;
 };
 window.shopDelete = async (id) => {
-  await api(`/api/shopping-list/${Number(id)}`, { method: "DELETE" });
-  loadShoppingList();
+  try {
+    await api(`/api/shopping-list/${Number(id)}`, { method: "DELETE" });
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Delete failed"}`, "error");
+  }
 };
 window.shopBought = async (id) => {
   if (state._shopBusy) return;
@@ -2674,8 +2719,8 @@ window.shopAddFromCatalog = async () => {
   const colorSel = $("#shop-add-color");
   const opt = colorSel?.selectedOptions?.[0];
   if (!mat || !opt || !opt.value) return toast(pl ? "Wybierz materiał i kolor" : "Pick a material and colour");
-  const refillQty = Math.max(0, Math.min(99, Number($("#shop-add-refill-qty")?.value) || 0));
-  const spoolQty = Math.max(0, Math.min(99, Number($("#shop-add-spool-qty")?.value) || 0));
+  const refillQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-refill-qty")?.value) || 0)));
+  const spoolQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-spool-qty")?.value) || 0)));
   const totalQty = refillQty + spoolQty;
   if (totalQty <= 0) return toast(pl ? "Podaj ilość (ze szpulą lub refill)" : "Enter a quantity (with spool or refill)");
   if (totalQty > 99) return toast(pl ? "Maksymalnie 99 sztuk na pozycję" : "Maximum 99 rolls per item");
@@ -2764,6 +2809,79 @@ window.shopColorSwatch = () => {
   if ($("#shop-add-color-label")) $("#shop-add-color-label").textContent = name;
   if ($("#shop-add-color-hex-lbl")) $("#shop-add-color-hex-lbl").textContent = hex;
 };
+window.renderPcShopWarehouseRows = () => {
+  const box = document.getElementById("pc-shop-warehouse-list");
+  if (!box) return;
+  const pl = isPlLang();
+  const q = String($("#pc-shop-wh-search")?.value || "").trim().toLowerCase();
+  const stockSpools = (state._lastSpools || state.dashboard?.spools || []).filter((s) => !s.archived);
+  const openItems = (state.shopping?.items || []).filter((x) => !x.bought);
+  const onListMap = new Map();
+  openItems.forEach((it) => {
+    const k = [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase();
+    onListMap.set(k, shopSplitOf(it));
+  });
+  const grouped = new Map();
+  stockSpools.forEach((sp) => {
+    const k = [sp.brand, sp.material, sp.subtype, sp.color_name].join("|").toLowerCase();
+    const g = grouped.get(k) || {
+      key: k,
+      rep: sp,
+      remG: 0,
+      count: 0,
+      refillCount: 0,
+      spoolCount: 0,
+    };
+    g.remG += Math.max(0, Number(sp.remaining_g ?? Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)));
+    g.count += 1;
+    if (sp.is_refill) g.refillCount += 1;
+    else g.spoolCount += 1;
+    grouped.set(k, g);
+  });
+  const rows = [...grouped.values()]
+    .filter((g) => {
+      if (!q) return true;
+      const hay = `${g.rep.brand || ""} ${g.rep.material || ""} ${g.rep.subtype || ""} ${g.rep.color_name || ""}`.toLowerCase();
+      return hay.includes(q);
+    })
+    .sort((a, b) => a.remG - b.remG);
+  if (!rows.length) {
+    box.innerHTML = `<div class="muted-line" style="padding:6px 0">${
+      stockSpools.length
+        ? pl
+          ? "Brak pasujących filamentów w magazynie."
+          : "No matching filaments in stock."
+        : pl
+        ? "Magazyn filamentów jest pusty."
+        : "Your filament warehouse is empty."
+    }</div>`;
+    return;
+  }
+  const dot = (h) => `<span class="bd-dot${isDarkHexColor(h) ? " dark-spool-ring" : ""}" style="background:${esc(h || "#888")};width:13px;height:13px;flex-shrink:0"></span>`;
+  box.innerHTML = rows
+    .map((g) => {
+      const sp = g.rep;
+      const onList = onListMap.get(g.key);
+      const onListTag = onList
+        ? `<span class="slot-tag" style="background:rgba(16,185,129,.16);color:#6ee7b7">🛒 ${onList.qty}× (${onList.spoolQty}🧵+${onList.refillQty}♻️)</span>`
+        : "";
+      return `
+      <div class="shopping-item-row" style="align-items:center;flex-wrap:wrap;gap:6px;padding:6px 8px">
+        <div style="display:flex;align-items:center;gap:8px;min-width:180px;flex:1">
+          ${dot(sp.hex)}
+          <div style="min-width:0">
+            <strong style="font-size:0.81rem">${esc(`${sp.brand} ${sp.material} ${sp.subtype} — ${sp.color_name}`.replace(/\s+/g, " "))}</strong>
+            <div class="muted-line" style="font-size:0.73rem">${Math.round(g.remG)} g (${g.count}×: 🧵 ${g.spoolCount} / ♻️ ${g.refillCount}) ${onListTag}</div>
+          </div>
+        </div>
+        <div class="btn-row" style="gap:4px">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(sp.id)}, 1, false)" title="${pl ? "Dodaj 1× ze szpulą" : "Add 1× with spool"}">+1 🧵 ${pl ? "Szpula" : "Spool"}</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(sp.id)}, 1, true)" title="${pl ? "Dodaj 1× jako Refill" : "Add 1× as Refill"}">+1 ♻️ Refill</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+};
 
 async function renderMyShoppingList() {
   const card = document.getElementById("my-shopping-list-card");
@@ -2828,6 +2946,8 @@ async function renderMyShoppingList() {
     refillQty: $("#shop-add-refill-qty")?.value,
     spoolQty: $("#shop-add-spool-qty")?.value,
     open: card.querySelector("details.shop-add")?.open,
+    whOpen: card.querySelector("details.shop-wh")?.open,
+    whQuery: $("#pc-shop-wh-search")?.value || "",
   };
   const stockMeta = pl
     ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill${archivedReusable > 0 ? ` • 📦 ${archivedReusable} wolnych szpul z archiwum` : ""}`
@@ -2840,8 +2960,8 @@ async function renderMyShoppingList() {
           open.length
             ? `${rolls}× ${pl ? "do kupienia" : "to buy"} — 🧵 ${totalWithSpool} ${pl ? "ze szpulą" : "with spool"} • ♻️ ${totalRefills} refill`
             : pl
-            ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z podpowiedzi albo z katalogu kolorów."
-            : "Empty — add from a spool (🛒 To list), a suggestion or the colour catalog."
+            ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z magazynu poniżej albo z katalogu kolorów."
+            : "Empty — add from a spool (🛒 To list), your warehouse below or the colour catalog."
         }</div>
         <div class="muted-line" style="font-size:0.74rem;margin-top:2px">${stockMeta}</div>
       </div>
@@ -2852,6 +2972,13 @@ async function renderMyShoppingList() {
     </div>
     <div class="shopping-list-grid">${open.map(row).join("")}</div>
     ${sugg ? `<div class="muted-line" style="margin:8px 0 4px">💡 ${pl ? "Kończą się (kliknij, żeby dodać):" : "Running low (click to add):"}</div><div class="btn-row wrap" style="gap:4px">${sugg}</div>` : ""}
+    <details class="shop-wh" style="margin-top:10px"${keep.whOpen !== false ? " open" : ""}>
+      <summary class="muted-line" style="cursor:pointer;font-weight:600">📦 ${pl ? `Twój magazyn filamentów (${stockSpools.length} szpul — sprawdź zapas i dodaj do zakupów)` : `Your filament warehouse (${stockSpools.length} spools — check stock & quick-add)`}</summary>
+      <div style="margin-top:8px">
+        <input id="pc-shop-wh-search" type="search" class="input" style="max-width:340px;margin-bottom:6px" placeholder="${pl ? "Szukaj w magazynie (kolor, materiał, marka)…" : "Search warehouse (color, material, brand)…"}" oninput="renderPcShopWarehouseRows()" />
+        <div id="pc-shop-warehouse-list" class="shopping-list-grid" style="max-height:280px;overflow-y:auto"></div>
+      </div>
+    </details>
     <details class="shop-add" style="margin-top:8px"${keep.open ? " open" : ""}><summary class="muted-line" style="cursor:pointer">➕ ${pl ? "Dodaj z katalogu kolorów (wybierz ile ze szpulą i ile refill)" : "Add from the colour catalog (choose how many with spool & refill)"}</summary>
       <div class="btn-row wrap" style="gap:6px;margin-top:8px;align-items:center">
         <select id="shop-add-brand" class="input" style="width:auto" onchange="shopCatalogChanged('brand')">${brands.map((b) => `<option${b === keepBrand ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
@@ -2873,6 +3000,8 @@ async function renderMyShoppingList() {
     ${done.length ? `<details style="margin-top:6px"><summary class="muted-line" style="cursor:pointer">✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary><div class="shopping-list-grid">${done.map(row).join("")}</div></details>` : ""}`;
   card.classList.remove("hidden");
   if (typeof updatePcShoppingSubBadge === "function") updatePcShoppingSubBadge();
+  if (keep.whQuery && $("#pc-shop-wh-search")) $("#pc-shop-wh-search").value = keep.whQuery;
+  renderPcShopWarehouseRows();
   shopCatalogChanged("brand");
   if (keep.mat && [...$("#shop-add-material").options].some((o) => o.value === keep.mat)) {
     $("#shop-add-material").value = keep.mat;
@@ -2893,33 +3022,43 @@ async function renderMyShoppingList() {
 }
 
 window.addAllUrgentToShoppingList = async () => {
+  if (state._shopBusy) return;
   const pl = isPlLang();
   const shopData = state._lastShopForecast || state.dashboard?.filament_shopping_list;
   const items = (shopData?.items || []).filter((it) => it && it.spool_id);
   if (!items.length) return;
+  state._shopBusy = true;
   let added = 0;
-  for (const it of items) {
-    try {
-      await api("/api/shopping-list", {
-        method: "POST",
-        body: JSON.stringify({
-          brand: it.brand || "Bambu Lab",
-          material: it.material || "PLA",
-          subtype: it.subtype || "",
-          color_name: it.color_name || "",
-          color_hex: it.hex || "#FFFFFF",
-          is_refill: Boolean(it.refill_eligible || it.is_refill),
-          qty: Math.max(1, Number(it.recommended_rolls) || 1),
-          label_weight: Number(it.roll_weight_g || 1000),
-          source_spool_id: Number(it.spool_id),
-        }),
-      });
-      added++;
-    } catch (_) {}
-  }
-  if (added > 0) {
-    toast(pl ? `🛒 Dodano ${added} pilnych szpul do listy zakupów!` : `🛒 Added ${added} urgent spool(s) to your shopping list!`);
-    loadShoppingList();
+  try {
+    for (const it of items) {
+      try {
+        const qty = Math.max(1, Math.min(99, Math.round(Number(it.recommended_rolls) || 1)));
+        const isRef = Boolean(it.refill_eligible || it.is_refill);
+        await api("/api/shopping-list", {
+          method: "POST",
+          body: JSON.stringify({
+            brand: it.brand || "Bambu Lab",
+            material: it.material || "PLA",
+            subtype: it.subtype || "",
+            color_name: it.color_name || "",
+            color_hex: it.hex || "#FFFFFF",
+            is_refill: isRef,
+            qty,
+            refill_qty: isRef ? qty : 0,
+            spool_qty: isRef ? 0 : qty,
+            label_weight: Number(it.roll_weight_g || 1000),
+            source_spool_id: Number(it.spool_id),
+          }),
+        });
+        added++;
+      } catch (_) {}
+    }
+    if (added > 0) {
+      toast(pl ? `🛒 Dodano ${added} pilnych szpul do listy zakupów!` : `🛒 Added ${added} urgent spool(s) to your shopping list!`);
+      loadShoppingList();
+    }
+  } finally {
+    state._shopBusy = false;
   }
 };
 
@@ -11279,7 +11418,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.35";
+    const curVer = info?.current_version || "8.3.36";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -1136,7 +1136,7 @@ async def sync_cloud_tasks(
                     and not existing["cloud_task_id"]
                     and str(existing["status"] or "") in ("completed", "failed", "cancelled")
                     and (
-                        (str(existing["status"] or "") == "failed" and float(existing["filament_grams"] or 0.0) <= 0.0)
+                        (is_cancelled_cloud and str(existing["status"] or "") == "failed" and float(existing["filament_grams"] or 0.0) <= 0.0)
                         or (existing["slot_breakdown_json"] and existing["slot_breakdown_json"] not in ("[]", ""))
                     )
                 ):
@@ -1876,8 +1876,8 @@ async def sync_cloud_filament_manager(
                     if not local_rfids:
                         continue
                     for h in cloud_hits:
-                        cid = int(h["id"])
-                        if cid in claimed_cloud_ids:
+                        cid = int(h.get("id") or 0)
+                        if cid <= 0 or cid in claimed_cloud_ids:
                             continue
                         h_rfid = _clean_cloud_rfid(h.get("RFID"))
                         if h_rfid and h_rfid in local_rfids:
@@ -1895,8 +1895,8 @@ async def sync_cloud_filament_manager(
                         continue
                     sm_pat = re.compile(rf"\bSpoolman\s*#{int(sm_id)}\b", re.IGNORECASE)
                     for h in cloud_hits:
-                        cid = int(h["id"])
-                        if cid in claimed_cloud_ids:
+                        cid = int(h.get("id") or 0)
+                        if cid <= 0 or cid in claimed_cloud_ids:
                             continue
                         if sm_pat.search(str(h.get("note") or "")):
                             matched_by_local_id[sid] = h
@@ -1912,8 +1912,8 @@ async def sync_cloud_filament_manager(
                     if not c_uuid:
                         continue
                     for h in cloud_hits:
-                        cid = int(h["id"])
-                        if cid in claimed_cloud_ids:
+                        cid = int(h.get("id") or 0)
+                        if cid <= 0 or cid in claimed_cloud_ids:
                             continue
                         if c_uuid in str(h.get("note") or ""):
                             matched_by_local_id[sid] = h
@@ -1927,8 +1927,8 @@ async def sync_cloud_filament_manager(
                         continue
                     note_pat = re.compile(rf"\b(?:SpoolPilot|BambuSpool)\s*#{sid}\b", re.IGNORECASE)
                     for h in cloud_hits:
-                        cid = int(h["id"])
-                        if cid in claimed_cloud_ids:
+                        cid = int(h.get("id") or 0)
+                        if cid <= 0 or cid in claimed_cloud_ids:
                             continue
                         if note_pat.search(str(h.get("note") or "")):
                             matched_by_local_id[sid] = h

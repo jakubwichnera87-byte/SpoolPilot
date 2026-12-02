@@ -4,6 +4,22 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.36] - 2026-12-02
+
+### Added
+- **Filament Warehouse Panel Inside Shopping List (Android & PC) + Offline Color Catalog** (`backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Added a searchable **📦 Filament Warehouse** section right inside the Shopping List tab on both Android and PC showing every active filament grouped by color/material with remaining grams, `🧵 With spool` vs `♻️ Refill` counts, archived reusable spools count, live `🛒 On list` badge, and 1-tap `+1 🧵 Spool` / `+1 ♻️ Refill` quick-add buttons.
+  - Bundled `catalog_colors` into `/api/mobile/bundle` so Android's full Bambu Lab & multi-brand color catalog works 100% offline on 4G/5G.
+
+### Fixed
+- **Backend & Backup Integrity (7 fixes)** (`backend/backup_sync.py`, `backend/bambu_cloud.py`, `backend/main.py`):
+  - Preserved mixed `refill_qty`/`spool_qty`, `source_spool_id`, and `archived_spools` in JSON backup restore; isolated `active_spools` and uncapped `shopping_list`/`drying_logs` in `full_export=True`; normalized blank `brand`/`material` and backfilled `source_spool_id`/`note` on shopping list merge; reported malformed `spool_refill` ops in `unapplied_op_ids`; fixed Bambu Cloud sync healing orphan-reconciled `failed / 0g` prints when Cloud confirms `completed`; guarded `h.get("id")` in Cloud filament sync Passes 2–5.
+- **PC Shopping List Hardening** (`frontend/app.js`):
+  - Added `_shopReqSeq` stale-response guard, optimistic split updates with per-item serialized `PATCH` chains, `_shopBusy` lock on `addAllUrgentToShoppingList`, and integer rounding on catalog quantity inputs.
+- **Android WebView & Native Java Widgets/Service (13 fixes)** (`android/assets/www/index.html`, `MqttHelper.java`, `PrintProgressService.java`, `PrinterAppWidget.java`, `MainActivity.java`):
+  - Prevented `PrintProgressService` cold-start/reboot from wiping persisted home-screen widgets to `IDLE / 0% / 0°C`; eliminated literal `"null"` strings across widgets and notifications via `MqttHelper.optStr()`; fixed stuck foreground notification on offline widget refresh / unconfigured printer; added identity-safe `clearUiListener()` for Activity recreation; streamed signature-mismatch APK copies and attached validated network + PC pair token.
+  - Fixed offline temp-spool `mobSetRefill()`, added `shopIdMap` + `source_spool_id` remapping in `flushPendingOpsToPc()`, guarded `mobShopBought()` against double-tap & stale PC qty/split conversion, protected pending spool ops & cleared restore tombstones in `mergeBundleIntoStore()`, fixed temp-spool delete during in-flight flush, fixed tare empty-string parsing & preset reset, and fixed QR pairing resetting `store.settings.preferred_conn_mode`.
+
 ## [8.3.35] - 2026-12-02
 
 ### Added

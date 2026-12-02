@@ -735,4 +735,4 @@ def test_inspiration_hub_streamdeck_svg_and_android_guards():
     assert "DNS_CACHE.remove(" in java_mqtt
     android_html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
     assert "const escapedMat = mat.replace(" in android_html
-    assert 'kind: "spool_refill", spool_id: Number(sp.id)' in android_html
+    assert 'kind: "spool_refill", spool_id: idNum' in android_html

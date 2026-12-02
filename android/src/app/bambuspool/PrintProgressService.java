@@ -106,6 +106,15 @@ public class PrintProgressService extends Service {
         uiListener = l;
     }
 
+    public static void clearUiListener(UiTelemetryListener l, boolean triggerDetached) {
+        if (l != null && uiListener == l) {
+            uiListener = null;
+            if (triggerDetached) {
+                onUiDetached();
+            }
+        }
+    }
+
     /**
      * "Background watch" (settings.bg_watch, default on): with the app closed and the printer idle the service keeps
      * its MQTT connection behind a silent, minimised notification, so a print started from the PC / Studio / Handy
@@ -130,7 +139,7 @@ public class PrintProgressService extends Service {
             if (!new java.io.File(ctx.getFilesDir(), "bambuspool_mobile_store.json").exists()) return false;
             JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(ctx));
             JSONObject pr = store.optJSONObject("printer");
-            return pr != null && !pr.optString("serial_number", "").trim().isEmpty();
+            return pr != null && !MqttHelper.optStr(pr, "serial_number", "").trim().isEmpty();
         } catch (Exception e) {
             return false;
         }
@@ -648,41 +657,49 @@ public class PrintProgressService extends Service {
                     break;
                 }
 
-                String ip = pr != null ? pr.optString("ip_address", "").trim() : "";
-                String code = pr != null ? pr.optString("access_code", "").trim() : "";
-                String nextSerial = pr != null ? pr.optString("serial_number", "").trim() : "";
-                printerName = pr != null ? pr.optString("name", "Bambu Lab 3D") : "Bambu Lab 3D";
+                String ip = MqttHelper.optStr(pr, "ip_address", "").trim();
+                String code = MqttHelper.optStr(pr, "access_code", "").trim();
+                String nextSerial = MqttHelper.optStr(pr, "serial_number", "").trim();
+                String nextPrName = MqttHelper.optStr(pr, "name", "").trim();
+                printerName = !nextPrName.isEmpty() ? nextPrName : "Bambu Lab 3D";
                 if (!nextSerial.equals(serial)) {
+                    boolean hadPrevSerial = !serial.isEmpty();
                     serial = nextSerial;
-                    gcodeState = "IDLE";
-                    lastState = "IDLE";
-                    jobName = "";
-                    pct = 0;
-                    layer = 0;
-                    totLayers = 0;
-                    etaMin = 0;
-                    nozzleTemp = 0.0;
-                    bedTemp = 0.0;
-                    bedCooldownArmed = false;
-                    plateCleared = false;
-                    lastPrinterDataMs = 0L;
-                    finishSeenMs = 0L;
-                    printerDataStale = false;
-                    ccSched = null;
-                    ccLoadedMs = 0L;
-                    persistSnapshotAndUpdateWidget();
+                    // Only wipe cached live telemetry on a real printer switch; preserve last-known widget snapshot on cold start/reboot!
+                    if (hadPrevSerial) {
+                        gcodeState = "IDLE";
+                        lastState = "IDLE";
+                        jobName = "";
+                        pct = 0;
+                        layer = 0;
+                        totLayers = 0;
+                        etaMin = 0;
+                        nozzleTemp = 0.0;
+                        bedTemp = 0.0;
+                        bedCooldownArmed = false;
+                        plateCleared = false;
+                        lastPrinterDataMs = 0L;
+                        finishSeenMs = 0L;
+                        printerDataStale = false;
+                        ccSched = null;
+                        ccLoadedMs = 0L;
+                        persistSnapshotAndUpdateWidget();
+                    }
                 }
 
-                String token = cl != null ? cl.optString("token", "").trim() : "";
-                String uid = cl != null ? cl.optString("uid", "").trim() : "";
-                String region = cl != null ? cl.optString("region", "global") : "global";
+                String token = MqttHelper.optStr(cl, "token", "").trim();
+                String uid = MqttHelper.optStr(cl, "uid", "").trim();
+                String region = MqttHelper.optStr(cl, "region", "global").trim();
+                if (region.isEmpty()) region = "global";
 
                 if (serial.isEmpty()) {
                     notifyUiStatus("disconnected", "Waiting for printer setup");
+                    if (!previewForced) {
+                        detachForeground(true);
+                        cancelProgressNotif();
+                    }
                     if (uiListener == null && !previewForced) {
                         running = false;
-                        try { stopForeground(true); } catch (Exception ignored) {}
-                        cancelProgressNotif();
                         try { stopSelf(); } catch (Exception ignored) {}
                         break;
                     }
@@ -704,6 +721,15 @@ public class PrintProgressService extends Service {
                     mqttFailStreak = 0;
                 } else {
                     mqttFailStreak = Math.min(mqttFailStreak + 1, 5);
+                    boolean activeOrCool = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState)
+                            || "PAUSE".equals(gcodeState) || bedCooldownArmed;
+                    if (mqttFailStreak >= 2 && uiListener == null && !previewForced && !isBgWatchEnabled(this) && !activeOrCool) {
+                        running = false;
+                        detachForeground(true);
+                        cancelProgressNotif();
+                        try { stopSelf(); } catch (Exception ignored) {}
+                        break;
+                    }
                 }
             } catch (Exception ignored) {
                 mqttFailStreak = Math.min(mqttFailStreak + 1, 5);
@@ -868,14 +894,15 @@ public class PrintProgressService extends Service {
             if (pr.has("nozzle_temper")) { nozzleTemp = pr.optDouble("nozzle_temper", nozzleTemp); changed = true; }
             if (pr.has("bed_temper")) { bedTemp = pr.optDouble("bed_temper", bedTemp); changed = true; }
 
-            String rawState = pr.has("gcode_state") ? pr.optString("gcode_state", "").toUpperCase(Locale.ROOT) : "";
+            String rawState = pr.has("gcode_state") ? MqttHelper.optStr(pr, "gcode_state", "").toUpperCase(Locale.ROOT) : "";
             boolean isClearedFinish = plateCleared && ("FINISH".equals(rawState) || (rawState.isEmpty() && "IDLE".equals(gcodeState)));
             if (!isClearedFinish) {
                 if (pr.has("mc_percent")) { pct = pr.optInt("mc_percent", pct); changed = true; }
                 if (pr.has("mc_remaining_time")) { etaMin = pr.optInt("mc_remaining_time", etaMin); changed = true; }
                 if (pr.has("layer_num")) { layer = pr.optInt("layer_num", layer); changed = true; }
                 if (pr.optInt("total_layer_num", 0) > 0) { totLayers = pr.optInt("total_layer_num", totLayers); changed = true; }
-                if (!pr.optString("subtask_name", "").isEmpty()) { jobName = pr.optString("subtask_name"); changed = true; }
+                String subName = MqttHelper.optStr(pr, "subtask_name", "").trim();
+                if (!subName.isEmpty()) { jobName = subName; changed = true; }
             }
 
             if (pr.has("gcode_state")) {
@@ -1060,7 +1087,7 @@ public class PrintProgressService extends Service {
         if (!obj.isNull("ams_id") && !obj.isNull("slot_id")) {
             return "t:" + obj.optInt("ams_id", -1) + ":" + obj.optInt("slot_id", -1);
         }
-        String lbl = obj.optString("slot_label", "").trim().toUpperCase();
+        String lbl = MqttHelper.optStr(obj, "slot_label", "").trim().toUpperCase(Locale.ROOT);
         if (!lbl.isEmpty()) return "l:" + lbl;
         return "f:" + obj.optInt("filament", 0);
     }
@@ -1075,7 +1102,7 @@ public class PrintProgressService extends Service {
             }
             JSONObject sched = ccSched;
             if (sched == null || etaMin <= 0 || jobName.isEmpty()) return "";
-            if (!jobName.equals(sched.optString("job", ""))) return "";
+            if (!jobName.equals(MqttHelper.optStr(sched, "job", ""))) return "";
             org.json.JSONArray arr = sched.optJSONArray("schedule");
             if (arr == null || arr.length() == 0) return "";
             String prevKey = ccPhysicalTrayKey(sched.optJSONObject("start"));
@@ -1110,7 +1137,7 @@ public class PrintProgressService extends Service {
                 mins = (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);
             }
             String at = PrinterAppWidget.formatClock(now + mins * 60_000L, pl);
-            String target = next.optString("slot_label", "");
+            String target = MqttHelper.optStr(next, "slot_label", "").trim();
             if (target.isEmpty()) target = "F" + next.optInt("filament", 0);
             String in = mins < 1 ? (pl ? "teraz" : "now") : (mins < 60 ? mins + " min" : (mins / 60) + " h " + (mins % 60) + " min");
             return pl
@@ -1132,7 +1159,7 @@ public class PrintProgressService extends Service {
             }
             JSONObject sched = ccSched;
             if (sched == null || etaMin <= 0 || jobName.isEmpty()) return "";
-            if (!jobName.equals(sched.optString("job", ""))) return "";
+            if (!jobName.equals(MqttHelper.optStr(sched, "job", ""))) return "";
             org.json.JSONArray arr = sched.optJSONArray("schedule");
             if (arr == null || arr.length() == 0) return "";
             String prevKey = ccPhysicalTrayKey(sched.optJSONObject("start"));
@@ -1160,7 +1187,7 @@ public class PrintProgressService extends Service {
             int mins = slicerCur > 0
                 ? (int) Math.round(etaMin * (Math.max(0, slicerCur - next.optInt("remaining_min", 0)) / (double) slicerCur))
                 : (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);
-            String target = next.optString("slot_label", "");
+            String target = MqttHelper.optStr(next, "slot_label", "").trim();
             if (target.isEmpty()) target = "F" + next.optInt("filament", 0);
             String in = mins < 1 ? (pl ? "teraz" : "now") : (mins < 60 ? (mins + "m") : ((mins / 60) + "h" + (mins % 60) + "m"));
             return "🎨 →" + target + " " + in;

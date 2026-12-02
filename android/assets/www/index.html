@@ -1882,7 +1882,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.35",
+      getAppVersion: () => "8.3.36",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3543,30 +3543,52 @@
 
         const failedOps = [];
         const idMap = {};
+        const shopIdMap = {};
         const remapOpWithIdMap = (opObj) => {
-          if (!opObj || !Object.keys(idMap).length) return;
-          if (opObj.spool_id != null && idMap[String(opObj.spool_id)]) {
-            opObj.spool_id = Number(idMap[String(opObj.spool_id)]);
-          }
-          if (typeof opObj._path === "string" && opObj._path.includes("/api/spools/")) {
-            opObj._path = opObj._path.replace(/(\/api\/spools\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
-              return idMap[String(oldId)] ? `${pfx}${idMap[String(oldId)]}` : full;
-            });
-          }
-          for (const bk of ["_payload", "_body"]) {
-            const bVal = opObj[bk];
-            if (bVal && typeof bVal === "object") {
-              if (bVal.spool_id != null && idMap[String(bVal.spool_id)]) {
-                bVal.spool_id = Number(idMap[String(bVal.spool_id)]);
-              }
-            } else if (typeof bVal === "string" && bVal.trim().startsWith("{")) {
-              try {
-                const parsedB = JSON.parse(bVal);
-                if (parsedB && parsedB.spool_id != null && idMap[String(parsedB.spool_id)]) {
-                  parsedB.spool_id = Number(idMap[String(parsedB.spool_id)]);
-                  opObj[bk] = JSON.stringify(parsedB);
+          if (!opObj) return;
+          if (Object.keys(idMap).length) {
+            if (opObj.spool_id != null && idMap[String(opObj.spool_id)]) {
+              opObj.spool_id = Number(idMap[String(opObj.spool_id)]);
+            }
+            if (typeof opObj._path === "string" && opObj._path.includes("/api/spools/")) {
+              opObj._path = opObj._path.replace(/(\/api\/spools\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
+                return idMap[String(oldId)] ? `${pfx}${idMap[String(oldId)]}` : full;
+              });
+            }
+            for (const bk of ["_payload", "_body"]) {
+              const bVal = opObj[bk];
+              if (bVal && typeof bVal === "object") {
+                if (bVal.spool_id != null && idMap[String(bVal.spool_id)]) {
+                  bVal.spool_id = Number(idMap[String(bVal.spool_id)]);
                 }
-              } catch (_) {}
+                if (bVal.source_spool_id != null && idMap[String(bVal.source_spool_id)]) {
+                  bVal.source_spool_id = Number(idMap[String(bVal.source_spool_id)]);
+                }
+              } else if (typeof bVal === "string" && bVal.trim().startsWith("{")) {
+                try {
+                  const parsedB = JSON.parse(bVal);
+                  let changedB = false;
+                  if (parsedB && parsedB.spool_id != null && idMap[String(parsedB.spool_id)]) {
+                    parsedB.spool_id = Number(idMap[String(parsedB.spool_id)]);
+                    changedB = true;
+                  }
+                  if (parsedB && parsedB.source_spool_id != null && idMap[String(parsedB.source_spool_id)]) {
+                    parsedB.source_spool_id = Number(idMap[String(parsedB.source_spool_id)]);
+                    changedB = true;
+                  }
+                  if (changedB) opObj[bk] = JSON.stringify(parsedB);
+                } catch (_) {}
+              }
+            }
+          }
+          if (Object.keys(shopIdMap).length) {
+            if (opObj.shop_id != null && shopIdMap[String(opObj.shop_id)]) {
+              opObj.shop_id = Number(shopIdMap[String(opObj.shop_id)]);
+            }
+            if (typeof opObj._path === "string" && opObj._path.includes("/api/shopping-list/")) {
+              opObj._path = opObj._path.replace(/(\/api\/shopping-list\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
+                return shopIdMap[String(oldId)] ? `${pfx}${shopIdMap[String(oldId)]}` : full;
+              });
             }
           }
         };
@@ -3609,6 +3631,7 @@
                   (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
                   (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
                   (store.drying_logs || []).forEach(l => { if (l && Number(l.spool_id) === tmpId) l.spool_id = realId; });
+                  (store.shopping_items || []).forEach(si => { if (si && Number(si.source_spool_id) === tmpId) si.source_spool_id = realId; });
                   if (store.printer && Number(store.printer.mounted_spool_id) === tmpId) {
                     store.printer.mounted_spool_id = realId;
                   }
@@ -3648,6 +3671,13 @@
             }
             continue;
           }
+          // Skip unmapped negative shopping-list path if its shop_add failed
+          const mShopNeg = String(p).match(/\/api\/shopping-list\/(-\d+)\b/);
+          if (mShopNeg) {
+            cop._retries = Number(cop._retries || 0) + 1;
+            if (cop._retries <= 20) failedOps.push(cop);
+            continue;
+          }
           if (batchFailed) {
             cop._retries = Number(cop._retries || 0) + 1;
             if (cop._retries <= 20) failedOps.push(cop);
@@ -3673,9 +3703,12 @@
                   const oi = store.orders.find(x => Number(x.id) === Number(cop._temp_order_id));
                   if (oi) oi.id = realId;
                 }
-                if (cop._temp_shop_id != null && Array.isArray(store.shopping_items)) {
-                  const si = store.shopping_items.find(x => Number(x.id) === Number(cop._temp_shop_id));
-                  if (si) si.id = realId;
+                if (cop._temp_shop_id != null) {
+                  shopIdMap[String(cop._temp_shop_id)] = realId;
+                  if (Array.isArray(store.shopping_items)) {
+                    const si = store.shopping_items.find(x => Number(x.id) === Number(cop._temp_shop_id));
+                    if (si) { si.id = realId; si._pending = false; }
+                  }
                 }
               }
             } catch (_) {}
@@ -3687,7 +3720,7 @@
         // Preserve any new ops pushed while flush was in-flight, and remap temp IDs
         const newlyAdded = (store.pending_ops || []).filter(o => o.op_id && !queuedIds.has(o.op_id));
         const combined = [...failedOps, ...newlyAdded];
-        if (Object.keys(idMap).length) {
+        if (Object.keys(idMap).length || Object.keys(shopIdMap).length) {
           combined.forEach(op => remapOpWithIdMap(op));
         }
         store.pending_ops = combined;
@@ -3910,6 +3943,16 @@
             return cached ? { ...pr, slots: normalizePrinterSlots(cached) } : pr;
           })
         : store.printers_list;
+      const spoolOpKinds = new Set(["spool_create", "spool_update", "spool_refill", "spool_restore", "spool_delete", "weigh"]);
+      const hasPendingSpoolOps = !opts.fromRestore && prevPendingOps.some(op => op && spoolOpKinds.has(String(op.kind || "")));
+      const hasPendingSpoolDel = !opts.fromRestore && prevPendingOps.some(op => op && op.kind === "spool_delete");
+      const mergedSpools = (!hasPendingSpoolOps && Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length)) ? bundle.spools : prevSpools;
+      const mergedArchSpools = (!hasPendingSpoolOps && Array.isArray(bundle.archived_spools) && (opts.fromPc || opts.fromRestore || bundle.archived_spools.length)) ? bundle.archived_spools : (Array.isArray(store.archived_spools) ? store.archived_spools : []);
+      const activeCloudIds = new Set(mergedSpools.map(s => Number(s?.cloud_spool_id || 0)).filter(Boolean));
+      const incomingDelCloudIds = Array.isArray(bundle.deleted_cloud_spool_ids) ? bundle.deleted_cloud_spool_ids.map(Number).filter(Boolean) : [];
+      const mergedDelCloudIds = (opts.fromPc || opts.fromRestore) && !hasPendingSpoolDel
+        ? Array.from(new Set(incomingDelCloudIds)).filter(id => !activeCloudIds.has(id))
+        : Array.from(new Set([...prevDeletedCloudIds, ...incomingDelCloudIds].map(Number).filter(Boolean))).filter(id => !activeCloudIds.has(id));
       store = {
         ...store,
         ...bundle,
@@ -3920,9 +3963,9 @@
         cloud: mergedCloud,
         printer: mergedPrinter,
         paired_gemini_api_key: String(bundle.paired_gemini_api_key || prevPairedGemini || "").trim(),
-        deleted_cloud_spool_ids: Array.from(new Set([...prevDeletedCloudIds, ...(Array.isArray(bundle.deleted_cloud_spool_ids) ? bundle.deleted_cloud_spool_ids : [])].map(Number).filter(Boolean))),
-        spools: (Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length)) ? bundle.spools : prevSpools,
-        archived_spools: (Array.isArray(bundle.archived_spools) && (opts.fromPc || opts.fromRestore || bundle.archived_spools.length)) ? bundle.archived_spools : (Array.isArray(store.archived_spools) ? store.archived_spools : []),
+        deleted_cloud_spool_ids: mergedDelCloudIds,
+        spools: mergedSpools,
+        archived_spools: mergedArchSpools,
         prints: mergedPrints,
         orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
         queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
@@ -6622,9 +6665,9 @@
     }
 
     function mobShopSplit(it) {
-      const qty = Math.max(1, Math.min(99, Number(it?.qty || 1)));
+      const qty = Math.max(1, Math.min(99, Math.round(Number(it?.qty || 1))));
       const refillQty = (it?.refill_qty !== undefined && it?.refill_qty !== null)
-        ? Math.max(0, Math.min(qty, Number(it.refill_qty) || 0))
+        ? Math.max(0, Math.min(qty, Math.round(Number(it.refill_qty) || 0)))
         : (it?.is_refill ? qty : 0);
       const spoolQty = Math.max(0, qty - refillQty);
       return { qty, refillQty, spoolQty };
@@ -6646,8 +6689,8 @@
       const cur = mobShopSplit(it);
       let nextRefill = cur.refillQty;
       let nextSpool = cur.spoolQty;
-      if (field === "refill") nextRefill = Math.max(0, Math.min(99, nextRefill + Number(delta || 0)));
-      else if (field === "spool") nextSpool = Math.max(0, Math.min(99, nextSpool + Number(delta || 0)));
+      if (field === "refill") nextRefill = Math.max(0, Math.min(99, nextRefill + Math.round(Number(delta || 0))));
+      else if (field === "spool") nextSpool = Math.max(0, Math.min(99, nextSpool + Math.round(Number(delta || 0))));
       if (nextRefill + nextSpool <= 0 || nextRefill + nextSpool > 99) return;
       const nextQty = nextRefill + nextSpool;
       await mobShopPatch(numId, {
@@ -6681,7 +6724,7 @@
         same.refill_qty = newRefill;
         same.spool_qty = newSpool;
         same.is_refill = newRefill > 0 && newSpool === 0;
-        if (Number(same.id) < 0) {
+        if (Number(same.id) < 0 && !_flushPendingOpsPromise) {
           tempId = Number(same.id);
           const pendingOp = (store.pending_ops || []).find(op => op && op.kind === "shop_add" && Number(op._temp_shop_id) === tempId && op._payload && typeof op._payload === "object");
           if (pendingOp) {
@@ -6692,6 +6735,8 @@
             persist();
             renderMobMyShopping();
             vibrateIfEnabled();
+            const flushed = await flushPendingOpsToPc(true);
+            if (flushed) await mobShopRefresh(true);
             return;
           }
         }
@@ -6719,12 +6764,12 @@
       vibrateIfEnabled();
     }
 
-    function mobShopAddFromSpool(spoolId, qty = 1) {
+    function mobShopAddFromSpool(spoolId, qty = 1, forceRefill = null) {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId))
         || (store.archived_spools || []).find(s => Number(s.id) === Number(spoolId));
       if (!sp) return;
       const safeQty = Math.max(1, Math.min(99, Math.round(Number(qty) || 1)));
-      const isRef = Boolean(sp.is_refill);
+      const isRef = (forceRefill === null || forceRefill === undefined) ? Boolean(sp.is_refill) : Boolean(forceRefill);
       mobShopAdd({
         brand: sp.brand || "Bambu Lab", material: sp.material || "PLA", subtype: sp.subtype || "", color_name: sp.color_name || "",
         color_hex: sp.color_hex || sp.hex || "#FFFFFF",
@@ -6734,25 +6779,56 @@
         spool_qty: isRef ? 0 : safeQty,
         label_weight: Number(sp.label_weight) || 1000, source_spool_id: Number(sp.id)
       });
-      Bridge.notifyUser && Bridge.notifyUser(isMobPl() ? "🛒 Dodano do listy" : "🛒 Added to list", `${safeQty}× ${sp.material} ${sp.subtype || ""} ${sp.color_name || ""}`);
+      const pl = isMobPl();
+      Bridge.notifyUser && Bridge.notifyUser(
+        pl ? "🛒 Dodano do listy" : "🛒 Added to list",
+        `${safeQty}× ${sp.material} ${sp.subtype || ""} ${sp.color_name || ""} (${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")})`
+      );
     }
 
     async function mobSetRefill(spoolId, val) {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
       if (!sp) return;
+      const idNum = Number(sp.id);
       const isRef = Boolean(val);
       sp.is_refill = isRef;
-      persist();
       const smChk = document.getElementById("sm-is-refill");
-      if (smChk && typeof activeSpoolModalId !== "undefined" && Number(activeSpoolModalId) === Number(sp.id)) {
+      if (smChk && typeof activeSpoolModalId !== "undefined" && Number(activeSpoolModalId) === idNum) {
         smChk.checked = isRef;
       }
+      if (idNum < 0) {
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        const createOp = !_flushPendingOpsPromise
+          ? store.pending_ops.find(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === idNum)
+          : null;
+        if (createOp) {
+          if (createOp.spool_data && typeof createOp.spool_data === "object") createOp.spool_data.is_refill = isRef;
+          if (createOp._payload && typeof createOp._payload === "object") createOp._payload.is_refill = isRef;
+          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "spool_refill" && Number(op.spool_id) === idNum));
+          createOp._ts = Date.now();
+        } else {
+          // Flush is in-flight (or legacy temp spool): push synchronously so flushPendingOpsToPc remaps idNum -> realId via idMap
+          store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
+            kind: "spool_refill",
+            spool_id: idNum,
+            is_refill: isRef,
+            _ts: Date.now()
+          });
+        }
+        persist();
+        renderSpoolsInventory();
+        vibrateIfEnabled();
+        return;
+      }
+      persist();
       renderSpoolsInventory();
       vibrateIfEnabled();
       await queueOrPushOp(
-        { kind: "spool_refill", spool_id: Number(sp.id), is_refill: isRef },
+        { kind: "spool_refill", spool_id: idNum, is_refill: isRef },
         "PATCH",
-        `/api/spools/${encodeURIComponent(sp.id)}`,
+        `/api/spools/${encodeURIComponent(idNum)}`,
         { is_refill: isRef }
       );
     }
@@ -6768,10 +6844,20 @@
       if (!store.spools.some(s => Number(s.id) === idNum)) {
         store.spools.unshift(sp);
       }
+      const cloudId = sp.cloud_spool_id ? Number(sp.cloud_spool_id) : 0;
+      if (cloudId > 0 && Array.isArray(store.deleted_cloud_spool_ids)) {
+        store.deleted_cloud_spool_ids = store.deleted_cloud_spool_ids.filter(cid => Number(cid) !== cloudId);
+      }
+      let cancelledPendingDelete = false;
+      if (!_flushPendingOpsPromise && Array.isArray(store.pending_ops)) {
+        const beforeLen = store.pending_ops.length;
+        store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "spool_delete" && Number(op.spool_id) === idNum));
+        cancelledPendingDelete = store.pending_ops.length !== beforeLen;
+      }
       persist();
       vibrateIfEnabled();
       renderSpoolsInventory();
-      if (idNum > 0) {
+      if (idNum > 0 && !cancelledPendingDelete) {
         await queueOrPushOp(
           { kind: "spool_restore", spool_id: idNum },
           "PATCH",
@@ -6791,27 +6877,49 @@
       const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
       if (!it) return;
       Object.assign(it, patch);
-      if (numId < 0 && Array.isArray(store.pending_ops)) {
-        // Keep the queued offline POST payload in sync with local qty/refill/note edits!
-        for (const op of store.pending_ops) {
-          if (op && op.kind === "shop_add" && Number(op._temp_shop_id) === numId && op._payload && typeof op._payload === "object") {
-            Object.assign(op._payload, patch);
+      if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+      if (numId < 0) {
+        if (!_flushPendingOpsPromise) {
+          const addOp = store.pending_ops.find(op => op && op.kind === "shop_add" && Number(op._temp_shop_id) === numId && op._payload && typeof op._payload === "object");
+          if (addOp) {
+            Object.assign(addOp._payload, patch);
+            persist();
+            renderMobMyShopping();
+            const flushed = await flushPendingOpsToPc(true);
+            if (flushed) await mobShopRefresh(true);
+            return;
           }
         }
+        // Flush is in-flight: queue a follow-up shop_patch synchronously so shopIdMap remaps numId -> realId
+        store.pending_ops.push({
+          op_id: makeMobOpId(),
+          ts: new Date().toISOString(),
+          kind: "shop_patch",
+          shop_id: numId,
+          _method: "PATCH",
+          _path: `/api/shopping-list/${numId}`,
+          _payload: { ...patch },
+          _ts: Date.now()
+        });
         persist();
         renderMobMyShopping();
         return;
       }
       persist();
       renderMobMyShopping();
-      // Coalesce if an offline shop_patch for this exact item is already queued
-      const existingPatch = (store.pending_ops || []).find(op => op && op.kind === "shop_patch" && Number(op.shop_id) === numId && op._payload && typeof op._payload === "object");
-      if (existingPatch) {
-        Object.assign(existingPatch._payload, patch);
-        persist();
-        const flushed = await flushPendingOpsToPc(true);
-        if (flushed) await mobShopRefresh(true);
-        return;
+      // Coalesce ONLY when flush is idle, moving coalesced patch to the tail so it never runs before a later shop_add!
+      if (!_flushPendingOpsPromise) {
+        const existingIdx = store.pending_ops.findIndex(op => op && op.kind === "shop_patch" && Number(op.shop_id) === numId && op._payload && typeof op._payload === "object");
+        if (existingIdx >= 0) {
+          const [existingPatch] = store.pending_ops.splice(existingIdx, 1);
+          Object.assign(existingPatch._payload, patch);
+          existingPatch._ts = Date.now();
+          store.pending_ops.push(existingPatch);
+          persist();
+          const flushed = await flushPendingOpsToPc(true);
+          if (flushed) await mobShopRefresh(true);
+          return;
+        }
       }
       const r = await queueOrPushOp({ kind: "shop_patch", shop_id: numId }, "PATCH", `/api/shopping-list/${numId}`, { ...patch });
       if (r && r.ok) await mobShopRefresh(true);
@@ -6819,14 +6927,24 @@
 
     async function mobShopDelete(id) {
       const numId = Number(id);
+      const removed = (store.shopping_items || []).find(x => Number(x.id) === numId) || null;
+      const removedKey = removed ? [removed.brand, removed.material, removed.subtype, removed.color_name].join("|").toLowerCase() : "";
       store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== numId);
       if (Array.isArray(store.pending_ops)) {
         if (numId < 0) {
-          // Cancel unsynced offline add so the deleted item does not resurrect on reconnect!
-          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "shop_add" && Number(op._temp_shop_id) === numId));
+          // Cancel unsynced offline add & any follow-up patches so the deleted item does not resurrect on reconnect!
+          store.pending_ops = store.pending_ops.filter(op => !(op && ((op.kind === "shop_add" && Number(op._temp_shop_id) === numId) || (op.kind === "shop_patch" && Number(op.shop_id) === numId))));
         } else {
-          // Drop any superseded queued patches for the item being deleted
-          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "shop_patch" && Number(op.shop_id) === numId));
+          // Drop any superseded queued patches AND pending shop_add ops matching this deleted filament
+          store.pending_ops = store.pending_ops.filter(op => {
+            if (!op) return false;
+            if (op.kind === "shop_patch" && Number(op.shop_id) === numId) return false;
+            if (removedKey && op.kind === "shop_add" && op._payload && typeof op._payload === "object") {
+              const opKey = [op._payload.brand, op._payload.material, op._payload.subtype, op._payload.color_name].join("|").toLowerCase();
+              if (opKey === removedKey) return false;
+            }
+            return true;
+          });
         }
       }
       persist();
@@ -6834,97 +6952,116 @@
       if (numId > 0) await queueOrPushOp({ kind: "shop_del", shop_id: numId }, "DELETE", `/api/shopping-list/${numId}`, null);
     }
 
+    const _mobShopBoughtBusy = new Set();
+
     async function mobShopBought(id) {
       const pl = isMobPl();
       const numId = Number(id);
+      if (_mobShopBoughtBusy.has(numId)) return;
       const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
       if (!it) return;
-      const { qty, refillQty, spoolQty } = mobShopSplit(it);
-      const splitTxt = mobShopSplitText(it, pl);
+      let curItem = it;
+      let split = mobShopSplit(curItem);
+      const splitTxt = mobShopSplitText(curItem, pl);
       const toStock = confirm(pl
-        ? `Kupione: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name} (${splitTxt}).\n\nOK = dodaj do magazynu (${splitTxt})\nAnuluj = tylko odhacz`
-        : `Bought: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name} (${splitTxt}).\n\nOK = add to inventory (${splitTxt})\nCancel = just tick it off`);
-      if (toStock) {
-        let handledByPc = false;
-        let targetId = numId;
-        if (targetId < 0) {
-          // Try flushing right away in case the user is back on Wi-Fi!
-          await mobShopRefresh(true);
-          const refreshed = (store.shopping_items || []).find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase() && Number(x.id) > 0);
-          if (refreshed) targetId = Number(refreshed.id);
-        }
-        if (targetId > 0) {
-          const r = await callPcIfReachable("POST", `/api/shopping-list/${targetId}/to-stock`, {}, { force: true });
-          if (r && r.ok) {
-            handledByPc = true;
-            store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== targetId);
-            persist();
-            try { await pullSilentBundleFromPc(true); } catch (_) {}
+        ? `Kupione: ${split.qty}× ${curItem.material} ${curItem.subtype || ""} ${curItem.color_name} (${splitTxt}).\n\nOK = dodaj do magazynu (${splitTxt})\nAnuluj = tylko odhacz`
+        : `Bought: ${split.qty}× ${curItem.material} ${curItem.subtype || ""} ${curItem.color_name} (${splitTxt}).\n\nOK = add to inventory (${splitTxt})\nCancel = just tick it off`);
+      _mobShopBoughtBusy.add(numId);
+      try {
+        if (toStock) {
+          let handledByPc = false;
+          let targetId = numId;
+          const hasPendingShop = (store.pending_ops || []).some(op => op && String(op.kind || "").startsWith("shop_"));
+          if (targetId < 0 || hasPendingShop) {
+            // Flush offline edits/adds first so PC converts the latest qty/split!
+            await mobShopRefresh(true);
+            const itemKey = [curItem.brand, curItem.material, curItem.subtype, curItem.color_name].join("|").toLowerCase();
+            const refreshed = (store.shopping_items || []).find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === itemKey && Number(x.id) > 0);
+            if (refreshed) {
+              targetId = Number(refreshed.id);
+              curItem = refreshed;
+              split = mobShopSplit(refreshed);
+            }
           }
-        }
-        if (!handledByPc) {
-          // Full offline support: create spoolQty with-spool + refillQty refill spools + queue Hard-ID idempotent spool_create ops!
-          if (!Array.isArray(store.spools)) store.spools = [];
-          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-          const srcSpool = it.source_spool_id ? store.spools.find(s => Number(s.id) === Number(it.source_spool_id)) : null;
-          const lw = Math.max(50, Number(it.label_weight) || 1000);
-          const coreW = Number(srcSpool?.core_weight ?? 250);
-          const costKg = srcSpool?.cost_per_kg ?? null;
-          const hex = String(it.hex || it.color_hex || "#FFFFFF").toUpperCase();
-          const flagsToCreate = [
-            ...Array(spoolQty).fill(false),
-            ...Array(refillQty).fill(true)
-          ];
-          for (const isRefFlag of flagsToCreate) {
-            const localId = _nextMobTempId();
-            const clientUuid = makeMobOpId();
-            const spoolPayload = {
-              brand: it.brand || "Bambu Lab",
-              material: it.material || "PLA",
-              subtype: it.subtype || "",
-              color_name: it.color_name || "",
-              color_hex: hex,
-              label_weight: lw,
-              remaining_grams: lw,
-              core_weight: coreW,
-              cost_per_kg: costKg,
-              is_refill: Boolean(isRefFlag),
-              notes: it.note || "",
-              client_uuid: clientUuid
-            };
-            store.spools.push({
-              id: localId,
-              archived: false,
-              hex,
-              remaining_g: lw,
-              weight_used: 0,
-              ...spoolPayload
-            });
-            store.pending_ops.push({
-              op_id: makeMobOpId(),
-              ts: new Date().toISOString(),
-              kind: "spool_create",
-              spool_id: localId,
-              client_temp_id: localId,
-              client_uuid: clientUuid,
-              spool_data: spoolPayload,
-              _method: "POST",
-              _path: "/api/spools",
-              _payload: spoolPayload,
-              _ts: Date.now()
-            });
+          if (targetId > 0) {
+            const r = await callPcIfReachable("POST", `/api/shopping-list/${targetId}/to-stock`, {}, { force: true });
+            if (r && r.ok) {
+              handledByPc = true;
+              store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== targetId);
+              persist();
+              try { await pullSilentBundleFromPc(true); } catch (_) {}
+            }
           }
-          await mobShopDelete(targetId);
-          Bridge.notifyUser && Bridge.notifyUser(
-            pl ? "📦 Dodano do magazynu (offline)" : "📦 Added to inventory (offline)",
-            pl ? `${splitTxt} — ${it.material} ${it.color_name} (zsynchronizuje się z PC).` : `${splitTxt} — ${it.material} ${it.color_name} (will sync to PC).`
-          );
+          if (!handledByPc) {
+            // Full offline support: create spoolQty with-spool + refillQty refill spools + queue Hard-ID idempotent spool_create ops!
+            if (!Array.isArray(store.spools)) store.spools = [];
+            if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+            const srcSpool = curItem.source_spool_id
+              ? (store.spools.find(s => Number(s.id) === Number(curItem.source_spool_id))
+                || (store.archived_spools || []).find(s => Number(s.id) === Number(curItem.source_spool_id)))
+              : null;
+            const lw = Math.max(50, Number(curItem.label_weight) || 1000);
+            const coreW = Number(srcSpool?.core_weight ?? 250);
+            const costKg = srcSpool?.cost_per_kg ?? null;
+            const hex = String(curItem.hex || curItem.color_hex || "#FFFFFF").toUpperCase();
+            const flagsToCreate = [
+              ...Array(split.spoolQty).fill(false),
+              ...Array(split.refillQty).fill(true)
+            ];
+            for (const isRefFlag of flagsToCreate) {
+              const localId = _nextMobTempId();
+              const clientUuid = makeMobOpId();
+              const spoolPayload = {
+                brand: curItem.brand || "Bambu Lab",
+                material: curItem.material || "PLA",
+                subtype: curItem.subtype || "",
+                color_name: curItem.color_name || "",
+                color_hex: hex,
+                label_weight: lw,
+                remaining_grams: lw,
+                core_weight: coreW,
+                cost_per_kg: costKg,
+                is_refill: Boolean(isRefFlag),
+                notes: curItem.note || "",
+                client_uuid: clientUuid
+              };
+              store.spools.push({
+                id: localId,
+                archived: false,
+                hex,
+                remaining_g: lw,
+                weight_used: 0,
+                ...spoolPayload
+              });
+              store.pending_ops.push({
+                op_id: makeMobOpId(),
+                ts: new Date().toISOString(),
+                kind: "spool_create",
+                spool_id: localId,
+                client_temp_id: localId,
+                client_uuid: clientUuid,
+                spool_data: spoolPayload,
+                _method: "POST",
+                _path: "/api/spools",
+                _payload: spoolPayload,
+                _ts: Date.now()
+              });
+            }
+            const offlineSplitTxt = mobShopSplitText(curItem, pl);
+            await mobShopDelete(targetId);
+            Bridge.notifyUser && Bridge.notifyUser(
+              pl ? "📦 Dodano do magazynu (offline)" : "📦 Added to inventory (offline)",
+              pl ? `${offlineSplitTxt} — ${curItem.material} ${curItem.color_name} (zsynchronizuje się z PC).` : `${offlineSplitTxt} — ${curItem.material} ${curItem.color_name} (will sync to PC).`
+            );
+          }
+        } else {
+          await mobShopPatch(numId, { bought: true });
         }
-      } else {
-        await mobShopPatch(numId, { bought: true });
+        renderSpoolsInventory();
+        renderMobMyShopping();
+      } finally {
+        _mobShopBoughtBusy.delete(numId);
       }
-      renderSpoolsInventory();
-      renderMobMyShopping();
     }
 
     async function mobShopLoadCatalog() {
@@ -6944,8 +7081,8 @@
 
     function mobShopUpdateCatalogTotal() {
       const pl = isMobPl();
-      const sq = Math.max(0, Math.min(99, Number(document.getElementById("ms-spool-qty")?.value) || 0));
-      const rq = Math.max(0, Math.min(99, Number(document.getElementById("ms-refill-qty")?.value) || 0));
+      const sq = Math.max(0, Math.min(99, Math.floor(Number(document.getElementById("ms-spool-qty")?.value) || 0)));
+      const rq = Math.max(0, Math.min(99, Math.floor(Number(document.getElementById("ms-refill-qty")?.value) || 0)));
       const el = document.getElementById("ms-add-total-lbl");
       if (el) el.textContent = pl ? `Razem: ${sq + rq}×` : `Total: ${sq + rq}×`;
     }
@@ -7061,8 +7198,8 @@
       const mat = document.getElementById("ms-mat").value || "";
       const o = document.getElementById("ms-color").selectedOptions[0];
       if (!mat || !o) return;
-      const spoolQty = Math.max(0, Math.min(99, Number(document.getElementById("ms-spool-qty")?.value) || 0));
-      const refillQty = Math.max(0, Math.min(99, Number(document.getElementById("ms-refill-qty")?.value) || 0));
+      const spoolQty = Math.max(0, Math.min(99, Math.floor(Number(document.getElementById("ms-spool-qty")?.value) || 0)));
+      const refillQty = Math.max(0, Math.min(99, Math.floor(Number(document.getElementById("ms-refill-qty")?.value) || 0)));
       const totalQty = spoolQty + refillQty;
       if (totalQty <= 0) {
         alert(pl ? "Podaj ilość (ze szpulą lub refill)." : "Enter a quantity (with spool or refill).");
@@ -7326,11 +7463,78 @@
       renderAmsSlotsSection();
     }
 
+    function renderMobShopWarehouseRows() {
+      const box = document.getElementById("mob-shop-warehouse-list");
+      if (!box) return;
+      const pl = isMobPl();
+      const q = String(document.getElementById("mob-shop-wh-search")?.value || "").trim().toLowerCase();
+      const activeStock = (store.spools || []).filter(s => !s.archived);
+      const openItems = (store.shopping_items || []).filter(x => !x.bought);
+      const onListMap = new Map();
+      openItems.forEach(it => {
+        const k = [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase();
+        onListMap.set(k, mobShopSplit(it));
+      });
+      const grouped = new Map();
+      activeStock.forEach(sp => {
+        const k = [sp.brand, sp.material, sp.subtype, sp.color_name].join("|").toLowerCase();
+        const g = grouped.get(k) || { key: k, rep: sp, remG: 0, count: 0, refillCount: 0, spoolCount: 0 };
+        const rem = Math.max(0, sp.remaining_g !== undefined && sp.remaining_g !== null ? Number(sp.remaining_g) : Number(sp.label_weight || 1000) - Number(sp.weight_used || 0));
+        g.remG += rem;
+        g.count += 1;
+        if (sp.is_refill) g.refillCount += 1;
+        else g.spoolCount += 1;
+        grouped.set(k, g);
+      });
+      const rows = [...grouped.values()]
+        .filter(g => {
+          if (!q) return true;
+          const hay = `${g.rep.brand || ""} ${g.rep.material || ""} ${g.rep.subtype || ""} ${g.rep.color_name || ""}`.toLowerCase();
+          return hay.includes(q);
+        })
+        .sort((a, b) => a.remG - b.remG);
+      if (!rows.length) {
+        box.innerHTML = `<div class="muted" style="padding:4px 0">${
+          activeStock.length
+            ? (pl ? "Brak pasujących filamentów w magazynie." : "No matching filaments in warehouse.")
+            : (pl ? "Magazyn filamentów jest pusty." : "Filament warehouse is empty.")
+        }</div>`;
+        return;
+      }
+      const dot = (h) => `<span class="mob-color-dot${mobColorRingCls(h)}" style="background:${escM(h || "#888")}"></span>`;
+      box.innerHTML = rows.map(g => {
+        const sp = g.rep;
+        const onList = onListMap.get(g.key);
+        const onListBadge = onList
+          ? ` <span class="badge ok">🛒 ${onList.qty}× (${onList.spoolQty}🧵+${onList.refillQty}♻️)</span>`
+          : "";
+        return `
+          <div style="padding:6px 0;border-top:1px solid var(--border)">
+            <div class="row" style="gap:6px;justify-content:flex-start;align-items:center">
+              ${dot(sp.color_hex || sp.hex)}
+              <div style="flex:1;min-width:0">
+                <strong style="font-size:0.77rem;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(`${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} — ${sp.color_name || ""}`.replace(/\s+/g, " "))}</strong>
+                <div class="muted" style="font-size:0.7rem">${Math.round(g.remG)} g (${g.count}×: 🧵 ${g.spoolCount} / ♻️ ${g.refillCount})${onListBadge}</div>
+              </div>
+            </div>
+            <div class="row" style="gap:5px;margin-top:4px;justify-content:flex-end;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" style="font-size:0.71rem" onclick="mobShopAddFromSpool(${Number(sp.id)}, 1, false)">+1 🧵 ${pl ? "Szpula" : "Spool"}</button>
+              <button type="button" class="btn btn-sm" style="font-size:0.71rem" onclick="mobShopAddFromSpool(${Number(sp.id)}, 1, true)">+1 ♻️ Refill</button>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
     function renderMobMyShopping() {
       updateMobShoppingSubBadge();
       const card = document.getElementById("mob-my-shopping");
       if (!card) return;
       const pl = isMobPl();
+      const prevWhDet = card.querySelector("details.mob-shop-wh");
+      const keepWhOpen = prevWhDet ? prevWhDet.open : true;
+      const keepWhQuery = String(document.getElementById("mob-shop-wh-search")?.value || "");
+      const prevCatDet = card.querySelector("details.mob-shop-cat-det");
+      const keepCatOpen = Boolean(prevCatDet && prevCatDet.open);
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
       const open = items.filter(x => !x.bought);
       const done = items.filter(x => x.bought);
@@ -7340,6 +7544,7 @@
       const activeStock = (store.spools || []).filter(s => !s.archived);
       const stockRefills = activeStock.filter(s => Boolean(s.is_refill)).length;
       const stockWithSpool = activeStock.length - stockRefills;
+      const archReusable = (Array.isArray(store.archived_spools) ? store.archived_spools : []).filter(s => !s.is_refill).length;
       const onList = new Set(open.map(x => [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase()));
       const lowThr = Math.max(250, Number(store.settings?.low_spool_threshold_g ?? 150));
       const groups = {};
@@ -7390,8 +7595,8 @@
         </div>`;
       };
       const stockSummaryLine = pl
-        ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill`
-        : `Warehouse: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill`;
+        ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill${archReusable > 0 ? ` • 📦 ${archReusable} pustych z archiwum` : ""}`
+        : `Warehouse: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill${archReusable > 0 ? ` • 📦 ${archReusable} archived reusable` : ""}`;
       const openSummaryLine = open.length
         ? (pl
             ? `Do kupienia: <strong>${rolls}×</strong> — 🧵 ${totalWithSpool} ze szpulą • ♻️ ${totalRefills} refill`
@@ -7403,10 +7608,23 @@
           ${open.length ? `<button class="btn btn-sm" onclick="mobShopShare()">📤 ${pl ? "Udostępnij" : "Share"}</button>` : ""}</div>
         ${openSummaryLine ? `<div class="muted" style="margin-top:4px;font-size:0.75rem">${openSummaryLine}</div>` : ""}
         <div class="muted" style="margin-top:2px;font-size:0.72rem">${stockSummaryLine}</div>
-        ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:6px">${pl ? "Pusta. Dodaj ze szpuli (🛒 na karcie szpuli), z podpowiedzi albo z katalogu." : "Empty. Add from a spool (🛒 on spool card), a suggestion or the catalog."}</div>`}
+        ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:6px">${pl ? "Pusta. Dodaj z magazynu poniżej, z podpowiedzi albo z katalogu kolorów." : "Empty. Add from your warehouse below, a suggestion or the colour catalog."}</div>`}
         ${sugg.length ? `<div class="muted" style="margin:8px 0 3px">💡 ${pl ? "Kończą się:" : "Running low:"}</div><div class="chips">${sugg.map(([k, g]) => `<button class="btn btn-sm" onclick="mobShopAddFromSpool(${Number(g.sp.id)})">${dot(g.sp.color_hex || g.sp.hex)} ➕ ${escM(`${g.sp.material} ${g.sp.subtype || ""} ${g.sp.color_name || ""}`.replace(/\s+/g, " "))} (${Math.round(g.rem)} g)</button>`).join("")}</div>` : ""}
-        <details class="adv-details" style="margin-top:8px" ontoggle="if(this.open) mobShopOpenCatalog()"><summary>➕ ${pl ? "Dodaj z katalogu kolorów (ile ze szpulą i ile refill)" : "Add from colour catalog (with spool & refill split)"}</summary><div id="mob-shop-cat" style="margin-top:6px"></div></details>
+        <details class="adv-details mob-shop-wh" style="margin-top:8px"${keepWhOpen ? " open" : ""}>
+          <summary>📦 ${pl ? `Magazyn filamentów (${activeStock.length} szpul — sprawdź i dodaj)` : `Filament warehouse (${activeStock.length} spools — check & quick-add)`}</summary>
+          <div style="margin-top:6px">
+            <input id="mob-shop-wh-search" type="search" class="inp" style="margin:0 0 6px" placeholder="${pl ? "Szukaj w magazynie (kolor, materiał)…" : "Search warehouse (color, material)…"}" oninput="renderMobShopWarehouseRows()" />
+            <div id="mob-shop-warehouse-list" style="max-height:260px;overflow-y:auto"></div>
+          </div>
+        </details>
+        <details class="adv-details mob-shop-cat-det" style="margin-top:8px"${keepCatOpen ? " open" : ""} ontoggle="if(this.open) mobShopOpenCatalog()"><summary>➕ ${pl ? "Dodaj z katalogu kolorów (ile ze szpulą i ile refill)" : "Add from colour catalog (with spool & refill split)"}</summary><div id="mob-shop-cat" style="margin-top:6px"></div></details>
         ${done.length ? `<details class="adv-details" style="margin-top:6px"><summary>✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary>${done.map(row).join("")}</details>` : ""}`;
+      if (keepWhQuery) {
+        const whInp = document.getElementById("mob-shop-wh-search");
+        if (whInp) whInp.value = keepWhQuery;
+      }
+      renderMobShopWarehouseRows();
+      if (keepCatOpen) mobShopOpenCatalog();
     }
 
     function setSpoolFilter(f) {
@@ -7745,6 +7963,16 @@
       if (catSum) catSum.textContent = isMobPl() ? "🎨 Katalog kolorów (Bambu Lab i inne)" : "🎨 Color catalog (Bambu Lab & others)";
       const catDet = document.getElementById("se-cat-details");
       if (catDet) catDet.open = false;
+      const presetSel = document.getElementById("se-brand-preset");
+      if (presetSel) {
+        const bLow = String(sp?.brand || "Bambu Lab").toLowerCase();
+        if (sp && sp.is_refill && bLow.includes("bambu")) presetSel.value = "Bambu Refill|250";
+        else if (!sp || bLow.includes("bambu")) presetSel.value = "Bambu Lab|250";
+        else {
+          const hitOpt = Array.from(presetSel.options).find(o => o.value.toLowerCase().startsWith(bLow + "|"));
+          presetSel.value = hitOpt ? hitOpt.value : "custom|200";
+        }
+      }
       document.getElementById("se-brand").value = sp ? (sp.brand || "Bambu Lab") : "Bambu Lab";
       const matSel = document.getElementById("se-mat");
       const rawMat = sp ? String(sp.material || "PLA").trim().toUpperCase() : "PLA";
@@ -7812,7 +8040,9 @@
       const labelW = Math.max(50, Number(document.getElementById("se-label-w").value || 1000));
       const remW = Number(Math.max(0, Math.min(labelW, Number(document.getElementById("se-rem-w").value || 0))).toFixed(2));
       const weightUsed = Number(Math.max(0, labelW - remW).toFixed(2));
-      const coreW = Math.max(0, Number(document.getElementById("se-tare-w").value ?? 250));
+      const rawTare = String(document.getElementById("se-tare-w").value ?? "").trim();
+      const parsedTare = Number(rawTare);
+      const coreW = rawTare === "" || !Number.isFinite(parsedTare) ? 250 : Math.max(0, parsedTare);
       const costKg = Math.max(1, Number(document.getElementById("se-cost-kg").value || 65));
       const isRefill = Boolean(document.getElementById("se-is-refill")?.checked);
       const parseOptCal = (id, isInt) => {
@@ -7874,6 +8104,7 @@
             if (createOp) {
               createOp.spool_data = { ...(createOp.spool_data || {}), ...data };
               createOp._payload = { ...(createOp._payload || {}), ...data };
+              store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "spool_refill" && Number(op.spool_id) === editNum));
               createOp._ts = Date.now();
             } else if (_flushPendingOpsPromise) {
               // Flush is currently running and may resolve editNum -> real PC id via idMap; queue a follow-up update
@@ -8017,19 +8248,29 @@
         }
       });
       if (Number.isFinite(editNum) && editNum < 0) {
-        if (Array.isArray(store.pending_ops)) {
-          store.pending_ops = store.pending_ops.filter(op => op && Number(op.spool_id ?? op.client_temp_id) !== editNum);
-        }
-        if (deletedCloudId) {
-          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        if (_flushPendingOpsPromise) {
+          // Flush may already be creating editNum on PC; queue spool_delete so idMap remaps editNum -> realId!
           store.pending_ops.push({
             op_id: makeMobOpId(),
             ts: new Date().toISOString(),
             kind: "spool_delete",
-            spool_id: null,
+            spool_id: editNum,
             cloud_spool_id: deletedCloudId,
             _ts: Date.now()
           });
+        } else {
+          store.pending_ops = store.pending_ops.filter(op => op && Number(op.spool_id ?? op.client_temp_id) !== editNum);
+          if (deletedCloudId) {
+            store.pending_ops.push({
+              op_id: makeMobOpId(),
+              ts: new Date().toISOString(),
+              kind: "spool_delete",
+              spool_id: null,
+              cloud_spool_id: deletedCloudId,
+              _ts: Date.now()
+            });
+          }
         }
         persist();
       } else {
@@ -14798,7 +15039,7 @@
           const remInp = document.getElementById("cfg-remote-url");
           if (remInp) remInp.value = tsParam;
         }
-        if (store.preferred_conn_mode === "standalone") store.preferred_conn_mode = "auto";
+        if (store.settings?.preferred_conn_mode === "standalone") store.settings.preferred_conn_mode = "auto";
         resetPcReachableBackoff();
         persist(true);
 
@@ -14857,7 +15098,7 @@
           const pcInp = document.getElementById("cfg-pc-url");
           if (pcInp) pcInp.value = cleanUrl;
         }
-        if (store.preferred_conn_mode === "standalone") store.preferred_conn_mode = "auto";
+        if (store.settings?.preferred_conn_mode === "standalone") store.settings.preferred_conn_mode = "auto";
         resetPcReachableBackoff();
         persist(true);
         await pullBundleFromPc();
@@ -15046,7 +15287,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.35";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.36";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

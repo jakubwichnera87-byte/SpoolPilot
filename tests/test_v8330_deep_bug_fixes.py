@@ -637,7 +637,7 @@ def test_frontend_android_and_streamdeck_static_fixes():
     assert "evalDrying(s).due" in mob_html
     assert '"delete_drying_log"' in mob_html
     assert '"print_fav"' in mob_html
-    assert "function mobShopAddFromSpool(spoolId, qty = 1)" in mob_html
+    assert "function mobShopAddFromSpool(spoolId, qty = 1" in mob_html
     assert "client_log_id" in mob_html
 
     pps_java = (ROOT / "android" / "src" / "app" / "bambuspool" / "PrintProgressService.java").read_text(encoding="utf-8")
