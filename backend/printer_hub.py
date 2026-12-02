@@ -412,6 +412,7 @@ class PrinterHub:
         self._last_rfid_sig: dict[tuple[int, int], str] = {}
         self._last_hum_logged: dict[int, tuple[float, float | None]] = {}
         self._last_broadcast_mono: float = 0.0
+        self._last_orphan_reconcile_mono: float = 0.0
 
         # Runtime (motogodziny) tracking
         self._last_running_tick_mono: float | None = None
@@ -2869,18 +2870,25 @@ class PrinterHub:
                 return True
         return False
 
-    async def _reconcile_orphaned_printing_rows(self, initial_state: str) -> None:
+    async def _reconcile_orphaned_printing_rows(self, initial_state: str, min_age_sec: int = 0) -> None:
         """Close orphaned `status IN ('printing', 'finalizing')` SQLite records found when connecting to an already IDLE/FINISH/FAILED printer."""
+        self._last_orphan_reconcile_mono = time.monotonic()
         printer_id = self.state.get("printer_id")
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
         cur_pct = int(self.state.get("progress_pct") or 0)
+        live_sess = self._active_session
+        live_db_id = (
+            int(live_sess.print_db_id)
+            if (live_sess is not None and not live_sess.finalized and live_sess.print_db_id)
+            else None
+        )
 
         conn = await get_db()
         closed_count = 0
         try:
             cur = await conn.execute(
-                "SELECT id, title, started_at, duration_seconds FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
+                "SELECT id, title, status, started_at, completed_at, duration_seconds FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
                 (printer_id,),
             )
             orphans = await cur.fetchall()
@@ -2889,6 +2897,13 @@ class PrinterHub:
 
             resolved_status = "completed" if (initial_state == "FINISH" or (initial_state == "IDLE" and cur_pct >= 99)) else "failed"
             for r in orphans:
+                rid = int(r["id"])
+                if live_db_id is not None and rid == live_db_id:
+                    continue
+                if min_age_sec > 0:
+                    dt_ref = parse_iso(r["completed_at"] or r["started_at"])
+                    if dt_ref is not None and (now_dt - dt_ref).total_seconds() < min_age_sec:
+                        continue
                 dt_s = parse_iso(r["started_at"])
                 dur_s = int(r["duration_seconds"] or 0)
                 if dur_s < 60 and dt_s is not None:
@@ -2901,9 +2916,9 @@ class PrinterHub:
                     SET status = ?,
                         duration_seconds = CASE WHEN COALESCE(duration_seconds, 0) < 60 AND ? > 0 THEN ? ELSE duration_seconds END,
                         completed_at = COALESCE(completed_at, ?)
-                    WHERE id = ?
+                    WHERE id = ? AND status IN ('printing', 'finalizing')
                     """,
-                    (resolved_status, dur_s, dur_s, now_iso, int(r["id"])),
+                    (resolved_status, dur_s, dur_s, now_iso, rid),
                 )
                 closed_count += 1
             await conn.commit()
@@ -2911,7 +2926,7 @@ class PrinterHub:
             await conn.close()
 
         if closed_count > 0:
-            logger.info("Reconciled %d orphaned 'printing' record(s) as '%s' on initial connect.", closed_count, resolved_status)
+            logger.info("Reconciled %d orphaned 'printing' record(s) as '%s' (state=%s).", closed_count, resolved_status, initial_state)
             await self.broadcast("refresh")
             asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
 
@@ -3011,6 +3026,8 @@ class PrinterHub:
                         self.state["finish_ready_to_clear"] = (
                             prefs.get("auto_clear_finished_after_cooldown") or "true"
                         ).lower() == "true"
+            elif (time.monotonic() - self._last_orphan_reconcile_mono) >= 30.0:
+                await self._reconcile_orphaned_printing_rows(new_state, min_age_sec=60)
 
     async def _start_print_session(self, attaching_mid_print: bool = False) -> None:
         drv_type = str(self.state.get("driver_type") or "bambu").lower()
@@ -3989,12 +4006,35 @@ class PrinterHub:
                         outcome == "completed" or sess.max_progress > 2 or sess.max_layer > 0
                     )
 
+            if sess.print_db_id:
+                await conn.execute(
+                    """
+                    UPDATE prints
+                    SET status = ?,
+                        completed_at = COALESCE(completed_at, ?)
+                    WHERE id = ? AND status IN ('printing', 'finalizing')
+                    """,
+                    (outcome, now_iso, sess.print_db_id),
+                )
+
             if outcome == "completed":
                 new_pei = max(0, int(float(settings.get("prints_since_pei_wash") or 0))) + 1
                 await set_setting(conn, "prints_since_pei_wash", str(new_pei))
                 self.state["prints_since_pei_wash"] = new_pei
 
             await conn.commit()
+        except Exception as fin_exc:
+            logger.exception("Print #%s finalization failed (%s) — forcing terminal status '%s'", sess.print_db_id, fin_exc, outcome)
+            if sess.print_db_id:
+                try:
+                    await conn.rollback()
+                    await conn.execute(
+                        "UPDATE prints SET status = ?, completed_at = COALESCE(completed_at, ?) WHERE id = ? AND status IN ('printing', 'finalizing')",
+                        (outcome, now_iso, sess.print_db_id),
+                    )
+                    await conn.commit()
+                except Exception as rec_exc:
+                    logger.warning("Could not recover finalizing print #%s: %s", sess.print_db_id, rec_exc)
         finally:
             await conn.close()
             if sess.path_3mf and sess.path_3mf.is_file():
