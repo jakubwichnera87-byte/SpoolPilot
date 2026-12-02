@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.34] - 2026-12-02
+
+### Fixed
+- **Auto-Healing Stuck "Printing" / "Finalizing" Print History Entries (PC + Android 4G/5G)** (`backend/bambu_cloud.py`, `backend/printer_hub.py`, `backend/main.py`, `android/assets/www/index.html`):
+  - Fixed a deadlock in `sync_cloud_tasks()` where prints left in `status='printing'` after a PC restart/disconnect were deferred forever by Bambu Cloud sync; bounded the LAN-finalizer grace window to 120–180s from Cloud `endTime`/`completed_at`, bypassed `cloud_baseline_task_id` for terminal Cloud tasks matching open `printing`/`finalizing` rows, allowed fuzzy-matching and updating them in-place without duplicates, and fixed `effective_deduct` spool resolution for healed completed prints.
+  - Extended `PrinterHub._reconcile_orphaned_printing_rows()` to also run after initial connect (throttled every 30s, `min_age_sec=60`) whenever the printer is `IDLE`/`FINISH`/`FAILED` with no active session, and added crash-recovery inside `_finalize_print_session()` so a print can never stay stuck in `'finalizing'`.
+  - Allowed `DELETE /api/prints/{id}` to delete stale `'finalizing'` rows (>180s old) instead of returning `409 Conflict`.
+  - Updated Android `syncBambuCloudNow()` to exclude open `printing`/`finalizing` rows from baseline seeding, update matched stuck entries in-place when Bambu Cloud reports them completed/cancelled, and auto-close remaining >15-minute offline `printing` ghosts when neither live telemetry nor Cloud shows an active print.
+
 ## [8.3.33] - 2026-12-02
 
 ### Fixed

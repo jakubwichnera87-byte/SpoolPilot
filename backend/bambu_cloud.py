@@ -828,6 +828,23 @@ async def sync_cloud_tasks(
                     )
                     return {"ok": True, "baseline_initialized": max_existing_id, "imported": 0, "linked": 0}
 
+            cur_open = await conn.execute(
+                "SELECT id, subtask_id, cloud_task_id, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing')"
+            )
+            open_printing_rows = await cur_open.fetchall()
+            open_printing_tids: set[str] = set()
+            min_open_ts: float | None = None
+            for opr in open_printing_rows:
+                for col_k in ("cloud_task_id", "subtask_id"):
+                    v_id = str(opr[col_k] or "").strip()
+                    if v_id and v_id != "0":
+                        open_printing_tids.add(v_id)
+                dt_op = _parse_iso(opr["started_at"] or opr["created_at"])
+                if dt_op is not None:
+                    ts_op = dt_op.timestamp()
+                    if min_open_ts is None or ts_op < min_open_ts:
+                        min_open_ts = ts_op
+
             terminal_hits = []
             for h in hits:
                 tid = _safe_tid(h)
@@ -835,10 +852,15 @@ async def sync_cloud_tasks(
                     continue
                 if str(tid) in deleted_task_ids:
                     continue
-                if not full_history and tid <= baseline_id:
-                    continue
                 status_code = int(h.get("status") or 0)
                 if status_code not in (2, 3):
+                    continue
+                matches_open_printing = str(tid) in open_printing_tids
+                if not matches_open_printing and min_open_ts is not None:
+                    dt_h = _parse_iso(h.get("startTime") or h.get("endTime"))
+                    if dt_h is not None and dt_h.timestamp() >= (min_open_ts - 900.0):
+                        matches_open_printing = True
+                if not full_history and tid <= baseline_id and not matches_open_printing:
                     continue
                 dev_id = str(h.get("deviceId") or "").strip().upper()
                 if bambu_printers and bambu_printers_by_serial and dev_id and dev_id not in bambu_printers_by_serial:
@@ -924,18 +946,26 @@ async def sync_cloud_tasks(
                 )
                 existing = await cur.fetchone()
 
-                # Race guard: if LAN finalizer is actively finalizing/printing this job, defer Cloud sync until next tick
-                # so we never double-deduct or clobber LAN Skip Object / AMS backup split-spool accounting!
+                # Race guard: if LAN finalizer is actively finalizing/printing this job right now, defer Cloud sync
+                # briefly (<=120–180s) so LAN Skip Object / AMS backup split-spool accounting completes first —
+                # but NEVER defer forever once Bambu Cloud already confirms the task ended (>120s ago)!
                 now_utc_dt = datetime.now(timezone.utc)
+                dt_cloud_end = _parse_iso(end_str) if end_str else None
+                cloud_ended_long_ago = (
+                    dt_cloud_end is not None and (now_utc_dt - dt_cloud_end).total_seconds() > 120
+                )
                 if existing is not None and str(existing["status"] or "") in ("printing", "finalizing"):
+                    ex_st = str(existing["status"] or "")
                     dt_fin = _parse_iso(existing["completed_at"]) if existing["completed_at"] else None
-                    stale_fin = (
-                        str(existing["status"] or "") == "finalizing"
-                        and dt_fin is not None
-                        and (now_utc_dt - dt_fin).total_seconds() > 600
-                    )
+                    dt_st_ex = _parse_iso(existing["started_at"] or existing["created_at"])
+                    if ex_st == "finalizing":
+                        stale_fin = dt_fin is not None and (now_utc_dt - dt_fin).total_seconds() > 180
+                    else:
+                        stale_fin = cloud_ended_long_ago or (
+                            dt_cloud_end is None and dt_st_ex is not None and (now_utc_dt - dt_st_ex).total_seconds() > 1800
+                        )
                     if not stale_fin:
-                        logger.debug("Deferring cloud task %s while LAN print #%s is %s", tid_str, existing["id"], existing["status"])
+                        logger.debug("Deferring cloud task %s while LAN print #%s is %s", tid_str, existing["id"], ex_st)
                         continue
 
                 if existing is None:
@@ -957,28 +987,35 @@ async def sync_cloud_tasks(
                             # Staleness guard: measure from completed_at (stamped when finalizing starts),
                             # never started_at (which is hours old on long prints).
                             dt_ar_fin = _parse_iso(ar["completed_at"]) if ar["completed_at"] else None
-                            if dt_ar_fin is None or (now_utc_dt - dt_ar_fin).total_seconds() <= 600:
+                            if dt_ar_fin is None or (now_utc_dt - dt_ar_fin).total_seconds() <= 180:
                                 should_defer = True
                                 break
-                        if dt_cloud_check is not None and dt_ar is not None and abs((dt_cloud_check - dt_ar).total_seconds()) <= 900:
+                        elif (
+                            not cloud_ended_long_ago
+                            and dt_cloud_check is not None
+                            and dt_ar is not None
+                            and abs((dt_cloud_check - dt_ar).total_seconds()) <= 900
+                            and (dt_cloud_end is not None or (now_utc_dt - dt_ar).total_seconds() <= 1800)
+                        ):
                             should_defer = True
                             break
                     if should_defer:
                         logger.debug("Deferring cloud task %s while printer %s has an active printing/finalizing LAN row", tid_str, task_printer_id)
                         continue
 
-                # 2. Fuzzy match against LAN/Cloud-MQTT-recorded print within +-15 minutes (pick closest timestamp!)
+                # 2. Fuzzy match against LAN/Cloud-MQTT-recorded print (including stale orphaned printing/finalizing rows
+                #    that passed the deferral guard above!) within +-15 minutes (pick closest timestamp!)
                 if existing is None and start_str:
                     dt_cloud = _parse_iso(start_str)
                     if dt_cloud is not None:
                         if task_printer_id is not None:
                             cur = await conn.execute(
-                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') NOT IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND (printer_id = ? OR printer_id IS NULL)",
                                 (task_printer_id,),
                             )
                         else:
                             cur = await conn.execute(
-                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL AND COALESCE(status, '') NOT IN ('printing', 'finalizing')"
+                                "SELECT * FROM prints WHERE cloud_task_id IS NULL AND started_at IS NOT NULL"
                             )
                         cand_rows = await cur.fetchall()
                         wanted_norm = _norm_title(title)
@@ -1011,6 +1048,10 @@ async def sync_cloud_tasks(
                         if best_cand is not None:
                             existing = best_cand
 
+                if not full_history and tid_int <= baseline_id:
+                    if existing is None or str(existing["status"] or "") not in ("printing", "finalizing"):
+                        continue
+
                 # Belt-and-suspenders: also check spool_usage_logs for existing print_id so we NEVER double-deduct!
                 already_deducted = False
                 if existing is not None:
@@ -1026,10 +1067,12 @@ async def sync_cloud_tasks(
 
                 if existing is not None and already_deducted:
                     local_dur = int(existing["duration_seconds"] or 0)
+                    ex_was_open = str(existing["status"] or "") in ("printing", "finalizing")
                     # Never overwrite a short aborted/cancelled LAN duration with Bambu Cloud's full predicted costTime
-                    needs_dur_fix = (not is_cancelled_cloud) and str(existing["status"] or "") == "completed" and local_dur < 90 and eff_task_dur > 90
+                    needs_dur_fix = (not is_cancelled_cloud) and (str(existing["status"] or "") == "completed" or ex_was_open) and local_dur < 90 and eff_task_dur > 90
                     if (
-                        existing["cloud_task_id"] != tid_str
+                        ex_was_open
+                        or existing["cloud_task_id"] != tid_str
                         or (thumb_file and not existing["thumbnail_file"])
                         or (mw_url and not existing["makerworld_url"])
                         or needs_dur_fix
@@ -1046,10 +1089,14 @@ async def sync_cloud_tasks(
                             if needs_dur_fix
                             else float(existing["energy_cost_pln"] or 0.0)
                         )
+                        upd_status = status_str if ex_was_open else existing["status"]
+                        upd_end_iso = dt_e_task.strftime("%Y-%m-%d %H:%M:%S") if dt_e_task else now_iso
                         await conn.execute(
                             """
                             UPDATE prints
                             SET cloud_task_id = ?,
+                                status = ?,
+                                completed_at = COALESCE(completed_at, ?),
                                 thumbnail_file = COALESCE(thumbnail_file, ?),
                                 makerworld_url = COALESCE(makerworld_url, ?),
                                 notes = COALESCE(notes, ?),
@@ -1061,6 +1108,8 @@ async def sync_cloud_tasks(
                             """,
                             (
                                 tid_str,
+                                upd_status,
+                                upd_end_iso,
                                 thumb_file,
                                 mw_url,
                                 auto_notes,
@@ -1074,9 +1123,9 @@ async def sync_cloud_tasks(
                         linked_count += 1
                     continue
 
-                # Never re-process ANY already-imported cloud task (cancelled OR completed-unassigned):
+                # Never re-process ANY already-imported terminal cloud task (cancelled OR completed-unassigned):
                 # otherwise an unassigned completed print silently charges a future unrelated spool loaded weeks later!
-                if existing is not None and existing["cloud_task_id"] == tid_str:
+                if existing is not None and existing["cloud_task_id"] == tid_str and str(existing["status"] or "") not in ("printing", "finalizing"):
                     continue
 
                 # Preserve terminal LAN / Cloud-MQTT records (e.g. failed 0g at layer 0 or unassigned print with G-code breakdown):
@@ -1133,7 +1182,9 @@ async def sync_cloud_tasks(
                     effective_deduct = False
                 else:
                     scale = 1.0
-                    effective_deduct = should_deduct_spools
+                    effective_deduct = should_deduct_spools or (
+                        existing is not None and str(existing["status"] or "") in ("printing", "finalizing")
+                    )
 
                 breakdown: list[dict[str, Any]] = []
                 total_deducted_grams = 0.0
@@ -1176,7 +1227,7 @@ async def sync_cloud_tasks(
                             primary_color = hex6(fcol)
 
                         spool = None
-                        if should_deduct_spools or is_cancelled_cloud:
+                        if effective_deduct or is_cancelled_cloud:
                             spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
                             if spool is None and ams_id == EXTERNAL_AMS_ID_2:
                                 spool = await resolve_spool_for_slot(
@@ -1227,7 +1278,7 @@ async def sync_cloud_tasks(
                     # External / Non-AMS fallback: check printer.mounted_spool_id FIRST, then External Slot 255/0, then Slot 0/0!
                     grams = round(est_total * scale, 2)
                     spool = None
-                    if should_deduct_spools or is_cancelled_cloud:
+                    if effective_deduct or is_cancelled_cloud:
                         msid = None
                         if task_printer is not None and "mounted_spool_id" in task_printer.keys() and task_printer["mounted_spool_id"]:
                             msid = int(task_printer["mounted_spool_id"])

@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.34] - 2026-12-02
+
+### Poprawiono
+- **Automatyczne naprawianie wydruków zablokowanych na statusie „Printing / W druku” (PC + Android 4G/5G)** (`backend/bambu_cloud.py`, `backend/printer_hub.py`, `backend/main.py`, `android/assets/www/index.html`):
+  - Naprawiono zakleszczenie w `sync_cloud_tasks()`, przez które wydruki pozostawione w statusie `printing` (np. po restarcie/aktualizacji PC lub zerwaniu połączenia) były bezterminowo odraczane przez synchronizację Bambu Cloud; ograniczono okno karencji finalizatora LAN do 120–180 s od `endTime`/`completed_at`, zniesiono pomijanie przez `cloud_baseline_task_id` dla zakończonych zadań pasujących do otwartego wpisu `printing`/`finalizing`, włączono dopasowanie i aktualizację wpisu w miejscu (bez duplikatów) oraz poprawiono dopasowanie szpuli (`effective_deduct`).
+  - Rozszerzono `PrinterHub._reconcile_orphaned_printing_rows()` tak, aby domykało osierocone wpisy również po pierwszym połączeniu (co 30 s, z progiem wieku 60 s), gdy drukarka jest w stanie `IDLE`/`FINISH`/`FAILED` bez aktywnej sesji, oraz dodano odzyskiwanie po błędach w `_finalize_print_session()`.
+  - Odblokowano usuwanie (`DELETE /api/prints/{id}`) przeterminowanych wpisów `finalizing` (>180 s) zamiast zwracania `409 Conflict`.
+  - W Androidzie (`syncBambuCloudNow()`) wykluczono otwarte wpisy `printing`/`finalizing` z wyliczania `baseline_task_id`, dodano aktualizację zablokowanych wpisów w miejscu z Bambu Cloud oraz automatyczne domykanie osieroconych wpisów `printing` starszych niż 15 min, gdy ani drukarka, ani Chmura nie zgłaszają trwającego wydruku.
+
 ## [8.3.33] - 2026-12-02
 
 ### Poprawiono
