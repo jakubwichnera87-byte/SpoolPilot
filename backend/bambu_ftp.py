@@ -61,20 +61,38 @@ class ImplicitBambuFTPS(FTP_TLS):
         self.port = port
         self.timeout = timeout
         sock = socket.create_connection((host, port), timeout, source_address=source_address)
-        self.sock = self.ssl_context.wrap_socket(sock, server_hostname=host)
-        self.af = self.sock.family
-        self.file = self.sock.makefile("r", encoding=self.encoding)
-        self.welcome = self.getresp()
-        return self.welcome
+        try:
+            self.sock = self.ssl_context.wrap_socket(sock, server_hostname=host)
+            self.af = self.sock.family
+            self.file = self.sock.makefile("r", encoding=self.encoding)
+            self.welcome = self.getresp()
+            return self.welcome
+        except Exception:
+            try:
+                if self.sock is not None:
+                    self.sock.close()
+                else:
+                    sock.close()
+            except Exception:
+                pass
+            self.sock = None
+            raise
 
     def ntransfercmd(self, cmd, rest=None):
         conn, size = FTP.ntransfercmd(self, cmd, rest)
         if self._prot_p and not self.skip_data_ssl:
-            conn = self.ssl_context.wrap_socket(
-                conn,
-                server_hostname=self.host,
-                session=self.sock.session,
-            )
+            try:
+                conn = self.ssl_context.wrap_socket(
+                    conn,
+                    server_hostname=self.host,
+                    session=self.sock.session,
+                )
+            except Exception:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise
         return conn, size
 
 

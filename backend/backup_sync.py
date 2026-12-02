@@ -519,13 +519,17 @@ def _build_backup_zip_sync(
     staged_zip = staging_dir / zip_name
 
     # 1. Atomic SQLite online backup snapshot (100% WAL-safe)
-    src_conn = sqlite3.connect(str(live_db_path), timeout=15.0)
-    dst_conn = sqlite3.connect(str(staged_db))
+    src_conn: sqlite3.Connection | None = None
+    dst_conn: sqlite3.Connection | None = None
     try:
+        src_conn = sqlite3.connect(str(live_db_path), timeout=15.0)
+        dst_conn = sqlite3.connect(str(staged_db))
         src_conn.backup(dst_conn)
     finally:
-        dst_conn.close()
-        src_conn.close()
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
 
     try:
         snap_conn = sqlite3.connect(str(staged_db))
@@ -786,17 +790,19 @@ async def _run_backup_now_locked(
         staged_zip.unlink(missing_ok=True)
 
     primary_path = saved_paths[0] if saved_paths else ""
-    conn2 = await get_db()
-    try:
-        await set_setting(conn2, "last_backup_at", pkg["created_at"])
-        if primary_path:
-            await set_setting(conn2, "last_backup_path", primary_path)
-        await conn2.commit()
-    finally:
-        await conn2.close()
+    backup_ok = bool(saved_paths or any(u.get("ok") for u in remote_uploads))
+    if backup_ok:
+        conn2 = await get_db()
+        try:
+            await set_setting(conn2, "last_backup_at", pkg["created_at"])
+            if primary_path:
+                await set_setting(conn2, "last_backup_path", primary_path)
+            await conn2.commit()
+        finally:
+            await conn2.close()
 
     return {
-        "ok": bool(saved_paths or any(u.get("ok") for u in remote_uploads)),
+        "ok": backup_ok,
         "filename": zip_name,
         "created_at": pkg["created_at"],
         "primary_path": primary_path,
@@ -935,12 +941,28 @@ def _restore_db_sync(
                     if not db_member:
                         return {"ok": False, "error": "The .zip archive does not contain a bambuspool.db database."}
                     db_info = zf.getinfo(db_member)
-                    if db_info.file_size <= 0 or db_info.file_size > 256 * 1024 * 1024:
+                    max_db_bytes = 256 * 1024 * 1024
+                    if db_info.file_size > max_db_bytes:
                         return {"ok": False, "error": "Invalid database size inside the .zip archive."}
-                    staged_db.write_bytes(zf.read(db_member))
+                    db_written = 0
+                    with zf.open(db_member, "r") as zsrc, staged_db.open("wb") as zdst:
+                        while True:
+                            chunk = zsrc.read(65536)
+                            if not chunk:
+                                break
+                            db_written += len(chunk)
+                            if db_written > max_db_bytes:
+                                return {"ok": False, "error": "Invalid database size inside the .zip archive."}
+                            zdst.write(chunk)
+                    if db_written <= 0:
+                        return {"ok": False, "error": "Invalid database size inside the .zip archive."}
                     if "manifest.json" in names:
                         try:
-                            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                            with zf.open("manifest.json", "r") as mf:
+                                manifest_raw = mf.read(5 * 1024 * 1024 + 1)
+                            if len(manifest_raw) > 5 * 1024 * 1024:
+                                return {"ok": False, "error": "manifest.json inside backup archive is too large."}
+                            manifest = json.loads(manifest_raw.decode("utf-8"))
                             expected_sha = manifest.get("db_sha256")
                             if expected_sha and _sha256_file(staged_db) != expected_sha:
                                 return {"ok": False, "error": "SHA-256 checksum of the database inside the archive does not match!"}
@@ -949,7 +971,13 @@ def _restore_db_sync(
                     # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
                     data_root = live_db_path.parent.resolve()
                     allowed_media_roots = [(data_root / "thumbnails").resolve(), (data_root / "photos").resolve()]
+                    max_media_single = 25 * 1024 * 1024
+                    max_media_total = 200 * 1024 * 1024
+                    max_media_files = 500
+                    media_bytes_acc = 0
                     for mname in names:
+                        if len(zip_media_blobs) >= max_media_files or media_bytes_acc >= max_media_total:
+                            break
                         norm_m = mname.replace("\\", "/").lstrip("/")
                         if norm_m.endswith("/"):
                             continue
@@ -960,10 +988,15 @@ def _restore_db_sync(
                                     continue
                                 leaf = Path(sub_rel).name
                                 minfo = zf.getinfo(mname)
-                                if leaf and not leaf.startswith(".") and 0 < minfo.file_size <= 25 * 1024 * 1024:
+                                if leaf and not leaf.startswith(".") and minfo.file_size <= max_media_single:
                                     cand_dst = (data_root / folder_prefix.rstrip("/") / leaf).resolve()
                                     if is_path_within_allowed_roots(cand_dst, allowed_media_roots):
-                                        zip_media_blobs.append((cand_dst, zf.read(mname)))
+                                        rem_cap = min(max_media_single, max_media_total - media_bytes_acc)
+                                        with zf.open(mname, "r") as msrc:
+                                            mdata = msrc.read(rem_cap + 1)
+                                        if 0 < len(mdata) <= rem_cap:
+                                            media_bytes_acc += len(mdata)
+                                            zip_media_blobs.append((cand_dst, mdata))
             except (zipfile.BadZipFile, zlib.error, EOFError, KeyError) as zerr:
                 return {"ok": False, "error": f"Corrupted backup archive (.zip): {zerr}"}
         elif magic.startswith(b"SQLite format 3"):
@@ -1088,16 +1121,41 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
     # 1. Safety backup of current DB before atomic import
     safety_path = get_data_dir() / "pre_restore_safety.db"
     if live_db_path.is_file() and live_db_path.stat().st_size > 0:
-        cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
-        saf_conn = sqlite3.connect(str(safety_path))
+        cur_live: sqlite3.Connection | None = None
+        saf_conn: sqlite3.Connection | None = None
         try:
+            cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
+            saf_conn = sqlite3.connect(str(safety_path))
             cur_live.backup(saf_conn)
         finally:
-            saf_conn.close()
-            cur_live.close()
+            if saf_conn is not None:
+                saf_conn.close()
+            if cur_live is not None:
+                cur_live.close()
+
+    def _opt_float(val: Any, default: float | None = None) -> float | None:
+        if val is None or isinstance(val, bool):
+            return default
+        if isinstance(val, str) and not val.strip():
+            return default
+        try:
+            fv = float(str(val).replace(",", ".").strip())
+            return fv if math.isfinite(fv) else default
+        except (ValueError, TypeError, OverflowError):
+            return default
+
+    def _opt_int(val: Any, default: int | None = None) -> int | None:
+        fv = _opt_float(val, None)
+        if fv is None:
+            return default
+        try:
+            return int(round(fv))
+        except (ValueError, TypeError, OverflowError):
+            return default
 
     conn = sqlite3.connect(str(live_db_path), timeout=20.0)
     try:
+        conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("BEGIN IMMEDIATE")
         imported_printers = 0
         imported_spools = 0
@@ -1119,7 +1177,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     while raw_sn in used_serials:
                         raw_sn = f"{raw_sn}_{len(used_serials) + 1}"
                 used_serials.add(raw_sn)
-                pid_val = int(p["id"]) if p.get("id") else None
+                pid_val = _opt_int(p.get("id"))
                 conn.execute(
                     """
                     INSERT INTO printers (
@@ -1137,20 +1195,20 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(p.get("model") or "A1 Mini"),
                         str(p.get("brand") or ("Bambu Lab" if drv == "bambu" else "")),
                         drv,
-                        int(p.get("port") or (8883 if drv == "bambu" else (7125 if drv == "moonraker" else 80))),
+                        _opt_int(p.get("port"), 8883 if drv == "bambu" else (7125 if drv == "moonraker" else 80)),
                         str(p.get("api_key") or ""),
                         str(p.get("camera_url") or ""),
-                        int(p.get("bed_x") or 220),
-                        int(p.get("bed_y") or 220),
-                        int(p.get("bed_z") or 250),
-                        float(p.get("avg_watts") or 110.0),
-                        p.get("mounted_spool_id"),
+                        _opt_int(p.get("bed_x"), 220),
+                        _opt_int(p.get("bed_y"), 220),
+                        _opt_int(p.get("bed_z"), 250),
+                        _opt_float(p.get("avg_watts"), 110.0),
+                        _opt_int(p.get("mounted_spool_id")),
                         str(p.get("ams_type") or ("ams_lite" if drv == "bambu" else "none")),
-                        int(p.get("ams_count") or 0),
-                        int(p.get("ht_count") or p.get("ams_ht_count") or 0),
+                        _opt_int(p.get("ams_count"), 0),
+                        _opt_int(p.get("ht_count") if p.get("ht_count") is not None else p.get("ams_ht_count"), 0),
                         is_act,
-                        float(p.get("print_hours_offset") or 0.0),
-                        int(p.get("runtime_seconds") or 0),
+                        _opt_float(p.get("print_hours_offset"), 0.0),
+                        _opt_int(p.get("runtime_seconds"), 0),
                     ),
                 )
                 imported_printers += 1
@@ -1171,14 +1229,14 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 raw_rgba = str(sp.get("rgba") or sp.get("color_hex") or sp.get("hex") or "00AE42FF").lstrip("#").upper()
                 if len(raw_rgba) == 6:
                     raw_rgba += "FF"
-                raw_lw = float(sp.get("label_weight") or 1000.0)
-                lw = raw_lw if (math.isfinite(raw_lw) and raw_lw > 0) else 1000.0
-                if sp.get("weight_used") is not None:
-                    raw_wu = float(sp.get("weight_used") or 0.0)
-                    wu = max(0.0, raw_wu) if math.isfinite(raw_wu) else 0.0
-                elif sp.get("remaining_g") is not None:
-                    raw_rem = float(sp.get("remaining_g") or 0.0)
-                    wu = max(0.0, lw - raw_rem) if math.isfinite(raw_rem) else 0.0
+                raw_lw = _opt_float(sp.get("label_weight"), 1000.0)
+                lw = raw_lw if (raw_lw is not None and raw_lw > 0) else 1000.0
+                if sp.get("weight_used") not in (None, ""):
+                    raw_wu = _opt_float(sp.get("weight_used"), 0.0)
+                    wu = max(0.0, raw_wu) if raw_wu is not None else 0.0
+                elif sp.get("remaining_g") not in (None, ""):
+                    raw_rem = _opt_float(sp.get("remaining_g"), None)
+                    wu = max(0.0, lw - raw_rem) if raw_rem is not None else 0.0
                 else:
                     wu = 0.0
                 dry_obj = sp.get("drying") if isinstance(sp.get("drying"), dict) else {}
@@ -1186,6 +1244,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 last_dried_h = sp.get("last_dried_hours") if sp.get("last_dried_hours") is not None else dry_obj.get("last_dried_hours")
                 last_dried_t = sp.get("last_dried_temp") if sp.get("last_dried_temp") is not None else dry_obj.get("last_dried_temp")
                 dry_int_days = sp.get("dry_interval_days") if sp.get("dry_interval_days") is not None else dry_obj.get("dry_interval_days")
+                sp_id_val = _opt_int(sp.get("id"))
                 cur_sp = conn.execute(
                     """
                     INSERT INTO spools (
@@ -1196,43 +1255,45 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        int(sp["id"]) if sp.get("id") else None,
+                        sp_id_val,
                         str(sp.get("brand") or "Generic"),
                         str(sp.get("material") or "PLA"),
                         str(sp.get("subtype") or ""),
                         str(sp.get("color_name") or ""),
                         raw_rgba[:8],
                         lw,
-                        (float(sp.get("core_weight")) if sp.get("core_weight") is not None else 250.0),
+                        _opt_float(sp.get("core_weight"), 250.0),
                         wu,
-                        float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else None,
+                        _opt_float(sp.get("cost_per_kg")),
                         1 if sp.get("is_rfid") else 0,
                         str(sp.get("tag_uid") or "") or None,
                         str(sp.get("tray_uuid") or "") or None,
                         str(sp.get("client_uuid") or "") or None,
                         str(sp.get("ean_barcode") or "") or None,
                         1 if sp.get("is_refill") else 0,
-                        int(sp["nozzle_temp"]) if sp.get("nozzle_temp") is not None else None,
-                        int(sp["bed_temp"]) if sp.get("bed_temp") is not None else None,
-                        float(sp["flow_ratio"]) if sp.get("flow_ratio") is not None else None,
-                        float(sp["pa_k"]) if sp.get("pa_k") is not None else None,
-                        float(sp["diameter_mm"]) if sp.get("diameter_mm") is not None else None,
+                        _opt_int(sp.get("nozzle_temp")),
+                        _opt_int(sp.get("bed_temp")),
+                        _opt_float(sp.get("flow_ratio")),
+                        _opt_float(sp.get("pa_k")),
+                        _opt_float(sp.get("diameter_mm"), 1.75),
                         str(sp.get("notes") or ""),
                         1 if sp.get("archived") else 0,
                         last_dried,
-                        float(last_dried_h) if last_dried_h is not None else None,
-                        int(last_dried_t) if last_dried_t is not None else None,
-                        int(dry_int_days) if dry_int_days is not None else None,
-                        int(sp["cloud_spool_id"]) if sp.get("cloud_spool_id") else None,
+                        _opt_float(last_dried_h),
+                        _opt_int(last_dried_t),
+                        _opt_int(dry_int_days),
+                        _opt_int(sp.get("cloud_spool_id")),
                     ),
                 )
-                real_sid = int(sp["id"]) if sp.get("id") else int(cur_sp.lastrowid or 0)
+                real_sid = sp_id_val if sp_id_val else int(cur_sp.lastrowid or 0)
                 if real_sid > 0 and isinstance(sp.get("assigned_slots"), list):
                     for asl in sp["assigned_slots"]:
                         if isinstance(asl, dict) and asl.get("printer_id") is not None:
-                            pending_slot_assigns.append(
-                                (int(asl["printer_id"]), int(asl.get("ams_id") or 0), int(asl.get("slot_id") or 0), real_sid)
-                            )
+                            p_asl = _opt_int(asl.get("printer_id"))
+                            if p_asl is not None:
+                                pending_slot_assigns.append(
+                                    (p_asl, _opt_int(asl.get("ams_id"), 0) or 0, _opt_int(asl.get("slot_id"), 0) or 0, real_sid)
+                                )
                 imported_spools += 1
 
             # Restore slot assignments from spool assigned_slots or top-level slots list
@@ -1242,9 +1303,11 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 if act_pid is not None:
                     for sl in parsed["slots"]:
                         if isinstance(sl, dict) and sl.get("spool_id"):
-                            pending_slot_assigns.append(
-                                (int(sl.get("printer_id") or act_pid), int(sl.get("ams_id") or 0), int(sl.get("slot_id") or 0), int(sl["spool_id"]))
-                            )
+                            sl_sid = _opt_int(sl.get("spool_id"))
+                            if sl_sid:
+                                pending_slot_assigns.append(
+                                    (_opt_int(sl.get("printer_id"), act_pid) or act_pid, _opt_int(sl.get("ams_id"), 0) or 0, _opt_int(sl.get("slot_id"), 0) or 0, sl_sid)
+                                )
             for pid_a, ams_a, slot_a, sid_a in pending_slot_assigns:
                 try:
                     conn.execute(
@@ -1255,6 +1318,11 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     pass
 
         if prints_in:
+            if not spools_in:
+                try:
+                    conn.execute("DELETE FROM spool_usage_logs")
+                except Exception:
+                    pass
             conn.execute("DELETE FROM prints")
             existing_spool_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
             for pr in prints_in:
@@ -1280,21 +1348,21 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        int(pr["printer_id"]) if pr.get("printer_id") else None,
+                        _opt_int(pr.get("printer_id")),
                         str(pr["cloud_task_id"]) if pr.get("cloud_task_id") else None,
                         str(pr["subtask_id"]) if pr.get("subtask_id") else None,
                         str(pr.get("title") or "3D Print"),
                         st_str,
                         str(pr.get("source") or "import"),
-                        float(pr.get("filament_grams") or 0.0),
-                        float(pr["planned_grams"]) if pr.get("planned_grams") is not None else None,
-                        float(pr.get("purge_grams") or 0.0),
+                        _opt_float(pr.get("filament_grams"), 0.0) or 0.0,
+                        _opt_float(pr.get("planned_grams")),
+                        _opt_float(pr.get("purge_grams"), 0.0) or 0.0,
                         str(pr.get("filament_type") or ""),
                         str(pr.get("filament_color") or ""),
-                        float(pr.get("cost_pln") or 0.0),
-                        int(pr.get("duration_seconds") or 0),
-                        float(pr.get("energy_kwh") or 0.0),
-                        float(pr.get("energy_cost_pln") or 0.0),
+                        _opt_float(pr.get("cost_pln"), 0.0) or 0.0,
+                        _opt_int(pr.get("duration_seconds"), 0) or 0,
+                        _opt_float(pr.get("energy_kwh"), 0.0) or 0.0,
+                        _opt_float(pr.get("energy_cost_pln"), 0.0) or 0.0,
                         pr.get("started_at"),
                         pr.get("completed_at"),
                         str(pr.get("notes") or ""),
@@ -1315,9 +1383,9 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         for b_item in bd_list:
                             if not isinstance(b_item, dict):
                                 continue
-                            b_sid = b_item.get("spool_id")
-                            b_g = float(b_item.get("grams") or 0.0)
-                            if b_sid and int(b_sid) in existing_spool_ids and b_g > 0:
+                            b_sid = _opt_int(b_item.get("spool_id"))
+                            b_g = _opt_float(b_item.get("grams"), 0.0) or 0.0
+                            if b_sid and b_sid in existing_spool_ids and b_g > 0:
                                 conn.execute(
                                     """
                                     INSERT INTO spool_usage_logs (
@@ -1325,12 +1393,12 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                                     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'import', ?)
                                     """,
                                     (
-                                        int(b_sid),
+                                        b_sid,
                                         new_print_id,
-                                        int(pr["printer_id"]) if pr.get("printer_id") else None,
+                                        _opt_int(pr.get("printer_id")),
                                         str(pr.get("title") or "3D Print"),
                                         round(b_g, 2),
-                                        round(float(b_item.get("cost_pln") or 0.0), 2),
+                                        round(_opt_float(b_item.get("cost_pln"), 0.0) or 0.0, 2),
                                         st_str,
                                         log_ts,
                                     ),
@@ -1361,10 +1429,14 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             for od in orders_in:
                 if not isinstance(od, dict):
                     continue
-                price_v = float(od.get("price_charged_pln") or od.get("final_price") or 0.0)
-                cost_v = float(od.get("cost_self_pln") or 0.0)
-                prof_v = float(od.get("profit_pln") if od.get("profit_pln") is not None else round(price_v - cost_v, 2))
-                sec_v = int(od.get("print_seconds") or round(float(od.get("print_hours") or 0.0) * 3600))
+                price_v = _opt_float(od.get("price_charged_pln") if od.get("price_charged_pln") is not None else od.get("final_price"), 0.0) or 0.0
+                cost_v = _opt_float(od.get("cost_self_pln"), 0.0) or 0.0
+                prof_v = _opt_float(od.get("profit_pln"), round(price_v - cost_v, 2))
+                if prof_v is None:
+                    prof_v = round(price_v - cost_v, 2)
+                sec_v = _opt_int(od.get("print_seconds"))
+                if sec_v is None:
+                    sec_v = int(round((_opt_float(od.get("print_hours"), 0.0) or 0.0) * 3600))
                 conn.execute(
                     """
                     INSERT INTO client_orders (
@@ -1375,8 +1447,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     (
                         str(od.get("client_name") or "Client"),
                         str(od.get("title") or od.get("item_title") or "3D Print"),
-                        max(1, int(od.get("quantity") or 1)),
-                        float(od.get("grams_total") or od.get("grams") or 0.0),
+                        max(1, _opt_int(od.get("quantity"), 1) or 1),
+                        _opt_float(od.get("grams_total") if od.get("grams_total") is not None else od.get("grams"), 0.0) or 0.0,
                         sec_v,
                         round(cost_v, 2),
                         round(price_v, 2),
@@ -1408,8 +1480,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(sh.get("color_name") or ""),
                         sh_rgba[:8],
                         1 if sh.get("is_refill") else 0,
-                        max(1, int(sh.get("qty") or 1)),
-                        float(sh.get("label_weight") or 1000.0),
+                        max(1, _opt_int(sh.get("qty"), 1) or 1),
+                        _opt_float(sh.get("label_weight"), 1000.0) or 1000.0,
                         str(sh.get("note") or sh.get("notes") or ""),
                         1 if sh.get("bought") else 0,
                     ),
@@ -1454,27 +1526,28 @@ async def restore_backup_from_bytes_or_path(
     source_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Validates and restores a SpoolPilot `.zip`, `.db`, or `.json` backup, then runs schema migrations."""
-    ensure_dirs()
-    src_p = Path(source_path).resolve() if source_path else None
-    live_db = get_db_path()
-    loop = asyncio.get_running_loop()
+    async with _get_backup_lock():
+        ensure_dirs()
+        src_p = Path(source_path).resolve() if source_path else None
+        live_db = get_db_path()
+        loop = asyncio.get_running_loop()
 
-    # Detect JSON portable bundle (.json or leading '{')
-    is_json_file = filename.lower().endswith(".json") or (src_p is not None and src_p.suffix.lower() == ".json")
-    probe_bytes = raw_bytes
-    if probe_bytes is None and is_json_file and src_p is not None and src_p.is_file():
-        probe_bytes = src_p.read_bytes()
-    if probe_bytes is not None and (is_json_file or probe_bytes.lstrip()[:1] == b"{"):
-        await init_db()
-        res = await loop.run_in_executor(None, _import_json_bundle_sync, probe_bytes, live_db)
+        # Detect JSON portable bundle (.json or leading '{')
+        is_json_file = filename.lower().endswith(".json") or (src_p is not None and src_p.suffix.lower() == ".json")
+        probe_bytes = raw_bytes
+        if probe_bytes is None and is_json_file and src_p is not None and src_p.is_file():
+            probe_bytes = src_p.read_bytes()
+        if probe_bytes is not None and (is_json_file or probe_bytes.lstrip()[:1] == b"{"):
+            await init_db()
+            res = await loop.run_in_executor(None, _import_json_bundle_sync, probe_bytes, live_db)
+            if res.get("ok"):
+                await init_db()
+            return res
+
+        res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db)
         if res.get("ok"):
             await init_db()
         return res
-
-    res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db)
-    if res.get("ok"):
-        await init_db()
-    return res
 
 
 def _is_filesystem_root_str(raw_p: str) -> bool:

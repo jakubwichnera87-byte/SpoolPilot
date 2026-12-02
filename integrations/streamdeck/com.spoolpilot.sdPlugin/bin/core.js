@@ -454,7 +454,7 @@ class SpoolPilotStreamDeckPlugin {
       this._startBackendLoop();
     }
     this.flashTimer = setInterval(() => {
-      if (String(this.snapshot?.aiGuard?.status || "").toLowerCase() === "alert") {
+      if (this.snapshot?.aiGuard?.enabled !== false && String(this.snapshot?.aiGuard?.status || "").toLowerCase() === "alert") {
         this.flashPhase = (this.flashPhase + 1) % 2;
         this.renderAllInstances([ACTION_UUIDS.PROGRESS]);
       }
@@ -669,11 +669,22 @@ class SpoolPilotStreamDeckPlugin {
   }
 
   _mergeAiResult(aiObj) {
-    if (!aiObj || typeof aiObj !== "object") return;
+    if (!aiObj || typeof aiObj !== "object" || Object.keys(aiObj).length === 0) return;
+    if (this.snapshot.aiGuard?.enabled === false && aiObj.enabled !== true) {
+      this.snapshot.aiGuard = {
+        ...this.snapshot.aiGuard,
+        enabled: false,
+        status: "disabled",
+      };
+      return;
+    }
+    const nextEnabled = aiObj.enabled !== undefined ? Boolean(aiObj.enabled) : this.snapshot.aiGuard?.enabled;
+    const rawStatus = String(aiObj.status || this.snapshot.aiGuard?.status || "ok").toLowerCase();
     this.snapshot.aiGuard = {
       ...this.snapshot.aiGuard,
       ...aiObj,
-      status: String(aiObj.status || this.snapshot.aiGuard?.status || "ok").toLowerCase(),
+      enabled: nextEnabled,
+      status: nextEnabled === false ? "disabled" : rawStatus,
       anomaly_score: Math.max(
         Number(aiObj.anomaly_score || 0),
         Number(aiObj.spaghetti_score || 0),

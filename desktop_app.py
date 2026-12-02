@@ -39,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.27"
+APP_VERSION = "8.3.28"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -486,8 +486,33 @@ class DesktopController:
         except Exception:
             return False
 
+    def _read_desktop_db_prefs(self) -> tuple[dict[str, str], str]:
+        prefs: dict[str, str] = {}
+        active_drv = "bambu"
+        try:
+            import sqlite3
+            from backend.db import get_db_path
+
+            db_p = get_db_path()
+            if db_p.is_file():
+                conn = sqlite3.connect(str(db_p), timeout=3.0)
+                try:
+                    for k, v in conn.execute(
+                        "SELECT key, value FROM settings WHERE key IN ('backup_local_dir', 'preferred_slicer')"
+                    ).fetchall():
+                        prefs[str(k)] = str(v or "")
+                    row = conn.execute("SELECT driver_type FROM printers WHERE is_active = 1 LIMIT 1").fetchone()
+                    if row and row[0]:
+                        active_drv = str(row[0]).strip().lower() or "bambu"
+                finally:
+                    conn.close()
+        except Exception:
+            pass
+        return prefs, active_drv
+
     def reveal_in_explorer(self, raw_path: str) -> dict[str, Any]:
-        return reveal_path_in_windows_explorer(raw_path)
+        prefs, _ = self._read_desktop_db_prefs()
+        return reveal_path_in_windows_explorer(raw_path, settings=prefs)
 
     def sync_cloud_now(self, *_args) -> None:
         def _bg() -> None:
@@ -498,7 +523,9 @@ class DesktopController:
         threading.Thread(target=_bg, daemon=True).start()
 
     def open_studio(self, *_args) -> None:
-        open_in_slicer(None)
+        prefs, active_drv = self._read_desktop_db_prefs()
+        slicer_id = (prefs.get("preferred_slicer") or "auto").strip() or "auto"
+        open_in_slicer(None, slicer_id=slicer_id, active_driver_type=active_drv)
 
     def open_in_browser(self, *_args) -> None:
         webbrowser.open(APP_URL)

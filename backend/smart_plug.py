@@ -134,13 +134,20 @@ class SmartPlugManager:
         if not ip:
             return {"ok": False, "error": "Smart plug IP address is missing"}
 
+        def _plug_http_base(raw_ip: str) -> str:
+            s = raw_ip.strip().rstrip("/")
+            if s.lower().startswith(("http://", "https://")):
+                return s
+            return f"http://{s}"
+
         try:
             if ptype == "shelly":
+                base = _plug_http_base(ip)
                 async with httpx.AsyncClient(timeout=8.0) as client:
                     # Try Gen2/Gen3 RPC first, fallback to Gen1 /relay/0
-                    r = await client.get(f"http://{ip}/rpc/Switch.Set", params={"id": 0, "on": str(turn_on).lower()})
+                    r = await client.get(f"{base}/rpc/Switch.Set", params={"id": 0, "on": str(turn_on).lower()})
                     if r.status_code != 200:
-                        r2 = await client.get(f"http://{ip}/relay/0", params={"turn": "on" if turn_on else "off"})
+                        r2 = await client.get(f"{base}/relay/0", params={"turn": "on" if turn_on else "off"})
                         r2.raise_for_status()
             elif ptype in ("tapo", "kasa"):
                 from kasa import Credentials, Discover
@@ -158,8 +165,9 @@ class SmartPlugManager:
                 finally:
                     await dev.disconnect()
             elif ptype == "tasmota":
+                base = _plug_http_base(ip)
                 async with httpx.AsyncClient(timeout=8.0) as client:
-                    r = await client.get(f"http://{ip}/cm", params={"cmnd": f"Power {'On' if turn_on else 'Off'}"})
+                    r = await client.get(f"{base}/cm", params={"cmnd": f"Power {'On' if turn_on else 'Off'}"})
                     r.raise_for_status()
             elif ptype == "tuya":
                 def _tuya_sw() -> None:
@@ -281,9 +289,17 @@ class SmartPlugManager:
 
     # --- Protocol Pollers ---
 
+    @staticmethod
+    def _http_base(ip: str) -> str:
+        s = (ip or "").strip().rstrip("/")
+        if s.lower().startswith(("http://", "https://")):
+            return s
+        return f"http://{s}"
+
     async def _poll_shelly(self, ip: str) -> dict[str, Any]:
+        base = self._http_base(ip)
         async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"http://{ip}/rpc/Switch.GetStatus?id=0")
+            r = await client.get(f"{base}/rpc/Switch.GetStatus?id=0")
             if r.status_code == 200:
                 d = r.json()
                 wh = float((d.get("aenergy") or {}).get("total") or 0.0)
@@ -294,7 +310,7 @@ class SmartPlugManager:
                     "voltage_v": round(float(d.get("voltage") or 230.0), 1),
                     "today_kwh": round(wh / 1000.0, 3),
                 }
-            r1 = await client.get(f"http://{ip}/status")
+            r1 = await client.get(f"{base}/status")
             r1.raise_for_status()
             d1 = r1.json()
             meter = (d1.get("meters") or [{}])[0]
@@ -333,15 +349,23 @@ class SmartPlugManager:
             await dev.disconnect()
 
     async def _poll_tasmota(self, ip: str) -> dict[str, Any]:
+        base = self._http_base(ip)
         async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"http://{ip}/cm", params={"cmnd": "Status 0"})
+            r = await client.get(f"{base}/cm", params={"cmnd": "Status 0"})
             r.raise_for_status()
             d = r.json()
             sts = d.get("StatusSTS") or {}
             en = (d.get("StatusSNS") or {}).get("ENERGY") or {}
+            raw_pwr = sts.get("POWER")
+            if raw_pwr is None:
+                raw_pwr = sts.get("POWER1")
+            if raw_pwr is None:
+                is_on_val: bool | None = None
+            else:
+                is_on_val = str(raw_pwr).strip().upper() in ("ON", "1", "TRUE")
             return {
                 "reachable": True,
-                "is_on": str(sts.get("POWER") or "ON").upper() == "ON",
+                "is_on": is_on_val,
                 "power_watts": round(float(en.get("Power") or 0.0), 1),
                 "voltage_v": round(float(en.get("Voltage") or 230.0), 1),
                 "today_kwh": round(float(en.get("Today") or 0.0), 3),

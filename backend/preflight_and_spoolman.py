@@ -31,7 +31,8 @@ def _finite_nonneg(val: Any) -> float:
 
 def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> Parsed3MF:
     """Enhance Parsed3MF with PrusaSlicer / OrcaSlicer / Creality Print G-code headers if slice_info.config is missing."""
-    if parsed.slots:
+    needs_meta = bool(parsed.slots) and any(not (s.filament_type or "").strip() for s in parsed.slots)
+    if parsed.slots and not needs_meta:
         return parsed
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
@@ -74,11 +75,16 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
                     except ValueError:
                         pass
             if not indexed_grams:
-                m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([\d.]+)", text, re.IGNORECASE)
+                m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([^\r\n]+)", text, re.IGNORECASE)
                 if m_wt:
-                    wt_v = float(m_wt.group(1))
-                    if math.isfinite(wt_v) and wt_v > 0:
-                        indexed_grams = [(0, round(wt_v, 2))]
+                    raw_wt_tokens = [tok.strip() for tok in re.split(r"[,;\s]+", m_wt.group(1).strip()) if tok.strip()]
+                    for orig_idx, tok in enumerate(raw_wt_tokens):
+                        try:
+                            wt_v = float(tok)
+                            if math.isfinite(wt_v) and wt_v > 0:
+                                indexed_grams.append((orig_idx, round(wt_v, 2)))
+                        except ValueError:
+                            pass
 
             types_list: list[str] = []
             m_ft = re.search(r";\s*filament_type\s*=\s*([^\r\n]+)", text, re.IGNORECASE)
@@ -105,6 +111,15 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
                     )
                 parsed.slots = slots
                 parsed.total_grams = round(sum(s.used_g for s in slots), 2)
+            elif needs_meta:
+                for sl in parsed.slots:
+                    idx0 = max(0, int(sl.slot_id) - 1)
+                    if not (sl.filament_type or "").strip():
+                        sl.filament_type = types_list[idx0] if idx0 < len(types_list) else (types_list[0] if types_list else "PLA")
+                    if not (sl.color_hex or "").strip():
+                        fc = colors_list[idx0] if idx0 < len(colors_list) else ""
+                        if fc:
+                            sl.color_hex = hex6(fc)
     except Exception as exc:
         logger.debug("3MF G-code multifilament fallback error: %s", exc)
     return parsed
@@ -457,14 +472,22 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         _f(fil.get("spool_weight")),
         _f(raw.get("filament.spool_weight")),
     )
-    tare_w = next((v for v in tare_candidates if v is not None and 0.0 < v <= 1000.0), 200.0)
+    tare_w = next((v for v in tare_candidates if v is not None and 0.0 <= v <= 1000.0), 200.0)
 
-    price_total = _f(raw.get("price"))
-    if price_total is None:
+    fil_full_w = _f(fil.get("weight")) or _f(raw.get("filament.weight"))
+    if fil_full_w is None or fil_full_w < 50.0 or fil_full_w > 50000.0:
+        fil_full_w = initial_w
+
+    spool_price = _f(raw.get("price"))
+    if spool_price is not None:
+        price_total = spool_price
+        price_basis_w = initial_w
+    else:
         price_total = _f(fil.get("price"))
-    if price_total is None:
-        price_total = _f(raw.get("filament.price"))
-    cost_per_kg = round((price_total / (initial_w / 1000.0)), 2) if (price_total is not None and price_total > 0) else None
+        if price_total is None:
+            price_total = _f(raw.get("filament.price"))
+        price_basis_w = fil_full_w
+    cost_per_kg = round((price_total / (price_basis_w / 1000.0)), 2) if (price_total is not None and price_total > 0 and price_basis_w > 0) else None
 
     archived_raw = raw.get("archived")
     archived = 1 if str(archived_raw).strip().lower() in ("true", "1", "yes") else 0
@@ -514,7 +537,9 @@ def parse_spoolman_csv_bytes(content: bytes) -> list[dict[str, Any]]:
     reader = csv.DictReader(io.StringIO(text), delimiter=delim)
     out = []
     for row in reader:
-        clean_row = {str(k or "").strip(): (v.strip() if isinstance(v, str) else v) for k, v in row.items()}
+        clean_row = {str(k or "").strip(): (v.strip() if isinstance(v, str) else v) for k, v in row.items() if k is not None}
+        if not any(v not in (None, "") for v in clean_row.values()):
+            continue
         parsed = _parse_spoolman_item(clean_row)
         if parsed is not None:
             out.append(parsed)

@@ -9,16 +9,33 @@ a consolidated Smart Filament Shopping List with roll counts & PLN estimates.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+
+_BURN_MAT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("PETG", re.compile(r"(?:^|[^A-Z0-9])PET-?G(?:[^A-Z0-9]|$)")),
+    ("PCTG", re.compile(r"(?:^|[^A-Z0-9])PCTG(?:[^A-Z0-9]|$)")),
+    ("TPU", re.compile(r"(?:^|[^A-Z0-9])TPU(?:[^A-Z0-9]|$)")),
+    ("ASA", re.compile(r"(?:^|[^A-Z0-9])ASA(?:[^A-Z0-9]|$)")),
+    ("ABS", re.compile(r"(?:^|[^A-Z0-9])ABS(?:[^A-Z0-9]|$)")),
+    ("PPA", re.compile(r"(?:^|[^A-Z0-9])PPA(?:[^A-Z0-9]|$)")),
+    ("PA", re.compile(r"(?:^|[^A-Z0-9])(?:PAHT|PA(?:\d+)?)(?:[^A-Z0-9]|$)")),
+    ("NYLON", re.compile(r"(?:^|[^A-Z0-9])NYLON(?:[^A-Z0-9]|$)")),
+    ("PVA", re.compile(r"(?:^|[^A-Z0-9])PVA(?:[^A-Z0-9]|$)")),
+    ("HIPS", re.compile(r"(?:^|[^A-Z0-9])HIPS(?:[^A-Z0-9]|$)")),
+    ("PC", re.compile(r"(?:^|[^A-Z0-9])PC(?:[^A-Z0-9]|$)")),
+    ("PLA", re.compile(r"(?:^|[^A-Z0-9])PLA(?:[^A-Z0-9]|$)")),
+]
 
 
 def _norm_mat(raw: str | None) -> str:
     txt = (raw or "PLA").strip().upper()
     if not txt:
         return "PLA"
-    for fam in ("PETG", "TPU", "ASA", "ABS", "PC", "PA", "NYLON", "PVA", "HIPS", "PLA"):
-        if fam in txt:
+    for fam, pat in _BURN_MAT_PATTERNS:
+        if pat.search(txt):
             return fam
     return txt.split()[0]
 
@@ -47,12 +64,14 @@ async def enrich_spools_with_burn_rate(
     """Attaches `forecast` to each spool dict in-place and returns `filament_shopping_list`."""
     cfg = settings or {}
     try:
-        lead_days = max(1, min(60, int(float(cfg.get("reorder_lead_days") or 5))))
-    except (ValueError, TypeError):
+        raw_lead = float(cfg.get("reorder_lead_days") or 5)
+        lead_days = max(1, min(60, int(raw_lead))) if math.isfinite(raw_lead) else 5
+    except (ValueError, TypeError, OverflowError):
         lead_days = 5
     try:
-        default_cost_kg = max(1.0, float(cfg.get("default_cost_per_kg") or 60.0))
-    except (ValueError, TypeError):
+        raw_cost = float(cfg.get("default_cost_per_kg") or 60.0)
+        default_cost_kg = max(1.0, raw_cost) if math.isfinite(raw_cost) else 60.0
+    except (ValueError, TypeError, OverflowError):
         default_cost_kg = 60.0
 
     if not spools:
@@ -130,8 +149,9 @@ async def enrich_spools_with_burn_rate(
     today_date = now_utc.date()
 
     try:
-        low_thresh = max(10.0, float(cfg.get("low_spool_threshold_g") or 120.0))
-    except (ValueError, TypeError):
+        raw_low = float(cfg.get("low_spool_threshold_g") or 120.0)
+        low_thresh = max(10.0, raw_low) if math.isfinite(raw_low) else 120.0
+    except (ValueError, TypeError, OverflowError):
         low_thresh = 120.0
 
     for sp in spools:
@@ -194,7 +214,7 @@ async def enrich_spools_with_burn_rate(
             status = "order_now"
             if reorder_by_str is None:
                 reorder_by_str = today_date.strftime("%Y-%m-%d")
-        elif days_remaining is not None and days_remaining <= 14:
+        elif days_remaining is not None and days_remaining <= max(14, lead_days + 7):
             status = "order_soon"
         elif days_remaining is not None:
             status = "ok"

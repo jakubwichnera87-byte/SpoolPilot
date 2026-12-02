@@ -59,16 +59,35 @@ def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int
     raw = str(ip_or_url or "").strip()
     if not raw:
         return "", port or default_port, ""
+
+    def _fmt_host(h: str) -> str:
+        return f"[{h}]" if (":" in h and not h.startswith("[")) else h
+
     if "://" in raw:
         parsed = urlparse(raw)
         scheme = parsed.scheme or "http"
         host = parsed.hostname or ""
         path = (parsed.path or "").rstrip("/")
-        eff_port = int(port) if int(port or 0) > 0 else (parsed.port or (443 if scheme == "https" else default_port))
-        if (scheme == "http" and eff_port == 80) or (scheme == "https" and eff_port == 443):
-            base = f"{scheme}://{host}{path}"
+        try:
+            parsed_port = parsed.port
+        except ValueError:
+            parsed_port = None
+        if int(port or 0) > 0:
+            eff_port = int(port)
+        elif parsed_port:
+            eff_port = parsed_port
+        elif scheme == "https":
+            eff_port = 443
+        elif path:
+            # Explicit http://host/subpath reverse-proxy URL (e.g. MainsailOS/nginx on port 80)
+            eff_port = 80
         else:
-            base = f"{scheme}://{host}:{eff_port}{path}"
+            eff_port = default_port
+        url_host = _fmt_host(host)
+        if (scheme == "http" and eff_port == 80) or (scheme == "https" and eff_port == 443):
+            base = f"{scheme}://{url_host}{path}"
+        else:
+            base = f"{scheme}://{url_host}:{eff_port}{path}"
         return host, eff_port, base.rstrip("/")
 
     raw_clean = raw.rstrip("/")
@@ -80,17 +99,24 @@ def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int
     else:
         host = raw_clean
     parsed_port = 0
-    if ":" in host and host.count(":") == 1:
+    if host.startswith("[") and "]" in host:
+        rb = host.index("]")
+        tail = host[rb + 1 :]
+        host = host[1:rb]
+        if tail.startswith(":") and tail[1:].isdigit():
+            parsed_port = int(tail[1:])
+    elif ":" in host and host.count(":") == 1:
         h_part, p_part = host.split(":", 1)
         if p_part.isdigit():
             host = h_part
             parsed_port = int(p_part)
 
     eff_port = int(port) if int(port or 0) > 0 else (parsed_port or default_port)
+    url_host = _fmt_host(host)
     if eff_port == 80:
-        base = f"http://{host}{path}"
+        base = f"http://{url_host}{path}"
     else:
-        base = f"http://{host}:{eff_port}{path}"
+        base = f"http://{url_host}:{eff_port}{path}"
     return host, eff_port, base.rstrip("/")
 
 
@@ -199,8 +225,20 @@ class BasePrinterDriver(ABC):
             if not url:
                 continue
             try:
+                target_host = (urlparse(url).hostname or "").strip().lower()
+                same_host = bool(self.host and target_host and target_host == self.host.strip().lower())
+                req_headers: dict[str, str] = {}
+                for hk, hv in (headers or {}).items():
+                    hkl = hk.lower()
+                    if hkl == "accept" and "json" in str(hv).lower():
+                        continue
+                    if not same_host and hkl in ("x-api-key", "authorization"):
+                        continue
+                    req_headers[hk] = hv
+                req_headers.setdefault("Accept", "image/*,*/*;q=0.8")
+                req_auth = auth if same_host else None
                 async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True, verify=False) as client:
-                    async with client.stream("GET", url, headers=headers or {}, auth=auth) as resp:
+                    async with client.stream("GET", url, headers=req_headers, auth=req_auth) as resp:
                         if resp.status_code != 200:
                             continue
                         ct = (resp.headers.get("content-type") or "").lower()

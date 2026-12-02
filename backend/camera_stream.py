@@ -112,9 +112,10 @@ class CameraBroadcaster:
                 return self._frame
 
             # Bambu A1/A1 Mini permits only 1 TCP socket on port 6000: if the live MJPEG worker
-            # is already connected to this IP, wait for its next frame instead of opening a competing socket.
+            # is actively streaming for viewers on this IP, wait for its next frame instead of opening a competing socket.
             if (
                 eff_proto == "tls_6000"
+                and self._viewers > 0
                 and self._worker_task is not None
                 and not self._worker_task.done()
                 and self._ip == ip_address
@@ -124,18 +125,20 @@ class CameraBroadcaster:
                     if self._frame and self._frame_ip == ip_address:
                         if not force_refresh or self._frame_mono > req_mono:
                             return self._frame
+                    if self._viewers <= 0:
+                        break
                     rem = deadline - time.monotonic()
                     if rem <= 0:
                         break
                     try:
                         await asyncio.wait_for(self._frame_ev.wait(), timeout=min(rem, 2.0))
                     except asyncio.TimeoutError:
-                        if self._worker_task is None or self._worker_task.done():
+                        if self._worker_task is None or self._worker_task.done() or self._viewers <= 0:
                             break
                 if self._frame and self._frame_ip == ip_address and (not force_refresh or self._frame_mono > req_mono):
                     return self._frame
-                # If worker is still active, return latest frame rather than kicking off the live MJPEG viewer
-                if self._worker_task is not None and not self._worker_task.done() and self._frame and self._frame_ip == ip_address:
+                # If worker is still actively serving live viewers, return latest frame rather than kicking off the MJPEG stream
+                if self._viewers > 0 and self._worker_task is not None and not self._worker_task.done() and self._frame and self._frame_ip == ip_address:
                     return self._frame
 
             if eff_proto == "rtsps_322":

@@ -230,11 +230,13 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   // Slicer minutes -> real minutes, using the pace measured on this print (pauses excluded)
   const tf = Number(ncc.time_factor) > 0 ? Number(ncc.time_factor) : 1;
   const real = (m) => Math.max(0, Math.round(m * tf));
-  const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
-  const fmtIn = (m0) => {
-    const m = real(m0);
+  const clockReal = (realMin) => new Date(Date.now() + Math.max(0, Math.round(realMin)) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+  const clock = (m) => clockReal(real(m));
+  const fmtInReal = (mRaw) => {
+    const m = Math.max(0, Math.round(mRaw));
     return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
   };
+  const fmtIn = (m0) => fmtInReal(real(m0));
   const dot = (col, size = 11) => `<span style="display:inline-block;width:${size}px;height:${size}px;border-radius:50%;background:${esc(col || "#64748b")};border:1px solid rgba(255,255,255,.45);vertical-align:middle"></span>`;
   const who = (c) => {
     const nm = ccSpoolName(c);
@@ -258,8 +260,10 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   let head;
   if (upcoming.length) {
     const n = upcoming[0];
-    const m = Math.max(0, remMin - Number(n.remaining_min));
-    head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${dot(n.color, 16)}<span>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.95rem">${clock(m)}</strong> (${pl ? "za" : "in"} ${fmtIn(m)}) → ${who(n)}</span><span class="muted-line" style="display:inline;margin-left:auto">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div>`;
+    const mSlicer = Math.max(0, remMin - Number(n.remaining_min));
+    const hasExactNext = Number.isFinite(Number(ncc.minutes)) && Number(ncc.layer) === Number(n.layer);
+    const nextRealMin = hasExactNext ? Math.max(0, Number(ncc.minutes)) : real(mSlicer);
+    head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${dot(n.color, 16)}<span>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.95rem">${clockReal(nextRealMin)}</strong> (${pl ? "za" : "in"} ${fmtInReal(nextRealMin)}) → ${who(n)}</span><span class="muted-line" style="display:inline;margin-left:auto">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div>`;
   } else {
     head = `<div>🎨 ${pl ? `Wszystkie zmiany koloru za nami (${items.length}) — do końca jednym kolorem` : `All ${items.length} colour changes done — one colour to the end`}</div>`;
   }
@@ -273,7 +277,7 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   el.innerHTML = `${head}
     <div style="position:relative;height:16px;margin:8px 0 3px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,0.08)">${bar}
       <span style="position:absolute;top:-1px;bottom:-1px;width:3px;margin-left:-1px;background:#fff;box-shadow:0 0 4px #000;left:${nowP.toFixed(2)}%"></span></div>
-    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span title="${esc(pl ? `Tempo tego wydruku: ×${tf.toFixed(2)} względem szacunku slicera (bez pauz)` : `This print runs at ×${tf.toFixed(2)} of the slicer estimate (pauses excluded)`)}">${pl ? "koniec" : "end"} ${clock(remMin)}${Math.abs(tf - 1) >= 0.03 ? ` (${tf < 1 ? "−" : "+"}${Math.round(Math.abs(tf - 1) * 100)}% ${pl ? "tempo" : "pace"})` : ""}</span></div>
+    <div style="display:flex;justify-content:space-between" class="muted-line"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowP)}%</span><span title="${esc(pl ? `Tempo tego wydruku: ×${tf.toFixed(2)} względem szacunku slicera (bez pauz)` : `This print runs at ×${tf.toFixed(2)} of the slicer estimate (pauses excluded)`)}">${pl ? "koniec" : "end"} ${clockReal(remMin)}${Math.abs(tf - 1) >= 0.03 ? ` (${tf < 1 ? "−" : "+"}${Math.round(Math.abs(tf - 1) * 100)}% ${pl ? "tempo" : "pace"})` : ""}</span></div>
     ${upcoming.length ? `<details style="margin-top:5px"${wasOpen ? " open" : ""}><summary style="cursor:pointer">📋 ${pl ? `Lista zmian (${upcoming.length})` : `All changes (${upcoming.length})`}</summary><div style="margin-top:4px;max-height:320px;overflow:auto">${rows}</div></details>` : ""}`;
 }
 
@@ -2640,7 +2644,7 @@ async function renderMyShoppingList() {
         <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.max(1, it.qty - 1)}})">−</button>
         <strong style="min-width:26px;text-align:center">${it.qty}×</strong>
         <button class="btn btn-ghost btn-sm" onclick="shopPatch(${it.id}, {qty:${Math.min(99, it.qty + 1)}})">+</button>
-        ${safeUrl(it.store_url) ? `<a class="btn btn-ghost btn-sm" href="${esc(safeUrl(it.store_url))}" target="_blank" rel="noopener" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>` : ""}
+        ${safeUrl(it.store_url) ? `<a class="btn btn-ghost btn-sm" href="${safeUrl(it.store_url)}" target="_blank" rel="noopener noreferrer" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>` : ""}
         <button class="btn btn-secondary btn-sm" onclick="shopBought(${it.id})">✅ ${pl ? "Kupione" : "Bought"}</button>
         <button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>
       </div>`}
@@ -3658,7 +3662,7 @@ function renderSingleModelCardHtml(it, opts = {}) {
         title: it.title || "Model 3D",
       })
     );
-    dismissBtnHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję / Już drukowałem"))}" onclick="dismissRecommendationModel('${encDismiss}', this)">🙈</button>`;
+    dismissBtnHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję / Już drukowałem"))}" onclick='dismissRecommendationModel(${jsArg(encDismiss)}, this)'>🙈</button>`;
   }
 
   const similarBtnHtml =
@@ -3727,7 +3731,7 @@ function renderBlueprintCardHtml(bp, opts = {}) {
         title: titleTxt,
       })
     );
-    dismissHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję"))}" onclick="dismissRecommendationModel('${encDis}', this)">🙈</button>`;
+    dismissHtml = `<button type="button" class="btn btn-ghost btn-sm dismiss-rec-btn" title="${esc(_t("rec.dismiss_tip", "Ukryj propozycję"))}" onclick='dismissRecommendationModel(${jsArg(encDis)}, this)'>🙈</button>`;
   }
 
   return `
@@ -5126,7 +5130,8 @@ async function run3DModelSearch(page = 1, append = false) {
       $("#external-portals-strip").innerHTML =
         `<span class="muted-line">${pl ? "Dodatkowe portale (Auto-Strażnik Pobranych):" : "More portals (Auto-Downloads Catcher):"}</span>` +
         (res.external_portals || [])
-          .map((p) => `<a href="${esc(p.url)}" target="_blank" title="${esc(p.hint || "")}" class="chip-btn" style="text-decoration:none">${esc(p.badge)} ↗</a>`)
+          .filter((p) => safeUrl(p.url))
+          .map((p) => `<a href="${safeUrl(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc(p.hint || "")}" class="chip-btn" style="text-decoration:none">${esc(p.badge)} ↗</a>`)
           .join("");
     }
 
@@ -5200,7 +5205,7 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
           ${d.cover_url ? `<img src="${esc(d.cover_url)}" class="print-thumb" style="width:90px;height:90px" />` : ""}
           <div>
             <div class="muted-line">${pl ? "Autor" : "Author"}: <strong>${esc(d.author)}</strong> • ❤️ ${d.likes} • ⬇️ ${d.downloads}</div>
-            <a href="${esc(d.web_url)}" target="_blank" class="mw-link">${pl ? "Otwórz kartę modelu na MakerWorld ↗" : "Open model on MakerWorld ↗"}</a>
+            ${safeUrl(d.web_url) ? `<a href="${safeUrl(d.web_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">${pl ? "Otwórz kartę modelu na MakerWorld ↗" : "Open model on MakerWorld ↗"}</a>` : ""}
           </div>
         </div>
         <h4 style="font-size:0.9rem;margin-top:6px">${pl ? `Wybierz profil (.3mf) — sprawdzono szpule w AMS (${esc(spec.model)}), rezerwacje i wilgotność:` : `Select print profile (.3mf) — verified against AMS (${esc(spec.model)}), reservations & humidity:`}</h4>
@@ -5372,7 +5377,7 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
     const fbUrl = fallbackIt?.web_url || "";
     body.innerHTML = `
       <p class="muted-line">${pl ? `Szczegóły API niedostępne (${esc(err.message)}) — możesz pobrać model bezpośrednio ze strony:` : `API details unavailable (${esc(err.message)}) — you can download directly from the source page:`}</p>
-      ${fbUrl ? `<a href="${esc(fbUrl)}" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;align-self:flex-start">${pl ? "Otwórz stronę modelu ↗" : "Open model page ↗"}</a>` : ""}
+      ${safeUrl(fbUrl) ? `<a href="${safeUrl(fbUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="text-decoration:none;align-self:flex-start">${pl ? "Otwórz stronę modelu ↗" : "Open model page ↗"}</a>` : ""}
     `;
   }
 };
@@ -5447,7 +5452,9 @@ window.downloadDirectToStudio = async (url, filename, platform = "github", openS
 
 window.addModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0, libId = null, filePath = "") => {
   const pl = isPlLang();
-  const client = prompt(pl ? "Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:" : "Optional: client or recipient name (leave empty for personal print):", "") || "";
+  const clientRaw = prompt(pl ? "Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:" : "Optional: client or recipient name (leave empty for personal print):", "");
+  if (clientRaw === null) return;
+  const client = clientRaw.trim();
   const night = confirm(pl ? "Czy to będzie druk nocny (automatycznie wyłączyć smart-gniazdko po spadku stołu ≤35°C)?" : "Arm Night Auto-Off (turn off smart plug once bed cools ≤35°C)?");
   await api("/api/queue", {
     method: "POST",
@@ -6571,7 +6578,7 @@ async function loadBambuStudioTab() {
                   ${q.estimated_grams > 0 ? `~<strong>${q.estimated_grams} g</strong> • ` : ""}
                   ${q.spool_label ? `${pl ? "Rezerwacja" : "Reserved"}: <strong>${esc(q.spool_label)}</strong> • ` : ""}
                   ${pl ? "Źródło" : "Source"}: ${esc(q.platform)}
-                  ${q.external_url ? `• <a href="${esc(q.external_url)}" target="_blank" class="mw-link">Link ↗</a>` : ""}
+                  ${safeUrl(q.external_url) ? `• <a href="${safeUrl(q.external_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Link ↗</a>` : ""}
                 </div>
               </div>
             </div>
@@ -6694,7 +6701,7 @@ async function recalculateQuoteLive() {
       body: JSON.stringify({
         title: $("#qt-title").value,
         grams: numOr("#qt-grams", 10, 0.5),
-        print_seconds: numOr("#qt-minutes", 30, 1) * 60,
+        print_seconds: Math.round(numOr("#qt-minutes", 30, 1) * 60),
         filament_cost_per_kg: numOr("#qt-fil-rate", 60, 0),
         waste_pct: numOr("#qt-waste", 8, 0),
         prep_minutes: numOr("#qt-prep", 10, 0),
@@ -7049,17 +7056,43 @@ window.openUsageCorrection = async (printId) => {
           return;
         }
         const bySpool = {};
+        const validInputIds = new Set(Array.from(wrap.querySelectorAll(".usage-fix-inp")).map((i) => Number(i.dataset.spool)));
+        let matchedGrams = 0;
+        let unmatchedGrams = 0;
         const chips = cr.breakdown.map((b) => {
           const g = Number(b.grams || 0);
-          if (b.spool_id) bySpool[Number(b.spool_id)] = (bySpool[Number(b.spool_id)] || 0) + g;
+          const sid = b.spool_id ? Number(b.spool_id) : 0;
+          if (sid && validInputIds.has(sid)) {
+            bySpool[sid] = (bySpool[sid] || 0) + g;
+            matchedGrams += g;
+          } else if (g > 0) {
+            unmatchedGrams += g;
+          }
           return `<span class="bd-chip"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(b.color || "#888")};margin-right:4px"></span>${esc(b.slot_label || "AMS")} • ${esc(b.filament_type || "PLA")}: <strong>${g.toFixed(1)} g</strong></span>`;
         });
-        wrap.querySelectorAll(".usage-fix-inp").forEach((inp) => {
-          const sid = Number(inp.dataset.spool);
-          inp.value = bySpool[sid] ? Number(bySpool[sid]).toFixed(2) : "";
-        });
+        const matchedCount = Object.keys(bySpool).length;
+        if (matchedCount > 0) {
+          wrap.querySelectorAll(".usage-fix-inp").forEach((inp) => {
+            const sid = Number(inp.dataset.spool);
+            inp.value = bySpool[sid] ? Number(bySpool[sid]).toFixed(2) : "";
+          });
+        }
         if (prevEl) {
-          prevEl.innerHTML = `<div class="breakdown-chips" style="margin-top:4px">${chips.join("")}</div><div style="margin-top:4px">${pl ? `Pobrano z Chmury (${Number(cr.total_grams || 0).toFixed(1)} g). Sprawdź przypisane pola i kliknij Zapisz.` : `Loaded from Cloud (${Number(cr.total_grams || 0).toFixed(1)} g). Review the filled values and click Save.`}</div>`;
+          let noteTxt = "";
+          if (matchedCount === 0) {
+            noteTxt = pl
+              ? `⚠️ Pobrano z Chmury (${Number(cr.total_grams || 0).toFixed(1)} g), ale żadna szpula nie jest obecnie przypisana do tych slotów — nie wyczyszczono pól. Wpisz wartości ręcznie poniżej.`
+              : `⚠️ Loaded from Cloud (${Number(cr.total_grams || 0).toFixed(1)} g), but none of those slots match a listed spool — existing inputs were kept. Enter values manually below.`;
+          } else if (unmatchedGrams > 0.05) {
+            noteTxt = pl
+              ? `⚠️ Dopasowano ${matchedGrams.toFixed(1)} g, ale ${unmatchedGrams.toFixed(1)} g pochodzi z nieprzypisanych slotów — dopisz brakujące gramy ręcznie przed zapisem.`
+              : `⚠️ Matched ${matchedGrams.toFixed(1)} g, while ${unmatchedGrams.toFixed(1)} g came from unassigned slots — assign the remaining grams manually before saving.`;
+          } else {
+            noteTxt = pl
+              ? `Pobrano z Chmury (${Number(cr.total_grams || 0).toFixed(1)} g). Sprawdź przypisane pola i kliknij Zapisz.`
+              : `Loaded from Cloud (${Number(cr.total_grams || 0).toFixed(1)} g). Review the filled values and click Save.`;
+          }
+          prevEl.innerHTML = `<div class="breakdown-chips" style="margin-top:4px">${chips.join("")}</div><div style="margin-top:4px">${noteTxt}</div>`;
         }
       } catch (err) {
         if (prevEl) prevEl.textContent = `⚠️ ${err?.message || (pl ? "Błąd połączenia z Bambu Cloud." : "Bambu Cloud request failed.")}`;
@@ -8220,9 +8253,10 @@ function toggleWizardDriverFields(drvRaw) {
 function toggleEditPrinterDriverFields(drvRaw) {
   const drv = String(drvRaw || "bambu").toLowerCase();
   const isBambu = drv === "bambu";
+  state._isBambuPrinter = isBambu;
   $("#bambu-pr-fields")?.classList.toggle("hidden", !isBambu);
   $("#rest-pr-fields")?.classList.toggle("hidden", isBambu);
-  $("#card-bambu-cloud")?.classList.toggle("hidden", !isBambu);
+  syncBambuCloudCardVisibility();
   $("#btn-sync-cloud-printers")?.classList.toggle("hidden", !isBambu);
 }
 
@@ -8683,20 +8717,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
     const curCode = state.dashboard?.settings?.currency || "PLN";
     const qs = new URLSearchParams({
-      title: $("#qt-title").value,
+      title: $("#qt-title").value || (isPlLang() ? "Wydruk 3D" : "3D Print"),
       client: $("#qt-client")?.value || (isPlLang() ? "Klient" : "Client"),
-      grams: $("#qt-grams").value,
-      minutes: $("#qt-minutes").value,
-      qty: $("#qt-qty").value,
-      margin: $("#qt-margin").value,
-      vat: $("#qt-vat").value,
-      fil_rate: $("#qt-fil-rate")?.value ?? "",
-      waste: $("#qt-waste")?.value ?? "",
-      prep: $("#qt-prep")?.value ?? "",
-      risk: $("#qt-risk")?.value ?? "",
+      grams: ($("#qt-grams")?.value || "").trim() || "10",
+      minutes: ($("#qt-minutes")?.value || "").trim() || "30",
+      qty: String(Math.max(1, Math.round(Number($("#qt-qty")?.value || 1) || 1))),
+      margin: ($("#qt-margin")?.value || "").trim() || "120",
+      vat: ($("#qt-vat")?.value || "").trim() || "0",
       currency: curCode,
       lang: curLang,
     });
+    for (const [k, sel] of [["fil_rate", "#qt-fil-rate"], ["waste", "#qt-waste"], ["prep", "#qt-prep"], ["risk", "#qt-risk"]]) {
+      const v = ($(sel)?.value ?? "").trim();
+      if (v !== "") qs.set(k, v);
+    }
     window.open(`/quote/sheet?${qs}`, "_blank");
   });
   $("#btn-save-quote-order")?.addEventListener("click", async () => {
@@ -8709,7 +8743,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
         : "Save at Commercial client price (OK) or Friend price (Cancel)?"
     );
-    const orderQty = Math.max(1, Number($("#qt-qty").value || 1));
+    const orderQty = Math.max(1, Math.round(Number($("#qt-qty").value || 1) || 1));
     const vatPct = Math.max(0, Number($("#qt-vat")?.value || 0));
     const commercialNetTotal = Number(r.client_unit_net_pln || 0) * orderQty;
     const charged = useCommercial
@@ -8726,7 +8760,7 @@ document.addEventListener("DOMContentLoaded", () => {
         title: $("#qt-title").value,
         quantity: orderQty,
         grams_total: Number($("#qt-grams").value || 0) * orderQty,
-        print_seconds: Number($("#qt-minutes").value || 30) * 60 * orderQty,
+        print_seconds: Math.round(Number($("#qt-minutes").value || 30) * 60 * orderQty),
         cost_self_pln: selfCost,
         price_charged_pln: charged,
         notes: vatNote,
@@ -9132,7 +9166,7 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const res = await api("/api/ai-guard/check-now", { method: "POST" });
       if (res.ok) {
-        toast(`🤖 AI (${res.engine.toUpperCase()}): ${res.summary_pl}`, res.status === "alert" ? "error" : "info");
+        toast(`🤖 AI (${String(res.engine || "AI").toUpperCase()}): ${trAiSummary(res.summary || res.summary_pl)}`, res.status === "alert" ? "error" : "info");
         loadDashboard();
       } else toast(res.error || (isPlLang() ? "Kamera niedostępna" : "Camera snapshot unavailable"), "error");
     } catch (err) {
@@ -9310,9 +9344,15 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-add-maint").addEventListener("click", async () => {
     const pl = isPlLang();
     const name = prompt(pl ? "Nazwa zadania serwisowego:" : "Maintenance task name:");
-    if (!name) return;
-    const hrs = Number(prompt(pl ? "Interwał (godz.):" : "Interval (hours):", "100") || 100);
-    await api("/api/maintenance", { method: "POST", body: JSON.stringify({ name, interval_hours: hrs }) });
+    if (!name || !name.trim()) return;
+    const rawHrs = prompt(pl ? "Interwał (godz.):" : "Interval (hours):", "100");
+    if (rawHrs === null) return;
+    const hrs = Number(String(rawHrs).replace(",", ".").trim());
+    if (!Number.isFinite(hrs) || hrs <= 0) {
+      toast(pl ? "Podaj dodatnią liczbę godzin (np. 100)." : "Enter a positive number of hours (e.g. 100).", "error");
+      return;
+    }
+    await api("/api/maintenance", { method: "POST", body: JSON.stringify({ name: name.trim(), interval_hours: hrs }) });
     loadMaintenanceAndAnalytics();
   });
 
@@ -9812,6 +9852,7 @@ window.reopenPrintInStudio = async (printId) => {
     const drv = $("#inp-pr-driver")?.value || "bambu";
     runPrinterConnectionTest(
       {
+        printer_id: state.dashboard?.printer_config?.id ?? null,
         driver_type: drv,
         ip_address: ($("#inp-pr-ip")?.value || "").trim(),
         port: Number($("#inp-pr-port")?.value || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80)),
@@ -9935,29 +9976,31 @@ window.reopenPrintInStudio = async (printId) => {
       drv === "bambu"
         ? ($("#inp-pr-model")?.value || curCfg.model || "A1 Mini")
         : (($("#inp-pr-custom-model")?.value || "").trim() || curCfg.model || $("#inp-pr-name")?.value?.trim() || "Custom Printer");
+    const rawApiKey = ($("#inp-pr-apikey")?.value || "").trim();
+    const printerPayload = {
+      brand: curCfg.brand || (drv === "bambu" ? "Bambu Lab" : ""),
+      driver_type: drv,
+      name: $("#inp-pr-name").value.trim(),
+      serial_number: ($("#inp-pr-serial")?.value || "").trim(),
+      ip_address: $("#inp-pr-ip").value.trim(),
+      port: Number($("#inp-pr-port")?.value || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80)),
+      camera_url: ($("#inp-pr-camera-url")?.value || "").trim(),
+      access_code: ($("#inp-pr-code")?.value || "").trim(),
+      model: effModel,
+      bed_x: Number($("#inp-pr-bed-x")?.value || curCfg.bed_x || 220),
+      bed_y: Number($("#inp-pr-bed-y")?.value || curCfg.bed_y || 220),
+      bed_z: Number($("#inp-pr-bed-z")?.value || curCfg.bed_z || 250),
+      avg_watts: Number($("#inp-pr-watts")?.value || curCfg.avg_watts || 110),
+      ams_type: amsType,
+      ams_count: amsCnt,
+      ams_ht_count: htCnt,
+      ht_count: htCnt,
+    };
+    if (rawApiKey) printerPayload.api_key = rawApiKey;
     try {
       await api("/api/printer", {
         method: "PUT",
-        body: JSON.stringify({
-          brand: curCfg.brand || (drv === "bambu" ? "Bambu Lab" : ""),
-          driver_type: drv,
-          name: $("#inp-pr-name").value.trim(),
-          serial_number: ($("#inp-pr-serial")?.value || "").trim(),
-          ip_address: $("#inp-pr-ip").value.trim(),
-          port: Number($("#inp-pr-port")?.value || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80)),
-          api_key: ($("#inp-pr-apikey")?.value || "").trim(),
-          camera_url: ($("#inp-pr-camera-url")?.value || "").trim(),
-          access_code: ($("#inp-pr-code")?.value || "").trim(),
-          model: effModel,
-          bed_x: Number($("#inp-pr-bed-x")?.value || curCfg.bed_x || 220),
-          bed_y: Number($("#inp-pr-bed-y")?.value || curCfg.bed_y || 220),
-          bed_z: Number($("#inp-pr-bed-z")?.value || curCfg.bed_z || 250),
-          avg_watts: Number($("#inp-pr-watts")?.value || curCfg.avg_watts || 110),
-          ams_type: amsType,
-          ams_count: amsCnt,
-          ams_ht_count: htCnt,
-          ht_count: htCnt,
-        }),
+        body: JSON.stringify(printerPayload),
       });
       toast(_t("toast.printer_saved"));
       await loadDashboard();
@@ -10144,7 +10187,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.27";
+    const curVer = info?.current_version || "8.3.28";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

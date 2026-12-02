@@ -186,6 +186,8 @@ class AICameraGuard:
 
     def _analyze_cv_sync(self, jpeg_bytes: bytes, is_printing: bool, lang: str = "en") -> dict[str, Any]:
         is_pl = str(lang or "en").strip().lower() == "pl"
+        raw_thr = getattr(self, "_active_threshold", 55.0)
+        elev_gate = max(10.0, min(99.0, float(raw_thr))) if math.isfinite(float(raw_thr)) else 55.0
         try:
             img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
             gray = img.resize((320, 180), Image.Resampling.BILINEAR).convert("L")
@@ -273,13 +275,13 @@ class AICameraGuard:
 
         # Signal 4: 2-Frame Temporal Persistence Filter (suppresses single-frame motion blur!)
         instant_conf = max(spaghetti_score, blob_score)
-        if instant_conf >= 55.0 and is_printing:
+        if instant_conf >= elev_gate and is_printing:
             self._consecutive_elevated += 1
         elif is_printing:
             self._consecutive_elevated = max(0, self._consecutive_elevated - 1)
 
         confidence = instant_conf
-        if is_printing and 55.0 <= instant_conf < 87.0 and self._consecutive_elevated < 2:
+        if is_printing and elev_gate <= instant_conf < 87.0 and self._consecutive_elevated < 2:
             status = "warning"
             summary = (
                 f"Wykryto chwilowe zawirowanie w kadrze ({instant_conf:.0f}%) — weryfikuję kolejną klatkę (filtr ruchu osi)."
@@ -520,6 +522,15 @@ class AICameraGuard:
                 ),
             }
 
+        try:
+            threshold = float(settings.get("ai_guard_sensitivity") or 72.0)
+            if not math.isfinite(threshold):
+                threshold = 72.0
+        except (ValueError, TypeError):
+            threshold = 72.0
+        threshold = max(10.0, min(99.0, threshold))
+        self._active_threshold = threshold
+
         loop = asyncio.get_running_loop()
         cv_res = await loop.run_in_executor(None, self._analyze_cv_sync, frame, is_printing, lang)
         if cv_res.get("invalid_frame"):
@@ -578,13 +589,6 @@ class AICameraGuard:
         else:
             self._last_gemini_error = None
 
-        try:
-            threshold = float(settings.get("ai_guard_sensitivity") or 72.0)
-            if not math.isfinite(threshold):
-                threshold = 72.0
-        except (ValueError, TypeError):
-            threshold = 72.0
-        threshold = max(10.0, min(99.0, threshold))
         conf = float(result["confidence"])
         is_gemini = str(result["engine"]).startswith("gemini_vision")
         if conf >= threshold and (
