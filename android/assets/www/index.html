@@ -1781,7 +1781,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.27",
+      getAppVersion: () => "8.3.28",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3287,8 +3287,8 @@
     function getReachablePcBase() {
       const pref = getPreferredConnMode();
       if (pref === "standalone") return "";
-      const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
-      const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
+      const lan = sanitizeConfiguredBaseUrl(store.lan_base_url || "");
+      const rem = sanitizeConfiguredBaseUrl(store.remote_base_url || "");
       if (pref === "wifi_lan") return lan || "";
       if (pref === "tailscale") return rem || "";
       if (isOnMobileData()) return rem || "";
@@ -3313,8 +3313,8 @@
         return { ok: false, away: true, forced_standalone: true };
       }
       const forceTry = Boolean(opts && opts.force);
-      const lan = sanitizeConfiguredBaseUrl(document.getElementById("cfg-pc-url")?.value || store.lan_base_url || "");
-      const rem = sanitizeConfiguredBaseUrl(document.getElementById("cfg-remote-url")?.value || store.remote_base_url || "");
+      const lan = sanitizeConfiguredBaseUrl(store.lan_base_url || "");
+      const rem = sanitizeConfiguredBaseUrl(store.remote_base_url || "");
       const wantLan = (pref === "wifi_lan") || (pref === "auto" && !isOnMobileData());
       const wantRem = (pref === "tailscale") || (pref === "auto");
       if ((wantLan && !lan && !wantRem) || (wantRem && !rem && !wantLan) || (!lan && !rem)) {
@@ -3501,8 +3501,8 @@
         }
         const pendingTempCreates = new Set(
           failedOps
-            .filter(o => o && o.type === "spool_create" && Number(o.temp_id) < 0)
-            .map(o => Number(o.temp_id))
+            .filter(o => o && o.kind === "spool_create" && Number(o.client_temp_id ?? o.spool_id) < 0)
+            .map(o => Number(o.client_temp_id ?? o.spool_id))
         );
         for (const cop of customOps) {
           remapOpWithIdMap(cop);
@@ -3773,12 +3773,17 @@
           prevSlotsByPrinterId.set(String(pr.id), pr.slots);
         }
       });
+      const normalizePrinterSlots = (rawSlots) => rawSlots.map(sl => {
+        if (!sl || typeof sl !== "object") return sl;
+        const resolvedSpoolId = sl.spool_id !== undefined ? sl.spool_id : (sl.spool?.id ?? null);
+        return resolvedSpoolId !== sl.spool_id ? { ...sl, spool_id: resolvedSpoolId } : sl;
+      });
       const mergedPrintersList = Array.isArray(incomingList)
         ? incomingList.map(pr => {
             if (!pr || typeof pr !== "object") return pr;
-            if (Array.isArray(pr.slots) && pr.slots.length) return pr;
+            if (Array.isArray(pr.slots) && pr.slots.length) return { ...pr, slots: normalizePrinterSlots(pr.slots) };
             const cached = prevSlotsByPrinterId.get(String(pr.id));
-            return cached ? { ...pr, slots: cached } : pr;
+            return cached ? { ...pr, slots: normalizePrinterSlots(cached) } : pr;
           })
         : store.printers_list;
       store = {
@@ -4099,14 +4104,26 @@
       store.printers_list.push(newPr);
       store.printer = { ...newPr };
       store.slots = newPr.slots;
+      store.active_print_filament = null;
+      store.cc_sched = null;
+      store.job_settings = null;
+      store.printer_info = {};
+      live = {
+        state: "IDLE", stage: tM("remote_mon"), stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
+        noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
+        fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, mode: tM("connecting"), amsUnits: {}
+      };
+      plateClearedByUser = false;
+      prevStateForTransition = "IDLE";
+      bedWatchArmed = false;
       store.has_configured_printer = true;
       persist(true);
       document.getElementById("printer-add-modal").classList.add("hidden");
       populateSettingsModalFields();
       renderAll();
       renderLive();
-      if (isBambu && sn) connectMqttAuto();
-      else pollDirectMultiVendorLan();
+      connectMqttAuto();
+      if (!isBambu) pollDirectMultiVendorLan();
       vibrateIfEnabled();
     }
 
@@ -4282,8 +4299,10 @@
       } else if (drv === "moonraker" && !isOnMobileData()) {
         const ip = String(store.printer?.ip_address || "").trim();
         const port = Number(store.printer?.port || 7125) || 7125;
+        const apiKey = String(store.printer?.api_key || "").trim();
+        const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
         if (ip) {
-          const mr = await httpAsync("POST", `http://${ip}:${port}/printer/print/${action}`, "", "");
+          const mr = await httpAsync("POST", `http://${ip}:${port}/printer/print/${action}`, "", xApiKey);
           if (mr && mr.ok) {
             vibrateIfEnabled();
             Bridge.notifyUser && Bridge.notifyUser("🖨️ Moonraker", action === "pause" ? (pl ? "⏸ Wysłano pauzę (LAN)" : "⏸ Pause sent (LAN)") : (pl ? "▶ Wysłano wznowienie (LAN)" : "▶ Resume sent (LAN)"));
@@ -6772,7 +6791,7 @@
                 _ts: Date.now()
               });
             } else {
-              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.27): enqueue create
+              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.28): enqueue create
               const curSp = idx >= 0 ? store.spools[idx] : data;
               const cUuid = curSp.client_uuid || makeMobOpId();
               if (idx >= 0) store.spools[idx].client_uuid = cUuid;
@@ -12171,15 +12190,21 @@
         } else if (pr.tray_now !== undefined && pr.tray_now !== null && pr.tray_now !== "") {
           live.activeTrayNow = Number(pr.tray_now);
         }
-        if (pr.mc_percent !== undefined) live.pct = Number(pr.mc_percent);
-        if (pr.mc_remaining_time !== undefined) live.eta = Number(pr.mc_remaining_time);
-        if (pr.layer_num !== undefined) live.layer = Number(pr.layer_num);
-        if (pr.total_layer_num > 0) live.totLayers = Number(pr.total_layer_num);
+        const incomingRawState = pr.gcode_state ? String(pr.gcode_state).toUpperCase() : "";
+        const suppressClearedFinish = plateClearedByUser && (
+          incomingRawState === "FINISH" || (!incomingRawState && live.state === "IDLE")
+        );
+        if (!suppressClearedFinish) {
+          if (pr.mc_percent !== undefined) live.pct = Number(pr.mc_percent);
+          if (pr.mc_remaining_time !== undefined) live.eta = Number(pr.mc_remaining_time);
+          if (pr.layer_num !== undefined) live.layer = Number(pr.layer_num);
+          if (pr.total_layer_num > 0) live.totLayers = Number(pr.total_layer_num);
+        }
         if (pr.cooling_fan_speed !== undefined) {
           const fv = parseInt(pr.cooling_fan_speed, 10) || 0;
           live.fan = fv <= 15 ? Math.round((fv / 15) * 100) : Math.min(100, fv);
         }
-        if (pr.subtask_name) live.job = pr.subtask_name;
+        if (pr.subtask_name && !suppressClearedFinish) live.job = pr.subtask_name;
         // Extra printer facts straight from the printer (also without the PC)
         {
           const pi = store.printer_info || (store.printer_info = {});
@@ -12205,7 +12230,7 @@
         }
 
         if (pr.gcode_state) {
-          const nextState = String(pr.gcode_state).toUpperCase();
+          const nextState = suppressClearedFinish ? "IDLE" : incomingRawState;
           live.state = nextState;
 
           if (nextState === "IDLE" || nextState === "FINISH" || nextState === "FAILED" || nextState === "PREPARE") {
@@ -13046,14 +13071,27 @@
             return "";
           }
         };
+        const isTailscaleUrl = (raw) => {
+          try {
+            const h = new URL(raw).hostname.toLowerCase();
+            return /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(h) || h.endsWith(".ts.net");
+          } catch (_) {
+            return false;
+          }
+        };
         try {
           const normUrl = s.replace(/^(?:spoolpilot|bambuspool):\/\//i, "http://spoolpilot.local/");
           const u = new URL(normUrl);
           lanParam = _safeHttpUrl(u.searchParams.get("lan"));
           tsParam = _safeHttpUrl(u.searchParams.get("ts"));
           tokParam = (u.searchParams.get("t") || "").trim();
-          if (!lanParam && /^https?:\/\//i.test(s) && u.host !== "spoolpilot.local") {
-            lanParam = _safeHttpUrl(`${u.protocol}//${u.host}`);
+          if (/^https?:\/\//i.test(s) && u.host !== "spoolpilot.local") {
+            const hostBase = _safeHttpUrl(`${u.protocol}//${u.host}`);
+            if (hostBase && isTailscaleUrl(hostBase)) {
+              if (!tsParam) tsParam = hostBase;
+            } else if (!lanParam && hostBase) {
+              lanParam = hostBase;
+            }
           }
         } catch (_) {}
 
@@ -13098,7 +13136,8 @@
             pollDirectMultiVendorLan();
             pollPcExtras();
             vibrateIfEnabled();
-            alert(pl ? `✅ Połączono z komputerem PC (${store.lan_base_url})!\nZaimportowano drukarki i szpule.` : `✅ Paired with SpoolPilot PC (${store.lan_base_url})!\nPrinters & spools synced.`);
+            const pairedTarget = store.lan_base_url || store.remote_base_url || "";
+            alert(pl ? `✅ Połączono z komputerem PC (${pairedTarget})!\nZaimportowano drukarki i szpule.` : `✅ Paired with SpoolPilot PC (${pairedTarget})!\nPrinters & spools synced.`);
             return true;
           } catch (_) {}
         }
@@ -13106,7 +13145,7 @@
         return true;
       }
 
-      // 3. Bare IP or HTTP URL (`192.168.1.50` or `http://192.168.1.50:8090`)
+      // 3. Bare IP or HTTP URL (`192.168.1.50` or `http://192.168.1.50:8090` or `https://pc.tailnet.ts.net`)
       let cleanUrl = s;
       if (/^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(cleanUrl)) {
         if (!cleanUrl.includes(":")) cleanUrl += ":8090";
@@ -13114,8 +13153,14 @@
       }
       if (/^https?:\/\//i.test(cleanUrl)) {
         cleanUrl = cleanUrl.replace(/\/$/, "");
-        if (/^https?:\/\/100\./i.test(cleanUrl)) {
+        let isTs = false;
+        try {
+          const ch = new URL(cleanUrl).hostname.toLowerCase();
+          isTs = /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(ch) || ch.endsWith(".ts.net");
+        } catch (_) {}
+        if (isTs) {
           store.remote_base_url = cleanUrl;
+          store.sanitized_seed = false;
           const remInp = document.getElementById("cfg-remote-url");
           if (remInp) remInp.value = cleanUrl;
         } else {
@@ -13299,7 +13344,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.27";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.28";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -13760,6 +13805,10 @@
       if (!store.cloud) store.cloud = {};
       store.cloud.uid = document.getElementById("cfg-uid").value.trim();
       store.cloud.token = document.getElementById("cfg-token").value.trim();
+      const cRegEl = document.getElementById("cfg-cloud-region");
+      if (cRegEl && cRegEl.value) {
+        store.cloud.region = cRegEl.value === "china" ? "china" : "global";
+      }
       if (store.printer.ip_address || store.printer.serial_number || store.lan_base_url) {
         store.has_configured_printer = true;
       }
@@ -13773,14 +13822,13 @@
       if (idx >= 0) store.printers_list[idx] = { ...store.printers_list[idx], ...store.printer, slots: store.slots };
 
       if (store.printer.id) {
-        callPcIfReachable("PATCH", `/api/printers/${encodeURIComponent(store.printer.id)}`, {
+        const patchBody = {
           name: store.printer.name,
           brand: store.printer.brand,
           driver_type: store.printer.driver_type,
           model: store.printer.model,
           ip_address: store.printer.ip_address,
           port: store.printer.port,
-          api_key: store.printer.api_key,
           camera_url: store.printer.camera_url,
           bed_x: store.printer.bed_x,
           bed_y: store.printer.bed_y,
@@ -13790,15 +13838,17 @@
           ams_type: store.printer.ams_type,
           ams_count: store.printer.ams_count,
           ht_count: store.printer.ht_count
-        });
+        };
+        if (store.printer.api_key) patchBody.api_key = store.printer.api_key;
+        callPcIfReachable("PATCH", `/api/printers/${encodeURIComponent(store.printer.id)}`, patchBody);
       }
 
       store.sanitized_seed = false;
       persist(true);
       renderAll();
       renderLive();
-      if (isBambu) connectMqttAuto();
-      else pollDirectMultiVendorLan();
+      connectMqttAuto();
+      if (!isBambu) pollDirectMultiVendorLan();
       vibrateIfEnabled();
       if (!silentAlert) alert(tM("cfg_saved"));
     }

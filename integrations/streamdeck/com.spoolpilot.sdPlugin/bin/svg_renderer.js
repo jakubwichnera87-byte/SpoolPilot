@@ -108,7 +108,7 @@ function renderProgressKeySvg(snapshot, flashPhase = 0) {
   }
   const p = snapshot.printer || {};
   const ai = snapshot.aiGuard || {};
-  const aiAlert = String(ai.status || "").toLowerCase() === "alert";
+  const aiAlert = ai.enabled !== false && String(ai.status || "").toLowerCase() === "alert";
 
   if (aiAlert) {
     const bright = flashPhase % 2 === 0;
@@ -167,7 +167,7 @@ function renderProgressEncoderFeedback(snapshot, flashPhase = 0) {
   }
   const p = snapshot.printer || {};
   const ai = snapshot.aiGuard || {};
-  const aiAlert = String(ai.status || "").toLowerCase() === "alert";
+  const aiAlert = ai.enabled !== false && String(ai.status || "").toLowerCase() === "alert";
   const pct = Math.max(0, Math.min(100, Math.round(Number(p.progress_pct) || 0)));
 
   if (aiAlert) {

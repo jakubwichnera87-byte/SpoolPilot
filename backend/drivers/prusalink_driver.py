@@ -193,12 +193,18 @@ class PrusaLinkDriver(BasePrinterDriver):
         if res.get("ok") and self.base_url:
             try:
                 async with httpx.AsyncClient(timeout=2.5, verify=False) as client:
+                    fw = ""
                     ir = await self._request(client, "GET", "/api/v1/info")
                     if ir.status_code == 200:
                         info = as_dict(ir.json())
-                        fw = info.get("firmware") or info.get("version") or ""
-                        if fw:
-                            res["firmware_version"] = str(fw)
+                        fw = str(info.get("firmware") or info.get("version") or "").strip()
+                    if not fw:
+                        vr = await self._request(client, "GET", "/api/version")
+                        if vr.status_code == 200:
+                            ver = as_dict(vr.json())
+                            fw = str(ver.get("firmware") or ver.get("text") or ver.get("server") or "").strip()
+                    if fw:
+                        res["firmware_version"] = fw
             except Exception:
                 pass
         return res

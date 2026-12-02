@@ -252,13 +252,21 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     if m_layers:
                         out.total_layers = int(m_layers.group(1))
                     if out.total_grams <= 0:
-                        m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*:\s*([\d.]+)", header_bytes, re.IGNORECASE)
+                        m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.IGNORECASE)
                         if m_wt:
-                            wt_v = float(m_wt.group(1))
-                            if math.isfinite(wt_v) and wt_v > 0:
-                                out.total_grams = round(wt_v, 2)
+                            raw_toks = [t.strip() for t in re.split(r"[,;\s]+", m_wt.group(1).strip()) if t.strip()]
+                            parsed_slots: list[FilamentSlotEstimate] = []
+                            for idx_tok, tok in enumerate(raw_toks):
+                                try:
+                                    wt_v = float(tok)
+                                except ValueError:
+                                    continue
+                                if math.isfinite(wt_v) and wt_v > 0:
+                                    parsed_slots.append(FilamentSlotEstimate(slot_id=idx_tok + 1, used_g=round(wt_v, 2)))
+                            if parsed_slots:
+                                out.total_grams = round(sum(s.used_g for s in parsed_slots), 2)
                                 if not out.slots:
-                                    out.slots = [FilamentSlotEstimate(slot_id=1, used_g=out.total_grams)]
+                                    out.slots = parsed_slots
                     if out.purge_grams <= 0:
                         g_flush = 0.0
                         g_wipe = 0.0
@@ -299,9 +307,11 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                 "Auxiliaries/.thumbnails/thumbnail_3mf.png",
             ]
             for tc in thumb_candidates:
-                if tc in names and zf.getinfo(tc).file_size <= 16 * 1024 * 1024:
-                    out.thumbnail_bytes = zf.read(tc)
-                    break
+                if tc in names:
+                    t_bytes = _read_zip_member_capped(zf, tc, 16 * 1024 * 1024)
+                    if t_bytes:
+                        out.thumbnail_bytes = t_bytes
+                        break
 
     except Exception as exc:
         logger.warning("Failed to parse 3MF %s: %s", file_path, exc)

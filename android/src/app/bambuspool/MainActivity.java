@@ -69,6 +69,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -410,6 +411,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     protected void onStart() {
         super.onStart();
         PrintProgressService.setUiListener(this);
+        PrintProgressService.onUiAttached();
         if (pageLoaded && PrintProgressService.isBambuConfigured(this)) {
             if (!PrintProgressService.isServiceRunning()) {
                 startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
@@ -447,9 +449,32 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         super.onStop();
     }
 
+    private void runOnIoPool(Runnable task) {
+        if (task == null || ioPool.isShutdown()) return;
+        try {
+            ioPool.execute(task);
+        } catch (RejectedExecutionException ignored) {}
+    }
+
+    private boolean runOnHttpPool(Runnable task) {
+        if (task == null || httpPool.isShutdown()) return false;
+        try {
+            httpPool.execute(task);
+            return true;
+        } catch (RejectedExecutionException ignored) {
+            return false;
+        }
+    }
+
     @Override
     protected void onDestroy() {
         PrintProgressService.setUiListener(null);
+        if (webView != null) {
+            try { webView.removeJavascriptInterface("Bridge"); } catch (Exception ignored) {}
+            try { webView.stopLoading(); } catch (Exception ignored) {}
+            try { webView.destroy(); } catch (Exception ignored) {}
+            webView = null;
+        }
         try { httpPool.shutdownNow(); } catch (Exception ignored) {}
         try { ioPool.shutdown(); } catch (Exception ignored) {}
         if (tts != null) {
@@ -913,7 +938,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     private void processLabelImageUriAsync(final Uri uri, final boolean deleteAfter) {
-        ioPool.execute(new Runnable() {
+        runOnIoPool(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -948,7 +973,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     private void processLabelBitmapAsync(final Bitmap bmp) {
-        ioPool.execute(new Runnable() {
+        runOnIoPool(new Runnable() {
             @Override
             public void run() {
                 processLabelBitmapNow(bmp);
@@ -1011,9 +1036,15 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     private SavedFileResult writeBytesToPublicDownloads(String fileName, String mimeType, byte[] dataBytes) {
+        return writeStreamToPublicDownloads(fileName, mimeType, new java.io.ByteArrayInputStream(dataBytes != null ? dataBytes : new byte[0]));
+    }
+
+    private SavedFileResult writeStreamToPublicDownloads(String fileName, String mimeType, InputStream inStream) {
         String cleanName = sanitizeFileName(fileName, "spoolpilot_export.json");
         String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.trim();
         String publicDisplayPath = "/storage/emulated/0/Download/SpoolPilot/" + cleanName;
+        Uri pendingMediaUri = null;
+        File legacyDst = null;
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1037,17 +1068,27 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 if (uri == null) {
                     return new SavedFileResult(false, publicDisplayPath, null, "MediaStore could not create file in Downloads/SpoolPilot");
                 }
+                pendingMediaUri = uri;
                 OutputStream os = resolver.openOutputStream(uri);
                 if (os == null) {
+                    try { resolver.delete(uri, null, null); } catch (Exception ignored) {}
                     return new SavedFileResult(false, publicDisplayPath, null, "Failed to open output stream");
                 }
-                os.write(dataBytes);
-                os.flush();
-                os.close();
+                try {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = inStream.read(buf)) > 0) {
+                        os.write(buf, 0, n);
+                    }
+                    os.flush();
+                } finally {
+                    try { os.close(); } catch (Exception ignored) {}
+                }
 
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 resolver.update(uri, done, null, null);
+                pendingMediaUri = null;
                 return new SavedFileResult(true, publicDisplayPath, uri, null);
             } else {
                 boolean hasLegacyWritePerm =
@@ -1065,10 +1106,19 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     baseDir.mkdirs();
                 }
                 File dst = new File(baseDir, cleanName);
+                legacyDst = dst;
                 FileOutputStream fos = new FileOutputStream(dst, false);
-                fos.write(dataBytes);
-                fos.flush();
-                fos.close();
+                try {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = inStream.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                    }
+                    fos.flush();
+                } finally {
+                    try { fos.close(); } catch (Exception ignored) {}
+                }
+                legacyDst = null;
 
                 Uri contentUri = null;
                 try {
@@ -1081,6 +1131,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 return new SavedFileResult(true, dst.getAbsolutePath(), contentUri, null);
             }
         } catch (Exception e) {
+            if (pendingMediaUri != null) {
+                try { getContentResolver().delete(pendingMediaUri, null, null); } catch (Exception ignored) {}
+            }
+            if (legacyDst != null && legacyDst.exists()) {
+                try { legacyDst.delete(); } catch (Exception ignored) {}
+            }
             return new SavedFileResult(false, publicDisplayPath, null, e.getMessage());
         }
     }
@@ -1508,7 +1564,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.27";
+            return "8.3.28";
         }
 
         @JavascriptInterface
@@ -1530,7 +1586,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     lastSavedStateSeq = seq;
                 }
             }
-            ioPool.execute(new Runnable() {
+            runOnIoPool(new Runnable() {
                 @Override
                 public void run() {
                     PrinterAppWidget.updateAllWidgets(MainActivity.this);
@@ -1543,7 +1599,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public void saveStateAsync(final String json) {
             if (json == null) return;
             final long seq = saveStateSeq.incrementAndGet();
-            ioPool.execute(new Runnable() {
+            runOnIoPool(new Runnable() {
                 @Override
                 public void run() {
                     synchronized (saveStateLock) {
@@ -1562,7 +1618,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         @JavascriptInterface
         public void updateLiveWidgetSnapshot(final String snapJson) {
             if (snapJson == null || snapJson.isEmpty()) return;
-            ioPool.execute(new Runnable() {
+            runOnIoPool(new Runnable() {
                 @Override
                 public void run() {
                     try {
@@ -1652,13 +1708,16 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public void httpRequestAsync(final String cbId, final String method, final String urlStr, final String bodyJson, final String bearerToken) {
-            httpPool.execute(new Runnable() {
+            boolean scheduled = runOnHttpPool(new Runnable() {
                 @Override
                 public void run() {
                     String res = httpRequest(method, urlStr, bodyJson, bearerToken);
                     sendToJs("window.__onNativeHttpAsync && window.__onNativeHttpAsync(" + jsQuote(cbId) + "," + jsQuote(res) + ");");
                 }
             });
+            if (!scheduled) {
+                sendToJs("window.__onNativeHttpAsync && window.__onNativeHttpAsync(" + jsQuote(cbId) + "," + jsQuote("{\"ok\":false,\"status\":0,\"error\":\"Activity shutting down\"}") + ");");
+            }
         }
 
         @JavascriptInterface
@@ -1765,17 +1824,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                             return;
                         }
 
-                        InputStream is = conn.getInputStream();
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        byte[] buf = new byte[16384];
-                        int n;
-                        while ((n = is.read(buf)) > 0) {
-                            bos.write(buf, 0, n);
-                        }
-                        is.close();
-
                         String cleanName = sanitizeFileName(fileName, "spoolpilot_download.bin");
-                        SavedFileResult res = writeBytesToPublicDownloads(cleanName, mimeType, bos.toByteArray());
+                        SavedFileResult res;
+                        try (InputStream is = conn.getInputStream()) {
+                            res = writeStreamToPublicDownloads(cleanName, mimeType, is);
+                        }
                         if (res.ok) {
                             triggerShortVibration();
                             postLocalNotification("Saved to Downloads/SpoolPilot", res.displayPath);

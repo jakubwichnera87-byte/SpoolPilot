@@ -148,6 +148,23 @@ public class PrintProgressService extends Service {
         }
     }
 
+    public static void onUiAttached() {
+        PrintProgressService svc = instance;
+        if (svc == null) return;
+        if (svc.idleWatching) {
+            svc.idleWatching = false;
+            boolean isActivePrint = "RUNNING".equals(svc.gcodeState) || "PREPARE".equals(svc.gcodeState) || "PAUSE".equals(svc.gcodeState);
+            boolean isCoolingAfterPrint = ("FINISH".equals(svc.gcodeState) || "IDLE".equals(svc.gcodeState))
+                && svc.bedCooldownArmed && svc.bedTemp > svc.bedTargetCooldownC;
+            if (isActivePrint || isCoolingAfterPrint || svc.previewForced) {
+                svc.refreshLockScreenNotification(true);
+            } else {
+                svc.detachForeground(true);
+                svc.cancelProgressNotif();
+            }
+        }
+    }
+
     public static void onUiDetached() {
         PrintProgressService svc = instance;
         if (svc == null) return;
@@ -346,6 +363,14 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private final Object backoffLock = new Object();
+
+    private void wakeBackoff() {
+        synchronized (backoffLock) {
+            backoffLock.notifyAll();
+        }
+    }
+
     private void registerNetworkHandoff() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -355,12 +380,15 @@ public class PrintProgressService extends Service {
                 @Override
                 public void onAvailable(Network network) {
                     String cur = MqttHelper.getNetworkTransportName(PrintProgressService.this);
-                    if (running && !cur.equals(lastTransport)) {
+                    if (running) {
+                        boolean changed = !cur.equals(lastTransport);
                         lastTransport = cur;
+                        mqttFailStreak = 0;
                         SSLSocket s = mqttSocket;
-                        if (s != null) {
+                        if (changed && s != null) {
                             try { s.close(); } catch (Exception ignored) {}
                         }
+                        wakeBackoff();
                     }
                 }
             };
@@ -518,6 +546,7 @@ public class PrintProgressService extends Service {
             mqttSocket = null;
         }
         if (workerThread != null) {
+            wakeBackoff();
             workerThread.interrupt();
             workerThread = null;
         }
@@ -649,7 +678,7 @@ public class PrintProgressService extends Service {
                 if (!ip.isEmpty() && !code.isEmpty() && MqttHelper.canAttemptHost(this, ip)) {
                     connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 1800);
                 }
-                if (!connectedOk && running && !token.isEmpty() && !uid.isEmpty()) {
+                if (!connectedOk && isCurrentWorker() && !token.isEmpty() && !uid.isEmpty()) {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
                     String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud (Away)";
@@ -666,7 +695,11 @@ public class PrintProgressService extends Service {
 
             if (isCurrentWorker()) {
                 long delayMs = mqttFailStreak <= 1 ? 4500L : Math.min(60000L, 4500L * (1L << Math.min(mqttFailStreak - 1, 4)));
-                try { Thread.sleep(delayMs); } catch (InterruptedException ie) { break; }
+                synchronized (backoffLock) {
+                    if (isCurrentWorker()) {
+                        try { backoffLock.wait(delayMs); } catch (InterruptedException ie) { break; }
+                    }
+                }
             }
         }
     }
@@ -692,7 +725,7 @@ public class PrintProgressService extends Service {
             byte[] connack = new byte[rem1];
             in.readFully(connack);
             if ((h1 & 0xF0) != 0x20 || rem1 < 2 || connack[1] != 0) {
-                notifyUiStatus("auth_failed", modeLabel);
+                if (isCurrentWorker()) notifyUiStatus("auth_failed", modeLabel);
                 return false;
             }
 
@@ -701,7 +734,7 @@ public class PrintProgressService extends Service {
             out.flush();
             mqttSocket = sock;
 
-            notifyUiStatus("connected", modeLabel);
+            if (isCurrentWorker()) notifyUiStatus("connected", modeLabel);
 
             final SSLSocket activeSock = sock;
             Thread pinger = new Thread(new Runnable() {
@@ -743,7 +776,7 @@ public class PrintProgressService extends Service {
             }
             return true;
         } catch (Exception e) {
-            notifyUiStatus("disconnected", modeLabel);
+            if (isCurrentWorker()) notifyUiStatus("disconnected", modeLabel);
             return false;
         } finally {
             if (sock != null) {

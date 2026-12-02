@@ -237,8 +237,12 @@ public class PrinterAppWidget extends AppWidgetProvider {
             int limit = Math.min(slotsArr.length(), 4);
             for (int i = 0; i < limit; i++) {
                 JSONObject sl = slotsArr.optJSONObject(i);
-                int spId = sl != null ? sl.optInt("spool_id", 0) : 0;
-                JSONObject sp = spId > 0 ? findSpoolById(activeSpools, spId) : null;
+                long spId = sl != null ? sl.optLong("spool_id", 0L) : 0L;
+                if (spId == 0L && sl != null) {
+                    JSONObject nestedSp = sl.optJSONObject("spool");
+                    if (nestedSp != null) spId = nestedSp.optLong("id", 0L);
+                }
+                JSONObject sp = spId != 0L ? findSpoolById(activeSpools, spId) : null;
                 if (sp != null) {
                     String lbl = sl.optString("title", "S" + (i + 1));
                     d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
@@ -254,12 +258,14 @@ public class PrinterAppWidget extends AppWidgetProvider {
         if (d.rackSpools.isEmpty()) {
             for (int i = 0; i < activeSpools.size() && d.rackSpools.size() < 4; i++) {
                 JSONObject sp = activeSpools.get(i);
-                d.rackSpools.add(buildSlotSnap("#" + sp.optInt("id", i + 1), sp, lowThresh));
+                long sid = sp.optLong("id", i + 1L);
+                String lbl = sid > 0L ? ("#" + sid) : ("S" + (i + 1));
+                d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
             }
         }
 
-        int mountedId = prObj != null ? prObj.optInt("mounted_spool_id", 0) : 0;
-        if (mountedId > 0) {
+        long mountedId = prObj != null ? prObj.optLong("mounted_spool_id", 0L) : 0L;
+        if (mountedId != 0L) {
             JSONObject ms = findSpoolById(activeSpools, mountedId);
             if (ms != null) {
                 d.activeSpool = buildSlotSnap(d.pl ? "Aktywna" : "Active", ms, lowThresh);
@@ -277,9 +283,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
         return d;
     }
 
-    private static JSONObject findSpoolById(List<JSONObject> spools, int id) {
+    private static JSONObject findSpoolById(List<JSONObject> spools, long id) {
         for (JSONObject sp : spools) {
-            if (sp.optInt("id", -1) == id) return sp;
+            if (sp.optLong("id", 0L) == id && id != 0L) return sp;
         }
         return null;
     }

@@ -201,6 +201,11 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
             hours_offset = float(_col(pr, "print_hours_offset") or 0.0)
             runtime_sec = int(_col(pr, "runtime_seconds") or 0)
 
+            cur_act = await dst.execute("SELECT 1 FROM printers WHERE is_active = 1 LIMIT 1")
+            has_active = (await cur_act.fetchone()) is not None
+            raw_act = int(_col(pr, "is_active") if _col(pr, "is_active") is not None else 1)
+            eff_is_active = 0 if has_active else (1 if raw_act else 0)
+
             await dst.execute(
                 """
                 INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active, print_hours_offset, runtime_seconds)
@@ -218,7 +223,7 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
                     _col(pr, "ip_address") or "",
                     _col(pr, "access_code") or "",
                     _col(pr, "model") or "A1 Mini",
-                    int(_col(pr, "is_active") if _col(pr, "is_active") is not None else 1),
+                    eff_is_active,
                     hours_offset,
                     runtime_sec,
                 ),
@@ -580,18 +585,28 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
 
         # 8. Color Catalog (638 colors) & Spool Tare Catalog (91 empty spool weights)
         if "color_catalog" in src_tables:
-            cur_cc = await dst.execute("SELECT COUNT(*) AS cnt FROM color_catalog")
-            if int((await cur_cc.fetchone())["cnt"] or 0) == 0:
-                rows_cc = [
-                    (
-                        str(r["manufacturer"] or "Bambu Lab").strip(),
-                        str(r["material"] or "").strip(),
-                        str(r["color_name"] or "").strip(),
-                        hex6(r["hex_color"]),
-                    )
-                    for r in src.execute("SELECT manufacturer, material, color_name, hex_color FROM color_catalog")
-                    if r["color_name"] and r["hex_color"]
-                ]
+            cur_existing = await dst.execute("SELECT manufacturer, material, color_name FROM color_catalog")
+            existing_cc = {
+                (
+                    str(r["manufacturer"] or "").strip().lower(),
+                    str(r["material"] or "").strip().lower(),
+                    str(r["color_name"] or "").strip().lower(),
+                )
+                for r in await cur_existing.fetchall()
+            }
+            rows_cc: list[tuple[str, str, str, str]] = []
+            for r in src.execute("SELECT manufacturer, material, color_name, hex_color FROM color_catalog"):
+                if not (r["color_name"] and r["hex_color"]):
+                    continue
+                mfr = str(r["manufacturer"] or "Bambu Lab").strip()
+                mat = str(r["material"] or "").strip()
+                cname = str(r["color_name"] or "").strip()
+                key = (mfr.lower(), mat.lower(), cname.lower())
+                if key in existing_cc:
+                    continue
+                existing_cc.add(key)
+                rows_cc.append((mfr, mat, cname, hex6(r["hex_color"])))
+            if rows_cc:
                 await dst.executemany(
                     "INSERT INTO color_catalog (manufacturer, material, color_name, hex_color) VALUES (?, ?, ?, ?)",
                     rows_cc,

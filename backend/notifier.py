@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 # Material drying recommendations (Temp °C, Duration Hours, Hygroscopic flag, 3-tier decay)
 DRYING_PRESETS: dict[str, dict[str, Any]] = {
+    "PPA-CF": {"temp_c": 100, "hours": 12.0, "hygroscopic": True, "tier": "high"},
+    "PPS-CF": {"temp_c": 100, "hours": 12.0, "hygroscopic": True, "tier": "high"},
+    "PET-CF": {"temp_c": 80, "hours": 10.0, "hygroscopic": True, "tier": "high"},
     "NYLON": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
     "PAHT": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
     "PA-CF": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
@@ -36,6 +40,19 @@ DRYING_PRESETS: dict[str, dict[str, Any]] = {
     "PC": {"temp_c": 80, "hours": 10.0, "hygroscopic": True, "tier": "medium"},
     "PLA": {"temp_c": 50, "hours": 6.0, "hygroscopic": False, "tier": "low"},
 }
+
+_DRYING_PATTERNS: list[tuple[str, re.Pattern[str], dict[str, Any]]] = [
+    (
+        prefix,
+        re.compile(
+            r"(?:^|[^A-Z0-9])PA(?:\d+)?(?:[^A-Z0-9]|$)"
+            if prefix == "PA"
+            else (r"(?:^|[^A-Z0-9])" + re.escape(prefix) + r"(?:[^A-Z0-9]|$)")
+        ),
+        info,
+    )
+    for prefix, info in sorted(DRYING_PRESETS.items(), key=lambda kv: -len(kv[0]))
+]
 
 _aumid_registered = False
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
@@ -87,10 +104,10 @@ def _safe_pos_days(val: Any, default: int) -> int:
 
 
 def get_material_drying_preset(material: str | None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
-    mat_key = (material or "PLA").strip().upper().strip().partition(" ")[0]
+    mat_full = (material or "PLA").strip().upper() or "PLA"
     matched_prefix = ""
-    for prefix, info in DRYING_PRESETS.items():
-        if mat_key.startswith(prefix):
+    for prefix, pat, info in _DRYING_PATTERNS:
+        if pat.search(mat_full):
             preset = dict(info)
             matched_prefix = prefix
             break
