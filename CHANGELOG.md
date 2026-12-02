@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.31] - 2026-12-02
+
+### Fixed
+- **Single-Colour / Same-Tray Colour-Change Timeline Fix (PC + Android + Lock-Screen Notifications)** (`backend/main.py`, `backend/gcode_analysis.py`, `backend/threemf.py`, `frontend/app.js`, `android/assets/www/index.html`, `android/src/app/bambuspool/PrintProgressService.java`):
+  - Collapsed consecutive tool changes resolving to the same physical AMS tray `(ams_id, slot_id)` in `_next_color_change()` (returning `None` when only 1 physical tray is used), PC `renderColorTimeline()`, Android `mobColorSchedule()`/`renderMobColorTimeline()` (with stale `store.cc_sched` cleanup), and Android `PrintProgressService.nextColorChangeText()` — stopping single-colour prints sliced from multi-filament 3MF profiles from listing every layer as `→ A2`.
+  - Ignored non-filament `T` codes (`>= 64`, e.g. `T254`/`T255`/`T1000`) in G-code analysis & 3MF extraction.
+  - Summed `used_g` and G-code extrusion across all project filaments mapped to the same physical AMS tray in `_compute_active_print_filament()`.
+  - Added `slicer_rem_cur` proportional progress & row-ETA scaling so Layer 0 never jumps to `70%` or clamps future colour changes to `now`.
+
 ## [8.3.30] - 2026-12-02
 
 ### Fixed

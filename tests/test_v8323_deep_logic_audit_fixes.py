@@ -560,10 +560,10 @@ def test_android_java_and_webview_audit_guards() -> None:
     assert 'if (typeof renderSpoolsInventory === "function") renderSpoolsInventory();' in mob_html
     assert "store.settings?.machine_depreciation_pln_h ?? 1.5" in mob_html
     assert "tn >= 128 && tn <= 252" in mob_html
-    assert "Number(c.layer) === layer && Number(c.remaining_min) >= remMin" in mob_html
+    assert "Number(c.layer) === layer && Number(c.remaining_min) >= slicerCur" in mob_html
 
     pc_js = (ROOT / "frontend/app.js").read_text(encoding="utf-8")
     assert "/resync-cloud" in pc_js
     assert "usage-fix-cloud-resync" in pc_js
     assert "w.completed_purge_grams ?? w.total_purge_grams" in pc_js
-    assert "Number(c.layer) === layer && Number(c.remaining_min) >= remMin" in pc_js
+    assert "Number(c.layer) === layer && Number(c.remaining_min) >= slicerCur" in pc_js

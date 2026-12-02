@@ -318,7 +318,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         continue
                     if c0 == "T" and 1 < len(code) <= 5 and code[1:].isdigit():
                         t_idx = int(code[1:])
-                        if t_idx >= 255:
+                        if t_idx >= 64:  # T254 external, T255 unload, T1000/T1100 cutter/nozzle ops: not a project filament
                             continue
                         if tool is not None and t_idx != tool and layer >= 1:
                             if out.start_tool is None:

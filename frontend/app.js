@@ -205,9 +205,37 @@ function ccSpoolName(c) {
   return sp ? [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" ") : "";
 }
 
+function ccPhysicalTrayKey(c) {
+  if (!c) return "";
+  if (c.ams_id !== null && c.ams_id !== undefined && c.slot_id !== null && c.slot_id !== undefined) {
+    return `t:${Number(c.ams_id)}:${Number(c.slot_id)}`;
+  }
+  const lbl = String(c.slot_label || "").trim().toUpperCase();
+  if (lbl) return `l:${lbl}`;
+  return `f:${Number(c.filament || 0)}`;
+}
+
+function collapseSameTraySchedule(sched, startObj) {
+  if (!Array.isArray(sched) || !sched.length) return [];
+  let prevKey = startObj ? ccPhysicalTrayKey(startObj) : "";
+  const seenKeys = new Set();
+  if (prevKey) seenKeys.add(prevKey);
+  const out = [];
+  for (const c of sched) {
+    if (!c) continue;
+    const key = ccPhysicalTrayKey(c);
+    if (key) seenKeys.add(key);
+    if (prevKey && key === prevKey) continue;
+    out.push(c);
+    prevKey = key;
+  }
+  return seenKeys.size <= 1 ? [] : out;
+}
+
 function renderColorTimeline(anchor, ncc, remMin, layer) {
   let el = document.getElementById("live-cc-timeline");
-  const sched = ncc && Array.isArray(ncc.schedule) ? ncc.schedule : [];
+  const rawSched = ncc && Array.isArray(ncc.schedule) ? ncc.schedule : [];
+  const sched = collapseSameTraySchedule(rawSched, ncc?.start || null);
   if (!anchor || !sched.length || remMin <= 0) {
     if (el) el.remove();
     return;
@@ -220,23 +248,29 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
     host.insertAdjacentElement("afterend", el);
   }
   const pl = isPlLang();
+  const total = Math.max(Number(ncc.total_min || 0), remMin, ...sched.map((c) => Number(c.remaining_min) || 0), 1);
+  const slicerCur = Number(layer) <= 0
+    ? total
+    : (Number(ncc.slicer_rem_cur) > 0 ? Number(ncc.slicer_rem_cur) : Math.min(total, remMin));
   const items = sched.map((c) => ({
     ...c,
-    done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= remMin),
+    done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= slicerCur),
   }));
   const upcoming = items.filter((c) => !c.done);
-  const total = Math.max(Number(ncc.total_min || 0), remMin, ...items.map((c) => Number(c.remaining_min) || 0), 1);
   const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
-  // Slicer minutes -> real minutes, using the pace measured on this print (pauses excluded)
+  // Slicer minutes -> real minutes, scaled proportionally against current slicer mark
   const tf = Number(ncc.time_factor) > 0 ? Number(ncc.time_factor) : 1;
   const real = (m) => Math.max(0, Math.round(m * tf));
+  const etaForChange = (c) => {
+    const cRem = Number(c.remaining_min || 0);
+    if (slicerCur > 0) return Math.max(0, Math.round(remMin * (Math.max(0, slicerCur - cRem) / slicerCur)));
+    return real(Math.max(0, remMin - cRem));
+  };
   const clockReal = (realMin) => new Date(Date.now() + Math.max(0, Math.round(realMin)) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
-  const clock = (m) => clockReal(real(m));
   const fmtInReal = (mRaw) => {
     const m = Math.max(0, Math.round(mRaw));
     return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
   };
-  const fmtIn = (m0) => fmtInReal(real(m0));
   const dot = (col, size = 11) => `<span style="display:inline-block;width:${size}px;height:${size}px;border-radius:50%;background:${esc(col || "#64748b")};border:1px solid rgba(255,255,255,.45);vertical-align:middle"></span>`;
   const who = (c) => {
     const nm = ccSpoolName(c);
@@ -253,16 +287,15 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
     col = c.color || "#94a3b8";
   });
   segs.push({ a: fromP, b: 100, col });
-  const nowP = pos(remMin);
+  const nowP = Number(layer) <= 0 ? 0 : pos(slicerCur);
   const bar = segs
     .map((g) => `<span style="position:absolute;top:0;bottom:0;left:${g.a.toFixed(2)}%;width:${Math.max(0.3, g.b - g.a).toFixed(2)}%;background:${esc(g.col)};opacity:${g.b <= nowP ? 0.35 : 0.95}"></span>`)
     .join("");
   let head;
   if (upcoming.length) {
     const n = upcoming[0];
-    const mSlicer = Math.max(0, remMin - Number(n.remaining_min));
     const hasExactNext = Number.isFinite(Number(ncc.minutes)) && Number(ncc.layer) === Number(n.layer);
-    const nextRealMin = hasExactNext ? Math.max(0, Number(ncc.minutes)) : real(mSlicer);
+    const nextRealMin = hasExactNext ? Math.max(0, Number(ncc.minutes)) : etaForChange(n);
     head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${dot(n.color, 16)}<span>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.95rem">${clockReal(nextRealMin)}</strong> (${pl ? "za" : "in"} ${fmtInReal(nextRealMin)}) → ${who(n)}</span><span class="muted-line" style="display:inline;margin-left:auto">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div>`;
   } else {
     head = `<div>🎨 ${pl ? `Wszystkie zmiany koloru za nami (${items.length}) — do końca jednym kolorem` : `All ${items.length} colour changes done — one colour to the end`}</div>`;
@@ -270,8 +303,8 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   const wasOpen = el.querySelector("details")?.open;
   const rows = upcoming
     .map((c, i) => {
-      const m = Math.max(0, remMin - Number(c.remaining_min));
-      return `<div style="display:grid;grid-template-columns:66px 86px 74px 1fr;gap:6px;align-items:center;padding:3px 0;border-top:1px solid rgba(255,255,255,.06)${i === 0 ? ";font-weight:600" : ""}"><span>${clock(m)}</span><span class="muted-line" style="display:inline">${pl ? "za" : "in"} ${fmtIn(m)}</span><span class="muted-line" style="display:inline">${pl ? "warstwa" : "layer"} ${Number(c.layer)}</span><span>${dot(c.color)} → ${who(c)}</span></div>`;
+      const mReal = etaForChange(c);
+      return `<div style="display:grid;grid-template-columns:66px 86px 74px 1fr;gap:6px;align-items:center;padding:3px 0;border-top:1px solid rgba(255,255,255,.06)${i === 0 ? ";font-weight:600" : ""}"><span>${clockReal(mReal)}</span><span class="muted-line" style="display:inline">${pl ? "za" : "in"} ${fmtInReal(mReal)}</span><span class="muted-line" style="display:inline">${pl ? "warstwa" : "layer"} ${Number(c.layer)}</span><span>${dot(c.color)} → ${who(c)}</span></div>`;
     })
     .join("");
   el.innerHTML = `${head}
@@ -10722,7 +10755,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.30";
+    const curVer = info?.current_version || "8.3.31";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -1048,6 +1048,16 @@ public class PrintProgressService extends Service {
      * (store.cc_sched, written while the PC was reachable). Counted from the printer's own remaining time, so it
      * keeps working on LTE / with the PC off.
      */
+    private static String ccPhysicalTrayKey(JSONObject obj) {
+        if (obj == null) return "";
+        if (!obj.isNull("ams_id") && !obj.isNull("slot_id")) {
+            return "t:" + obj.optInt("ams_id", -1) + ":" + obj.optInt("slot_id", -1);
+        }
+        String lbl = obj.optString("slot_label", "").trim().toUpperCase();
+        if (!lbl.isEmpty()) return "l:" + lbl;
+        return "f:" + obj.optInt("filament", 0);
+    }
+
     private String nextColorChangeText(boolean pl) {
         try {
             long now = System.currentTimeMillis();
@@ -1059,21 +1069,38 @@ public class PrintProgressService extends Service {
             if (ccSched == null || etaMin <= 0 || jobName.isEmpty()) return "";
             if (!jobName.equals(ccSched.optString("job", ""))) return "";
             org.json.JSONArray arr = ccSched.optJSONArray("schedule");
-            if (arr == null) return "";
+            if (arr == null || arr.length() == 0) return "";
+            String prevKey = ccPhysicalTrayKey(ccSched.optJSONObject("start"));
+            java.util.HashSet<String> seenKeys = new java.util.HashSet<>();
+            if (!prevKey.isEmpty()) seenKeys.add(prevKey);
+            int totalMin = Math.max(ccSched.optInt("total_min", 0), etaMin);
+            int slicerCur = layer <= 0 ? totalMin : (ccSched.optInt("slicer_rem_cur", 0) > 0 ? ccSched.optInt("slicer_rem_cur", 0) : Math.min(totalMin, etaMin));
             JSONObject next = null;
+            int totalReal = 0;
             int left = 0;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject c = arr.optJSONObject(i);
                 if (c == null) continue;
+                String key = ccPhysicalTrayKey(c);
+                if (!key.isEmpty()) seenKeys.add(key);
+                if (!prevKey.isEmpty() && key.equals(prevKey)) continue;
+                prevKey = key;
+                totalReal++;
                 int cLayer = c.optInt("layer", 0);
-                if (cLayer < layer || (cLayer == layer && c.optInt("remaining_min", 0) >= etaMin)) continue;
+                if (cLayer < layer || (cLayer == layer && c.optInt("remaining_min", 0) >= slicerCur)) continue;
                 left++;
                 if (next == null) next = c;
             }
-            if (next == null) return arr.length() > 0 ? (pl ? "🎨 Wszystkie zmiany koloru za nami" : "🎨 All colour changes done") : "";
+            if (totalReal == 0 || seenKeys.size() <= 1) return "";
+            if (next == null) return pl ? "🎨 Wszystkie zmiany koloru za nami" : "🎨 All colour changes done";
             double tf = ccSched.optDouble("time_factor", 1.0);
             if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
-            int mins = (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);
+            int mins;
+            if (slicerCur > 0) {
+                mins = (int) Math.round(etaMin * (Math.max(0, slicerCur - next.optInt("remaining_min", 0)) / (double) slicerCur));
+            } else {
+                mins = (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);
+            }
             String at = PrinterAppWidget.formatClock(now + mins * 60_000L, pl);
             String target = next.optString("slot_label", "");
             if (target.isEmpty()) target = "F" + next.optInt("filament", 0);

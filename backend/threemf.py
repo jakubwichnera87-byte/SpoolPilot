@@ -476,7 +476,7 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
                         continue
                     if code[0] == "T" and 1 < len(code) <= 5 and code[1:].isdigit():
                         t_idx = int(code[1:])
-                        if t_idx >= 255:  # T255 unload, T1000/T1100 cutter / nozzle ops: not a filament
+                        if t_idx >= 64:  # T254 external, T255 unload, T1000/T1100 cutter / nozzle ops: not a project filament
                             continue
                         if cur_tool is not None and t_idx != cur_tool and cur_layer >= 1:
                             out.append({"layer": cur_layer, "tool": t_idx, "remaining_min": max(0, last_r)})
