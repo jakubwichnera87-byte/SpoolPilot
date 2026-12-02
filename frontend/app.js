@@ -894,7 +894,15 @@ function handleLiveNotification(notif) {
 
 async function api(path, opts = {}) {
   const headers = opts.body instanceof FormData ? { ...(opts.headers || {}) } : { "Content-Type": "application/json", ...(opts.headers || {}) };
-  const res = await fetch(path, { ...opts, headers });
+  let res;
+  try {
+    res = await fetch(path, { ...opts, headers });
+  } catch (err) {
+    const netErr = new Error(err?.message || (isPlLang() ? "Błąd połączenia z serwerem SpoolPilot" : "Network error connecting to SpoolPilot"));
+    netErr.isApiError = true;
+    netErr.isNetworkError = true;
+    throw netErr;
+  }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
@@ -928,6 +936,7 @@ let __lastApiErrToast = { msg: "", at: 0 };
 window.addEventListener("unhandledrejection", (ev) => {
   const err = ev?.reason;
   if (!err || !err.isApiError) return;
+  ev.preventDefault();
   const msg = String(err.message || "").trim();
   if (!msg) return;
   const now = Date.now();
@@ -1638,8 +1647,12 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
 }
 
 window.emergencyPauseNow = async () => {
-  await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "pause" }) });
-  toast(`⏸️ ${_t("banner.emergency_pause")}`, "warning");
+  try {
+    await api("/api/printer/action", { method: "POST", body: JSON.stringify({ action: "pause" }) });
+    toast(`⏸️ ${_t("banner.emergency_pause")}`, "warning");
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Pause failed"}`, "error");
+  }
 };
 
 function renderDryingBanner(alerts, dueMaintCount) {
@@ -2544,6 +2557,7 @@ window.shopDelete = async (id) => {
   loadShoppingList();
 };
 window.shopBought = async (id) => {
+  if (state._shopBusy) return;
   const pl = isPlLang();
   const it = (state.shopping?.items || []).find((x) => Number(x.id) === Number(id));
   if (!it) return;
@@ -2552,14 +2566,21 @@ window.shopBought = async (id) => {
       ? `Kupione: ${it.qty}× ${it.material} ${it.subtype} ${it.color_name}${it.is_refill ? " (refill)" : ""}.\n\nOK = od razu dodaj ${it.qty} ${it.qty === 1 ? "pełną szpulę" : "pełne szpule"} do magazynu\nAnuluj = tylko odhacz na liście`
       : `Bought: ${it.qty}× ${it.material} ${it.subtype} ${it.color_name}${it.is_refill ? " (refill)" : ""}.\n\nOK = add ${it.qty} full spool(s) to the inventory now\nCancel = just tick it off`,
   );
-  if (toStock) {
-    const r = await api(`/api/shopping-list/${Number(id)}/to-stock`, { method: "POST" });
-    toast(pl ? `📦 Dodano ${r.spool_ids?.length || 0} szpul(e) do magazynu` : `📦 Added ${r.spool_ids?.length || 0} spool(s)`);
-    loadDashboard();
-  } else {
-    await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify({ bought: true }) });
+  state._shopBusy = true;
+  try {
+    if (toStock) {
+      const r = await api(`/api/shopping-list/${Number(id)}/to-stock`, { method: "POST" });
+      toast(pl ? `📦 Dodano ${r.spool_ids?.length || 0} szpul(e) do magazynu` : `📦 Added ${r.spool_ids?.length || 0} spool(s)`);
+      loadDashboard();
+    } else {
+      await api(`/api/shopping-list/${Number(id)}`, { method: "PATCH", body: JSON.stringify({ bought: true }) });
+    }
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Shopping update failed"}`, "error");
+  } finally {
+    state._shopBusy = false;
   }
-  loadShoppingList();
 };
 window.shopCopy = async () => {
   const pl = isPlLang();
@@ -2575,6 +2596,7 @@ window.shopCopy = async () => {
   }
 };
 window.shopAddFromCatalog = async () => {
+  if (state._shopBusy) return;
   const pl = isPlLang();
   const brand = $("#shop-add-brand").value;
   const mat = $("#shop-add-material").value;
@@ -2582,19 +2604,26 @@ window.shopAddFromCatalog = async () => {
   const opt = colorSel?.selectedOptions?.[0];
   if (!mat || !opt || !opt.value) return toast(pl ? "Wybierz materiał i kolor" : "Pick a material and colour");
   const [baseMat, ...sub] = mat.split(" ");
-  await api("/api/shopping-list", {
-    method: "POST",
-    body: JSON.stringify({
-      brand,
-      material: baseMat,
-      subtype: sub.join(" "),
-      color_name: opt.value,
-      color_hex: opt.dataset.hex || "#FFFFFF",
-      is_refill: $("#shop-add-refill").checked,
-      qty: Math.max(1, Math.min(99, Number($("#shop-add-qty").value) || 1)),
-    }),
-  });
-  loadShoppingList();
+  state._shopBusy = true;
+  try {
+    await api("/api/shopping-list", {
+      method: "POST",
+      body: JSON.stringify({
+        brand,
+        material: baseMat,
+        subtype: sub.join(" "),
+        color_name: opt.value,
+        color_hex: opt.dataset.hex || "#FFFFFF",
+        is_refill: $("#shop-add-refill").checked,
+        qty: Math.max(1, Math.min(99, Number($("#shop-add-qty").value) || 1)),
+      }),
+    });
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Failed to add item"}`, "error");
+  } finally {
+    state._shopBusy = false;
+  }
 };
 window.shopRenderColorGrid = () => {
   const grid = $("#shop-color-swatch-grid");
@@ -8235,7 +8264,9 @@ window.openDryModal = async (spoolId) => {
   const dr = sp.drying || {};
   $("#dry-spool-id").value = sp.id;
   $("#dry-modal-title").textContent = `${isPlLang() ? "Suszenie" : "Drying"}: ${sp.brand} ${sp.material} ${sp.subtype} (${sp.color_name})`;
-  $("#dry-recommendation-hint").innerHTML = isPlLang() ? `Rekomendacja dla <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c}°C</strong> przez <strong>${dr.recommended_hours} godz.</strong>` : `Recommended for <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c}°C</strong> for <strong>${dr.recommended_hours} hrs</strong>`;
+  $("#dry-recommendation-hint").innerHTML = isPlLang()
+    ? `Rekomendacja dla <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c ?? 55}°C</strong> przez <strong>${dr.recommended_hours ?? 6} godz.</strong>`
+    : `Recommended for <strong>${esc(sp.material)}</strong>: <strong>${dr.recommended_temp_c ?? 55}°C</strong> for <strong>${dr.recommended_hours ?? 6} hrs</strong>`;
   $("#dry-when").value = nowLocalDatetimeInput();
   $("#dry-hours").value = dr.last_dried_hours || dr.recommended_hours || 6;
   $("#dry-temp").value = dr.drying_target_temp || dr.last_dried_temp || dr.recommended_temp_c || 55;
@@ -8249,7 +8280,7 @@ window.openDryModal = async (spoolId) => {
     if (activeCnt) {
       if (isDrying) {
         const rem = computeRemainingDrySec(dr);
-        activeCnt.textContent = `${formatDryerCountdown(rem)} • ${dr.drying_target_temp || dr.recommended_temp_c}°C`;
+        activeCnt.textContent = `${formatDryerCountdown(rem)} • ${dr.drying_target_temp || dr.recommended_temp_c || 55}°C`;
         activeCnt.dataset.dryerUntil = dr.drying_until || "";
       } else {
         activeCnt.textContent = "";
@@ -8332,18 +8363,32 @@ window.removeDryingLog = async (logId, spoolId) => {
 };
 
 window.snoozeDrying = async (spoolId) => {
-  await api(`/api/spools/${spoolId}/snooze-drying`, { method: "POST", body: JSON.stringify({ days: 3 }) });
-  loadDashboard();
+  try {
+    await api(`/api/spools/${spoolId}/snooze-drying`, { method: "POST", body: JSON.stringify({ days: 3 }) });
+    loadDashboard();
+  } catch (err) {
+    toast("⚠️ " + (err?.message || err), "error");
+  }
 };
 
 async function openNotificationsModal() {
+  const body = $("#notifs-list-body");
+  if (body) body.innerHTML = `<p class="muted-line">${isPlLang() ? "Ładowanie…" : "Loading…"}</p>`;
   openModal("modal-notifs");
-  const res = await api("/api/notifications");
-  await api("/api/notifications/read-all", { method: "POST" });
-  $("#notif-unread-badge").classList.add("hidden");
-  $("#notifs-list-body").innerHTML = res.items.length
-    ? res.items.map((n) => `<div class="log-item"><div><strong>${esc(n.title)}</strong><div style="font-size:0.81rem">${esc(n.body)}</div><div class="muted-line">${fmtDate(n.created_at)}</div></div></div>`).join("")
-    : `<p class="muted-line">${isPlLang() ? "Brak powiadomień." : "No notifications yet."}</p>`;
+  try {
+    const res = await api("/api/notifications");
+    await api("/api/notifications/read-all", { method: "POST" }).catch(() => {});
+    $("#notif-unread-badge")?.classList.add("hidden");
+    const items = Array.isArray(res?.items) ? res.items : [];
+    if (body) {
+      body.innerHTML = items.length
+        ? items.map((n) => `<div class="log-item"><div><strong>${esc(n.title)}</strong><div style="font-size:0.81rem">${esc(n.body)}</div><div class="muted-line">${fmtDate(n.created_at)}</div></div></div>`).join("")
+        : `<p class="muted-line">${isPlLang() ? "Brak powiadomień." : "No notifications yet."}</p>`;
+    }
+  } catch (err) {
+    if (body) body.innerHTML = `<p class="muted-line">⚠️ ${esc(err?.message || "Failed to load notifications")}</p>`;
+    toast(`⚠️ ${err?.message || "Failed to load notifications"}`, "error");
+  }
 }
 
 window.openAssignModal = (amsId, slotId, slotTitle, currentSpoolId) => {
@@ -9585,43 +9630,54 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     window.open(`/quote/sheet?${qs}`, "_blank");
   });
-  $("#btn-save-quote-order")?.addEventListener("click", async () => {
-    await recalculateQuoteLive();
-    const r = state.lastQuoteResult;
-    if (!r) return;
-    const pl = isPlLang();
-    const useCommercial = confirm(
-      pl
-        ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
-        : "Save at Commercial client price (OK) or Friend price (Cancel)?"
-    );
-    const orderQty = Math.max(1, Math.round(Number($("#qt-qty").value || 1) || 1));
-    const vatPct = Math.max(0, Number($("#qt-vat")?.value || 0));
-    const commercialNetTotal = Number(r.client_unit_net_pln || 0) * orderQty;
-    const charged = useCommercial
-      ? (vatPct > 0 && commercialNetTotal > 0 ? Number(commercialNetTotal.toFixed(2)) : r.client_total_pln)
-      : r.friend_total_pln;
-    const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
-    const vatNote = useCommercial && vatPct > 0
-      ? (pl ? `Netto (brutto z VAT ${vatPct}%: ${Number(r.client_total_pln || 0).toFixed(2)})` : `Net (gross incl. ${vatPct}% VAT: ${Number(r.client_total_pln || 0).toFixed(2)})`)
-      : "";
-    await api("/api/orders", {
-      method: "POST",
-      body: JSON.stringify({
-        client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
-        title: $("#qt-title").value,
-        quantity: orderQty,
-        grams_total: Number($("#qt-grams").value || 0) * orderQty,
-        print_seconds: Math.round(Number($("#qt-minutes").value || 30) * 60 * orderQty),
-        cost_self_pln: selfCost,
-        price_charged_pln: charged,
-        notes: vatNote,
-      }),
-    });
-    closeModal("modal-quote");
-    toast(pl ? "Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)." : "Order saved and profit added to printer ROI.");
-    window.switchTab("maintenance");
-    if (typeof window.setPcMaintSub === "function") window.setPcMaintSub("orders");
+  $("#btn-save-quote-order")?.addEventListener("click", async (e) => {
+    if (state._orderSaving) return;
+    const btn = e.currentTarget;
+    state._orderSaving = true;
+    if (btn) btn.disabled = true;
+    try {
+      await recalculateQuoteLive();
+      const r = state.lastQuoteResult;
+      if (!r) return;
+      const pl = isPlLang();
+      const useCommercial = confirm(
+        pl
+          ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
+          : "Save at Commercial client price (OK) or Friend price (Cancel)?"
+      );
+      const orderQty = Math.max(1, Math.round(Number($("#qt-qty").value || 1) || 1));
+      const vatPct = Math.max(0, Number($("#qt-vat")?.value || 0));
+      const commercialNetTotal = Number(r.client_unit_net_pln || 0) * orderQty;
+      const charged = useCommercial
+        ? (vatPct > 0 && commercialNetTotal > 0 ? Number(commercialNetTotal.toFixed(2)) : r.client_total_pln)
+        : r.friend_total_pln;
+      const selfCost = (r.breakdown_unit.filament_pln + r.breakdown_unit.energy_pln + r.breakdown_unit.machine_wear_pln) * r.quantity;
+      const vatNote = useCommercial && vatPct > 0
+        ? (pl ? `Netto (brutto z VAT ${vatPct}%: ${Number(r.client_total_pln || 0).toFixed(2)})` : `Net (gross incl. ${vatPct}% VAT: ${Number(r.client_total_pln || 0).toFixed(2)})`)
+        : "";
+      await api("/api/orders", {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
+          title: $("#qt-title").value,
+          quantity: orderQty,
+          grams_total: Number($("#qt-grams").value || 0) * orderQty,
+          print_seconds: Math.round(Number($("#qt-minutes").value || 30) * 60 * orderQty),
+          cost_self_pln: selfCost,
+          price_charged_pln: charged,
+          notes: vatNote,
+        }),
+      });
+      closeModal("modal-quote");
+      toast(pl ? "Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)." : "Order saved and profit added to printer ROI.");
+      window.switchTab("maintenance");
+      if (typeof window.setPcMaintSub === "function") window.setPcMaintSub("orders");
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "Order save failed"}`, "error");
+    } finally {
+      state._orderSaving = false;
+      if (btn) btn.disabled = false;
+    }
   });
   window.markOrderPaid = async (id) => {
     await api(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify({ status: "rozliczone" }) });
@@ -9707,6 +9763,8 @@ window.reopenPrintInStudio = async (printId) => {
       if (typeof window.setPcStudioSub === "function") window.setPcStudioSub("library");
     } catch (err) {
       toast(err.message, "error");
+    } finally {
+      e.target.value = "";
     }
   });
 
@@ -10170,6 +10228,8 @@ window.reopenPrintInStudio = async (printId) => {
       const box = $("#studio-analyzed-result");
       box.classList.remove("hidden");
       box.innerHTML = renderProjectCard(res);
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "3MF analysis failed"}`, "error");
     } finally {
       e.target.value = "";
     }
@@ -10222,6 +10282,10 @@ window.reopenPrintInStudio = async (printId) => {
   $$("[data-dry-hrs]").forEach((btn) => btn.addEventListener("click", () => { $("#dry-hours").value = btn.dataset.dryHrs; }));
   $("#form-dry").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state._drySaving) return;
+    state._drySaving = true;
+    const submitBtn = e.currentTarget?.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const intRaw = $("#dry-interval-days").value.trim();
       const rawWhen = ($("#dry-when").value || "").trim();
@@ -10243,6 +10307,9 @@ window.reopenPrintInStudio = async (printId) => {
       if (typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
     } catch (err) {
       toast(err.message || "Drying save error", "error");
+    } finally {
+      state._drySaving = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -10315,7 +10382,13 @@ window.reopenPrintInStudio = async (printId) => {
   const triggerTestNotif = () => api("/api/notifications/test", { method: "POST" });
   $("#btn-test-notif").addEventListener("click", triggerTestNotif);
   $("#btn-notifs-test-modal").addEventListener("click", triggerTestNotif);
-  $("#btn-enable-browser-notif").addEventListener("click", () => Notification.requestPermission());
+  $("#btn-enable-browser-notif").addEventListener("click", () => {
+    if (typeof Notification === "undefined" || typeof Notification.requestPermission !== "function") {
+      toast(isPlLang() ? "Powiadomienia przeglądarki nie są obsługiwane w tej przeglądarce / kontekście HTTP." : "Browser notifications are not supported in this browser or HTTP context.", "warning");
+      return;
+    }
+    Notification.requestPermission();
+  });
 
   $("#form-notifications").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -10383,11 +10456,6 @@ window.reopenPrintInStudio = async (printId) => {
     $("#spool-brand").value = b.split("—")[0].split("-")[0].trim();
     $("#spool-core-weight").value = cw;
   });
-  const recalcWeighNetPreview = () => {
-    $("#weigh-net-preview").textContent = `${Math.max(0, Number($("#weigh-gross").value || 0) - Number($("#weigh-core").value || 0)).toFixed(1)} g`;
-  };
-  $("#weigh-gross").addEventListener("input", recalcWeighNetPreview);
-  $("#weigh-core")?.addEventListener("input", recalcWeighNetPreview);
 
   $("#btn-add-spool").addEventListener("click", () => openNewSpoolModal());
 
@@ -10457,6 +10525,10 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-weigh").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state._weighSaving) return;
+    state._weighSaving = true;
+    const submitBtn = e.currentTarget?.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
     try {
       await api(`/api/spools/${$("#weigh-spool-id").value}/weigh`, {
         method: "POST",
@@ -10466,6 +10538,9 @@ window.reopenPrintInStudio = async (printId) => {
       loadDashboard();
     } catch (err) {
       toast(err.message || "Weigh update error", "error");
+    } finally {
+      state._weighSaving = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -10529,7 +10604,11 @@ window.reopenPrintInStudio = async (printId) => {
     window.revealPathOnDisk(dbP);
   });
 
-  $("#btn-backup-run-now")?.addEventListener("click", async () => {
+  $("#btn-backup-run-now")?.addEventListener("click", async (e) => {
+    if (state._backupRunning) return;
+    state._backupRunning = true;
+    const btn = e.currentTarget;
+    if (btn) btn.disabled = true;
     const pl = isPlLang();
     const { flags, allTargetChks } = collectBackupSyncFlagsFromDom();
     const selectedIds = allTargetChks.filter((c) => c.checked).map((c) => c.dataset.targetId).filter(Boolean);
@@ -10567,6 +10646,9 @@ window.reopenPrintInStudio = async (printId) => {
       await loadBackupsOverview();
     } catch (err) {
       toast(err.message, "error");
+    } finally {
+      state._backupRunning = false;
+      if (btn) btn.disabled = false;
     }
   });
 
@@ -10763,6 +10845,10 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-add-printer")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state._printerSaving) return;
+    state._printerSaving = true;
+    const submitBtn = e.currentTarget?.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
     const presetId = $("#add-pr-preset")?.value || "";
     const presetObj = (state.hardwarePresets || []).find((x) => x.id === presetId) || null;
     const drv = ($("#add-pr-driver")?.value || presetObj?.driver_type || "bambu").toLowerCase();
@@ -10799,11 +10885,17 @@ window.reopenPrintInStudio = async (printId) => {
       });
       closeModal("modal-add-printer");
       $("#form-add-printer").reset();
+      if ($("#add-pr-name")) delete $("#add-pr-name").dataset.userEdited;
+      if ($("#add-pr-port")) delete $("#add-pr-port").dataset.userEdited;
+      if ($("#add-pr-preset")) delete $("#add-pr-preset").dataset.initialized;
       $("#wiz-test-result")?.classList.add("hidden");
       toast(_t("toast.printer_added"));
       await loadDashboard();
     } catch (err) {
       toast(err.message, "error");
+    } finally {
+      state._printerSaving = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -11040,7 +11132,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.32";
+    const curVer = info?.current_version || "8.3.33";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -11367,8 +11459,10 @@ window.reopenPrintInStudio = async (printId) => {
         const curNotes = ($("#spool-notes").value || "").trim();
         $("#spool-notes").value = isEditing && curNotes ? `${curNotes} • ${noteBits.join(" • ")}` : noteBits.join(" • ");
       }
-      if (st) st.textContent = `✅ ${sp.brand} ${sp.material} ${sp.color_name} (${Math.round((sp.confidence || 0.9) * 100)}% • ${data.model})`;
-      toast(`✅ AI Label Scan: ${sp.brand} ${sp.material} ${sp.color_name}`);
+      const scanLbl = [sp.brand, sp.material, sp.color_name].filter(Boolean).join(" ") || "Spool";
+      const modelBit = data.model ? ` • ${data.model}` : "";
+      if (st) st.textContent = `✅ ${scanLbl} (${Math.round((sp.confidence || 0.9) * 100)}%${modelBit})`;
+      toast(`✅ AI Label Scan: ${scanLbl}`);
     } catch (err) {
       if (st) st.textContent = `⚠️ ${err.message}`;
       toast(err.message, "error");
@@ -11521,6 +11615,7 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-open-spoolman-set")?.addEventListener("click", openSpoolmanModal);
   $("#form-spoolman-import")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state._spoolmanImporting) return;
     const urlVal = ($("#inp-spoolman-url")?.value || "").trim();
     const fileObj = $("#inp-spoolman-file")?.files?.[0];
     const resBox = $("#spoolman-import-result");
@@ -11528,16 +11623,20 @@ window.reopenPrintInStudio = async (printId) => {
       toast(isPlLang() ? "Podaj adres serwera Spoolman lub wybierz plik .json/.csv." : "Enter a Spoolman URL or pick a .json/.csv file.", "error");
       return;
     }
+    state._spoolmanImporting = true;
+    const submitBtn = e.currentTarget?.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const fd = new FormData();
       if (fileObj) fd.append("file", fileObj);
       if (urlVal) fd.append("spoolman_url", urlVal);
       const data = await api("/api/spools/import-spoolman", { method: "POST", body: fd });
+      const msg = data.message || `Imported ${Number(data.imported || 0)}, skipped ${Number(data.skipped_duplicates || 0)} duplicates`;
       if (resBox) {
         resBox.classList.remove("hidden");
-        resBox.innerHTML = `✅ <strong>${esc(data.message || `Imported ${data.imported}, skipped ${data.skipped_duplicates} duplicates`)}</strong>`;
+        resBox.innerHTML = `✅ <strong>${esc(msg)}</strong>`;
       }
-      toast(`✅ ${data.message}`);
+      toast(`✅ ${msg}`);
       loadDashboard();
     } catch (err) {
       if (resBox) {
@@ -11545,6 +11644,9 @@ window.reopenPrintInStudio = async (printId) => {
         resBox.innerHTML = `<span style="color:#f87171">⚠️ ${esc(err.message)}</span>`;
       }
       toast(err.message, "error");
+    } finally {
+      state._spoolmanImporting = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 

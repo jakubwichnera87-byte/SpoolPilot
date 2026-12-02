@@ -90,6 +90,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
         String aiBadge;
         int aiColor;
         String timeHHMM;
+        /** True when snapshot is >10 min old during an active print state. */
+        boolean isStale = false;
         /** Wall-clock end of the running print ("21:45" / "Sat 01:10"); empty when ETA is unknown. */
         String endHHMM = "";
         /** Compact next multi-color change chip (e.g. "🎨 →A1 14m"); empty on single-color prints. */
@@ -170,9 +172,11 @@ public class PrinterAppWidget extends AppWidgetProvider {
 
         long telemetrySavedAtMs = snap.optLong("savedAtMs", 0L);
         d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(telemetrySavedAtMs > 0L ? new Date(telemetrySavedAtMs) : new Date());
+        boolean activeStateNow = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
+        d.isStale = activeStateNow && telemetrySavedAtMs > 0L && (System.currentTimeMillis() - telemetrySavedAtMs > 10L * 60000L);
         long finishAtMs = snap.optLong("finishAtMs", 0L);
-        if ((finishAtMs <= 0L || "PAUSE".equals(d.state)) && eta > 0) finishAtMs = System.currentTimeMillis() + eta * 60000L;
-        d.endHHMM = (eta > 0 && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state)))
+        if (!d.isStale && (finishAtMs <= 0L || "PAUSE".equals(d.state)) && eta > 0) finishAtMs = System.currentTimeMillis() + eta * 60000L;
+        d.endHHMM = (!d.isStale && eta > 0 && activeStateNow)
             ? formatClock(finishAtMs, d.pl) : "";
 
         if ("RUNNING".equals(d.state) || "PREPARE".equals(d.state)) {
@@ -226,11 +230,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
 
         // Stale data: if Android stopped the background service, the snapshot can be hours old. Say so instead of
         // showing "PRINT 42%" as if it were live (old snapshots without savedAtMs are left as they were).
-        long savedAtMs = snap.optLong("savedAtMs", 0L);
-        boolean activeState = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        if (activeState && savedAtMs > 0L && System.currentTimeMillis() - savedAtMs > 10L * 60000L) {
-            String asOf = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(savedAtMs));
-            d.meta = (d.meta == null ? "" : d.meta + " · ") + (d.pl ? "⏱ dane z " : "⏱ as of ") + asOf;
+        if (d.isStale) {
+            d.meta = (d.meta == null ? "" : d.meta + " · ") + (d.pl ? "⏱ dane z " : "⏱ as of ") + d.timeHHMM;
         }
 
         // AI Spaghetti Guard status from synced PC store
@@ -377,7 +378,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
     static PendingIntent makeRefreshPendingIntent(Context ctx, int reqCode) {
         // On Android 12+ (targetSdk 34), starting a ForegroundService from a BroadcastReceiver throws
         // ForegroundServiceStartNotAllowedException. Direct user-tap PendingIntent.getForegroundService is allowed.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && PrintProgressService.isBambuConfigured(ctx)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && PrintProgressService.isBambuConfigured(ctx)
+                && PrintProgressService.hasPrinterSerial(ctx)) {
             Intent svc = new Intent(ctx, PrintProgressService.class);
             svc.setAction(PrintProgressService.ACTION_PUSHALL);
             return PendingIntent.getForegroundService(ctx, reqCode, svc, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

@@ -297,22 +297,37 @@ def _download_3mf_sync(
 
         except ftplib.error_perm as auth_err:
             logger.warning("FTPS login rejected by %s: %s", ip_address, auth_err)
+            had_err = True
             return None
         except Exception as conn_err:
+            had_err = True
             logger.debug("FTPS connection attempt (skip_ssl=%s) to %s failed: %s", skip_data_ssl, ip_address, conn_err)
             if not control_ready:
                 break  # TCP/TLS control channel unreachable: retrying the other data-channel mode only doubles the wait
             continue
         finally:
-            if ftp is not None:
-                try:
-                    ftp.quit()
-                except Exception:
-                    try:
-                        ftp.close()
-                    except Exception:
-                        pass
+            _close_ftp_safely(ftp, had_error=(not control_ready or locals().get("had_err", False)))
     return None
+
+
+def _close_ftp_safely(ftp: ImplicitBambuFTPS | None, had_error: bool = False) -> None:
+    if ftp is None:
+        return
+    if had_error:
+        try:
+            ftp.close()
+        except Exception:
+            pass
+        return
+    try:
+        if getattr(ftp, "sock", None) is not None:
+            ftp.sock.settimeout(3.0)
+        ftp.quit()
+    except Exception:
+        try:
+            ftp.close()
+        except Exception:
+            pass
 
 
 def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") -> list[dict[str, Any]]:
@@ -322,6 +337,7 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
     for skip_data_ssl in _modes_for_ip(ip_address):
         ftp: ImplicitBambuFTPS | None = None
         control_ready = False
+        had_err = False
         try:
             ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
             ftp.connect(ip_address, 990, timeout=20.0)
@@ -377,25 +393,20 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
                     )
 
             if not listed_any and had_data_error:
+                had_err = True
                 continue
 
             _working_skip_ssl_cache[ip_address] = skip_data_ssl
             items.sort(key=lambda x: (0 if x["kind"] == "timelapse" else 1, -x["size_bytes"]))
             return items
         except Exception as exc:
+            had_err = True
             logger.debug("FTPS list failed (skip_ssl=%s): %s", skip_data_ssl, exc)
             if not control_ready:
                 raise SDCardUnreachableError(str(exc) or type(exc).__name__) from exc
             continue
         finally:
-            if ftp is not None:
-                try:
-                    ftp.quit()
-                except Exception:
-                    try:
-                        ftp.close()
-                    except Exception:
-                        pass
+            _close_ftp_safely(ftp, had_error=(not control_ready or had_err))
     return []
 
 
@@ -404,6 +415,7 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
     for skip_data_ssl in _modes_for_ip(ip_address):
         ftp: ImplicitBambuFTPS | None = None
         control_ready = False
+        had_err = False
         try:
             ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
             ftp.connect(ip_address, 990, timeout=30.0)
@@ -421,20 +433,14 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
                 return True
             dest_file.unlink(missing_ok=True)
         except Exception as exc:
+            had_err = True
             dest_file.unlink(missing_ok=True)
             logger.debug("FTPS arbitrary download failed (%s): %s", remote_path, exc)
             if not control_ready:
                 break
             continue
         finally:
-            if ftp is not None:
-                try:
-                    ftp.quit()
-                except Exception:
-                    try:
-                        ftp.close()
-                    except Exception:
-                        pass
+            _close_ftp_safely(ftp, had_error=(not control_ready or had_err))
     return False
 
 

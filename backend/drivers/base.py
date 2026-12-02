@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -242,21 +243,53 @@ class BasePrinterDriver(ABC):
                     async with client.stream("GET", url, headers=req_headers, auth=req_auth) as resp:
                         if resp.status_code != 200:
                             continue
-                        ct = (resp.headers.get("content-type") or "").lower()
+                        ct_raw = resp.headers.get("content-type") or ""
+                        ct = ct_raw.lower()
                         if "multipart/x-mixed-replace" in ct:
+                            m_b = re.search(r'boundary\s*=\s*"?([^";\s]+)"?', ct_raw, re.IGNORECASE)
+                            boundary_bytes = (b"--" + m_b.group(1).lstrip("-").encode("ascii", errors="ignore")) if m_b else b""
                             buf = bytearray()
                             async for chunk in resp.aiter_bytes(chunk_size=16384):
                                 buf.extend(chunk)
                                 start = buf.find(b"\xff\xd8")
                                 if start >= 0:
-                                    end = buf.find(b"\xff\xd9", start + 2)
-                                    if end > start:
-                                        return bytes(buf[start : end + 2])
+                                    if boundary_bytes:
+                                        next_b = buf.find(boundary_bytes, start + 2)
+                                        if next_b > start:
+                                            part = bytes(buf[start:next_b])
+                                            end_rel = part.rfind(b"\xff\xd9")
+                                            if end_rel > 0:
+                                                return part[: end_rel + 2]
+                                        # Also honor per-part Content-Length if present so we don't stall waiting for frame #2
+                                        hdr_raw = bytes(buf[:start])
+                                        m_cl = re.search(rb"content-length\s*:\s*(\d+)", hdr_raw, re.IGNORECASE)
+                                        if m_cl:
+                                            part_len = int(m_cl.group(1))
+                                            if 2 <= part_len <= 10 * 1024 * 1024 and len(buf) >= start + part_len:
+                                                part = bytes(buf[start : start + part_len])
+                                                end_rel = part.rfind(b"\xff\xd9")
+                                                if end_rel > 0:
+                                                    return part[: end_rel + 2]
+                                    else:
+                                        end = buf.find(b"\xff\xd9", start + 2)
+                                        if end > start:
+                                            return bytes(buf[start : end + 2])
                                 if len(buf) > 2 * 1024 * 1024:
                                     break
+                            start = buf.find(b"\xff\xd8")
+                            if start >= 0:
+                                end_last = buf.rfind(b"\xff\xd9", start + 2)
+                                if end_last > start:
+                                    return bytes(buf[start : end_last + 2])
                         else:
-                            raw = await resp.aread()
-                            jpg = ensure_jpeg_bytes(raw)
+                            raw_buf = bytearray()
+                            max_snap = 10 * 1024 * 1024
+                            async for chunk in resp.aiter_bytes(chunk_size=32768):
+                                raw_buf.extend(chunk)
+                                if len(raw_buf) > max_snap:
+                                    raw_buf.clear()
+                                    break
+                            jpg = ensure_jpeg_bytes(bytes(raw_buf)) if raw_buf else None
                             if jpg:
                                 return jpg
             except Exception:

@@ -336,7 +336,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.32\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.33\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -456,12 +456,13 @@ public final class MqttHelper {
 
     public static String readStreamUtf8(InputStream is) throws Exception {
         if (is == null) return "";
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[4096];
-        int n;
-        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-        is.close();
-        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        try (InputStream in = is) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     public static void writeVarLen(ByteArrayOutputStream out, int len) {

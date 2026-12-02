@@ -1859,7 +1859,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.32",
+      getAppVersion: () => "8.3.33",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3949,6 +3949,26 @@
       }
       const activePrEntry = (store.printers_list || []).find(p => p && String(p.id) === String(store.printer?.id));
       if (activePrEntry) activePrEntry.slots = store.slots;
+      // Preserve offline mount_spool changes until flushed to PC
+      const pendingMountOps = prevPendingOps.filter(op => op && op.kind === "mount_spool");
+      if (pendingMountOps.length) {
+        pendingMountOps.forEach(op => {
+          const targetPid = op.printer_id != null ? String(op.printer_id) : String(store.printer?.id ?? "");
+          const mountedSid = Number(op.spool_id || 0) > 0 ? Number(op.spool_id) : null;
+          if (store.printer && (!targetPid || String(store.printer.id ?? "") === targetPid)) {
+            store.printer.mounted_spool_id = mountedSid;
+            const extSlot = (store.slots || []).find(s => Number(s.ams_id) === 255 || Number(s.ams_id) === 254);
+            if (extSlot) extSlot.spool_id = mountedSid;
+          }
+          (store.printers_list || []).forEach(pr => {
+            if (pr && (!targetPid || String(pr.id ?? "") === targetPid)) {
+              pr.mounted_spool_id = mountedSid;
+              const pExt = (pr.slots || []).find(s => Number(s.ams_id) === 255 || Number(s.ams_id) === 254);
+              if (pExt) pExt.spool_id = mountedSid;
+            }
+          });
+        });
+      }
     }
 
     // --- Fleet Switching & Adding Printers (Native Bottom-Sheet Modals) ---
@@ -7909,7 +7929,7 @@
         const tempPrev = sp.drying_target_temp || sp.drying?.drying_target_temp || getRecommendedDryTemp(sp.material);
         let elapsedH = Number(sp.drying?.recommended_hours || 6);
         if (startedPrev) {
-          const ms0 = Date.parse(String(startedPrev).includes("T") ? startedPrev : String(startedPrev).replace(" ", "T") + "Z");
+          const ms0 = mobParseTs(startedPrev);
           if (Number.isFinite(ms0) && Date.now() > ms0) elapsedH = Math.max(0.25, Number(((Date.now() - ms0) / 3600000).toFixed(2)));
         }
         sp.drying_started_at = null;
@@ -8169,6 +8189,15 @@
       if (!sp) return;
       const box = document.getElementById("sm-qr-box");
       if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
+      if (!(Number(sp.id) > 0 && Number(sp.id) < 1e12)) {
+        showMobToast(
+          isMobPl()
+            ? "Zsynchronizuj tę nową szpulę z PC, aby wygenerować poprawny kod QR."
+            : "Sync this offline spool with your PC first to generate a scannable QR code.",
+          "warn"
+        );
+        return;
+      }
       box.classList.remove("hidden");
       const uriText = `spoolpilot://spool/${sp.id}`;
       document.getElementById("sm-qr-caption").textContent = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} (${uriText})`;
@@ -8193,14 +8222,15 @@
         }
       }
 
-      if (!isOnMobileData() || store.remote_base_url) {
+      const pcBase = getReachablePcBase();
+      if (pcBase && (!isOnMobileData() || store.remote_base_url)) {
         pcImg.onload = () => {
           if (pcImg.naturalWidth > 0) {
             cv.classList.add("hidden");
             pcImg.classList.remove("hidden");
           }
         };
-        pcImg.src = `${getReachablePcBase()}/api/spools/${encodeURIComponent(sp.id)}/qr.png?t=${Date.now()}`;
+        pcImg.src = `${pcBase}/api/spools/${encodeURIComponent(sp.id)}/qr.png?t=${Date.now()}`;
       }
     }
 
@@ -8518,11 +8548,12 @@
       const pl = isMobPl();
       const cur = getCurrencySuffix();
       const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now(), Number(store.settings?.default_cost_per_kg || 65));
-      const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
-      const kg = (g) => g >= 1000 ? `${f1(g / 1000)} kg` : `${Math.round(g)} g`;
-      const money = (v) => `${Math.round(v).toLocaleString(pl ? "pl-PL" : undefined)} ${cur}`;
-      const money2 = (v) => `${Number(v || 0).toFixed(2)} ${cur}`;
-      const hm = (min) => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
+      const safeN = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const f1 = (v) => (Math.round(safeN(v) * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
+      const kg = (g) => { const n = safeN(g); return n >= 1000 ? `${f1(n / 1000)} kg` : `${Math.round(n)} g`; };
+      const money = (v) => `${Math.round(safeN(v)).toLocaleString(pl ? "pl-PL" : undefined)} ${cur}`;
+      const money2 = (v) => `${safeN(v).toFixed(2)} ${cur}`;
+      const hm = (min) => { const n = Math.max(0, safeN(min)); return n >= 60 ? `${Math.floor(n / 60)} h ${Math.round(n % 60)} min` : `${Math.round(n)} min`; };
       const kpi = (lbl, val, color) => `<div class="kpi"><div class="muted">${lbl}</div><div class="kpi-v" style="font-size:0.9rem${color ? `;color:${color}` : ""}">${val}</div></div>`;
       const safeHex = (h) => { const s = String(h || "").trim(); return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : "#888888"; };
 
@@ -8631,14 +8662,19 @@
           if (!titleMap[tk]) titleMap[tk] = { title: tNorm, count: 0 };
           titleMap[tk].count++;
         }
+        const normRelMat = (raw) => {
+          const s = String(raw || "").replace(/\s*\(#?[0-9A-Fa-f]{3,8}\)\s*/g, " ").trim();
+          const tok = s ? s.split(/[\s\-_/]+/)[0].toUpperCase() : "";
+          return tok || "";
+        };
         const mats = new Set();
         if (Array.isArray(p.slot_breakdown) && p.slot_breakdown.length) {
           p.slot_breakdown.forEach(b => {
-            const bm = String(b?.material || b?.filament_type || "").trim().toUpperCase();
+            const bm = normRelMat(b?.filament_type || b?.material);
             if (bm) mats.add(bm);
           });
         }
-        if (!mats.size) mats.add(String(p.filament_type || "PLA").trim().toUpperCase() || "PLA");
+        if (!mats.size) mats.add(normRelMat(p.filament_type) || "PLA");
         mats.forEach(mKey => {
           if (!matRel[mKey]) matRel[mKey] = { ok: 0, tot: 0 };
           matRel[mKey].tot++;
@@ -8900,9 +8936,10 @@
       renderPrintsHistoryList();
       if (!document.getElementById("pane-hist-stats")?.classList.contains("hidden")) renderMobStats();
       vibrateIfEnabled();
+      const hasRealId = Number(p.id) > 0 && Number(p.id) < 1e12;
       const deductOp = {
         kind: "print_quick_deduct",
-        print_id: Number(p.id) || null,
+        print_id: hasRealId ? Number(p.id) : null,
         cloud_task_id: p.cloud_task_id ? String(p.cloud_task_id) : null,
         deduct_percent: useCustom ? null : Number(pct),
         deduct_grams: useCustom ? targetG : null
@@ -8914,9 +8951,9 @@
       }
       queueOrPushOp(
         deductOp,
-        "POST",
-        `/api/prints/${encodeURIComponent(p.id)}/quick-deduct`,
-        deductPayload
+        hasRealId ? "POST" : null,
+        hasRealId ? `/api/prints/${encodeURIComponent(p.id)}/quick-deduct` : null,
+        hasRealId ? deductPayload : null
       );
     }
 
@@ -9138,29 +9175,34 @@
     function calcQuoteMobile() {
       const pl = isMobPl();
       const cur = getCurrencySuffix();
-      const nightRate = Number(store.settings?.energy_night_rate_kwh ?? store.settings?.night_energy_cost_per_kwh ?? 0.72);
-      const dayRate = Number(store.settings?.energy_cost_per_kwh ?? 1.15);
+      const numOr = (raw, fb) => {
+        if (raw === null || raw === undefined || String(raw).trim() === "") return fb;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const nightRate = Math.max(0, numOr(store.settings?.energy_night_rate_kwh ?? store.settings?.night_energy_cost_per_kwh, 0.72));
+      const dayRate = Math.max(0, numOr(store.settings?.energy_cost_per_kwh, 1.15));
       const nightLbl = document.getElementById("q-night-rate-lbl");
       if (nightLbl) nightLbl.textContent = `${nightRate.toFixed(2)} ${cur}`;
 
       const title = document.getElementById("q-title").value || (pl ? "Wydruk 3D" : "3D Print");
       const clientName = document.getElementById("q-client").value || (pl ? "Klient" : "Client");
-      const grams = Math.max(0.5, Number(document.getElementById("q-grams").value || 0));
-      const hours = Math.max(0.1, Number(document.getElementById("q-hours").value || 0.5));
-      const kgCost = Math.max(1, Number(document.getElementById("q-kg").value || store.settings?.default_cost_per_kg || 65));
-      const wastePct = Math.max(0, Number(document.getElementById("q-waste").value || 8));
-      const prepMin = Math.max(0, Number(document.getElementById("q-prep").value || 10));
-      const clientM = Math.max(0, Number(document.getElementById("q-client-m").value || 120));
+      const grams = Math.max(0.5, numOr(document.getElementById("q-grams").value, 0.5));
+      const hours = Math.max(0.1, numOr(document.getElementById("q-hours").value, 0.5));
+      const defKg = Math.max(1, numOr(store.settings?.default_cost_per_kg, 65));
+      const kgCost = Math.max(1, numOr(document.getElementById("q-kg").value, defKg));
+      const wastePct = Math.max(0, numOr(document.getElementById("q-waste").value, 8));
+      const prepMin = Math.max(0, numOr(document.getElementById("q-prep").value, 10));
+      const clientM = Math.max(0, numOr(document.getElementById("q-client-m").value, 120));
       const useNight = Boolean(document.getElementById("q-use-night")?.checked);
 
       const effGrams = grams * (1 + wastePct / 100);
       const filCost = (effGrams / 1000) * kgCost;
       const kwhRate = useNight ? nightRate : dayRate;
-      const elecCost = ((hours * (store.settings?.printer_avg_watts || 95)) / 1000) * kwhRate;
-      const deprRate = Number(store.settings?.machine_depreciation_pln_h ?? 1.5);
-      const laborRate = Number(store.settings?.labor_rate_pln_h ?? 40);
-      const deprCost = hours * (Number.isFinite(deprRate) ? deprRate : 1.5);
-      const laborCost = (prepMin / 60) * (Number.isFinite(laborRate) ? laborRate : 40);
+      const avgWatts = Math.max(0, numOr(store.settings?.printer_avg_watts ?? 95, 95));
+      const elecCost = ((hours * avgWatts) / 1000) * kwhRate;
+      const deprCost = hours * Math.max(0, numOr(store.settings?.machine_depreciation_pln_h ?? 1.5, 1.5));
+      const laborCost = (prepMin / 60) * Math.max(0, numOr(store.settings?.labor_rate_pln_h ?? 40, 40));
       const selfCost = filCost + elecCost + deprCost;
       const friendPrice = Math.max(5, Math.ceil(selfCost * 1.15));
       const clientPrice = Math.max(15, Math.ceil((selfCost * 1.10 + laborCost) * (1 + clientM / 100)));
@@ -9526,8 +9568,18 @@
       document.getElementById("cfg-name").value = store.printer.name || spec.label;
       const modSel = document.getElementById("cfg-model");
       if (modSel) {
-        if (Array.from(modSel.options).some(o => o.value === store.printer.model)) modSel.value = store.printer.model;
-        else if (Array.from(modSel.options).some(o => o.value === spec.model)) modSel.value = spec.model;
+        const wantedModel = String(store.printer.model || "").trim();
+        if (wantedModel && Array.from(modSel.options).some(o => o.value === wantedModel)) {
+          modSel.value = wantedModel;
+        } else if (wantedModel) {
+          const opt = document.createElement("option");
+          opt.value = wantedModel;
+          opt.textContent = wantedModel;
+          modSel.appendChild(opt);
+          modSel.value = wantedModel;
+        } else if (Array.from(modSel.options).some(o => o.value === spec.model)) {
+          modSel.value = spec.model;
+        }
       }
       document.getElementById("cfg-ams-type").value = normMobAmsType(store.printer.ams_type, spec.def_ams);
       document.getElementById("cfg-ams-count").value = String(store.printer.ams_count ?? 1);
@@ -9973,7 +10025,7 @@
           try { persist(); } catch (_) {}
           return null;
         }
-        return { ...c, schedule: cleanCached };
+        return { ...c, schedule: cleanCached, _cached: true };
       }
       return null;
     }
@@ -9999,16 +10051,17 @@
       if (!pack || !Array.isArray(pack.schedule) || !pack.schedule.length || remMin <= 0) { el.classList.add("hidden"); return; }
       const pl = isMobPl();
       const layer = Number(live.layer || 0);
+      const tf = Number(pack.time_factor) > 0 ? Number(pack.time_factor) : 1; // real min per slicer min on this print
       const total = Math.max(Number(pack.total_min || 0), remMin, ...pack.schedule.map(c => Number(c.remaining_min) || 0), 1);
+      const liveSlicerCur = Math.min(total, Math.max(1, remMin / tf));
       const slicerCur = layer <= 0
         ? total
-        : (Number(pack.slicer_rem_cur) > 0 ? Number(pack.slicer_rem_cur) : Math.min(total, remMin));
+        : (!pack._cached && Number(pack.slicer_rem_cur) > 0 ? Number(pack.slicer_rem_cur) : liveSlicerCur);
       const items = pack.schedule.map(c => Object.assign({}, c, {
         done: Number(c.layer) < layer || (Number(c.layer) === layer && Number(c.remaining_min) >= slicerCur)
       }));
       const upcoming = items.filter(c => !c.done);
       const pos = (rm) => Math.max(0, Math.min(100, ((total - rm) / total) * 100));
-      const tf = Number(pack.time_factor) > 0 ? Number(pack.time_factor) : 1; // real min per slicer min on this print
       const real = (m) => Math.max(0, Math.round(m * tf));
       const etaForChange = (c) => {
         const cRem = Number(c.remaining_min || 0);
@@ -10022,7 +10075,7 @@
       let head;
       if (upcoming.length) {
         const n = upcoming[0];
-        const hasExactNext = Number.isFinite(Number(pack.minutes)) && pack.minutes !== null && Number(pack.next_layer) === Number(n.layer);
+        const hasExactNext = !pack._cached && Number.isFinite(Number(pack.minutes)) && pack.minutes !== null && Number(pack.next_layer) === Number(n.layer);
         const mReal = hasExactNext ? Math.max(0, Number(pack.minutes)) : etaForChange(n);
         head = `<div class="cc-next">${dot(n.color, 18)}<div>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.9rem">${clockReal(mReal)}</strong> (${pl ? "za" : "in"} ${fmtInReal(mReal)})<br>→ ${who(n)}<br><span style="opacity:.75">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div></div>`;
       } else {
@@ -13107,18 +13160,23 @@
         const drv = String(dp.driver_type || store.printer?.driver_type || "bambu").toLowerCase();
         const directBambuConnected = drv === "bambu" && Boolean(live.mode) && !String(live.mode).startsWith("PC ") && !String(live.mode).includes(tM("connecting"));
         if (drv !== "bambu" || !directBambuConnected || live.state === "IDLE") {
-          live.state = dp.gcode_state || live.state || "IDLE";
-          live.pct = Number(dp.progress_pct || 0);
-          live.layer = Number(dp.current_layer || 0);
-          live.totLayers = Number(dp.total_layers || 0);
-          live.eta = Number(dp.remaining_minutes || 0);
+          const incomingPcState = String(dp.gcode_state || live.state || "IDLE").toUpperCase();
+          if (incomingPcState === "RUNNING" || incomingPcState === "PREPARE") {
+            plateClearedByUser = false;
+          }
+          const suppressFinish = plateClearedByUser && incomingPcState === "FINISH";
+          live.state = suppressFinish ? "IDLE" : incomingPcState;
+          live.pct = suppressFinish ? 0 : Number(dp.progress_pct || 0);
+          live.layer = suppressFinish ? 0 : Number(dp.current_layer || 0);
+          live.totLayers = suppressFinish ? 0 : Number(dp.total_layers || 0);
+          live.eta = suppressFinish ? 0 : Number(dp.remaining_minutes || 0);
           live.noz = Number(dp.nozzle_temp || 0);
           live.nozTarget = Number(dp.nozzle_target || 0);
           live.bed = Number(dp.bed_temp || 0);
           live.bedTarget = Number(dp.bed_target || 0);
           live.fan = Number(dp.cooling_fan_pct || 0);
-          live.job = dp.subtask_name || dp.gcode_file || "";
-          live.stage = dp.stage_pl || "";
+          live.job = suppressFinish ? "" : (dp.subtask_name || dp.gcode_file || "");
+          live.stage = suppressFinish ? "" : (dp.stage_pl || "");
           live.mode = dp.lan_connected ? (drv === "bambu" ? "PC LAN MQTT" : `PC • ${drv.toUpperCase()} REST`) : (pl ? "PC połączony" : "PC Connected");
         }
       }
@@ -14331,6 +14389,7 @@
           const remInp = document.getElementById("cfg-remote-url");
           if (remInp) remInp.value = tsParam;
         }
+        if (store.preferred_conn_mode === "standalone") store.preferred_conn_mode = "auto";
         resetPcReachableBackoff();
         persist(true);
 
@@ -14389,6 +14448,7 @@
           const pcInp = document.getElementById("cfg-pc-url");
           if (pcInp) pcInp.value = cleanUrl;
         }
+        if (store.preferred_conn_mode === "standalone") store.preferred_conn_mode = "auto";
         resetPcReachableBackoff();
         persist(true);
         await pullBundleFromPc();
@@ -14436,12 +14496,15 @@
             )
           );
           if (canApplyPcState) {
-            live.state = String(p.gcode_state || "IDLE").toUpperCase();
-            live.pct = Number(p.progress_pct || 0);
-            live.eta = Number(p.remaining_minutes || 0);
-            live.layer = Number(p.current_layer || 0);
-            live.totLayers = Number(p.total_layers || 0);
-            live.job = p.job_name || (live.state === "IDLE" ? "" : (live.job || ""));
+            const rawPcState = String(p.gcode_state || "IDLE").toUpperCase();
+            if (rawPcState === "RUNNING" || rawPcState === "PREPARE") plateClearedByUser = false;
+            const suppressFin = plateClearedByUser && rawPcState === "FINISH";
+            live.state = suppressFin ? "IDLE" : rawPcState;
+            live.pct = suppressFin ? 0 : Number(p.progress_pct || 0);
+            live.eta = suppressFin ? 0 : Number(p.remaining_minutes || 0);
+            live.layer = suppressFin ? 0 : Number(p.current_layer || 0);
+            live.totLayers = suppressFin ? 0 : Number(p.total_layers || 0);
+            live.job = suppressFin ? "" : (p.job_name || (live.state === "IDLE" ? "" : (live.job || "")));
             live.noz = Number(p.nozzle_temp || 0);
             live.nozTarget = Number(p.nozzle_target || 0);
             live.bed = Number(p.bed_temp || 0);
@@ -14466,11 +14529,14 @@
           if (r && r.ok) {
             const st = (JSON.parse(r.body || "{}").result || {}).status || {};
             const pst = String(st.print_stats?.state || "standby").toLowerCase();
-            live.state = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
+            const rawState = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
+            if (rawState === "RUNNING") plateClearedByUser = false;
+            const suppressFin = plateClearedByUser && rawState === "FINISH";
+            live.state = suppressFin ? "IDLE" : rawState;
             const vsdProg = Number(st.virtual_sdcard?.progress || 0);
             const dspProg = Number(st.display_status?.progress || 0);
             const rawProg = vsdProg > 0 ? vsdProg : dspProg;
-            live.pct = Math.max(0, Math.min(100, Math.round(rawProg * 100)));
+            live.pct = suppressFin ? 0 : Math.max(0, Math.min(100, Math.round(rawProg * 100)));
             const printDurSec = Number(st.print_stats?.print_duration || 0);
             if ((live.state === "RUNNING" || live.state === "PAUSE") && rawProg > 0.01 && rawProg < 1 && printDurSec > 5) {
               live.eta = Math.max(1, Math.round((printDurSec * (1 - rawProg) / rawProg) / 60));
@@ -14481,9 +14547,9 @@
             live.nozTarget = Number(st.extruder?.target || 0);
             live.bed = Number(st.heater_bed?.temperature || 0);
             live.bedTarget = Number(st.heater_bed?.target || 0);
-            live.job = st.print_stats?.filename || "";
-            live.layer = Number(st.print_stats?.info?.current_layer || 0);
-            live.totLayers = Number(st.print_stats?.info?.total_layer || 0);
+            live.job = suppressFin ? "" : (st.print_stats?.filename || "");
+            live.layer = suppressFin ? 0 : Number(st.print_stats?.info?.current_layer || 0);
+            live.totLayers = suppressFin ? 0 : Number(st.print_stats?.info?.total_layer || 0);
             live.mode = `LAN • MOONRAKER`;
             renderLive();
             pushMultiVendorLiveWidgetSnapshot();
@@ -14493,10 +14559,13 @@
           if (r && r.ok) {
             const d = JSON.parse(r.body || "{}");
             const pst = String(d.printer?.state || "IDLE").toUpperCase();
-            live.state = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
-            live.pct = Math.round(Number(d.job?.progress || 0));
+            const rawState = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
+            if (rawState === "RUNNING") plateClearedByUser = false;
+            const suppressFin = plateClearedByUser && rawState === "FINISH";
+            live.state = suppressFin ? "IDLE" : rawState;
+            live.pct = suppressFin ? 0 : Math.round(Number(d.job?.progress || 0));
             live.eta = (live.state === "RUNNING" || live.state === "PAUSE") ? Math.round(Number(d.job?.time_remaining || 0) / 60) : 0;
-            live.job = d.job?.file?.display_name || d.job?.file?.name || (live.state === "IDLE" ? "" : (live.job || ""));
+            live.job = suppressFin ? "" : (d.job?.file?.display_name || d.job?.file?.name || (live.state === "IDLE" ? "" : (live.job || "")));
             live.noz = Number(d.printer?.temp_nozzle || 0);
             live.nozTarget = Number(d.printer?.target_nozzle || 0);
             live.bed = Number(d.printer?.temp_bed || 0);
@@ -14568,7 +14637,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.32";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.33";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

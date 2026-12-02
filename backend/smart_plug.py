@@ -5,9 +5,11 @@ with Live Power Metering (W / V / kWh) and Safe Night Auto-Off after Nozzle & PE
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -15,6 +17,39 @@ from .db import get_all_settings, get_db, set_setting
 from .notifier import emit_notification
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_and_format_plug_url(raw_ip: str) -> str:
+    """Validate smart plug IP/URL: bracket bare IPv6 and reject loopback/link-local/unspecified SSRF targets."""
+    s = (raw_ip or "").strip().rstrip("/")
+    if not s:
+        raise ValueError("Smart plug IP address is missing")
+    if s.lower().startswith(("http://", "https://")):
+        url = s
+    else:
+        # Bracket bare IPv6 literal (e.g. "fd00::10" -> "[fd00::10]")
+        host_cand = s
+        if ":" in host_cand and not host_cand.startswith("["):
+            try:
+                ipaddress.ip_address(host_cand)
+                host_cand = f"[{host_cand}]"
+            except ValueError:
+                pass
+        url = f"http://{host_cand}"
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Invalid smart plug URL: {raw_ip}")
+    host_low = parsed.hostname.strip().lower().rstrip(".")
+    if host_low in ("localhost", "localhost.localdomain") or host_low.endswith(".localhost"):
+        raise ValueError("Smart plug loopback host is not allowed")
+    try:
+        ip_obj = ipaddress.ip_address(host_low)
+        if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+            raise ValueError(f"Smart plug target IP is not allowed: {host_low}")
+    except ValueError as exc:
+        if "not allowed" in str(exc):
+            raise
+    return url
 
 
 class SmartPlugManager:
@@ -35,6 +70,7 @@ class SmartPlugManager:
         }
         self._auto_off_armed: bool = False
         self._awaiting_cooldown: bool = False
+        self._saw_active_print: bool = False
         self._cooldown_reached_mono: float | None = None
         self._auto_off_locks: dict[int, asyncio.Lock] = {}
 
@@ -50,6 +86,11 @@ class SmartPlugManager:
         self._auto_off_armed = armed
         if not armed:
             self._awaiting_cooldown = False
+            self._saw_active_print = False
+        else:
+            # Do not immediately cut power on a pre-existing cold FINISH state when arming
+            self._awaiting_cooldown = False
+            self._saw_active_print = False
         self._cooldown_reached_mono = None
         conn = await get_db()
         try:
@@ -143,10 +184,7 @@ class SmartPlugManager:
             return {"ok": False, "error": "Smart plug IP address is missing"}
 
         def _plug_http_base(raw_ip: str) -> str:
-            s = raw_ip.strip().rstrip("/")
-            if s.lower().startswith(("http://", "https://")):
-                return s
-            return f"http://{s}"
+            return _validate_and_format_plug_url(raw_ip)
 
         try:
             if ptype == "shelly":
@@ -194,7 +232,7 @@ class SmartPlugManager:
 
                 await asyncio.get_running_loop().run_in_executor(None, _tuya_sw)
             elif ptype == "webhook":
-                url = ip if ip.lower().startswith(("http://", "https://")) else f"http://{ip}"
+                url = _validate_and_format_plug_url(ip)
                 async with httpx.AsyncClient(timeout=8.0) as client:
                     r = await client.post(url, json={"state": "on" if turn_on else "off"})
                     r.raise_for_status()
@@ -219,18 +257,20 @@ class SmartPlugManager:
     async def _check_night_auto_off_locked(self, hub: Any, print_just_finished: bool = False) -> None:
         if not self._auto_off_armed or not self.state.get("enabled"):
             self._awaiting_cooldown = False
+            self._saw_active_print = False
             self.state["countdown_sec"] = None
             return
 
         gstate = (hub.state.get("gcode_state") or "").upper()
         if gstate in ("RUNNING", "PREPARE", "PAUSE"):
+            self._saw_active_print = True
             self._awaiting_cooldown = False
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
             self.state["auto_off_status_pl"] = "🌙 Drukowanie trwa — wyłączę gniazdko po zakończeniu i ostygnięciu"
             return
 
-        if print_just_finished or gstate == "FINISH":
+        if print_just_finished or (gstate == "FINISH" and self._saw_active_print):
             self._awaiting_cooldown = True
 
         if not self._awaiting_cooldown and self._cooldown_reached_mono is None:
@@ -242,8 +282,10 @@ class SmartPlugManager:
             hub.state.get("connected") or hub.state.get("lan_connected") or hub.state.get("cloud_mqtt_connected") or hub.state.get("cloud_connected")
         )
         nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
+        nozzle_2_c = float(hub.state.get("nozzle_2_temp") or 0.0)
+        eff_nozzle_c = max(nozzle_c, nozzle_2_c)
         bed_c = float(hub.state.get("bed_temp") or 0.0)
-        if not is_online or gstate == "OFFLINE" or nozzle_c <= 5.0:
+        if not is_online or gstate == "OFFLINE" or eff_nozzle_c <= 5.0:
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
             self.state["auto_off_status_pl"] = "⚠️ Oczekiwanie na ważną telemetrię temperatury drukarki przed wyłączeniem…"
@@ -252,15 +294,15 @@ class SmartPlugManager:
         target_noz_c = float(self.state.get("off_nozzle_c") or 50.0)
         target_bed_c = float(hub.state.get("bed_cooldown_target") or 35.0)
 
-        if nozzle_c > target_noz_c or bed_c > target_bed_c:
+        if eff_nozzle_c > target_noz_c or bed_c > target_bed_c:
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None
             self.state["auto_off_status_pl"] = (
-                f"🌙 Czekam na ostygnięcie przed odcięciem prądu (Dysza {nozzle_c:.0f}°C→<{target_noz_c:.0f}°C, Stół {bed_c:.0f}°C→≤{target_bed_c:.0f}°C)"
+                f"🌙 Czekam na ostygnięcie przed odcięciem prądu (Dysza {eff_nozzle_c:.0f}°C→<{target_noz_c:.0f}°C, Stół {bed_c:.0f}°C→≤{target_bed_c:.0f}°C)"
             )
             return
 
-        # Both nozzle and bed are safely cool! Start 60s grace countdown
+        # Both nozzle(s) and bed are safely cool! Start 60s grace countdown
         if self._cooldown_reached_mono is None:
             self._cooldown_reached_mono = time.monotonic()
 
@@ -275,6 +317,7 @@ class SmartPlugManager:
             if sw.get("ok"):
                 self._auto_off_armed = False
                 self._awaiting_cooldown = False
+                self._saw_active_print = False
                 self._cooldown_reached_mono = None
                 await self.set_auto_off_armed(False)
                 prefs = getattr(hub, "_notif_prefs", None) or {}
@@ -284,9 +327,9 @@ class SmartPlugManager:
                     severity="success",
                     title="🌙 Auto-Off: Wyłączono zasilanie drukarki!" if is_pl else "🌙 Auto-Off: printer power switched off",
                     body=(
-                        f"Dysza ({nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko."
+                        f"Dysza ({eff_nozzle_c:.1f}°C) i stół PEI ({bed_c:.1f}°C) bezpiecznie ostygły — odcięto smart-gniazdko."
                         if is_pl
-                        else f"Nozzle ({nozzle_c:.1f}°C) and bed ({bed_c:.1f}°C) cooled down safely — the smart plug was switched off."
+                        else f"Nozzle ({eff_nozzle_c:.1f}°C) and bed ({bed_c:.1f}°C) cooled down safely — the smart plug was switched off."
                     ),
                     broadcast_ws_cb=hub.broadcast_raw,
                 )
@@ -299,10 +342,7 @@ class SmartPlugManager:
 
     @staticmethod
     def _http_base(ip: str) -> str:
-        s = (ip or "").strip().rstrip("/")
-        if s.lower().startswith(("http://", "https://")):
-            return s
-        return f"http://{s}"
+        return _validate_and_format_plug_url(ip)
 
     async def _poll_shelly(self, ip: str) -> dict[str, Any]:
         base = self._http_base(ip)

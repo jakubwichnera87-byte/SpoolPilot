@@ -2323,14 +2323,18 @@ async def inspect_makerworld_design(
         resp = await client.get(url, headers=_bambu_headers(token))
         resp.raise_for_status()
         d = resp.json()
+    if not isinstance(d, dict):
+        raise ValueError("Unexpected MakerWorld response format.")
 
     active_spools = [sp for sp in spools if not sp.get("archived")]
     profiles: list[dict[str, Any]] = []
     for inst in (d.get("instances") or [])[:12]:
+        if not isinstance(inst, dict):
+            continue
         iid = inst.get("id")
         weight_g = float(inst.get("weight") or 0.0)
         pred_sec = int(float(inst.get("prediction") or 0))
-        fils = inst.get("instanceFilaments") or []
+        fils = [x for x in (inst.get("instanceFilaments") or []) if isinstance(x, dict)]
 
         slot_checks = []
         allocated_by_spool: dict[int, float] = {}
@@ -2452,6 +2456,8 @@ async def download_and_open_makerworld_instance(
             if r.status_code != 200:
                 return {"ok": False, "error": f"MakerWorld refused the profile download (HTTP {r.status_code})"}
             info = r.json()
+            if not isinstance(info, dict):
+                return {"ok": False, "error": "Unexpected MakerWorld download response format."}
             dl_url = info.get("url") or ""
             fname = Path(info.get("name") or f"makerworld_{clean_iid}.3mf").name
             if not fname.lower().endswith(".3mf"):
@@ -2519,10 +2525,16 @@ async def inspect_printables_model(model_id: str | int) -> dict[str, Any]:
             headers={"User-Agent": _BROWSER_UA},
         )
         resp.raise_for_status()
-        m = ((resp.json().get("data") or {}).get("model")) or {}
+        body = resp.json()
+        data_node = body.get("data") if isinstance(body, dict) else None
+        m = (data_node.get("model") if isinstance(data_node, dict) else None) or {}
+        if not isinstance(m, dict):
+            m = {}
 
     files = []
     for f in (m.get("stls") or []):
+        if not isinstance(f, dict):
+            continue
         fn = f.get("name") or "model.stl"
         ext = Path(fn).suffix.lower()
         if ext in SUPPORTED_3D_EXTS or ext == ".zip":
@@ -2534,12 +2546,14 @@ async def inspect_printables_model(model_id: str | int) -> dict[str, Any]:
                     "file_type": "stl",
                 }
             )
-    fp = ((m.get("image") or {}).get("filePath") or "").lstrip("/")
+    img_node = m.get("image") if isinstance(m.get("image"), dict) else {}
+    usr_node = m.get("user") if isinstance(m.get("user"), dict) else {}
+    fp = (img_node.get("filePath") or "").lstrip("/")
     return {
         "platform": "printables",
         "id": str(m.get("id") or model_id),
         "title": m.get("name") or f"Printables #{model_id}",
-        "author": (m.get("user") or {}).get("publicUsername") or "",
+        "author": usr_node.get("publicUsername") or "",
         "cover_url": f"https://media.printables.com/{fp}" if fp else "",
         "likes": int(m.get("likesCount") or 0),
         "downloads": int(m.get("downloadCount") or 0),
@@ -2577,7 +2591,11 @@ async def download_and_open_printables_file(
                 headers={"User-Agent": _BROWSER_UA},
             )
             r.raise_for_status()
-            dl_url = ((((r.json().get("data") or {}).get("getDownloadLink") or {}).get("output") or {}).get("link")) or ""
+            rb = r.json()
+            d_obj = rb.get("data") if isinstance(rb, dict) else None
+            gdl_obj = d_obj.get("getDownloadLink") if isinstance(d_obj, dict) else None
+            out_obj = gdl_obj.get("output") if isinstance(gdl_obj, dict) else None
+            dl_url = (out_obj.get("link") if isinstance(out_obj, dict) else "") or ""
             if not dl_url:
                 return {"ok": False, "error": "Printables did not return a direct download link."}
 
@@ -2635,6 +2653,8 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
         r_repo = await client.get(f"https://api.github.com/repos/{clean_repo}")
         r_repo.raise_for_status()
         repo = r_repo.json()
+        if not isinstance(repo, dict):
+            raise ValueError("Unexpected GitHub repository response format.")
         branch = quote(str(repo.get("default_branch") or "main"), safe="")
 
         r_tree, r_rel = await asyncio.gather(
@@ -2644,8 +2664,13 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
 
     files: list[dict[str, Any]] = []
     if r_rel.status_code == 200:
-        for rel in (r_rel.json() or []):
+        rel_data = r_rel.json()
+        for rel in (rel_data if isinstance(rel_data, list) else []):
+            if not isinstance(rel, dict):
+                continue
             for asset in (rel.get("assets") or []):
+                if not isinstance(asset, dict):
+                    continue
                 aname = asset.get("name") or ""
                 ext = Path(aname).suffix.lower()
                 if ext in SUPPORTED_3D_EXTS or ext == ".zip":
@@ -2659,8 +2684,10 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
                     )
 
     if r_tree.status_code == 200:
-        for node in (r_tree.json().get("tree") or []):
-            if node.get("type") != "blob":
+        tree_data = r_tree.json()
+        tree_nodes = tree_data.get("tree") if isinstance(tree_data, dict) else []
+        for node in (tree_nodes if isinstance(tree_nodes, list) else []):
+            if not isinstance(node, dict) or node.get("type") != "blob":
                 continue
             p_str = node.get("path") or ""
             ext = Path(p_str).suffix.lower()
@@ -2719,7 +2746,11 @@ def _is_safe_public_http_url(raw_url: str) -> tuple[bool, str]:
             return False, "Private, CGNAT, or local IP address blocked (SSRF protection)."
     except ValueError:
         try:
-            infos = _sock.getaddrinfo(host, p.port or (443 if p.scheme.lower() == "https" else 80))
+            port_num = p.port or (443 if p.scheme.lower() == "https" else 80)
+        except ValueError:
+            return False, "Invalid URL port."
+        try:
+            infos = _sock.getaddrinfo(host, port_num)
         except OSError:
             return False, "Could not resolve domain to a public IP address (SSRF protection)."
         resolved_any = False
@@ -2795,10 +2826,12 @@ async def download_direct_3d_url(
     if not ok_url:
         return {"ok": False, "error": url_err}
 
-    gh_blob = re.match(r"^https?://github\.com/([^/]+/[^/]+)/blob/(.+)$", clean_url, re.IGNORECASE)
-    if gh_blob:
-        enc_blob_rest = "/".join(quote(unquote(seg), safe="") for seg in gh_blob.group(2).split("/"))
-        clean_url = f"https://raw.githubusercontent.com/{gh_blob.group(1)}/{enc_blob_rest}"
+    parsed_in = urlparse(clean_url)
+    if (parsed_in.hostname or "").lower() == "github.com":
+        gh_blob = re.match(r"^/([^/]+/[^/]+)/blob/(.+)$", parsed_in.path, re.IGNORECASE)
+        if gh_blob:
+            enc_blob_rest = "/".join(quote(unquote(seg), safe="") for seg in gh_blob.group(2).split("/"))
+            clean_url = f"https://raw.githubusercontent.com/{gh_blob.group(1)}/{enc_blob_rest}"
 
     parsed_u = urlparse(clean_url)
     guessed_name = Path(unquote(parsed_u.path)).name or filename_hint or "model_pobrany.stl"

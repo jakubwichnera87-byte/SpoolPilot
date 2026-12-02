@@ -635,6 +635,7 @@ class PrinterHub:
             self._last_gcode_state = "OFFLINE"
             self._last_rfid_sig.clear()
             self._raw_trays.clear()
+            self._last_hum_logged.clear()
             self.state.pop("ams_mapping", None)
             self._ams_mapping_mono = 0.0
             self._ams_mapping_from_command = False
@@ -648,6 +649,7 @@ class PrinterHub:
                     "lan_connected": False,
                     "cloud_mqtt_connected": False,
                     "connection_mode": "disconnected",
+                    "last_message_at": None,
                     "gcode_state": "OFFLINE",
                     "state_pl": self._state_label("OFFLINE"),
                     "stage_code": -1,
@@ -804,10 +806,11 @@ class PrinterHub:
         finally:
             await conn.close()
         if printer:
-            prev_id = self.state.get("printer_id")
-            if prev_id is not None and int(printer["id"]) != int(prev_id):
-                await self._flush_runtime_seconds(self._runtime_printer_id or int(prev_id))
-            self._apply_printer_row_to_state(printer, material_hint=mat_hint)
+            async with self._mqtt_payload_lock:
+                prev_id = self.state.get("printer_id")
+                if prev_id is not None and int(printer["id"]) != int(prev_id):
+                    await self._flush_runtime_seconds(self._runtime_printer_id or int(prev_id))
+                self._apply_printer_row_to_state(printer, material_hint=mat_hint)
 
     def register_ws(self, ws: Any) -> None:
         self._ws_clients.add(ws)
@@ -1109,22 +1112,38 @@ class PrinterHub:
             except asyncio.CancelledError:
                 pass
 
+    @staticmethod
+    def _close_mqtt_client(client: mqtt.Client | None) -> None:
+        if client is None:
+            return
+        try:
+            client.disconnect()
+        except Exception:
+            pass
+        try:
+            client.loop_stop()
+        except Exception:
+            pass
+
+    async def _disconnect_mqtt_async(self, client: mqtt.Client | None = None) -> None:
+        target = client
+        if target is None:
+            target = self._mqtt_client
+            self._mqtt_client = None
+        elif self._mqtt_client is target:
+            self._mqtt_client = None
+        if target is not None:
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, self._close_mqtt_client, target)
+
     async def force_reconnect(self) -> None:
         self._reconnect_event.set()
-        self._disconnect_mqtt()
+        await self._disconnect_mqtt_async()
 
     def _disconnect_mqtt(self) -> None:
         client = self._mqtt_client
         self._mqtt_client = None
-        if client is not None:
-            try:
-                client.disconnect()
-            except Exception:
-                pass
-            try:
-                client.loop_stop()
-            except Exception:
-                pass
+        self._close_mqtt_client(client)
 
     def _next_seq(self) -> str:
         self._seq_id += 1
@@ -1463,7 +1482,8 @@ class PrinterHub:
             except Exception:
                 return
             _safe_call_soon(
-                lambda d=data, c=cl: _is_current_session(c) and asyncio.create_task(self._handle_mqtt_payload(d))
+                lambda d=data, c=cl, sn=serial: _is_current_session(c)
+                and asyncio.create_task(self._handle_mqtt_payload(d, source_client=c, source_serial=sn))
             )
 
         client.on_connect = on_connect
@@ -1473,10 +1493,13 @@ class PrinterHub:
         self._mqtt_client = client
         try:
             await loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=30))
+            if self._mqtt_client is not client or self._stop_event.is_set() or self._reconnect_event.is_set():
+                await self._disconnect_mqtt_async(client)
+                return "reconnecting" if self._reconnect_event.is_set() else "disconnected"
             client.loop_start()
         except Exception as exc:
             logger.debug("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
-            self._disconnect_mqtt()
+            await self._disconnect_mqtt_async(client)
             return "connect_error"
 
         try:
@@ -1493,7 +1516,7 @@ class PrinterHub:
             if self._reconnect_event.is_set():
                 exit_reason["reason"] = "reconnecting"
         finally:
-            self._disconnect_mqtt()
+            await self._disconnect_mqtt_async(client)
             self._mark_disconnected()
 
         return exit_reason["reason"]
@@ -1558,8 +1581,17 @@ class PrinterHub:
         finally:
             await conn.close()
 
-    async def _handle_mqtt_payload(self, data: dict[str, Any]) -> None:
+    async def _handle_mqtt_payload(
+        self,
+        data: dict[str, Any],
+        source_client: mqtt.Client | None = None,
+        source_serial: str | None = None,
+    ) -> None:
         async with self._mqtt_payload_lock:
+            if source_client is not None and source_client is not self._mqtt_client:
+                return
+            if source_serial and str(self.state.get("serial_number") or "") != str(source_serial):
+                return
             try:
                 await self._handle_mqtt_payload_locked(data)
             except asyncio.CancelledError:
@@ -1977,7 +2009,8 @@ class PrinterHub:
                         return None
 
                     reported_slots: set[int] = set()
-                    for raw_t in unit.get("tray") or []:
+                    raw_unit_trays = unit.get("tray")
+                    for raw_t in (raw_unit_trays if isinstance(raw_unit_trays, list) else []):
                         if not isinstance(raw_t, dict):
                             continue
                         try:
@@ -2103,13 +2136,18 @@ class PrinterHub:
 
         if slot_pair is not None:
             self.state["active_slot"] = {"ams_id": slot_pair[0], "slot_id": slot_pair[1]}
-            if self._active_session and slot_pair not in self._active_session.active_trays_seen:
-                self._active_session.active_trays_seen.append(slot_pair)
             sess_t = self._active_session
-            if sess_t is not None and not sess_t.finalized:
+            cur_layer = int(self.state.get("current_layer") or 0)
+            gstate = str(self.state.get("gcode_state") or "").upper()
+            # During PREPARE / layer 0, Bambu often still broadcasts the previous print's tray_now before loading the
+            # new spool. Only record into active_trays_seen once extrusion has started (RUNNING or layer >= 1).
+            extruding_started = (cur_layer >= 1) or (gstate == "RUNNING")
+            if sess_t is not None and not sess_t.finalized and extruding_started:
+                if slot_pair not in sess_t.active_trays_seen:
+                    sess_t.active_trays_seen.append(slot_pair)
                 # Timeline of which tray fed from which layer (AMS backup switches are split by it at the end).
                 if not sess_t.tray_log or sess_t.tray_log[-1][1] != slot_pair:
-                    sess_t.tray_log.append((int(self.state.get("current_layer") or 0), slot_pair))
+                    sess_t.tray_log.append((cur_layer, slot_pair))
 
     def _merge_raw_tray(self, ams_id: int, slot_id: int, raw: dict[str, Any]) -> dict[str, Any]:
         key = f"{ams_id}:{slot_id}"
@@ -2210,7 +2248,7 @@ class PrinterHub:
                         fw_new = new_v
             if not fw_new:
                 ota_new = str(upg.get("ota_new_version_number") or "").strip()
-                if ota_new and ota_new != str(self.state.get("firmware_version") or "") and int(upg.get("new_version_state") or 0) == 1:
+                if ota_new and ota_new != str(self.state.get("firmware_version") or "") and (_int_or_none(upg.get("new_version_state")) or 0) == 1:
                     fw_new = ota_new
             info["firmware_new"] = fw_new
         if info == before:
@@ -2882,6 +2920,31 @@ class PrinterHub:
         terminal_states = {"FINISH", "FAILED", "IDLE"}
 
         if new_state in active_states:
+            if self._active_session is not None and not self._active_session.finalized:
+                cur_sid = str(self.state.get("subtask_id") or "").strip()
+                sess_sid = str(self._active_session.subtask_id or "").strip()
+                sid_changed = bool(cur_sid and sess_sid and cur_sid != "0" and sess_sid != "0" and cur_sid != sess_sid)
+                cur_norm = _norm_title(self.state.get("subtask_name")) or _norm_title(self.state.get("gcode_file"))
+                sess_norm = _norm_title(self._active_session.subtask_name) or _norm_title(self._active_session.gcode_file)
+                generic_norms = {"aktywnywydruk", "activeprint", "wydruk", "printjob"}
+                cur_pct = int(self.state.get("progress_pct") or 0)
+                name_changed = bool(
+                    cur_norm
+                    and sess_norm
+                    and cur_norm not in generic_norms
+                    and sess_norm not in generic_norms
+                    and cur_norm != sess_norm
+                    and (new_state == "PREPARE" or cur_pct + 20 < self._active_session.max_progress)
+                )
+                if sid_changed or name_changed:
+                    prev_outcome = "completed" if self._active_session.max_progress >= 99 else "failed"
+                    logger.info(
+                        "Detected new print job ('%s') while previous session ('%s') was still open — finalizing previous as %s.",
+                        self.state.get("subtask_name") or self.state.get("gcode_file"),
+                        self._active_session.subtask_name or self._active_session.gcode_file,
+                        prev_outcome,
+                    )
+                    await self._finalize_print_session(prev_outcome)
             if self._active_session is None or self._active_session.finalized:
                 await self._start_print_session(attaching_mid_print=(not self._initial_state_seen))
             else:
@@ -2985,11 +3048,18 @@ class PrinterHub:
             existing_id = None
             existing_thumb = None
             if subtask_id and subtask_id != "0":
-                cur2 = await conn.execute(
-                    "SELECT id, thumbnail_file, started_at, title, status, grams_deducted FROM prints "
-                    "WHERE subtask_id = ? ORDER BY id DESC LIMIT 1",
-                    (subtask_id,),
-                )
+                if printer_id is not None:
+                    cur2 = await conn.execute(
+                        "SELECT id, thumbnail_file, started_at, title, status, grams_deducted FROM prints "
+                        "WHERE subtask_id = ? AND (printer_id = ? OR printer_id IS NULL) ORDER BY id DESC LIMIT 1",
+                        (subtask_id, printer_id),
+                    )
+                else:
+                    cur2 = await conn.execute(
+                        "SELECT id, thumbnail_file, started_at, title, status, grams_deducted FROM prints "
+                        "WHERE subtask_id = ? ORDER BY id DESC LIMIT 1",
+                        (subtask_id,),
+                    )
                 r2 = await cur2.fetchone()
                 # Only re-attach to an open printing row (or a stuck finalizing row when attaching mid-print).
                 # Never hijack a terminal failed/cancelled/completed row on a fresh reprint of the same subtask_id,
@@ -3227,7 +3297,21 @@ class PrinterHub:
 
             m_plate = re.search(r"plate_(\d+)\.gcode", sess.gcode_file or "", re.IGNORECASE)
             wanted_plate = int(m_plate.group(1)) if m_plate else None
-            parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, wanted_plate)
+            try:
+                parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, wanted_plate)
+            except Exception as exc:
+                logger.warning("Failed to parse downloaded .3mf '%s': %s", dl_path.name, exc)
+                try:
+                    dl_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return
+            if self._active_session is not sess and not sess.finalized:
+                try:
+                    dl_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
             try:
@@ -3362,27 +3446,31 @@ class PrinterHub:
         prefs = await self._get_prefs()
         is_pl = self._is_pl()
         if (prefs.get("auto_finish_photo") or "true").lower() == "true" and sess.print_db_id:
-            if drv_type == "bambu":
-                conn_p = await get_db()
-                try:
-                    cur_p = await conn_p.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (printer_id,))
-                    prow = await cur_p.fetchone()
-                finally:
-                    await conn_p.close()
-                if prow and prow["ip_address"] and prow["access_code"]:
-                    cam_proto = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
-                    finish_photo = await camera_broadcaster.save_finish_photo(
-                        prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
-                    )
-            else:
-                snap_bytes = await self.get_camera_snapshot()
-                if snap_bytes:
-                    ensure_dirs()
-                    photos_dir = data_dir / "photos"
-                    photos_dir.mkdir(parents=True, exist_ok=True)
-                    fname = f"finish_{int(sess.print_db_id)}.jpg"
-                    (photos_dir / fname).write_bytes(snap_bytes)
-                    finish_photo = fname
+            try:
+                if drv_type == "bambu":
+                    conn_p = await get_db()
+                    try:
+                        cur_p = await conn_p.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (printer_id,))
+                        prow = await cur_p.fetchone()
+                    finally:
+                        await conn_p.close()
+                    if prow and prow["ip_address"] and prow["access_code"]:
+                        cam_proto = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
+                        finish_photo = await camera_broadcaster.save_finish_photo(
+                            prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
+                        )
+                else:
+                    snap_bytes = await self.get_camera_snapshot()
+                    if snap_bytes:
+                        ensure_dirs()
+                        photos_dir = data_dir / "photos"
+                        photos_dir.mkdir(parents=True, exist_ok=True)
+                        fname = f"finish_{int(sess.print_db_id)}.jpg"
+                        (photos_dir / fname).write_bytes(snap_bytes)
+                        finish_photo = fname
+            except Exception as exc:
+                logger.warning("Finish photo capture failed for print #%s: %s", sess.print_db_id, exc)
+                finish_photo = None
 
         total_g = 0.0
         total_cost = 0.0

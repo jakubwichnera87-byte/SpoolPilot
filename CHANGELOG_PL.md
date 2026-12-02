@@ -4,6 +4,27 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.33] - 2026-12-02
+
+### Poprawiono
+- **Backend, Księgowanie, Statystyki i Bezstratny Backup** (`backend/main.py`, `backend/backup_sync.py`, `backend/burn_rate.py`, `backend/notifier.py`, `backend/qr_nfc_pricing.py`):
+  - Dopasowanie generycznych wpisów `PLA (#000000)` w Statystykach preferuje teraz pasujące szpule z magazynu użytkownika (np. `PLA Matte Charcoal`) przed domyślnym `Basic Black`; odizolowano żywą telemetrię slotów wyłącznie do aktywnej drukarki; zablokowano cofanie `last_dried_at` przy wstecznym logowaniu suszenia; zachowano `grams_deducted=1` przy korekcie ukończonego wydruku do `0 g`; zabezpieczono parametry URL strony `/pair` tokenem parowania i ograniczono skrajne wartości w `/quote/sheet`.
+  - Backup/import JSON jest teraz bezstratny (obejmuje szpule zarchiwizowane, pełną historię wydruków/zleceń/suszenia, `slot_assignments` + `manual_lock` dla wielu drukarek, pełne pola kalibracji/suszenia, `spool_drying_logs` i `client_orders.spool_id`) oraz weryfikuje typ `manifest.json` w archiwach ZIP.
+  - Naprawiono sprawdzanie nieaktualnych zapisów w paczkach `/api/mobile/sync-ops` (`pre_batch_updated` + `batch_created_spools`), mapowanie `temp_id_map` dla duplikatów `spool_create`, alias `spool_weigh`, `spool_delete` po `cloud_spool_id` oraz błędy 404 dla brakujących szpul/drukarek.
+  - Usunięto podwójne naliczanie 30-dniowego zużycia na nietkniętych szpulach w `burn_rate.py`, dodano osłony `OverflowError`/`NaN` w `notifier.py` i `qr_nfc_pricing.py` oraz jawny wiersz rabatu ilościowego w wycenach do druku.
+- **Sprzęt, Sterowniki, Kamera, Smart-gniazdka, AI Guard i Chmura** (`backend/printer_hub.py`, `backend/camera_stream.py`, `backend/smart_plug.py`, `backend/ai_guard.py`, `backend/bambu_cloud.py`, `backend/bambu_ftp.py`, `backend/model_hub.py`, `backend/drivers/base.py`):
+  - Zablokowano rejestrowanie zmian slotu w `_apply_tray_now` przed startem ekstruzji (`PREPARE`/warstwa 0), ograniczono wyszukiwanie `subtask_id` do `printer_id`, dodano wykrywanie nowego wydruku po chwilowym rozłączeniu, odblokowano rozłączanie MQTT i zabezpieczono porzucone pliki `.3mf`.
+  - Utwardzono auto-off smart-gniazdek (walidacja SSRF, nawiasy IPv6, flaga `_saw_active_print` chroniąca przed odcięciem na starym zimnym `FINISH`, kontrola obu dysz `max(nozzle_c, nozzle_2_c)`).
+  - Utwardzono AI Spaghetti Guard (reset sesji przy zmianie drukarki, brak zaśmiecania `_prev_gray` klatkami w spoczynku, obsługa `DecompressionBombError`, ponowna weryfikacja aktywnej drukarki i stanu `RUNNING` przed auto-pauzą, spójne podsumowania PL/EN dla Gemini).
+  - Naprawiono parser wieloczęściowych strumieni MJPEG (ramkowanie boundary + `Content-Length` + EOF + limit 10 MB), nieblokujące zamykanie FTPS, budzenie strumienia kamery przy przełączeniu drukarki, osłony typów i dopasowanie czasowe w Bambu Cloud oraz walidację portu SSRF i ścieżek GitHub `/blob/...?raw=true` w Model Hub.
+- **Launcher PC i Frontend Web** (`desktop_app.py`, `frontend/index.html`, `frontend/app.js`):
+  - Dodano niezależny od języka systemu parser `netstat` na Windows (PL/DE/FR/ES/CS/EN), kodowanie URI SQLite dla ścieżek ze znakami `#`/`%`, automatyczny dobór wolnego portu gdy 8090 jest zajęty przez inną aplikację, czyste zamykanie bez `pystray` oraz awaryjne otwarcie w przeglądarce bez `pywebview`.
+  - Poprawiono atrybuty HTML5 `step`, dodano blokady podwójnego wysłania formularzy i obsługę `try/catch` w akcjach asynchronicznych, naprawiono nieobsłużone błędy sieci, zresetowano flagi formularza dodawania drukarki, osłonięto brak API `Notification` i usunięto napisy `undefined`/`null` w toastach.
+- **Android (Natywny, Widgety, WebView) i Stream Deck** (`android/`, `integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js`):
+  - Wyeliminowano `ForegroundServiceStartNotAllowedException`, oznaczono `ccSched`/`ccLoadedMs` jako `volatile`, dodano żywe przeliczanie odliczania zmian koloru offline, zatrzymano przesuwanie godziny końca na nieaktualnych widgetach (`isStale`), ograniczono odświeżanie widgetów do skonfigurowanego numeru seryjnego oraz poprawiono granice EXIF APP1, obsługę tagów NFC `RTD_TEXT` na pierwszym planie, regex `/s/<id>` i `try-with-resources` w strumieniach HTTP/SAF.
+  - Poprawiono parsowanie czasu suszarki w WebView (`mobParseTs`), blokadę niezsynchronizowanych ID dla QR i szybkiego odliczania, osłony `Number.isFinite` w kalkulatorze wycen i statystykach, normalizację nazw materiałów dla skuteczności druku, zachowanie własnego modelu drukarki w Ustawieniach, żywe przeliczanie zmian koloru offline, poszanowanie `plateClearedByUser` w odczytach PC/Moonraker/PrusaLink, zachowanie offline `mount_spool` przy odświeżaniu paczki oraz przełączanie z trybu `"standalone"` na `"auto"` przy parowaniu QR/NFC z PC.
+  - Poprawiono obsługę IPv6 i 8-sekundowy timeout WebSocket w wtyczce Stream Deck, czyszczenie timerów w `willDisappear` oraz poprawne domykanie przytrzymania Safe Pause/Resume.
+
 ## [8.3.32] - 2026-12-02
 
 ### Dodano

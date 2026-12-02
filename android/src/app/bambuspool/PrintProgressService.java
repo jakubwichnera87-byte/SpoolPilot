@@ -214,14 +214,18 @@ public class PrintProgressService extends Service {
         if (svc != null) {
             svc.previewForced = false;
             svc.bedCooldownArmed = false;
-            svc.detachForeground(true);
             if (uiListener == null) {
                 if (isBgWatchEnabled(svc)) {
+                    // Stay in foreground while transitioning directly to idle watch so Android 12-15
+                    // never throws ForegroundServiceStartNotAllowedException on background re-promotion!
                     svc.enterIdleWatch();
                     return;
                 }
+                svc.detachForeground(true);
                 svc.stopMqttLoop();
                 try { svc.stopSelf(); } catch (Exception ignored) {}
+            } else {
+                svc.detachForeground(true);
             }
         }
         Context effCtx = ctx != null ? ctx : svc;
@@ -339,8 +343,10 @@ public class PrintProgressService extends Service {
         }
         if (isActivePrint && silentMs > STALE_ACTIVE_WARN_MS && !printerDataStale) {
             printerDataStale = true;
-            // A foreground-service notification can't be swiped away: detach it (keep it visible) first.
-            detachForeground(false);
+            // Only detach foreground when bg_watch won't need to re-promote from background later.
+            if (uiListener != null || !isBgWatchEnabled(this)) {
+                detachForeground(false);
+            }
             refreshLockScreenNotification(true); // becomes swipeable + "no data since HH:mm"
         }
     }
@@ -1041,8 +1047,8 @@ public class PrintProgressService extends Service {
         return b.build();
     }
 
-    private long ccLoadedMs = 0L;
-    private JSONObject ccSched = null;
+    private volatile long ccLoadedMs = 0L;
+    private volatile JSONObject ccSched = null;
 
     /**
      * "🎨 Change in 12 min (23:04) → A2 • 5 left" from the colour-change schedule the app cached in its store
@@ -1067,15 +1073,18 @@ public class PrintProgressService extends Service {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
                 ccSched = store.optJSONObject("cc_sched");
             }
-            if (ccSched == null || etaMin <= 0 || jobName.isEmpty()) return "";
-            if (!jobName.equals(ccSched.optString("job", ""))) return "";
-            org.json.JSONArray arr = ccSched.optJSONArray("schedule");
+            JSONObject sched = ccSched;
+            if (sched == null || etaMin <= 0 || jobName.isEmpty()) return "";
+            if (!jobName.equals(sched.optString("job", ""))) return "";
+            org.json.JSONArray arr = sched.optJSONArray("schedule");
             if (arr == null || arr.length() == 0) return "";
-            String prevKey = ccPhysicalTrayKey(ccSched.optJSONObject("start"));
+            String prevKey = ccPhysicalTrayKey(sched.optJSONObject("start"));
             java.util.HashSet<String> seenKeys = new java.util.HashSet<>();
             if (!prevKey.isEmpty()) seenKeys.add(prevKey);
-            int totalMin = Math.max(ccSched.optInt("total_min", 0), etaMin);
-            int slicerCur = layer <= 0 ? totalMin : (ccSched.optInt("slicer_rem_cur", 0) > 0 ? ccSched.optInt("slicer_rem_cur", 0) : Math.min(totalMin, etaMin));
+            double tf = sched.optDouble("time_factor", 1.0);
+            if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
+            int totalMin = Math.max(sched.optInt("total_min", 0), etaMin);
+            int slicerCur = layer <= 0 ? totalMin : Math.min(totalMin, Math.max(1, (int) Math.round(etaMin / tf)));
             JSONObject next = null;
             int totalReal = 0;
             int left = 0;
@@ -1094,8 +1103,6 @@ public class PrintProgressService extends Service {
             }
             if (totalReal == 0 || seenKeys.size() <= 1) return "";
             if (next == null) return pl ? "🎨 Wszystkie zmiany koloru za nami" : "🎨 All colour changes done";
-            double tf = ccSched.optDouble("time_factor", 1.0);
-            if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
             int mins;
             if (slicerCur > 0) {
                 mins = (int) Math.round(etaMin * (Math.max(0, slicerCur - next.optInt("remaining_min", 0)) / (double) slicerCur));
@@ -1123,15 +1130,18 @@ public class PrintProgressService extends Service {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
                 ccSched = store.optJSONObject("cc_sched");
             }
-            if (ccSched == null || etaMin <= 0 || jobName.isEmpty()) return "";
-            if (!jobName.equals(ccSched.optString("job", ""))) return "";
-            org.json.JSONArray arr = ccSched.optJSONArray("schedule");
+            JSONObject sched = ccSched;
+            if (sched == null || etaMin <= 0 || jobName.isEmpty()) return "";
+            if (!jobName.equals(sched.optString("job", ""))) return "";
+            org.json.JSONArray arr = sched.optJSONArray("schedule");
             if (arr == null || arr.length() == 0) return "";
-            String prevKey = ccPhysicalTrayKey(ccSched.optJSONObject("start"));
+            String prevKey = ccPhysicalTrayKey(sched.optJSONObject("start"));
             java.util.HashSet<String> seenKeys = new java.util.HashSet<>();
             if (!prevKey.isEmpty()) seenKeys.add(prevKey);
-            int totalMin = Math.max(ccSched.optInt("total_min", 0), etaMin);
-            int slicerCur = layer <= 0 ? totalMin : (ccSched.optInt("slicer_rem_cur", 0) > 0 ? ccSched.optInt("slicer_rem_cur", 0) : Math.min(totalMin, etaMin));
+            double tf = sched.optDouble("time_factor", 1.0);
+            if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
+            int totalMin = Math.max(sched.optInt("total_min", 0), etaMin);
+            int slicerCur = layer <= 0 ? totalMin : Math.min(totalMin, Math.max(1, (int) Math.round(etaMin / tf)));
             JSONObject next = null;
             int totalReal = 0;
             for (int i = 0; i < arr.length(); i++) {
@@ -1147,8 +1157,6 @@ public class PrintProgressService extends Service {
                 if (next == null) next = c;
             }
             if (totalReal == 0 || seenKeys.size() <= 1 || next == null) return "";
-            double tf = ccSched.optDouble("time_factor", 1.0);
-            if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
             int mins = slicerCur > 0
                 ? (int) Math.round(etaMin * (Math.max(0, slicerCur - next.optInt("remaining_min", 0)) / (double) slicerCur))
                 : (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);

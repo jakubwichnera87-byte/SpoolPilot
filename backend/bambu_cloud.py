@@ -128,9 +128,9 @@ def color_distance(col_a: str | None, col_b: str | None) -> float:
 
 
 def _parse_iso(ts: str | None) -> datetime | None:
-    if not ts:
+    if ts is None or isinstance(ts, (dict, list, bool)):
         return None
-    s = ts.strip()
+    s = str(ts).strip()
     if not s:
         return None
     try:
@@ -155,7 +155,7 @@ parse_iso = _parse_iso
 def _norm_title(t: str | None) -> str:
     if not t:
         return ""
-    s = t.lower().strip()
+    s = str(t).lower().strip()
     for suffix in (".gcode.3mf", ".3mf", ".gcode"):
         if s.endswith(suffix):
             s = s[: -len(suffix)]
@@ -171,6 +171,8 @@ async def validate_and_get_uid(token: str, region: str = "global") -> dict[str, 
             resp = await client.get(url, headers=_headers(token))
         if resp.status_code == 200:
             data = resp.json()
+            if not isinstance(data, dict):
+                return {"valid": False, "error": "Unexpected response format"}
             uid = str(data.get("uid") or "")
             return {
                 "valid": bool(uid),
@@ -192,9 +194,9 @@ async def get_bound_devices(token: str, region: str = "global") -> list[dict[str
             resp = await client.get(url, headers=_headers(token))
         if resp.status_code == 200:
             data = resp.json()
-            devices = data.get("devices") or []
+            devices = data.get("devices") if isinstance(data, dict) else []
             if isinstance(devices, list):
-                return devices
+                return [d for d in devices if isinstance(d, dict)]
     except Exception as exc:
         logger.warning("Failed to fetch bound cloud devices: %s", exc)
     return []
@@ -209,7 +211,9 @@ async def get_cloud_slicer_settings(token: str, region: str = "global") -> dict[
             resp = await client.get(url, headers=_headers(token), params={"version": "01.09.00.00"})
         if resp.status_code == 200:
             data = resp.json()
-            settings_block = data.get("settings") or data
+            if not isinstance(data, dict):
+                return {"filament": [], "print": [], "printer": []}
+            settings_block = data.get("settings") if isinstance(data.get("settings"), dict) else data
             out: dict[str, list[dict[str, Any]]] = {"filament": [], "print": [], "printer": []}
             for cat in ("filament", "print", "printer"):
                 val = settings_block.get(cat) or data.get(cat)
@@ -254,11 +258,18 @@ async def fetch_cloud_tasks(
         resp = await client.get(url, headers=_headers(token), params=params)
         resp.raise_for_status()
         data = resp.json()
-        total = int(data.get("total") or 0)
+        if not isinstance(data, dict):
+            return {"total": 0, "hits": []}
+        try:
+            total = int(data.get("total") or 0)
+        except (ValueError, TypeError):
+            total = 0
         _last_sync_info["total_cloud_tasks"] = total
+        raw_hits = data.get("hits")
+        hits = [h for h in raw_hits if isinstance(h, dict)] if isinstance(raw_hits, list) else []
         return {
             "total": total,
-            "hits": data.get("hits") or [],
+            "hits": hits,
         }
 
 
@@ -400,7 +411,9 @@ async def refresh_printer_access_code_from_cloud(conn: aiosqlite.Connection | No
         if not devices:
             return {"ok": False, "updated": False, "message": "No printers are bound to this Cloud account (disable LAN Only Mode and pair the printer in Bambu Handy)."}
 
-        cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+        cur = await conn.execute(
+            "SELECT * FROM printers WHERE LOWER(COALESCE(driver_type, 'bambu')) = 'bambu' ORDER BY is_active DESC, id ASC LIMIT 1"
+        )
         printer = await cur.fetchone()
         matched_dev = None
         printer_serial = str(printer["serial_number"] or "").strip() if printer else ""
@@ -657,18 +670,21 @@ def compute_cloud_failed_scale(
 
 def _extract_cloud_task_rich_fields(h: dict[str, Any]) -> tuple[str, str | None, str | None]:
     """Extract (clean_title, makerworld_url, notes_summary) from a Bambu Cloud task dict."""
-    raw_title = (h.get("designTitle") or h.get("title") or f"Wydruk #{h.get('id')}").strip()
-    inst_title = (h.get("instanceTitle") or "").strip()
-    design_id = int(h.get("designId") or 0)
+    raw_title = str(h.get("designTitle") or h.get("title") or f"Wydruk #{h.get('id')}").strip()
+    inst_title = str(h.get("instanceTitle") or "").strip()
+    try:
+        design_id = int(h.get("designId") or 0)
+    except (ValueError, TypeError):
+        design_id = 0
     mw_url = f"https://makerworld.com/en/models/{design_id}" if design_id > 0 else None
 
     meta_parts: list[str] = []
     if inst_title and inst_title.lower() != raw_title.lower():
         meta_parts.append(f"MakerWorld: {inst_title}")
-    client_type = (h.get("createClientType") or "").strip()
+    client_type = str(h.get("createClientType") or "").strip()
     if client_type:
         meta_parts.append("App: Bambu Handy" if "handy" in client_type.lower() else f"Source: {client_type}")
-    bed_type = (h.get("bedType") or "").strip()
+    bed_type = str(h.get("bedType") or "").strip()
     if bed_type:
         meta_parts.append(f"Plate: {bed_type.replace('_', ' ')}")
     notes_summary = " • ".join(meta_parts) if meta_parts else None
@@ -870,12 +886,18 @@ async def sync_cloud_tasks(
                 )
 
                 title, mw_url, auto_notes = _extract_cloud_task_rich_fields(h)
-                status_code = int(h.get("status") or 2)
+                try:
+                    status_code = int(h.get("status") or 2)
+                except (ValueError, TypeError):
+                    status_code = 2
                 is_cancelled_cloud = status_code == 3
                 status_str = "completed" if status_code == 2 else "cancelled"
                 start_str = h.get("startTime")
                 end_str = h.get("endTime")
-                cost_time = int(float(h.get("costTime") or 0))
+                try:
+                    cost_time = int(float(h.get("costTime") or 0))
+                except (ValueError, TypeError, OverflowError):
+                    cost_time = 0
                 dt_s_task = _parse_iso(start_str)
                 dt_e_task = _parse_iso(end_str)
                 elapsed_sec = (
@@ -945,7 +967,7 @@ async def sync_cloud_tasks(
                         logger.debug("Deferring cloud task %s while printer %s has an active printing/finalizing LAN row", tid_str, task_printer_id)
                         continue
 
-                # 2. Fuzzy match against LAN-recorded print within +-15 minutes (excluding active 'printing'/'finalizing' rows)
+                # 2. Fuzzy match against LAN/Cloud-MQTT-recorded print within +-15 minutes (pick closest timestamp!)
                 if existing is None and start_str:
                     dt_cloud = _parse_iso(start_str)
                     if dt_cloud is not None:
@@ -962,12 +984,14 @@ async def sync_cloud_tasks(
                         wanted_norm = _norm_title(title)
                         wanted_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", (title or "").lower())}
                         generic_norms = {"aktywnywydruk", "activeprint", "wydruk", "printjob"}
+                        best_cand = None
+                        best_diff_sec = 901.0
                         for r in cand_rows:
                             dt_lan = _parse_iso(r["started_at"] or r["created_at"])
                             if dt_lan is None:
                                 continue
                             diff_sec = abs((dt_cloud - dt_lan).total_seconds())
-                            if diff_sec <= 900:
+                            if diff_sec <= 900 and diff_sec < best_diff_sec:
                                 r_norm = _norm_title(r["title"]) or _norm_title(r["filename"])
                                 r_tokens = {
                                     w
@@ -982,8 +1006,10 @@ async def sync_cloud_tasks(
                                 )
                                 is_untitled_lan = (not r_norm) or (r_norm in generic_norms)
                                 if has_title_overlap or (is_untitled_lan and diff_sec <= 180):
-                                    existing = r
-                                    break
+                                    best_cand = r
+                                    best_diff_sec = diff_sec
+                        if best_cand is not None:
+                            existing = best_cand
 
                 # Belt-and-suspenders: also check spool_usage_logs for existing print_id so we NEVER double-deduct!
                 already_deducted = False
@@ -1053,11 +1079,12 @@ async def sync_cloud_tasks(
                 if existing is not None and existing["cloud_task_id"] == tid_str:
                     continue
 
-                # Preserve terminal LAN records (e.g. failed 0g at layer 0 or unassigned LAN print with G-code breakdown):
-                # link Cloud metadata without clobbering LAN grams/duration/breakdown.
+                # Preserve terminal LAN / Cloud-MQTT records (e.g. failed 0g at layer 0 or unassigned print with G-code breakdown):
+                # link Cloud metadata without clobbering locally recorded grams/duration/breakdown.
                 if (
                     existing is not None
-                    and str(existing["source"] or "") == "lan"
+                    and str(existing["source"] or "") in ("lan", "cloud")
+                    and not existing["cloud_task_id"]
                     and str(existing["status"] or "") in ("completed", "failed", "cancelled")
                     and (
                         (str(existing["status"] or "") == "failed" and float(existing["filament_grams"] or 0.0) <= 0.0)
@@ -1079,9 +1106,22 @@ async def sync_cloud_tasks(
                     linked_count += 1
                     continue
 
-                ams_details = h.get("amsDetailMapping") or []
-                est_total = float(h.get("weight") or 0.0)
-                detail_sum = sum(float(d.get("weight") or 0.0) for d in ams_details) if ams_details else 0.0
+                raw_ams_details = h.get("amsDetailMapping")
+                ams_details = [d for d in raw_ams_details if isinstance(d, dict)] if isinstance(raw_ams_details, list) else []
+                try:
+                    est_total = float(h.get("weight") or 0.0)
+                    if not math.isfinite(est_total):
+                        est_total = 0.0
+                except (ValueError, TypeError, OverflowError):
+                    est_total = 0.0
+                detail_sum = 0.0
+                for d in ams_details:
+                    try:
+                        dw = float(d.get("weight") or 0.0)
+                        if math.isfinite(dw) and dw > 0:
+                            detail_sum += dw
+                    except (ValueError, TypeError, OverflowError):
+                        pass
                 if detail_sum > 0:
                     est_total = detail_sum
 
@@ -1105,8 +1145,11 @@ async def sync_cloud_tasks(
                 if ams_details and detail_sum > 0:
                     aggregated: dict[tuple[int, int], dict[str, Any]] = {}
                     for item in ams_details:
-                        raw_w = float(item.get("weight") or 0.0)
-                        if raw_w <= 0:
+                        try:
+                            raw_w = float(item.get("weight") or 0.0)
+                        except (ValueError, TypeError, OverflowError):
+                            continue
+                        if not math.isfinite(raw_w) or raw_w <= 0:
                             continue
                         ams_id, slot_id = map_cloud_ams_detail(item)
                         ftype = (item.get("targetFilamentType") or item.get("filamentType") or "").strip()
@@ -2099,18 +2142,29 @@ async def fetch_cloud_breakdown_for_print(
     if matched_task is None:
         return {"ok": False, "error": f"Cloud task #{target_tid} not found in recent Bambu Cloud history."}
 
-    ams_details = matched_task.get("amsDetailMapping") or []
-    detail_sum = sum(float(d.get("weight") or 0.0) for d in ams_details) if ams_details else 0.0
+    raw_ams_details = matched_task.get("amsDetailMapping")
+    ams_details = [d for d in raw_ams_details if isinstance(d, dict)] if isinstance(raw_ams_details, list) else []
+    detail_sum = 0.0
+    for d in ams_details:
+        try:
+            dw = float(d.get("weight") or 0.0)
+            if math.isfinite(dw) and dw > 0:
+                detail_sum += dw
+        except (ValueError, TypeError, OverflowError):
+            pass
     if not ams_details or detail_sum <= 0:
         return {"ok": False, "error": "Bambu Cloud task has no per-slot amsDetailMapping weights."}
 
     aggregated: dict[tuple[int, int], dict[str, Any]] = {}
     for item in ams_details:
-        raw_w = float(item.get("weight") or 0.0)
-        if raw_w <= 0:
+        try:
+            raw_w = float(item.get("weight") or 0.0)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if not math.isfinite(raw_w) or raw_w <= 0:
             continue
         ams_id, slot_id = map_cloud_ams_detail(item)
-        ftype = (item.get("targetFilamentType") or item.get("filamentType") or "").strip()
+        ftype = str(item.get("targetFilamentType") or item.get("filamentType") or "").strip()
         fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
         key = (ams_id, slot_id)
         if key not in aggregated:
@@ -2124,7 +2178,10 @@ async def fetch_cloud_breakdown_for_print(
         aggregated[key]["raw_grams"] += raw_w
 
     p_status = str(print_row["status"] or "").strip().lower()
-    cloud_status_code = int(matched_task.get("status") or 0)
+    try:
+        cloud_status_code = int(matched_task.get("status") or 0)
+    except (ValueError, TypeError):
+        cloud_status_code = 0
     is_incomplete = p_status in ("cancelled", "failed", "aborted") or cloud_status_code == 3
     recorded_g = float(print_row["filament_grams"] or 0.0)
     scale_ratio = 1.0

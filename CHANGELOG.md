@@ -4,6 +4,27 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.33] - 2026-12-02
+
+### Fixed
+- **Backend, Accounting, Analytics & Lossless Backup** (`backend/main.py`, `backend/backup_sync.py`, `backend/burn_rate.py`, `backend/notifier.py`, `backend/qr_nfc_pricing.py`):
+  - Preferred matching user inventory spools (e.g. `PLA Matte Charcoal`) over generic `Basic Black` fallback for `PLA (#000000)` in Analytics; isolated live hardware slot telemetry to the active printer; prevented backdated `/dry` calls from regressing `last_dried_at`; kept `grams_deducted=1` when correcting completed prints to `0 g`; hardened `/pair` query overrides with valid token checks and clamped extreme `/quote/sheet` values.
+  - Made JSON backup export/import lossless (archived spools, uncapped prints/orders/drying logs, multi-printer `slot_assignments` + `manual_lock`, full spool drying/calibration columns, `spool_drying_logs`, and `client_orders.spool_id`) and validated ZIP `manifest.json` structure.
+  - Fixed `/api/mobile/sync-ops` stale-write tracking across batched ops (`pre_batch_updated` + `batch_created_spools`), duplicate `spool_create` `temp_id_map` resolution, `spool_weigh` alias, `spool_delete` by `cloud_spool_id`, and 404 guards on missing spools/printers.
+  - Fixed `burn_rate.py` Fallback A double-counting on untouched spools, added `OverflowError`/`NaN` guards in `notifier.py` and `qr_nfc_pricing.py`, and added an explicit volume-discount reconciliation row in printable quotes.
+- **Hardware, Drivers, Camera, Smart Plug, AI Guard & Cloud** (`backend/printer_hub.py`, `backend/camera_stream.py`, `backend/smart_plug.py`, `backend/ai_guard.py`, `backend/bambu_cloud.py`, `backend/bambu_ftp.py`, `backend/model_hub.py`, `backend/drivers/base.py`):
+  - Gated `_apply_tray_now` logging on `RUNNING` or `layer >= 1`, scoped `subtask_id` lookups by `printer_id`, detected mid-disconnect new jobs, made MQTT disconnects non-blocking, and guarded stale reconnect callbacks and corrupt `.3mf` temp files.
+  - Added Smart Plug SSRF validation, IPv6 bracketing, `_saw_active_print` protection against pre-existing cold `FINISH`, and dual-nozzle `max(nozzle_c, nozzle_2_c)` thermal safety.
+  - Reset AI Spaghetti Guard state on printer switch, stopped idle frames from polluting `_prev_gray`, caught `DecompressionBombError`, re-verified active printer & `RUNNING` state before auto-pause, and unified PL/EN Gemini alert summaries.
+  - Fixed MJPEG multipart snapshot parsing (boundary-framed + `Content-Length` + EOF fallback + 10 MB cap), non-blocking FTPS close, camera viewer wakeups on printer switch, Bambu Cloud dict/list guards + closest fuzzy match + Cloud MQTT terminal print preservation, and Model Hub SSRF port validation + GitHub `/blob/...?raw=true` query stripping.
+- **Desktop Launcher & PC Frontend** (`desktop_app.py`, `frontend/index.html`, `frontend/app.js`):
+  - Added locale-independent Windows `netstat` parser, percent-encoded SQLite read-only URIs, automatic free-port allocation when port 8090 is occupied by a third-party app, clean exit without `pystray`, and system-browser fallback without `pywebview`.
+  - Fixed HTML5 `step` attributes, added double-submit guards and `try/catch` error handling across forms/actions, prevented unhandled network-error rejections, fixed stale printer-form flags on reset, guarded missing `Notification` API, and fixed `undefined`/`null` toast strings.
+- **Android Native, Widgets, WebView & Stream Deck** (`android/`, `integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js`):
+  - Avoided `ForegroundServiceStartNotAllowedException`, marked `ccSched`/`ccLoadedMs` `volatile`, computed live offline colour-change countdowns, suppressed advancing finish clocks on stale widgets, gated widget refresh intents on configured serial, fixed EXIF APP1 bounds, foreground NFC `RTD_TEXT` tags, `/s/<id>` URI parsing, and stream `try-with-resources`.
+  - Fixed WebView dryer timestamps (`mobParseTs`), offline temp-ID QR & quick-deduct guards, `Number.isFinite` quote/stats formatters, material success-rate base-material normalization, custom printer model preservation in Settings, live offline colour-change timeline, `plateClearedByUser` across PC/Moonraker/PrusaLink polls, offline `mount_spool` preservation, and resetting `"standalone"` mode on QR/NFC pairing.
+  - Fixed Stream Deck IPv6 Host bracketing, 8 s WS handshake timeout, `willDisappear` cleanup, and Safe Pause/Resume hold completion.
+
 ## [8.3.32] - 2026-12-02
 
 ### Added

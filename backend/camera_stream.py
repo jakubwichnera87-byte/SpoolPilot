@@ -60,11 +60,13 @@ class CameraBroadcaster:
         self._protocol: str = "tls_6000"
 
     def configure(self, ip_address: str, access_code: str, protocol: str | None = None) -> None:
+        target_changed = False
         if ip_address != self._ip or access_code != self._code:
             if ip_address != self._ip:
                 self._frame = None
                 self._frame_ip = ""
                 self._frame_mono = 0.0
+                target_changed = True
             self._ip = ip_address
             self._code = access_code
         if protocol and protocol != self._protocol:
@@ -72,8 +74,12 @@ class CameraBroadcaster:
             self._frame_ip = ""
             self._frame_mono = 0.0
             self._protocol = protocol
+            target_changed = True
         elif protocol:
             self._protocol = protocol
+        if target_changed:
+            self._frame_ev.set()
+            self._frame_ev = asyncio.Event()
 
     def _resolve_protocol(self, ip_address: str, protocol: str | None) -> str:
         if protocol:
@@ -192,11 +198,17 @@ class CameraBroadcaster:
                     + b"\r\n"
                 )
             while True:
+                if self._ip != ip_address:
+                    break
                 try:
                     await asyncio.wait_for(self._frame_ev.wait(), timeout=8.0)
                 except asyncio.TimeoutError:
+                    if self._ip != ip_address:
+                        break
                     if not self._frame:
                         continue
+                if self._ip != ip_address:
+                    break
                 if self._frame and self._frame_ip == ip_address and self._frame_id != last_sent_id:
                     last_sent_id = self._frame_id
                     chunk = self._frame
@@ -298,9 +310,12 @@ class CameraBroadcaster:
                 if writer is not None:
                     try:
                         writer.close()
-                        await writer.wait_closed()
+                        await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
                     except Exception:
-                        pass
+                        try:
+                            writer.transport.abort()
+                        except Exception:
+                            pass
 
     async def _capture_single_frame(self, ip_address: str, access_code: str, timeout: float = 10.0) -> bytes | None:
         writer = None
@@ -324,9 +339,12 @@ class CameraBroadcaster:
             if writer is not None:
                 try:
                     writer.close()
-                    await writer.wait_closed()
+                    await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
                 except Exception:
-                    pass
+                    try:
+                        writer.transport.abort()
+                    except Exception:
+                        pass
 
     async def _capture_rtsps_frame(self, ip_address: str, access_code: str, timeout: float = 10.0) -> bytes | None:
         """Grab a single JPEG frame over RTSPS port 322 (X1 / X1C / X1E / H2D) via ffmpeg, or fallback safely."""

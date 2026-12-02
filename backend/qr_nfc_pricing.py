@@ -74,7 +74,7 @@ def make_qr_data_uri(url: str) -> str:
 def _finite_nonneg(val: Any, default: float = 0.0, cap: float = 10_000_000.0) -> float:
     try:
         f = float(val if val is not None else default)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return default
     if not math.isfinite(f) or f < 0.0:
         return 0.0 if f < 0.0 else default
@@ -568,8 +568,13 @@ def render_printable_quote_sheet_html(
     base_direct_u = fil_u + en_wear_u
     vat_u = max(0.0, round(unit_pln - unit_net_pln, 2)) if vat_pct > 0 else 0.0
     vat_tot = max(0.0, round(total_pln - round(unit_net_pln * qty, 2), 2)) if vat_pct > 0 else 0.0
-    service_u = max(0.0, round(unit_net_pln - base_direct_u, 2))
-    service_tot = max(0.0, round((total_pln - vat_tot) - base_direct_u * qty, 2))
+    net_tot = round(total_pln - vat_tot, 2)
+    raw_service_u = round(unit_net_pln - base_direct_u, 2)
+    raw_service_tot = round(net_tot - base_direct_u * qty, 2)
+    discount_u = abs(raw_service_u) if raw_service_u < -0.005 else 0.0
+    discount_tot = abs(raw_service_tot) if raw_service_tot < -0.005 else 0.0
+    service_u = max(0.0, raw_service_u)
+    service_tot = max(0.0, raw_service_tot)
 
     lbl_doc_title = f"Wycena druku 3D — {title}" if is_pl else f"3D Print Quote — {title}"
     lbl_print_btn = "🖨️ Drukuj / Zapisz jako PDF" if is_pl else "🖨️ Print / Save as PDF"
@@ -594,6 +599,12 @@ def render_printable_quote_sheet_html(
         else f"Electricity & machine runtime ({float(b.get('energy_kwh') or 0):.2f} kWh/pc)"
     )
     r_lab = "Przygotowanie w slicerze, kalibracja, kontrola jakości i wykończenie" if is_pl else "Slicing setup, calibration, QC & post-processing"
+    disc_pct = 10 if qty >= 10 else (5 if qty >= 5 else 0)
+    r_disc = (
+        f"Rabat ilościowy ({disc_pct}%)" if disc_pct else "Rabat"
+    ) if is_pl else (
+        f"Volume discount ({disc_pct}%)" if disc_pct else "Discount"
+    )
     r_vat = f"Podatek VAT ({vat_pct:.0f}%)" if is_pl else f"VAT ({vat_pct:.0f}%)"
     if is_friend:
         r_sum = ("Wycena koleżeńska (zwrot kosztów)" if is_pl else "Friend / Cost-Share Total")
@@ -601,6 +612,7 @@ def render_printable_quote_sheet_html(
         r_sum = ("Podsumowanie wyceny brutto" if qty > 1 else "Cena jednostkowa brutto") if is_pl else ("Gross Quote Summary" if qty > 1 else "Gross Unit Price")
     u_sfx = "szt." if is_pl else "pc"
     lbl_total = "DO ZAPŁATY" if is_pl else "TOTAL DUE"
+    disc_row_html = f"<tr><td>{r_disc}</td><td>-{discount_u:.2f} {cur}</td><td>-{discount_tot:.2f} {cur}</td></tr>" if discount_tot > 0 else ""
     vat_row_html = f"<tr><td>{r_vat}</td><td>{vat_u:.2f} {cur}</td><td>{vat_tot:.2f} {cur}</td></tr>" if vat_pct > 0 else ""
 
     return f"""<!DOCTYPE html>
@@ -641,6 +653,7 @@ def render_printable_quote_sheet_html(
       <tr><td>{r_mat}</td><td>{fil_u:.2f} {cur}</td><td>{fil_u * qty:.2f} {cur}</td></tr>
       <tr><td>{r_en}</td><td>{en_wear_u:.2f} {cur}</td><td>{en_wear_u * qty:.2f} {cur}</td></tr>
       <tr><td>{r_lab}</td><td>{service_u:.2f} {cur}</td><td>{service_tot:.2f} {cur}</td></tr>
+      {disc_row_html}
       {vat_row_html}
       <tr><td><strong>{r_sum}</strong></td><td><strong>{unit_pln:.2f} {cur} / {u_sfx}</strong></td><td><strong>{total_pln:.2f} {cur}</strong></td></tr>
     </tbody>

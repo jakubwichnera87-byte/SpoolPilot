@@ -144,8 +144,10 @@ def evaluate_spool_drying(
     parsed_custom_interval: int | None = None
     if custom_interval is not None and str(custom_interval).strip() != "":
         try:
-            parsed_custom_interval = int(float(custom_interval))
-        except (ValueError, TypeError):
+            fv_ci = float(custom_interval)
+            if math.isfinite(fv_ci):
+                parsed_custom_interval = int(fv_ci)
+        except (ValueError, TypeError, OverflowError):
             parsed_custom_interval = None
     interval_days = parsed_custom_interval if parsed_custom_interval is not None else int(preset["default_days"])
 
@@ -165,11 +167,29 @@ def evaluate_spool_drying(
     dt_started = _parse_dt(drying_started_at)
     dt_until = _parse_dt(drying_until)
 
+    def _safe_opt_int(val: Any) -> int | None:
+        if val is None or val == "":
+            return None
+        try:
+            fv = float(val)
+            return int(fv) if math.isfinite(fv) else None
+        except (ValueError, TypeError, OverflowError):
+            return None
+
+    def _safe_opt_float(val: Any) -> float | None:
+        if val is None or val == "":
+            return None
+        try:
+            fv = float(val)
+            return round(fv, 1) if math.isfinite(fv) else None
+        except (ValueError, TypeError, OverflowError):
+            return None
+
     is_drying = False
     drying_remaining_sec = 0
     eff_last_dried_at = last_dried_at
-    eff_last_dried_temp = int(last_dried_temp) if last_dried_temp is not None else None
-    eff_last_dried_hours = round(float(last_dried_hours), 1) if last_dried_hours is not None else None
+    eff_last_dried_temp = _safe_opt_int(last_dried_temp)
+    eff_last_dried_hours = _safe_opt_float(last_dried_hours)
 
     if dt_until is not None:
         if dt_until > now:
@@ -181,7 +201,7 @@ def evaluate_spool_drying(
                 dt_dried = dt_until
                 eff_last_dried_at = dt_until.strftime("%Y-%m-%d %H:%M:%S")
                 if drying_target_temp is not None:
-                    eff_last_dried_temp = int(drying_target_temp)
+                    eff_last_dried_temp = _safe_opt_int(drying_target_temp)
                 if dt_started is not None and dt_until > dt_started:
                     eff_last_dried_hours = round(max(0.1, min(72.0, (dt_until - dt_started).total_seconds() / 3600.0)), 1)
             drying_started_at = None
@@ -301,7 +321,11 @@ def evaluate_spool_drying(
         "is_drying": is_drying,
         "drying_started_at": drying_started_at,
         "drying_until": drying_until,
-        "drying_target_temp": int(drying_target_temp) if drying_target_temp is not None else None,
+        "drying_target_temp": (
+            int(float(drying_target_temp))
+            if drying_target_temp is not None and math.isfinite(float(drying_target_temp))
+            else None
+        ),
         "drying_remaining_sec": drying_remaining_sec,
         "label": label_pl,
         "label_pl": label_pl,

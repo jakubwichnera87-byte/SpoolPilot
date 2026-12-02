@@ -149,13 +149,19 @@ async def enrich_spools_with_burn_rate(
         acc[0] += float(r["grams_30d"] or 0.0)
         acc[1] += int(r["prints_30d"] or 0)
 
-    # Count active spools per material family (weighted toward AMS-mounted or used spools)
+    # Count directly attributed 30-day grams per material family and weights of *unattributed* participating spools
     active_spools = [s for s in spools if not s.get("archived")]
-    mat_active_weights: dict[str, float] = {}
+    direct_by_mat: dict[str, float] = {}
+    unattrib_weights: dict[str, float] = {}
     for sp in active_spools:
         fam = _norm_mat(sp.get("material"))
-        w = 1.6 if sp.get("assigned_slots") else (1.0 if float(sp.get("weight_used") or 0) > 0 else 0.4)
-        mat_active_weights[fam] = mat_active_weights.get(fam, 0.0) + w
+        sid_a = int(sp["id"])
+        g_dir, _ = direct_30d.get(sid_a, (0.0, 0))
+        if g_dir > 0.01:
+            direct_by_mat[fam] = direct_by_mat.get(fam, 0.0) + g_dir
+        elif bool(sp.get("assigned_slots")) or float(sp.get("weight_used") or 0) > 0:
+            w = 1.6 if sp.get("assigned_slots") else 1.0
+            unattrib_weights[fam] = unattrib_weights.get(fam, 0.0) + w
 
     now_utc = datetime.now(timezone.utc)
     today_date = now_utc.date()
@@ -182,15 +188,17 @@ async def enrich_spools_with_burn_rate(
         source = "usage_logs_30d"
 
         if g30 <= 0.01 and not sp.get("archived"):
-            # Fallback A: share of 30-day material family usage if spool is mounted or has been used
+            # Fallback A: distribute ONLY unattributed 30-day material usage across unattributed participating spools
             fam_stats = mat_30d.get(fam)
+            unattrib_g = max(0.0, (fam_stats[0] if fam_stats else 0.0) - direct_by_mat.get(fam, 0.0))
             is_participating = bool(sp.get("assigned_slots")) or float(sp.get("weight_used") or 0.0) > 0
-            if fam_stats and fam_stats[0] > 0.5 and is_participating:
+            if fam_stats and unattrib_g > 0.5 and is_participating:
                 sp_w = 1.6 if sp.get("assigned_slots") else 1.0
-                tot_w = max(sp_w, mat_active_weights.get(fam, 1.0))
+                tot_w = max(sp_w, unattrib_weights.get(fam, sp_w))
                 share = sp_w / tot_w
-                g30 = round(fam_stats[0] * share, 1)
-                p30 = max(1, int(round(fam_stats[1] * share)))
+                g30 = round(unattrib_g * share, 1)
+                unattrib_ratio = min(1.0, unattrib_g / max(1.0, fam_stats[0]))
+                p30 = max(1, int(round(fam_stats[1] * unattrib_ratio * share)))
                 source = "material_history_30d"
             elif float(sp.get("weight_used") or 0.0) > 5.0 and sp.get("last_used_at"):
                 # Fallback B: recent usage timestamp within 45 days

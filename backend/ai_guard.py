@@ -61,6 +61,7 @@ class AICameraGuard:
         self._baseline_gray: Image.Image | None = None
         self._prev_gray: Image.Image | None = None
         self._consecutive_elevated: int = 0
+        self._last_printer_id: int | None = None
         self._last_gemini_error: str | None = None
         self._last_alert_mono: float = 0.0
         self._last_alert_job: str = ""
@@ -191,7 +192,7 @@ class AICameraGuard:
         try:
             img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
             gray = img.resize((320, 180), Image.Resampling.BILINEAR).convert("L")
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
             logger.warning("AI Guard received corrupt/unreadable camera frame: %s", exc)
             bad_msg = (
                 "Odebrano uszkodzoną klatkę z kamery (błąd dekodowania obrazu)."
@@ -271,7 +272,8 @@ class AICameraGuard:
             if nz_stat.stddev[0] > 62.0 and nz_stat.mean[0] > 52.0:
                 blob_score = round(min(95.0, (nz_stat.stddev[0] - 48.0) * 1.35), 1)
 
-        self._prev_gray = gray.copy()
+        if is_printing:
+            self._prev_gray = gray.copy()
 
         # Signal 4: 2-Frame Temporal Persistence Filter (suppresses single-frame motion blur!)
         instant_conf = max(spaghetti_score, blob_score)
@@ -488,6 +490,11 @@ class AICameraGuard:
             return {"ok": False, "error": "Brak skonfigurowanej drukarki." if is_pl else "No active printer configured."}
 
         p_keys = prow.keys()
+        cur_pid = int(prow["id"]) if ("id" in p_keys and prow["id"] is not None) else None
+        if self._last_printer_id is not None and cur_pid != self._last_printer_id:
+            self.reset_session()
+        self._last_printer_id = cur_pid
+
         ip = str(prow["ip_address"] or "").strip()
         cam_url = str(prow["camera_url"] or "").strip() if "camera_url" in p_keys else ""
         drv = str(prow["driver_type"] if ("driver_type" in p_keys and prow["driver_type"]) else "bambu").lower()
@@ -612,12 +619,16 @@ class AICameraGuard:
                     result["summary"] = msg
                     result["summary_pl"] = msg
                 else:
-                    pref_en = f"⚠️ Alert threshold ({threshold:.0f}%) exceeded ({conf:.0f}%): "
-                    pref_pl = f"⚠️ Przekroczono próg alarmu ({threshold:.0f}%, pewność {conf:.0f}%): "
-                    if not str(result.get("summary") or "").startswith("⚠️"):
-                        result["summary"] = pref_en + str(result.get("summary") or "")
-                    if not str(result.get("summary_pl") or "").startswith("⚠️"):
-                        result["summary_pl"] = pref_pl + str(result.get("summary_pl") or "")
+                    pref = (
+                        f"⚠️ Przekroczono próg alarmu ({threshold:.0f}%, pewność {conf:.0f}%): "
+                        if is_pl
+                        else f"⚠️ Alert threshold ({threshold:.0f}%) exceeded ({conf:.0f}%): "
+                    )
+                    base_sum = str(result.get("summary") or result.get("summary_pl") or "")
+                    if not base_sum.startswith("⚠️"):
+                        base_sum = pref + base_sum
+                    result["summary"] = base_sum
+                    result["summary_pl"] = base_sum
         elif result["status"] == "alert" and conf < threshold:
             # Respect user's raised sensitivity threshold (> 75%) instead of firing hardcoded CV/Gemini alerts
             result["status"] = "warning" if conf >= 52.0 else "ok"
@@ -661,7 +672,7 @@ class AICameraGuard:
                     result["spaghetti_score"],
                     result["blob_score"],
                     conf,
-                    result["summary_pl"],
+                    result.get("summary") or result["summary_pl"],
                     photo_filename,
                     layer_num,
                     now_iso,
@@ -710,7 +721,7 @@ class AICameraGuard:
             "diagonal_chaos_pct": result.get("diagonal_chaos_pct", 0.0),
             "confidence": conf,
             "summary": result.get("summary") or result["summary_pl"],
-            "summary_pl": result["summary_pl"],
+            "summary_pl": result.get("summary_pl") or result.get("summary") or "",
             "photo_url": photo_url,
             "gemini_error": self._last_gemini_error,
         }
@@ -722,7 +733,10 @@ class AICameraGuard:
         if result["status"] == "alert" and is_printing and (manual_trigger or self._enabled):
             auto_pause = (settings.get("ai_guard_auto_pause") or "false").lower() == "true"
             paused_now = False
-            if auto_pause and conf >= max(threshold, 82.0):
+            live_pid = hub.state.get("printer_id")
+            same_printer = (live_pid is None) or (cur_pid is None) or (int(live_pid) == cur_pid)
+            still_running = hub.state.get("gcode_state") == "RUNNING"
+            if auto_pause and conf >= max(threshold, 82.0) and same_printer and still_running:
                 paused_now = await hub.send_print_action("pause")
             # A persistent false positive (e.g. a pattern the model reads as "spaghetti") must not notify on every
             # frame for hours: one alert per job per 10 minutes, unless the printer was just paused or it's manual.
@@ -749,11 +763,12 @@ class AICameraGuard:
                     else " Inspect the print immediately and pause if needed!"
                 )
                 alert_title = "🚨 AI CAMERA ALERT: Spaghetti / Blob Detected!"
+            alert_summary = str(result.get("summary") or result.get("summary_pl") or "")
             await emit_notification(
                 category="ai_guard_alert",
                 severity="error",
                 title=alert_title,
-                body=f"{result['summary_pl']}{pause_note}",
+                body=f"{alert_summary}{pause_note}",
                 meta={"photo_url": photo_url, "confidence": conf},
                 broadcast_ws_cb=hub.broadcast_raw,
             )
