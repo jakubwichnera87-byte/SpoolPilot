@@ -987,12 +987,12 @@
           <div class="card">
             <div class="card-header" style="margin-bottom:10px">
               <div>
-                <h2 id="pc-drying-hist-title">🔥 Historia suszenia filamentów</h2>
-                <div class="muted-line" id="pc-drying-hist-sub">Wszystkie zapisane sesje suszenia z możliwością usunięcia wpisu</div>
+                <h2 id="pc-drying-hist-title">🔥 Filament Drying History</h2>
+                <div class="muted-line" id="pc-drying-hist-sub">All recorded drying sessions with one-click delete</div>
               </div>
               <div class="btn-row wrap">
                 <select id="pc-drying-spool-filter" class="input select-sm" onchange="loadPcGlobalDryingHistory()">
-                  <option value="">Wszystkie szpule</option>
+                  <option value="">All spools</option>
                 </select>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="loadPcGlobalDryingHistory()">🔄</button>
               </div>
@@ -1101,14 +1101,14 @@
           <div class="card" style="padding:12px 14px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div>
-                <h2 id="pc-an-hdr-title" style="margin:0;font-size:1rem">📊 Zaawansowane statystyki i planowanie zakupów szpul</h2>
-                <div class="muted-line" id="pc-an-hdr-sub">Wydajność, koszty, rytm druku, najczęstsze kolory i prognoza kiedy oraz jakie szpule zamówić</div>
+                <h2 id="pc-an-hdr-title" style="margin:0;font-size:1rem">📊 Advanced Statistics &amp; Smart Spool Restock Planner</h2>
+                <div class="muted-line" id="pc-an-hdr-sub">Output, costs, printing rhythm, top colors &amp; forecast of when and which spools to buy</div>
               </div>
               <div class="subtab-pills" id="pc-analytics-period-pills" role="tablist">
-                <button type="button" class="subtab-pill" data-an-days="7" onclick="setPcAnalyticsPeriod(7)">7 dni</button>
-                <button type="button" class="subtab-pill" data-an-days="30" onclick="setPcAnalyticsPeriod(30)">30 dni</button>
-                <button type="button" class="subtab-pill" data-an-days="90" onclick="setPcAnalyticsPeriod(90)">90 dni</button>
-                <button type="button" class="subtab-pill active" data-an-days="0" onclick="setPcAnalyticsPeriod(0)">Wszystko</button>
+                <button type="button" class="subtab-pill" data-an-days="7" onclick="setPcAnalyticsPeriod(7)">7d</button>
+                <button type="button" class="subtab-pill" data-an-days="30" onclick="setPcAnalyticsPeriod(30)">30d</button>
+                <button type="button" class="subtab-pill" data-an-days="90" onclick="setPcAnalyticsPeriod(90)">90d</button>
+                <button type="button" class="subtab-pill active" data-an-days="0" onclick="setPcAnalyticsPeriod(0)">All</button>
               </div>
             </div>
             <div id="analytics-kpi-grid" class="waste-kpi-strip" style="margin-top:12px"></div>
@@ -1143,8 +1143,8 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 id="pc-an-colors-title">🎨 Najczęściej używane kolory i filamenty</h2>
-                  <div class="muted-line" id="pc-an-colors-sub">Pełne nazwy (materiał + typ + kolor), gramy i koszt</div>
+                  <h2 id="pc-an-colors-title">🎨 Most Used Colors &amp; Filaments</h2>
+                  <div class="muted-line" id="pc-an-colors-sub">Full labels (material + subtype + color), grams and cost</div>
                 </div>
               </div>
               <div id="analytics-top-colors-list" class="logs-list"></div>
@@ -1153,8 +1153,8 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 id="pc-an-rhythm-title">📅 Kiedy drukujesz, serie i rekordy</h2>
-                  <div class="muted-line" id="pc-an-rhythm-sub">Rozkład dni tygodnia, pory dnia, najdłuższe/najcięższe wydruki i zdrowie magazynu</div>
+                  <h2 id="pc-an-rhythm-title">📅 Printing Rhythm, Streaks &amp; Records</h2>
+                  <div class="muted-line" id="pc-an-rhythm-sub">Weekday &amp; time-of-day distribution, longest/heaviest prints &amp; inventory health</div>
                 </div>
               </div>
               <div id="analytics-rhythm-box"></div>
