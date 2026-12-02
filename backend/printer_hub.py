@@ -73,6 +73,17 @@ from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
 logger = logging.getLogger(__name__)
 
+
+def _safe_float_pref(prefs: dict[str, Any] | None, key: str, default: float) -> float:
+    try:
+        raw = (prefs or {}).get(key)
+        if raw is None or str(raw).strip() == "":
+            return default
+        val = float(raw)
+        return val if math.isfinite(val) else default
+    except (TypeError, ValueError):
+        return default
+
 STATE_PL: dict[str, str] = {
     "IDLE": "Gotowa",
     "RUNNING": "Drukowanie",
@@ -840,11 +851,11 @@ class PrinterHub:
         try:
             self._notif_prefs = await get_all_settings(conn)
             self._prefs_loaded_mono = time.monotonic()
-            target_c = float(self._notif_prefs.get("bed_cooled_temp_c") or 35.0)
+            target_c = _safe_float_pref(self._notif_prefs, "bed_cooled_temp_c", 35.0)
             self._bed_cooldown_target_c = target_c
             self.state["bed_cooldown_target"] = target_c
             self.state["prints_since_pei_wash"] = max(
-                0, int(float(self._notif_prefs.get("prints_since_pei_wash") or 0))
+                0, int(_safe_float_pref(self._notif_prefs, "prints_since_pei_wash", 0.0))
             )
             gstate = str(self.state.get("gcode_state") or "OFFLINE").upper()
             self.state["state_pl"] = self._state_label(gstate)
@@ -866,7 +877,7 @@ class PrinterHub:
 
     async def set_bed_cooldown_watch(self, arm: bool, title: str = "") -> dict[str, Any]:
         prefs = await self.refresh_prefs()
-        target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+        target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
         self._bed_cooldown_target_c = target_c
         if arm:
             self._bed_cooldown_armed = True
@@ -1840,7 +1851,7 @@ class PrinterHub:
             self.state["remaining_minutes"] = 0
             if self.state["gcode_state"] == "FINISH":
                 prefs_now = await self._get_prefs()
-                target_c_now = float(prefs_now.get("bed_cooled_temp_c") or 35.0)
+                target_c_now = _safe_float_pref(prefs_now, "bed_cooled_temp_c", 35.0)
                 auto_clr = (prefs_now.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
                 if self.state.get("subtask_name"):
                     self.state["last_finished_title"] = self.state["subtask_name"]
@@ -1888,7 +1899,7 @@ class PrinterHub:
 
         prefs = await self._get_prefs()
         is_pl = self._is_pl()
-        target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+        target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
         self._bed_cooldown_target_c = target_c
         self.state["bed_cooldown_target"] = target_c
 
@@ -3002,7 +3013,7 @@ class PrinterHub:
                 if new_state == "FINISH":
                     prefs = await self._get_prefs()
                     is_pl = self._is_pl()
-                    target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+                    target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
                     bed_c = float(self.state.get("bed_temp") or 0.0)
                     if self.state.get("subtask_name"):
                         self.state["last_finished_title"] = self.state["subtask_name"]
@@ -4092,7 +4103,7 @@ class PrinterHub:
             except Exception as exc:
                 logger.debug("Unknown-grams notification failed: %s", exc)
 
-        target_c = float(prefs.get("bed_cooled_temp_c") or 35.0)
+        target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
         auto_clear = (prefs.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
         bed_c = float(self.state.get("bed_temp") or 0.0)
         currency = str(prefs.get("currency") or "PLN").strip()
