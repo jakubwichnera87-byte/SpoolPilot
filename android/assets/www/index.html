@@ -1882,7 +1882,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.36",
+      getAppVersion: () => "8.3.37",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -6581,21 +6581,108 @@
       return `<div class="forecast-strip ${escM(fc.reorder_status)}">${escM(parts.join(" • "))}</div>`;
     }
 
+    function _mobFmtForecastSplit(refQ, spQ, pl) {
+      if (refQ > 0 && spQ > 0) return `${refQ}× ♻️ Refill + ${spQ}× 🧵 ${pl ? "Szpula" : "Spool"}`;
+      if (refQ > 0) return `${refQ}× ♻️ Refill`;
+      return `${spQ}× 🧵 ${pl ? "Ze szpulą" : "With spool"}`;
+    }
+
+    function mobShopAddForecastItem(spoolId, qty = 1, refillQty = 0, spoolQty = 1) {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId))
+        || (store.archived_spools || []).find(s => Number(s.id) === Number(spoolId));
+      if (!sp) return;
+      const safeQty = Math.max(1, Math.min(99, Math.round(Number(qty) || 1)));
+      const safeRef = Math.max(0, Math.min(safeQty, Math.round(Number(refillQty) || 0)));
+      const safeSp = Math.max(0, safeQty - safeRef);
+      mobShopAdd({
+        brand: sp.brand || "Bambu Lab",
+        material: sp.material || "PLA",
+        subtype: sp.subtype || "",
+        color_name: sp.color_name || "",
+        color_hex: sp.color_hex || sp.hex || "#FFFFFF",
+        is_refill: safeRef > 0 && safeSp === 0,
+        qty: safeQty,
+        refill_qty: safeRef,
+        spool_qty: safeSp,
+        label_weight: Number(sp.label_weight) || 1000,
+        source_spool_id: Number(sp.id)
+      });
+      const pl = isMobPl();
+      Bridge.notifyUser && Bridge.notifyUser(
+        pl ? "🛒 Dodano do listy" : "🛒 Added to list",
+        `${sp.material || ""} ${sp.color_name || ""}: ${_mobFmtForecastSplit(safeRef, safeSp, pl)}`.trim()
+      );
+    }
+
+    async function mobAddAllForecastToShopping() {
+      const list = Array.isArray(window._mobLastForecastCandidates) ? window._mobLastForecastCandidates : [];
+      if (!list.length) return;
+      for (const x of list) {
+        const sp = x.sp;
+        if (!sp) continue;
+        await mobShopAdd({
+          brand: sp.brand || "Bambu Lab",
+          material: sp.material || "PLA",
+          subtype: sp.subtype || "",
+          color_name: sp.color_name || "",
+          color_hex: sp.color_hex || sp.hex || "#FFFFFF",
+          is_refill: x.recRefills > 0 && x.recWithSpool === 0,
+          qty: x.rolls,
+          refill_qty: x.recRefills,
+          spool_qty: x.recWithSpool,
+          label_weight: Number(sp.label_weight) || 1000,
+          source_spool_id: Number(sp.id)
+        });
+      }
+      const pl = isMobPl();
+      Bridge.notifyUser && Bridge.notifyUser(
+        pl ? "🛒 Dodano wszystkie" : "🛒 Added all",
+        pl ? `Dodano ${list.length} pozycji z prognozy (♻️/🧵)` : `Added ${list.length} forecast item(s) with Refill/Spool split`
+      );
+    }
+
     function renderMobShoppingListCard(activeSpools) {
       const card = document.getElementById("mob-shopping-list-card");
       if (!card) return;
       const pl = isMobPl();
       const cur = getCurrencySuffix();
       const defKg = Number(store.settings?.default_cost_per_kg || 65);
+      const archSpools = Array.isArray(store.archived_spools) ? store.archived_spools : [];
+      const freeArchReusable = archSpools.filter(
+        s => !Boolean(s.is_refill) && String(s.brand || "").toLowerCase().includes("bambu")
+      ).length;
+      const hasReusableBambu = freeArchReusable > 0 || (activeSpools || []).some(
+        s => !Boolean(s.is_refill) && String(s.brand || "").toLowerCase().includes("bambu")
+      );
       const candidates = (activeSpools || []).map(sp => {
         const fc = computeLocalSpoolForecast(sp);
         const labelW = Math.max(50, Number(sp.label_weight || 1000));
         const remG = Math.max(0, sp.remaining_g !== undefined && sp.remaining_g !== null ? Number(sp.remaining_g) : (labelW - Number(sp.weight_used || 0)));
         const costKg = Number(sp.cost_per_kg || sp.effective_cost_per_kg || defKg);
-        const rolls = Math.max(1, fc.grams_per_day > 28 ? 2 : 1);
-        return { sp, fc, remG, rolls, estCost: Number((rolls * costKg).toFixed(0)) };
+        const dailyG = Math.max(0, Number(fc.grams_per_day) || 0);
+        const rolls = Math.max(1, Math.min(5, Math.ceil(Math.max(labelW * 0.5, dailyG * 30 - remG) / labelW)));
+        const brandL = String(sp.brand || "").toLowerCase();
+        const matU = String(sp.material || "").toUpperCase();
+        const refillEligible = hasReusableBambu && brandL.includes("bambu") && !matU.includes("TPU");
+        return { sp, fc, remG, rolls, refillEligible, recRefills: 0, recWithSpool: rolls, estCost: Number((rolls * costKg * (labelW / 1000)).toFixed(0)) };
       }).filter(x => x.fc.reorder_status === "order_now" || x.fc.reorder_status === "order_soon")
         .sort((a, b) => (a.fc.reorder_status === "order_now" ? 0 : 1) - (b.fc.reorder_status === "order_now" ? 0 : 1) || (a.remG - b.remG));
+
+      let shelfPool = freeArchReusable;
+      for (const x of candidates) {
+        if (x.refillEligible) {
+          const ownShell = 1;
+          const extraNeeded = Math.max(0, x.rolls - ownShell);
+          const fromShelf = Math.min(extraNeeded, shelfPool);
+          shelfPool -= fromShelf;
+          x.recRefills = Math.min(x.rolls, ownShell + fromShelf);
+          x.recWithSpool = Math.max(0, x.rolls - x.recRefills);
+        } else {
+          x.recRefills = 0;
+          x.recWithSpool = x.rolls;
+        }
+      }
+      window._mobLastForecastCandidates = candidates;
 
       if (!candidates.length) {
         card.classList.add("hidden");
@@ -6603,24 +6690,46 @@
         return;
       }
       const totRolls = candidates.reduce((s, x) => s + x.rolls, 0);
+      const totRefills = candidates.reduce((s, x) => s + x.recRefills, 0);
+      const totWithSpool = candidates.reduce((s, x) => s + x.recWithSpool, 0);
       const totCost = candidates.reduce((s, x) => s + x.estCost, 0);
       const lead = Number(store.settings?.reorder_lead_days ?? 5);
+      const nextBy = (candidates.find(x => x.fc.reorder_by_short) || {}).fc?.reorder_by_short || "";
+      const freeShellTxt = freeArchReusable > 0
+        ? ` • ♻️ ${freeArchReusable} ${pl ? "wolnych szpul z archiwum" : "free reusable archived spools"}`
+        : "";
       card.classList.remove("hidden");
       card.innerHTML = `
-        <div class="row" style="flex-wrap:wrap;gap:5px">
+        <div class="row" style="flex-wrap:wrap;gap:5px;align-items:center">
           <strong style="font-size:0.85rem;color:#fde68a">🛒 ${pl ? "Inteligentna Lista Zakupów Filamentu" : "Smart Filament Shopping List"} (${candidates.length})</strong>
-          <span class="badge warn">${totRolls}× • ~${totCost} ${escM(cur)}</span>
+          <button type="button" class="btn btn-sm btn-p" onclick="mobAddAllForecastToShopping()">🛒 ${pl ? "Dodaj wszystkie" : "Add all"}</button>
         </div>
-        <div class="muted" style="margin:4px 0 6px">${pl ? `Na bazie 30-dniowego tempa zużycia i ${lead} dni na dostawę:` : `Based on 30-day burn-rate & ${lead}d courier lead time:`}</div>
-        ${candidates.slice(0, 5).map(x => `
-          <div class="row" style="padding:5px 7px;margin-top:4px;border-radius:8px;background:rgba(10,14,19,0.55);border:1px solid var(--border);font-size:0.74rem" onclick="openSpoolSheet(${Number(x.sp.id)})">
-            <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
-              <span class="ring" style="width:16px;height:16px;${spoolRingStyle(x.sp.color_hex || x.sp.hex)}"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>#${Number(x.sp.id)} ${escM(x.sp.brand)} ${escM(x.sp.material)}</strong> ${escM(x.sp.color_name)} (${Math.round(x.remG)}g)</span>
+        <div class="row" style="flex-wrap:wrap;gap:4px;margin-top:5px;justify-content:flex-start">
+          <span class="badge warn">${totRolls}× (♻️ ${totRefills} • 🧵 ${totWithSpool}) • ~${totCost} ${escM(cur)}</span>
+          ${nextBy ? `<span class="badge info">📆 ${pl ? "Zamów do" : "Order by"} ${escM(nextBy)}</span>` : ""}
+        </div>
+        <div class="muted" style="margin:4px 0 6px">${pl ? `Na bazie 30-dniowego tempa zużycia i ${lead} dni na dostawę` : `Based on 30-day burn-rate & ${lead}d courier lead time`}${freeShellTxt}:</div>
+        ${candidates.slice(0, 8).map(x => {
+          const idNum = Number(x.sp.id);
+          const splitLbl = _mobFmtForecastSplit(x.recRefills, x.recWithSpool, pl);
+          const splitCls = x.recRefills > 0 && x.recWithSpool === 0 ? "ok" : (x.recRefills > 0 ? "info" : "");
+          const dueTxt = x.fc.reorder_status === "order_now"
+            ? (pl ? `🚨 Teraz${x.fc.reorder_by_short ? " (do " + x.fc.reorder_by_short + ")" : ""}` : `🚨 Urgent${x.fc.reorder_by_short ? " (by " + x.fc.reorder_by_short + ")" : ""}`)
+            : `📆 ${(pl ? "do " : "by ") + (x.fc.reorder_by_short || "")}`;
+          return `
+          <div class="row" style="padding:6px 7px;margin-top:5px;border-radius:8px;background:rgba(10,14,19,0.55);border:1px solid var(--border);font-size:0.74rem;gap:6px;align-items:center" onclick="openSpoolSheet(${idNum})">
+            <span class="ring" style="width:16px;height:16px;flex-shrink:0;${spoolRingStyle(x.sp.color_hex || x.sp.hex)}"></span>
+            <div style="min-width:0;flex:1">
+              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>#${idNum} ${escM(x.sp.brand)} ${escM(x.sp.material)}</strong> ${escM(x.sp.color_name)} (${Math.round(x.remG)}g)</div>
+              <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;align-items:center">
+                <span class="badge ${splitCls}" style="font-size:0.68rem">${escM(splitLbl)}</span>
+                <span class="badge ${x.fc.reorder_status === 'order_now' ? 'off' : 'warn'}" style="font-size:0.68rem">${escM(dueTxt)}</span>
+                <span class="muted" style="font-size:0.69rem">~${x.estCost} ${escM(cur)}</span>
+              </div>
             </div>
-            <span class="badge ${x.fc.reorder_status === 'order_now' ? 'off' : 'warn'}">${x.fc.reorder_status === 'order_now' ? (pl ? '🚨 Teraz' : '🚨 Urgent') : ((pl ? 'do ' : 'by ') + (x.fc.reorder_by_short || ''))} • ${x.rolls}× (~${x.estCost} ${escM(cur)})</span>
-          </div>
-        `).join("")}`;
+            <button type="button" class="btn btn-sm" style="flex-shrink:0;padding:4px 8px" onclick="event.stopPropagation();mobShopAddForecastItem(${idNum}, ${x.rolls}, ${x.recRefills}, ${x.recWithSpool})" title="${pl ? "Dodaj do listy z tym podziałem" : "Add to shopping list with this split"}">🛒</button>
+          </div>`;
+        }).join("")}`;
     }
 
     function mobColorRingCls(hex) {
@@ -6787,7 +6896,8 @@
     }
 
     async function mobSetRefill(spoolId, val) {
-      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId))
+        || (store.archived_spools || []).find(s => Number(s.id) === Number(spoolId));
       if (!sp) return;
       const idNum = Number(sp.id);
       const isRef = Boolean(val);
@@ -6819,11 +6929,13 @@
         }
         persist();
         renderSpoolsInventory();
+        renderMobMyShopping();
         vibrateIfEnabled();
         return;
       }
       persist();
       renderSpoolsInventory();
+      renderMobMyShopping();
       vibrateIfEnabled();
       await queueOrPushOp(
         { kind: "spool_refill", spool_id: idNum, is_refill: isRef },
@@ -7721,14 +7833,16 @@
           const lw = Math.max(1, Number(sp.label_weight || 1000));
           const rem = Math.max(0, lw - Number(sp.weight_used || 0));
           const isRef = Boolean(sp.is_refill);
-          return `<div class="spool" style="opacity:.88">
+          const refillPill = `<button type="button" class="badge" style="cursor:pointer;border:1px solid ${isRef ? "rgba(16,185,129,.45)" : "rgba(59,130,246,.38)"};background:${isRef ? "rgba(16,185,129,.16)" : "rgba(59,130,246,.12)"};color:${isRef ? "#6ee7b7" : "#93c5fd"}" onclick="event.stopPropagation();mobSetRefill(${idNum}, ${!isRef})" title="${pl ? "Dotknij, aby edytować czy ta szpula była Refillem czy ze szpulą" : "Tap to edit whether this finished spool was a Refill or With spool"}">${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")}</button>`;
+          return `<div class="spool" style="opacity:.9">
             <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
             <div style="flex:1;min-width:0">
               <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                 <strong style="font-size:0.84rem">#${idNum} ${escM(sp.brand)} ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
-                <span class="badge">${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")}</span>
+                ${refillPill}
               </div>
               <div class="muted">${escM(sp.color_name)} • ${rem.toFixed(0)} g / ${lw.toFixed(0)} g</div>
+              <div class="muted" style="font-size:0.7rem;margin-top:2px">${isRef ? (pl ? "Sam wkład (bez plastikowej szpuli)" : "Filament-only refill") : (pl ? "Pusta szpula wielorazowa dostępna pod Refill" : "Reusable empty spool available for Refills")}</div>
               <div class="row" style="gap:5px;margin-top:6px;justify-content:flex-start;flex-wrap:wrap">
                 <button class="btn btn-sm btn-p" onclick="mobRestoreSpool(${idNum})">↩️ ${pl ? "Przywróć" : "Restore"}</button>
                 <button class="btn btn-sm" onclick="mobShopAddFromSpool(${idNum})">🛒 ${pl ? "Kup ponownie" : "Reorder"}</button>
@@ -15287,7 +15401,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.36";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.37";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
