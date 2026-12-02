@@ -41,8 +41,9 @@ public class SlimStatusWidget extends AppWidgetProvider {
 
         boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
         String pctOrState = activePrint
-            ? (d.pct + "% · " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM))
+            ? (d.pct + "% · " + d.etaShort + ((!d.isStale && !d.endHHMM.isEmpty()) ? " → " + d.endHHMM : ""))
             : d.stateLabel;
+        String timeBit = d.isStale ? ("⏱ " + d.timeHHMM) : d.timeHHMM;
         String summary = String.format(
             Locale.US,
             "%s %s · %.0f°/%.0f° · %s",
@@ -50,7 +51,7 @@ public class SlimStatusWidget extends AppWidgetProvider {
             pctOrState,
             d.noz,
             d.bed,
-            d.timeHHMM
+            timeBit
         );
 
         for (int id : ids) {

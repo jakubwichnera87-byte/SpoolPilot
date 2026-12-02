@@ -39,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.32"
+APP_VERSION = "8.3.33"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -47,9 +47,11 @@ def _db_has_user_records(db_path: Path) -> bool:
     if not db_path.is_file() or db_path.stat().st_size == 0:
         return False
     import sqlite3
+    from urllib.parse import quote
 
     try:
-        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        uri_path = quote(db_path.as_posix(), safe="/:")
+        conn = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True)
         try:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             sp = int(conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0) if "spools" in tables else 0
@@ -325,6 +327,52 @@ def inspect_running_backend(port: int) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _find_free_local_port(start_port: int = PORT + 1, tries: int = 25) -> int:
+    for cand in range(start_port, start_port + tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", cand))
+                return cand
+            except OSError:
+                continue
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _parse_listening_pids_from_netstat(out: str, port: int, my_pid: int) -> set[int]:
+    """Locale-independent parser for Windows `netstat -ano -p TCP` listening sockets."""
+    port_str = str(port)
+    pids: set[int] = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0].upper() != "TCP":
+            continue
+        local_addr, foreign_addr = parts[1], parts[2]
+        if local_addr.rsplit(":", 1)[-1] != port_str:
+            continue
+        # Windows localizes the state column (LISTENING / NASŁUCHIWANIE / ABHÖREN / ÉCOUTE / ESCUCHANDO / NASLOUCHÁNÍ),
+        # while the foreign address of every listening TCP socket is always 0.0.0.0:0, [::]:0, or *:*.
+        is_listening = foreign_addr in ("0.0.0.0:0", "[::]:0", "*:*") or parts[3].upper() in (
+            "LISTENING",
+            "LISTEN",
+            "NASŁUCHIWANIE",
+            "ABHÖREN",
+            "ÉCOUTE",
+            "ESCUCHANDO",
+            "NASLOUCHÁNÍ",
+        )
+        if not is_listening:
+            continue
+        try:
+            pid = int(parts[-1])
+            if pid > 4 and pid != my_pid:
+                pids.add(pid)
+        except ValueError:
+            pass
+    return pids
+
+
 def _terminate_stale_server_on_port(port: int, allow_python: bool = False) -> bool:
     """Finds and terminates a stale SpoolPilot/BambuSpool listener holding localhost:port.
 
@@ -334,23 +382,15 @@ def _terminate_stale_server_on_port(port: int, allow_python: bool = False) -> bo
     if sys.platform != "win32":
         return False
     my_pid = os.getpid()
-    pids: set[int] = set()
     try:
         out = subprocess.check_output(
             ["netstat", "-ano", "-p", "TCP"],
             text=True,
+            errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             timeout=4.0,
         )
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{port}"):
-                try:
-                    pid = int(parts[4])
-                    if pid > 4 and pid != my_pid:
-                        pids.add(pid)
-                except ValueError:
-                    pass
+        pids = _parse_listening_pids_from_netstat(out, port, my_pid)
     except Exception:
         return False
 
@@ -360,6 +400,7 @@ def _terminate_stale_server_on_port(port: int, allow_python: bool = False) -> bo
             proc_info = subprocess.check_output(
                 ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 text=True,
+                errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 timeout=3.0,
             ).lower()
@@ -386,6 +427,9 @@ def _terminate_stale_server_on_port(port: int, allow_python: bool = False) -> bo
 class DesktopController:
     def __init__(self, start_minimized: bool = False) -> None:
         self.start_minimized = start_minimized
+        self.port: int = PORT
+        self.app_url: str = APP_URL
+        self.mini_hud_url: str = MINI_HUD_URL
         self.window: webview.Window | None = None
         self.hud_window: webview.Window | None = None
         self.hud_visible: bool = False
@@ -398,16 +442,21 @@ class DesktopController:
         self.base_icon: Image.Image | None = None
         self.js_api = DesktopJsApi(self)
 
+    def _set_port(self, port: int) -> None:
+        self.port = int(port)
+        self.app_url = f"http://127.0.0.1:{self.port}"
+        self.mini_hud_url = f"http://127.0.0.1:{self.port}/mini-hud"
+
     def ensure_backend_running(self) -> None:
-        if is_port_open(PORT):
-            run_title, run_ver = inspect_running_backend(PORT)
+        if is_port_open(self.port):
+            run_title, run_ver = inspect_running_backend(self.port)
             same_build = run_title == "SpoolPilot" and run_ver == APP_VERSION
             if same_build:
                 try:
                     from backend.updater import get_installed_build_info
 
                     own_bi = get_installed_build_info(APP_VERSION)
-                    r_st = httpx.get(f"http://127.0.0.1:{PORT}/api/updater/status", timeout=1.5)
+                    r_st = httpx.get(f"http://127.0.0.1:{self.port}/api/updater/status", timeout=1.5)
                     if r_st.status_code == 200:
                         st_j = r_st.json() or {}
                         run_ch = str(st_j.get("installed_channel") or "").strip().lower()
@@ -419,29 +468,39 @@ class DesktopController:
                 except Exception:
                     pass
             if same_build:
-                logging.info("Matching SpoolPilot v%s backend already running on port %d — attaching UI.", APP_VERSION, PORT)
+                logging.info("Matching SpoolPilot v%s backend already running on port %d — attaching UI.", APP_VERSION, self.port)
                 return
-            logging.warning(
-                "Stale backend detected on port %d (title=%r, version=%r != %r) — replacing with fresh v%s server.",
-                PORT,
-                run_title,
-                run_ver,
-                APP_VERSION,
-                APP_VERSION,
-            )
             is_ours = str(run_title or "").strip().lower() in ("spoolpilot", "bambuspool", "bambuspool ultimate")
-            _terminate_stale_server_on_port(PORT, allow_python=is_ours)
-            if is_port_open(PORT):
-                logging.warning("Port %d still busy after takeover attempt; attaching to existing listener.", PORT)
-                return
+            if is_ours:
+                logging.warning(
+                    "Stale backend detected on port %d (title=%r, version=%r != %r) — replacing with fresh v%s server.",
+                    self.port,
+                    run_title,
+                    run_ver,
+                    APP_VERSION,
+                    APP_VERSION,
+                )
+                _terminate_stale_server_on_port(self.port, allow_python=True)
+                if is_port_open(self.port):
+                    logging.warning("Port %d still busy after takeover attempt; attaching to existing SpoolPilot listener.", self.port)
+                    return
+            else:
+                fallback_port = _find_free_local_port(self.port + 1)
+                logging.warning(
+                    "Port %d is occupied by an unrelated service (title=%r); starting SpoolPilot on fallback port %d.",
+                    self.port,
+                    run_title,
+                    fallback_port,
+                )
+                self._set_port(fallback_port)
         self.owns_server = True
-        cfg = uvicorn.Config(fastapi_app, host="0.0.0.0", port=PORT, log_config=None, access_log=False)
+        cfg = uvicorn.Config(fastapi_app, host="0.0.0.0", port=self.port, log_config=None, access_log=False)
         self.uvicorn_server = uvicorn.Server(cfg)
         t = threading.Thread(target=self.uvicorn_server.run, name="spoolpilot-uvicorn", daemon=True)
         self._server_thread = t
         t.start()
         for _ in range(40):
-            if is_port_open(PORT):
+            if is_port_open(self.port):
                 break
             time.sleep(0.2)
 
@@ -517,7 +576,7 @@ class DesktopController:
     def sync_cloud_now(self, *_args) -> None:
         def _bg() -> None:
             try:
-                httpx.post(f"{APP_URL}/api/cloud/sync", timeout=20.0)
+                httpx.post(f"{self.app_url}/api/cloud/sync", timeout=20.0)
             except Exception:
                 pass
         threading.Thread(target=_bg, daemon=True).start()
@@ -528,7 +587,7 @@ class DesktopController:
         open_in_slicer(None, slicer_id=slicer_id, active_driver_type=active_drv)
 
     def open_in_browser(self, *_args) -> None:
-        webbrowser.open(APP_URL)
+        webbrowser.open(self.app_url)
 
     def quit_app(self, *_args) -> None:
         self.quitting = True
@@ -557,7 +616,7 @@ class DesktopController:
         taskbar = WindowsTaskbarProgress(WINDOW_TITLE)
         while not self.quitting:
             try:
-                r = httpx.get(f"{APP_URL}/api/dashboard", timeout=4.0)
+                r = httpx.get(f"{self.app_url}/api/dashboard", timeout=4.0)
                 if r.status_code == 200:
                     dash = r.json()
                     pr = dash.get("printer") or {}
@@ -637,6 +696,9 @@ class DesktopController:
     def on_closing(self) -> bool:
         if self.quitting:
             return True
+        if self.tray is None:
+            self.quit_app()
+            return True
         if self.window is not None:
             self.window.hide()
         return False
@@ -679,43 +741,67 @@ class DesktopController:
         except Exception:
             pass
 
+    def _serve_in_browser_fallback(self) -> None:
+        if not self.start_minimized:
+            try:
+                webbrowser.open(self.app_url)
+            except Exception:
+                pass
+        try:
+            while not self.quitting:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            self.quit_app()
+
     def run(self) -> None:
         setup_logging()
         self.ensure_backend_running()
         self.start_tray()
+
+        if webview is None:
+            logging.warning("pywebview is not available — serving SpoolPilot at %s in default browser.", self.app_url)
+            self._serve_in_browser_fallback()
+            return
 
         try:
             webview.settings["ALLOW_DOWNLOADS"] = True
         except Exception:
             pass
 
-        self.window = webview.create_window(
-            title=WINDOW_TITLE,
-            url=APP_URL,
-            width=1460,
-            height=920,
-            min_size=(960, 620),
-            hidden=self.start_minimized,
-            background_color="#0a0e13",
-            text_select=True,
-            js_api=self.js_api,
-        )
-        self.hud_window = webview.create_window(
-            title="SpoolPilot Mini-HUD",
-            url=MINI_HUD_URL,
-            width=375,
-            height=235,
-            min_size=(340, 215),
-            resizable=True,
-            on_top=True,
-            hidden=True,
-            background_color="#0a0e13",
-            js_api=self.js_api,
-        )
-        self.window.events.closing += self.on_closing
-        self.hud_window.events.closing += self.on_hud_closing
-        self.hud_window.events.loaded += self.on_hud_loaded
-        webview.start(gui="edgechromium")
+        try:
+            self.window = webview.create_window(
+                title=WINDOW_TITLE,
+                url=self.app_url,
+                width=1460,
+                height=920,
+                min_size=(960, 620),
+                hidden=self.start_minimized,
+                background_color="#0a0e13",
+                text_select=True,
+                js_api=self.js_api,
+            )
+            self.hud_window = webview.create_window(
+                title="SpoolPilot Mini-HUD",
+                url=self.mini_hud_url,
+                width=375,
+                height=235,
+                min_size=(340, 215),
+                resizable=True,
+                on_top=True,
+                hidden=True,
+                background_color="#0a0e13",
+                js_api=self.js_api,
+            )
+            self.window.events.closing += self.on_closing
+            self.hud_window.events.closing += self.on_hud_closing
+            self.hud_window.events.loaded += self.on_hud_loaded
+            if sys.platform == "win32":
+                webview.start(gui="edgechromium")
+            else:
+                webview.start()
+        except Exception as exc:
+            logging.warning("Embedded WebView failed (%s) — falling back to system browser at %s.", exc, self.app_url)
+            self._serve_in_browser_fallback()
 
 
 def run_headless_smoke_test() -> int:

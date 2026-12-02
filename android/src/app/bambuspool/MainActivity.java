@@ -433,7 +433,16 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             }
         }
         PrintProgressService.setUiListener(this);
+        PrintProgressService.onUiAttached();
         enableNfcReader();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Promote background idle-watch while Activity is still foreground-eligible (Android 12-15 FGS rule).
+        PrintProgressService.setUiListener(null);
+        PrintProgressService.onUiDetached();
     }
 
     @Override
@@ -516,15 +525,16 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
                 Uri uri = data.getData();
                 try {
-                    OutputStream os = null;
+                    OutputStream rawOs = null;
                     try {
-                        os = getContentResolver().openOutputStream(uri, "wt");
+                        rawOs = getContentResolver().openOutputStream(uri, "wt");
                     } catch (Exception ignored) {}
-                    if (os == null) os = getContentResolver().openOutputStream(uri);
-                    if (os != null) {
-                        os.write(content.getBytes(StandardCharsets.UTF_8));
-                        os.flush();
-                        os.close();
+                    if (rawOs == null) rawOs = getContentResolver().openOutputStream(uri);
+                    if (rawOs != null) {
+                        try (OutputStream os = rawOs) {
+                            os.write(content.getBytes(StandardCharsets.UTF_8));
+                            os.flush();
+                        }
                         triggerShortVibration();
                         String msg = (fname != null ? fname + " -> " : "") + uri.toString();
                         sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(msg) + ")");
@@ -804,7 +814,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             if (marker == 0xDA || marker == 0xD9) break;
             int segLen = ((data[pos + 2] & 0xFF) << 8) | (data[pos + 3] & 0xFF);
             if (segLen < 2 || pos + 2 + segLen > length) break;
-            if (marker == 0xE1 && segLen >= 14
+            if (marker == 0xE1 && segLen >= 16
                 && data[pos + 4] == 'E' && data[pos + 5] == 'x'
                 && data[pos + 6] == 'i' && data[pos + 7] == 'f'
                 && data[pos + 8] == 0 && data[pos + 9] == 0) {
@@ -812,7 +822,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 boolean little = (data[tiff] == 'I' && data[tiff + 1] == 'I');
                 int ifdOff = readExifInt32(data, tiff + 4, little);
                 int ifd = tiff + ifdOff;
-                if (ifd + 2 <= pos + 2 + segLen) {
+                if (ifd >= tiff && ifd + 2 <= pos + 2 + segLen) {
                     int count = readExifUint16(data, ifd, little);
                     int entry = ifd + 2;
                     for (int i = 0; i < count && entry + 12 <= pos + 2 + segLen; i++, entry += 12) {
@@ -1208,9 +1218,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         flushPendingDeepLinks();
                     } else {
                         for (NdefRecord r : msg.getRecords()) {
-                            Uri u = r.toUri();
-                            if (u != null) {
-                                String full = u.toString();
+                            String full = extractNdefRecordPayload(r);
+                            if (full != null) {
+                                full = full.trim();
                                 if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?") || full.endsWith("/pair")) {
                                     pendingPairUri = full;
                                     flushPendingDeepLinks();
@@ -1386,15 +1396,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private int parseSpoolIdFromUri(String raw) {
         if (raw == null) return -1;
         try {
-            int idx = raw.indexOf("spool/");
-            if (idx >= 0) {
-                String tail = raw.substring(idx + 6).replaceAll("[^0-9].*$", "");
-                return Integer.parseInt(tail);
+            Matcher m1 = Pattern.compile("(?:://|/)spool/([0-9]+)(?:[/?#]|$)").matcher(raw);
+            if (m1.find()) {
+                return Integer.parseInt(m1.group(1));
             }
-            int idx2 = raw.indexOf("/s/");
-            if (idx2 >= 0) {
-                String tail = raw.substring(idx2 + 3).replaceAll("[^0-9].*$", "");
-                return Integer.parseInt(tail);
+            Matcher m2 = Pattern.compile("/s/([0-9]+)(?:[/?#]|$)").matcher(raw);
+            if (m2.find()) {
+                return Integer.parseInt(m2.group(1));
             }
         } catch (Exception ignored) {}
         return -1;
@@ -1564,7 +1572,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.32";
+            return "8.3.33";
         }
 
         @JavascriptInterface
@@ -1670,19 +1678,19 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 if (bodyJson != null && !bodyJson.isEmpty()) {
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                    OutputStream os = conn.getOutputStream();
-                    os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
-                    os.flush();
-                    os.close();
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+                        os.flush();
+                    }
                 }
                 int code = conn.getResponseCode();
                 InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
                 StringBuilder sb = new StringBuilder();
                 if (is != null) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line).append('\n');
-                    br.close();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                    }
                 }
                 return "{\"ok\":" + (code >= 200 && code < 300) + ",\"status\":" + code + ",\"body\":" + jsQuote(sb.toString().trim()) + "}";
             } catch (Exception primaryErr) {

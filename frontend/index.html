@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.32 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.33 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.32</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.33</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -1306,7 +1306,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.32 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.33 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1706,7 +1706,7 @@
             </div>
             <form id="form-settings" class="form-stack">
               <div class="form-row three-col">
-                <label><span data-i18n="set.def_cost_lbl">Default filament cost (per 1 kg)</span><input type="number" min="0" step="0.5" id="inp-default-cost" class="input" /></label>
+                <label><span data-i18n="set.def_cost_lbl">Default filament cost (per 1 kg)</span><input type="number" min="0" step="0.01" id="inp-default-cost" class="input" /></label>
                 <label><span data-i18n="set.energy_lbl">Electricity — standard rate (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-cost" class="input" /></label>
                 <label><span data-i18n="set.currency_lbl">Currency</span>
                   <select id="sel-currency" class="input">
@@ -1724,13 +1724,13 @@
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row three-col">
                     <label><span data-i18n="set.night_rate_lbl">Electricity — night tariff (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.62" /></label>
-                    <label><span data-i18n="set.watts_lbl">Average printer power (W)</span><input type="number" min="0" step="5" id="inp-avg-watts" class="input" /></label>
+                    <label><span data-i18n="set.watts_lbl">Average printer power (W)</span><input type="number" min="0" step="1" id="inp-avg-watts" class="input" /></label>
                     <label><span data-i18n="set.depr_lbl">Printer depreciation (/hr)</span><input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
                   </div>
                   <div class="form-row three-col">
                     <label><span data-i18n="set.labor_lbl">Manual labor (/hr)</span><input type="number" min="0" step="1" id="inp-labor-rate" class="input" value="40" /></label>
                     <label><span data-i18n="set.low_spool_lbl">Low-spool warning threshold (g)</span>
-                      <input type="number" min="10" max="950" step="5" id="inp-low-spool-threshold" class="input" value="120" />
+                      <input type="number" min="0" max="950" step="1" id="inp-low-spool-threshold" class="input" value="120" />
                     </label>
                     <label><span data-i18n="set.csv_delim_lbl">CSV column delimiter</span>
                       <select id="sel-csv-delimiter" class="input">
@@ -2031,14 +2031,14 @@
         </div>
         <div id="spool-quick-swatches" class="spool-quick-swatches"></div>
         <div class="form-row two-col">
-          <label><span data-i18n="modal.sp_core_w">Empty spool weight — tare (g)</span><input type="number" min="0" id="spool-core-weight" class="input" value="250" /></label>
-          <label><span data-i18n="modal.sp_cost_kg">Price per 1 kg</span><input type="number" min="0" step="0.5" id="spool-cost" class="input" placeholder="Auto" /></label>
+          <label><span data-i18n="modal.sp_core_w">Empty spool weight — tare (g)</span><input type="number" min="0" step="0.1" id="spool-core-weight" class="input" value="250" /></label>
+          <label><span data-i18n="modal.sp_cost_kg">Price per 1 kg</span><input type="number" min="0" step="0.01" id="spool-cost" class="input" placeholder="Auto" /></label>
         </div>
         <label class="checkbox-row box-check"><input type="checkbox" id="spool-is-refill" /> <span data-i18n="modal.sp_refill">♻️ Refill (filament only, no spool of its own)</span></label>
         <details id="spool-cal-details" class="cal-fieldset">
           <summary data-i18n="cal.section_title">Calibration Profile (Optional)</summary>
           <div class="cal-grid-4">
-            <label><span data-i18n="cal.flow_ratio">Flow Ratio</span><input type="number" step="0.005" min="0.5" max="1.5" id="spool-flow-ratio" class="input" placeholder="0.98" /></label>
+            <label><span data-i18n="cal.flow_ratio">Flow Ratio</span><input type="number" step="0.001" min="0.5" max="1.5" id="spool-flow-ratio" class="input" placeholder="0.98" /></label>
             <label><span data-i18n="cal.pa_k">PA K-Factor</span><input type="number" step="0.001" min="0" max="2" id="spool-pa-k" class="input" placeholder="0.025" /></label>
             <label><span data-i18n="cal.nozzle_temp">Nozzle (°C)</span><input type="number" step="1" min="150" max="500" id="spool-nozzle-temp" class="input" placeholder="220" /></label>
             <label><span data-i18n="cal.bed_temp">Bed (°C)</span><input type="number" step="1" min="0" max="200" id="spool-bed-temp" class="input" placeholder="60" /></label>
@@ -2063,9 +2063,9 @@
       <form id="form-weigh" class="form-stack">
         <input type="hidden" id="weigh-spool-id" />
         <p id="weigh-spool-title" class="muted-line"></p>
-        <label><span data-i18n="modal.weigh_gross">Waga całej szpuli na wadze (brutto z rolką, g)</span><input type="number" min="0" step="0.5" id="weigh-gross" class="input input-lg" required /></label>
-        <label><span data-i18n="modal.sp_core_w">Tara pustej rolki (g)</span><input type="number" min="0" step="1" id="weigh-core" class="input" required /></label>
-        <label><span data-i18n="modal.weigh_net_direct">…or just type how much filament is left (g, without the spool)</span><input type="number" min="0" step="1" id="weigh-net-direct" class="input" /></label>
+        <label><span data-i18n="modal.weigh_gross">Waga całej szpuli na wadze (brutto z rolką, g)</span><input type="number" min="0" step="0.1" id="weigh-gross" class="input input-lg" required /></label>
+        <label><span data-i18n="modal.sp_core_w">Tara pustej rolki (g)</span><input type="number" min="0" step="0.1" id="weigh-core" class="input" required /></label>
+        <label><span data-i18n="modal.weigh_net_direct">…or just type how much filament is left (g, without the spool)</span><input type="number" min="0" step="0.1" id="weigh-net-direct" class="input" /></label>
         <div class="calc-preview"><span data-i18n="modal.weigh_net">Wyliczony czysty filament:</span> <strong id="weigh-net-preview">0 g</strong></div>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-weigh" data-i18n="modal.cancel">Anuluj</button>

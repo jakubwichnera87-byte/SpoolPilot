@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -331,7 +332,11 @@ def generate_csv_bytes(
 
         elif kind == "spools":
             def_row = conn.execute("SELECT value FROM settings WHERE key = 'default_cost_per_kg'").fetchone()
-            default_cost_kg = float((def_row["value"] if def_row else None) or 60.0)
+            try:
+                _dc = float((def_row["value"] if def_row else None) or 60.0)
+                default_cost_kg = _dc if (math.isfinite(_dc) and _dc >= 0.0) else 60.0
+            except (TypeError, ValueError, OverflowError):
+                default_cost_kg = 60.0
             rows = conn.execute("SELECT * FROM spools ORDER BY archived ASC, id ASC").fetchall()
             _safe_writerow(
                 writer,
@@ -902,7 +907,8 @@ def _restore_db_sync(
     staging_dir = get_data_dir() / "temp"
     staging_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    staged_input = staging_dir / f"restore_in_{ts}_{Path(filename or 'backup.zip').name}"
+    safe_in_leaf = re.sub(r"[^A-Za-z0-9._-]", "_", Path(filename or "backup.zip").name).lstrip(".") or "backup.zip"
+    staged_input = staging_dir / f"restore_in_{ts}_{safe_in_leaf}"
     staged_db = staging_dir / f"restore_db_{ts}.db"
 
     try:
@@ -963,6 +969,8 @@ def _restore_db_sync(
                             if len(manifest_raw) > 5 * 1024 * 1024:
                                 return {"ok": False, "error": "manifest.json inside backup archive is too large."}
                             manifest = json.loads(manifest_raw.decode("utf-8"))
+                            if not isinstance(manifest, dict):
+                                return {"ok": False, "error": "Corrupted manifest.json in the backup archive: expected JSON object."}
                             expected_sha = manifest.get("db_sha256")
                             if expected_sha and _sha256_file(staged_db) != expected_sha:
                                 return {"ok": False, "error": "SHA-256 checksum of the database inside the archive does not match!"}
@@ -1178,6 +1186,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         raw_sn = f"{raw_sn}_{len(used_serials) + 1}"
                 used_serials.add(raw_sn)
                 pid_val = _opt_int(p.get("id"))
+                if pid_val is not None and pid_val <= 0:
+                    pid_val = None
                 conn.execute(
                     """
                     INSERT INTO printers (
@@ -1222,7 +1232,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             except Exception:
                 pass
             conn.execute("DELETE FROM spools")
-            pending_slot_assigns: list[tuple[int, int, int, int]] = []
+            pending_slot_assigns: list[tuple[int, int, int, int, int]] = []
             for sp in spools_in:
                 if not isinstance(sp, dict):
                     continue
@@ -1244,15 +1254,23 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 last_dried_h = sp.get("last_dried_hours") if sp.get("last_dried_hours") is not None else dry_obj.get("last_dried_hours")
                 last_dried_t = sp.get("last_dried_temp") if sp.get("last_dried_temp") is not None else dry_obj.get("last_dried_temp")
                 dry_int_days = sp.get("dry_interval_days") if sp.get("dry_interval_days") is not None else dry_obj.get("dry_interval_days")
+                dry_snooze = sp.get("drying_snoozed_until") or dry_obj.get("drying_snoozed_until")
+                dry_started = sp.get("drying_started_at") or dry_obj.get("drying_started_at")
+                dry_until = sp.get("drying_until") or dry_obj.get("drying_until")
+                dry_target_t = sp.get("drying_target_temp") if sp.get("drying_target_temp") is not None else dry_obj.get("drying_target_temp")
                 sp_id_val = _opt_int(sp.get("id"))
+                if sp_id_val is not None and sp_id_val <= 0:
+                    sp_id_val = None
                 cur_sp = conn.execute(
                     """
                     INSERT INTO spools (
                         id, brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
                         cost_per_kg, is_rfid, tag_uid, tray_uuid, client_uuid, ean_barcode, is_refill,
-                        nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
-                        notes, archived, last_dried_at, last_dried_hours, last_dried_temp, dry_interval_days, cloud_spool_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        nozzle_temp_min, nozzle_temp_max, nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
+                        notes, archived, last_used_at, last_dried_at, last_dried_hours, last_dried_temp, dry_interval_days,
+                        drying_snoozed_until, drying_started_at, drying_until, drying_target_temp,
+                        cloud_spool_id, spoolman_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         sp_id_val,
@@ -1271,6 +1289,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(sp.get("client_uuid") or "") or None,
                         str(sp.get("ean_barcode") or "") or None,
                         1 if sp.get("is_refill") else 0,
+                        _opt_int(sp.get("nozzle_temp_min")),
+                        _opt_int(sp.get("nozzle_temp_max")),
                         _opt_int(sp.get("nozzle_temp")),
                         _opt_int(sp.get("bed_temp")),
                         _opt_float(sp.get("flow_ratio")),
@@ -1278,11 +1298,17 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         _opt_float(sp.get("diameter_mm"), 1.75),
                         str(sp.get("notes") or ""),
                         1 if sp.get("archived") else 0,
+                        sp.get("last_used_at"),
                         last_dried,
                         _opt_float(last_dried_h),
                         _opt_int(last_dried_t),
                         _opt_int(dry_int_days),
+                        dry_snooze,
+                        dry_started,
+                        dry_until,
+                        _opt_int(dry_target_t),
                         _opt_int(sp.get("cloud_spool_id")),
+                        _opt_int(sp.get("spoolman_id")),
                     ),
                 )
                 real_sid = sp_id_val if sp_id_val else int(cur_sp.lastrowid or 0)
@@ -1292,30 +1318,94 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                             p_asl = _opt_int(asl.get("printer_id"))
                             if p_asl is not None:
                                 pending_slot_assigns.append(
-                                    (p_asl, _opt_int(asl.get("ams_id"), 0) or 0, _opt_int(asl.get("slot_id"), 0) or 0, real_sid)
+                                    (
+                                        p_asl,
+                                        _opt_int(asl.get("ams_id"), 0) or 0,
+                                        _opt_int(asl.get("slot_id"), 0) or 0,
+                                        real_sid,
+                                        1 if asl.get("manual_lock") else 0,
+                                    )
                                 )
                 imported_spools += 1
 
-            # Restore slot assignments from spool assigned_slots or top-level slots list
-            if not pending_slot_assigns and isinstance(parsed.get("slots"), list):
+            # Restore multi-printer slot assignments (explicit slot_assignments takes priority over active-only slots)
+            top_sa = parsed.get("slot_assignments")
+            if isinstance(top_sa, list) and top_sa:
+                pending_slot_assigns = []
+                for sa in top_sa:
+                    if not isinstance(sa, dict):
+                        continue
+                    sa_pid = _opt_int(sa.get("printer_id"))
+                    sa_sid = _opt_int(sa.get("spool_id"))
+                    if sa_pid and sa_sid and sa_pid > 0 and sa_sid > 0:
+                        pending_slot_assigns.append(
+                            (
+                                sa_pid,
+                                _opt_int(sa.get("ams_id"), 0) or 0,
+                                _opt_int(sa.get("slot_id"), 0) or 0,
+                                sa_sid,
+                                1 if sa.get("manual_lock") else 0,
+                            )
+                        )
+            elif not pending_slot_assigns and isinstance(parsed.get("slots"), list):
                 cur_ap = conn.execute("SELECT id FROM printers WHERE is_active = 1 LIMIT 1").fetchone()
                 act_pid = int(cur_ap[0]) if cur_ap else None
                 if act_pid is not None:
                     for sl in parsed["slots"]:
                         if isinstance(sl, dict) and sl.get("spool_id"):
                             sl_sid = _opt_int(sl.get("spool_id"))
-                            if sl_sid:
+                            if sl_sid and sl_sid > 0:
                                 pending_slot_assigns.append(
-                                    (_opt_int(sl.get("printer_id"), act_pid) or act_pid, _opt_int(sl.get("ams_id"), 0) or 0, _opt_int(sl.get("slot_id"), 0) or 0, sl_sid)
+                                    (
+                                        _opt_int(sl.get("printer_id"), act_pid) or act_pid,
+                                        _opt_int(sl.get("ams_id"), 0) or 0,
+                                        _opt_int(sl.get("slot_id"), 0) or 0,
+                                        sl_sid,
+                                        1 if sl.get("manual_lock") else 0,
+                                    )
                                 )
-            for pid_a, ams_a, slot_a, sid_a in pending_slot_assigns:
+            for pid_a, ams_a, slot_a, sid_a, lock_a in pending_slot_assigns:
                 try:
                     conn.execute(
-                        "INSERT OR REPLACE INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, ?, ?, ?)",
-                        (pid_a, ams_a, slot_a, sid_a),
+                        "INSERT OR REPLACE INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock) VALUES (?, ?, ?, ?, ?)",
+                        (pid_a, ams_a, slot_a, sid_a, lock_a),
                     )
                 except Exception:
                     pass
+
+        existing_spool_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
+
+        drying_logs_in = parsed.get("drying_logs") or parsed.get("spool_drying_logs") or []
+        if isinstance(drying_logs_in, list) and drying_logs_in:
+            if not spools_in:
+                try:
+                    conn.execute("DELETE FROM spool_drying_logs")
+                except Exception:
+                    pass
+            for dl in drying_logs_in:
+                if not isinstance(dl, dict):
+                    continue
+                dl_sid = _opt_int(dl.get("spool_id"))
+                dl_at = str(dl.get("dried_at") or "").strip()
+                dl_hrs = _opt_float(dl.get("duration_hours"), None)
+                if dl_sid and dl_sid in existing_spool_ids and dl_at and dl_hrs is not None and dl_hrs > 0:
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO spool_drying_logs (spool_id, dried_at, duration_hours, temp_c, notes, created_at)
+                            VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+                            """,
+                            (
+                                dl_sid,
+                                dl_at,
+                                dl_hrs,
+                                _opt_int(dl.get("temp_c")),
+                                str(dl.get("notes") or "") or None,
+                                dl.get("created_at"),
+                            ),
+                        )
+                    except Exception:
+                        pass
 
         if prints_in:
             if not spools_in:
@@ -1324,7 +1414,6 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 except Exception:
                     pass
             conn.execute("DELETE FROM prints")
-            existing_spool_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
             for pr in prints_in:
                 if not isinstance(pr, dict):
                     continue
@@ -1437,12 +1526,15 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 sec_v = _opt_int(od.get("print_seconds"))
                 if sec_v is None:
                     sec_v = int(round((_opt_float(od.get("print_hours"), 0.0) or 0.0) * 3600))
+                od_sid = _opt_int(od.get("spool_id"))
+                if od_sid is not None and od_sid not in existing_spool_ids:
+                    od_sid = None
                 conn.execute(
                     """
                     INSERT INTO client_orders (
                         client_name, title, quantity, grams_total, print_seconds,
-                        cost_self_pln, price_charged_pln, profit_pln, status, notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        cost_self_pln, price_charged_pln, profit_pln, spool_id, status, notes, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         str(od.get("client_name") or "Client"),
@@ -1453,8 +1545,10 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         round(cost_v, 2),
                         round(price_v, 2),
                         round(prof_v, 2),
+                        od_sid,
                         str(od.get("status") or "wycenione"),
                         str(od.get("notes") or ""),
+                        od.get("created_at"),
                     ),
                 )
 

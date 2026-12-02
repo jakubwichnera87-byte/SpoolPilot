@@ -57,7 +57,9 @@ public class MiniPrinterWidget extends AppWidgetProvider {
         }
 
         String etaLine;
-        if (activePrint && !d.endHHMM.isEmpty()) {
+        if (d.isStale) {
+            etaLine = "⏱ " + d.timeHHMM + " · " + d.etaShort;
+        } else if (activePrint && !d.endHHMM.isEmpty()) {
             String lTag = d.totLayers > 0 ? ((d.pl ? "W." : "L") + d.layer + "/" + d.totLayers + " · ") : "";
             etaLine = lTag + d.etaShort + " → " + d.endHHMM;
         } else {

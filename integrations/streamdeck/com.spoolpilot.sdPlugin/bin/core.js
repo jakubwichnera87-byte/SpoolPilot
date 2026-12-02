@@ -58,7 +58,9 @@ class Rfc6455WebSocketClient extends EventEmitter {
   _connect() {
     const isSecure = this.url.protocol === "wss:";
     const port = Number(this.url.port) || (isSecure ? 443 : 80);
-    const host = this.url.hostname || "127.0.0.1";
+    const rawHost = this.url.hostname || "127.0.0.1";
+    const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+    const hostForHeader = host.includes(":") ? `[${host}]` : host;
     const wsKey = crypto.randomBytes(16).toString("base64");
     const expectedAccept = crypto
       .createHash("sha1")
@@ -73,10 +75,19 @@ class Rfc6455WebSocketClient extends EventEmitter {
     this.socket = sock;
     sock.setNoDelay(true);
 
+    const handshakeTimer = setTimeout(() => {
+      if (!this._handshakeDone && this.readyState === 0) {
+        this.emit("error", new Error("WebSocket handshake timeout"));
+        try { sock.destroy(); } catch (_) {}
+      }
+    }, 8000);
+    if (typeof handshakeTimer.unref === "function") handshakeTimer.unref();
+    const clearHandshakeTimer = () => clearTimeout(handshakeTimer);
+
     const onConnect = () => {
       const pathWithQuery = (this.url.pathname || "/") + (this.url.search || "");
       const defaultPort = isSecure ? 443 : 80;
-      const hostHeader = Number(port) === defaultPort ? host : `${host}:${port}`;
+      const hostHeader = Number(port) === defaultPort ? hostForHeader : `${hostForHeader}:${port}`;
       const reqLines = [
         `GET ${pathWithQuery} HTTP/1.1`,
         `Host: ${hostHeader}`,
@@ -98,6 +109,7 @@ class Rfc6455WebSocketClient extends EventEmitter {
         if (hdrEnd === -1) return;
         const headerStr = this._buffer.subarray(0, hdrEnd).toString("utf8");
         this._buffer = this._buffer.subarray(hdrEnd + 4);
+        clearHandshakeTimer();
         if (!/^HTTP\/1\.1 101\b/i.test(headerStr) || !headerStr.includes(expectedAccept)) {
           this.emit("error", new Error("WebSocket handshake rejected"));
           this.close();
@@ -111,10 +123,12 @@ class Rfc6455WebSocketClient extends EventEmitter {
     });
 
     sock.on("error", (err) => {
+      clearHandshakeTimer();
       this.emit("error", err);
     });
 
     sock.on("close", () => {
+      clearHandshakeTimer();
       const prev = this.readyState;
       this.readyState = 3;
       if (prev !== 3) this.emit("close");
@@ -723,6 +737,11 @@ class SpoolPilotStreamDeckPlugin {
 
       case "willDisappear": {
         this._clearPauseHold(context);
+        if (this._pauseTriggeredContexts) this._pauseTriggeredContexts.delete(context);
+        const nt = this._noticeTimers.get(context);
+        if (nt) clearTimeout(nt);
+        this._noticeTimers.delete(context);
+        if (this._activeNoticeText) this._activeNoticeText.delete(context);
         this.instances.delete(context);
         break;
       }
@@ -1038,7 +1057,8 @@ class SpoolPilotStreamDeckPlugin {
     holdState.timeoutId = setTimeout(async () => {
       if (holdState.intervalId) clearInterval(holdState.intervalId);
       holdState.triggered = true;
-      this.renderInstance(context, { holdProgress: 1.0 });
+      if (!this._pauseTriggeredContexts) this._pauseTriggeredContexts = new Set();
+      this._pauseTriggeredContexts.add(context);
       await this._executeSafePauseResume(context);
     }, durationMs);
   }
@@ -1053,12 +1073,14 @@ class SpoolPilotStreamDeckPlugin {
 
   async _executeSafePauseResume(context) {
     if (!this.snapshot.serverReachable) {
+      this._clearPauseHold(context);
       this.sendToHost({ event: "showAlert", context });
       this.renderInstance(context, { holdProgress: 0 });
       return false;
     }
     const st = String(this.snapshot.printer?.gcode_state || "IDLE").toUpperCase();
     if (!["RUNNING", "PREPARE", "PAUSE"].includes(st)) {
+      this._clearPauseHold(context);
       this.sendToHost({ event: "showAlert", context });
       this.renderInstance(context, { holdProgress: 0 });
       return false;
@@ -1072,14 +1094,18 @@ class SpoolPilotStreamDeckPlugin {
         5000
       );
       if (res.ok) {
+        // Render green "SENT!" with the pre-command state first, then flip state & clear hold after 350ms
+        this.renderInstance(context, { holdProgress: 1.0 });
         this.snapshot.printer.gcode_state = cmdAction === "pause" ? "PAUSE" : "RUNNING";
         this.sendToHost({ event: "showOk", context });
         setTimeout(() => {
+          this._clearPauseHold(context);
           if (!this.stopped) this.renderAllInstances([ACTION_UUIDS.PAUSE, ACTION_UUIDS.PROGRESS]);
         }, 350);
         return true;
       }
     } catch (_) {}
+    this._clearPauseHold(context);
     this.sendToHost({ event: "showAlert", context });
     this.renderInstance(context, { holdProgress: 0 });
     return false;
@@ -1089,7 +1115,8 @@ class SpoolPilotStreamDeckPlugin {
     if (action === ACTION_UUIDS.PAUSE) {
       const h = this.pauseHolds.get(context);
       const holdMs = h?.durationMs || Number(eventSettings?.holdDurationMs || DEFAULT_HOLD_MS);
-      const wasTriggered = Boolean(h?.triggered);
+      const wasTriggered = Boolean(h?.triggered || this._pauseTriggeredContexts?.has(context));
+      if (this._pauseTriggeredContexts) this._pauseTriggeredContexts.delete(context);
       this._clearPauseHold(context);
       if (!wasTriggered) {
         const secs = (Math.max(400, holdMs) / 1000).toFixed(1);
