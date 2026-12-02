@@ -846,15 +846,29 @@
           <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">+ Spool</button>
         </div>
       </div>
-      <input id="spool-search-inp" class="inp" data-i18n-ph="ph_spool_search" placeholder="Search brand, material, color, #ID…" oninput="renderSpoolsInventory()" />
+      <div id="mob-warehouse-summary" class="grid2" style="gap:6px;margin-bottom:8px"></div>
+      <div class="row" style="gap:6px;margin-bottom:7px;align-items:center">
+        <input id="spool-search-inp" class="inp" style="margin:0;flex:1;min-width:0" data-i18n-ph="ph_spool_search" placeholder="Search brand, material, color, #ID…" oninput="renderSpoolsInventory()" />
+        <select id="mob-spool-sort" class="inp" style="width:auto;min-width:112px;max-width:136px;margin:0;flex-shrink:0;font-size:0.76rem" onchange="renderSpoolsInventory()" aria-label="Sort spools">
+          <option value="default">Newest</option>
+          <option value="rem_asc">Least g</option>
+          <option value="rem_desc">Most g</option>
+          <option value="pct_asc">Lowest %</option>
+          <option value="material">Material</option>
+          <option value="brand">Brand</option>
+        </select>
+      </div>
       <div class="chips-scroll" id="spool-filter-chips" style="margin-bottom:9px">
         <button class="pill-tab act" data-sf="all" data-i18n="flt_all" onclick="setSpoolFilter('all')">All</button>
-        <button class="pill-tab" data-sf="ams" onclick="setSpoolFilter('ams')">Mounted / AMS</button>
+        <button class="pill-tab" data-sf="ams" id="sf-ams-btn" onclick="setSpoolFilter('ams')">Mounted / AMS</button>
+        <button class="pill-tab" data-sf="with_spool" id="sf-spool-btn" onclick="setSpoolFilter('with_spool')">🧵 With spool</button>
+        <button class="pill-tab" data-sf="refill" id="sf-refill-btn" onclick="setSpoolFilter('refill')">♻️ Refill</button>
         <button class="pill-tab" data-sf="PLA" onclick="setSpoolFilter('PLA')">PLA</button>
         <button class="pill-tab" data-sf="PETG" onclick="setSpoolFilter('PETG')">PETG</button>
         <button class="pill-tab" data-sf="TPU" onclick="setSpoolFilter('TPU')">TPU</button>
-        <button class="pill-tab" data-sf="dry" onclick="setSpoolFilter('dry')">Needs Drying</button>
-        <button class="pill-tab" data-sf="low" onclick="setSpoolFilter('low')" id="sf-low-btn">Low &lt;150g</button>
+        <button class="pill-tab" data-sf="dry" id="sf-dry-btn" onclick="setSpoolFilter('dry')">Needs Drying</button>
+        <button class="pill-tab" data-sf="low" id="sf-low-btn" onclick="setSpoolFilter('low')">Low &lt;150g</button>
+        <button class="pill-tab" data-sf="archived" id="sf-arch-btn" onclick="setSpoolFilter('archived')">📦 Archive</button>
       </div>
       <div id="mob-spools"></div>
     </div>
@@ -1162,6 +1176,15 @@
             <option value="SUPPORT">Support</option>
           </select>
         </label>
+      </div>
+
+      <div style="margin:2px 0 8px">
+        <div class="muted" id="se-type-lbl" style="margin-bottom:4px">Spool format</div>
+        <input type="checkbox" id="se-is-refill" class="hidden" />
+        <div class="grid2" style="gap:6px">
+          <button type="button" id="se-type-spool-btn" class="btn btn-sm btn-p" onclick="setMobEditorRefill(false)">🧵 With spool</button>
+          <button type="button" id="se-type-refill-btn" class="btn btn-sm" onclick="setMobEditorRefill(true)">♻️ Refill</button>
+        </div>
       </div>
 
       <div class="grid2">
@@ -1859,7 +1882,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.34",
+      getAppVersion: () => "8.3.35",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3137,6 +3160,13 @@
         const togBtn = document.getElementById("mob-cs-toggle-all");
         if (togBtn) togBtn.textContent = (typeof mobCsExpandAll !== "undefined" && mobCsExpandAll) ? (pl ? "▴ Zwiń" : "▴ Collapse") : (pl ? "▾ Rozwiń" : "▾ Expand");
       }
+      if (typeof setMobEditorRefill === "function") {
+        setMobEditorRefill(Boolean(document.getElementById("se-is-refill")?.checked));
+      }
+      const shopCatBox = document.getElementById("mob-shop-cat");
+      if (shopCatBox && shopCatBox.innerHTML.trim()) {
+        if (typeof mobShopOpenCatalog === "function") mobShopOpenCatalog();
+      }
       if (typeof updateMobCloudLoginUi === "function") updateMobCloudLoginUi();
       const cloudMsgEl = document.getElementById("cfg-cloud-msg");
       if (cloudMsgEl && document.getElementById("settings-modal")?.classList.contains("hidden")) {
@@ -3492,6 +3522,7 @@
         const queuedIds = new Set(snapshotOps.map(o => o.op_id).filter(Boolean));
         const batchKinds = new Set([
           "dry", "dry_snooze", "dryer_start", "dryer_stop", "delete_drying_log", "weigh", "slot", "maint_done", "spool_delete",
+          "spool_refill", "spool_restore",
           "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct", "print_fav", "queue_del"
         ]);
         const batchOps = [];
@@ -3891,6 +3922,7 @@
         paired_gemini_api_key: String(bundle.paired_gemini_api_key || prevPairedGemini || "").trim(),
         deleted_cloud_spool_ids: Array.from(new Set([...prevDeletedCloudIds, ...(Array.isArray(bundle.deleted_cloud_spool_ids) ? bundle.deleted_cloud_spool_ids : [])].map(Number).filter(Boolean))),
         spools: (Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length)) ? bundle.spools : prevSpools,
+        archived_spools: (Array.isArray(bundle.archived_spools) && (opts.fromPc || opts.fromRestore || bundle.archived_spools.length)) ? bundle.archived_spools : (Array.isArray(store.archived_spools) ? store.archived_spools : []),
         prints: mergedPrints,
         orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
         queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
@@ -6589,18 +6621,74 @@
       return false;
     }
 
+    function mobShopSplit(it) {
+      const qty = Math.max(1, Math.min(99, Number(it?.qty || 1)));
+      const refillQty = (it?.refill_qty !== undefined && it?.refill_qty !== null)
+        ? Math.max(0, Math.min(qty, Number(it.refill_qty) || 0))
+        : (it?.is_refill ? qty : 0);
+      const spoolQty = Math.max(0, qty - refillQty);
+      return { qty, refillQty, spoolQty };
+    }
+
+    function mobShopSplitText(it, pl) {
+      const { qty, refillQty, spoolQty } = mobShopSplit(it);
+      if (refillQty > 0 && spoolQty > 0) {
+        return pl ? `${refillQty}× refill + ${spoolQty}× ze szpulą` : `${refillQty}× refill + ${spoolQty}× with spool`;
+      }
+      if (refillQty >= qty) return `${qty}× refill`;
+      return pl ? `${qty}× ze szpulą` : `${qty}× with spool`;
+    }
+
+    async function mobShopAdjustSplit(id, field, delta) {
+      const numId = Number(id);
+      const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
+      if (!it) return;
+      const cur = mobShopSplit(it);
+      let nextRefill = cur.refillQty;
+      let nextSpool = cur.spoolQty;
+      if (field === "refill") nextRefill = Math.max(0, Math.min(99, nextRefill + Number(delta || 0)));
+      else if (field === "spool") nextSpool = Math.max(0, Math.min(99, nextSpool + Number(delta || 0)));
+      if (nextRefill + nextSpool <= 0 || nextRefill + nextSpool > 99) return;
+      const nextQty = nextRefill + nextSpool;
+      await mobShopPatch(numId, {
+        qty: nextQty,
+        refill_qty: nextRefill,
+        spool_qty: nextSpool,
+        is_refill: nextRefill > 0 && nextSpool === 0
+      });
+      vibrateIfEnabled();
+    }
+
     async function mobShopAdd(item) {
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : (store.shopping_items = []);
-      const same = items.find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [item.brand, item.material, item.subtype, item.color_name].join("|").toLowerCase() && Boolean(x.is_refill) === Boolean(item.is_refill));
+      const addSplit = mobShopSplit(item);
+      const normalizedItem = {
+        ...item,
+        qty: addSplit.qty,
+        refill_qty: addSplit.refillQty,
+        spool_qty: addSplit.spoolQty,
+        is_refill: addSplit.refillQty > 0 && addSplit.spoolQty === 0
+      };
+      const same = items.find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [normalizedItem.brand, normalizedItem.material, normalizedItem.subtype, normalizedItem.color_name].join("|").toLowerCase());
       let tempId = null;
       let createdLocal = null;
       if (same) {
-        same.qty = Math.min(99, Number(same.qty || 1) + Number(item.qty || 1));
+        const curSplit = mobShopSplit(same);
+        const newQty = Math.min(99, curSplit.qty + addSplit.qty);
+        const newRefill = Math.min(newQty, curSplit.refillQty + addSplit.refillQty);
+        const newSpool = Math.max(0, newQty - newRefill);
+        same.qty = newQty;
+        same.refill_qty = newRefill;
+        same.spool_qty = newSpool;
+        same.is_refill = newRefill > 0 && newSpool === 0;
         if (Number(same.id) < 0) {
           tempId = Number(same.id);
           const pendingOp = (store.pending_ops || []).find(op => op && op.kind === "shop_add" && Number(op._temp_shop_id) === tempId && op._payload && typeof op._payload === "object");
           if (pendingOp) {
             pendingOp._payload.qty = same.qty;
+            pendingOp._payload.refill_qty = same.refill_qty;
+            pendingOp._payload.spool_qty = same.spool_qty;
+            pendingOp._payload.is_refill = same.is_refill;
             persist();
             renderMobMyShopping();
             vibrateIfEnabled();
@@ -6609,13 +6697,13 @@
         }
       } else {
         tempId = _nextMobTempId();
-        createdLocal = { ...item, id: tempId, hex: item.color_hex, bought: false, _pending: true };
+        createdLocal = { ...normalizedItem, id: tempId, hex: normalizedItem.color_hex, bought: false, _pending: true };
         items.unshift(createdLocal);
       }
       persist();
       renderMobMyShopping();
       const opMeta = tempId !== null ? { kind: "shop_add", _temp_shop_id: tempId } : { kind: "shop_add" };
-      const r = await queueOrPushOp(opMeta, "POST", "/api/shopping-list", { ...item });
+      const r = await queueOrPushOp(opMeta, "POST", "/api/shopping-list", { ...normalizedItem });
       if (r && r.ok) {
         if (createdLocal && r.body) {
           try {
@@ -6632,12 +6720,18 @@
     }
 
     function mobShopAddFromSpool(spoolId, qty = 1) {
-      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId))
+        || (store.archived_spools || []).find(s => Number(s.id) === Number(spoolId));
       if (!sp) return;
       const safeQty = Math.max(1, Math.min(99, Math.round(Number(qty) || 1)));
+      const isRef = Boolean(sp.is_refill);
       mobShopAdd({
         brand: sp.brand || "Bambu Lab", material: sp.material || "PLA", subtype: sp.subtype || "", color_name: sp.color_name || "",
-        color_hex: sp.color_hex || sp.hex || "#FFFFFF", is_refill: Boolean(sp.is_refill), qty: safeQty,
+        color_hex: sp.color_hex || sp.hex || "#FFFFFF",
+        is_refill: isRef,
+        qty: safeQty,
+        refill_qty: isRef ? safeQty : 0,
+        spool_qty: isRef ? 0 : safeQty,
         label_weight: Number(sp.label_weight) || 1000, source_spool_id: Number(sp.id)
       });
       Bridge.notifyUser && Bridge.notifyUser(isMobPl() ? "🛒 Dodano do listy" : "🛒 Added to list", `${safeQty}× ${sp.material} ${sp.subtype || ""} ${sp.color_name || ""}`);
@@ -6646,9 +6740,50 @@
     async function mobSetRefill(spoolId, val) {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
       if (!sp) return;
-      sp.is_refill = Boolean(val);
+      const isRef = Boolean(val);
+      sp.is_refill = isRef;
       persist();
-      await queueOrPushOp({ kind: "spool_refill", spool_id: Number(sp.id) }, "PATCH", `/api/spools/${encodeURIComponent(sp.id)}`, { is_refill: Boolean(val) });
+      const smChk = document.getElementById("sm-is-refill");
+      if (smChk && typeof activeSpoolModalId !== "undefined" && Number(activeSpoolModalId) === Number(sp.id)) {
+        smChk.checked = isRef;
+      }
+      renderSpoolsInventory();
+      vibrateIfEnabled();
+      await queueOrPushOp(
+        { kind: "spool_refill", spool_id: Number(sp.id), is_refill: isRef },
+        "PATCH",
+        `/api/spools/${encodeURIComponent(sp.id)}`,
+        { is_refill: isRef }
+      );
+    }
+
+    async function mobRestoreSpool(spoolId) {
+      const idNum = Number(spoolId);
+      const arch = Array.isArray(store.archived_spools) ? store.archived_spools : [];
+      const idx = arch.findIndex(s => Number(s.id) === idNum);
+      if (idx < 0) return;
+      const sp = { ...arch[idx], archived: false };
+      arch.splice(idx, 1);
+      if (!Array.isArray(store.spools)) store.spools = [];
+      if (!store.spools.some(s => Number(s.id) === idNum)) {
+        store.spools.unshift(sp);
+      }
+      persist();
+      vibrateIfEnabled();
+      renderSpoolsInventory();
+      if (idNum > 0) {
+        await queueOrPushOp(
+          { kind: "spool_restore", spool_id: idNum },
+          "PATCH",
+          `/api/spools/${encodeURIComponent(idNum)}`,
+          { archived: false }
+        );
+      }
+      const pl = isMobPl();
+      Bridge.notifyUser && Bridge.notifyUser(
+        pl ? "↩️ Przywrócono do magazynu" : "↩️ Restored to inventory",
+        `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim()
+      );
     }
 
     async function mobShopPatch(id, patch) {
@@ -6704,17 +6839,18 @@
       const numId = Number(id);
       const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
       if (!it) return;
-      const qty = Math.max(1, Math.min(99, Number(it.qty) || 1));
+      const { qty, refillQty, spoolQty } = mobShopSplit(it);
+      const splitTxt = mobShopSplitText(it, pl);
       const toStock = confirm(pl
-        ? `Kupione: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = dodaj ${qty} pełne szpule do magazynu\nAnuluj = tylko odhacz`
-        : `Bought: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name}.\n\nOK = add ${qty} full spool(s) to the inventory\nCancel = just tick it off`);
+        ? `Kupione: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name} (${splitTxt}).\n\nOK = dodaj do magazynu (${splitTxt})\nAnuluj = tylko odhacz`
+        : `Bought: ${qty}× ${it.material} ${it.subtype || ""} ${it.color_name} (${splitTxt}).\n\nOK = add to inventory (${splitTxt})\nCancel = just tick it off`);
       if (toStock) {
         let handledByPc = false;
         let targetId = numId;
         if (targetId < 0) {
           // Try flushing right away in case the user is back on Wi-Fi!
           await mobShopRefresh(true);
-          const refreshed = (store.shopping_items || []).find(x => !x.bought && Boolean(x.is_refill) === Boolean(it.is_refill) && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase() && Number(x.id) > 0);
+          const refreshed = (store.shopping_items || []).find(x => !x.bought && [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase() === [it.brand, it.material, it.subtype, it.color_name].join("|").toLowerCase() && Number(x.id) > 0);
           if (refreshed) targetId = Number(refreshed.id);
         }
         if (targetId > 0) {
@@ -6727,7 +6863,7 @@
           }
         }
         if (!handledByPc) {
-          // Full offline support: create local spool(s) + queue Hard-ID idempotent spool_create ops, then remove shopping item!
+          // Full offline support: create spoolQty with-spool + refillQty refill spools + queue Hard-ID idempotent spool_create ops!
           if (!Array.isArray(store.spools)) store.spools = [];
           if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
           const srcSpool = it.source_spool_id ? store.spools.find(s => Number(s.id) === Number(it.source_spool_id)) : null;
@@ -6735,7 +6871,11 @@
           const coreW = Number(srcSpool?.core_weight ?? 250);
           const costKg = srcSpool?.cost_per_kg ?? null;
           const hex = String(it.hex || it.color_hex || "#FFFFFF").toUpperCase();
-          for (let i = 0; i < qty; i++) {
+          const flagsToCreate = [
+            ...Array(spoolQty).fill(false),
+            ...Array(refillQty).fill(true)
+          ];
+          for (const isRefFlag of flagsToCreate) {
             const localId = _nextMobTempId();
             const clientUuid = makeMobOpId();
             const spoolPayload = {
@@ -6748,7 +6888,7 @@
               remaining_grams: lw,
               core_weight: coreW,
               cost_per_kg: costKg,
-              is_refill: Boolean(it.is_refill),
+              is_refill: Boolean(isRefFlag),
               notes: it.note || "",
               client_uuid: clientUuid
             };
@@ -6777,7 +6917,7 @@
           await mobShopDelete(targetId);
           Bridge.notifyUser && Bridge.notifyUser(
             pl ? "📦 Dodano do magazynu (offline)" : "📦 Added to inventory (offline)",
-            pl ? `${qty}× ${it.material} ${it.color_name} — zsynchronizuje się z PC po połączeniu.` : `${qty}× ${it.material} ${it.color_name} — will sync to PC when connected.`
+            pl ? `${splitTxt} — ${it.material} ${it.color_name} (zsynchronizuje się z PC).` : `${splitTxt} — ${it.material} ${it.color_name} (will sync to PC).`
           );
         }
       } else {
@@ -6802,6 +6942,14 @@
       return Boolean(store._catalogColors && store._catalogColors.length);
     }
 
+    function mobShopUpdateCatalogTotal() {
+      const pl = isMobPl();
+      const sq = Math.max(0, Math.min(99, Number(document.getElementById("ms-spool-qty")?.value) || 0));
+      const rq = Math.max(0, Math.min(99, Number(document.getElementById("ms-refill-qty")?.value) || 0));
+      const el = document.getElementById("ms-add-total-lbl");
+      if (el) el.textContent = pl ? `Razem: ${sq + rq}×` : `Total: ${sq + rq}×`;
+    }
+
     async function mobShopOpenCatalog() {
       const box = document.getElementById("mob-shop-cat");
       if (!box) return;
@@ -6824,10 +6972,17 @@
           <span id="ms-color-hex-lbl" class="muted" style="font-family:monospace">#888888</span>
         </div>
         <div id="ms-color-grid" class="mob-swatch-grid"></div>
-        <div class="row" style="gap:6px;margin-top:6px">
-          <label class="btn btn-sm" style="gap:6px"><input type="checkbox" id="ms-refill"> ♻️ Refill</label>
-          <input id="ms-qty" type="number" min="1" max="99" value="1" class="inp" style="width:70px;margin:0">
-          <button class="btn btn-p btn-sm" style="flex:1" onclick="mobShopAddCatalog()">${pl ? "Dodaj" : "Add"}</button>
+        <div class="grid2" style="gap:6px;margin-top:7px">
+          <label class="muted" style="font-size:0.74rem">🧵 ${pl ? "Ze szpulą" : "With spool"}
+            <input id="ms-spool-qty" type="number" min="0" max="99" value="1" class="inp" style="margin:3px 0 0" oninput="mobShopUpdateCatalogTotal()">
+          </label>
+          <label class="muted" style="font-size:0.74rem">♻️ Refill
+            <input id="ms-refill-qty" type="number" min="0" max="99" value="0" class="inp" style="margin:3px 0 0" oninput="mobShopUpdateCatalogTotal()">
+          </label>
+        </div>
+        <div class="row" style="gap:6px;margin-top:7px;align-items:center">
+          <span id="ms-add-total-lbl" class="badge info">${pl ? "Razem: 1×" : "Total: 1×"}</span>
+          <button class="btn btn-p btn-sm" style="flex:1" onclick="mobShopAddCatalog()">➕ ${pl ? "Dodaj do listy" : "Add to list"}</button>
         </div>`;
       mobShopCat("brand");
     }
@@ -6901,23 +7056,49 @@
     }
 
     function mobShopAddCatalog() {
+      const pl = isMobPl();
       const brand = document.getElementById("ms-brand").value;
       const mat = document.getElementById("ms-mat").value || "";
       const o = document.getElementById("ms-color").selectedOptions[0];
       if (!mat || !o) return;
+      const spoolQty = Math.max(0, Math.min(99, Number(document.getElementById("ms-spool-qty")?.value) || 0));
+      const refillQty = Math.max(0, Math.min(99, Number(document.getElementById("ms-refill-qty")?.value) || 0));
+      const totalQty = spoolQty + refillQty;
+      if (totalQty <= 0) {
+        alert(pl ? "Podaj ilość (ze szpulą lub refill)." : "Enter a quantity (with spool or refill).");
+        return;
+      }
+      if (totalQty > 99) {
+        alert(pl ? "Maksymalnie 99 sztuk na pozycję." : "Maximum 99 rolls per item.");
+        return;
+      }
       const [baseMat, ...sub] = mat.split(" ");
       mobShopAdd({
         brand, material: baseMat, subtype: sub.join(" "), color_name: o.value, color_hex: o.dataset.hex || "#FFFFFF",
-        is_refill: document.getElementById("ms-refill").checked,
-        qty: Math.max(1, Math.min(99, Number(document.getElementById("ms-qty").value) || 1)), label_weight: 1000
+        is_refill: refillQty > 0 && spoolQty === 0,
+        qty: totalQty,
+        refill_qty: refillQty,
+        spool_qty: spoolQty,
+        label_weight: 1000
       });
     }
 
     function mobShopShare() {
       const pl = isMobPl();
-      const txt = (store.shopping_items || []).filter(x => !x.bought)
-        .map(it => `• ${it.qty}× ${it.brand} ${it.material} ${it.subtype || ""} ${it.color_name} — ${it.is_refill ? "refill" : (pl ? "ze szpulą" : "with spool")}`.replace(/\s+/g, " "))
-        .join("\n");
+      const open = (store.shopping_items || []).filter(x => !x.bought);
+      let sumRefill = 0;
+      let sumSpool = 0;
+      const lines = open.map(it => {
+        const { qty, refillQty, spoolQty } = mobShopSplit(it);
+        sumRefill += refillQty;
+        sumSpool += spoolQty;
+        return `• ${qty}× ${it.brand} ${it.material} ${it.subtype || ""} ${it.color_name} — ${mobShopSplitText(it, pl)}`.replace(/\s+/g, " ");
+      });
+      const tot = sumRefill + sumSpool;
+      const footer = pl
+        ? `\nRazem: ${tot}× (🧵 ${sumSpool} ze szpulą, ♻️ ${sumRefill} refill)`
+        : `\nTotal: ${tot}× (🧵 ${sumSpool} with spool, ♻️ ${sumRefill} refill)`;
+      const txt = `${lines.join("\n")}${open.length ? footer : ""}`;
       if (window.NativeBridge && typeof window.NativeBridge.shareText === "function") window.NativeBridge.shareText(pl ? "Lista zakupów filamentu" : "Filament shopping list", txt);
       else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => alert(pl ? "Skopiowano listę" : "List copied"));
     }
@@ -7153,39 +7334,78 @@
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
       const open = items.filter(x => !x.bought);
       const done = items.filter(x => x.bought);
-      const rolls = open.reduce((a, x) => a + Number(x.qty || 0), 0);
+      const rolls = open.reduce((a, x) => a + mobShopSplit(x).qty, 0);
+      const totalRefills = open.reduce((a, x) => a + mobShopSplit(x).refillQty, 0);
+      const totalWithSpool = open.reduce((a, x) => a + mobShopSplit(x).spoolQty, 0);
+      const activeStock = (store.spools || []).filter(s => !s.archived);
+      const stockRefills = activeStock.filter(s => Boolean(s.is_refill)).length;
+      const stockWithSpool = activeStock.length - stockRefills;
       const onList = new Set(open.map(x => [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase()));
       const lowThr = Math.max(250, Number(store.settings?.low_spool_threshold_g ?? 150));
       const groups = {};
-      (store.spools || []).filter(s => !s.archived).forEach(s => {
+      activeStock.forEach(s => {
         const k = [s.brand, s.material, s.subtype, s.color_name].join("|").toLowerCase();
         const rem = Math.max(0, s.remaining_g !== undefined && s.remaining_g !== null ? Number(s.remaining_g) : Number(s.label_weight || 1000) - Number(s.weight_used || 0));
         (groups[k] = groups[k] || { rem: 0, sp: s }).rem += rem;
       });
       const sugg = Object.entries(groups).filter(([k, g]) => !onList.has(k) && g.rem <= lowThr).sort((a, b) => a[1].rem - b[1].rem);
       const dot = (h) => `<span class="mob-color-dot${mobColorRingCls(h)}" style="background:${escM(h || "#888")}"></span>`;
-      const row = (it) => `
-        <div style="padding:7px 0;border-top:1px solid var(--border)${it.bought ? ";opacity:.5" : ""}">
-          <div class="row" style="gap:6px;justify-content:flex-start">${dot(it.hex)}<strong style="font-size:0.78rem;flex:1">${escM(`${it.brand} ${it.material} ${it.subtype || ""} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>${it._pending ? "<span class='badge warn'>⏳</span>" : ""}</div>
-          ${it.bought ? `<div class="row" style="margin-top:4px"><span class="badge">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button></div>` : `
+      const row = (it) => {
+        const { qty, refillQty, spoolQty } = mobShopSplit(it);
+        const allSpool = spoolQty === qty && refillQty === 0;
+        const allRefill = refillQty === qty && spoolQty === 0;
+        return `
+        <div style="padding:8px 0;border-top:1px solid var(--border)${it.bought ? ";opacity:.5" : ""}">
+          <div class="row" style="gap:6px;justify-content:flex-start;align-items:center">
+            ${dot(it.hex)}
+            <div style="flex:1;min-width:0">
+              <strong style="font-size:0.79rem;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(`${it.brand} ${it.material} ${it.subtype || ""} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>
+              <div class="muted" style="font-size:0.71rem">${qty}× (${escM(mobShopSplitText(it, pl))})</div>
+            </div>
+            ${it._pending ? "<span class='badge warn'>⏳</span>" : ""}
+          </div>
+          ${it.bought ? `<div class="row" style="margin-top:5px"><span class="badge">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button></div>` : `
+          <div class="row" style="gap:5px;margin-top:6px;flex-wrap:wrap;align-items:center">
+            <div style="display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:8px;border:1px solid ${spoolQty > 0 ? "rgba(59,130,246,.45)" : "var(--border)"};background:${spoolQty > 0 ? "rgba(59,130,246,.12)" : "transparent"}">
+              <span style="font-size:0.71rem;font-weight:700;color:${spoolQty > 0 ? "#93c5fd" : "var(--muted)"}">🧵 ${pl ? "Szpula" : "Spool"}</span>
+              <button class="btn btn-sm" style="padding:2px 7px;min-height:26px" onclick="mobShopAdjustSplit(${Number(it.id)}, 'spool', -1)" ${spoolQty <= 0 || qty <= 1 ? "disabled" : ""}>−</button>
+              <strong style="min-width:18px;text-align:center;font-size:0.8rem">${spoolQty}</strong>
+              <button class="btn btn-sm" style="padding:2px 7px;min-height:26px" onclick="mobShopAdjustSplit(${Number(it.id)}, 'spool', 1)" ${qty >= 99 ? "disabled" : ""}>+</button>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:8px;border:1px solid ${refillQty > 0 ? "rgba(16,185,129,.45)" : "var(--border)"};background:${refillQty > 0 ? "rgba(16,185,129,.12)" : "transparent"}">
+              <span style="font-size:0.71rem;font-weight:700;color:${refillQty > 0 ? "#6ee7b7" : "var(--muted)"}">♻️ Refill</span>
+              <button class="btn btn-sm" style="padding:2px 7px;min-height:26px" onclick="mobShopAdjustSplit(${Number(it.id)}, 'refill', -1)" ${refillQty <= 0 || qty <= 1 ? "disabled" : ""}>−</button>
+              <strong style="min-width:18px;text-align:center;font-size:0.8rem">${refillQty}</strong>
+              <button class="btn btn-sm" style="padding:2px 7px;min-height:26px" onclick="mobShopAdjustSplit(${Number(it.id)}, 'refill', 1)" ${qty >= 99 ? "disabled" : ""}>+</button>
+            </div>
+          </div>
           <div class="row" style="gap:4px;margin-top:5px;flex-wrap:wrap">
-            <button class="btn btn-sm ${it.is_refill ? "" : "btn-p"}" onclick="mobShopPatch(${Number(it.id)}, {is_refill:false})">${pl ? "Ze szpulą" : "With spool"}</button>
-            <button class="btn btn-sm ${it.is_refill ? "btn-p" : ""}" onclick="mobShopPatch(${Number(it.id)}, {is_refill:true})">♻️ Refill</button>
-            <button class="btn btn-sm" onclick="mobShopPatch(${Number(it.id)}, {qty:${Math.max(1, Number(it.qty) - 1)}})">−</button>
-            <strong style="min-width:28px;text-align:center">${Number(it.qty)}×</strong>
-            <button class="btn btn-sm" onclick="mobShopPatch(${Number(it.id)}, {qty:${Math.min(99, Number(it.qty) + 1)}})">+</button>
+            <button class="btn btn-sm ${allSpool ? "btn-p" : ""}" style="font-size:0.71rem" onclick="mobShopPatch(${Number(it.id)}, {qty:${qty}, refill_qty:0, spool_qty:${qty}, is_refill:false})">${pl ? "100% szpula" : "All spool"}</button>
+            <button class="btn btn-sm ${allRefill ? "btn-p" : ""}" style="font-size:0.71rem" onclick="mobShopPatch(${Number(it.id)}, {qty:${qty}, refill_qty:${qty}, spool_qty:0, is_refill:true})">${pl ? "100% refill" : "All refill"}</button>
+            <span style="flex:1"></span>
             ${it.store_url ? `<button class="btn btn-sm" onclick="Bridge.openExternalUrl && Bridge.openExternalUrl(${escM(JSON.stringify(it.store_url))})">🔗</button>` : ""}
-            <button class="btn btn-sm btn-p" onclick="mobShopBought(${Number(it.id)})">✅</button>
+            <button class="btn btn-sm btn-p" onclick="mobShopBought(${Number(it.id)})">✅ ${pl ? "Kupione" : "Bought"}</button>
             <button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button>
           </div>`}
         </div>`;
+      };
+      const stockSummaryLine = pl
+        ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill`
+        : `Warehouse: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill`;
+      const openSummaryLine = open.length
+        ? (pl
+            ? `Do kupienia: <strong>${rolls}×</strong> — 🧵 ${totalWithSpool} ze szpulą • ♻️ ${totalRefills} refill`
+            : `To buy: <strong>${rolls}×</strong> — 🧵 ${totalWithSpool} with spool • ♻️ ${totalRefills} refill`)
+        : "";
       card.innerHTML = `
         <div class="row" style="gap:6px"><strong style="font-size:0.86rem;flex:1">🛒 ${pl ? "Moja lista zakupów" : "My shopping list"}${open.length ? ` (${rolls}×)` : ""}</strong>
           <button class="btn btn-sm" onclick="mobShopRefresh(true)" title="${pl ? "Synchronizuj z PC" : "Sync with PC"}">🔄</button>
           ${open.length ? `<button class="btn btn-sm" onclick="mobShopShare()">📤 ${pl ? "Udostępnij" : "Share"}</button>` : ""}</div>
-        ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:4px">${pl ? "Pusta. Dodaj ze szpuli (🛒 w karcie szpuli), z podpowiedzi albo z katalogu." : "Empty. Add from a spool (🛒 in the spool sheet), a suggestion or the catalog."}</div>`}
+        ${openSummaryLine ? `<div class="muted" style="margin-top:4px;font-size:0.75rem">${openSummaryLine}</div>` : ""}
+        <div class="muted" style="margin-top:2px;font-size:0.72rem">${stockSummaryLine}</div>
+        ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:6px">${pl ? "Pusta. Dodaj ze szpuli (🛒 na karcie szpuli), z podpowiedzi albo z katalogu." : "Empty. Add from a spool (🛒 on spool card), a suggestion or the catalog."}</div>`}
         ${sugg.length ? `<div class="muted" style="margin:8px 0 3px">💡 ${pl ? "Kończą się:" : "Running low:"}</div><div class="chips">${sugg.map(([k, g]) => `<button class="btn btn-sm" onclick="mobShopAddFromSpool(${Number(g.sp.id)})">${dot(g.sp.color_hex || g.sp.hex)} ➕ ${escM(`${g.sp.material} ${g.sp.subtype || ""} ${g.sp.color_name || ""}`.replace(/\s+/g, " "))} (${Math.round(g.rem)} g)</button>`).join("")}</div>` : ""}
-        <details class="adv-details" style="margin-top:8px" ontoggle="if(this.open) mobShopOpenCatalog()"><summary>➕ ${pl ? "Dodaj z katalogu kolorów (Bambu i inne)" : "Add from the colour catalog (Bambu and others)"}</summary><div id="mob-shop-cat" style="margin-top:6px"></div></details>
+        <details class="adv-details" style="margin-top:8px" ontoggle="if(this.open) mobShopOpenCatalog()"><summary>➕ ${pl ? "Dodaj z katalogu kolorów (ile ze szpulą i ile refill)" : "Add from colour catalog (with spool & refill split)"}</summary><div id="mob-shop-cat" style="margin-top:6px"></div></details>
         ${done.length ? `<details class="adv-details" style="margin-top:6px"><summary>✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary>${done.map(row).join("")}</details>` : ""}`;
     }
 
@@ -7199,20 +7419,114 @@
       autoCompleteExpiredDryersInStore();
       const pl = isMobPl();
       const all = (store.spools || []).filter(s => !s.archived);
+      const archived = Array.isArray(store.archived_spools) ? store.archived_spools : [];
       renderMobShoppingListCard(all);
       try { renderMobMyShopping(); } catch (e) { console.warn("shopping list", e); }
       document.getElementById("spools-cnt").textContent = all.length;
       const lowThr = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 150);
+      const cur = getCurrencySuffix();
+
+      // Update localized filter chips & sort dropdown cleanly (zero stale PL strings in EN mode)
+      const amsBtn = document.getElementById("sf-ams-btn");
+      if (amsBtn) amsBtn.textContent = pl ? "W AMS / Założone" : "Mounted / AMS";
+      const spBtn = document.getElementById("sf-spool-btn");
+      const refBtn = document.getElementById("sf-refill-btn");
+      const dryBtn = document.getElementById("sf-dry-btn");
       const lowBtn = document.getElementById("sf-low-btn");
-      if (lowBtn) lowBtn.textContent = pl ? `♻️ Końcówki <${lowThr}g` : `♻️ Low <${lowThr}g`;
+      const archBtn = document.getElementById("sf-arch-btn");
+      const refillCount = all.filter(s => Boolean(s.is_refill)).length;
+      const withSpoolCount = all.length - refillCount;
+      const dryDueCount = all.filter(s => evalDrying(s).due).length;
+      const lowCount = all.filter(s => Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0)) < lowThr).length;
+      if (spBtn) spBtn.textContent = pl ? `🧵 Ze szpulą (${withSpoolCount})` : `🧵 With spool (${withSpoolCount})`;
+      if (refBtn) refBtn.textContent = `♻️ Refill (${refillCount})`;
+      if (dryBtn) dryBtn.textContent = pl ? `💧 Do suszenia (${dryDueCount})` : `💧 Needs Drying (${dryDueCount})`;
+      if (lowBtn) lowBtn.textContent = pl ? `⚠️ Końcówki <${lowThr}g (${lowCount})` : `⚠️ Low <${lowThr}g (${lowCount})`;
+      if (archBtn) archBtn.textContent = pl ? `📦 Archiwum (${archived.length})` : `📦 Archive (${archived.length})`;
+
+      const sortSel = document.getElementById("mob-spool-sort");
+      if (sortSel) {
+        const sortLabels = pl
+          ? { default: "Domyślnie", rem_asc: "Najmniej g", rem_desc: "Najwięcej g", pct_asc: "Najmniej %", material: "Materiał", brand: "Marka" }
+          : { default: "Newest", rem_asc: "Least g", rem_desc: "Most g", pct_asc: "Lowest %", material: "Material", brand: "Brand" };
+        Array.from(sortSel.options).forEach(opt => {
+          if (sortLabels[opt.value]) opt.textContent = sortLabels[opt.value];
+        });
+      }
+
+      // Render Mobile Filament Warehouse KPI Summary Strip
+      const whBox = document.getElementById("mob-warehouse-summary");
+      if (whBox) {
+        let totalRemG = 0;
+        let totalVal = 0;
+        const defCost = Number(store.settings?.default_cost_per_kg || 65);
+        all.forEach(sp => {
+          const lw = Math.max(1, Number(sp.label_weight || 1000));
+          const rem = Math.max(0, lw - Number(sp.weight_used || 0));
+          const ck = Number(sp.cost_per_kg || sp.effective_cost_per_kg || defCost);
+          totalRemG += rem;
+          totalVal += (rem / 1000) * ck;
+        });
+        whBox.innerHTML = `
+          <div class="card" style="margin:0;padding:8px 10px;cursor:pointer" onclick="setSpoolFilter('all')">
+            <div class="muted" style="font-size:0.7rem">${pl ? "📦 Magazyn filamentów" : "📦 Filament Warehouse"}</div>
+            <strong style="font-size:0.9rem;display:block;margin-top:2px">${all.length} ${pl ? "szpul" : "spools"} • ${(totalRemG / 1000).toFixed(2)} kg</strong>
+            <div class="muted" style="font-size:0.71rem">~${totalVal.toFixed(0)} ${escM(cur)}</div>
+          </div>
+          <div class="card" style="margin:0;padding:8px 10px">
+            <div class="muted" style="font-size:0.7rem">${pl ? "Format szpul (kliknij filtr)" : "Spool format (tap to filter)"}</div>
+            <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap">
+              <button type="button" class="badge ${activeSpoolFilter === "with_spool" ? "info" : ""}" style="border:1px solid rgba(59,130,246,.4);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='with_spool'?'all':'with_spool')">🧵 ${withSpoolCount}</button>
+              <button type="button" class="badge ${activeSpoolFilter === "refill" ? "ok" : ""}" style="border:1px solid rgba(16,185,129,.4);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='refill'?'all':'refill')">♻️ ${refillCount}</button>
+              ${lowCount > 0 ? `<button type="button" class="badge warn" style="cursor:pointer;border:none" onclick="setSpoolFilter(activeSpoolFilter==='low'?'all':'low')">⚠️ ${lowCount}</button>` : ""}
+              ${dryDueCount > 0 ? `<button type="button" class="badge info" style="cursor:pointer;border:none" onclick="setSpoolFilter(activeSpoolFilter==='dry'?'all':'dry')">💧 ${dryDueCount}</button>` : ""}
+            </div>
+          </div>`;
+      }
 
       const slotSpoolIds = new Set(getEffectiveSlots().map(s => Number(s.spool_id)).filter(Boolean));
       const q = (document.getElementById("spool-search-inp")?.value || "").trim().toLowerCase();
+      const box = document.getElementById("mob-spools");
+
+      if (activeSpoolFilter === "archived") {
+        const filteredArch = archived.filter(sp => {
+          if (!q) return true;
+          const hay = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} ${sp.color_name || ""} ${sp.notes || ""}`.toLowerCase();
+          return hay.includes(q);
+        });
+        if (!filteredArch.length) {
+          box.innerHTML = `<div class="empty-mob-box"><strong>${pl ? "Archiwum jest puste" : "Archive is empty"}</strong><div class="muted" style="margin-top:4px">${pl ? "Zarchiwizowane (zużyte) szpule pojawią się tutaj po synchronizacji z PC lub archiwizacji." : "Archived (finished) spools will appear here after syncing with PC or archiving a spool."}</div></div>`;
+          return;
+        }
+        box.innerHTML = filteredArch.map(sp => {
+          const idNum = Number(sp.id) || 0;
+          const lw = Math.max(1, Number(sp.label_weight || 1000));
+          const rem = Math.max(0, lw - Number(sp.weight_used || 0));
+          const isRef = Boolean(sp.is_refill);
+          return `<div class="spool" style="opacity:.88">
+            <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                <strong style="font-size:0.84rem">#${idNum} ${escM(sp.brand)} ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
+                <span class="badge">${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")}</span>
+              </div>
+              <div class="muted">${escM(sp.color_name)} • ${rem.toFixed(0)} g / ${lw.toFixed(0)} g</div>
+              <div class="row" style="gap:5px;margin-top:6px;justify-content:flex-start;flex-wrap:wrap">
+                <button class="btn btn-sm btn-p" onclick="mobRestoreSpool(${idNum})">↩️ ${pl ? "Przywróć" : "Restore"}</button>
+                <button class="btn btn-sm" onclick="mobShopAddFromSpool(${idNum})">🛒 ${pl ? "Kup ponownie" : "Reorder"}</button>
+              </div>
+            </div>
+          </div>`;
+        }).join("");
+        return;
+      }
 
       const filtered = all.filter(sp => {
         const rem = Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0));
         const dr = evalDrying(sp);
         if (activeSpoolFilter === "ams" && !slotSpoolIds.has(Number(sp.id))) return false;
+        if (activeSpoolFilter === "with_spool" && Boolean(sp.is_refill)) return false;
+        if (activeSpoolFilter === "refill" && !Boolean(sp.is_refill)) return false;
         if (activeSpoolFilter === "PLA" && !String(sp.material || "").toUpperCase().includes("PLA")) return false;
         if (activeSpoolFilter === "PETG" && !String(sp.material || "").toUpperCase().includes("PETG")) return false;
         if (activeSpoolFilter === "TPU" && !String(sp.material || "").toUpperCase().includes("TPU")) return false;
@@ -7225,16 +7539,22 @@
         return true;
       });
 
-      const box = document.getElementById("mob-spools");
+      const sortMode = sortSel ? sortSel.value : "default";
+      const remOf = (s) => Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0));
+      const pctOf = (s) => remOf(s) / Math.max(1, Number(s.label_weight || 1000));
+      if (sortMode === "rem_asc") filtered.sort((a, b) => remOf(a) - remOf(b));
+      else if (sortMode === "rem_desc") filtered.sort((a, b) => remOf(b) - remOf(a));
+      else if (sortMode === "pct_asc") filtered.sort((a, b) => pctOf(a) - pctOf(b));
+      else if (sortMode === "material") filtered.sort((a, b) => String(a.material || "").localeCompare(String(b.material || "")) || String(a.color_name || "").localeCompare(String(b.color_name || "")));
+      else if (sortMode === "brand") filtered.sort((a, b) => String(a.brand || "").localeCompare(String(b.brand || "")) || String(a.material || "").localeCompare(String(b.material || "")));
+
       if (!filtered.length) {
-        const pl = isMobPl();
         box.innerHTML = all.length === 0
           ? `<div class="empty-mob-box"><strong>${pl ? "Twój magazyn szpul jest pusty" : "Your spool inventory is empty"}</strong><div class="muted" style="margin:4px 0 9px">${pl ? "Dodaj pierwszą szpulę (z gotową tarą pustej rolki, kodem QR i tagiem NFC) lub zsynchronizuj z PC." : "Add your first spool (with empty spool tare presets, QR label, and NFC tag) or sync from PC."}</div><button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">${pl ? "Dodaj pierwszą szpulę" : "Add First Spool"}</button></div>`
           : `<div class="muted">${pl ? "Brak szpul spełniających filtr — wyczyść filtr lub kliknij „Nowa szpula”." : "No spools match this filter — clear the filter or tap New Spool."}</div>`;
         return;
       }
 
-      const cur = getCurrencySuffix();
       box.innerHTML = filtered.map(sp => {
         const idNum = Number(sp.id) || 0;
         const labelW = Math.max(1, Number(sp.label_weight || 1000));
@@ -7247,12 +7567,15 @@
         const inAms = getEffectiveSlots().find(s => Number(s.spool_id) === idNum);
         const slotTag = inAms ? `<span class="badge info">${escM(formatSlotDisplayTitle(inAms))}</span>` : "";
         const qInfo = Number(sp.reserved_queue_g) > 0 ? ` (${escM(tM("in_queue_lbl"))}: -${Number(sp.reserved_queue_g).toFixed(0)}g)` : "";
+        const isRef = Boolean(sp.is_refill);
+        const refillPill = `<button type="button" class="badge" style="cursor:pointer;border:1px solid ${isRef ? "rgba(16,185,129,.45)" : "rgba(59,130,246,.38)"};background:${isRef ? "rgba(16,185,129,.16)" : "rgba(59,130,246,.12)"};color:${isRef ? "#6ee7b7" : "#93c5fd"}" onclick="event.stopPropagation();mobSetRefill(${idNum}, ${!isRef})" title="${pl ? "Dotknij, aby przełączyć: Refill ↔ Ze szpulą" : "Tap to toggle: Refill ↔ With spool"}">${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")}</button>`;
         return `<div class="spool" onclick="openSpoolSheet(${idNum})">
           <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
           <div style="flex:1;min-width:0">
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
               <strong style="font-size:0.85rem">#${idNum} ${escM(sp.brand)} ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
               ${slotTag}
+              ${refillPill}
             </div>
             <div class="muted">${escM(sp.color_name)} • <strong style="color:${rem < lowThr ? '#fcd34d' : '#4ade80'}">${rem.toFixed(0)} g</strong> (${pct}% • ~${valLeft} ${escM(cur)})${qInfo}</div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px">
@@ -7262,8 +7585,9 @@
             ${calTxt ? `<div class="cal-line-mob">${escM(calTxt)}</div>` : ""}
             ${buildMobSpoolForecastStrip(sp)}
           </div>
-          <div style="display:flex;align-items:center;flex-shrink:0">
+          <div style="display:flex;flex-direction:column;gap:4px;align-items:center;flex-shrink:0">
             <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})" title="Edit">✏️</button>
+            <button class="btn btn-sm" onclick="event.stopPropagation();mobShopAddFromSpool(${idNum})" title="${pl ? "Do listy zakupów" : "Add to shopping list"}">🛒</button>
           </div>
         </div>`;
       }).join("");
@@ -7383,10 +7707,31 @@
       vibrateIfEnabled();
     }
 
+    function setMobEditorRefill(isRef) {
+      const flag = Boolean(isRef);
+      const chk = document.getElementById("se-is-refill");
+      if (chk) chk.checked = flag;
+      const pl = isMobPl();
+      const lbl = document.getElementById("se-type-lbl");
+      if (lbl) lbl.textContent = pl ? "Format szpuli (ze szpulą czy sam Refill)" : "Spool format (With spool vs Refill)";
+      const spBtn = document.getElementById("se-type-spool-btn");
+      const refBtn = document.getElementById("se-type-refill-btn");
+      if (spBtn) {
+        spBtn.textContent = pl ? "🧵 Ze szpulą" : "🧵 With spool";
+        spBtn.classList.toggle("btn-p", !flag);
+      }
+      if (refBtn) {
+        refBtn.textContent = "♻️ Refill";
+        refBtn.classList.toggle("btn-p", flag);
+      }
+    }
+
     function onSpoolBrandPresetChange(val) {
       const [bName, tareStr] = String(val || "").split("|");
       if (bName && bName !== "custom") document.getElementById("se-brand").value = bName === "Bambu Refill" ? "Bambu Lab" : bName;
       if (tareStr) document.getElementById("se-tare-w").value = Number(tareStr) || 200;
+      if (bName === "Bambu Refill") setMobEditorRefill(true);
+      else if (bName && bName !== "custom") setMobEditorRefill(false);
     }
 
     let _mobSpoolEditOrig = null;
@@ -7412,6 +7757,7 @@
         }
         matSel.value = rawMat || "PLA";
       }
+      setMobEditorRefill(Boolean(sp && sp.is_refill));
       document.getElementById("se-subtype").value = sp ? (sp.subtype || "") : "Basic";
       document.getElementById("se-color-name").value = sp ? (sp.color_name || "Black") : "Bambu Green";
       const rawSpHex = sp ? String(sp.color_hex || sp.hex || "").trim() : "";
@@ -7468,6 +7814,7 @@
       const weightUsed = Number(Math.max(0, labelW - remW).toFixed(2));
       const coreW = Math.max(0, Number(document.getElementById("se-tare-w").value ?? 250));
       const costKg = Math.max(1, Number(document.getElementById("se-cost-kg").value || 65));
+      const isRefill = Boolean(document.getElementById("se-is-refill")?.checked);
       const parseOptCal = (id, isInt) => {
         const raw = (document.getElementById(id)?.value || "").trim();
         if (raw === "") return null;
@@ -7493,6 +7840,7 @@
         remaining_grams: remW,
         remaining_g: remW,
         cost_per_kg: costKg,
+        is_refill: isRefill,
         flow_ratio: flowRatio,
         pa_k: paK,
         nozzle_temp: nozzleTemp,
@@ -7652,6 +8000,11 @@
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
       }
       store.spools = (store.spools || []).filter(s => String(s.id) !== String(editId));
+      if (targetSp && Number.isFinite(editNum) && editNum > 0) {
+        if (!Array.isArray(store.archived_spools)) store.archived_spools = [];
+        store.archived_spools = store.archived_spools.filter(s => String(s.id) !== String(editId));
+        store.archived_spools.unshift({ ...targetSp, archived: true });
+      }
       (store.slots || []).forEach(sl => { if (String(sl.spool_id) === String(editId)) sl.spool_id = null; });
       if (store.printer && String(store.printer.mounted_spool_id) === String(editId)) {
         store.printer.mounted_spool_id = null;
@@ -14693,7 +15046,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.34";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.35";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

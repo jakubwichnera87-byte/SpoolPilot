@@ -4,6 +4,16 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.35] - 2026-12-02
+
+### Added
+- **Refill vs With-Spool Selection & Mixed Shopping Split (PC + Android)** (`backend/db.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Added `refill_qty` column and migration to `shopping_list`, normalizing mixed `refill_qty` + `spool_qty` splits on `POST`/`PATCH`/`GET /api/shopping-list`, merging same-filament rows regardless of `is_refill`, returning warehouse summary counts (including archived reusable spools), and creating the exact split of `is_refill=0` and `is_refill=1` spools in `POST /api/shopping-list/{id}/to-stock` (plus offline Android 4G/5G parity).
+  - Added inline `🧵 Spool [−/+]` and `♻️ Refill [−/+]` steppers, `All spool` / `All refill` quick toggles, dual With-Spool + Refill catalog inputs, summary totals, and split-aware Copy/Share exports on both PC and Android.
+  - Added 1-click/1-tap `♻️ Refill` ↔ `🧵 With spool` toggle pills on every spool card, `🧵 With spool` & `♻️ Refill` inventory filters on PC and Android, and an explicit With-Spool/Refill selector inside the Android spool editor modal (synced offline via `/api/mobile/sync-ops` `spool_refill`).
+- **Full Mobile Filament Warehouse on Android** (`backend/main.py`, `android/assets/www/index.html`):
+  - Added a Warehouse KPI summary strip (total spools, remaining kg, stock value, tappable With-Spool/Refill/Low/Dry pills), spool sorting selector (`Newest`, `Least g`, `Most g`, `Lowest %`, `Material`, `Brand`), quick `🛒` shopping action on spool cards, and **`📦 Archive`** synced via `/api/mobile/bundle` (`archived_spools`) with 1-tap **`↩️ Restore`** (`spool_restore` offline sync).
+
 ## [8.3.34] - 2026-12-02
 
 ### Fixed

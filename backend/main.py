@@ -622,7 +622,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.34", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.35", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. A wildcard here let ANY website
 # open in a browser on this PC read printer access codes and drive POST/DELETE routes via fetch().
 # Allowed: localhost / loopback, private LAN & Tailscale (100.64/10, *.ts.net) addresses on any port,
@@ -4860,6 +4860,8 @@ class ShoppingItemIn(BaseModel):
     color_hex: str | None = None
     is_refill: bool = False
     qty: int = 1
+    refill_qty: int | None = None
+    spool_qty: int | None = None
     label_weight: float = 1000.0
     note: str = ""
     source_spool_id: int | None = None
@@ -4872,6 +4874,13 @@ class ShoppingItemIn(BaseModel):
             raise ValueError("qty must be 1-99")
         return v
 
+    @field_validator("refill_qty", "spool_qty")
+    @classmethod
+    def _val_split_qty(cls, v: int | None) -> int | None:
+        if v is not None and (v < 0 or v > 99):
+            raise ValueError("split qty must be 0-99")
+        return v
+
     @field_validator("label_weight")
     @classmethod
     def _val_lw(cls, v: float) -> float:
@@ -4881,6 +4890,8 @@ class ShoppingItemIn(BaseModel):
 class ShoppingItemPatch(BaseModel):
     qty: int | None = None
     is_refill: bool | None = None
+    refill_qty: int | None = None
+    spool_qty: int | None = None
     bought: bool | None = None
     note: str | None = None
 
@@ -4890,6 +4901,58 @@ class ShoppingItemPatch(BaseModel):
         if v is not None and (v < 1 or v > 99):
             raise ValueError("qty must be 1-99")
         return v
+
+    @field_validator("refill_qty", "spool_qty")
+    @classmethod
+    def _val_split_qty(cls, v: int | None) -> int | None:
+        if v is not None and (v < 0 or v > 99):
+            raise ValueError("split qty must be 0-99")
+        return v
+
+
+def _resolve_shop_split(
+    qty: int,
+    is_refill: bool,
+    refill_qty: int | None = None,
+    spool_qty: int | None = None,
+) -> tuple[int, int, int, bool]:
+    """Normalize (qty, is_refill, refill_qty, spool_qty) -> (qty, refill_qty, spool_qty, is_refill_all)."""
+    if refill_qty is not None and spool_qty is not None:
+        rq = max(0, min(99, int(refill_qty)))
+        sq = max(0, min(99, int(spool_qty)))
+        tot = max(1, min(99, rq + sq))
+        if rq + sq == 0:
+            rq = 1 if is_refill else 0
+            sq = tot - rq
+        elif rq > tot:
+            rq = tot
+            sq = 0
+        else:
+            sq = tot - rq
+        return tot, rq, sq, (rq > 0 and sq == 0)
+    if refill_qty is not None:
+        rq = max(0, min(99, int(refill_qty)))
+        tot = max(1, min(99, max(int(qty or 1), rq)))
+        sq = max(0, tot - rq)
+        return tot, rq, sq, (rq > 0 and sq == 0)
+    if spool_qty is not None:
+        sq = max(0, min(99, int(spool_qty)))
+        tot = max(1, min(99, max(int(qty or 1), sq)))
+        rq = max(0, tot - sq)
+        return tot, rq, sq, (rq > 0 and sq == 0)
+    tot = max(1, min(99, int(qty or 1)))
+    rq = tot if is_refill else 0
+    sq = tot - rq
+    return tot, rq, sq, bool(is_refill)
+
+
+def _row_refill_qty(r: Any) -> int:
+    tot = max(1, int(r["qty"] or 1))
+    keys = r.keys() if hasattr(r, "keys") else ()
+    raw_rq = r["refill_qty"] if "refill_qty" in keys else None
+    if raw_rq is not None:
+        return max(0, min(tot, int(raw_rq)))
+    return tot if bool(r["is_refill"]) else 0
 
 
 def _shop_store_url(brand: str, material: str, subtype: str, color: str, refill: bool) -> str:
@@ -4903,6 +4966,10 @@ def _shop_store_url(brand: str, material: str, subtype: str, color: str, refill:
 
 
 def _serialize_shop_item(r: Any) -> dict[str, Any]:
+    tot = max(1, int(r["qty"] or 1))
+    rq = _row_refill_qty(r)
+    sq = max(0, tot - rq)
+    eff_refill = rq > 0 and sq == 0
     return {
         "id": int(r["id"]),
         "brand": r["brand"] or "",
@@ -4910,13 +4977,15 @@ def _serialize_shop_item(r: Any) -> dict[str, Any]:
         "subtype": r["subtype"] or "",
         "color_name": r["color_name"] or "",
         "hex": hex6(r["rgba"]),
-        "is_refill": bool(r["is_refill"]),
-        "qty": int(r["qty"] or 1),
+        "is_refill": eff_refill,
+        "qty": tot,
+        "refill_qty": rq,
+        "spool_qty": sq,
         "label_weight": float(r["label_weight"] or 1000.0),
         "note": r["note"] or "",
         "source_spool_id": r["source_spool_id"],
         "bought": bool(r["bought"]),
-        "store_url": _shop_store_url(r["brand"] or "", r["material"] or "", r["subtype"] or "", r["color_name"] or "", bool(r["is_refill"])),
+        "store_url": _shop_store_url(r["brand"] or "", r["material"] or "", r["subtype"] or "", r["color_name"] or "", rq > 0),
         "created_at": r["created_at"],
     }
 
@@ -4933,13 +5002,23 @@ async def get_shopping_list():
         settings = await get_all_settings(conn)
         cur = await conn.execute("SELECT * FROM shopping_list ORDER BY bought ASC, id DESC")
         items = [_serialize_shop_item(r) for r in await cur.fetchall()]
-        on_list = {_shop_key(i["brand"], i["material"], i["subtype"], i["color_name"]) for i in items if not i["bought"]}
+        open_items = [i for i in items if not i["bought"]]
+        on_list = {_shop_key(i["brand"], i["material"], i["subtype"], i["color_name"]) for i in open_items}
         low_g = max(0.0, _float_set(settings, "low_spool_threshold_g", 100.0))
         cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0")
         rows = await cur_s.fetchall()
+        cur_arch = await conn.execute("SELECT COUNT(*) FROM spools WHERE archived = 1 AND COALESCE(is_refill, 0) = 0")
+        arch_reusable = int((await cur_arch.fetchone())[0] or 0)
         # several spools of the same filament: only suggest when all of them together run low
         groups: dict[str, dict[str, Any]] = {}
+        stock_refill_cnt = 0
+        stock_spool_cnt = 0
         for r in rows:
+            is_ref_r = bool(r["is_refill"]) if "is_refill" in r.keys() and r["is_refill"] is not None else False
+            if is_ref_r:
+                stock_refill_cnt += 1
+            else:
+                stock_spool_cnt += 1
             k = _shop_key(r["brand"], r["material"], r["subtype"], r["color_name"])
             rem = max(0.0, float(r["label_weight"] or 1000.0) - float(r["weight_used"] or 0.0))
             g = groups.setdefault(k, {"rem": 0.0, "row": r})
@@ -4963,40 +5042,60 @@ async def get_shopping_list():
                     }
                 )
         suggestions.sort(key=lambda x: x["remaining_g"])
-        return {"items": items, "suggestions": suggestions}
+        summary = {
+            "total_rolls": sum(int(i["qty"]) for i in open_items),
+            "total_refills": sum(int(i["refill_qty"]) for i in open_items),
+            "total_with_spool": sum(int(i["spool_qty"]) for i in open_items),
+            "stock_total": len(rows),
+            "stock_refills": stock_refill_cnt,
+            "stock_with_spool": stock_spool_cnt,
+            "archived_reusable_spools": arch_reusable,
+        }
+        return {"items": items, "suggestions": suggestions, "summary": summary}
     finally:
         await conn.close()
 
 
 @app.post("/api/shopping-list")
 async def add_shopping_item(payload: ShoppingItemIn):
-    """Adds to the list; the same filament + same type (refill / with spool) already on it just raises the count."""
+    """Adds to the list; merges same unbought filament by summing qty and refill_qty so mixed splits live in one row."""
+    tot_qty, add_rq, add_sq, eff_is_refill = _resolve_shop_split(
+        payload.qty, payload.is_refill, payload.refill_qty, payload.spool_qty
+    )
     conn = await get_db()
     try:
         bought_int = 1 if payload.bought else 0
         cur = await conn.execute(
             """SELECT * FROM shopping_list WHERE bought = ? AND LOWER(brand) = LOWER(?) AND LOWER(material) = LOWER(?)
-               AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) AND is_refill = ?""",
-            (bought_int, payload.brand.strip(), payload.material.strip(), payload.subtype.strip(), payload.color_name.strip(), 1 if payload.is_refill else 0),
+               AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) ORDER BY id DESC LIMIT 1""",
+            (bought_int, payload.brand.strip(), payload.material.strip(), payload.subtype.strip(), payload.color_name.strip()),
         )
         existing = await cur.fetchone()
         if existing:
-            new_qty = min(99, int(existing["qty"] or 1) + payload.qty)
-            await conn.execute("UPDATE shopping_list SET qty = ?, updated_at = datetime('now') WHERE id = ?", (new_qty, existing["id"]))
+            prev_qty = max(1, int(existing["qty"] or 1))
+            prev_rq = _row_refill_qty(existing)
+            new_qty = min(99, prev_qty + tot_qty)
+            new_rq = min(new_qty, prev_rq + add_rq)
+            new_is_ref = 1 if (new_rq > 0 and new_rq == new_qty) else 0
+            await conn.execute(
+                "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ?, updated_at = datetime('now') WHERE id = ?",
+                (new_qty, new_rq, new_is_ref, existing["id"]),
+            )
             item_id = int(existing["id"])
         else:
             rgba = normalize_rgba(payload.color_hex or "#FFFFFF")
             cur_i = await conn.execute(
-                """INSERT INTO shopping_list (brand, material, subtype, color_name, rgba, is_refill, qty, label_weight, note, source_spool_id, bought)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO shopping_list (brand, material, subtype, color_name, rgba, is_refill, qty, refill_qty, label_weight, note, source_spool_id, bought)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     payload.brand.strip() or "Bambu Lab",
                     payload.material.strip() or "PLA",
                     payload.subtype.strip(),
                     payload.color_name.strip(),
                     rgba,
-                    1 if payload.is_refill else 0,
-                    payload.qty,
+                    1 if eff_is_refill else 0,
+                    tot_qty,
+                    add_rq,
                     payload.label_weight,
                     payload.note.strip()[:300],
                     payload.source_spool_id,
@@ -5021,11 +5120,50 @@ async def patch_shopping_item(item_id: int, payload: ShoppingItemPatch):
         row = await cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Item not found")
+        old_qty = max(1, int(row["qty"] or 1))
+        old_rq = _row_refill_qty(row)
+        old_sq = max(0, old_qty - old_rq)
+
+        if payload.refill_qty is not None and payload.spool_qty is not None:
+            new_qty, new_rq, _, eff_ref = _resolve_shop_split(
+                payload.qty or (payload.refill_qty + payload.spool_qty),
+                bool(payload.is_refill) if payload.is_refill is not None else (old_rq == old_qty),
+                payload.refill_qty,
+                payload.spool_qty,
+            )
+        elif payload.refill_qty is not None:
+            new_qty = max(1, min(99, int(payload.qty) if payload.qty is not None else max(old_qty, int(payload.refill_qty))))
+            new_rq = max(0, min(new_qty, int(payload.refill_qty)))
+            eff_ref = new_rq > 0 and new_rq == new_qty
+        elif payload.spool_qty is not None:
+            new_qty = max(1, min(99, int(payload.qty) if payload.qty is not None else max(old_qty, int(payload.spool_qty))))
+            new_sq = max(0, min(new_qty, int(payload.spool_qty)))
+            new_rq = max(0, new_qty - new_sq)
+            eff_ref = new_rq > 0 and new_rq == new_qty
+        elif payload.is_refill is not None:
+            new_qty = max(1, min(99, int(payload.qty) if payload.qty is not None else old_qty))
+            new_rq = new_qty if payload.is_refill else 0
+            eff_ref = bool(payload.is_refill)
+        elif payload.qty is not None:
+            new_qty = max(1, min(99, int(payload.qty)))
+            if old_rq == old_qty:
+                new_rq = new_qty
+            elif old_rq == 0:
+                new_rq = 0
+            else:
+                new_rq = min(old_rq, new_qty)
+            eff_ref = new_rq > 0 and new_rq == new_qty
+        else:
+            new_qty = old_qty
+            new_rq = old_rq
+            eff_ref = new_rq > 0 and old_sq == 0
+
         await conn.execute(
-            "UPDATE shopping_list SET qty = ?, is_refill = ?, bought = ?, note = ?, updated_at = datetime('now') WHERE id = ?",
+            "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ?, bought = ?, note = ?, updated_at = datetime('now') WHERE id = ?",
             (
-                payload.qty if payload.qty is not None else row["qty"],
-                (1 if payload.is_refill else 0) if payload.is_refill is not None else row["is_refill"],
+                new_qty,
+                new_rq,
+                1 if eff_ref else 0,
                 (1 if payload.bought else 0) if payload.bought is not None else row["bought"],
                 payload.note.strip()[:300] if payload.note is not None else row["note"],
                 item_id,
@@ -5054,7 +5192,7 @@ async def delete_shopping_item(item_id: int):
 
 @app.post("/api/shopping-list/{item_id}/to-stock")
 async def shopping_item_to_stock(item_id: int):
-    """Bought: adds `qty` new full spools to the inventory (refill flag and colour carried over), drops the item."""
+    """Bought: adds `refill_qty` refill spools + `spool_qty` with-spool rolls to inventory, drops the item."""
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
@@ -5076,13 +5214,17 @@ async def shopping_item_to_stock(item_id: int):
             if src:
                 core_w = _core_weight_or_default(src["core_weight"])
                 cost_kg = src["cost_per_kg"]
+        tot_qty = max(1, int(row["qty"] or 1))
+        rq = _row_refill_qty(row)
+        sq = max(0, tot_qty - rq)
         new_ids = []
-        for _ in range(max(1, int(row["qty"] or 1))):
+        # Create `spool_qty` with-spool rolls (is_refill=0) followed by `refill_qty` refills (is_refill=1)
+        for is_ref_flag in ([0] * sq) + ([1] * rq):
             cur_i = await conn.execute(
                 """INSERT INTO spools (brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
                                        cost_per_kg, is_rfid, is_refill)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)""",
-                (row["brand"], row["material"], row["subtype"], row["color_name"], row["rgba"], float(row["label_weight"] or 1000.0), core_w, cost_kg, int(row["is_refill"] or 0)),
+                (row["brand"], row["material"], row["subtype"], row["color_name"], row["rgba"], float(row["label_weight"] or 1000.0), core_w, cost_kg, is_ref_flag),
             )
             new_ids.append(int(cur_i.lastrowid))
         await conn.commit()
@@ -5090,7 +5232,7 @@ async def shopping_item_to_stock(item_id: int):
         await conn.close()
     _trigger_studio_filament_autosync()
     await hub.broadcast("refresh")
-    return {"ok": True, "spool_ids": new_ids}
+    return {"ok": True, "spool_ids": new_ids, "refill_added": rq, "with_spool_added": sq}
 
 
 class UsageCorrectionEntry(BaseModel):
@@ -5715,7 +5857,7 @@ async def studio_analyze_3mf(file: UploadFile = File(...)):
 class MobilePendingOp(BaseModel):
     op_id: str | None = None
     ts: str | int | float | None = None
-    kind: str  # "dry" | "dryer_start" | "dryer_stop" | "delete_drying_log" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del" | "print_quick_deduct" | "print_fav" | "mount_spool" | "clear_plate"
+    kind: str  # "dry" | "dryer_start" | "dryer_stop" | "delete_drying_log" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_refill" | "spool_restore" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del" | "print_quick_deduct" | "print_fav" | "mount_spool" | "clear_plate"
     spool_id: int | None = 0
     printer_id: int | None = None
     client_temp_id: int | None = None
@@ -5724,6 +5866,7 @@ class MobilePendingOp(BaseModel):
     print_id: int | None = None
     cloud_task_id: str | None = None
     is_favorite: bool | None = None
+    is_refill: bool | None = None
     deduct_percent: float | None = None
     deduct_grams: float | None = None
     maint_id: int | None = None
@@ -6142,6 +6285,16 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 if update_fields:
                     await update_spool(int(eff_spool_id), SpoolUpdate(**update_fields))
                     applied += 1
+            elif op.kind == "spool_refill" and eff_spool_id and eff_spool_id > 0:
+                refill_val = op.is_refill
+                if refill_val is None and isinstance(op.spool_data, dict) and "is_refill" in op.spool_data:
+                    refill_val = bool(op.spool_data["is_refill"])
+                if refill_val is not None:
+                    await update_spool(int(eff_spool_id), SpoolUpdate(is_refill=bool(refill_val)))
+                    applied += 1
+            elif op.kind == "spool_restore" and eff_spool_id and eff_spool_id > 0:
+                await update_spool(int(eff_spool_id), SpoolUpdate(archived=False))
+                applied += 1
             elif op.kind == "spool_delete" and (eff_spool_id or op.cloud_spool_id):
                 del_target_id = int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None
                 if op.cloud_spool_id:
@@ -6346,9 +6499,13 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
         slots, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
         if full_export:
             cur_s = await conn.execute("SELECT * FROM spools ORDER BY id ASC")
+            spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
+            archived_spools = [sp for sp in spools if sp.get("archived")]
         else:
             cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-        spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
+            spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
+            cur_arch = await conn.execute("SELECT * FROM spools WHERE archived = 1 ORDER BY id DESC LIMIT 200")
+            archived_spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_arch.fetchall()]
         filament_shopping_list = await enrich_spools_with_burn_rate(conn, [sp for sp in spools if not sp.get("archived")], settings)
         waste_summary = await _compute_waste_summary(conn)
         spools_lookup_mob = await _load_spools_lookup(conn)
@@ -6527,6 +6684,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             ],
             "slot_assignments": all_slot_assignments,
             "spools": spools,
+            "archived_spools": archived_spools,
             "filament_shopping_list": filament_shopping_list,
             "shopping_items": shopping_items,
             "waste_summary": waste_summary,
@@ -6650,7 +6808,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.34.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.35.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -6752,10 +6910,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.34.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.35.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -6789,24 +6947,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.34.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.35.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.34.apk",
+        filename="SpoolPilot-v8.3.35.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.34.exe",
+        filename="SpoolPilot_Setup_v8.3.35.exe",
         media_type="application/octet-stream",
     )
 

@@ -48,7 +48,10 @@ def test_shopping_list_flow(tmp_path, monkeypatch) -> None:
         b = client.post("/api/shopping-list", json={"material": "PETG", "subtype": "Basic", "color_name": "Black", "qty": 2}).json()
         assert a["id"] == b["id"] and b["qty"] == 3  # same filament + same type -> count goes up
         refill = client.post("/api/shopping-list", json={"material": "PETG", "subtype": "Basic", "color_name": "Black", "is_refill": True}).json()
-        assert refill["id"] != a["id"]  # refill is a separate line
+        # v8.3.35: same filament merges into one line tracking exact refill_qty vs spool_qty split
+        assert refill["id"] == a["id"] and refill["qty"] == 4 and refill["refill_qty"] == 1 and refill["spool_qty"] == 3
+        other = client.post("/api/shopping-list", json={"material": "PLA", "subtype": "Matte", "color_name": "Ash Gray", "is_refill": True}).json()
+        assert other["id"] != a["id"]
         lst = client.get("/api/shopping-list").json()
         assert lst["suggestions"] == []  # already on the list
         assert "bambulab.com" in a["store_url"]
@@ -65,7 +68,7 @@ def test_shopping_list_flow(tmp_path, monkeypatch) -> None:
         new = [s for s in spools if s["id"] in st["spool_ids"]]
         assert all(s["is_refill"] and s["remaining_g"] == 1000 and s["color_name"] == "Black" for s in new)
         assert all(i["id"] != a["id"] for i in client.get("/api/shopping-list").json()["items"])
-        assert client.delete(f"/api/shopping-list/{refill['id']}").json()["ok"]
+        assert client.delete(f"/api/shopping-list/{other['id']}").json()["ok"]
 
 
 def test_catalog_has_petg_basic(tmp_path, monkeypatch) -> None:

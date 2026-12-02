@@ -428,6 +428,7 @@ CREATE TABLE IF NOT EXISTS shopping_list (
     rgba TEXT DEFAULT 'FFFFFFFF',
     is_refill INTEGER DEFAULT 0,
     qty INTEGER DEFAULT 1,
+    refill_qty INTEGER DEFAULT NULL,
     label_weight REAL DEFAULT 1000.0,
     note TEXT DEFAULT '',
     source_spool_id INTEGER,
@@ -506,6 +507,9 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("quoted_price_pln", "REAL DEFAULT 0.0"),
         ("night_auto_off", "INTEGER DEFAULT 0"),
         ("priority", "INTEGER DEFAULT 0"),
+    ],
+    "shopping_list": [
+        ("refill_qty", "INTEGER DEFAULT NULL"),
     ],
 }
 
