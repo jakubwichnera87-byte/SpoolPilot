@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.36] - 2026-12-02
+
+### Dodano
+- **Podgląd Magazynu filamentów bezpośrednio w Liście zakupów (Android i PC) + Katalog kolorów offline** (`backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Dodano przeszukiwalną sekcję **📦 Magazyn filamentów** bezpośrednio w zakładce Zakupy na telefonie i PC — z podglądem wszystkich posiadanych kolorów/materiałów, gramatury, liczby `🧵 Ze szpulą` vs `♻️ Refill`, pustych szpul z archiwum, znacznikiem `🛒 Na liście` oraz szybkimi przyciskami `+1 🧵 Szpula` i `+1 ♻️ Refill`.
+  - Dołączono pełny katalog `catalog_colors` do `/api/mobile/bundle`, dzięki czemu katalog kolorów (Bambu Lab i inne marki) działa na telefonie także 100% offline na 4G/5G.
+
+### Poprawiono
+- **Backend i bezstratny backup (7 poprawek)** (`backend/backup_sync.py`, `backend/bambu_cloud.py`, `backend/main.py`):
+  - Zachowano podział `refill_qty`/`spool_qty`, `source_spool_id` oraz `archived_spools` przy przywracaniu kopii JSON; odizolowano aktywne szpule i zdjęto limity 200/500 dla `shopping_list`/`drying_logs` w `full_export=True`; ujednolicono deduplikację pustej marki/materiału oraz uzupełnianie `source_spool_id`/`note` przy łączeniu pozycji zakupowych; poprawiono zgłaszanie niekompletnych operacji `spool_refill` w `unapplied_op_ids`; naprawiono domykanie w Bambu Cloud wydruków oznaczonych po restarcie PC jako `failed / 0g` (gdy Chmura potwierdziła `completed`) oraz bezpieczne parsowanie `h.get("id")` w synchronizacji filamentów.
+- **Frontend PC (`frontend/app.js`)**:
+  - Dodano ochronę kolejności odpowiedzi `_shopReqSeq`, optymistyczne aktualizacje i kolejkowanie `PATCH` (szybkie klikanie `+`/`−` nie gubi już kliknięć), blokadę podwójnego kliknięcia w `addAllUrgentToShoppingList` oraz zaokrąglanie ilości całkowitych w katalogu kolorów.
+- **Android WebView i natywna Java / widżety (13 poprawek)** (`android/assets/www/index.html`, `MqttHelper.java`, `PrintProgressService.java`, `PrinterAppWidget.java`, `MainActivity.java`):
+  - Naprawiono zerowanie widżetów ekranu głównego do `IDLE / 0% / 0°C` po zimnym starcie/restarcie `PrintProgressService`; wyeliminowano literowe `"null"` w widżetach i powiadomieniach (`MqttHelper.optStr()`); usunięto zawieszone powiadomienie przy odświeżaniu widżetu offline (`bg_watch=false`) i braku numeru seryjnego; naprawiono utratę telemetrii przy odtworzeniu aktywności (`clearUiListener()`); zmieniono kopiowanie APK przy różnicy podpisu na strumieniowe (bez ryzyka OOM) i dodano token parowania PC.
+  - Naprawiono przełączanie `mobSetRefill()` na tymczasowych szpulach offline (`id < 0`), dodano mapowanie `shopIdMap` i `source_spool_id` w `flushPendingOpsToPc()`, zabezpieczono `mobShopBought()` przed podwójnym dotknięciem i nieaktualną ilością na PC, ochroniono oczekujące operacje szpul i czyszczenie `deleted_cloud_spool_ids` przy przywracaniu w `mergeBundleIntoStore()`, naprawiono usuwanie szpuli podczas trwającej synchronizacji, parsowanie pustej tary/reset presetu w edytorze oraz resetowanie `store.settings.preferred_conn_mode` przy parowaniu QR.
+
 ## [8.3.35] - 2026-12-02
 
 ### Dodano

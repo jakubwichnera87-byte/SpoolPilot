@@ -412,7 +412,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         super.onStart();
         PrintProgressService.setUiListener(this);
         PrintProgressService.onUiAttached();
-        if (pageLoaded && PrintProgressService.isBambuConfigured(this)) {
+        if (pageLoaded && PrintProgressService.isBambuConfigured(this) && PrintProgressService.hasPrinterSerial(this)) {
             if (!PrintProgressService.isServiceRunning()) {
                 startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
             } else {
@@ -441,8 +441,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         // Promote background idle-watch while Activity is still foreground-eligible (Android 12-15 FGS rule).
-        PrintProgressService.setUiListener(null);
-        PrintProgressService.onUiDetached();
+        PrintProgressService.clearUiListener(this, true);
     }
 
     @Override
@@ -453,8 +452,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     @Override
     protected void onStop() {
-        PrintProgressService.setUiListener(null);
-        PrintProgressService.onUiDetached();
+        PrintProgressService.clearUiListener(this, true);
         super.onStop();
     }
 
@@ -477,7 +475,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     @Override
     protected void onDestroy() {
-        PrintProgressService.setUiListener(null);
+        PrintProgressService.clearUiListener(this, false);
         if (webView != null) {
             try { webView.removeJavascriptInterface("NativeBridge"); } catch (Exception ignored) {}
             try { webView.stopLoading(); } catch (Exception ignored) {}
@@ -1572,7 +1570,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.35";
+            return "8.3.36";
         }
 
         @JavascriptInterface
@@ -1884,11 +1882,22 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                             return;
                         }
                         updateProgressToJs("download", 0, "");
-                        conn = (HttpURLConnection) u.openConnection();
+                        boolean isLocalOrVpn = MqttHelper.isDirectOverlayOrLanHost(host);
+                        android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                        conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(u) : u.openConnection());
                         conn.setInstanceFollowRedirects(true);
                         conn.setConnectTimeout(15000);
                         conn.setReadTimeout(60000);
                         conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                        if (isLocalOrVpn) {
+                            try {
+                                JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
+                                String pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
+                                if (!pairTok.isEmpty()) {
+                                    conn.setRequestProperty("Authorization", "Bearer " + pairTok);
+                                }
+                            } catch (Exception ignored) {}
+                        }
                         int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
                             updateProgressToJs("error", 0, "HTTP " + code);
@@ -1933,11 +1942,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         java.util.Set<String> mine = signingDigests(null);
                         java.util.Set<String> theirs = signingDigests(out.getAbsolutePath());
                         if (!mine.isEmpty() && !theirs.isEmpty() && java.util.Collections.disjoint(mine, theirs)) {
-                            // Android refuses to update an app signed with another key. Keep a copy in Downloads so it
-                            // can be installed right after uninstalling (the cache is wiped with the app).
-                            byte[] bytes = readAllBytes(out);
+                            // Android refuses to update an app signed with another key. Stream a copy to Downloads so it
+                            // can be installed right after uninstalling without loading the full APK into Java heap.
                             String nm = "SpoolPilot-" + (ai.versionName != null ? ai.versionName : "update") + ".apk";
-                            SavedFileResult res = writeBytesToPublicDownloads(nm, "application/vnd.android.package-archive", bytes);
+                            SavedFileResult res;
+                            try (java.io.FileInputStream fis = new java.io.FileInputStream(out)) {
+                                res = writeStreamToPublicDownloads(nm, "application/vnd.android.package-archive", fis);
+                            }
                             updateProgressToJs("signature_mismatch", 100, res.ok ? res.displayPath : "");
                             return;
                         }

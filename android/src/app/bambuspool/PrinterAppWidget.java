@@ -151,21 +151,20 @@ public class PrinterAppWidget extends AppWidgetProvider {
         d.pl = st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl");
 
         JSONObject prObj = store.optJSONObject("printer");
-        String fallbackName = (prObj != null && !prObj.optString("name", "").isEmpty())
-            ? prObj.optString("name", "SpoolPilot 3D")
-            : "SpoolPilot 3D";
-        d.printerName = snap.optString("printerName", fallbackName);
+        String prNameVal = MqttHelper.optStr(prObj, "name", "").trim();
+        String fallbackName = !prNameVal.isEmpty() ? prNameVal : "SpoolPilot 3D";
+        d.printerName = MqttHelper.optStr(snap, "printerName", fallbackName);
         if (d.printerName == null || d.printerName.trim().isEmpty()) d.printerName = fallbackName;
 
-        d.state = snap.optString("state", "IDLE").toUpperCase(Locale.ROOT);
-        String job = snap.optString("job", "");
+        d.state = MqttHelper.optStr(snap, "state", "IDLE").toUpperCase(Locale.ROOT);
+        String job = MqttHelper.optStr(snap, "job", "");
         d.pct = Math.max(0, Math.min(100, snap.optInt("pct", 0)));
         d.layer = snap.optInt("layer", 0);
         d.totLayers = snap.optInt("totLayers", 0);
         int eta = snap.optInt("eta", 0);
         d.noz = snap.optDouble("noz", 0.0);
         d.bed = snap.optDouble("bed", 0.0);
-        d.nextCcShort = snap.optString("nextCcShort", "").trim();
+        d.nextCcShort = MqttHelper.optStr(snap, "nextCcShort", "").trim();
         double settingsCoolC = st != null ? st.optDouble("bed_cooled_temp_c", 35.0) : 35.0;
         double coolTargetC = snap.optDouble("bedTargetCooldownC", settingsCoolC);
         if (coolTargetC <= 0.0) coolTargetC = 35.0;
@@ -286,8 +285,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
                 }
                 JSONObject sp = spId != 0L ? findSpoolById(activeSpools, spId) : null;
                 if (sp != null) {
-                    String lbl = sl.optString("slot_label", "");
-                    if (lbl.isEmpty()) lbl = sl.optString("title", "A" + (i + 1));
+                    String lbl = MqttHelper.optStr(sl, "slot_label", "").trim();
+                    if (lbl.isEmpty()) lbl = MqttHelper.optStr(sl, "title", "A" + (i + 1)).trim();
+                    if (lbl.isEmpty()) lbl = "A" + (i + 1);
                     d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
                     hasAnySlotSpool = true;
                 } else {

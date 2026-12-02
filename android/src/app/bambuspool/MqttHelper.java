@@ -47,6 +47,13 @@ import javax.net.ssl.X509TrustManager;
  */
 public final class MqttHelper {
 
+    /** Null-safe JSONObject string extractor (Android's optString returns literal "null" when value is JSONObject.NULL). */
+    public static String optStr(org.json.JSONObject o, String key, String def) {
+        if (o == null || key == null || o.isNull(key)) return def;
+        String val = o.optString(key, def);
+        return val == null ? def : val;
+    }
+
     private static final Map<String, CachedIp> DNS_CACHE = new ConcurrentHashMap<>();
 
     private static final class CachedIp {
@@ -336,7 +343,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.35\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.36\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");

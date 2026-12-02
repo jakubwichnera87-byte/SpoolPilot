@@ -511,7 +511,7 @@ def test_android_webview_v8333_fixes_present():
     assert "const normRelMat = (raw) =>" in html
     assert "return { ...c, schedule: cleanCached, _cached: true };" in html
     assert "const liveSlicerCur = Math.min(total, Math.max(1, remMin / tf));" in html
-    assert 'if (store.preferred_conn_mode === "standalone") store.preferred_conn_mode = "auto";' in html
+    assert 'if (store.settings?.preferred_conn_mode === "standalone") store.settings.preferred_conn_mode = "auto";' in html
     assert 'const pendingMountOps = prevPendingOps.filter(op => op && op.kind === "mount_spool");' in html
 
 

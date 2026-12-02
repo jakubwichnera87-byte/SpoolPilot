@@ -1104,7 +1104,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
 
     has_known = any(
         isinstance(parsed.get(k), (list, dict))
-        for k in ("spools", "printers", "printers_list", "prints", "orders", "settings")
+        for k in ("spools", "archived_spools", "printers", "printers_list", "prints", "orders", "settings")
     )
     if not has_known:
         return {
@@ -1112,7 +1112,48 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             "error": "JSON file is not a valid SpoolPilot backup bundle (missing spools/printers/prints/settings).",
         }
 
-    spools_in = parsed.get("spools") if isinstance(parsed.get("spools"), list) else []
+    def _opt_float(val: Any, default: float | None = None) -> float | None:
+        if val is None or isinstance(val, bool):
+            return default
+        if isinstance(val, str) and not val.strip():
+            return default
+        try:
+            fv = float(str(val).replace(",", ".").strip())
+            return fv if math.isfinite(fv) else default
+        except (ValueError, TypeError, OverflowError):
+            return default
+
+    def _opt_int(val: Any, default: int | None = None) -> int | None:
+        fv = _opt_float(val, None)
+        if fv is None:
+            return default
+        try:
+            return int(round(fv))
+        except (ValueError, TypeError, OverflowError):
+            return default
+
+    raw_spools_in = parsed.get("spools") if isinstance(parsed.get("spools"), list) else []
+    raw_arch_in = parsed.get("archived_spools") if isinstance(parsed.get("archived_spools"), list) else []
+    spools_in: list[dict[str, Any]] = []
+    seen_spool_ids: set[int] = set()
+    for sp in raw_spools_in:
+        if not isinstance(sp, dict):
+            continue
+        sid_v = _opt_int(sp.get("id"), None)
+        if sid_v is not None and sid_v > 0:
+            if sid_v in seen_spool_ids:
+                continue
+            seen_spool_ids.add(sid_v)
+        spools_in.append(sp)
+    for sp in raw_arch_in:
+        if not isinstance(sp, dict):
+            continue
+        sid_v = _opt_int(sp.get("id"), None)
+        if sid_v is not None and sid_v > 0:
+            if sid_v in seen_spool_ids:
+                continue
+            seen_spool_ids.add(sid_v)
+        spools_in.append({**sp, "archived": 1})
     printers_in = (
         parsed.get("printers_list")
         if isinstance(parsed.get("printers_list"), list)
@@ -1140,26 +1181,6 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 saf_conn.close()
             if cur_live is not None:
                 cur_live.close()
-
-    def _opt_float(val: Any, default: float | None = None) -> float | None:
-        if val is None or isinstance(val, bool):
-            return default
-        if isinstance(val, str) and not val.strip():
-            return default
-        try:
-            fv = float(str(val).replace(",", ".").strip())
-            return fv if math.isfinite(fv) else default
-        except (ValueError, TypeError, OverflowError):
-            return default
-
-    def _opt_int(val: Any, default: int | None = None) -> int | None:
-        fv = _opt_float(val, None)
-        if fv is None:
-            return default
-        try:
-            return int(round(fv))
-        except (ValueError, TypeError, OverflowError):
-            return default
 
     conn = sqlite3.connect(str(live_db_path), timeout=20.0)
     try:
@@ -1555,17 +1576,39 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
         shopping_in = parsed.get("shopping_items") or parsed.get("shopping_list") or []
         if isinstance(shopping_in, list) and shopping_in:
             conn.execute("DELETE FROM shopping_list")
+            existing_spool_ids_sh = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
             for sh in shopping_in:
                 if not isinstance(sh, dict):
                     continue
                 sh_rgba = str(sh.get("rgba") or sh.get("color_hex") or sh.get("hex") or "00AE42FF").lstrip("#").upper()
                 if len(sh_rgba) == 6:
                     sh_rgba += "FF"
+                raw_rq = _opt_int(sh.get("refill_qty"), None)
+                raw_sq = _opt_int(sh.get("spool_qty"), None)
+                sh_qty = max(1, min(99, _opt_int(sh.get("qty"), 1) or 1))
+                sh_is_ref_raw = bool(sh.get("is_refill"))
+                if raw_rq is not None and raw_sq is not None:
+                    rq_clamped = max(0, min(99, raw_rq))
+                    sq_clamped = max(0, min(99, raw_sq))
+                    sh_qty = max(1, min(99, rq_clamped + sq_clamped))
+                    sh_rq = min(sh_qty, rq_clamped) if (rq_clamped + sq_clamped > 0) else (1 if sh_is_ref_raw else 0)
+                elif raw_rq is not None:
+                    sh_rq = max(0, min(99, raw_rq))
+                    sh_qty = max(sh_qty, sh_rq)
+                elif raw_sq is not None:
+                    sq_clamped = max(0, min(99, raw_sq))
+                    sh_qty = max(sh_qty, sq_clamped)
+                    sh_rq = max(0, sh_qty - sq_clamped)
+                else:
+                    sh_rq = sh_qty if sh_is_ref_raw else 0
+                sh_is_ref_int = 1 if (sh_rq > 0 and sh_rq == sh_qty) else 0
+                raw_src_sid = _opt_int(sh.get("source_spool_id"), None)
+                src_sid = raw_src_sid if (raw_src_sid is not None and raw_src_sid in existing_spool_ids_sh) else None
                 conn.execute(
                     """
                     INSERT INTO shopping_list (
-                        brand, material, subtype, color_name, rgba, is_refill, qty, label_weight, note, bought
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        brand, material, subtype, color_name, rgba, is_refill, qty, refill_qty, label_weight, note, source_spool_id, bought
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(sh.get("brand") or "Bambu Lab"),
@@ -1573,10 +1616,12 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(sh.get("subtype") or ""),
                         str(sh.get("color_name") or ""),
                         sh_rgba[:8],
-                        1 if sh.get("is_refill") else 0,
-                        max(1, _opt_int(sh.get("qty"), 1) or 1),
+                        sh_is_ref_int,
+                        sh_qty,
+                        sh_rq,
                         _opt_float(sh.get("label_weight"), 1000.0) or 1000.0,
                         str(sh.get("note") or sh.get("notes") or ""),
+                        src_sid,
                         1 if sh.get("bought") else 0,
                     ),
                 )
