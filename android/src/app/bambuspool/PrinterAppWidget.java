@@ -92,6 +92,10 @@ public class PrinterAppWidget extends AppWidgetProvider {
         String timeHHMM;
         /** True when snapshot is >10 min old during an active print state. */
         boolean isStale = false;
+        /** True when the printer itself is confirmed online; false when powered off / unreachable. */
+        boolean isOnline = false;
+        /** Epoch ms of last confirmed telemetry packet from the printer. */
+        long lastSeenMs = 0L;
         /** Wall-clock end of the running print ("21:45" / "Sat 01:10"); empty when ETA is unknown. */
         String endHHMM = "";
         /** Compact next multi-color change chip (e.g. "🎨 →A1 14m"); empty on single-color prints. */
@@ -133,6 +137,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
     }
 
     static String stateDot(String state) {
+        if ("OFFLINE".equals(state)) return "🔴";
         if ("FAILED".equals(state)) return "🔴";
         if ("PAUSE".equals(state)) return "🟡";
         if ("FINISH".equals(state)) return "🔵";
@@ -156,7 +161,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
         d.printerName = MqttHelper.optStr(snap, "printerName", fallbackName);
         if (d.printerName == null || d.printerName.trim().isEmpty()) d.printerName = fallbackName;
 
-        d.state = MqttHelper.optStr(snap, "state", "IDLE").toUpperCase(Locale.ROOT);
+        d.state = MqttHelper.optStr(snap, "state", "OFFLINE").toUpperCase(Locale.ROOT);
         String job = MqttHelper.optStr(snap, "job", "");
         d.pct = Math.max(0, Math.min(100, snap.optInt("pct", 0)));
         d.layer = snap.optInt("layer", 0);
@@ -170,15 +175,34 @@ public class PrinterAppWidget extends AppWidgetProvider {
         if (coolTargetC <= 0.0) coolTargetC = 35.0;
 
         long telemetrySavedAtMs = snap.optLong("savedAtMs", 0L);
-        d.timeHHMM = new SimpleDateFormat("HH:mm", Locale.US).format(telemetrySavedAtMs > 0L ? new Date(telemetrySavedAtMs) : new Date());
-        boolean activeStateNow = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        d.isStale = activeStateNow && telemetrySavedAtMs > 0L && (System.currentTimeMillis() - telemetrySavedAtMs > 10L * 60000L);
+        d.lastSeenMs = snap.optLong("lastSeenMs", telemetrySavedAtMs);
+        boolean snapHasOnline = snap.has("online");
+        boolean snapOnline = snapHasOnline ? snap.optBoolean("online", false) : (!"OFFLINE".equals(d.state) && d.lastSeenMs > 0L);
+        d.isOnline = snapOnline && !"OFFLINE".equals(d.state);
+        if (!d.isOnline) {
+            d.state = "OFFLINE";
+        }
+        d.timeHHMM = d.lastSeenMs > 0L
+            ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(d.lastSeenMs))
+            : (d.isOnline ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date()) : "OFF");
+        boolean activeStateNow = d.isOnline && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state));
+        d.isStale = activeStateNow && d.lastSeenMs > 0L && (System.currentTimeMillis() - d.lastSeenMs > 10L * 60000L);
         long finishAtMs = snap.optLong("finishAtMs", 0L);
         if (!d.isStale && (finishAtMs <= 0L || "PAUSE".equals(d.state)) && eta > 0) finishAtMs = System.currentTimeMillis() + eta * 60000L;
         d.endHHMM = (!d.isStale && eta > 0 && activeStateNow)
             ? formatClock(finishAtMs, d.pl) : "";
 
-        if ("RUNNING".equals(d.state) || "PREPARE".equals(d.state)) {
+        if (!d.isOnline || "OFFLINE".equals(d.state)) {
+            d.etaShort = "—";
+            d.nextCcShort = "";
+            d.stateLabel = "OFFLINE";
+            d.stateColor = Color.parseColor("#F87171");
+            d.barProgress = 0;
+            d.jobLabel = d.pl ? "Drukarka offline" : "Printer offline";
+            d.meta = d.lastSeenMs > 0L
+                ? ((d.pl ? "Ostatnio online " : "Last seen ") + formatClock(d.lastSeenMs, d.pl))
+                : (d.pl ? "Wyłączona lub brak sieci" : "Powered off or unreachable");
+        } else if ("RUNNING".equals(d.state) || "PREPARE".equals(d.state)) {
             d.stateLabel = "PREPARE".equals(d.state) ? (d.pl ? "PRZYGOT." : "PREP") : (d.pl ? "DRUK" : "PRINT");
             d.stateColor = Color.parseColor("#4ADE80");
             d.barProgress = d.pct;
@@ -220,10 +244,10 @@ public class PrinterAppWidget extends AppWidgetProvider {
         } else {
             d.etaShort = "—";
             d.nextCcShort = "";
-            d.stateLabel = d.pl ? "GOTOWA" : "READY";
+            d.stateLabel = d.pl ? "ONLINE" : "ONLINE";
             d.stateColor = Color.parseColor("#4ADE80");
             d.barProgress = 0;
-            d.jobLabel = job.isEmpty() ? (d.pl ? "Gotowa do pracy" : "Ready to print") : job;
+            d.jobLabel = job.isEmpty() ? (d.pl ? "Online • Gotowa do pracy" : "Online • Ready to print") : job;
             d.meta = d.pl ? "Brak aktywnego druku" : "No active print";
         }
 
@@ -452,9 +476,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
         PendingIntent scanPi = makeOpenAppPendingIntent(context, 12, "spoolpilot://scan");
         PendingIntent spoolsPi = makeOpenAppPendingIntent(context, 13, "spoolpilot://tab/spools");
 
-        boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        String pctBig = activePrint ? (d.pct + "%") : ("FINISH".equals(d.state) ? "100%" : "—");
-        String temps = String.format(Locale.US, "🔥 %.0f°  🛏️ %.0f°", d.noz, d.bed);
+        boolean activePrint = d.isOnline && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state));
+        String pctBig = !d.isOnline ? "OFF" : (activePrint ? (d.pct + "%") : ("FINISH".equals(d.state) ? "100%" : "—"));
+        String temps = d.isOnline ? String.format(Locale.US, "🔥 %.0f°  🛏️ %.0f°", d.noz, d.bed) : "🔥 —  🛏️ —";
         String activeSpoolTxt = d.activeSpool != null
             ? (d.activeSpool.fullSpoolLabel() + " · " + d.activeSpool.remainingGrams + "g")
             : (d.pl ? "Brak szpuli" : "No spool");

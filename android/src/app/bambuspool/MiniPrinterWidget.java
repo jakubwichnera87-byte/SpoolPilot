@@ -40,9 +40,9 @@ public class MiniPrinterWidget extends AppWidgetProvider {
         PendingIntent openPi = PrinterAppWidget.makeOpenAppPendingIntent(context, 20, null);
         PendingIntent refreshPi = PrinterAppWidget.makeRefreshPendingIntent(context, 21);
 
-        boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        String bigPct = activePrint ? (d.pct + "%") : ("FINISH".equals(d.state) ? "100%" : d.stateLabel);
-        String temps = String.format(Locale.US, "🔥%.0f°  🛏️%.0f°", d.noz, d.bed);
+        boolean activePrint = d.isOnline && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state));
+        String bigPct = !d.isOnline ? "OFF" : (activePrint ? (d.pct + "%") : ("FINISH".equals(d.state) ? "100%" : d.stateLabel));
+        String temps = d.isOnline ? String.format(Locale.US, "🔥%.0f°  🛏️%.0f°", d.noz, d.bed) : "🔥 —   🛏️ —";
         String spoolLine;
         int spoolColor;
         if (activePrint && d.nextCcShort != null && !d.nextCcShort.isEmpty()) {
@@ -57,7 +57,11 @@ public class MiniPrinterWidget extends AppWidgetProvider {
         }
 
         String etaLine;
-        if (d.isStale) {
+        if (!d.isOnline) {
+            etaLine = d.lastSeenMs > 0L
+                ? ((d.pl ? "Offline · " : "Offline · ") + d.timeHHMM)
+                : (d.pl ? "Drukarka offline" : "Printer offline");
+        } else if (d.isStale) {
             etaLine = "⏱ " + d.timeHHMM + " · " + d.etaShort;
         } else if (activePrint && !d.endHHMM.isEmpty()) {
             String lTag = d.totLayers > 0 ? ((d.pl ? "W." : "L") + d.layer + "/" + d.totLayers + " · ") : "";

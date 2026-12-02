@@ -812,11 +812,18 @@ async def sync_cloud_tasks(
                                 seen_page_tids.add(ptid)
                                 hits.append(ph)
 
+            def _safe_status_code(entry: dict[str, Any]) -> int:
+                try:
+                    raw = entry.get("status")
+                    return int(raw) if raw is not None and str(raw).strip() != "" else 0
+                except (TypeError, ValueError):
+                    return 0
+
             if baseline_raw is None:
                 # Only anchor baseline on terminal tasks (2=completed, 3=cancelled/failed) so an actively
                 # running task (1/4) is never swallowed forever once it finishes!
                 max_existing_id = max(
-                    (_safe_tid(h) for h in hits if int(h.get("status") or 0) in (2, 3)),
+                    (_safe_tid(h) for h in hits if _safe_status_code(h) in (2, 3)),
                     default=0,
                 )
                 await set_setting(conn, "cloud_baseline_task_id", str(max_existing_id))
@@ -852,7 +859,7 @@ async def sync_cloud_tasks(
                     continue
                 if str(tid) in deleted_task_ids:
                     continue
-                status_code = int(h.get("status") or 0)
+                status_code = _safe_status_code(h)
                 if status_code not in (2, 3):
                     continue
                 matches_open_printing = str(tid) in open_printing_tids

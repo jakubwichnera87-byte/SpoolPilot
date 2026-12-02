@@ -1510,7 +1510,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent openPi = PendingIntent.getActivity(
                 MainActivity.this,
-                20,
+                220,
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
@@ -1570,7 +1570,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.37";
+            return "8.3.38";
         }
 
         @JavascriptInterface
@@ -1997,9 +1997,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         @JavascriptInterface
         public void clearFinishedPrintState() {
             PrintProgressService.clearFinishedStateStatic(MainActivity.this);
-            if (PrintProgressService.isServiceRunning()) {
-                startProgressServiceInternal(PrintProgressService.ACTION_CLEAR_FINISHED);
-            }
         }
 
         @JavascriptInterface

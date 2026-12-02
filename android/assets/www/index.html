@@ -242,6 +242,9 @@
     .modal-sheet {
       box-shadow: 0 -10px 36px rgba(0,0,0,0.55);
     }
+    .card.mob-live-online { border-color: rgba(34, 197, 94, 0.42); }
+    .card.mob-live-offline { border-color: rgba(239, 68, 68, 0.45); background: linear-gradient(145deg, rgba(32, 20, 24, 0.94), rgba(15, 18, 24, 0.96)); }
+    .card.mob-live-offline .kpi { opacity: 0.65; }
   </style>
 </head>
 <body>
@@ -250,7 +253,7 @@
   <div class="hdr">
     <div style="min-width:0;flex:1;display:flex;align-items:center;gap:6px;overflow:hidden">
       <div class="title">
-        <span class="hdr-brand-txt">🟢 SpoolPilot</span>
+        <span class="hdr-brand-txt"><span id="hdr-brand-dot">🔴</span> SpoolPilot</span>
         <button type="button" class="badge info hdr-net-pill" id="net-pill" onclick="openConnModeModal()" title="Switch connection mode">🏠 Wi-Fi ▾</button>
       </div>
       <div class="muted hidden" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
@@ -305,18 +308,19 @@
     </div>
 
     <!-- NARROW READ-ONLY LIVE STATUS BAR + 1-TAP BAMBU HANDY -->
-    <div class="card" id="mob-live-strip-card">
+    <div class="card mob-live-offline" id="mob-live-strip-card">
       <div class="row">
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <strong id="pr-name">3D Printer</strong>
+            <span class="badge off" id="pr-online-badge">🔴 Offline</span>
             <span class="badge info" id="pr-spec-badge">A1 Mini • 180³</span>
             <span class="badge" id="pr-driver-badge">✓ Verified</span>
             <span class="badge hidden" id="pr-wifi-badge">📶 —</span>
           </div>
           <div class="muted" id="pr-mode-lbl">Live telemetry monitor</div>
         </div>
-        <span id="pr-state" class="badge">READY</span>
+        <span id="pr-state" class="badge off">OFFLINE</span>
       </div>
 
       <!-- ACTIVE / IDLE JOB READ-ONLY PROGRESS STRIP -->
@@ -1882,7 +1886,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.37",
+      getAppVersion: () => "8.3.38",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2378,7 +2382,7 @@
         net_lte: "🌍 4G/5G LTE", net_vpn: "🛡️ Tailscale VPN", net_wifi: "🏠 Wi-Fi LAN",
         nav_live: "Na żywo", nav_trends: "Trendy 3D", nav_lib: "Biblioteka", nav_spools: "Szpule", nav_quote: "Wycena", nav_cfg: "Historia",
         connecting: "Łączenie…", live_conn: "Na żywo: {mode}", ready_job: "Gotowa do pracy", remote_mon: "Zdalny monitoring aktywny",
-        st_IDLE: "GOTOWA", st_RUNNING: "DRUKUJE", st_PREPARE: "PRZYGOTOWANIE", st_PAUSE: "PAUZA", st_FINISH: "UKOŃCZONO ✓", st_FAILED: "BŁĄD",
+        st_IDLE: "GOTOWA", st_RUNNING: "DRUKUJE", st_PREPARE: "PRZYGOTOWANIE", st_PAUSE: "PAUZA", st_FINISH: "UKOŃCZONO ✓", st_FAILED: "BŁĄD", st_OFFLINE: "OFFLINE",
         finish_ready_hdr: "✅ Wydruk ukończony — stół zimny, gotowa na kolejny druk!",
         btn_clear_plate: "Zdjęto ze stołu (Wyczyść)",
         hdr_workshop: "🧰 Narzędzia Warsztatowe i Ruch XYZ",
@@ -2514,7 +2518,7 @@
         net_lte: "LTE/5G Cloud", net_vpn: "VPN / Tailscale", net_wifi: "Wi-Fi + Cloud",
         nav_live: "Live", nav_trends: "3D Trends", nav_lib: "Library", nav_spools: "Spools", nav_quote: "Quote", nav_cfg: "History",
         connecting: "Connecting…", live_conn: "Live: {mode}", ready_job: "Ready to print", remote_mon: "Remote telemetry active",
-        st_IDLE: "READY", st_RUNNING: "PRINTING", st_PREPARE: "PREPARING", st_PAUSE: "PAUSED", st_FINISH: "FINISHED ✓", st_FAILED: "FAILED",
+        st_IDLE: "READY", st_RUNNING: "PRINTING", st_PREPARE: "PREPARING", st_PAUSE: "PAUSED", st_FINISH: "FINISHED ✓", st_FAILED: "FAILED", st_OFFLINE: "OFFLINE",
         finish_ready_hdr: "Print completed — build plate cooled, ready for next print.",
         btn_clear_plate: "Removed from plate (Clear)",
         hdr_workshop: "Workshop Tools & Safe XYZ Jog",
@@ -2655,7 +2659,7 @@
         net_lte: "🌍 LTE/5G Cloud", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 WLAN + Cloud",
         nav_live: "Live", nav_trends: "3D-Trends", nav_lib: "Bibliothek", nav_spools: "Spulen", nav_quote: "Kalkulator", nav_cfg: "Verlauf",
         connecting: "Verbinde…", live_conn: "Live: {mode}", ready_job: "Druckbereit", remote_mon: "Fernüberwachung aktiv",
-        st_IDLE: "BEREIT", st_RUNNING: "DRUCKT", st_PREPARE: "VORBEREITUNG", st_PAUSE: "PAUSE", st_FINISH: "FERTIG ✓", st_FAILED: "FEHLER",
+        st_IDLE: "BEREIT", st_RUNNING: "DRUCKT", st_PREPARE: "VORBEREITUNG", st_PAUSE: "PAUSE", st_FINISH: "FERTIG ✓", st_FAILED: "FEHLER", st_OFFLINE: "OFFLINE",
         finish_ready_hdr: "✅ Druck beendet — Druckbett kalt, bereit für nächsten Druck!",
         btn_clear_plate: "Vom Bett entfernt (Leeren)",
         hdr_workshop: "🧰 Werkstatt-Tools & XYZ-Steuerung",
@@ -2706,7 +2710,7 @@
         net_lte: "🌍 Nube LTE/5G", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Nube",
         nav_live: "En vivo", nav_trends: "Tendencias", nav_lib: "Biblioteca", nav_spools: "Bobinas", nav_quote: "Cotizar", nav_cfg: "Historial",
         connecting: "Conectando…", live_conn: "En vivo: {mode}", ready_job: "Lista para imprimir", remote_mon: "Monitoreo remoto activo",
-        st_IDLE: "LISTA", st_RUNNING: "IMPRIMIENDO", st_PREPARE: "PREPARANDO", st_PAUSE: "PAUSA", st_FINISH: "FINALIZADO ✓", st_FAILED: "ERROR",
+        st_IDLE: "LISTA", st_RUNNING: "IMPRIMIENDO", st_PREPARE: "PREPARANDO", st_PAUSE: "PAUSA", st_FINISH: "FINALIZADO ✓", st_FAILED: "ERROR", st_OFFLINE: "OFFLINE",
         finish_ready_hdr: "✅ Impresión terminada — cama fría, lista para imprimir!",
         btn_clear_plate: "Retirado de la cama (Limpiar)",
         hdr_workshop: "🧰 Taller y Movimiento XYZ",
@@ -2757,7 +2761,7 @@
         net_lte: "🌍 Cloud LTE/5G", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Cloud",
         nav_live: "En direct", nav_trends: "Tendances", nav_lib: "Biblio 3D", nav_spools: "Bobines", nav_quote: "Devis", nav_cfg: "Historique",
         connecting: "Connexion…", live_conn: "En direct : {mode}", ready_job: "Prête à imprimer", remote_mon: "Suivi à distance actif",
-        st_IDLE: "PRÊTE", st_RUNNING: "IMPRESSION", st_PREPARE: "PRÉPARATION", st_PAUSE: "PAUSE", st_FINISH: "TERMINÉ ✓", st_FAILED: "ERREUR",
+        st_IDLE: "PRÊTE", st_RUNNING: "IMPRESSION", st_PREPARE: "PRÉPARATION", st_PAUSE: "PAUSE", st_FINISH: "TERMINÉ ✓", st_FAILED: "ERREUR", st_OFFLINE: "OFFLINE",
         finish_ready_hdr: "✅ Impression terminée — plateau froid, prête à relancer !",
         btn_clear_plate: "Retiré du plateau (Effacer)",
         hdr_workshop: "🧰 Outils Atelier & Mouvement XYZ",
@@ -2808,7 +2812,7 @@
         net_lte: "🌍 LTE/5G Cloud", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Cloud",
         nav_live: "Živě", nav_trends: "3D Trendy", nav_lib: "Knihovna", nav_spools: "Cívky", nav_quote: "Kalkulace", nav_cfg: "Historie",
         connecting: "Připojování…", live_conn: "Živě: {mode}", ready_job: "Připravena k tisku", remote_mon: "Vzdálený monitoring aktivní",
-        st_IDLE: "PŘIPRAVENA", st_RUNNING: "TISKNE", st_PREPARE: "PŘÍPRAVA", st_PAUSE: "PAUZA", st_FINISH: "DOKONČENO ✓", st_FAILED: "CHYBA",
+        st_IDLE: "PŘIPRAVENA", st_RUNNING: "TISKNE", st_PREPARE: "PŘÍPRAVA", st_PAUSE: "PAUZA", st_FINISH: "DOKONČENO ✓", st_FAILED: "CHYBA", st_OFFLINE: "OFFLINE",
         finish_ready_hdr: "✅ Tisk dokončen — podložka chladná, připravena na další tisk!",
         btn_clear_plate: "Sundáno z podložky (Vyčistit)",
         hdr_workshop: "🧰 Dílenské nástroje a posuv XYZ",
@@ -2910,12 +2914,45 @@
       spools: [], slots: [], prints: [], queue: [], library: [], orders: [], maintenance: [], ams_units: []
     };
 
+    function safeJsonParse(raw, fallback = {}) {
+      try {
+        if (raw === null || raw === undefined || raw === "") return fallback;
+        return JSON.parse(raw);
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    function mobFmtLastSeen(msOrIso, pl) {
+      if (!msOrIso) return "";
+      try {
+        let d = null;
+        if (typeof msOrIso === "number" && msOrIso > 0) {
+          d = new Date(msOrIso);
+        } else if (typeof msOrIso === "string") {
+          const s = msOrIso.includes("T") ? msOrIso : msOrIso.replace(" ", "T") + "Z";
+          d = new Date(s);
+        }
+        if (!d || Number.isNaN(d.getTime())) return "";
+        const now = new Date();
+        const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+        const hhmm = d.toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+        if (sameDay) return hhmm;
+        const ddmm = d.toLocaleDateString(pl ? "pl-PL" : undefined, { day: "2-digit", month: "2-digit" });
+        return `${ddmm} ${hhmm}`;
+      } catch (_) {
+        return "";
+      }
+    }
+
     let live = {
-      state: "IDLE", stage: "", stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
+      online: false, brokerConnected: false, lastSeenMs: 0, connStatus: "offline",
+      state: "OFFLINE", stage: "", stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
       noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
       fan: 0, wifiSignal: "", hmsAlerts: [], activeSlot: null, activeTrayNow: null, jobGrams: 0,
       job: "", cover: "", light: false, mode: "", amsUnits: {}
     };
+    let _directLanFailStreak = 0;
 
     let currentMobTab = "live";
     let lastActiveConnMode = "auto";
@@ -4081,18 +4118,25 @@
         store.printer_info = {};
       }
       live = {
-        state: "IDLE", stage: tM("remote_mon"), stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
+        online: false, brokerConnected: false, lastSeenMs: 0, connStatus: "connecting",
+        state: "OFFLINE", stage: tM("remote_mon"), stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
         noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
         fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, mode: tM("connecting"), amsUnits: {}
       };
+      _directLanFailStreak = 0;
       plateClearedByUser = false;
-      prevStateForTransition = "IDLE";
+      prevStateForTransition = "OFFLINE";
       bedWatchArmed = false;
       store.sanitized_seed = false;
       persist(true);
       renderAll();
       renderLive();
+      pushMultiVendorLiveWidgetSnapshot();
       connectMqttAuto();
+      if (String(store.printer?.driver_type || "bambu").toLowerCase() !== "bambu") {
+        pollDirectMultiVendorLan();
+        pollPcExtras();
+      }
       vibrateIfEnabled();
       Bridge.notifyUser("🖨️ SpoolPilot", tM("switched_msg", { name: getActivePrinterShortName() }));
     }
@@ -10926,9 +10970,33 @@
       const pl = isMobPl();
       const drv = String(spec.driver_type || store.printer?.driver_type || "bambu").toLowerCase();
       const isBambu = drv === "bambu";
-      const stUpper = String(live.state || "IDLE").toUpperCase();
-      const isPrinting = stUpper === "RUNNING" || stUpper === "PREPARE" || stUpper === "PAUSE";
+      const isOnline = Boolean(live.online) && String(live.state || "").toUpperCase() !== "OFFLINE";
+      const stUpper = !isOnline ? "OFFLINE" : String(live.state || "IDLE").toUpperCase();
+      const isPrinting = isOnline && (stUpper === "RUNNING" || stUpper === "PREPARE" || stUpper === "PAUSE");
       const coolLim = Number(store.settings?.bed_cooled_temp_c || 35);
+      const lastSeenTxt = mobFmtLastSeen(live.lastSeenMs, pl);
+
+      const hdrDot = document.getElementById("hdr-brand-dot");
+      if (hdrDot) {
+        hdrDot.textContent = isOnline ? "🟢" : (live.connStatus === "connecting" || live.brokerConnected ? "🟡" : "🔴");
+      }
+      const liveCardEl = document.getElementById("mob-live-strip-card");
+      if (liveCardEl) {
+        liveCardEl.classList.toggle("mob-live-online", isOnline);
+        liveCardEl.classList.toggle("mob-live-offline", !isOnline);
+      }
+      const onlineBadgeEl = document.getElementById("pr-online-badge");
+      if (onlineBadgeEl) {
+        if (isOnline) {
+          onlineBadgeEl.className = "badge";
+          onlineBadgeEl.textContent = "🟢 Online";
+        } else {
+          onlineBadgeEl.className = "badge off";
+          onlineBadgeEl.textContent = lastSeenTxt
+            ? `🔴 Offline • ${lastSeenTxt}`
+            : "🔴 Offline";
+        }
+      }
 
       const onboardEl = document.getElementById("mob-onboarding-card");
       if (onboardEl) {
@@ -10968,28 +11036,33 @@
 
       const stEl = document.getElementById("pr-state");
       stEl.textContent = tM("st_" + stUpper) !== ("st_" + stUpper) ? tM("st_" + stUpper) : stUpper;
-      stEl.className = stUpper === "FAILED" ? "badge off" : (stUpper === "PAUSE" ? "badge warn" : (stUpper === "FINISH" && live.bed > coolLim ? "badge info" : "badge"));
+      stEl.className = (stUpper === "OFFLINE" || stUpper === "FAILED")
+        ? "badge off"
+        : (stUpper === "PAUSE" ? "badge warn" : (stUpper === "FINISH" && live.bed > coolLim ? "badge info" : "badge"));
 
       document.getElementById("pr-name").textContent = hasConfiguredMobileWorkshop() ? getActivePrinterShortName() : (pl ? "Nie podłączono drukarki" : "No printer connected");
       document.getElementById("pr-spec-badge").textContent = `${spec.model} • ${spec.dimShort}`;
-      document.getElementById("pr-mode-lbl").textContent = live.mode || (hasConfiguredMobileWorkshop() ? tM("connecting") : (pl ? "Skonfiguruj połączenie powyżej lub w ⚙️" : "Configure connection above or in ⚙️"));
+      const offlineModeTxt = live.brokerConnected
+        ? (pl ? `Cloud nasłuchuje${lastSeenTxt ? " • ostatnio " + lastSeenTxt : ""}` : `Cloud listening${lastSeenTxt ? " • last seen " + lastSeenTxt : ""}`)
+        : (live.mode || (hasConfiguredMobileWorkshop() ? (pl ? "Drukarka offline" : "Printer offline") : (pl ? "Skonfiguruj połączenie powyżej lub w ⚙️" : "Configure connection above or in ⚙️")));
+      document.getElementById("pr-mode-lbl").textContent = isOnline
+        ? (live.mode || (pl ? "Online • Na żywo" : "Online • Live"))
+        : offlineModeTxt;
 
       const wifiEl = document.getElementById("pr-wifi-badge");
-      if (live.wifiSignal) {
+      if (isOnline && live.wifiSignal) {
         wifiEl.textContent = `📶 ${live.wifiSignal}`;
         wifiEl.classList.remove("hidden");
       } else {
         wifiEl.classList.add("hidden");
       }
 
-      // HMS Diagnostics Banner with Direct Bambu Wiki Link
-
-      // Progress vs Finish Cooldown vs Finish Cold Ready Box
+      // Progress vs Finish Cooldown vs Finish Cold Ready Box vs Offline
       const progSec = document.getElementById("pr-progress-section");
       const coolBox = document.getElementById("pr-finish-cool-box");
       const readyBox = document.getElementById("pr-finish-ready-box");
 
-      if (stUpper === "FINISH" && !plateClearedByUser) {
+      if (isOnline && stUpper === "FINISH" && !plateClearedByUser) {
         const lastModel = live.job || (store.prints?.[0]?.title) || (pl ? "Ostatni wydruk" : "Last print");
         if (live.bed > coolLim) {
           progSec.classList.add("hidden");
@@ -11010,33 +11083,53 @@
         coolBox.classList.add("hidden");
         readyBox.classList.add("hidden");
         progSec.classList.remove("hidden");
-        document.getElementById("pr-job").textContent = live.job || (hasConfiguredMobileWorkshop() ? tM("ready_job") : (pl ? "Brak aktywnego wydruku" : "No active print job"));
-        const baseMobStage = live.stage || (hasConfiguredMobileWorkshop() ? (pl ? "Pasek statusu NA ŻYWO (tylko do odczytu)" : "Live telemetry bar (read-only)") : (pl ? "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli" : "Connect a printer to track layers, ETA & spool usage"));
-        const mobSkipCnt = isPrinting ? Math.max(Number(live.skippedCount || 0), Number(store.active_print_filament?.skipped_objects_count || 0)) : 0;
-        const mobSkipSaved = Number(store.active_print_filament?.skipped_saved_g || 0);
-        document.getElementById("pr-stage").textContent = mobSkipCnt > 0
-          ? `${baseMobStage} • ⏭️ ${pl ? `Pominięto ${mobSkipCnt}` : `Skipped ${mobSkipCnt}`}${mobSkipSaved > 0 ? ` (−${mobSkipSaved.toFixed(1)} g)` : ""}`
-          : baseMobStage;
-        const shownPct = isPrinting ? live.pct : 0;
-        document.getElementById("pr-pct").textContent = shownPct + "%";
-        document.getElementById("pr-bar").style.width = shownPct + "%";
-        document.getElementById("pr-layer").textContent = isPrinting ? (live.layer + "/" + live.totLayers) : "0/0";
-        document.getElementById("pr-fan").textContent = live.fan + "%";
-        const dirCtrl = document.getElementById("pr-direct-controls");
-        if (dirCtrl) {
-          const canPause = stUpper === "RUNNING";
-          const canResume = stUpper === "PAUSE";
-          dirCtrl.classList.toggle("hidden", !(canPause || canResume));
-          const bp = document.getElementById("btn-mob-pause");
-          const br = document.getElementById("btn-mob-resume");
-          if (bp) { bp.classList.toggle("hidden", !canPause); bp.textContent = pl ? "⏸ Pauza" : "⏸ Pause"; }
-          if (br) { br.classList.toggle("hidden", !canResume); br.textContent = pl ? "▶ Wznów" : "▶ Resume"; }
-        }
-        {
-          const fc = isPrinting ? mobFinishClock() : "";
-          document.getElementById("pr-eta").textContent = (isPrinting && live.eta > 0)
-            ? ("~" + live.eta + " min" + (fc ? " • " + (pl ? "koniec " : "ends ") + fc : ""))
-            : "—";
+        const pctEl = document.getElementById("pr-pct");
+        if (!isOnline) {
+          document.getElementById("pr-job").textContent = hasConfiguredMobileWorkshop()
+            ? (pl ? "🔴 Drukarka wyłączona / offline" : "🔴 Printer powered off / offline")
+            : (pl ? "Brak podłączonej drukarki" : "No printer connected");
+          document.getElementById("pr-stage").textContent = hasConfiguredMobileWorkshop()
+            ? (lastSeenTxt
+                ? (pl ? `Ostatnio online: ${lastSeenTxt} • Połączy się automatycznie` : `Last seen online: ${lastSeenTxt} • Reconnects automatically`)
+                : (pl ? "Włącz drukarkę lub sprawdź sieć Wi-Fi / Cloud" : "Power on printer or check Wi-Fi / Cloud connection"))
+            : (pl ? "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli" : "Connect a printer to track layers, ETA & spool usage");
+          pctEl.textContent = "OFF";
+          pctEl.style.color = "#f87171";
+          document.getElementById("pr-bar").style.width = "0%";
+          document.getElementById("pr-layer").textContent = "—";
+          document.getElementById("pr-fan").textContent = "—";
+          document.getElementById("pr-eta").textContent = "—";
+          document.getElementById("pr-direct-controls")?.classList.add("hidden");
+        } else {
+          document.getElementById("pr-job").textContent = live.job || (hasConfiguredMobileWorkshop() ? tM("ready_job") : (pl ? "Brak aktywnego wydruku" : "No active print job"));
+          const baseMobStage = live.stage || (hasConfiguredMobileWorkshop() ? (pl ? "Pasek statusu NA ŻYWO (tylko do odczytu)" : "Live telemetry bar (read-only)") : (pl ? "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli" : "Connect a printer to track layers, ETA & spool usage"));
+          const mobSkipCnt = isPrinting ? Math.max(Number(live.skippedCount || 0), Number(store.active_print_filament?.skipped_objects_count || 0)) : 0;
+          const mobSkipSaved = Number(store.active_print_filament?.skipped_saved_g || 0);
+          document.getElementById("pr-stage").textContent = mobSkipCnt > 0
+            ? `${baseMobStage} • ⏭️ ${pl ? `Pominięto ${mobSkipCnt}` : `Skipped ${mobSkipCnt}`}${mobSkipSaved > 0 ? ` (−${mobSkipSaved.toFixed(1)} g)` : ""}`
+            : baseMobStage;
+          const shownPct = isPrinting ? live.pct : 0;
+          pctEl.textContent = shownPct + "%";
+          pctEl.style.color = "#4ade80";
+          document.getElementById("pr-bar").style.width = shownPct + "%";
+          document.getElementById("pr-layer").textContent = isPrinting ? (live.layer + "/" + live.totLayers) : "0/0";
+          document.getElementById("pr-fan").textContent = live.fan + "%";
+          const dirCtrl = document.getElementById("pr-direct-controls");
+          if (dirCtrl) {
+            const canPause = stUpper === "RUNNING";
+            const canResume = stUpper === "PAUSE";
+            dirCtrl.classList.toggle("hidden", !(canPause || canResume));
+            const bp = document.getElementById("btn-mob-pause");
+            const br = document.getElementById("btn-mob-resume");
+            if (bp) { bp.classList.toggle("hidden", !canPause); bp.textContent = pl ? "⏸ Pauza" : "⏸ Pause"; }
+            if (br) { br.classList.toggle("hidden", !canResume); br.textContent = pl ? "▶ Wznów" : "▶ Resume"; }
+          }
+          {
+            const fc = isPrinting ? mobFinishClock() : "";
+            document.getElementById("pr-eta").textContent = (isPrinting && live.eta > 0)
+              ? ("~" + live.eta + " min" + (fc ? " • " + (pl ? "koniec " : "ends ") + fc : ""))
+              : "—";
+          }
         }
       }
 
@@ -11097,23 +11190,23 @@
 
       document.getElementById("lbl-noz-title").textContent = showDual ? tM("lbl_nozzle1") : tM("lbl_nozzle");
       document.getElementById("lbl-noz2-title").textContent = tM("lbl_nozzle2");
-      document.getElementById("pr-noz").textContent = Number(live.noz || 0).toFixed(1);
-      document.getElementById("pr-noz-tar").textContent = Number(live.nozTarget) > 0 ? `/${Math.round(live.nozTarget)}` : "";
-      document.getElementById("pr-bed").textContent = Number(live.bed || 0).toFixed(1);
-      document.getElementById("pr-bed-tar").textContent = Number(live.bedTarget) > 0 ? `/${Math.round(live.bedTarget)}` : "";
+      document.getElementById("pr-noz").textContent = isOnline ? Number(live.noz || 0).toFixed(1) : "—";
+      document.getElementById("pr-noz-tar").textContent = (isOnline && Number(live.nozTarget) > 0) ? `/${Math.round(live.nozTarget)}` : "";
+      document.getElementById("pr-bed").textContent = isOnline ? Number(live.bed || 0).toFixed(1) : "—";
+      document.getElementById("pr-bed-tar").textContent = (isOnline && Number(live.bedTarget) > 0) ? `/${Math.round(live.bedTarget)}` : "";
 
       const noz2Card = document.getElementById("kpi-noz2");
       if (showDual) {
         noz2Card.classList.remove("hidden");
-        document.getElementById("pr-noz2").textContent = live.noz2 !== null ? Number(live.noz2).toFixed(1) : "0.0";
-        document.getElementById("pr-noz2-tar").textContent = Number(live.noz2Target) > 0 ? `/${Math.round(live.noz2Target)}` : "";
+        document.getElementById("pr-noz2").textContent = (isOnline && live.noz2 !== null) ? Number(live.noz2).toFixed(1) : "—";
+        document.getElementById("pr-noz2-tar").textContent = (isOnline && Number(live.noz2Target) > 0) ? `/${Math.round(live.noz2Target)}` : "";
       } else noz2Card.classList.add("hidden");
 
       const chCard = document.getElementById("kpi-chamber");
       if (showChamber) {
         chCard.classList.remove("hidden");
-        document.getElementById("pr-chamber").textContent = (live.chamber !== null && live.chamber !== undefined) ? Number(live.chamber).toFixed(1) : "—";
-        document.getElementById("pr-ch-tar").textContent = Number(live.chamberTarget) > 0 ? `/${Math.round(live.chamberTarget)}` : "";
+        document.getElementById("pr-chamber").textContent = (isOnline && live.chamber !== null && live.chamber !== undefined) ? Number(live.chamber).toFixed(1) : "—";
+        document.getElementById("pr-ch-tar").textContent = (isOnline && Number(live.chamberTarget) > 0) ? `/${Math.round(live.chamberTarget)}` : "";
       } else chCard.classList.add("hidden");
 
       const bwBtn = document.getElementById("btn-bed-watch");
@@ -13848,7 +13941,7 @@
         }
         return;
       }
-      const d = JSON.parse(r.body || "{}");
+      const d = safeJsonParse(r.body, {});
       if (d.has_configured_printer !== undefined) store.has_configured_printer = Boolean(d.has_configured_printer);
       if (d.active_print_filament !== undefined) store.active_print_filament = d.active_print_filament;
       if (d.ai_guard && typeof d.ai_guard === "object") store.ai_guard = d.ai_guard;
@@ -13866,26 +13959,46 @@
           }
         }
         const drv = String(dp.driver_type || store.printer?.driver_type || "bambu").toLowerCase();
-        const directBambuConnected = drv === "bambu" && Boolean(live.mode) && !String(live.mode).startsWith("PC ") && !String(live.mode).includes(tM("connecting"));
-        if (drv !== "bambu" || !directBambuConnected || live.state === "IDLE") {
-          const incomingPcState = String(dp.gcode_state || live.state || "IDLE").toUpperCase();
-          if (incomingPcState === "RUNNING" || incomingPcState === "PREPARE") {
-            plateClearedByUser = false;
+        const directBambuFresh = drv === "bambu" && Boolean(live.online) && live.lastSeenMs > 0 && (Date.now() - live.lastSeenMs < 45000) && !String(live.mode || "").startsWith("PC ");
+        const dpOnline = dp.printer_online !== undefined
+          ? Boolean(dp.printer_online)
+          : Boolean(dp.connected || dp.lan_connected || dp.cloud_mqtt_connected);
+        if (dp.last_seen || dp.last_message_at) {
+          const rawLs = String(dp.last_seen || dp.last_message_at);
+          const lsMs = Date.parse(rawLs.includes("T") ? rawLs : rawLs.replace(" ", "T") + "Z");
+          if (!Number.isNaN(lsMs) && lsMs > (live.lastSeenMs || 0)) live.lastSeenMs = lsMs;
+        }
+        if (drv !== "bambu" || !directBambuFresh) {
+          live.online = dpOnline;
+          live.brokerConnected = Boolean(dp.broker_connected);
+          live.connStatus = dpOnline ? "connected" : "offline";
+          if (!dpOnline) {
+            live.state = "OFFLINE";
+            live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0; live.fan = 0;
+            live.mode = pl ? "PC • Drukarka offline" : "PC • Printer offline";
+          } else {
+            const incomingPcState = String(dp.gcode_state || "IDLE").toUpperCase();
+            if (incomingPcState === "RUNNING" || incomingPcState === "PREPARE") {
+              plateClearedByUser = false;
+            }
+            const suppressFinish = plateClearedByUser && incomingPcState === "FINISH";
+            live.state = suppressFinish ? "IDLE" : incomingPcState;
+            live.pct = suppressFinish ? 0 : Number(dp.progress_pct || 0);
+            live.layer = suppressFinish ? 0 : Number(dp.current_layer || 0);
+            live.totLayers = suppressFinish ? 0 : Number(dp.total_layers || 0);
+            live.eta = suppressFinish ? 0 : Number(dp.remaining_minutes || 0);
+            live.noz = Number(dp.nozzle_temp || 0);
+            live.nozTarget = Number(dp.nozzle_target || 0);
+            live.bed = Number(dp.bed_temp || 0);
+            live.bedTarget = Number(dp.bed_target || 0);
+            live.fan = Number(dp.cooling_fan_pct || 0);
+            live.job = suppressFinish ? "" : (dp.subtask_name || dp.gcode_file || "");
+            live.stage = suppressFinish ? "" : (dp.stage_pl || "");
+            live.mode = dp.lan_connected
+              ? (drv === "bambu" ? "PC • LAN MQTT" : `PC • ${drv.toUpperCase()} REST`)
+              : (dp.cloud_mqtt_connected ? "PC • Cloud MQTT" : (pl ? "PC • Online" : "PC • Online"));
           }
-          const suppressFinish = plateClearedByUser && incomingPcState === "FINISH";
-          live.state = suppressFinish ? "IDLE" : incomingPcState;
-          live.pct = suppressFinish ? 0 : Number(dp.progress_pct || 0);
-          live.layer = suppressFinish ? 0 : Number(dp.current_layer || 0);
-          live.totLayers = suppressFinish ? 0 : Number(dp.total_layers || 0);
-          live.eta = suppressFinish ? 0 : Number(dp.remaining_minutes || 0);
-          live.noz = Number(dp.nozzle_temp || 0);
-          live.nozTarget = Number(dp.nozzle_target || 0);
-          live.bed = Number(dp.bed_temp || 0);
-          live.bedTarget = Number(dp.bed_target || 0);
-          live.fan = Number(dp.cooling_fan_pct || 0);
-          live.job = suppressFinish ? "" : (dp.subtask_name || dp.gcode_file || "");
-          live.stage = suppressFinish ? "" : (dp.stage_pl || "");
-          live.mode = dp.lan_connected ? (drv === "bambu" ? "PC LAN MQTT" : `PC • ${drv.toUpperCase()} REST`) : (pl ? "PC połączony" : "PC Connected");
+          renderLive();
         }
       }
       const ai = d.ai_guard || {}, sp = d.smart_plug || {};
@@ -14030,18 +14143,70 @@
       return false;
     }
 
-    let prevStateForTransition = "IDLE";
+    let prevStateForTransition = "OFFLINE";
     window.onNativeMqttStatus = (st, detail) => {
       updateNetworkBadge();
-      live.mode = st === "connected" ? tM("live_conn", { mode: detail }) : `${tM("connecting")} (${detail})`;
-      if (st === "connected") document.getElementById("sub-conn").textContent = tM("live_conn", { mode: detail });
+      const pl = isMobPl();
+      const subEl = document.getElementById("sub-conn");
+      if (st === "connected") {
+        live.online = true;
+        live.brokerConnected = true;
+        live.connStatus = "connected";
+        live.lastSeenMs = Date.now();
+        if (String(live.state || "").toUpperCase() === "OFFLINE") live.state = "IDLE";
+        live.mode = tM("live_conn", { mode: detail });
+        if (subEl) subEl.textContent = live.mode;
+      } else if (st === "broker_connected") {
+        live.brokerConnected = true;
+        live.connStatus = "connecting";
+        if (!live.online) {
+          live.state = "OFFLINE";
+          live.mode = pl ? `Sprawdzanie drukarki (${detail})…` : `Checking printer (${detail})…`;
+        }
+        if (subEl) subEl.textContent = live.mode;
+      } else if (st === "printer_offline") {
+        live.online = false;
+        live.brokerConnected = true;
+        live.connStatus = "offline";
+        live.state = "OFFLINE";
+        live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0; live.fan = 0;
+        live.mode = pl ? `Drukarka offline (${detail})` : `Printer offline (${detail})`;
+        if (subEl) subEl.textContent = live.mode;
+      } else if (st === "auth_failed") {
+        live.online = false;
+        live.brokerConnected = false;
+        live.connStatus = "offline";
+        live.state = "OFFLINE";
+        live.mode = pl ? `Błąd autoryzacji (${detail})` : `Auth failed (${detail})`;
+        if (subEl) subEl.textContent = live.mode;
+      } else {
+        live.online = false;
+        live.brokerConnected = false;
+        live.connStatus = "offline";
+        live.state = "OFFLINE";
+        live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0; live.fan = 0;
+        live.mode = pl ? `Offline (${detail || "brak połączenia"})` : `Offline (${detail || "disconnected"})`;
+        if (subEl) subEl.textContent = live.mode;
+      }
       renderLive();
     };
 
     window.onNativeMqttMessage = (jsonStr) => {
       try {
-        const pr = (JSON.parse(jsonStr)).print;
-        if (!pr) return;
+        const parsed = safeJsonParse(jsonStr, null);
+        if (!parsed || typeof parsed !== "object") return;
+        const pr = parsed.print;
+        if (pr || parsed.info) {
+          live.online = true;
+          live.brokerConnected = true;
+          live.connStatus = "connected";
+          live.lastSeenMs = Date.now();
+          if (String(live.state || "").toUpperCase() === "OFFLINE") live.state = "IDLE";
+        }
+        if (!pr) {
+          if (parsed.info) renderLive();
+          return;
+        }
 
         if (pr.nozzle_temper !== undefined) live.noz = Number(pr.nozzle_temper);
         if (pr.nozzle_target_temper !== undefined) live.nozTarget = Number(pr.nozzle_target_temper);
@@ -15226,17 +15391,20 @@
     function pushMultiVendorLiveWidgetSnapshot() {
       try {
         if (typeof Bridge.updateLiveWidgetSnapshot === "function") {
+          const isOn = Boolean(live.online) && String(live.state || "").toUpperCase() !== "OFFLINE";
           Bridge.updateLiveWidgetSnapshot(JSON.stringify({
             printerName: store.printer?.name || getActivePrinterShortName(),
-            state: String(live.state || "IDLE").toUpperCase(),
+            online: isOn,
+            state: isOn ? String(live.state || "IDLE").toUpperCase() : "OFFLINE",
             job: String(live.job || ""),
             pct: Math.max(0, Math.min(100, Math.round(Number(live.pct || 0)))),
             layer: Math.max(0, Math.round(Number(live.layer || 0))),
             totLayers: Math.max(0, Math.round(Number(live.totLayers || 0))),
             eta: Math.max(0, Math.round(Number(live.eta || 0))),
-            noz: Number(live.noz || 0),
-            bed: Number(live.bed || 0),
+            noz: isOn ? Number(live.noz || 0) : 0,
+            bed: isOn ? Number(live.bed || 0) : 0,
             bedTargetCooldownC: Number(store.settings?.bed_cooled_temp_c || 35),
+            lastSeenMs: Number(live.lastSeenMs || 0),
             savedAtMs: Date.now()
           }));
         }
@@ -15246,37 +15414,53 @@
     // 100% Non-Blocking Async Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint!
     async function pollDirectMultiVendorLan() {
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      const pl = isMobPl();
       const pcSt = await callPcIfReachable("GET", "/api/streamdeck/status", null);
       if (pcSt && pcSt.ok) {
         try {
-          const d = JSON.parse(pcSt.body || "{}");
+          const d = safeJsonParse(pcSt.body, {});
           const p = d.printer;
-          const pcOnline = Boolean(p && p.online !== false && String(p.gcode_state || "").toUpperCase() !== "OFFLINE");
-          const directBambuConnected = drv === "bambu" && Boolean(live.mode) && !String(live.mode).startsWith("PC ") && !String(live.mode).includes(tM("connecting"));
-          const canApplyPcState = Boolean(
-            p && pcOnline && (
-              drv !== "bambu" ||
-              !directBambuConnected
-            )
-          );
-          if (canApplyPcState) {
-            const rawPcState = String(p.gcode_state || "IDLE").toUpperCase();
-            if (rawPcState === "RUNNING" || rawPcState === "PREPARE") plateClearedByUser = false;
-            const suppressFin = plateClearedByUser && rawPcState === "FINISH";
-            live.state = suppressFin ? "IDLE" : rawPcState;
-            live.pct = suppressFin ? 0 : Number(p.progress_pct || 0);
-            live.eta = suppressFin ? 0 : Number(p.remaining_minutes || 0);
-            live.layer = suppressFin ? 0 : Number(p.current_layer || 0);
-            live.totLayers = suppressFin ? 0 : Number(p.total_layers || 0);
-            live.job = suppressFin ? "" : (p.job_name || (live.state === "IDLE" ? "" : (live.job || "")));
-            live.noz = Number(p.nozzle_temp || 0);
-            live.nozTarget = Number(p.nozzle_target || 0);
-            live.bed = Number(p.bed_temp || 0);
-            live.bedTarget = Number(p.bed_target || 0);
-            live.mode = `PC • ${drv.toUpperCase()}`;
-            renderLive();
-            if (drv !== "bambu") pushMultiVendorLiveWidgetSnapshot();
-            return;
+          if (p) {
+            const pcOnline = Boolean(
+              (p.printer_online !== undefined ? p.printer_online : p.online !== false)
+              && String(p.gcode_state || "").toUpperCase() !== "OFFLINE"
+            );
+            if (p.last_seen) {
+              const rawLs = String(p.last_seen);
+              const lsMs = Date.parse(rawLs.includes("T") ? rawLs : rawLs.replace(" ", "T") + "Z");
+              if (!Number.isNaN(lsMs) && lsMs > (live.lastSeenMs || 0)) live.lastSeenMs = lsMs;
+            }
+            const directBambuFresh = drv === "bambu" && Boolean(live.online) && live.lastSeenMs > 0 && (Date.now() - live.lastSeenMs < 45000) && !String(live.mode || "").startsWith("PC ");
+            if (drv !== "bambu" || !directBambuFresh) {
+              _directLanFailStreak = 0;
+              live.online = pcOnline;
+              live.brokerConnected = Boolean(p.broker_connected);
+              live.connStatus = pcOnline ? "connected" : "offline";
+              if (!pcOnline) {
+                live.state = "OFFLINE";
+                live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0;
+                live.mode = pl ? "PC • Drukarka offline" : "PC • Printer offline";
+              } else {
+                const rawPcState = String(p.gcode_state || "IDLE").toUpperCase();
+                if (rawPcState === "RUNNING" || rawPcState === "PREPARE") plateClearedByUser = false;
+                const suppressFin = plateClearedByUser && rawPcState === "FINISH";
+                live.state = suppressFin ? "IDLE" : rawPcState;
+                live.pct = suppressFin ? 0 : Number(p.progress_pct || 0);
+                live.eta = suppressFin ? 0 : Number(p.remaining_minutes || 0);
+                live.layer = suppressFin ? 0 : Number(p.current_layer || 0);
+                live.totLayers = suppressFin ? 0 : Number(p.total_layers || 0);
+                live.job = suppressFin ? "" : (p.job_name || (live.state === "IDLE" ? "" : (live.job || "")));
+                live.noz = Number(p.nozzle_temp || 0);
+                live.nozTarget = Number(p.nozzle_target || 0);
+                live.bed = Number(p.bed_temp || 0);
+                live.bedTarget = Number(p.bed_target || 0);
+                live.lastSeenMs = Date.now();
+                live.mode = `PC • ${drv.toUpperCase()}`;
+              }
+              renderLive();
+              if (drv !== "bambu") pushMultiVendorLiveWidgetSnapshot();
+              return;
+            }
           }
         } catch (_) {}
       }
@@ -15287,15 +15471,37 @@
       const apiKey = String(store.printer?.api_key || "").trim();
       const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
 
+      const markDirectOffline = () => {
+        _directLanFailStreak = Math.min(_directLanFailStreak + 1, 10);
+        if (_directLanFailStreak >= 2 || !live.online) {
+          live.online = false;
+          live.connStatus = "offline";
+          live.state = "OFFLINE";
+          live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0;
+          live.mode = pl ? `LAN • Offline (${drv.toUpperCase()})` : `LAN • Offline (${drv.toUpperCase()})`;
+          renderLive();
+          pushMultiVendorLiveWidgetSnapshot();
+        }
+      };
+
       try {
         if (drv === "moonraker") {
-          const r = await httpAsync("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status`, "", xApiKey);
+          const r = await httpAsync("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status&webhooks`, "", xApiKey);
           if (r && r.ok) {
-            const st = (JSON.parse(r.body || "{}").result || {}).status || {};
+            const st = (safeJsonParse(r.body, {}).result || {}).status || {};
+            const whState = String(st.webhooks?.state || "").toLowerCase();
+            if (!Object.keys(st).length || whState === "shutdown" || whState === "error" || whState === "disconnected") {
+              markDirectOffline();
+              return;
+            }
             const pst = String(st.print_stats?.state || "standby").toLowerCase();
             const rawState = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
             if (rawState === "RUNNING") plateClearedByUser = false;
             const suppressFin = plateClearedByUser && rawState === "FINISH";
+            _directLanFailStreak = 0;
+            live.online = true;
+            live.connStatus = "connected";
+            live.lastSeenMs = Date.now();
             live.state = suppressFin ? "IDLE" : rawState;
             const vsdProg = Number(st.virtual_sdcard?.progress || 0);
             const dspProg = Number(st.display_status?.progress || 0);
@@ -15317,15 +15523,21 @@
             live.mode = `LAN • MOONRAKER`;
             renderLive();
             pushMultiVendorLiveWidgetSnapshot();
+          } else {
+            markDirectOffline();
           }
         } else if (drv === "prusalink") {
           const r = await httpAsync("GET", `http://${ip}:${port}/api/v1/status`, "", xApiKey);
           if (r && r.ok) {
-            const d = JSON.parse(r.body || "{}");
+            const d = safeJsonParse(r.body, {});
             const pst = String(d.printer?.state || "IDLE").toUpperCase();
             const rawState = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
             if (rawState === "RUNNING") plateClearedByUser = false;
             const suppressFin = plateClearedByUser && rawState === "FINISH";
+            _directLanFailStreak = 0;
+            live.online = true;
+            live.connStatus = "connected";
+            live.lastSeenMs = Date.now();
             live.state = suppressFin ? "IDLE" : rawState;
             live.pct = suppressFin ? 0 : Math.round(Number(d.job?.progress || 0));
             live.eta = (live.state === "RUNNING" || live.state === "PAUSE") ? Math.round(Number(d.job?.time_remaining || 0) / 60) : 0;
@@ -15339,6 +15551,8 @@
             live.mode = `LAN • PRUSALINK`;
             renderLive();
             pushMultiVendorLiveWidgetSnapshot();
+          } else {
+            markDirectOffline();
           }
         } else if (drv === "octoprint") {
           const [r1, r2] = await Promise.all([
@@ -15346,9 +15560,13 @@
             httpAsync("GET", `http://${ip}:${port}/api/job`, "", xApiKey)
           ]);
           if (r1 && r1.ok && r2 && r2.ok) {
-            const p = JSON.parse(r1.body || "{}");
-            const j = JSON.parse(r2.body || "{}");
+            const p = safeJsonParse(r1.body, {});
+            const j = safeJsonParse(r2.body, {});
             const fl = p.state?.flags || {};
+            _directLanFailStreak = 0;
+            live.online = true;
+            live.connStatus = "connected";
+            live.lastSeenMs = Date.now();
             live.state = fl.printing ? "RUNNING" : (fl.paused ? "PAUSE" : ((fl.error || fl.closedOrError) ? "FAILED" : "IDLE"));
             live.pct = Math.round(Number(j.progress?.completion || 0));
             live.eta = (live.state === "RUNNING" || live.state === "PAUSE") ? Math.round(Number(j.progress?.printTimeLeft || 0) / 60) : 0;
@@ -15362,9 +15580,13 @@
             live.mode = `LAN • OCTOPRINT`;
             renderLive();
             pushMultiVendorLiveWidgetSnapshot();
+          } else {
+            markDirectOffline();
           }
         }
-      } catch (_) {}
+      } catch (_) {
+        markDirectOffline();
+      }
     }
 
     async function pullBundleFromPc() {
@@ -15401,7 +15623,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.37";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.38";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

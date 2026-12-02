@@ -39,20 +39,27 @@ public class SlimStatusWidget extends AppWidgetProvider {
         PendingIntent openPi = PrinterAppWidget.makeOpenAppPendingIntent(context, 30, null);
         PendingIntent refreshPi = PrinterAppWidget.makeRefreshPendingIntent(context, 31);
 
-        boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        String pctOrState = activePrint
-            ? (d.pct + "% · " + d.etaShort + ((!d.isStale && !d.endHHMM.isEmpty()) ? " → " + d.endHHMM : ""))
-            : d.stateLabel;
-        String timeBit = d.isStale ? ("⏱ " + d.timeHHMM) : d.timeHHMM;
-        String summary = String.format(
-            Locale.US,
-            "%s %s · %.0f°/%.0f° · %s",
-            PrinterAppWidget.stateDot(d.state),
-            pctOrState,
-            d.noz,
-            d.bed,
-            timeBit
-        );
+        boolean activePrint = d.isOnline && ("RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state));
+        String summary;
+        if (!d.isOnline) {
+            summary = d.lastSeenMs > 0L
+                ? String.format(Locale.US, "🔴 OFFLINE · %s %s", d.pl ? "ostatnio" : "last", d.timeHHMM)
+                : String.format(Locale.US, "🔴 OFFLINE · %s", d.printerName);
+        } else {
+            String pctOrState = activePrint
+                ? (d.pct + "% · " + d.etaShort + ((!d.isStale && !d.endHHMM.isEmpty()) ? " → " + d.endHHMM : ""))
+                : d.stateLabel;
+            String timeBit = d.isStale ? ("⏱ " + d.timeHHMM) : d.timeHHMM;
+            summary = String.format(
+                Locale.US,
+                "%s %s · %.0f°/%.0f° · %s",
+                PrinterAppWidget.stateDot(d.state),
+                pctOrState,
+                d.noz,
+                d.bed,
+                timeBit
+            );
+        }
 
         for (int id : ids) {
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_slim);

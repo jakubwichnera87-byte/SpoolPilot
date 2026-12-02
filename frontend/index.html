@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.37 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.38 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.37</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.38</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -151,7 +151,8 @@
                 <h2 id="live-printer-name" style="font-size:1.02rem">3D Printer</h2>
                 <span id="live-printer-model-badge" class="model-spec-pill">A1 Mini (180×180×180 mm)</span>
                 <span id="live-driver-badge" class="driver-badge-pill verified">✓ Bambu Lab • Verified</span>
-                <span id="live-state-badge" class="state-badge idle">Ready</span>
+                <span id="live-online-pill" class="printer-online-pill is-offline">🔴 Offline</span>
+                <span id="live-state-badge" class="state-badge offline">Offline</span>
                 <span class="muted-line" style="margin:0"><span id="live-printer-ip">—</span> • <span id="live-printer-fw">FW: —</span><span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span></span>
               </div>
             </div>
@@ -1306,7 +1307,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.37 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.38 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1532,7 +1533,9 @@
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-bed" /><span data-i18n="set.n_bed">❄️ Wystygnięcie stołu PEI</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-drying" /><span data-i18n="set.n_drying">💧 Przypomnienia suszenia</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span data-i18n="set.n_stages">📐 Etapy druku — 1. warstwa</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span data-i18n="set.n_milestones">⏳ Postęp (25%, 50%, 75%)</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span data-i18n="set.n_milestones">⏳ Progress (25%, 50%, 75%)</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-offline" /><span data-i18n="set.n_printer_offline">🔴 Printer went Offline</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-online" /><span data-i18n="set.n_printer_online">🟢 Printer came back Online</span></label>
               </div>
               <details class="adv-settings-box">
                 <summary data-i18n="set.notif_adv_summary">⚙️ Zaawansowane: Progi temperatur/suszenia, Cisza nocna, ntfy.sh i Discord Webhook</summary>

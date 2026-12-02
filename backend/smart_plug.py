@@ -279,7 +279,10 @@ class SmartPlugManager:
         # Hardware safety: NEVER cut AC power if printer telemetry is disconnected or nozzle sensor reads <= 5°C
         # (uninitialized / failed thermistor), otherwise cutting power while hot causes heat-creep jams!
         is_online = bool(
-            hub.state.get("connected") or hub.state.get("lan_connected") or hub.state.get("cloud_mqtt_connected") or hub.state.get("cloud_connected")
+            hub.state.get("printer_online")
+            or hub.state.get("connected")
+            or hub.state.get("lan_connected")
+            or hub.state.get("cloud_mqtt_connected")
         )
         nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
         nozzle_2_c = float(hub.state.get("nozzle_2_temp") or 0.0)

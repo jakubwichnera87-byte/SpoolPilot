@@ -1048,15 +1048,42 @@ function closeModal(id) {
 /* Live Printer Telemetry (Multi-Vendor: Bambu Lab Verified • Klipper/Moonraker • PrusaLink • OctoPrint) */
 // Browser tab title shows the live job ("▶ 42% · 1h 12m │ SpoolPilot…"), so progress is visible from any other tab.
 const TAB_TITLE_SEP = " │ ";
+function isPrinterOnline(pr) {
+  if (!pr) return false;
+  if (pr.printer_online !== undefined && pr.printer_online !== null) return Boolean(pr.printer_online);
+  return Boolean(pr.connected || pr.lan_connected || pr.cloud_mqtt_connected);
+}
+
+function fmtPrinterLastSeen(pr, pl) {
+  const raw = pr?.last_seen || pr?.last_message_at || "";
+  if (!raw) return "";
+  try {
+    const iso = String(raw).includes("T") ? String(raw) : String(raw).replace(" ", "T") + "Z";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    const hhmm = d.toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+    if (sameDay) return hhmm;
+    const ddmm = d.toLocaleDateString(pl ? "pl-PL" : undefined, { day: "2-digit", month: "2-digit" });
+    return `${ddmm} ${hhmm}`;
+  } catch (_) {
+    return "";
+  }
+}
+
 function updateTabTitleFromPrinter(pr, gstate, plateCleared) {
   try {
     const cur = document.title || "";
     const idx = cur.indexOf(TAB_TITLE_SEP);
     const base = idx >= 0 ? cur.slice(idx + TAB_TITLE_SEP.length) : cur;
     const pl = isPlLang();
+    const online = isPrinterOnline(pr);
     const pct = Math.max(0, Math.min(100, Math.round(Number(pr?.progress_pct || 0))));
     let prefix = "";
-    if (gstate === "RUNNING" || gstate === "PREPARE") {
+    if (!online || gstate === "OFFLINE") {
+      prefix = "🔴 Offline";
+    } else if (gstate === "RUNNING" || gstate === "PREPARE") {
       const eta = Number(pr?.remaining_minutes) > 0 ? ` · ${fmtEtaMinutes(pr.remaining_minutes)}` : "";
       prefix = `▶ ${pct}%${eta}`;
     } else if (gstate === "PAUSE") {
@@ -1081,17 +1108,41 @@ function syncBambuCloudCardVisibility() {
 
 function renderPrinterLive(pr) {
   if (!pr) return;
+  const pl = isPlLang();
   const spec = resolvePrinterSpec(pr);
   const drvMeta = formatDriverBadgeMeta(spec.driver_type, pr.support_badge || spec.support_badge);
   const isBambu = spec.driver_type === "bambu";
   state._isBambuPrinter = isBambu;
   const pill = $("#pill-printer");
-  const connected = Boolean(pr.lan_connected || pr.cloud_mqtt_connected);
-  pill.className = `status-pill ${connected ? "online" : "offline"}`;
+  const connected = isPrinterOnline(pr);
+  const lastSeenTxt = fmtPrinterLastSeen(pr, pl);
+  if (pill) {
+    pill.className = `status-pill ${connected ? "online" : "offline"}`;
+  }
   const modeLabel = connected
-    ? (isBambu ? (pr.lan_connected ? "LAN MQTT" : "Cloud MQTT") : drvMeta.proto)
+    ? (isBambu ? (pr.lan_connected ? "Online • LAN" : "Online • Cloud") : `Online • ${drvMeta.proto}`)
     : _t("topbar.disconnected", "Offline");
-  $("#pill-printer-text").textContent = `${spec.model || pr.model || "Printer"} • ${modeLabel}`;
+  if ($("#pill-printer-text")) {
+    $("#pill-printer-text").textContent = `${spec.model || pr.model || "Printer"} • ${modeLabel}`;
+  }
+
+  const stripEl = $("#live-status-strip");
+  if (stripEl) {
+    stripEl.classList.toggle("is-online", connected);
+    stripEl.classList.toggle("is-offline", !connected);
+  }
+  const onlinePill = $("#live-online-pill");
+  if (onlinePill) {
+    onlinePill.className = `printer-online-pill ${connected ? "is-online" : "is-offline"}`;
+    if (connected) {
+      const via = isBambu ? (pr.lan_connected ? "LAN" : "Cloud") : drvMeta.proto;
+      onlinePill.textContent = `🟢 Online • ${via}`;
+    } else {
+      onlinePill.textContent = lastSeenTxt
+        ? `🔴 Offline • ${pl ? "ostatnio" : "last seen"} ${lastSeenTxt}`
+        : "🔴 Offline";
+    }
+  }
 
   // Dynamic Brand Adaptation: hide Bambu-only Cloud/SD widgets when non-Bambu printer is active
   $("#btn-quick-sync")?.classList.toggle("hidden", !isBambu);
@@ -1116,7 +1167,7 @@ function renderPrinterLive(pr) {
   const portSuffix = !isBambu && (pr.port || state.dashboard?.printer_config?.port) ? `:${pr.port || state.dashboard?.printer_config?.port}` : "";
   $("#live-printer-ip").textContent = pr.ip_address ? `${pr.ip_address}${portSuffix}` : _t("live.no_ip", "No IP");
   $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : drvMeta.proto;
-  if (pr.wifi_signal) {
+  if (connected && pr.wifi_signal) {
     $("#live-wifi-wrap").classList.remove("hidden");
     $("#live-printer-wifi").textContent = pr.wifi_signal;
   } else {
@@ -1129,7 +1180,7 @@ function renderPrinterLive(pr) {
   const usedMm = Number(pr.filament_used_mm || 0);
   const usedG = Number(pr.filament_used_g || 0);
   if (filMmWrap && filMmEl) {
-    if (usedMm > 0 || usedG > 0) {
+    if (connected && (usedMm > 0 || usedG > 0)) {
       filMmWrap.classList.remove("hidden");
       filMmEl.textContent = usedMm > 0
         ? `${(usedMm / 1000).toFixed(2)} m (${usedG.toFixed(1)} g)`
@@ -1140,7 +1191,7 @@ function renderPrinterLive(pr) {
   }
 
   const badge = $("#live-state-badge");
-  const gstate = (pr.gcode_state || "OFFLINE").toUpperCase();
+  const gstate = !connected ? "OFFLINE" : (pr.gcode_state || "OFFLINE").toUpperCase();
   const bedTemp = Number(pr.bed_temp || 0);
   const cdTarget = Number(pr.bed_cooldown_target || state.dashboard?.settings?.bed_cooled_temp_c || 35);
   const jobKey = String(pr.subtask_name || pr.gcode_file || "job");
@@ -1153,7 +1204,7 @@ function renderPrinterLive(pr) {
   const plateCleared = Boolean(
     pr.plate_cleared || (gstate === "FINISH" && state.locallyClearedJobKey && state.locallyClearedJobKey === jobKey)
   );
-  const isPrintingOrPaused = gstate === "RUNNING" || gstate === "PREPARE" || gstate === "PAUSE" || gstate === "SLICING";
+  const isPrintingOrPaused = connected && (gstate === "RUNNING" || gstate === "PREPARE" || gstate === "PAUSE" || gstate === "SLICING");
 
   // Hide / lock Pause, Resume, Stop when IDLE / FINISH / OFFLINE / FAILED
   const actionPills = $("#live-action-pills");
@@ -1233,22 +1284,41 @@ function renderPrinterLive(pr) {
     progBar?.classList.remove("cooling");
     finBanner?.classList.add("hidden");
 
-    const effectiveState = plateCleared && gstate === "FINISH" ? "IDLE" : gstate;
+    const effectiveState = !connected ? "OFFLINE" : (plateCleared && gstate === "FINISH" ? "IDLE" : gstate);
     badge.textContent =
       typeof window.translatePrinterState === "function"
-        ? window.translatePrinterState(effectiveState, effectiveState === "IDLE" ? "Gotowa" : pr.state_pl)
+        ? window.translatePrinterState(effectiveState, effectiveState === "OFFLINE" ? null : (effectiveState === "IDLE" ? "Gotowa" : pr.state_pl))
         : pr.state_pl || effectiveState;
     badge.className = `state-badge ${
       effectiveState === "RUNNING" || effectiveState === "PREPARE"
         ? "running"
-        : effectiveState === "FAILED" || effectiveState === "OFFLINE"
+        : effectiveState === "OFFLINE"
+        ? "offline"
+        : effectiveState === "FAILED"
         ? "failed"
         : "idle"
     }`;
 
-    if (effectiveState === "IDLE" || effectiveState === "OFFLINE") {
+    if (effectiveState === "OFFLINE") {
+      $("#live-job-title").textContent = pl ? "🔴 Drukarka offline (wyłączona lub brak połączenia)" : "🔴 Printer offline (powered off or unreachable)";
+      const offlineDetail = pr.broker_connected
+        ? (pl
+            ? `Cloud MQTT nasłuchuje${lastSeenTxt ? ` • Ostatnio online: ${lastSeenTxt}` : ""} — status zmieni się automatycznie po włączeniu`
+            : `Cloud MQTT listening${lastSeenTxt ? ` • Last seen: ${lastSeenTxt}` : ""} — updates automatically when powered on`)
+        : (lastSeenTxt
+            ? (pl ? `Ostatnio online: ${lastSeenTxt} • SpoolPilot połączy się automatycznie` : `Last seen: ${lastSeenTxt} • SpoolPilot will reconnect automatically`)
+            : (pl ? "Włącz drukarkę lub sprawdź Wi-Fi / LAN w Ustawieniach" : "Power on printer or check Wi-Fi / LAN in Settings"));
+      $("#live-job-stage").textContent = offlineDetail;
+      $("#live-job-stage").title = "";
+      $("#live-progress-pct").textContent = "OFF";
+      progBar.style.width = "0%";
+      $("#live-layers").textContent = "—";
+      $("#live-eta").textContent = "—";
+      $("#live-fan").textContent = "—";
+    } else if (effectiveState === "IDLE") {
       $("#live-job-title").textContent = _t("live.ready_next", "Gotowa na kolejny wydruk");
       $("#live-job-stage").textContent = _t("live.waiting_job", "Oczekiwanie na zlecenie");
+      $("#live-job-stage").title = "";
       $("#live-progress-pct").textContent = "0%";
       progBar.style.width = "0%";
       $("#live-layers").textContent = "0 / 0";
@@ -1302,14 +1372,14 @@ function renderPrinterLive(pr) {
     );
     auxFansWrap.classList.toggle("hidden", !showAuxFans);
     if (showAuxFans) {
-      if ($("#live-aux-fan")) $("#live-aux-fan").textContent = `${Math.round(Number(rawAux || 0))}%`;
-      if ($("#live-chamber-fan")) $("#live-chamber-fan").textContent = `${Math.round(Number(rawChamFan || 0))}%`;
+      if ($("#live-aux-fan")) $("#live-aux-fan").textContent = connected ? `${Math.round(Number(rawAux || 0))}%` : "—";
+      if ($("#live-chamber-fan")) $("#live-chamber-fan").textContent = connected ? `${Math.round(Number(rawChamFan || 0))}%` : "—";
     }
   }
 
   // Nozzle 1 & Dual Nozzle (#box-nozzle-2 for H2D / H2D Laser)
-  $("#live-nozzle-temp").textContent = Number(pr.nozzle_temp || 0).toFixed(1);
-  $("#live-nozzle-target").textContent = Math.round(Number(pr.nozzle_target || 0));
+  $("#live-nozzle-temp").textContent = connected ? Number(pr.nozzle_temp || 0).toFixed(1) : "—";
+  $("#live-nozzle-target").textContent = connected ? Math.round(Number(pr.nozzle_target || 0)) : "—";
 
   const boxNoz2 = $("#box-nozzle-2");
   const rawNoz2 = pr.nozzle_2_temp ?? pr.nozzle2_temp ?? pr.right_nozzle_temp ?? null;
@@ -1322,14 +1392,14 @@ function renderPrinterLive(pr) {
     }
     if (showDualNozzle) {
       if ($("#lbl-nozzle-2")) $("#lbl-nozzle-2").textContent = _t("live.nozzle_right", "Dysza P (Hotend 2)");
-      if ($("#live-nozzle2-temp")) $("#live-nozzle2-temp").textContent = Number(rawNoz2 || 0).toFixed(1);
-      if ($("#live-nozzle2-target")) $("#live-nozzle2-target").textContent = Math.round(Number(rawNoz2Target || 0));
+      if ($("#live-nozzle2-temp")) $("#live-nozzle2-temp").textContent = connected ? Number(rawNoz2 || 0).toFixed(1) : "—";
+      if ($("#live-nozzle2-target")) $("#live-nozzle2-target").textContent = connected ? Math.round(Number(rawNoz2Target || 0)) : "—";
     }
   }
 
   // Heatbed
-  $("#live-bed-temp").textContent = Number(pr.bed_temp || 0).toFixed(1);
-  $("#live-bed-target").textContent = Math.round(Number(pr.bed_target || 0));
+  $("#live-bed-temp").textContent = connected ? Number(pr.bed_temp || 0).toFixed(1) : "—";
+  $("#live-bed-target").textContent = connected ? Math.round(Number(pr.bed_target || 0)) : "—";
 
   // Chamber Temperature (#box-chamber-temp for enclosed printers P1S / X1 / X1C / X1E / H2D)
   const boxChamber = $("#box-chamber-temp");
@@ -1339,7 +1409,7 @@ function renderPrinterLive(pr) {
     const showChamber = Boolean(spec.enclosed || spec.heated_chamber);
     boxChamber.classList.toggle("hidden", !showChamber);
     if (showChamber) {
-      if ($("#live-chamber-temp")) $("#live-chamber-temp").textContent = Number(rawChamber || 0).toFixed(1);
+      if ($("#live-chamber-temp")) $("#live-chamber-temp").textContent = connected ? Number(rawChamber || 0).toFixed(1) : "—";
       const showChamberTarget = Boolean(spec.heated_chamber || Number(rawChamberTarget || 0) > 0);
       if ($("#live-chamber-target-wrap")) {
         $("#live-chamber-target-wrap").classList.toggle("hidden", !showChamberTarget);
@@ -2053,7 +2123,8 @@ function renderTopbarAndFleetPrinters(printersList, activeCfg) {
           const mod = drv === "bambu" ? normalizeModelName(p.model || "A1 Mini") : (p.model || "3D Printer");
           const nameTxt = p.name || `${p.brand || (drv === "bambu" ? "Bambu Lab" : "")} ${mod}`.trim();
           const label = nameTxt.toLowerCase().includes(mod.toLowerCase()) ? nameTxt : `${nameTxt} (${mod})`;
-          return `<option value="${esc(p.id)}" ${isAct ? "selected" : ""}>${isAct ? "🟢" : "🖨️"} ${esc(label)}</option>`;
+          const activeDot = isPrinterOnline(state.dashboard?.printer) ? "🟢" : "🔴";
+          return `<option value="${esc(p.id)}" ${isAct ? "selected" : ""}>${isAct ? activeDot : "🖨️"} ${esc(label)}</option>`;
         })
         .join("");
     }
@@ -2478,6 +2549,8 @@ function renderDashboard(data) {
     $("#chk-notif-milestones").checked = s.notify_progress_milestones;
     $("#chk-notif-bed").checked = s.notify_bed_cooled;
     $("#chk-notif-drying").checked = s.notify_drying_reminder;
+    if ($("#chk-notif-printer-offline")) $("#chk-notif-printer-offline").checked = s.notify_printer_offline !== false;
+    if ($("#chk-notif-printer-online")) $("#chk-notif-printer-online").checked = s.notify_printer_online !== false;
     $("#inp-bed-cooled-temp").value = s.bed_cooled_temp_c;
     $("#inp-dry-days-petg").value = s.dry_days_petg_tpu;
     $("#inp-dry-days-pla").value = s.dry_days_pla;
@@ -9259,10 +9332,11 @@ window.removePrint = async (printId) => {
 
 async function loadDashboard() {
   const gen = state._langGen;
+  const reqId = (state._dashReqSeq = (state._dashReqSeq || 0) + 1);
   try {
     const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
     const data = await api(`/api/dashboard?lang=${encodeURIComponent(curLang)}`);
-    if (gen !== state._langGen) return;
+    if (gen !== state._langGen || reqId !== state._dashReqSeq) return;
     renderDashboard(data);
   } catch (_) {}
 }
@@ -9271,6 +9345,7 @@ window.fetchDashboard = loadDashboard;
 const debouncedFetchDashboard = debounce(() => loadDashboard(), 400);
 
 let _wsHasConnectedOnce = false;
+let _wsOfflineTimer = null;
 
 function connectWebSocket() {
   if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
@@ -9280,6 +9355,10 @@ function connectWebSocket() {
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
   state.ws = ws;
   ws.onopen = () => {
+    if (_wsOfflineTimer) {
+      clearTimeout(_wsOfflineTimer);
+      _wsOfflineTimer = null;
+    }
     if (_wsHasConnectedOnce) {
       loadDashboard();
     }
@@ -9323,6 +9402,18 @@ function connectWebSocket() {
   };
   ws.onclose = () => {
     if (state.ws === ws) state.ws = null;
+    if (!_wsOfflineTimer) {
+      _wsOfflineTimer = setTimeout(() => {
+        _wsOfflineTimer = null;
+        if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+          const pill = $("#pill-printer");
+          if (pill) pill.className = "status-pill offline";
+          if ($("#pill-printer-text")) {
+            $("#pill-printer-text").textContent = isPlLang() ? "SpoolPilot • Ponowne łączenie…" : "SpoolPilot • Reconnecting…";
+          }
+        }
+      }, 4500);
+    }
     setTimeout(connectWebSocket, 3500);
   };
 }
@@ -10776,6 +10867,8 @@ window.reopenPrintInStudio = async (printId) => {
         notify_progress_milestones: $("#chk-notif-milestones").checked,
         notify_bed_cooled: $("#chk-notif-bed").checked,
         notify_drying_reminder: $("#chk-notif-drying").checked,
+        notify_printer_offline: Boolean($("#chk-notif-printer-offline")?.checked ?? true),
+        notify_printer_online: Boolean($("#chk-notif-printer-online")?.checked ?? true),
         bed_cooled_temp_c: Number($("#inp-bed-cooled-temp").value),
         dry_days_petg_tpu: Number($("#inp-dry-days-petg").value),
         dry_days_pla: Number($("#inp-dry-days-pla").value),
@@ -11504,7 +11597,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.37";
+    const curVer = info?.current_version || "8.3.38";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
