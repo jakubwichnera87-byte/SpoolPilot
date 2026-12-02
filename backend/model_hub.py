@@ -2581,7 +2581,10 @@ async def download_and_open_printables_file(
             if not dl_url:
                 return {"ok": False, "error": "Printables did not return a direct download link."}
 
-            safe_name = Path(filename or f"printables_{file_id}.stl").name
+            raw_name = Path(filename or "").name
+            safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", raw_name).lstrip(".")
+            if not safe_name or safe_name in (".", ".."):
+                safe_name = f"printables_{file_id}.stl"
             ok_dl, content, dl_err = await _stream_safe_public_download(client, dl_url)
             if not ok_dl:
                 return {"ok": False, "error": dl_err}
@@ -2667,20 +2670,20 @@ async def inspect_github_3d_repo(full_repo: str) -> dict[str, Any]:
                     {
                         "name": p_str,
                         "filename": Path(p_str).name,
-                        "download_url": f"https://raw.githubusercontent.com/{full_repo}/{branch}/{encoded_path}",
+                        "download_url": f"https://raw.githubusercontent.com/{clean_repo}/{branch}/{encoded_path}",
                         "size_mb": round(float(node.get("size") or 0) / (1024 * 1024), 2),
                     }
                 )
 
     return {
         "platform": "github",
-        "id": full_repo,
-        "title": repo.get("full_name") or full_repo,
+        "id": clean_repo,
+        "title": repo.get("full_name") or clean_repo,
         "description": repo.get("description") or "",
         "author": (repo.get("owner") or {}).get("login") or "",
         "cover_url": (repo.get("owner") or {}).get("avatar_url") or "",
         "likes": int(repo.get("stargazers_count") or 0),
-        "web_url": repo.get("html_url") or f"https://github.com/{full_repo}",
+        "web_url": repo.get("html_url") or f"https://github.com/{clean_repo}",
         "files": files[:60],
     }
 

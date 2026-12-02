@@ -49,11 +49,11 @@ def get_tailscale_ip() -> str:
 
 
 def _safe_hex_color(raw: Any, fallback: str = "#00AE42") -> str:
-    s = str(raw or "").strip()
-    if re.fullmatch(r"#[0-9A-Fa-f]{6}", s):
-        return s
+    s = str(raw or "").strip().lstrip("#")
     if re.fullmatch(r"[0-9A-Fa-f]{6,8}", s):
         return f"#{s[:6]}"
+    if re.fullmatch(r"[0-9A-Fa-f]{3,4}", s):
+        return "#" + "".join(ch * 2 for ch in s[:3])
     return fallback
 
 

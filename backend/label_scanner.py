@@ -152,7 +152,7 @@ def enrich_scanned_spool(
             ic_name = str(item.get("color_name") or "").lower()
             ic_hex = hex6(str(item.get("hex_color") or "#FFFFFF"))
             score = 0.0
-            if brand_low and (brand_low in mfr or mfr in brand_low):
+            if brand_low and mfr and (brand_low in mfr or mfr in brand_low):
                 score += 3.0
             if cname_low and ic_name:
                 if cname_low == ic_name:
@@ -306,9 +306,9 @@ async def scan_spool_label_with_gemini(
     last_err = "Gemini label scan failed."
     try:
         for model_name in SCANNER_GEMINI_MODELS:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
             try:
-                resp = await http_client.post(url, json=payload)
+                resp = await http_client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
                 if resp.status_code != 200:
                     err_txt = ""
                     try:

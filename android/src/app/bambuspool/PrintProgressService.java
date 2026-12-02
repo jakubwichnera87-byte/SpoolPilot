@@ -542,9 +542,17 @@ public class PrintProgressService extends Service {
 
     private synchronized void stopMqttLoop() {
         running = false;
-        if (mqttSocket != null) {
-            try { mqttSocket.close(); } catch (Exception ignored) {}
-            mqttSocket = null;
+        final Socket sock = mqttSocket;
+        mqttSocket = null;
+        if (sock != null) {
+            Thread closer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try { sock.close(); } catch (Exception ignored) {}
+                }
+            }, "bambuspool-sock-close");
+            closer.setDaemon(true);
+            closer.start();
         }
         if (workerThread != null) {
             wakeBackoff();
@@ -965,7 +973,9 @@ public class PrintProgressService extends Service {
                     cancelProgressNotif();
                     stopSelf();
                 } else {
-                    refreshLockScreenNotification(true);
+                    idleWatching = false;
+                    detachForeground(true);
+                    cancelProgressNotif();
                 }
                 return;
             }
@@ -981,7 +991,9 @@ public class PrintProgressService extends Service {
                     cancelProgressNotif();
                     stopSelf();
                 } else {
-                    refreshLockScreenNotification(true);
+                    idleWatching = false;
+                    detachForeground(true);
+                    cancelProgressNotif();
                 }
             }
         } catch (Exception ignored) {}

@@ -209,6 +209,9 @@ def _download_3mf_sync(
                                 local_path.stat().st_size,
                             )
                             return local_path
+                        local_path.unlink(missing_ok=True)
+                        had_data_error = True
+                        break
                     except ftplib.error_perm as perm_err:
                         local_path.unlink(missing_ok=True)
                         if str(perm_err).startswith("550"):
@@ -232,7 +235,9 @@ def _download_3mf_sync(
                 for n in candidate_names
                 if len(n) > 4
             ]
-            if stems and not had_data_error:
+            stems_set = {st for st in stems if st}
+            long_stems = sorted((st for st in stems_set if len(st) >= 4), key=len, reverse=True)
+            if stems_set and not had_data_error:
                 for directory in ("/cache", "/"):
                     lines: list[str] = []
                     try:
@@ -246,6 +251,8 @@ def _download_3mf_sync(
                         had_data_error = True
                         logger.debug("FTPS LIST error on %s (skip_ssl=%s): %s", directory, skip_data_ssl, list_err)
                         break
+                    exact_fnames: list[str] = []
+                    substr_fnames: list[str] = []
                     for line in lines:
                         parts = line.split(None, 8)
                         if len(parts) < 9 or parts[0].startswith("d"):
@@ -254,25 +261,33 @@ def _download_3mf_sync(
                         if not fname.lower().endswith(".3mf") or any(ch in fname for ch in ("\r", "\n", "\x00", "/")):
                             continue
                         fl = fname.lower()
-                        if any(st in fl for st in stems if st):
-                            remote_path = f"{directory.rstrip('/')}/{fname}"
-                            local_path = dest_dir / _safe_local_filename(fname)
-                            try:
-                                with local_path.open("wb") as wf:
-                                    ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
-                                if local_path.is_file() and local_path.stat().st_size > 100:
-                                    _working_skip_ssl_cache[ip_address] = skip_data_ssl
-                                    logger.info("Downloaded 3MF via LIST match: %s", remote_path)
-                                    return local_path
-                            except ftplib.error_perm as perm_err:
-                                local_path.unlink(missing_ok=True)
-                                if not str(perm_err).startswith("550"):
-                                    had_data_error = True
-                                    break
-                            except Exception:
-                                local_path.unlink(missing_ok=True)
+                        fl_stem = fl[:-10] if fl.endswith(".gcode.3mf") else fl[:-4]
+                        if fl_stem in stems_set:
+                            exact_fnames.append(fname)
+                        elif any(st in fl_stem for st in long_stems):
+                            substr_fnames.append(fname)
+                    for fname in exact_fnames + substr_fnames:
+                        remote_path = f"{directory.rstrip('/')}/{fname}"
+                        local_path = dest_dir / _safe_local_filename(fname)
+                        try:
+                            with local_path.open("wb") as wf:
+                                ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
+                            if local_path.is_file() and local_path.stat().st_size > 100:
+                                _working_skip_ssl_cache[ip_address] = skip_data_ssl
+                                logger.info("Downloaded 3MF via LIST match: %s", remote_path)
+                                return local_path
+                            local_path.unlink(missing_ok=True)
+                            had_data_error = True
+                            break
+                        except ftplib.error_perm as perm_err:
+                            local_path.unlink(missing_ok=True)
+                            if not str(perm_err).startswith("550"):
                                 had_data_error = True
                                 break
+                        except Exception:
+                            local_path.unlink(missing_ok=True)
+                            had_data_error = True
+                            break
                     if had_data_error:
                         break
 
@@ -404,6 +419,7 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
             if dest_file.is_file() and dest_file.stat().st_size > 0:
                 _working_skip_ssl_cache[ip_address] = skip_data_ssl
                 return True
+            dest_file.unlink(missing_ok=True)
         except Exception as exc:
             dest_file.unlink(missing_ok=True)
             logger.debug("FTPS arbitrary download failed (%s): %s", remote_path, exc)

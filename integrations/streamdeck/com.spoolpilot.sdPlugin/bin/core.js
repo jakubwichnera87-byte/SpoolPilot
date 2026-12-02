@@ -668,9 +668,9 @@ class SpoolPilotStreamDeckPlugin {
     }
   }
 
-  _mergeAiResult(aiObj) {
+  _mergeAiResult(aiObj, isManual = false) {
     if (!aiObj || typeof aiObj !== "object" || Object.keys(aiObj).length === 0) return;
-    if (this.snapshot.aiGuard?.enabled === false && aiObj.enabled !== true) {
+    if (!isManual && this.snapshot.aiGuard?.enabled === false && aiObj.enabled !== true) {
       this.snapshot.aiGuard = {
         ...this.snapshot.aiGuard,
         enabled: false,
@@ -684,7 +684,7 @@ class SpoolPilotStreamDeckPlugin {
       ...this.snapshot.aiGuard,
       ...aiObj,
       enabled: nextEnabled,
-      status: nextEnabled === false ? "disabled" : rawStatus,
+      status: (!isManual && nextEnabled === false) ? "disabled" : rawStatus,
       anomaly_score: Math.max(
         Number(aiObj.anomaly_score || 0),
         Number(aiObj.spaghetti_score || 0),
@@ -995,9 +995,9 @@ class SpoolPilotStreamDeckPlugin {
       }
       this.inspectingAi = false;
       if (res.ok && res.data && res.data.ok !== false) {
-        this._mergeAiResult(res.data);
+        this._mergeAiResult(res.data, true);
         this.renderAllInstances([ACTION_UUIDS.AIGUARD, ACTION_UUIDS.PROGRESS]);
-        if (String(this.snapshot.aiGuard.status).toLowerCase() === "alert") {
+        if (String(res.data.status || this.snapshot.aiGuard.status).toLowerCase() === "alert") {
           this.sendToHost({ event: "showAlert", context });
         } else {
           this.sendToHost({ event: "showOk", context });

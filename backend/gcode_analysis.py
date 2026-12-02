@@ -60,7 +60,7 @@ SETTINGS_KEYS = (
 
 _LAYER_NUM_RE = re.compile(r";\s*layer\s+num/total_layer_num:\s*(\d+)")
 _M73_R_RE = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
-_M73_L_RE = re.compile(r"^M73\s+L(\d+)")
+_M73_L_RE = re.compile(r"^M73\s+(?:.*\s)?L(\d+)")
 _OBJ_START_RE = re.compile(r"start printing object, unique label id:\s*(\d+)")
 _CFG_RE = re.compile(r"^;\s*([a-z0-9_]+)\s*=\s*(.*)$")
 
@@ -209,7 +209,7 @@ def _read_slice_info_objects(zf: zipfile.ZipFile, plate_index: int) -> dict[int,
 
 
 _M625_ID_RE = re.compile(r"^M625\s+(?:.*\s)?I(\d+)")
-_EXCL_OBJ_START_RE = re.compile(r"^EXCLUDE_OBJECT_START\s+.*NAME=([^\s;]+)")
+_EXCL_OBJ_START_RE = re.compile(r"""^EXCLUDE_OBJECT_START\s+.*NAME=(?:"([^"]+)"|'([^']+)'|([^\s;]+))""")
 
 
 def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> GcodeAnalysis | None:
@@ -291,7 +291,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         if code.startswith("EXCLUDE_OBJECT_START"):
                             me = _EXCL_OBJ_START_RE.match(code)
                             if me:
-                                raw_name = me.group(1).strip().strip('"').strip("'")
+                                raw_name = (me.group(1) or me.group(2) or me.group(3) or "").strip()
                                 cur_obj = obj_name_to_id.get(raw_name)
                         elif code.startswith("EXCLUDE_OBJECT_END"):
                             cur_obj = None

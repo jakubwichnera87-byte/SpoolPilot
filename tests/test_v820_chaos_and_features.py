@@ -612,7 +612,9 @@ def test_ai_spool_label_scanner_and_secure_pair_key(isolated_env, monkeypatch):
             def json(self):
                 return self._body
 
-        async def fake_post(self, url, json=None):
+        async def fake_post(self, url, json=None, headers=None, **kwargs):
+            assert "?key=" not in url
+            assert (headers or {}).get("x-goog-api-key") == "TEST_FAKE_GEMINI_KEY_123456"
             call_models.append(url)
             if "gemini-3-flash-preview" in url:
                 return FakeResp(503, {"error": {"message": "Overloaded"}})

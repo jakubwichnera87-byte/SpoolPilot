@@ -124,12 +124,32 @@ def _read_stl_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
                 tris.append(((vals[3], vals[4], vals[5]), (vals[6], vals[7], vals[8]), (vals[9], vals[10], vals[11])))
         return tris
 
-    # Fallback: ASCII STL
+    # Fallback: ASCII STL (parse per facet outer-loop so one malformed vertex never shifts subsequent triangles)
     text = data.decode("utf-8", errors="ignore")
+    num_pat = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+    vert_re = re.compile(rf"vertex\s+({num_pat})\s+({num_pat})\s+({num_pat})", re.IGNORECASE)
+    loop_re = re.compile(r"outer\s+loop(.*?)endloop", re.IGNORECASE | re.DOTALL)
+    ascii_tris: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
+    found_loops = False
+    for lm in loop_re.finditer(text):
+        found_loops = True
+        f_verts: list[tuple[float, float, float]] = []
+        for vm in vert_re.finditer(lm.group(1)):
+            try:
+                vx, vy, vz = float(vm.group(1)), float(vm.group(2)), float(vm.group(3))
+                if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
+                    f_verts.append((vx, vy, vz))
+            except ValueError:
+                continue
+        if len(f_verts) == 3:
+            ascii_tris.append((f_verts[0], f_verts[1], f_verts[2]))
+    if found_loops:
+        return ascii_tris
+    # Fallback for stripped ASCII STL without outer loop/endloop wrappers
     verts: list[tuple[float, float, float]] = []
-    for m in re.finditer(r"vertex\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text):
+    for vm in vert_re.finditer(text):
         try:
-            vx, vy, vz = float(m.group(1)), float(m.group(2)), float(m.group(3))
+            vx, vy, vz = float(vm.group(1)), float(vm.group(2)), float(vm.group(3))
             if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
                 verts.append((vx, vy, vz))
         except ValueError:
@@ -514,7 +534,8 @@ def build_smart_studio_3mf(
                     vert_map[key] = vi
                     verts_xml.append(f'<vertex x="{key[0]}" y="{key[1]}" z="{key[2]}"/>')
                 v_indices.append(vi)
-            tris_xml.append(f'<triangle v1="{v_indices[0]}" v2="{v_indices[1]}" v3="{v_indices[2]}"/>')
+            if len({v_indices[0], v_indices[1], v_indices[2]}) == 3:
+                tris_xml.append(f'<triangle v1="{v_indices[0]}" v2="{v_indices[1]}" v3="{v_indices[2]}"/>')
 
         safe_name = re.sub(r'[&<>"\']', "", name)[:60] or f"Model_{idx}"
         obj_xml_parts.append(
@@ -533,7 +554,7 @@ def build_smart_studio_3mf(
             f'  <object id="{idx}">\n'
             f'    <metadata key="name" value="{safe_name}"/>\n'
             f'    <metadata key="extruder" value="1"/>\n'
-            f'    <part id="1" subtype="normal_part">\n'
+            f'    <part id="{idx}" subtype="normal_part">\n'
             f'      <metadata key="name" value="{safe_name}"/>\n'
             f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
             f'    </part>\n'
@@ -592,7 +613,10 @@ def build_smart_studio_3mf(
         }.get(mat, f"Generic PLA {slicer_sfx}")
         fil_types.append(mat)
         fil_cols.append(sp.get("hex") or "#00AE42")
-        fil_costs.append(str(round(float(sp.get("effective_cost_per_kg") or 60.0), 2)))
+        raw_cost = sp.get("effective_cost_per_kg")
+        if raw_cost is None:
+            raw_cost = sp.get("cost_per_kg")
+        fil_costs.append(str(round(max(0.0, float(raw_cost) if raw_cost is not None else 60.0), 2)))
         fil_settings.append(preset)
 
     proj_cfg = {
