@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.25 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.26 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.25</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.26</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -32,7 +32,10 @@
 
         <div class="nav-group-label" data-i18n="nav.grp_workflow">3D Workflow</div>
         <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">Library &amp; Slicers</button>
+
+        <div class="nav-group-label" data-i18n="nav.grp_explore">Explore &amp; Community</div>
         <button class="nav-tab" data-tab="models" data-i18n="nav.models">Models &amp; Picks</button>
+        <button class="nav-tab rpg-nav-tab" data-tab="rpg" data-i18n="nav.rpg">RPG &amp; Community</button>
 
         <div class="nav-group-label" data-i18n="nav.grp_system">Business &amp; System</div>
         <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Orders &amp; Service</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
@@ -301,7 +304,7 @@
           </div>
         </div>
 
-        <!-- Recent Prints (Operational history before inspiration) -->
+        <!-- Recent Prints (Pure Workshop Operations on Main Dashboard) -->
         <div class="card">
           <div class="card-header">
             <div>
@@ -312,26 +315,9 @@
           </div>
           <div id="recent-prints-grid" class="recent-prints-grid"></div>
         </div>
-
-        <!-- Personalized Next-Print AI & RPG Recommendations Spotlight (4 crisp picks by default, expandable to 12) -->
-        <div class="card dash-rec-hero-card" id="dash-recs-card">
-          <div class="card-header" style="margin-bottom:10px">
-            <div>
-              <h2 data-i18n="dash_rec.title">🎯 What to Print Next? — Personalized AI Picks &amp; +XP Quests</h2>
-              <div class="muted-line" id="dash-rec-sub" data-i18n="dash_rec.sub">Analyzes your print history, active AMS spools &amp; RPG quests — top ready-to-print picks!</div>
-            </div>
-            <div class="btn-row wrap">
-              <button type="button" id="btn-dash-toggle-all-recs" class="btn btn-ghost btn-sm" onclick="toggleDashHeroExpand()" data-i18n="dash_rec.show_all">Show all 12 picks</button>
-              <button type="button" id="btn-dash-refresh-recs" class="btn btn-secondary btn-sm" data-i18n="dash_rec.shuffle_btn">🔄 Shuffle picks</button>
-              <button type="button" id="btn-dash-open-rec-hub" class="btn btn-primary btn-sm" data-i18n="dash_rec.open_hub_btn">🌊 Open 250+ Picks &amp; RPG Hub →</button>
-            </div>
-          </div>
-          <div id="dash-rpg-taste-strip" class="dash-rpg-taste-strip"></div>
-          <div id="dash-hero-picks-grid" class="spools-grid dash-hero-grid"></div>
-        </div>
       </section>
 
-      <!-- TAB 2: PERSONALIZED RECOMMENDATIONS (200-280+/PAGE), RPG GAMIFICATION MAX, 48 CATEGORIES, 260 BLUEPRINTS & 6-ENGINE MEGA-SEARCH 3.0 -->
+      <!-- TAB 2: 6-ENGINE MEGA-SEARCH 3.0, FOR YOU (200+), 48 CATEGORIES, CONTESTS & 260 BLUEPRINTS -->
       <section id="tab-models" class="tab-pane">
         <div class="subtab-pills" id="models-subtabs" role="tablist">
           <button type="button" class="subtab-pill active" data-models-sub="search" onclick="setPcModelsSub('search')">
@@ -341,10 +327,7 @@
             <span>🎯</span> <span data-i18n="models.sub_picks">For You (200+)</span>
           </button>
           <button type="button" class="subtab-pill" data-models-sub="radar" onclick="setPcModelsSub('radar')">
-            <span>🗺️</span> <span data-i18n="models.sub_radar">Categories &amp; Blueprints</span>
-          </button>
-          <button type="button" class="subtab-pill rpg-subtab-btn" data-models-sub="rpg" onclick="setPcModelsSub('rpg')">
-            <span>🏆</span> <span data-i18n="models.sub_rpg">RPG &amp; Quests</span>
+            <span>🗺️</span> <span data-i18n="models.sub_radar">Categories &amp; Contests</span>
           </button>
         </div>
 
@@ -582,78 +565,6 @@
         </details>
         </div><!-- /#models-pane-search -->
 
-        <!-- RPG GAMIFICATION MAX: 50 RANKS / 10 LEAGUES, 16 SKILL TREES (96 NODES), 60 CHALLENGES, 16 BOSSES & 12 SEASONAL BADGES -->
-        <div id="models-pane-rpg" class="subtab-pane-stack hidden">
-        <div class="card xp-hero-card" id="rpg-hero-card">
-          <div class="card-header" style="margin-bottom:8px">
-            <div>
-              <h2 id="disc-rank-title">🏆 Level 1/50 — 🌱 First Layer Novice I</h2>
-              <div class="rpg-meta-pills" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px">
-                <span class="slot-tag rfid" id="rpg-league-badge">🪨 League I: Iron</span>
-                <span class="slot-tag rfid" id="rpg-level-badge">Lv. 1 / 50</span>
-                <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Streak: 0d</span>
-                <span class="slot-tag" id="rpg-week-badge">📅 7d: 0</span>
-                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skills: 0 / 96</span>
-                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Challenges: 0 / 60</span>
-                <span class="slot-tag" id="disc-kg-badge">⚖️ 0.00 kg</span>
-              </div>
-              <div class="muted-line" id="disc-low-spool-tip" style="margin-top:6px" data-i18n="rpg.hero_sub">Earn XP for prints, AMS multicolor, mechanics, spool drying &amp; ROI orders!</div>
-            </div>
-            <div class="btn-row wrap">
-              <button type="button" id="btn-spin-idea" class="btn btn-primary" data-i18n="disc.spin_btn">🎲 What to print today? (Spin from 260!)</button>
-            </div>
-          </div>
-
-          <div class="xp-bar-wrap">
-            <div class="xp-bar-track"><div class="xp-bar-fill" id="disc-xp-bar" style="width:15%"></div></div>
-            <span class="xp-bar-label" id="disc-xp-text">0 XP / 80 XP</span>
-          </div>
-
-          <!-- Dynamic Zero-Waste Bounty Quest (<120g spool) -->
-          <div id="rpg-zero-waste-banner" class="bounty-banner hidden"></div>
-
-          <!-- Weekly Boss Print (+400-750 XP) -->
-          <div id="rpg-weekly-boss-banner" class="weekly-boss-banner"></div>
-
-          <!-- Random Idea Roulette Spotlight -->
-          <div id="disc-roulette-box" class="roulette-spotlight hidden"></div>
-
-          <!-- Clean RPG Sub-View Switcher -->
-          <div class="rpg-subtabs-bar" id="rpg-subtabs-bar">
-            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">Near 100%</button>
-            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')" data-i18n="rpg.trees_btn_default">16 Skill Trees (0/96)</button>
-            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')" data-i18n="rpg.challenges_btn_default">60 Challenges (0/60)</button>
-            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">50 Ranks &amp; 10 Leagues</button>
-            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">12 Seasonal Badges</button>
-            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Collapse</button>
-          </div>
-
-          <!-- Sub-view 1: Near 100% Completion -->
-          <div id="rpg-near-grid" class="challenges-grid"></div>
-
-          <!-- Sub-view 2: 16 Skill Trees × 6 Tiers = 96 Mastery Nodes -->
-          <div id="rpg-trees-wrap" class="hidden">
-            <div id="rpg-tree-filter-bar" class="rpg-filter-strip"></div>
-            <div id="rpg-skill-trees-grid" class="skill-trees-grid"></div>
-          </div>
-
-          <!-- Sub-view 3: 60 Operational Print Challenges with 5-Category Filter & Search -->
-          <div id="rpg-challenges-wrap" class="hidden">
-            <div class="rpg-filter-strip">
-              <div id="rpg-ch-cats-bar" style="display:flex;gap:6px;flex-wrap:wrap;flex:1"></div>
-              <input type="search" id="inp-rpg-ch-search" class="input select-sm" style="width:220px" data-i18n-placeholder="rpg.ch_search_ph" placeholder="Search 60 challenges…" />
-            </div>
-            <div id="disc-challenges-grid" class="challenges-grid"></div>
-          </div>
-
-          <!-- Sub-view 4: 50 Ranks & 10 Leagues Progression Ladder -->
-          <div id="rpg-ranks-ladder-grid" class="ranks-ladder-grid hidden"></div>
-
-          <!-- Sub-view 5: 12 Seasonal Badges -->
-          <div id="rpg-seasonal-badges-grid" class="ranks-ladder-grid hidden"></div>
-        </div>
-        </div><!-- /#models-pane-rpg -->
-
         <!-- MAIN RECOMMENDATION CENTER: 200-280+ PERSONALIZED LIVE MODELS PER PAGE + INFINITE PAGINATION + 260 BLUEPRINTS -->
         <div id="models-pane-picks" class="subtab-pane-stack hidden">
         <div class="card rec-mega-card" id="rec-hub-card">
@@ -768,6 +679,96 @@
         </div>
         </div><!-- /#models-pane-radar -->
 
+      </section>
+
+      <!-- TAB 2B: DEDICATED RPG GAMIFICATION MAX & COMMUNITY SPOTLIGHT (COMPLETELY SEPARATED FROM MAIN DASHBOARD) -->
+      <section id="tab-rpg" class="tab-pane">
+        <!-- RPG GAMIFICATION MAX: 50 RANKS / 10 LEAGUES, 16 SKILL TREES (96 NODES), 60 CHALLENGES, 16 BOSSES & 12 SEASONAL BADGES -->
+        <div class="card xp-hero-card" id="rpg-hero-card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <h2 id="disc-rank-title">🏆 Level 1/50 — 🌱 First Layer Novice I</h2>
+              <div class="rpg-meta-pills" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <span class="slot-tag rfid" id="rpg-league-badge">🪨 League I: Iron</span>
+                <span class="slot-tag rfid" id="rpg-level-badge">Lv. 1 / 50</span>
+                <span class="slot-tag streak-pill" id="rpg-streak-badge">🔥 Streak: 0d</span>
+                <span class="slot-tag" id="rpg-week-badge">📅 7d: 0</span>
+                <span class="slot-tag rfid" id="rpg-trees-badge">🌳 Skills: 0 / 96</span>
+                <span class="slot-tag rfid" id="disc-ch-badge">🏅 Challenges: 0 / 60</span>
+                <span class="slot-tag" id="disc-kg-badge">⚖️ 0.00 kg</span>
+              </div>
+              <div class="muted-line" id="disc-low-spool-tip" style="margin-top:6px" data-i18n="rpg.hero_sub">Earn XP for prints, AMS multicolor, mechanics, spool drying &amp; ROI orders!</div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-spin-idea" class="btn btn-primary" data-i18n="disc.spin_btn">🎲 What to print today? (Spin from 260!)</button>
+            </div>
+          </div>
+
+          <div class="xp-bar-wrap">
+            <div class="xp-bar-track"><div class="xp-bar-fill" id="disc-xp-bar" style="width:15%"></div></div>
+            <span class="xp-bar-label" id="disc-xp-text">0 XP / 80 XP</span>
+          </div>
+
+          <!-- Dynamic Zero-Waste Bounty Quest (<120g spool) -->
+          <div id="rpg-zero-waste-banner" class="bounty-banner hidden"></div>
+
+          <!-- Weekly Boss Print (+400-750 XP) -->
+          <div id="rpg-weekly-boss-banner" class="weekly-boss-banner"></div>
+
+          <!-- Random Idea Roulette Spotlight -->
+          <div id="disc-roulette-box" class="roulette-spotlight hidden"></div>
+
+          <!-- Clean RPG Sub-View Switcher -->
+          <div class="rpg-subtabs-bar" id="rpg-subtabs-bar">
+            <button type="button" id="btn-rpg-tab-near" class="btn btn-secondary btn-sm active" onclick="setRpgSubView('near')" data-i18n="rpg.tab_near">Near 100%</button>
+            <button type="button" id="btn-toggle-skill-trees" class="btn btn-secondary btn-sm" onclick="setRpgSubView('trees')" data-i18n="rpg.trees_btn_default">16 Skill Trees (0/96)</button>
+            <button type="button" id="btn-toggle-challenges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('challenges')" data-i18n="rpg.challenges_btn_default">60 Challenges (0/60)</button>
+            <button type="button" id="btn-toggle-ranks-ladder" class="btn btn-secondary btn-sm" onclick="setRpgSubView('ranks')" data-i18n="rpg.ranks_btn">50 Ranks &amp; 10 Leagues</button>
+            <button type="button" id="btn-toggle-seasonal-badges" class="btn btn-secondary btn-sm" onclick="setRpgSubView('badges')" data-i18n="rpg.badges_btn">12 Seasonal Badges</button>
+            <button type="button" id="btn-rpg-collapse-sub" class="btn btn-ghost btn-sm" onclick="setRpgSubView('none')" data-i18n="rpg.hide_panel">▴ Collapse</button>
+          </div>
+
+          <!-- Sub-view 1: Near 100% Completion -->
+          <div id="rpg-near-grid" class="challenges-grid"></div>
+
+          <!-- Sub-view 2: 16 Skill Trees × 6 Tiers = 96 Mastery Nodes -->
+          <div id="rpg-trees-wrap" class="hidden">
+            <div id="rpg-tree-filter-bar" class="rpg-filter-strip"></div>
+            <div id="rpg-skill-trees-grid" class="skill-trees-grid"></div>
+          </div>
+
+          <!-- Sub-view 3: 60 Operational Print Challenges with 5-Category Filter & Search -->
+          <div id="rpg-challenges-wrap" class="hidden">
+            <div class="rpg-filter-strip">
+              <div id="rpg-ch-cats-bar" style="display:flex;gap:6px;flex-wrap:wrap;flex:1"></div>
+              <input type="search" id="inp-rpg-ch-search" class="input select-sm" style="width:220px" data-i18n-placeholder="rpg.ch_search_ph" placeholder="Search 60 challenges…" />
+            </div>
+            <div id="disc-challenges-grid" class="challenges-grid"></div>
+          </div>
+
+          <!-- Sub-view 4: 50 Ranks & 10 Leagues Progression Ladder -->
+          <div id="rpg-ranks-ladder-grid" class="ranks-ladder-grid hidden"></div>
+
+          <!-- Sub-view 5: 12 Seasonal Badges -->
+          <div id="rpg-seasonal-badges-grid" class="ranks-ladder-grid hidden"></div>
+        </div>
+
+        <!-- Personalized Next-Print AI & +XP Quest Spotlight (Moved off Main Dashboard) -->
+        <div class="card dash-rec-hero-card" id="dash-recs-card">
+          <div class="card-header" style="margin-bottom:10px">
+            <div>
+              <h2 data-i18n="dash_rec.title">🎯 What to Print Next? — Personalized AI Picks &amp; +XP Quests</h2>
+              <div class="muted-line" id="dash-rec-sub" data-i18n="dash_rec.sub">Analyzes your print history, active AMS spools &amp; RPG quests — top ready-to-print picks!</div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-dash-toggle-all-recs" class="btn btn-ghost btn-sm" onclick="toggleDashHeroExpand()" data-i18n="dash_rec.show_all">Show all 12 picks</button>
+              <button type="button" id="btn-dash-refresh-recs" class="btn btn-secondary btn-sm" data-i18n="dash_rec.shuffle_btn">🔄 Shuffle picks</button>
+              <button type="button" id="btn-dash-open-rec-hub" class="btn btn-primary btn-sm" data-i18n="dash_rec.open_hub_btn">🌊 Open 250+ Picks Hub →</button>
+            </div>
+          </div>
+          <div id="dash-rpg-taste-strip" class="dash-rpg-taste-strip"></div>
+          <div id="dash-hero-picks-grid" class="spools-grid dash-hero-grid"></div>
+        </div>
       </section>
 
       <!-- TAB 3: BAMBU STUDIO, 3D MODEL VAULT, MULTI-MODEL PLATE BASKET, QUEUE & SD CARD -->
@@ -913,10 +914,10 @@
           <div class="card" id="studio-cheatsheets-card">
             <div class="card-header">
               <div>
-                <h2 data-i18n="studio.cs_title">📘 Bambu Studio / OrcaSlicer Cheat Sheets</h2>
-                <div class="muted-line" data-i18n="studio.cs_sub">Practical reference: line widths, layer heights, AMS purge volumes, key checkboxes, materials &amp; tolerances</div>
+                <h2 data-i18n="studio.cs_title">📘 Bambu 3D Tips (Bambu Studio / OrcaSlicer — 15 Categories)</h2>
+                <div class="muted-line" data-i18n="studio.cs_sub">15 categories (135+ practical tips): layers &amp; nozzles, walls, infill, PLA↔PETG supports, AMS purge, PEI plates, speed, seams/ironing, calibration, materials, tolerances, FDM design, troubleshooting &amp; shortcuts</div>
               </div>
-              <input type="search" id="studio-cs-search" class="input select-sm" style="min-width:210px" data-i18n-placeholder="studio.cs_search_ph" placeholder="Search setting, e.g. Gyroid, Purge, 0.42..." oninput="renderStudioCheatSheets()" />
+              <input type="search" id="studio-cs-search" class="input select-sm" style="min-width:210px" data-i18n-placeholder="studio.cs_search_ph" placeholder="Search tip, e.g. Gyroid, Purge, Scarf, PEI, 0.42..." oninput="renderStudioCheatSheets()" />
             </div>
             <div id="studio-cs-pills" class="cs-pills"></div>
             <div id="studio-cs-body" class="cs-grid"></div>
@@ -1245,7 +1246,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.25 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.26 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

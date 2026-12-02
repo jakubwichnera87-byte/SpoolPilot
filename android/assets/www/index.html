@@ -354,26 +354,6 @@
       </div>
       <div id="mob-slots"></div>
     </div>
-
-    <!-- COLLAPSIBLE PERSONALIZED NEXT-PRINT & RPG MAX CARD ON HOME SCREEN -->
-    <details class="mob-fold-card" id="mob-live-recs-fold">
-      <summary>
-        <span id="live-hero-hdr">🎯 What to Print Next? (+XP)</span>
-      </summary>
-      <div class="row" style="margin-bottom:4px">
-        <span class="muted" style="font-size:0.72rem" id="live-rpg-rank">Level 1/50 • First Layer Novice</span>
-        <button class="btn btn-sm" id="btn-live-hero-refresh" onclick="refreshHomeHeroPicks()">Shuffle</button>
-      </div>
-      <div id="live-rpg-box" class="gamif-ui">
-        <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:5px">
-          <span class="badge warn" id="live-rpg-streak">0d</span>
-          <span class="muted" id="live-rpg-xp" style="font-size:0.7rem">0 / 120 XP</span>
-        </div>
-        <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
-      </div>
-      <div id="live-rec-carousel" class="rec-hero-scroll"></div>
-      <button class="btn btn-p btn-lg" id="btn-open-foryou-hero" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">Browse 250+ Ideas (1-tap to PC Queue) →</button>
-    </details>
   </div>
 
   <!-- TAB 2: FOR YOU (250+ MODELS WI-FI & 4G/5G LTE) + RPG MAX (156 GOALS) + IDEAS (260) + MEGA-SEARCH 3.0 -->
@@ -382,23 +362,6 @@
     <div class="row" id="mob-top-search" style="margin-bottom:9px;gap:6px">
       <input id="m-top-query" class="inp" style="margin:0;flex:1" type="search" enterkeyhint="search" data-i18n-ph="ph_top_search" placeholder="🔍 Search models (MakerWorld, Printables…)" onkeydown="if(event.key==='Enter')runMobTopSearch()" />
       <button class="btn btn-p" onclick="runMobTopSearch()" data-i18n="btn_search">Search</button>
-    </div>
-    <div id="mob-rpg-top-card" class="card gamif-ui" style="padding:8px 10px;background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
-      <div class="row">
-        <div style="min-width:0;flex:1">
-          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-            <strong id="m-rank-title" style="font-size:0.82rem">First Layer Novice</strong>
-            <span class="badge purp" id="m-lvl-badge">Lvl 1/50</span>
-            <span class="badge info" id="m-league-badge">Iron</span>
-            <span class="badge warn" id="m-streak-badge">0d</span>
-          </div>
-          <div class="muted" id="m-xp-sub" style="margin-top:2px;font-size:0.7rem">0 / 120 XP • RPG MAX Goals: 0/156</div>
-        </div>
-        <button class="btn btn-p btn-sm" onclick="spinMobileIdea()" data-i18n="btn_spin_idea">What to print?</button>
-      </div>
-      <div class="bar" style="margin:5px 0 0;height:5px"><div id="m-xp-bar" style="width:12%"></div></div>
-      <div class="muted hidden" id="m-low-spool-tip" data-i18n="xp_tip">Earn XP for prints, multicolor AMS, drying, and orders.</div>
-      <div id="m-roulette-box" class="card hidden" style="margin-top:8px;margin-bottom:0;background:rgba(56,189,248,0.1);border-color:rgba(56,189,248,0.45)"></div>
     </div>
 
     <div class="chips-scroll" style="margin-bottom:9px">
@@ -488,6 +451,44 @@
 
     <!-- SUB-TAB: RPG MAX: 50 RANKS / 10 LEAGUES + 16 SKILL TREES (96) + 60 CHALLENGES + 12 SEASONAL BADGES -->
     <div id="msub-ch" class="hidden gamif-ui">
+      <div id="mob-rpg-top-card" class="card gamif-ui" style="padding:8px 10px;background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
+        <div class="row">
+          <div style="min-width:0;flex:1">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+              <strong id="m-rank-title" style="font-size:0.82rem">First Layer Novice</strong>
+              <span class="badge purp" id="m-lvl-badge">Lvl 1/50</span>
+              <span class="badge info" id="m-league-badge">Iron</span>
+              <span class="badge warn" id="m-streak-badge">0d</span>
+            </div>
+            <div class="muted" id="m-xp-sub" style="margin-top:2px;font-size:0.7rem">0 / 120 XP • RPG MAX Goals: 0/156</div>
+          </div>
+          <button class="btn btn-p btn-sm" onclick="spinMobileIdea()" data-i18n="btn_spin_idea">What to print?</button>
+        </div>
+        <div class="bar" style="margin:5px 0 0;height:5px"><div id="m-xp-bar" style="width:12%"></div></div>
+        <div class="muted hidden" id="m-low-spool-tip" data-i18n="xp_tip">Earn XP for prints, multicolor AMS, drying, and orders.</div>
+        <div id="m-roulette-box" class="card hidden" style="margin-top:8px;margin-bottom:0;background:rgba(56,189,248,0.1);border-color:rgba(56,189,248,0.45)"></div>
+      </div>
+
+      <!-- COLLAPSIBLE PERSONALIZED NEXT-PRINT & RPG PICKS (kept strictly inside RPG sub-tab, off Home Live dashboard) -->
+      <details class="mob-fold-card" id="mob-live-recs-fold">
+        <summary>
+          <span id="live-hero-hdr">🎯 What to Print Next? (+XP)</span>
+        </summary>
+        <div class="row" style="margin-bottom:4px">
+          <span class="muted" style="font-size:0.72rem" id="live-rpg-rank">Level 1/50 • First Layer Novice</span>
+          <button class="btn btn-sm" id="btn-live-hero-refresh" onclick="refreshHomeHeroPicks()">Shuffle</button>
+        </div>
+        <div id="live-rpg-box" class="gamif-ui">
+          <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:5px">
+            <span class="badge warn" id="live-rpg-streak">0d</span>
+            <span class="muted" id="live-rpg-xp" style="font-size:0.7rem">0 / 120 XP</span>
+          </div>
+          <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
+        </div>
+        <div id="live-rec-carousel" class="rec-hero-scroll"></div>
+        <button class="btn btn-p btn-lg" id="btn-open-foryou-hero" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">Browse 250+ Ideas (1-tap to PC Queue) →</button>
+      </details>
+
       <div id="m-bounty-box"></div>
       <div id="m-boss-box"></div>
       <div class="chips-scroll" id="m-rpg-sub-pills" style="margin-bottom:9px">
@@ -1780,7 +1781,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.25",
+      getAppVersion: () => "8.3.26",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -4414,43 +4415,144 @@
       return [
         {
           id: "lines",
-          cat: pl ? "📐 Linie i warstwy" : "📐 Layers & Lines",
-          title: pl ? "📐 Warstwy i grubości linii (dysza 0.4 mm)" : "📐 Layer Height & Line Width (0.4 mm Nozzle)",
+          cat: pl ? "📐 Warstwy i dysze" : "📐 Layers & Nozzles",
+          title: pl ? "📐 Warstwy, dysze (0.2–0.8 mm) i szerokość linii" : "📐 Layer Height, Nozzles (0.2–0.8 mm) & Line Width",
           items: pl ? [
-            ["Extra Fine (0.08 mm)", "0.08 mm", "Figurki, miniatury, łagodne skosy (~2.5× dłużej)."],
-            ["Fine (0.12 mm)", "0.12 mm", "Drobne detale, gwinty M4–M8, pionowe napisy."],
-            ["Optimal (0.16 mm)", "0.16 mm", "Najlepszy kompromis jakość / czas dla obudów i części."],
-            ["Standard (0.20 mm)", "0.20 mm", "Codzienny profil bazowy dla dyszy 0.4 mm."],
-            ["Draft (0.24–0.28 mm)", "0.24–0.28 mm", "Prototypy, pudełka, Gridfinity (do 2× szybciej)."],
-            ["Initial layer width", "0.50 mm", "Pewniejsza adhezja 1. warstwy, wybacza nierówności."],
-            ["Outer wall width", "0.42–0.45 mm", "0.42 mm = ostrość; 0.45 mm = mocniejsze ściany i skosy."],
-            ["Inner wall width", "0.45 mm", "Sztywność i lepsze spajanie między obrysami."],
-            ["Top surface width", "0.40–0.42 mm", "Gładsza góra i ostrzejsze płaskie napisy."],
-            ["Sparse infill width", "0.45–0.50 mm", "Mocniejsze i szybsze wypełnienie."],
-            ["Support line width", "0.36–0.38 mm", "Cieńsze podpory — znacznie łatwiej odchodzą."],
-            ["Wall generator", "Arachne / Classic", "Arachne: napisy, cienkie ścianki. Classic: gwinty i dokładne pasowania."],
+            ["Dysza 0.2 mm — Miniatury", "0.06–0.12 mm", "Figurki RPG, mikrotekst, detale (3–4× dłużej)."],
+            ["Dysza 0.4 — Extra Fine", "0.08 mm", "Figurki, rzeźby, łagodne kopuły (~2.5× dłużej)."],
+            ["Dysza 0.4 — Fine", "0.12 mm", "Drobne detale, gwinty M3–M8, pionowe napisy."],
+            ["Dysza 0.4 — Optimal", "0.16 mm", "Najlepszy kompromis jakość / czas dla obudów i części."],
+            ["Dysza 0.4 — Standard", "0.20 mm", "Codzienny profil bazowy dla dyszy 0.4 mm."],
+            ["Dysza 0.4 — Draft", "0.24–0.28 mm", "Prototypy, pudełka, Gridfinity (do 2× szybciej)."],
+            ["Dysza 0.6 — Wytrzymałe / CF", "0.18–0.42 mm", "Mocne części i filamenty CF/GF (znacznie mniej zatorów!)."],
+            ["Dysza 0.8 — Duże bryły", "0.24–0.56 mm", "Wazony (Vase Mode), duże pojemniki (limit przepływu)."],
+            ["Variable Layer Height", "Adaptive 0.5 + Smooth 2×", "Cienkie warstwy tylko na kopułach, szybkie na prostych ścianach."],
+            ["Initial layer width", "0.50 mm", "Pewniejsza adhezja 1. warstwy, wybacza nierówności stołu."],
+            ["Outer / Inner wall width", "0.42 / 0.45 mm", "0.42 mm = ostrość; 0.45 mm = mocniejsze ściany i skosy."],
+            ["Top / Support width", "0.40–0.42 / 0.36–0.38 mm", "Ostrzejsze logo na górze; cieńsze podpory łatwiej odchodzą."],
+            ["Wall generator", "Arachne / Classic", "Arachne: napisy i cienkie ścianki. Classic: gwinty i pasowania."],
           ] : [
-            ["Extra Fine (0.08 mm)", "0.08 mm", "Miniatures, figurines, smooth slopes (~2.5x longer)."],
-            ["Fine (0.12 mm)", "0.12 mm", "Fine detail, M4–M8 threads, vertical text."],
-            ["Optimal (0.16 mm)", "0.16 mm", "Best quality/speed balance for enclosures and functional parts."],
-            ["Standard (0.20 mm)", "0.20 mm", "Everyday baseline profile for a 0.4 mm nozzle."],
-            ["Draft (0.24–0.28 mm)", "0.24–0.28 mm", "Prototypes, bins, Gridfinity organizers (up to 2x faster)."],
+            ["0.2 mm Nozzle — Minis", "0.06–0.12 mm", "Tabletop minis, tiny text, fine emblems (3–4x slower)."],
+            ["0.4 mm — Extra Fine", "0.08 mm", "Figurines, sculptures, shallow domes (~2.5x longer)."],
+            ["0.4 mm — Fine", "0.12 mm", "Fine detail, M3–M8 threads, vertical text."],
+            ["0.4 mm — Optimal", "0.16 mm", "Best quality/speed balance for enclosures and functional parts."],
+            ["0.4 mm — Standard", "0.20 mm", "Everyday baseline profile for a 0.4 mm nozzle."],
+            ["0.4 mm — Draft", "0.24–0.28 mm", "Prototypes, bins, Gridfinity organizers (up to 2x faster)."],
+            ["0.6 mm — Strong / CF", "0.18–0.42 mm", "Structural parts & CF/GF filaments (far fewer clogs!)."],
+            ["0.8 mm — Large parts", "0.24–0.56 mm", "Vase Mode, big bins (hits volumetric flow limit fast)."],
+            ["Variable Layer Height", "Adaptive 0.5 + Smooth 2x", "Fine layers only on domes/slopes, fast layers on vertical walls."],
             ["Initial layer width", "0.50 mm", "Stronger first layer; forgives minor bed variance."],
-            ["Outer wall width", "0.42–0.45 mm", "0.42 mm = crisp detail; 0.45 mm = stronger walls & slopes."],
-            ["Inner wall width", "0.45 mm", "Better bonding between perimeters."],
-            ["Top surface width", "0.40–0.42 mm", "Smoother top skin and sharper flat text/logos."],
-            ["Sparse infill width", "0.45–0.50 mm", "Faster, stronger internal infill."],
-            ["Support line width", "0.36–0.38 mm", "Thinner supports detach much more cleanly."],
+            ["Outer / Inner wall width", "0.42 / 0.45 mm", "0.42 mm = crisp detail; 0.45 mm = stronger walls & slopes."],
+            ["Top / Support width", "0.40–0.42 / 0.36–0.38 mm", "Sharper flat logos; thinner supports detach cleanly."],
             ["Wall generator", "Arachne / Classic", "Arachne: text & thin walls. Classic: threads & tight tolerances."],
           ],
           tip: pl
-            ? "Zasada: max wysokość warstwy ≤ 75% dyszy (0.2 → 0.14 mm; 0.4 → 0.30 mm; 0.6 → 0.42 mm)."
-            : "Rule: max layer height <= 75% of nozzle (0.2 -> 0.14 mm; 0.4 -> 0.30 mm; 0.6 -> 0.42 mm)."
+            ? "Zasada: max wysokość warstwy ≤ 75% dyszy (0.2 → 0.14 mm; 0.4 → 0.30 mm; 0.6 → 0.42 mm), a linia 100–125% dyszy."
+            : "Rule: max layer height <= 75% of nozzle (0.2 -> 0.14 mm; 0.4 -> 0.30 mm; 0.6 -> 0.42 mm), line width 100–125% of nozzle."
+        },
+        {
+          id: "walls",
+          cat: pl ? "🧱 Ściany i powłoki" : "🧱 Walls & Shells",
+          title: pl ? "🧱 Ściany (Wall Loops), Powłoki i Wytrzymałość" : "🧱 Wall Loops, Top/Bottom Shells & Strength",
+          items: pl ? [
+            ["Wall loops — Dekoracje", "2 ściany", "Lekkie figurki i ozdoby bez obciążeń."],
+            ["Wall loops — Standard", "3 ściany (1.2–1.3 mm)", "Codzienne obudowy, uchwyty, organizery."],
+            ["Wall loops — Techniczne", "4–6 ścian (1.8–2.6 mm)", "Ściany dają ~3× więcej wytrzymałości niż infill!"],
+            ["Top shell layers", "4–5 warstw (≥0.8–1.0 mm)", "Zero prześwitów i dziurek (pillowing) na górze."],
+            ["Bottom shell layers", "3–4 warstwy (≥0.6–0.8 mm)", "Mocna podstawa, brak prześwitywania."],
+            ["Order: Inner/Outer", "Domyślne / Nawisy", "Wewnętrzna ściana trzyma zewnętrzną — ładniejsze zwisy."],
+            ["Order: Outer/Inner", "Precyzja wymiarowa", "Najdokładniejsze otwory, gwinty i najczystszy bok."],
+            ["Order: Inner/Outer/Inner", "Jakość + nawisy", "Gładsza powierzchnia bez psucia zwisów."],
+            ["Only one wall on top", "WŁ. (napisy/logo)", "Dużo ostrzejsze małe litery i ikony na płaskiej górze."],
+            ["Only one wall on 1st layer", "WŁ. (spód na PEI)", "Ostre wielokolorowe napisy drukowane twarzą w dół."],
+            ["Top surface pattern", "Monotonic / Hilbert", "Monotonic = najrówniejsza; Hilbert = matowa faktura."],
+            ["Alternate extra wall", "WŁ. dla dużych obciążeń", "Co 2. warstwa +1 ściana — wiąże powłokę z wypełnieniem."],
+          ] : [
+            ["Wall loops — Decor", "2 walls", "Light figurines and non-load display models."],
+            ["Wall loops — Standard", "3 walls (1.2–1.3 mm)", "Everyday enclosures, clips, desk organizers."],
+            ["Wall loops — Structural", "4–6 walls (1.8–2.6 mm)", "Walls add ~3x more bending strength than extra infill!"],
+            ["Top shell layers", "4–5 layers (>=0.8–1.0 mm)", "Prevents infill show-through and top-skin pillowing."],
+            ["Bottom shell layers", "3–4 layers (>=0.6–0.8 mm)", "Solid base with zero light-color translucency."],
+            ["Order: Inner/Outer", "Default / Overhangs", "Inner wall anchors outer wall for cleaner overhangs."],
+            ["Order: Outer/Inner", "Tight tolerances", "Best hole/thread accuracy and cleanest outer skin."],
+            ["Order: Inner/Outer/Inner", "Quality + overhangs", "Smoother outer finish while keeping decent overhangs."],
+            ["Only one wall on top", "ON (text/logos)", "Far sharper small lettering and icons on flat tops."],
+            ["Only one wall on 1st layer", "ON (face-down PEI)", "Crisper multicolor text printed face-down on PEI."],
+            ["Top surface pattern", "Monotonic / Hilbert", "Monotonic = uniform; Hilbert = matte textured hide."],
+            ["Alternate extra wall", "ON for heavy loads", "+1 wall every other layer to interlock shell and infill."],
+          ],
+          tip: pl
+            ? "Przy 0.12 mm 3 warstwy górne to tylko 0.36 mm — zawsze trzymaj Top shell thickness ≥ 0.8 mm!"
+            : "At 0.12 mm, 3 top layers is only 0.36 mm — always keep Top shell thickness >= 0.8 mm!"
+        },
+        {
+          id: "infill",
+          cat: pl ? "🕸️ Wypełnienie" : "🕸️ Infill",
+          title: pl ? "🕸️ Wzory wypełnienia (Infill), gęstość i pułapki" : "🕸️ Infill Patterns, Density & Traps",
+          items: pl ? [
+            ["Gyroid", "15–25%", "Najlepszy wzór ogólny — mocny w 3 osiach, zero kolizji dyszy."],
+            ["Cross Hatch", "15–20%", "Cichy, szybki, zero skrzyżowań — mniej drgań niż Gyroid."],
+            ["Adaptive Cubic", "15–25%", "Gęstsze przy ścianach i suficie, rzadkie w środku."],
+            ["Support Cubic", "15–25%", "Zagęszcza się tylko pod górnymi powierzchniami."],
+            ["Lightning", "10–25%", "TYLKO ozdoby i figurki — minimalna waga, podpiera sam sufit."],
+            ["Rectilinear / Aligned", "10–100%", "Szybkie, warstwy naprzemienne bez uderzeń dyszy."],
+            ["3D Honeycomb", "20–35%", "Duża odporność na ściskanie i świetny efekt w translucent."],
+            ["Grid / Triangles", "UNIKAJ!", "Krzyżują się na tej samej warstwie — dysza haczy i zrywa wydruk!"],
+            ["100% vs 6 ścian", "40–60% + 6 ścian", "100% infill potęguje wypaczenia — 6 ścian + 40% Gyroid bezpieczniejsze."],
+            ["Infill/wall overlap", "15–25%", "25% gdy ściany oddzielają się od wypełnienia."],
+          ] : [
+            ["Gyroid", "15–25%", "Best all-rounder — near-isotropic strength, zero crossings."],
+            ["Cross Hatch", "15–20%", "Quiet, fast, non-crossing — less vibration than Gyroid."],
+            ["Adaptive Cubic", "15–25%", "Dense near shells/roofs, sparse deep inside big parts."],
+            ["Support Cubic", "15–25%", "Concentrates density strictly under top roofs."],
+            ["Lightning", "10–25%", "Decor/figurines ONLY — grows branches only under roofs."],
+            ["Rectilinear / Aligned", "10–100%", "Fast and non-crossing (alternating layers)."],
+            ["3D Honeycomb", "20–35%", "High compressive strength; cool look in translucent parts."],
+            ["Grid / Triangles", "AVOID!", "Lines cross on the same layer — nozzle hits bumps and knocks parts!"],
+            ["100% vs 6 Walls", "40–60% + 6 walls", "100% amplifies over-extrusion & warping — 6 walls + 40% is safer."],
+            ["Infill/wall overlap", "15–25%", "Raise to 25% if perimeter separates from infill."],
+          ],
+          warn: pl
+            ? "Wiele profili z MakerWorld nadal ma domyślnie Grid — zawsze przełączaj na Gyroid lub Cross Hatch!"
+            : "Many MakerWorld profiles still default to Grid — always switch to Gyroid or Cross Hatch before slicing!"
+        },
+        {
+          id: "supports",
+          cat: pl ? "🌳 Podpory" : "🌳 Supports",
+          title: pl ? "🌳 Podpory (Tree / Normal) i interfejs PLA ↔ PETG" : "🌳 Supports (Tree / Normal) & PLA ↔ PETG Interface",
+          items: pl ? [
+            ["Tree (Organic / Slim)", "Figurki, łuki", "Mało filamentu, omija detal i łatwo się odłamuje."],
+            ["Tree (Strong / Hybrid)", "Ciężkie półki", "Sztywne kolumny pod płaskim + gałęzie pod łukami."],
+            ["Normal (Snug)", "Płaskie mosty", "Ciasno przylega do zwisu, nie rozlewa się po stole."],
+            ["On build plate only", "Zaznacz gdy możliwe", "Zero blizn od podpór na górnych powierzchniach modelu."],
+            ["Threshold angle", "25°–30°", "Bambu robi do ~55–60° bez podpór — nie dawaj 45°."],
+            ["Top Z (ten sam materiał)", "0.20–0.24 mm", "0.20 mm odchodzi czysto; 0.16 mm ładniejszy spód, mocniej trzyma."],
+            ["Top Z (PLA ↔ PETG!)", "0.00 mm", "PETG nie klei się z PLA — spód gładki jak ze stołu!"],
+            ["Top interface layers", "2–3 warstwy", "Gęsta poduszka pod zwisem (2 dla PLA↔PETG)."],
+            ["Top interface spacing", "0.20–0.50 (0.00 PETG)", "0.00 mm TYLKO przy innym materiale lub Support for PLA."],
+            ["Support/object XY", "0.35–0.50 mm", "Chroni pionowe ściany przed sklejeniem z pniem podpory."],
+            ["Tree wall loops + Brim", "2 ściany + 5 mm brim", "Wysokie chude gałęzie nie łamią się i nie odklejają."],
+          ] : [
+            ["Tree (Organic / Slim)", "Figurines, curves", "Less waste, routes around detail, breaks off cleanly."],
+            ["Tree (Strong / Hybrid)", "Heavy flat shelves", "Rigid columns under flats + branches under curves."],
+            ["Normal (Snug)", "Flat ledges & slots", "Hugs overhangs tightly without sprawling."],
+            ["On build plate only", "Enable when possible", "Zero support scars on top finished model faces."],
+            ["Threshold angle", "25–30 deg", "Bambu handles ~55–60 deg cleanly — 45 deg over-supports."],
+            ["Top Z (same material)", "0.20–0.24 mm", "0.20 mm pops off cleanly; 0.16 mm cleaner but sticks tighter."],
+            ["Top Z (PLA <-> PETG!)", "0.00 mm", "PETG does not bond to PLA — near glass-smooth underside!"],
+            ["Top interface layers", "2–3 layers", "Solid pillow under overhangs (use 2 for PLA<->PETG)."],
+            ["Top interface spacing", "0.20–0.50 (0.00 PETG)", "0.00 mm ONLY for dissimilar material or Support for PLA."],
+            ["Support/object XY", "0.35–0.50 mm", "Stops support trunks from fusing into vertical walls."],
+            ["Tree wall loops + Brim", "2 walls + 5 mm brim", "Prevents tall thin Tree branches from snapping or detaching."],
+          ],
+          warn: pl
+            ? "Interfejs PLA ↔ PETG: przypisz drugi materiał TYLKO do „Support/raft interface” (nie całej podpory!) — 2–6 zmian zamiast 200!"
+            : "PLA <-> PETG interface: assign dissimilar spool ONLY to 'Support/raft interface' — 2–6 swaps instead of 200!"
         },
         {
           id: "purge",
           cat: pl ? "🎨 Purge (AMS)" : "🎨 Purge (AMS)",
-          title: pl ? "🎨 Purge Volume / Flushing Volumes (AMS)" : "🎨 Purge Volume / Flushing Volumes (AMS)",
+          title: pl ? "🎨 Purge Volume / Flushing Volumes (AMS / AMS Lite)" : "🎨 Purge Volume / Flushing Volumes (AMS / AMS Lite)",
           items: pl ? [
             ["Flushing multiplier", "0.60–0.70", "Zamiast 1.0 ustaw ~0.65 — oszczędza ok. 35% poopu."],
             ["Czarny → Biały / Żółty", "500–650 mm³", "Nie schodź poniżej 450 mm³ (szary pasek)."],
@@ -4460,8 +4562,11 @@
             ["PLA ↔ PETG (podpory!)", "750–800 mm³", "KRYTYCZNE! Śladowy PETG w PLA niszczy spoinę warstw!"],
             ["Flush into objects' infill", "WŁ. (ciemne)", "Wyłącz dla białych/jasnych modeli (kolor przebija)."],
             ["Flush into this object", "Model zrzutowy", "Wrzuć klips/brelok na stół — zjada poop zamiast kosza."],
+            ["Klonowanie na 1 stole", "Ctrl+K (wiele sztuk)", "10 breloków = TYLE SAMO odpadu AMS co 1 sztuka!"],
             ["Long retraction when cut", "WŁ. (~18 mm)", "Cofa filament przed cięciem — ok. 20% mniej odpadów."],
-            ["Prime tower", "Zostaw WŁ.", "Stabilizuje ciśnienie w dyszy przy zmianach kolorów."],
+            ["Prime tower", "Zostaw WŁ. (20–35 mm)", "Stabilizuje ciśnienie w dyszy przy zmianach kolorów."],
+            ["Print by Object", "Sekwencyjnie", "Osobne jednokolorowe obiekty po kolei = 0 zmian między warstwami."],
+            ["Kartonowe szpule w AMS", "Pierścień na rant", "Goły karton pyli i ślizga się — załóż adapter lub taśmę."],
           ] : [
             ["Flushing multiplier", "0.60–0.70", "Use ~0.65 instead of 1.0 to save ~35% purge waste."],
             ["Black -> White / Yellow", "500–650 mm3", "Do not drop below 450 mm3 or you get gray banding."],
@@ -4471,109 +4576,288 @@
             ["PLA <-> PETG (supports!)", "750–800 mm3", "CRITICAL! Trace PETG in PLA ruins layer adhesion!"],
             ["Flush into objects' infill", "ON (dark)", "Keep OFF for white/light/translucent parts."],
             ["Flush into this object", "Utility dump part", "Place a clip/fidget on plate to absorb purge waste."],
+            ["Batch on 1 plate", "Ctrl+K (multiples)", "10 keychains create the EXACT SAME poop as 1 keychain!"],
             ["Long retraction when cut", "ON (~18 mm)", "Retracts before cut — cuts AMS poop by ~20%."],
-            ["Prime tower", "Keep ON", "Stabilizes nozzle pressure after filament swaps."],
+            ["Prime tower", "Keep ON (20–35 mm)", "Stabilizes nozzle pressure after filament swaps."],
+            ["Print by Object", "Sequential mode", "Print separate single-color objects one by one = 0 swaps."],
+            ["Cardboard spools in AMS", "Printed rim ring", "Bare cardboard sheds dust and slips — add rim adapter/tape."],
           ],
           warn: pl
             ? "Podpora PETG pod PLA (lub odwrotnie): Top Z = 0.00 mm, Top interface layers = 2, Interface spacing = 0 mm oraz Flush PLA↔PETG = 800 mm³."
             : "PETG support interface for PLA (or vice versa): Top Z = 0.00 mm, Top interface layers = 2, Interface spacing = 0 mm, PLA<->PETG flush = 800 mm3."
         },
         {
-          id: "checkboxes",
-          cat: pl ? "☑️ Co zaznaczać" : "☑️ What to Check",
-          title: pl ? "☑️ Co zaznaczać i kiedy (Checkboxy)" : "☑️ Key Checkboxes — What & When",
+          id: "adhesion",
+          cat: pl ? "🛏️ Płyty PEI" : "🛏️ Plates & Bed",
+          title: pl ? "🛏️ Płyty PEI / Smooth / SuperTack, 1. warstwa i Warping" : "🛏️ Build Plates, First Layer & Warping",
           items: pl ? [
-            ["Sparse infill pattern", "Gyroid / Cross Hatch", "15–20% uniwersalne. UNIKAJ Grid (dysza haczy o skrzyżowania!)."],
-            ["Wall loops (Ściany)", "2 / 3 / 4–6", "2 = ozdoba, 3 = standard, 4–6 = uchwyty (ściany dają 3× więcej mocy niż infill)."],
-            ["Top shell layers", "4–5 (≥0.8 mm)", "Zero prześwitów i dziurek na górnej warstwie."],
-            ["Order of walls", "Inner/Outer vs Outer/Inner", "Inner/Outer = lepsze nawisy. Outer/Inner = dokładniejsze wymiary."],
-            ["Precise wall", "Zaznacz", "Obudowy elektroniki, pasowania na wcisk, mechanizmy."],
-            ["Seam position", "Aligned / Scarf", "Scarf joint seam (Contour 15–20 mm) niemal ukrywa szew na walcach."],
-            ["Ironing (Prasowanie)", "Top, 30 mm/s, 12%", "Lustrzana góra na tabliczkach, brelokach i napisach."],
-            ["Avoid crossing wall", "Zaznacz (PETG/TPU)", "Mniej nitek w otworach i między elementami."],
-            ["Brim / Mouse ears", "Outer 5 mm / Ears", "Wysokie wąskie modele, ostre rogi, ABS/ASA."],
-            ["Elephant foot comp.", "0.10–0.15 mm", "Gdy dolna krawędź jest za szeroka (gwinty, zębatki)."],
-            ["Supports", "Tree Slim / Normal Snug", "Tree dla figurek; Normal Snug dla płaskich nawisów (Top Z = 0.20 mm)."],
-            ["Fuzzy skin", "Contour 0.3 / 0.2 mm", "Matowa chropowata tekstura maskująca warstwy."],
+            ["Textured PEI", "PLA 55–65°C • PETG 70–80°C", "Uniwersalna; po ostygnięciu model sam odskakuje."],
+            ["Smooth PEI / High Temp", "PLA 55–60°C • PETG + KLEJ!", "Lustrzany spód! Dla PETG/TPU ZAWSZE klej (inaczej wyrwie PEI!)."],
+            ["Cool Plate SuperTack", "PLA 45°C • PETG 70°C", "Ogromna przyczepność w niskiej temp. — mniej warpingu."],
+            ["Mycie płyty PEI", "Woda + płyn do naczyń", "IPA tylko rozmazuje tłuszcz — myj płynem co 5–10 wydruków."],
+            ["Initial layer speed", "30–50 mm/s", "Wolna 1. warstwa trzyma małe napisy i drobne nóżki."],
+            ["Brim (Outer only)", "5–8 mm, gap 0.12 mm", "Trzyma rogi, ale odchodzi czysto ręką bez nożyka."],
+            ["Mouse Ears", "Brim type: Mouse ear", "Krążki TYLKO na ostrych rogach — zero skrobania prostych ścian."],
+            ["Elephant foot comp.", "0.10–0.15 mm", "Usuwa rozszerzenie 1. warstwy na zębatkach i gwintach."],
+            ["Grzanie komory (ABS/ASA)", "Stół 100°C przez 15–20 min", "Rozgrzej komorę P1S/X1C do ≥40–45°C przed startem."],
+            ["Brak nawiewu na starcie", "1 warstwa PLA / 3 PETG", "Maksymalna przyczepność pierwszych warstw."],
           ] : [
-            ["Sparse infill pattern", "Gyroid / Cross Hatch", "15–20% all-rounder. AVOID Grid (nozzle hits crossings!)."],
-            ["Wall loops", "2 / 3 / 4–6", "2 = decor, 3 = standard, 4–6 = load parts (walls beat infill 3x)."],
-            ["Top shell layers", "4–5 (>=0.8 mm)", "Prevents pillowing and pinholes on top skin."],
-            ["Order of walls", "Inner/Outer vs Outer/Inner", "Inner/Outer = overhangs. Outer/Inner = tight dimensions."],
-            ["Precise wall", "Enable", "Enclosures, snap-fits, and mechanical parts."],
-            ["Seam position", "Aligned / Scarf", "Scarf joint seam (Contour 15–20 mm) hides seams on cylinders."],
-            ["Ironing", "Top, 30 mm/s, 12%", "Mirror-smooth flat top surfaces on plaques & logos."],
-            ["Avoid crossing wall", "Enable (PETG/TPU)", "Cuts stringing inside holes and between posts."],
-            ["Brim / Mouse ears", "Outer 5 mm / Ears", "Tall narrow prints, sharp corners, ABS/ASA."],
-            ["Elephant foot comp.", "0.10–0.15 mm", "Prevents flared bottom edges on threads & gears."],
-            ["Supports", "Tree Slim / Normal Snug", "Tree for figurines; Normal Snug for flat overhangs (Top Z = 0.20 mm)."],
-            ["Fuzzy skin", "Contour 0.3 / 0.2 mm", "Textured matte grip that hides layer lines."],
+            ["Textured PEI", "PLA 55–65C • PETG 70–80C", "All-rounder; parts self-release once cooled."],
+            ["Smooth PEI / High Temp", "PLA 55–60C • PETG + GLUE!", "Mirror bottom! ALWAYS glue stick for PETG/TPU or it tears PEI!"],
+            ["Cool Plate SuperTack", "PLA 45C • PETG 70C", "Huge low-temp grip — cuts warping and saves power."],
+            ["Cleaning PEI plates", "Warm water + dish soap", "IPA smears finger oil — wash with dish soap every 5–10 prints."],
+            ["Initial layer speed", "30–50 mm/s", "Slow layer 1 anchors tiny lettering and small feet."],
+            ["Brim (Outer only)", "5–8 mm, gap 0.12 mm", "Holds corners while peeling off cleanly by hand."],
+            ["Mouse Ears", "Brim type: Mouse ear", "Discs ONLY on sharp corners — zero straight-edge cleanup."],
+            ["Elephant foot comp.", "0.10–0.15 mm", "Removes first-layer flare on gears and threads."],
+            ["Chamber heat-soak (ABS)", "Bed 100C for 15–20 min", "Preheat P1S/X1C chamber to >=40–45C before printing."],
+            ["No fan first layers", "1 layer PLA / 3 PETG", "Maximizes bed bonding on initial layers."],
+          ],
+          warn: pl
+            ? "Nigdy nie drukuj PETG ani TPU na gołym Smooth PEI bez kleju w sztyfcie — może wyrwać powłokę PEI!"
+            : "Never print PETG or TPU on bare Smooth PEI without glue stick — it can permanently tear the PEI coating!"
+        },
+        {
+          id: "speed",
+          cat: pl ? "⚡ Prędkość i Fan" : "⚡ Speed & Fans",
+          title: pl ? "⚡ Prędkości, Max Volumetric Flow i Wentylatory" : "⚡ Speed, Max Volumetric Flow & Cooling",
+          items: pl ? [
+            ["Max vol. — PLA / PLA+", "21–24 mm³/s (HF: 28)", "Powyżej limitu ściany matowieją i tracą zgrzew."],
+            ["Max vol. — PETG", "11–14 mm³/s (HF: 18–21)", "Zwykły PETG nie lubi pośpiechu — smugi i kruchość."],
+            ["Max vol. — Silk PLA", "8–12 mm³/s", "Jedwabisty połysk wymaga równomiernego, wolnego topienia."],
+            ["Max vol. — TPU 95A", "3.0–4.5 mm³/s", "Szybciej wygina miękki filament w ekstruderze."],
+            ["Outer wall speed", "60–120 mm/s (Silk: 50)", "Równa prędkość = brak pasów zmiany połysku (hull line)."],
+            ["Outer wall accel", "3000–5000 mm/s²", "Redukuje ghosting/ringing bez dużej straty czasu."],
+            ["Slow down for overhangs", "WŁ. (10–50 mm/s)", "Zwalnia na stromych zwisach dla czystych łuków."],
+            ["Aux Fan (P1S / X1C)", "0% dla dużego PLA/PETG", "Lewy nawiew boczny często podwija lewy narożnik!"],
+            ["Min layer time", "6–8 s PLA / 10–12 s PETG", "Daje czas ostygnąć cienkim wieżyczkom i kominom."],
+            ["Tryb Sport / Ludicrous", "+5–10°C na dyszy!", "Bez podniesienia temp. spada wytrzymałość warstw."],
+          ] : [
+            ["Max vol. — PLA / PLA+", "21–24 mm3/s (HF: 28)", "Exceeding ceiling causes matte weak layers."],
+            ["Max vol. — PETG", "11–14 mm3/s (HF: 18–21)", "Standard PETG hates rushing — dull streaks & brittle bonds."],
+            ["Max vol. — Silk PLA", "8–12 mm3/s", "Consistent glossy sheen needs slow steady extrusion."],
+            ["Max vol. — TPU 95A", "3.0–4.5 mm3/s", "Going faster buckles soft TPU in extruder gears."],
+            ["Outer wall speed", "60–120 mm/s (Silk: 50)", "Uniform outer speed eliminates gloss/matte speed bands."],
+            ["Outer wall accel", "3000–5000 mm/s2", "Cuts ghosting/ringing with minimal print-time penalty."],
+            ["Slow down for overhangs", "ON (10–50 mm/s)", "Auto-slows steep overhangs for crisp arcs."],
+            ["Aux Fan (P1S / X1C)", "0% for big PLA/PETG", "Left Aux Fan blast frequently lifts the left corner!"],
+            ["Min layer time", "6–8 s PLA / 10–12 s PETG", "Gives thin spires time to solidify before next layer."],
+            ["Sport / Ludicrous mode", "+5–10C nozzle temp!", "Without higher temp, layer adhesion drops sharply."],
           ],
           tip: pl
-            ? "Zamiast dawać 60% wypełnienia, podnieś Wall loops 2 → 4 i zostaw Gyroid 15–20%: część jest mocniejsza i drukuje się szybciej."
-            : "Instead of 60% infill, raise Wall loops 2 -> 4 with 15–20% Gyroid: stronger part in less time."
+            ? "W podglądzie Preview → Speed szukaj nagłej zmiany koloru na ścianie — tam powstanie poziomy pas połysku. Wyrównaj Outer wall speed!"
+            : "In Preview -> Speed, watch for abrupt color jumps on walls — that creates a gloss band. Cap Outer wall speed to match!"
+        },
+        {
+          id: "seams",
+          cat: pl ? "✨ Szwy i Ironing" : "✨ Seams & Ironing",
+          title: pl ? "✨ Scarf Seam, Prasowanie (Ironing), Fuzzy Skin i Mosty" : "✨ Scarf Seams, Ironing, Fuzzy Skin & Bridges",
+          items: pl ? [
+            ["Seam: Aligned / Back", "Aligned / Back", "Aligned chowa szew w najostrzejszym wewnętrznym rogu."],
+            ["Scarf Joint Seam", "Contour, 15–20 mm, 10 steps", "Niemal całkowicie ukrywa szew na walcach i kulach!"],
+            ["Seam Painting (klawisz P)", "Ręcznie na tyle", "Narysuj szew dokładnie tam, gdzie nie widać go z przodu."],
+            ["Ironing (Prasowanie)", "Top, 30–40 mm/s, 10–15%", "Lustrzana góra na tabliczkach, brelokach i napisach."],
+            ["Fuzzy Skin (Chwyt)", "Contour • 0.3 / 0.2 mm", "Matowa chropowata tekstura jak PA-CF — maskuje warstwy."],
+            ["Fuzzy Skin (Drobna)", "Contour • 0.15 / 0.10 mm", "Subtelna tekstura „odlewu proszkowego” na obudowach."],
+            ["Bridge flow & speed", "0.90–0.95 • 35–50 mm/s", "Lekko napięta nitka + Fan 100% = czyste mosty 30–40 mm."],
+            ["Thick bridges", "WYŁ. (dokładne) / WŁ. (mocne)", "Wyłączone = cieńsze i gładsze mostki."],
+            ["Z-hop type", "Auto / Slope (Spiral) 0.4", "Spiralny Z-hop redukuje pajęczynki nad detalem."],
+          ] : [
+            ["Seam: Aligned / Back", "Aligned / Back", "Aligned hides seams inside the sharpest corner."],
+            ["Scarf Joint Seam", "Contour, 15–20 mm, 10 steps", "Nearly erases vertical seams on cylinders and spheres!"],
+            ["Seam Painting (Key P)", "Manual back line", "Paint exact hidden seam line on figurines and cases."],
+            ["Ironing", "Top, 30–40 mm/s, 10–15%", "Near injection-molded finish on plaques and logos."],
+            ["Fuzzy Skin (Grip)", "Contour • 0.3 / 0.2 mm", "Matte tactile texture like PA-CF — hides layer lines."],
+            ["Fuzzy Skin (Subtle)", "Contour • 0.15 / 0.10 mm", "Fine powder-coated finish for electronics cases."],
+            ["Bridge flow & speed", "0.90–0.95 • 35–50 mm/s", "Slight tension + 100% Fan = clean 30–40 mm bridges."],
+            ["Thick bridges", "OFF (clean) / ON (strong)", "OFF yields cleaner undersides across short gaps."],
+            ["Z-hop type", "Auto / Slope (Spiral) 0.4", "Spiral/Slope Z-hop cuts wisps vs straight vertical hops."],
+          ],
+          tip: pl
+            ? "Przy Fuzzy Skin wybieraj „Contour” zamiast „All walls”, żeby nie chropowacić wnętrza otworów pod śruby!"
+            : "Always pick Fuzzy Skin 'Contour' instead of 'All walls' so screw holes stay smooth!"
+        },
+        {
+          id: "calibration",
+          cat: pl ? "🎯 Kalibracja" : "🎯 Calibration",
+          title: pl ? "🎯 Kalibracja (PA / K-Factor, Flow Rate, Retrakcja)" : "🎯 Calibration (PA / K-Factor, Flow & Retraction)",
+          items: pl ? [
+            ["K-Factor (PA) — PLA", "K = 0.018–0.028", "Wybierz linię z ostrym kątem bez przerw i zgrubień."],
+            ["K-Factor (PA) — PETG", "K = 0.030–0.048", "PETG jest bardziej sprężysty — wymaga wyższego K."],
+            ["K-Factor (PA) — TPU", "K = 0.060–0.120 / WYŁ.", "Testuj metodą Pattern na niskiej prędkości."],
+            ["Flow Ratio (Pass 1 → 2)", "0.94–1.02 (PLA ~0.98)", "Najgładszy kafel pod paznokciem — bez szpar i rantów."],
+            ["Wzór Flow Ratio", "Old × (100 + kafel) / 100", "Np. 0.98 i kafel -2 → 0.98 × 0.98 = 0.960."],
+            ["Temp Tower", "Co 5°C (230 → 195°C)", "Najniższa temp. z czystymi mostami i mocnym zgrzewem."],
+            ["Retraction (Direct Drive)", "0.6–0.8 mm • 30–40 mm/s", "NIE dawaj 4–6 mm (to Bowden!) — zatkasz heatbreak!"],
+            ["Max Vol. Flow Test", "5–30 mm³/s", "Znajdź wysokość gdzie pojawiają się braki i odejmij 15%."],
+            ["Input Shaping", "Po przestawieniu drukarki", "Zawsze odpal kalibrację wibracji po zmianie biurka/maty."],
+          ] : [
+            ["K-Factor (PA) — PLA", "K = 0.018–0.028", "Pick crispest corner line with zero gaps or bulges."],
+            ["K-Factor (PA) — PETG", "K = 0.030–0.048", "PETG is more elastic — usually needs higher K."],
+            ["K-Factor (PA) — TPU", "K = 0.060–0.120 / OFF", "Use Pattern method at low speed for soft TPU."],
+            ["Flow Ratio (Pass 1 -> 2)", "0.94–1.02 (PLA ~0.98)", "Pick smoothest tile by fingernail — no gaps or ridges."],
+            ["Flow Ratio formula", "Old * (100 + tile) / 100", "E.g. 0.98 and tile -2 -> 0.98 * 0.98 = 0.960."],
+            ["Temp Tower", "5C steps (230 -> 195C)", "Lowest temp with clean bridges AND strong snap-test bond."],
+            ["Retraction (Direct Drive)", "0.6–0.8 mm • 30–40 mm/s", "NEVER use 4–6 mm (Bowden!) — causes heat-creep clogs!"],
+            ["Max Vol. Flow Test", "5–30 mm3/s sweep", "Find height where surface turns gappy, subtract 15%."],
+            ["Input Shaping", "After moving printer", "Re-run vibration calibration whenever moving desk/feet."],
+          ],
+          tip: pl
+            ? "Zapisuj Flow Ratio i K-Factor w edycji szpuli w SpoolPilot — przy eksporcie trafią automatycznie do Bambu Studio / OrcaSlicer!"
+            : "Save Flow Ratio & K-Factor inside each spool in SpoolPilot — they sync automatically to Bambu Studio / OrcaSlicer!"
+        },
+        {
+          id: "checkboxes",
+          cat: pl ? "☑️ Co zaznaczać" : "☑️ Checkboxes",
+          title: pl ? "☑️ Kluczowe checkboxy Bambu Studio — co i kiedy" : "☑️ Key Bambu Studio Checkboxes — What & When",
+          items: pl ? [
+            ["Precise wall", "Zaznacz", "Obudowy elektroniki, pasowania na wcisk, mechanizmy."],
+            ["Avoid crossing wall", "Zaznacz (PETG/TPU)", "Mniej nitek w otworach i między słupkami."],
+            ["Reduce infill retraction", "WŁ. / WYŁ. na przezr. PETG", "Wyłącz na PETG, gdy widać wewnętrzne nitki."],
+            ["Detect thin walls", "Tylko w Classic", "Ratuje cienkie ścianki (w Arachne zbędne)."],
+            ["Detect overhang walls", "Zawsze WŁ.", "Wykrywa zwisy i odpala chłodzenie/zwalnianie."],
+            ["Ensure vertical shell thick.", "WŁ.", "Chroni przed dziurami na łagodnych skosach."],
+            ["Arc fitting (G2/G3)", "WŁ.", "Płynne łuki G2/G3 = gładsze walce i mniejsze pliki."],
+            ["Reverse on odd", "WŁ. na łukach", "Zmienia kierunek co warstwę — mniej podwijania łuków."],
+            ["Make overhangs printable", "Bez podpór", "Przerabia zwisy na kąty drukowalne (zmienia kształt!)."],
+            ["Spiral vase (Vase mode)", "1 ściana, 0% infill, 0 top", "Ustaw Outer wall 0.65–0.75 mm nawet na dyszy 0.4!"],
+          ] : [
+            ["Precise wall", "Enable", "Enclosures, snap-fits, gears, and tight tolerances."],
+            ["Avoid crossing wall", "Enable (PETG/TPU)", "Cuts stringing across holes and posts."],
+            ["Reduce infill retraction", "ON / OFF clear PETG", "Turn OFF to reduce internal wisps on clear PETG."],
+            ["Detect thin walls", "Classic only", "Rescues thin walls (redundant in Arachne)."],
+            ["Detect overhang walls", "Always ON", "Identifies overhangs for slowdown and fan boost."],
+            ["Ensure vertical shell thick.", "ON", "Prevents gaps on shallow sloped walls."],
+            ["Arc fitting (G2/G3)", "ON", "True G2/G3 arcs = smoother cylinders & smaller files."],
+            ["Reverse on odd", "ON for curves", "Alternates direction every layer to cut overhang curl."],
+            ["Make overhangs printable", "Support-free", "Converts steep overhangs to chamfers (alters shape!)."],
+            ["Spiral vase (Vase mode)", "1 wall, 0% infill, 0 top", "Push Outer wall to 0.65–0.75 mm even on a 0.4 nozzle!"],
+          ],
+          tip: pl
+            ? "W trybie Spiral Vase na dyszy 0.4 mm linia 0.70 mm daje sztywny, wodoszczelny wazon z 1 ciągłej spirali!"
+            : "In Spiral Vase mode on a 0.4 mm nozzle, a 0.70 mm wall width makes rigid watertight vases in 1 continuous spiral!"
         },
         {
           id: "materials",
           cat: pl ? "🌡️ Materiały" : "🌡️ Materials",
-          title: pl ? "🌡️ Materiały, Temperatury, Suszenie i AMS" : "🌡️ Materials, Temps, Drying & AMS",
+          title: pl ? "🌡️ Materiały, Temperatury, Suszenie, Dysze i AMS" : "🌡️ Materials, Temps, Drying, Nozzles & AMS",
           items: pl ? [
             ["PLA / PLA+", "210–220°C / 55–60°C", "Drzwi otwarte • Fan 100% • Susz: 50°C/4–6h • AMS: ✅"],
-            ["PLA Matte / Silk", "215–225°C / 55–60°C", "Zewn. ściana 50–80 mm/s (Silk) • Susz: 50°C/4–6h • AMS: ✅"],
+            ["PLA Matte / Silk", "215–225°C / 55–60°C", "Zewn. 50–80 mm/s (Silk) • Susz: 50°C/4–6h • AMS: ✅"],
+            ["PLA-CF / Glow / Wood", "215–230°C / 55–60°C", "DYSZA HARTOWANA! • Susz: 50–55°C/6h • AMS: ⚠️ ściera"],
             ["PETG / PETG HF", "235–255°C / 70–80°C", "Półotwarte • Fan 30–50% • Susz: 65°C/6–8h • AMS: ✅"],
-            ["ABS / ASA", "260–275°C / 95–105°C", "Zamknięta! • Fan 10–30% • Susz: 75–80°C/6–8h • AMS: ✅"],
-            ["TPU 95A", "220–235°C / 35–45°C", "Max vol ~3.5 mm³/s • Susz: 55°C/6–8h • AMS: ⛔ NIE (External)"],
-            ["PA-CF / PETG-CF", "270–300°C / 80–100°C", "Dysza hartowana! • Susz: 80°C/8–12h • AMS: ⚠️ ściera rurki"],
+            ["PCTG", "250–265°C / 75–85°C", "Półotwarte • Fan 20–40% • Wysoka udarność • AMS: ✅"],
+            ["ABS / ASA", "260–275°C / 95–105°C", "ZAMKNIĘTA + preheat! • Fan 10–30% • Susz: 75–80°C • AMS: ✅"],
+            ["TPU 95A / 85A", "220–235°C / 35–45°C", "Max vol ~3.5 mm³/s • Susz: 55°C/6–8h • AMS: ⛔ NIE (External)"],
+            ["TPU for AMS (68D)", "220–240°C / 35–45°C", "Twardszy TPU pod AMS • Susz: 60°C/6–8h • AMS: ✅"],
+            ["PC (Poliwęglan)", "270–290°C / 100–110°C", "ZAMKNIĘTA ≥50°C • Klej na PEI • Susz: 80°C/8–12h • AMS: ✅"],
+            ["PA-CF / PAHT-CF", "270–300°C / 80–100°C", "DYSZA HARTOWANA 0.6! • Susz: 80–85°C/8–12h • AMS: ⚠️ ściera"],
+            ["PVA / Support for PLA", "190–220°C / 50–60°C", "Tylko interfejs • Bardzo higroskopijny • Susz: 50–55°C"],
           ] : [
             ["PLA / PLA+", "210–220C / 55–60C", "Door open • Fan 100% • Dry: 50C/4–6h • AMS: ✅"],
-            ["PLA Matte / Silk", "215–225C / 55–60C", "Outer wall 50–80 mm/s (Silk) • Dry: 50C/4–6h • AMS: ✅"],
+            ["PLA Matte / Silk", "215–225C / 55–60C", "Outer 50–80 mm/s (Silk) • Dry: 50C/4–6h • AMS: ✅"],
+            ["PLA-CF / Glow / Wood", "215–230C / 55–60C", "HARDENED NOZZLE! • Dry: 50–55C/6h • AMS: ⚠️ abrasive"],
             ["PETG / PETG HF", "235–255C / 70–80C", "Vented • Fan 30–50% • Dry: 65C/6–8h • AMS: ✅"],
-            ["ABS / ASA", "260–275C / 95–105C", "Enclosed! • Fan 10–30% • Dry: 75–80C/6–8h • AMS: ✅"],
-            ["TPU 95A", "220–235C / 35–45C", "Max vol ~3.5 mm3/s • Dry: 55C/6–8h • AMS: ⛔ NO (External)"],
-            ["PA-CF / PETG-CF", "270–300C / 80–100C", "Hardened nozzle! • Dry: 80C/8–12h • AMS: ⚠️ abrasive"],
+            ["PCTG", "250–265C / 75–85C", "Vented • Fan 20–40% • High impact • AMS: ✅"],
+            ["ABS / ASA", "260–275C / 95–105C", "ENCLOSED + preheat! • Fan 10–30% • Dry: 75–80C • AMS: ✅"],
+            ["TPU 95A / 85A", "220–235C / 35–45C", "Max vol ~3.5 mm3/s • Dry: 55C/6–8h • AMS: ⛔ NO (External)"],
+            ["TPU for AMS (68D)", "220–240C / 35–45C", "Stiffer TPU for AMS • Dry: 60C/6–8h • AMS: ✅"],
+            ["PC (Polycarbonate)", "270–290C / 100–110C", "ENCLOSED >=50C • Glue on PEI • Dry: 80C/8–12h • AMS: ✅"],
+            ["PA-CF / PAHT-CF", "270–300C / 80–100C", "HARDENED 0.6 NOZZLE! • Dry: 80–85C/8–12h • AMS: ⚠️ abrasive"],
+            ["PVA / Support for PLA", "190–220C / 50–60C", "Interface only • Highly hygroscopic • Dry: 50–55C"],
           ],
           warn: pl
-            ? "Miękkie TPU 95A zakleszcza zwykły AMS / AMS Lite — zawsze drukuj z External Spool (lub TPU for AMS 68D)."
-            : "Soft TPU 95A jams standard AMS / AMS Lite — always print from External Spool (or TPU for AMS 68D)."
+            ? "Miękkie TPU 95A zakleszcza zwykły AMS / AMS Lite (drukuj z External Spool), a Glow/CF/GF niszczy dyszę ze stali nierdzewnej!"
+            : "Soft TPU 95A jams standard AMS / AMS Lite (use External Spool), and Glow/CF/GF rapidly grinds stainless nozzles!"
         },
         {
           id: "tolerances",
           cat: pl ? "📏 Tolerancje" : "📏 Tolerances",
-          title: pl ? "📏 Tolerancje, śruby i wkładki termiczne" : "📏 Clearances, Screws & Heat-Set Inserts",
+          title: pl ? "📏 Tolerancje, śruby M2–M5, wkładki i magnesy" : "📏 Clearances, M2–M5 Screws, Inserts & Magnets",
           items: pl ? [
             ["Pasowanie na wcisk", "0.10–0.15 mm / str.", "Precise wall + Outer/Inner."],
             ["Pasowanie suwliwe / wieczka", "0.20–0.25 mm / str.", "Lekkie składanie ręką bez szlifowania."],
             ["Print-in-place (zawiasy)", "0.30–0.40 mm", "Warstwa 0.16–0.20 mm, Elephant foot 0.15 mm."],
-            ["Śruba M3 / M4 / M5 przelot", "3.3 / 4.3 / 5.4 mm", "Otwory pionowe minimalnie się kurczą."],
-            ["Wkładki M3 / M4 / M5", "4.0 / 5.3 / 6.4 mm", "Min. 4 Wall loops wokół otworu na wkładkę."],
+            ["Śruba M2 / M3 / M4 / M5", "2.3 / 3.3 / 4.3 / 5.4 mm", "Otwory pionowe minimalnie się kurczą."],
+            ["Samogwintująca w plastiku", "M3: 2.75 • M4: 3.65 mm", "Min. 4 Wall loops; wkręcaj powoli."],
+            ["Wkładki M3 / M4 / M5", "4.0 / 5.3 / 6.4 mm", "Min. 4–5 Wall loops; głębokość +1.5 mm."],
+            ["Magnesy neodymowe", "6×2 → 6.15 • 8×3 → 8.15", "Głębokość +0.2 mm; Pause at layer dla ukrytych!"],
+            ["Łożysko 608 (22×7 mm)", "Gniazdo Ø22.20 mm", "Wydrukuj mały test-pierścień przed całością."],
             ["X-Y hole compensation", "+0.08 do +0.12 mm", "Powiększa tylko otwory bez zmiany gabarytu."],
+            ["X-Y contour compensation", "-0.05 do +0.05 mm", "Koryguje wymiar zewnętrzny części."],
           ] : [
             ["Press fit (tight)", "0.10–0.15 mm / side", "Precise wall + Outer/Inner."],
             ["Sliding fit / snap lids", "0.20–0.25 mm / side", "Smooth hand fit without sanding."],
             ["Print-in-place hinges", "0.30–0.40 mm", "0.16–0.20 mm layer, Elephant foot 0.15 mm."],
-            ["M3 / M4 / M5 clearance", "3.3 / 4.3 / 5.4 mm", "Vertical holes always shrink slightly."],
-            ["M3 / M4 / M5 heat-set", "4.0 / 5.3 / 6.4 mm", "At least 4 Wall loops around the insert hole."],
+            ["M2 / M3 / M4 / M5 clearance", "2.3 / 3.3 / 4.3 / 5.4 mm", "Vertical holes always shrink slightly."],
+            ["Self-tapping in plastic", "M3: 2.75 • M4: 3.65 mm", "4+ Wall loops; drive screws slowly."],
+            ["M3 / M4 / M5 heat-set", "4.0 / 5.3 / 6.4 mm", "4–5 Wall loops; hole depth = insert + 1.5 mm."],
+            ["Neodymium magnets", "6x2 -> 6.15 • 8x3 -> 8.15", "Depth +0.2 mm; Pause at layer to embed inside!"],
+            ["608 Bearing (22x7 mm)", "Pocket 22.20 mm", "Print a quick test ring before the main housing."],
             ["X-Y hole compensation", "+0.08 to +0.12 mm", "Widens holes only without scaling the part."],
-          ]
+            ["X-Y contour compensation", "-0.05 to +0.05 mm", "Fine-tunes outer shell size for mating parts."],
+          ],
+          tip: pl
+            ? "Ukryty magnes/nakrętka: w Preview ustaw suwak na warstwie zamykającej kieszeń → PPM → Add Pause (+ kropla kleju CA pod stalową dyszę!)."
+            : "Embedded magnet/nut: in Preview set slider to roof layer -> right-click -> Add Pause (+ drop of CA glue for steel nozzles!)."
+        },
+        {
+          id: "mechanics",
+          cat: pl ? "⚙️ Konstrukcja" : "⚙️ Design",
+          title: pl ? "⚙️ Orientacja, anizotropia i mocne części FDM" : "⚙️ Part Orientation, Anisotropy & Strong FDM Design",
+          items: pl ? [
+            ["Anizotropia (oś Z)", "Obciążenie WZDŁUŻ warstw", "Wydruk jest ~2–3× słabszy między warstwami (Z) niż w X/Y."],
+            ["Haki, klipsy, uchwyty L", "Drukuj NA BOKU!", "Ciągłe nitki na zgięciu nie pękną przy obciążeniu."],
+            ["Orientacja 45°", "Obróć smukłe osie o 45°", "Rozkłada naprężenia zginające między warstwami."],
+            ["Faza 45° na dole", "Chamfer zamiast Fillet", "Łuk na dole ma zwis ~80° i podwija się — faza 45° jest idealna!"],
+            ["Otwory poziome", "Kształt łezki (Teardrop)", "Szczyt 45° drukuje się bez podpór i bez spłaszczenia."],
+            ["Mostek ofiarny", "1 warstwa (0.20 mm)", "Zamyka pogłębienie śruby w powietrzu — po druku przebijasz wiertłem!"],
+            ["Modifier Mesh", "PPM → Add Modifier", "Dodaj 6 ścian / 60% infill TYLKO wokół otworu na śrubę!"],
+            ["Cięcie z kołkami (C)", "Cut + Dowel / Plug", "Automatyczne kołki i gniazda z luzem 0.15–0.20 mm."],
+          ] : [
+            ["Anisotropy (Z axis)", "Align load ALONG layers", "FDM parts are ~2–3x weaker between layers (Z) than X/Y."],
+            ["Hooks, clips, L-brackets", "Print ON THEIR SIDE!", "Continuous filaments around the bend resist snapping."],
+            ["45-deg tilt trick", "Rotate slender shafts 45 deg", "Distributes bending and shear across layer planes."],
+            ["45-deg bottom Chamfer", "Chamfer over Fillet", "Bottom fillets start as ~80 deg overhangs — 45 deg prints crisply!"],
+            ["Horizontal holes", "Teardrop / diamond top", "45 deg crown prints round and clean without supports."],
+            ["Sacrificial bridge", "1-layer (0.20 mm) roof", "Turns floating counterbore into clean bridge — drill out after!"],
+            ["Modifier Mesh", "Right-click -> Add Modifier", "Put 6 walls / 60% infill ONLY around bolt holes!"],
+            ["Split with pins (Key C)", "Cut + Dowel / Plug", "Auto-generates alignment dowels with 0.15–0.20 mm clearance."],
+          ],
+          tip: pl
+            ? "Modifier Mesh (PPM na model → Add Modifier) pozwala wzmocnić sam gwint lub wyłączyć Fuzzy Skin przy otworach bez marnowania filamentu!"
+            : "Modifier Mesh (right-click -> Add Modifier) lets you reinforce bolt holes or disable Fuzzy Skin locally without wasting filament!"
         },
         {
           id: "troubleshoot",
           cat: pl ? "🛠️ Diagnostyka" : "🛠️ Fixes",
-          title: pl ? "🛠️ Szybka diagnostyka (Objaw → Rozwiązanie)" : "🛠️ Quick Troubleshooting (Symptom -> Fix)",
+          title: pl ? "🛠️ Diagnostyka błędów (Objaw → Rozwiązanie)" : "🛠️ Troubleshooting (Symptom -> Exact Fix)",
           items: pl ? [
-            ["Podwijają się rogi", "Umyj PEI + Brim", "Umyj PEI płynem do naczyń, wyłącz Aux Fan (PLA/PETG), dodaj Brim / Mouse ears, +5°C stół."],
+            ["Podwijają się rogi", "Umyj PEI + Aux 0%", "Umyj PEI płynem, wyłącz Aux Fan (PLA/PETG), Mouse Ears / Brim, +5°C stół."],
             ["Nitkowanie (Stringing)", "Susz + Avoid crossing", "Wysusz szpulę (PETG/TPU!), włącz Avoid crossing wall, dysza -5–10°C."],
             ["Przebarwienie po AMS", "+150 mm³ Flush", "Podnieś Flushing volume dla pary i mnożnik ≥ 0.75 (ciemny → biały)."],
             ["Pękanie przy podporach", "800 mm³ PLA↔PETG", "Zmieszany PETG z PLA niszczy spoinę — zawsze 750–800 mm³ płukania."],
             ["Stukanie dyszy", "Gyroid zamiast Grid", "Zmień Sparse infill z Grid na Gyroid lub Cross Hatch."],
             ["Brzydkie nawisy", "0.16 mm + Inner/Outer", "Niższa warstwa, Inner/Outer, Slow down for overhangs, Fan 100%."],
+            ["Dziurki na górze (Pillowing)", "Top layers = 5 (≥0.9 mm)", "Zwiększ liczbę górnych warstw i infill ≥15%."],
+            ["Prążki VFA / Ghosting", "Zmień Outer speed", "Przesuń Outer wall speed (np. 60 → 120/180) + Input Shaping."],
+            ["Pas zmiany połysku", "Równa prędkość ścian", "Wyrównaj Outer wall speed, aby uniknąć skoków na dnie/ścianie."],
+            ["Heat creep (zator PLA)", "Otwórz drzwi / górę!", "Dla PLA w P1S/X1C trzymaj temperaturę komory <38°C."],
+            ["Niedolane / kruche", "Niższy Max Vol. Flow", "Obniż Max volumetric speed o 20% lub podnieś dyszę +5–10°C."],
+            ["Blob of death", "PEI + Strażnik AI", "Umyj PEI, sprawdź 1. warstwę i włącz Auto-Pauzę AI w SpoolPilot!"],
           ] : [
-            ["Corners lifting", "Wash PEI + Brim", "Wash PEI with dish soap, Aux Fan OFF (PLA/PETG), add Brim/Mouse ears, +5C bed."],
+            ["Corners lifting", "Wash PEI + Aux 0%", "Wash PEI with dish soap, Aux Fan 0% (PLA/PETG), Mouse Ears/Brim, +5C bed."],
             ["Stringing / wisps", "Dry + Avoid crossing", "Dry spool (PETG/TPU!), enable Avoid crossing wall, nozzle -5–10C."],
             ["AMS color bleed", "+150 mm3 Flush", "Raise that pair's Flushing volume and multiplier >= 0.75 (dark -> white)."],
             ["Snaps at support layer", "800 mm3 PLA<->PETG", "Trace PLA/PETG mixing breaks layer bonds — always flush 750–800 mm3."],
             ["Nozzle scraping", "Gyroid not Grid", "Switch Sparse infill from Grid to Gyroid or Cross Hatch."],
             ["Droopy overhangs", "0.16 mm + Inner/Outer", "Lower layer height, Inner/Outer, Slow down for overhangs, Fan 100%."],
+            ["Top pinholes (Pillowing)", "Top layers = 5 (>=0.9 mm)", "Increase top shell layers and keep infill >=15%."],
+            ["VFA ripples / Ghosting", "Shift Outer speed", "Change Outer wall speed (e.g. 60 -> 120/180) + Input Shaping."],
+            ["Gloss band line", "Uniform wall speed", "Cap Outer wall speed so floor-to-wall transitions stay even."],
+            ["Heat creep (PLA clog)", "Open door / top glass!", "For PLA in P1S/X1C keep chamber temp below 38C."],
+            ["Under-extrusion / brittle", "Lower Max Vol. Flow", "Cut Max volumetric speed by 20% or raise nozzle +5–10C."],
+            ["Blob of death", "PEI + AI Guard", "Wash PEI, check layer 1, and keep SpoolPilot AI Auto-Pause ON!"],
           ]
         },
         {
@@ -4586,12 +4870,20 @@
             ["Cut (z kołkami)", "C", "Przecięcie dużego modelu z automatycznymi kołkami."],
             ["Color / Support / Seam", "N / L / P", "Malowanie kolorów AMS, podpór i szwu."],
             ["Auto-Arrange / Clone / Slice", "A / Ctrl+K / Ctrl+G", "Układanie, kopiowanie i cięcie aktywnego stołu."],
+            ["Measure Tool (Miarka)", "U", "Pomiar otworów i ścianek bezpośrednio w slicerze!"],
+            ["Assembly View", "G", "Składanie wieloczęściowych modeli ścianka do ścianki."],
+            ["Widoki kamery / Zoom", "Ctrl+1..6 / Z", "Szybkie rzuty i zbliżenie na zaznaczony model."],
+            ["Pause / Color Change", "PPM na suwaku Preview", "Zmiana koloru po warstwie lub pauza na magnesy/nakrętki."],
           ] : [
             ["Lay on Face", "F", "Click any flat face to snap it flat onto the build plate."],
             ["Move / Rotate / Scale", "M / R / S", "Instant transform tools."],
             ["Cut (with connectors)", "C", "Split oversized models with alignment dowels."],
             ["Color / Support / Seam", "N / L / P", "Paint AMS colors, supports, and seams."],
             ["Auto-Arrange / Clone / Slice", "A / Ctrl+K / Ctrl+G", "Pack plate, duplicate parts, and slice active plate."],
+            ["Measure Tool", "U", "Measure hole diameters and walls right inside the slicer!"],
+            ["Assembly View", "G", "Snap multi-part assemblies face-to-face."],
+            ["Camera Views / Zoom", "Ctrl+1..6 / Z", "Instant orthogonal views and zoom to selected part."],
+            ["Pause / Color Change", "Right-click Preview slider", "Layer color swaps or pauses for embedded magnets/nuts."],
           ]
         }
       ];
@@ -4610,9 +4902,9 @@
       const hdr = document.getElementById("mob-guides-title");
       const sub = document.getElementById("mob-guides-sub");
       const srch = document.getElementById("mob-cs-search");
-      if (hdr) hdr.textContent = pl ? "📘 Ściągawki Bambu Studio / OrcaSlicer" : "📘 Bambu Studio / OrcaSlicer Cheat Sheets";
-      if (sub) sub.textContent = pl ? "Działa 100% offline • linie, warstwy, Purge AMS, checkboxy i materiały" : "Works 100% offline • line widths, layers, AMS purge, checkboxes & materials";
-      if (srch) srch.placeholder = pl ? "Szukaj, np. Gyroid, Purge, 0.42..." : "Search, e.g. Gyroid, Purge, 0.42...";
+      if (hdr) hdr.textContent = pl ? "📘 Wskazówki Bambu 3D (Bambu Studio / OrcaSlicer)" : "📘 Bambu 3D Tips (Bambu Studio / OrcaSlicer)";
+      if (sub) sub.textContent = pl ? "100% offline • 15 kategorii: warstwy, ściany, infill, podpory, AMS, PEI, prędkość, kalibracja i diagnostyka" : "100% offline • 15 categories: layers, walls, infill, supports, AMS, PEI, speed, calibration & fixes";
+      if (srch) srch.placeholder = pl ? "Szukaj, np. Gyroid, Purge, Scarf, 0.42..." : "Search, e.g. Gyroid, Purge, Scarf, 0.42...";
 
       const sheets = getMobCheatSheetsData(pl);
       const q = String(srch?.value || "").trim().toLowerCase();
@@ -6431,7 +6723,7 @@
                 _ts: Date.now()
               });
             } else {
-              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.25): enqueue create
+              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.26): enqueue create
               const curSp = idx >= 0 ? store.spools[idx] : data;
               const cUuid = curSp.client_uuid || makeMobOpId();
               if (idx >= 0) store.spools[idx].client_uuid = cUuid;
@@ -12954,7 +13246,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.25";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.26";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

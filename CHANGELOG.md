@@ -4,6 +4,17 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.26] - 2026-12-01
+
+### Added
+- **Expanded Bambu 3D Tips (15 Categories, 135+ Practical Rules on PC & Android)** (`frontend/app.js`, `android/assets/www/index.html`, `frontend/i18n.js`): more than doubled the offline Bambu Studio / OrcaSlicer reference guide from 7 to **15 structured categories** in both Polish and English — *Layers & Nozzles (0.2–0.8 mm)*, *Walls & Shells*, *Infill Patterns*, *Supports & PLA↔PETG Interface*, *Purge (AMS / AMS Lite)*, *PEI Plates & First Layer*, *Speed, Max Volumetric Flow & Fans*, *Scarf Seams, Ironing & Bridges*, *Calibration (K-Factor, Flow, Retraction)*, *Key Checkboxes*, *Materials & Drying*, *Tolerances, Screws & Magnets*, *Functional FDM Design & Orientation*, *Troubleshooting (Symptom → Fix)*, and *Keyboard Shortcuts & Tricks* — keeping the exact same searchable table + pro-tip/warning layout.
+
+### Improved
+- **Clean Separation of Main Dashboard vs. Model Search vs. RPG & Community (PC & Android)** (`frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - **PC Main Dashboard (`#tab-dashboard`)** is now 100% pure Workshop Operations (KPIs, Live Telemetry & Camera, AMS Slots, AI Spaghetti Guard, and Recent Prints) with zero recommendations, search, or RPG clutter.
+  - **PC Sidebar** adds a dedicated **Explore & Community** section with two completely separate top-level tabs: **Models & Picks** (*Search & Import*, *For You 200+*, *Categories & Contests*) and **RPG & Community** (new `#tab-rpg` housing the 50-rank RPG hero card, 16 Skill Trees, 60 Challenges, Weekly Boss, Idea Roulette, and personalized Next-Print recommendations).
+  - **Android Live Home (`#p-live`)** is now 100% pure Printer Telemetry + AMS Slots, moving the RPG summary card and *What to Print Next? (+XP)* fold cleanly into the dedicated **RPG MAX** sub-tab (`#msub-ch`).
+
 ## [8.3.25] - 2026-12-01
 
 ### Improved
