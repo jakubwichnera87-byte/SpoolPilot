@@ -364,6 +364,7 @@ public class PrintProgressService extends Service {
     }
 
     private final Object backoffLock = new Object();
+    private volatile int mqttFailStreak = 0;
 
     private void wakeBackoff() {
         synchronized (backoffLock) {
@@ -609,7 +610,7 @@ public class PrintProgressService extends Service {
     }
 
     private void runPersistentLoop() {
-        int mqttFailStreak = 0;
+        mqttFailStreak = 0;
         while (isCurrentWorker()) {
             try {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
