@@ -1474,7 +1474,7 @@ label {
   padding: 5px 10px;
   border-radius: 8px;
   font-size: 0.76rem;
-  color: var(--muted);
+  color: var(--text-muted);
   pointer-events: none;
 }
 
@@ -2825,6 +2825,8 @@ html[lang="cs"] .adv-settings-box[open] summary::after { content: "▴ Sbalit"; 
    ========================================================================== */
 
 body.gamification-off #rpg-hero-card,
+body.gamification-off .rpg-subtab-btn,
+body.gamification-off #models-pane-rpg,
 body.gamification-off .dash-rpg-row,
 body.gamification-off .rec-xp-gold,
 body.gamification-off [data-lane-id="xp_quests"] {
@@ -3281,7 +3283,7 @@ body.gamification-off [data-lane-id="xp_quests"] {
   padding: 10px 14px;
   margin-bottom: 12px;
   border-radius: 10px;
-  background: var(--elev, rgba(255, 255, 255, 0.03));
+  background: var(--bg-elev);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
@@ -3729,6 +3731,379 @@ body.gamification-off [data-lane-id="xp_quests"] {
   background: rgba(245, 158, 11, 0.12);
   border: 1px solid rgba(245, 158, 11, 0.38);
 }
+
+/* ==========================================================================
+   v8.3.25 — Clean Sidebar Rail, Single-Row Utility Topbar & Calm Hierarchy
+   ========================================================================== */
+
+.app-shell {
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar-rail {
+  width: 226px;
+  flex-shrink: 0;
+  background: var(--bg-card);
+  border-right: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 12px 14px;
+  gap: 14px;
+  overflow-y: auto;
+  z-index: 45;
+}
+
+.sidebar-rail .brand-wrap {
+  padding: 2px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  gap: 10px;
+}
+
+.sidebar-rail .logo-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.brand-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sidebar-rail .brand-title {
+  font-size: 0.98rem;
+  gap: 6px;
+  line-height: 1.15;
+}
+
+.version-pill {
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.sidebar-rail .nav-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  border-radius: 0;
+  flex: 1;
+}
+
+.nav-group-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 10px 10px 4px;
+  opacity: 0.78;
+}
+
+.nav-group-label:first-child {
+  padding-top: 2px;
+}
+
+.sidebar-rail .nav-tab {
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.sidebar-rail .nav-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.sidebar-rail .nav-tab.active {
+  background: rgba(0, 174, 66, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(0, 174, 66, 0.3);
+}
+
+.sidebar-rail .nav-tab.active .tab-count {
+  background: rgba(0, 174, 66, 0.28);
+  color: #bbf7d0;
+}
+
+.sidebar-footer {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-lang-select {
+  width: 100%;
+  justify-content: center;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+
+.workspace-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-col > .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 24px;
+  margin-bottom: 0;
+  gap: 12px;
+  flex-wrap: nowrap;
+  min-height: 54px;
+}
+
+.topbar-printer-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topbar-printer-cluster #sel-active-printer {
+  max-width: 240px;
+  border-radius: 9px;
+}
+
+.workspace-col > .topbar .status-pills {
+  flex-wrap: nowrap;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.main-content {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 18px 24px 48px;
+}
+
+/* Unified vertical rhythm — eliminate double margins inside flex .tab-pane */
+.tab-pane {
+  gap: 16px;
+}
+
+.tab-pane .kpi-grid,
+.tab-pane .settings-cat-bar,
+.tab-pane .shopping-list-card {
+  margin-bottom: 0;
+}
+
+.subtab-pane-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.subtab-pane-stack.hidden {
+  display: none;
+}
+
+/* Calm surface hierarchy: strip noisy card washes & glowing pill shadows */
+.highlight-card,
+.studio-autosync-card,
+.ai-guard-dash-card,
+.live-status-strip,
+.shopping-list-card {
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+
+.source-engine-pill.active,
+.rec-lane-pill.active {
+  box-shadow: none;
+}
+
+/* Compact Dashboard watchers footer inside Live Strip */
+.live-strip-watchers {
+  gap: 8px;
+}
+
+.live-strip-watchers .cooldown-bar.compact {
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+/* Collapsible AI inspection log & Quick Import bridge */
+.ai-logs-fold {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 6px;
+}
+
+.ai-logs-fold > summary.ai-logs-hdr {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ai-logs-fold > summary.ai-logs-hdr::-webkit-details-marker {
+  display: none;
+}
+
+.ai-logs-fold[open] .ai-logs-mini-list {
+  margin-top: 8px;
+}
+
+.bridge-fold-card {
+  padding: 12px 16px;
+}
+
+.bridge-fold-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.bridge-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Dedicated Filter Bar surfaces (Spools & History) */
+.spools-toolbar,
+.prints-filter-bar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* De-boxed, sleeker Spool Cards */
+.spool-card .spool-stats-box {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 0 4px;
+}
+
+.spool-card .spool-dry-box {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+.spool-card .spool-card-footer {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+  margin-top: 2px;
+}
+
+/* Crisp modal header & footer dividers */
+.modal .modal-header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal .modal-footer {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* Responsive tablet / narrow desktop: collapse sidebar cleanly into top bar */
+@media (max-width: 1080px) {
+  .app-shell {
+    flex-direction: column;
+  }
+
+  .sidebar-rail {
+    width: 100%;
+    height: auto;
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px;
+    gap: 10px;
+    overflow: visible;
+  }
+
+  .sidebar-rail .brand-wrap {
+    padding: 0;
+    border-bottom: none;
+  }
+
+  .sidebar-rail .nav-tabs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .nav-group-label {
+    display: none;
+  }
+
+  .sidebar-rail .nav-tab {
+    width: auto;
+    padding: 6px 10px;
+  }
+
+  .sidebar-footer {
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .sidebar-lang-select {
+    width: auto;
+  }
+
+  .workspace-col > .topbar {
+    padding: 8px 14px;
+    flex-wrap: wrap;
+  }
+
+  .main-content {
+    padding: 14px 14px 40px;
+  }
+}
+
 
 
 

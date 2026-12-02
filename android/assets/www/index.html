@@ -154,17 +154,31 @@
     .forecast-strip.ok { border-color: rgba(0,174,66,0.45); color: #bbf7d0; }
     .forecast-strip.idle { color: var(--muted); font-weight: 600; }
     .shop-list-card { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.5); border-radius: 14px; padding: 11px 12px; margin-bottom: 10px; }
-    .hdr { flex-wrap: nowrap; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
-    .hdr .title { font-size: 0.94rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; gap: 5px; }
-    .pane.act { padding-bottom: 88px; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; padding-bottom: 7px; border-bottom: 1px solid var(--border); gap: 8px; flex-wrap: nowrap; }
+    .hdr .title { font-weight: 800; font-size: 0.94rem; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; white-space: nowrap; overflow: hidden; }
+    .hdr-brand-txt { flex-shrink: 0; }
+    .hdr-net-pill { cursor: pointer; border: 1px solid rgba(56,189,248,0.45); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex-shrink: 1; }
+    .hdr-actions { display: flex; gap: 5px; align-items: center; flex-shrink: 0; }
+    .hdr-actions .btn-sm { min-width: 38px; min-height: 36px; padding: 5px 8px; }
+    .pane.act { padding-bottom: 126px; }
     .mob-fab { width: 46px; height: 46px; right: 14px; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); font-size: 1.15rem; }
-    .mob-subtabs { display: flex; gap: 5px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 4px; margin-bottom: 9px; }
-    .mob-subtab { flex: 1; background: transparent; border: none; color: var(--muted); font-size: 0.78rem; font-weight: 700; padding: 7px 8px; border-radius: 9px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; }
+    .mob-subtabs { display: flex; gap: 4px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 4px; margin-bottom: 9px; }
+    .mob-subtab { flex: 1; background: transparent; border: none; color: var(--muted); font-size: 0.74rem; font-weight: 700; padding: 7px 6px; border-radius: 9px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; min-width: 0; }
     .mob-subtab.act { background: var(--accent); color: #fff; }
     .mob-fold-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 9px 11px; margin-bottom: 9px; }
-    .mob-fold-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 0.8rem; font-weight: 700; color: var(--text); }
+    .mob-fold-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.8rem; font-weight: 700; color: var(--text); }
     .mob-fold-card > summary::-webkit-details-marker { display: none; }
+    .mob-fold-card > summary::after { content: "▾"; font-size: 0.8rem; color: var(--muted); flex-shrink: 0; }
+    .mob-fold-card[open] > summary::after { content: "▴"; }
     .mob-fold-card[open] > summary { margin-bottom: 8px; padding-bottom: 7px; border-bottom: 1px solid var(--border); }
+    .modal-sheet { position: relative; }
+    .modal-sheet::before { content: ""; display: block; width: 38px; height: 4px; border-radius: 99px; background: rgba(148,163,184,0.35); margin: -4px auto 10px; }
+    .modal-hdr-sticky { position: sticky; top: -15px; z-index: 5; background: var(--card); padding: 8px 0; margin: -6px 0 8px; border-bottom: 1px solid var(--border); }
+    .modal-ftr-sticky { position: sticky; bottom: -30px; z-index: 5; background: var(--card); padding: 10px 0 6px; margin-top: 10px; border-top: 1px solid var(--border); }
+    .more-sec-lbl { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 10px 0 6px; }
+    .more-sec-lbl:first-of-type { margin-top: 2px; }
+    .flush-list-wrap { padding: 0; background: transparent; border: none; margin-bottom: 10px; }
+    .mob-qdeduct button { min-height: 32px; padding: 4px 8px; }
     .mob-cs-card { padding: 11px 12px; }
     .mob-cs-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
     .mob-cs-row:last-of-type { border-bottom: none; }
@@ -178,28 +192,19 @@
 </head>
 <body>
   <div id="mob-ptr-indicator" class="mob-ptr-ind">Release to refresh…</div>
-  <!-- COMPACT 1-ROW TOP HEADER WITH 3-MODE BADGE, SETTINGS & SYNC -->
+  <!-- COMPACT 1-ROW TOP HEADER WITH 3-MODE BADGE, QR, SETTINGS & SYNC -->
   <div class="hdr">
-    <div style="min-width:0;flex:1;display:flex;align-items:center;gap:5px;overflow:hidden">
+    <div style="min-width:0;flex:1;display:flex;align-items:center;gap:6px;overflow:hidden">
       <div class="title">
-        🟢 SpoolPilot
-        <button type="button" class="badge info" id="net-pill" onclick="openConnModeModal()" style="cursor:pointer;border:1px solid rgba(56,189,248,0.45);max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Switch connection mode">🏠 Wi-Fi ▾</button>
+        <span class="hdr-brand-txt">🟢 SpoolPilot</span>
+        <button type="button" class="badge info hdr-net-pill" id="net-pill" onclick="openConnModeModal()" title="Switch connection mode">🏠 Wi-Fi ▾</button>
       </div>
       <div class="muted hidden" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
     </div>
-    <div style="display:flex;gap:3px;align-items:center;flex-shrink:0">
-      <select id="mob-lang" class="btn btn-sm" style="padding:4px 3px;min-width:50px;font-size:0.72rem" onchange="setMobLang(this.value)" aria-label="Language">
-        <option value="en">🇬🇧 EN</option>
-        <option value="pl">🇵🇱 PL</option>
-        <option value="de">🇩🇪 DE</option>
-        <option value="es">🇪🇸 ES</option>
-        <option value="fr">🇫🇷 FR</option>
-        <option value="cs">🇨🇿 CS</option>
-      </select>
-      <button class="btn btn-sm" id="btn-top-qr" onclick="openQrScannerModal()" title="Scan QR to Pair PC or Open Spool" style="padding:5px 7px">📷</button>
-      <button class="btn btn-sm" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS" style="padding:5px 7px">🔇</button>
-      <button class="btn btn-sm" onclick="openSettingsModal()" title="Settings &amp; Backups" style="padding:5px 7px">⚙️</button>
-      <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)" style="padding:5px 8px" title="Sync">🔄</button>
+    <div class="hdr-actions">
+      <button class="btn btn-sm" id="btn-top-qr" onclick="openQrScannerModal()" title="Scan QR to Pair PC or Open Spool">📷</button>
+      <button class="btn btn-sm" onclick="openSettingsModal()" title="Settings &amp; Backups">⚙️</button>
+      <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)" title="Sync">🔄</button>
     </div>
   </div>
   <!-- v8.2.0 IN-APP APK AUTO-UPDATER BANNER -->
@@ -341,27 +346,7 @@
       </div>
     </div>
 
-    <!-- COMPACT PERSONALIZED NEXT-PRINT & RPG MAX CARD ON HOME SCREEN -->
-    <div class="card" style="background:rgba(0,174,66,0.06);border-color:rgba(0,174,66,0.45)">
-      <div class="row">
-        <strong style="font-size:0.86rem" id="live-hero-hdr">What to Print Next? (+XP)</strong>
-        <button class="btn btn-sm" id="btn-live-hero-refresh" onclick="refreshHomeHeroPicks()">Shuffle</button>
-      </div>
-      <div id="live-rpg-box" class="gamif-ui">
-        <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:5px">
-          <span style="font-size:0.76rem;font-weight:800;color:#86efac" id="live-rpg-rank">Level 1/50 • First Layer Novice</span>
-          <div style="display:flex;align-items:center;gap:5px">
-            <span class="badge warn" id="live-rpg-streak">0d</span>
-            <span class="muted" id="live-rpg-xp" style="font-size:0.7rem">0 / 120 XP</span>
-          </div>
-        </div>
-        <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
-      </div>
-      <div id="live-rec-carousel" class="rec-hero-scroll"></div>
-      <button class="btn btn-p btn-lg" id="btn-open-foryou-hero" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">Browse 250+ Ideas (1-tap to PC Queue) →</button>
-    </div>
-
-    <!-- MULTI-AMS SLOTS CARD -->
+    <!-- MULTI-AMS SLOTS CARD (Core printer telemetry right below live strip) -->
     <div class="card">
       <div class="row" style="margin-bottom:6px;flex-wrap:wrap">
         <strong id="mob-ams-title" data-i18n="ams_slots_hdr">AMS Slots + External</strong>
@@ -369,6 +354,26 @@
       </div>
       <div id="mob-slots"></div>
     </div>
+
+    <!-- COLLAPSIBLE PERSONALIZED NEXT-PRINT & RPG MAX CARD ON HOME SCREEN -->
+    <details class="mob-fold-card" id="mob-live-recs-fold">
+      <summary>
+        <span id="live-hero-hdr">🎯 What to Print Next? (+XP)</span>
+      </summary>
+      <div class="row" style="margin-bottom:4px">
+        <span class="muted" style="font-size:0.72rem" id="live-rpg-rank">Level 1/50 • First Layer Novice</span>
+        <button class="btn btn-sm" id="btn-live-hero-refresh" onclick="refreshHomeHeroPicks()">Shuffle</button>
+      </div>
+      <div id="live-rpg-box" class="gamif-ui">
+        <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:5px">
+          <span class="badge warn" id="live-rpg-streak">0d</span>
+          <span class="muted" id="live-rpg-xp" style="font-size:0.7rem">0 / 120 XP</span>
+        </div>
+        <div class="bar" style="margin:5px 0 7px"><div id="live-rpg-bar" style="width:8%"></div></div>
+      </div>
+      <div id="live-rec-carousel" class="rec-hero-scroll"></div>
+      <button class="btn btn-p btn-lg" id="btn-open-foryou-hero" style="width:100%;margin-top:6px" onclick="openForYouTabMobile()">Browse 250+ Ideas (1-tap to PC Queue) →</button>
+    </details>
   </div>
 
   <!-- TAB 2: FOR YOU (250+ MODELS WI-FI & 4G/5G LTE) + RPG MAX (156 GOALS) + IDEAS (260) + MEGA-SEARCH 3.0 -->
@@ -654,13 +659,15 @@
       </details>
 
       <div id="m-ext-links" class="chips" style="margin-top:7px"></div>
-      <div style="border-top:1px solid var(--border);margin-top:9px;padding-top:8px">
-        <strong style="font-size:0.78rem" data-i18n="hdr_paste_url">Paste 3D link → Open on build plate in Bambu Studio (PC)</strong>
-        <div class="row" style="margin-top:5px">
-          <input id="m-any-url" class="inp" style="margin:0;flex:1" data-i18n-ph="ph_url" placeholder="MakerWorld / Printables / GitHub / .stl / .zip URL" />
-          <button class="btn btn-p" onclick="sendAnyUrlToPcStudio()" data-i18n="btn_send_pc">Send</button>
+      <details class="adv-details" style="margin-top:9px">
+        <summary data-i18n="hdr_paste_url">Paste 3D link → Open on build plate in Bambu Studio (PC)</summary>
+        <div class="adv-details-body">
+          <div class="row">
+            <input id="m-any-url" class="inp" style="margin:0;flex:1" data-i18n-ph="ph_url" placeholder="MakerWorld / Printables / GitHub / .stl / .zip URL" />
+            <button class="btn btn-p" onclick="sendAnyUrlToPcStudio()" data-i18n="btn_send_pc">Send</button>
+          </div>
         </div>
-      </div>
+      </details>
     </div>
 
     <div id="m-results" class="hidden"></div>
@@ -669,10 +676,10 @@
 
   <!-- TAB 3: 3D LIBRARY | PRINT QUEUE | SD CARD -->
   <div id="p-lib" class="pane">
-    <div class="chips-scroll" style="margin-bottom:9px">
-      <button class="pill-tab act" id="libsub-lib" onclick="setMobLibSub('lib')"><span data-i18n="sub_lib_3d">3D Library</span> (<span id="cnt-lib-sub">0</span>)</button>
-      <button class="pill-tab" id="libsub-queue" onclick="setMobLibSub('queue')"><span data-i18n="sub_lib_queue">Print Queue</span> (<span id="cnt-queue-sub">0</span>)</button>
-      <button class="pill-tab" id="libsub-sd" onclick="setMobLibSub('sd')" data-i18n="sub_lib_sd">SD Card</button>
+    <div class="mob-subtabs">
+      <button type="button" class="mob-subtab act" id="libsub-lib" onclick="setMobLibSub('lib')"><span data-i18n="sub_lib_3d">3D Library</span> (<span id="cnt-lib-sub">0</span>)</button>
+      <button type="button" class="mob-subtab" id="libsub-queue" onclick="setMobLibSub('queue')"><span data-i18n="sub_lib_queue">Print Queue</span> (<span id="cnt-queue-sub">0</span>)</button>
+      <button type="button" class="mob-subtab" id="libsub-sd" onclick="setMobLibSub('sd')" data-i18n="sub_lib_sd">SD Card</button>
     </div>
 
     <!-- SUB 3A: 3D LIBRARY -->
@@ -697,9 +704,9 @@
 
     <!-- SUB 3B: PRINT QUEUE -->
     <div id="pane-lib-queue" class="hidden">
-      <div class="card" style="border-color:rgba(56,189,248,0.45)">
-        <strong data-i18n="q_add_hdr">Add job to Print Queue</strong>
-        <div class="grid2" style="margin-top:7px">
+      <details class="mob-fold-card" id="mob-qadd-fold">
+        <summary><span data-i18n="q_add_hdr">➕ Add job to Print Queue</span></summary>
+        <div class="grid2" style="margin-top:4px">
           <label class="muted"><span data-i18n="q_lbl_title">Model / project name</span><input id="qadd-title" class="inp" data-i18n-ph="q_ph_title" placeholder="e.g. Sensor enclosure" /></label>
           <label class="muted"><span data-i18n="lbl_material">Material</span>
             <select id="qadd-mat" class="inp">
@@ -714,7 +721,7 @@
         </div>
         <label class="chk-row"><span data-i18n="q_lbl_autooff">Arm smart plug Auto-Off after print</span><input type="checkbox" id="qadd-autooff" /></label>
         <button class="btn btn-p btn-lg" style="width:100%" onclick="addMobileQueueItem()" data-i18n="q_btn_add">Add to Queue</button>
-      </div>
+      </details>
 
       <div class="card">
         <div class="row" style="margin-bottom:8px">
@@ -757,16 +764,16 @@
       <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
     </div>
 
-    <div id="mob-spools-inv-pane" class="card">
-      <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:5px">
-        <div style="display:flex;align-items:center;gap:5px">
-          <strong data-i18n="hdr_spool_inv">Spool Inventory</strong>
+    <div id="mob-spools-inv-pane" class="flush-list-wrap">
+      <div class="row" style="margin-bottom:8px;gap:6px">
+        <div style="display:flex;align-items:center;gap:5px;min-width:0">
+          <strong data-i18n="hdr_spool_inv" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Spools</strong>
           <span class="badge purp" id="nfc-badge">NFC</span>
         </div>
-        <div style="display:flex;gap:5px">
+        <div style="display:flex;gap:5px;flex-shrink:0">
           <button class="btn btn-sm" onclick="openQrScannerModal()" id="btn-spools-scan-qr">QR</button>
-          <button class="btn btn-sm btn-c" onclick="openMobileLabelScanner()" id="btn-spools-ai-scan">AI Label</button>
-          <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">New Spool</button>
+          <button class="btn btn-sm btn-c" onclick="openMobileLabelScanner()" id="btn-spools-ai-scan">AI</button>
+          <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">+ Spool</button>
         </div>
       </div>
       <input id="spool-search-inp" class="inp" data-i18n-ph="ph_spool_search" placeholder="Search brand, material, color, #ID…" oninput="renderSpoolsInventory()" />
@@ -807,18 +814,6 @@
         <label class="muted"><span data-i18n="lbl_q_grams">Weight (g)</span><input id="q-grams" type="number" step="0.5" class="inp" value="45" oninput="calcQuoteMobile()" /></label>
         <label class="muted"><span data-i18n="lbl_q_hours">Time (h)</span><input id="q-hours" type="number" step="0.1" class="inp" value="2.0" oninput="calcQuoteMobile()" /></label>
       </div>
-      <div class="grid2">
-        <label class="muted"><span data-i18n="lbl_q_kg">Spool (/kg)</span><input id="q-kg" type="number" class="inp" value="65" oninput="calcQuoteMobile()" /></label>
-        <label class="muted"><span data-i18n="lbl_q_waste">AMS Waste (%)</span><input id="q-waste" type="number" class="inp" value="8" oninput="calcQuoteMobile()" /></label>
-      </div>
-      <div class="grid2">
-        <label class="muted"><span data-i18n="lbl_q_prep">Post-processing (min)</span><input id="q-prep" type="number" class="inp" value="10" oninput="calcQuoteMobile()" /></label>
-        <label class="muted"><span data-i18n="lbl_q_margin">Client Margin (%)</span><input id="q-client-m" type="number" class="inp" value="120" oninput="calcQuoteMobile()" /></label>
-      </div>
-      <label class="chk-row" style="margin-bottom:8px">
-        <span><span data-i18n="lbl_night_tariff">Use night electricity tariff</span> (<span id="q-night-rate-lbl">0.72</span>/kWh)</span>
-        <input type="checkbox" id="q-use-night" onchange="calcQuoteMobile()" />
-      </label>
 
       <div class="grid2" style="margin-top:4px">
         <div class="kpi">
@@ -831,6 +826,25 @@
         </div>
       </div>
       <div class="muted" id="q-breakdown" style="margin-top:7px"></div>
+
+      <details class="adv-details" style="margin-top:8px">
+        <summary>Pricing, Waste, Margin &amp; Night Tariff</summary>
+        <div class="adv-details-body">
+          <div class="grid2">
+            <label class="muted"><span data-i18n="lbl_q_kg">Spool (/kg)</span><input id="q-kg" type="number" class="inp" value="65" oninput="calcQuoteMobile()" /></label>
+            <label class="muted"><span data-i18n="lbl_q_waste">AMS Waste (%)</span><input id="q-waste" type="number" class="inp" value="8" oninput="calcQuoteMobile()" /></label>
+          </div>
+          <div class="grid2">
+            <label class="muted"><span data-i18n="lbl_q_prep">Post-processing (min)</span><input id="q-prep" type="number" class="inp" value="10" oninput="calcQuoteMobile()" /></label>
+            <label class="muted"><span data-i18n="lbl_q_margin">Client Margin (%)</span><input id="q-client-m" type="number" class="inp" value="120" oninput="calcQuoteMobile()" /></label>
+          </div>
+          <label class="chk-row" style="margin-bottom:0">
+            <span><span data-i18n="lbl_night_tariff">Use night electricity tariff</span> (<span id="q-night-rate-lbl">0.72</span>/kWh)</span>
+            <input type="checkbox" id="q-use-night" onchange="calcQuoteMobile()" />
+          </label>
+        </div>
+      </details>
+
       <div class="grid2" style="margin-top:8px">
         <button class="btn btn-c" onclick="saveMobileOrder('friend')" data-i18n="btn_save_friend">Save (Friend)</button>
         <button class="btn btn-p" onclick="saveMobileOrder('client')" data-i18n="btn_save_client">Save Order</button>
@@ -853,33 +867,31 @@
 
   <!-- TAB 6: PRINT HISTORY & CSV + MAINTENANCE BOOK -->
   <div id="p-cfg" class="pane">
-    <div class="chips-scroll" style="margin-bottom:9px">
-      <button class="pill-tab act" id="hist-sub-prints" onclick="setMobHistSub('prints')"><span data-i18n="sub_hist_csv">History &amp; CSV</span> (<span id="mob-prints-cnt">0</span>)</button>
-      <button class="pill-tab" id="hist-sub-stats" onclick="setMobHistSub('stats')">📊 <span data-i18n="sub_stats">Statistics</span></button>
-      <button class="pill-tab" id="hist-sub-maint" onclick="setMobHistSub('maint')" data-i18n="sub_maint_fleet">Service &amp; Fleet</button>
-      <button class="pill-tab" onclick="openSettingsModal('backup')" data-i18n="sub_backup_drive">Backup &amp; Drive</button>
+    <div class="mob-subtabs">
+      <button type="button" class="mob-subtab act" id="hist-sub-prints" onclick="setMobHistSub('prints')"><span data-i18n="sub_hist_csv">History</span> (<span id="mob-prints-cnt">0</span>)</button>
+      <button type="button" class="mob-subtab" id="hist-sub-stats" onclick="setMobHistSub('stats')">📊 <span data-i18n="sub_stats">Stats</span></button>
+      <button type="button" class="mob-subtab" id="hist-sub-maint" onclick="setMobHistSub('maint')" data-i18n="sub_maint_fleet">Service</button>
     </div>
 
-    <!-- SUB 6A: FULL PRINT HISTORY + 14-DAY CHART + CSV -->
+    <!-- SUB 6A: FULL PRINT HISTORY + COMPACT KPI STRIP + FOLDABLE 14-DAY CHART & CSV -->
     <div id="pane-hist-prints">
-      <div class="card" style="border-color:rgba(0,174,66,0.45)">
-        <div class="row" style="flex-wrap:wrap">
-          <strong data-i18n="hdr_14d_chart">14-Day Chart &amp; Stats</strong>
-          <div style="display:flex;gap:5px">
-            <button class="btn btn-sm" onclick="exportPrintsCsv(false)" data-i18n="btn_csv_dl">CSV Downloads</button>
-            <button class="btn btn-sm btn-c" onclick="exportPrintsCsv(true)">CSV Drive</button>
-          </div>
-        </div>
-        <div class="grid3" style="margin-top:8px">
-          <div class="kpi"><div class="muted" data-i18n="kpi_ok">Success</div><div class="kpi-v" id="hist-kpi-ok" style="color:#4ade80;font-size:0.95rem">0%</div></div>
-          <div class="kpi"><div class="muted" data-i18n="kpi_used">Used</div><div class="kpi-v" id="hist-kpi-kg" style="font-size:0.95rem">0.0 kg</div></div>
-          <div class="kpi"><div class="muted" data-i18n="kpi_cost">Cost + kWh</div><div class="kpi-v" id="hist-kpi-cost" style="color:#7dd3fc;font-size:0.95rem">0</div></div>
+      <div class="grid3" style="margin-bottom:8px">
+        <div class="kpi"><div class="muted" data-i18n="kpi_ok">Success</div><div class="kpi-v" id="hist-kpi-ok" style="color:#4ade80;font-size:0.95rem">0%</div></div>
+        <div class="kpi"><div class="muted" data-i18n="kpi_used">Used</div><div class="kpi-v" id="hist-kpi-kg" style="font-size:0.95rem">0.0 kg</div></div>
+        <div class="kpi"><div class="muted" data-i18n="kpi_cost">Cost + kWh</div><div class="kpi-v" id="hist-kpi-cost" style="color:#7dd3fc;font-size:0.95rem">0</div></div>
+      </div>
+
+      <details class="mob-fold-card" id="mob-hist-chart-fold">
+        <summary><span data-i18n="hdr_14d_chart">📊 14-Day Chart, Waste &amp; CSV Export</span></summary>
+        <div class="grid2" style="margin-bottom:6px">
+          <button class="btn btn-sm" onclick="exportPrintsCsv(false)" data-i18n="btn_csv_dl">CSV Downloads</button>
+          <button class="btn btn-sm btn-c" onclick="exportPrintsCsv(true)">CSV Drive</button>
         </div>
         <div id="mob-waste-strip" class="waste-strip-mob"></div>
         <div id="mob-chart-bars" class="barchart"></div>
-      </div>
+      </details>
 
-      <div class="card">
+      <div class="flush-list-wrap">
         <input id="hist-search-inp" class="inp" data-i18n-ph="ph_hist_search" placeholder="Search prints by name, material, note…" oninput="renderPrintsHistoryList()" />
         <div class="chips-scroll" id="hist-filter-chips" style="margin-bottom:9px">
           <button class="pill-tab act" data-hf="all" data-i18n="flt_all" onclick="setHistFilter('all')">All</button>
@@ -891,7 +903,6 @@
       </div>
     </div>
 
-    <!-- SUB 6B: SERVICE BOOK & QUICK SYNC -->
     <!-- SUB 6B: STATISTICS (computed on the phone from the synced history, works offline) -->
     <div id="pane-hist-stats" class="hidden">
       <div class="chips-scroll" id="stats-period-chips" style="margin-bottom:9px">
@@ -916,13 +927,16 @@
         <div id="mob-maint-list"></div>
       </div>
 
-      <div class="card" style="border-color:rgba(56,189,248,0.45)">
+      <div class="card">
         <div class="row">
           <strong data-i18n="hdr_full_cfg">Full Configuration &amp; Backups</strong>
-          <button class="btn btn-p" onclick="openSettingsModal()" data-i18n="btn_open_pro_settings">Open Pro Settings</button>
+          <button class="btn btn-p btn-sm" onclick="openSettingsModal()" data-i18n="btn_open_pro_settings">Open Settings</button>
         </div>
         <div class="muted" style="margin-top:6px" data-i18n="full_cfg_desc">Printer fleet, AMS modules, Bambu Cloud, power/ROI rates, and .json / .csv / .db exports to Downloads and Google Drive are available under Settings.</div>
-        <button class="btn btn-c btn-lg" style="width:100%;margin-top:9px" onclick="pullBundleFromPc()" data-i18n="btn_pull_pc">Sync Everything from PC</button>
+        <div class="grid2" style="margin-top:9px">
+          <button class="btn btn-c" onclick="pullBundleFromPc()" data-i18n="btn_pull_pc">Sync from PC</button>
+          <button class="btn" onclick="openSettingsModal('backup')" data-i18n="sub_backup_drive">Backup &amp; Drive</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1142,16 +1156,24 @@
   <!-- 4. PRO SETTINGS & BACKUP CENTER MODAL (DOWNLOADS / GOOGLE DRIVE / DROPBOX / CSV / RATES / FLEET / UPDATES) -->
   <div id="settings-modal" class="modal-bg hidden" onclick="if(event.target===this)closeSettingsModal()">
     <div class="modal-sheet">
-      <div class="row" style="margin-bottom:8px">
-        <strong id="st-modal-hdr" data-i18n="st_modal_hdr">Pro Settings, Multi-Vendor Fleet &amp; Backups (v8.3.0)</strong>
+      <div class="row modal-hdr-sticky">
+        <strong id="st-modal-hdr" data-i18n="st_modal_hdr">Settings &amp; Backups</strong>
         <button class="btn btn-sm" onclick="closeSettingsModal()">✖</button>
+      </div>
+
+      <div class="mob-subtabs" id="mob-settings-tabs" style="margin-bottom:10px">
+        <button type="button" class="mob-subtab act" data-mset-tab="fleet" onclick="setMobSettingsTab('fleet')">🖨️ Fleet</button>
+        <button type="button" class="mob-subtab" data-mset-tab="alerts" onclick="setMobSettingsTab('alerts')">🔔 Alerts</button>
+        <button type="button" class="mob-subtab" data-mset-tab="rates" onclick="setMobSettingsTab('rates')">💰 Rates</button>
+        <button type="button" class="mob-subtab" data-mset-tab="backup" onclick="setMobSettingsTab('backup')">💾 Backup</button>
       </div>
 
       <div id="backup-result-box" class="path-box hidden"></div>
       <input type="file" id="web-backup-file-inp" accept=".json,application/json" class="hidden" onchange="handleWebFallbackRestore(this)" />
 
       <!-- SECTION 1: BACKUP & CSV EXPORT -->
-      <div class="sec-hdr" id="sec-backup" data-i18n="sec_backup_hdr">1. Backup &amp; CSV Export (Downloads / Google Drive / Dropbox)</div>
+      <div data-set-pane="backup" class="hidden">
+      <div class="sec-hdr" id="sec-backup" data-i18n="sec_backup_hdr">Backup &amp; CSV Export (Downloads / Drive / Dropbox)</div>
       <div class="card" style="background:var(--elev)">
         <div class="muted" style="margin-bottom:8px" data-i18n="sec_backup_desc">Files save to your phone's public Downloads/SpoolPilot folder or share in 1 tap to Google Drive / Dropbox / OneDrive:</div>
         <div style="display:grid;gap:7px">
@@ -1160,23 +1182,26 @@
             <button class="btn btn-c" onclick="shareFullBackupToCloud()" data-i18n="btn_share_bak">Share Backup (Drive / Dropbox)</button>
             <button class="btn" onclick="saveFullBackupViaSaf()" data-i18n="btn_pick_saf">Choose Folder (SAF)</button>
           </div>
-
-          <div style="border-top:1px solid var(--border);margin-top:3px;padding-top:7px" class="muted" data-i18n="sec_csv_desc">Excel CSV export (UTF-8 with BOM + semicolons `;`):</div>
-          <div class="grid2">
-            <button class="btn" onclick="exportPrintsCsv(false)" data-i18n="btn_hist_csv_dl">History (.csv) → Downloads</button>
-            <button class="btn btn-c" onclick="exportPrintsCsv(true)" data-i18n="btn_hist_csv_drv">History (.csv) → Drive</button>
-          </div>
-          <div class="grid2">
-            <button class="btn" onclick="exportSpoolsCsv(false)" data-i18n="btn_spools_csv_dl">Spools (.csv) → Downloads</button>
-            <button class="btn btn-c" onclick="exportSpoolsCsv(true)" data-i18n="btn_spools_csv_drv">Spools (.csv) → Drive</button>
-          </div>
-
-          <div style="border-top:1px solid var(--border);margin-top:3px;padding-top:7px" class="muted" data-i18n="sec_db_desc">PC SQLite database &amp; restore:</div>
-          <div class="grid2">
-            <button class="btn" onclick="downloadPcSqliteDb(false)" data-i18n="btn_dl_db">Download .db from PC</button>
-            <button class="btn btn-c" onclick="downloadPcSqliteDb(true)" data-i18n="btn_db_drv">Database .db → Google Drive</button>
-          </div>
           <button class="btn btn-w btn-lg" onclick="triggerRestoreBackupJson()" data-i18n="btn_restore_bak">Load / Restore Backup (.json)</button>
+
+          <details class="adv-details" style="margin-top:2px">
+            <summary data-i18n="sec_csv_desc">Excel CSV &amp; PC SQLite (.db) Exports</summary>
+            <div class="adv-details-body" style="display:grid;gap:7px">
+              <div class="grid2">
+                <button class="btn" onclick="exportPrintsCsv(false)" data-i18n="btn_hist_csv_dl">History (.csv) → Downloads</button>
+                <button class="btn btn-c" onclick="exportPrintsCsv(true)" data-i18n="btn_hist_csv_drv">History (.csv) → Drive</button>
+              </div>
+              <div class="grid2">
+                <button class="btn" onclick="exportSpoolsCsv(false)" data-i18n="btn_spools_csv_dl">Spools (.csv) → Downloads</button>
+                <button class="btn btn-c" onclick="exportSpoolsCsv(true)" data-i18n="btn_spools_csv_drv">Spools (.csv) → Drive</button>
+              </div>
+              <div class="muted" data-i18n="sec_db_desc">PC SQLite database:</div>
+              <div class="grid2">
+                <button class="btn" onclick="downloadPcSqliteDb(false)" data-i18n="btn_dl_db">Download .db from PC</button>
+                <button class="btn btn-c" onclick="downloadPcSqliteDb(true)" data-i18n="btn_db_drv">Database .db → Google Drive</button>
+              </div>
+            </div>
+          </details>
         </div>
 
         <label class="chk-row" style="margin-top:9px;margin-bottom:0;background:var(--card)">
@@ -1184,9 +1209,11 @@
           <input type="checkbox" id="st-auto-backup" />
         </label>
       </div>
+      </div>
 
       <!-- SECTION 2: PRICING, ELECTRICITY, CURRENCY & ROI -->
-      <div class="sec-hdr" id="sec-rates" data-i18n="sec_rates_hdr">2. Pricing, Electricity &amp; Currency Rates</div>
+      <div data-set-pane="rates" class="hidden">
+      <div class="sec-hdr" id="sec-rates" data-i18n="sec_rates_hdr">Pricing, Electricity &amp; Currency Rates</div>
       <div class="card" style="background:var(--elev)">
         <div class="grid2">
           <label class="muted"><span data-i18n="lbl_def_fil">Default filament (/kg)</span><input id="st-cost-kg" type="number" step="1" class="inp" /></label>
@@ -1215,9 +1242,11 @@
           </div>
         </details>
       </div>
+      </div>
 
       <!-- SECTION 3: NOTIFICATIONS, COOLDOWN, LOW SPOOL & PRO AUTOMATIONS -->
-      <div class="sec-hdr" data-i18n="sec_alerts_hdr">3. Workshop Alerts, PEI Bed, NFC &amp; Automation</div>
+      <div data-set-pane="alerts" class="hidden">
+      <div class="sec-hdr" data-i18n="sec_alerts_hdr">Workshop Alerts, PEI Bed, NFC &amp; Automation</div>
       <div class="card" style="background:var(--elev)">
         <div class="grid2">
           <label class="muted"><span data-i18n="lbl_bed_cool">Cooled PEI bed threshold (°C)</span><input id="st-bed-cool" type="number" step="1" class="inp" /></label>
@@ -1265,9 +1294,12 @@
           </div>
         </details>
       </div>
+      </div>
 
-      <div class="sec-hdr" id="sec-fleet" data-i18n="sec_fleet_hdr">4. Universal Printer Fleet, QR Pairing &amp; 3 Network Modes</div>
-      <div class="card" style="background:var(--elev);border-color:rgba(0,174,66,0.5)">
+      <!-- SECTION 4: FLEET, QR PAIRING & BAMBU CLOUD (DEFAULT ACTIVE TAB) -->
+      <div data-set-pane="fleet">
+      <div class="sec-hdr" id="sec-fleet" data-i18n="sec_fleet_hdr">Printer Fleet, QR Pairing &amp; Network Modes</div>
+      <div class="card" style="background:var(--elev)">
         <button type="button" class="btn btn-p btn-lg" style="width:100%;margin-bottom:9px" onclick="closeSettingsModal();openQrScannerModal()" id="btn-cfg-scan-qr">Scan QR Code on PC Screen (1-Scan Auto-Pair)</button>
         <div class="row" style="margin-bottom:7px">
           <strong id="hdr-cfg-fleet">Multi-Vendor 3D Printer Fleet</strong>
@@ -1444,9 +1476,11 @@
           </details>
         </div>
       </div>
+      </div>
 
       <!-- SECTION 5: UPDATES & RELEASE CHANNEL (STABLE VS ALPHA) -->
-      <div class="sec-hdr" id="sec-updates" data-i18n="sec_upd_hdr">5. Updates &amp; Release Channel</div>
+      <div data-set-pane="backup" class="hidden">
+      <div class="sec-hdr" id="sec-updates" data-i18n="sec_upd_hdr">Updates &amp; Release Channel</div>
       <div class="card" style="background:var(--elev)">
         <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
           <div class="muted" id="st-upd-ver-info">Installed: v8.3.0</div>
@@ -1466,8 +1500,11 @@
           <button type="button" class="btn btn-w hidden" id="btn-mob-switch-stable" onclick="switchMobileToStableChannel()" data-i18n="btn_switch_stable">Switch back to Stable</button>
         </div>
       </div>
+      </div>
 
-      <button class="btn btn-p btn-lg" style="width:100%" onclick="saveAllProSettingsAndReconnect()" id="btn-save-all-cfg" data-i18n="btn_save_all">Save All Settings &amp; Connect</button>
+      <div class="modal-ftr-sticky">
+        <button class="btn btn-p btn-lg" style="width:100%" onclick="saveAllProSettingsAndReconnect()" id="btn-save-all-cfg" data-i18n="btn_save_all">Save All Settings &amp; Connect</button>
+      </div>
     </div>
   </div>
 
@@ -1613,28 +1650,42 @@
   <!-- 9. MORE DRAWER SHEET (ONE-HANDED 5-ICON NAV — ZERO FEATURES REMOVED!) -->
   <div id="mob-more-modal" class="modal-bg hidden" onclick="if(event.target===this)closeMoreDrawer()">
     <div class="modal-sheet">
-      <div class="row" style="margin-bottom:10px">
+      <div class="row modal-hdr-sticky">
         <strong id="more-drawer-title">☰ More Tools &amp; Modules</strong>
         <button class="btn btn-sm" onclick="closeMoreDrawer()">✖</button>
       </div>
+      <div class="more-sec-lbl">Workshop Modules</div>
       <div class="grid2" style="gap:8px">
         <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('lib')">🧊 <span data-i18n="nav_lib">Library</span></button>
-        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
         <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('cfg')">📜 <span data-i18n="nav_cfg">History</span></button>
+        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
         <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
+      </div>
+      <div class="more-sec-lbl">Quick Tools &amp; Preferences</div>
+      <div class="grid2" style="gap:8px">
         <button class="btn btn-lg btn-c" onclick="closeMoreDrawer();openQrScannerModal()">📷 <span id="more-qr-lbl">Pair PC QR</span></button>
         <button class="btn btn-lg btn-p" onclick="closeMoreDrawer();openMobileLabelScanner()">🤖 <span id="more-ai-scan-lbl">AI Label Scan</span></button>
+        <select id="mob-lang" class="btn btn-lg" style="width:100%" onchange="setMobLang(this.value)" aria-label="Language">
+          <option value="en">🇬🇧 EN</option>
+          <option value="pl">🇵🇱 PL</option>
+          <option value="de">🇩🇪 DE</option>
+          <option value="es">🇪🇸 ES</option>
+          <option value="fr">🇫🇷 FR</option>
+          <option value="cs">🇨🇿 CS</option>
+        </select>
+        <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
       </div>
-      <div class="grid2" style="gap:8px;margin-top:8px">
+      <div class="more-sec-lbl">System</div>
+      <div class="grid2" style="gap:8px">
         <button class="btn btn-lg" onclick="closeMoreDrawer();openSettingsModal()">⚙️ <span id="more-settings-lbl">Settings</span></button>
-        <button class="btn btn-c" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
+        <button class="btn btn-lg btn-c" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
       </div>
     </div>
   </div>
 
   <!-- TAB: DEDICATED LIVE CAMERA, AI SPAGHETTI GUARD, SMART PLUG & LABEL SCANNER -->
   <div id="p-ai" class="pane">
-    <div class="card" style="border-color:rgba(56,189,248,0.42)">
+    <div class="card">
       <div class="row" style="margin-bottom:6px">
         <div>
           <strong style="font-size:0.9rem" id="mob-cam-title">📷 Live Printer Camera</strong>
@@ -1654,7 +1705,7 @@
       </div>
     </div>
 
-    <div class="card" id="mob-ai-guard-card" style="border-color:rgba(56,189,248,0.42)">
+    <div class="card" id="mob-ai-guard-card">
       <div class="row">
         <div>
           <strong style="font-size:0.88rem">🛡️ AI Spaghetti Guard</strong>
@@ -1677,16 +1728,19 @@
         <button type="button" class="btn btn-sm" id="btn-mob-plug-on" style="flex:1" onclick="toggleMobPlugPowerNow(true)">🔌 Plug ON</button>
         <button type="button" class="btn btn-sm" id="btn-mob-plug-off" style="flex:1" onclick="toggleMobPlugPowerNow(false)">⏻ Plug OFF</button>
       </div>
-      <div id="mob-ai-logs-wrap" style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">
-        <div class="row" style="margin-bottom:5px">
-          <strong style="font-size:0.78rem" id="mob-ai-logs-hdr">Recent AI Inspections</strong>
-          <button class="btn btn-sm" onclick="loadMobAiLogs()">↻</button>
+      <details class="adv-details" id="mob-ai-logs-wrap" style="margin-top:10px">
+        <summary><span id="mob-ai-logs-hdr">Recent AI Inspections</span></summary>
+        <div class="adv-details-body">
+          <div class="row" style="margin-bottom:5px">
+            <span class="muted" style="font-size:0.7rem">Inspection history</span>
+            <button class="btn btn-sm" onclick="loadMobAiLogs()">↻</button>
+          </div>
+          <div id="mob-ai-logs-list" class="muted" style="font-size:0.73rem">—</div>
         </div>
-        <div id="mob-ai-logs-list" class="muted" style="font-size:0.73rem">—</div>
-      </div>
+      </details>
     </div>
 
-    <div class="card" style="border-color:rgba(0,174,66,0.35)">
+    <div class="card">
       <div class="row">
         <div>
           <strong style="font-size:0.86rem" id="mob-ai-scanner-hdr">📷 AI Spool Label Scanner</strong>
@@ -1726,7 +1780,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.24",
+      getAppVersion: () => "8.3.25",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2320,7 +2374,7 @@
         lbl_init_net: "Waga początkowa netto (g)", lbl_rem_net: "Pozostało netto (g)", lbl_spool_price: "Cena szpuli (/kg)",
         lbl_notes: "Notatki (np. temp. druku, nr partii, worek próżniowy)", ph_notes: "Opcjonalne notatki…",
         btn_save_spool: "Zapisz szpulę", btn_dup_spool: "Duplikuj szpulę", btn_del_spool: "Archiwizuj / Usuń", pd_hdr: "Szczegóły wydruku",
-        st_modal_hdr: "Ustawienia Pro, Flota Multi-Vendor & Kopie (v8.3.0)",
+        st_modal_hdr: "Ustawienia, Flota i Kopie",
         sec_backup_hdr: "1. Kopia Zapasowa i Eksport CSV (Pobrane / Google Drive / Dropbox)",
         sec_backup_desc: "Pliki zapisują się w folderze Pobrane/SpoolPilot lub lecą 1-klikiem na Google Drive / Dropbox / OneDrive:",
         btn_save_full_bak: "Zapisz pełną kopię (.json) w Pobrane/SpoolPilot", btn_share_bak: "Wyślij kopię (Drive / Dropbox)", btn_pick_saf: "Wybierz folder (SAF)",
@@ -2456,7 +2510,7 @@
         lbl_init_net: "Initial net weight (g)", lbl_rem_net: "Remaining net (g)", lbl_spool_price: "Spool price (/kg)",
         lbl_notes: "Notes (e.g. print temp, batch, vacuum bag)", ph_notes: "Optional notes…",
         btn_save_spool: "Save Spool", btn_dup_spool: "Duplicate Spool", btn_del_spool: "Archive / Delete", pd_hdr: "Print Details",
-        st_modal_hdr: "Pro Settings, Multi-Vendor Fleet & Backups (v8.3.0)",
+        st_modal_hdr: "Settings, Fleet & Backups",
         sec_backup_hdr: "1. Backup & CSV Export (Downloads / Google Drive / Dropbox)",
         sec_backup_desc: "Files save to your phone's public Downloads/SpoolPilot folder or share in 1 tap to Google Drive / Dropbox / OneDrive:",
         btn_save_full_bak: "Save Full Backup (.json) to Downloads/SpoolPilot", btn_share_bak: "Share Backup (Drive / Dropbox)", btn_pick_saf: "Choose Folder (SAF)",
@@ -4024,7 +4078,7 @@
     function toggleMobileTts() {
       store.tts_on = !store.tts_on;
       persist();
-      document.getElementById("btn-mob-tts").textContent = store.tts_on ? "🔊" : "🔇";
+      document.getElementById("btn-mob-tts").textContent = store.tts_on ? "🔊 TTS: ON" : "🔇 TTS: OFF";
       if (store.tts_on) speakIfEnabled(tM("tts_on_voice"), true);
     }
 
@@ -4583,9 +4637,10 @@
         return;
       }
 
+      const autoOpen = mobCsCat !== "all" || Boolean(q);
       body.innerHTML = filtered.map(s => `
-        <div class="card mob-cs-card">
-          <strong style="font-size:0.88rem;display:block;margin-bottom:6px">${escM(s.title)}</strong>
+        <details class="mob-fold-card mob-cs-card"${autoOpen ? " open" : ""}>
+          <summary>${escM(s.title)}</summary>
           ${s.items.map(it => `
             <div class="mob-cs-row">
               <div class="mob-cs-row-top">
@@ -4597,7 +4652,7 @@
           `).join("")}
           ${s.tip ? `<div class="mob-cs-tip">💡 ${escM(s.tip)}</div>` : ""}
           ${s.warn ? `<div class="mob-cs-warn">⚠️ ${escM(s.warn)}</div>` : ""}
-        </div>
+        </details>
       `).join("");
     };
 
@@ -6100,9 +6155,8 @@
             ${calTxt ? `<div class="cal-line-mob">${escM(calTxt)}</div>` : ""}
             ${buildMobSpoolForecastStrip(sp)}
           </div>
-          <div style="display:flex;flex-direction:column;gap:4px">
-            <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolSheet(${idNum})">🏷️ NFC</button>
-            <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})">✏️</button>
+          <div style="display:flex;align-items:center;flex-shrink:0">
+            <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})" title="Edit">✏️</button>
           </div>
         </div>`;
       }).join("");
@@ -6377,7 +6431,7 @@
                 _ts: Date.now()
               });
             } else {
-              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.24): enqueue create
+              // Legacy negative-ID spool without a queued spool_create (e.g. imported before v8.3.25): enqueue create
               const curSp = idx >= 0 ? store.spools[idx] : data;
               const cUuid = curSp.client_uuid || makeMobOpId();
               if (idx >= 0) store.spools[idx].client_uuid = cUuid;
@@ -8048,18 +8102,33 @@
       renderFleetBars();
     }
 
+    function setMobSettingsTab(tab) {
+      const target = ["fleet", "alerts", "rates", "backup"].includes(tab) ? tab : "fleet";
+      document.querySelectorAll("#mob-settings-tabs [data-mset-tab]").forEach(b => {
+        b.classList.toggle("act", b.dataset.msetTab === target);
+      });
+      document.querySelectorAll("#settings-modal [data-set-pane]").forEach(p => {
+        p.classList.toggle("hidden", p.dataset.setPane !== target);
+      });
+      const sheet = document.querySelector("#settings-modal .modal-sheet");
+      if (sheet) sheet.scrollTop = 0;
+    }
+
     function openSettingsModal(scrollSec) {
       populateSettingsModalFields();
       document.getElementById("backup-result-box").classList.add("hidden");
       document.getElementById("settings-modal").classList.remove("hidden");
       if (scrollSec === "rates") {
-        setTimeout(() => document.getElementById("sec-rates")?.scrollIntoView({ behavior: "smooth" }), 60);
-      } else if (scrollSec === "fleet") {
-        setTimeout(() => document.getElementById("sec-fleet")?.scrollIntoView({ behavior: "smooth" }), 60);
+        setMobSettingsTab("rates");
+      } else if (scrollSec === "alerts") {
+        setMobSettingsTab("alerts");
       } else if (scrollSec === "backup") {
-        setTimeout(() => document.getElementById("sec-backup")?.scrollIntoView({ behavior: "smooth" }), 60);
+        setMobSettingsTab("backup");
       } else if (scrollSec === "updates") {
+        setMobSettingsTab("backup");
         setTimeout(() => document.getElementById("sec-updates")?.scrollIntoView({ behavior: "smooth" }), 60);
+      } else {
+        setMobSettingsTab("fleet");
       }
     }
 
@@ -8260,7 +8329,7 @@
       if (aiLogsBox && currentMobTab !== "ai") aiLogsBox.textContent = "—";
 
       const spec = getActivePrinterSpec();
-      setT("btn-mob-tts", store.tts_on ? "🔊" : "🔇");
+      setT("btn-mob-tts", store.tts_on ? "🔊 TTS: ON" : "🔇 TTS: OFF");
       setT("pr-name", getActivePrinterShortName());
       setT("pr-spec-badge", `${spec.model} • ${spec.dimShort}`);
 
@@ -8572,7 +8641,7 @@
       if (onboardEl) {
         onboardEl.classList.toggle("hidden", hasConfiguredMobileWorkshop());
         const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-        setTxt("mob-onb-title", pl ? "🚀 Witaj w SpoolPilot v8.1! Szybki start" : "🚀 Welcome to SpoolPilot v8.1! Quick Start");
+        setTxt("mob-onb-title", pl ? "🚀 Witaj w SpoolPilot — Szybki start" : "🚀 Welcome to SpoolPilot — Quick Start");
         setTxt("mob-onb-badge", pl ? "Nowy warsztat" : "New Workshop");
         setTxt("mob-onb-sub", pl ? "Zeskanuj kod QR z ekranu PC (📱 Telefon QR) lub połącz Bambu Lab, Klipper/Moonraker, PrusaLink albo OctoPrint bezpośrednio." : "Scan the QR code on your PC screen (📱 Pair Phone QR) or connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint directly.");
         setTxt("mob-onb-qr-btn", pl ? "📷 Połącz z PC przez Kod QR (1 sekunda!)" : "📷 Pair with PC via QR Code (1 Second!)");
@@ -10597,6 +10666,7 @@
     function setMobDiscoverSub(sub) {
       mobDiscoverSub = sub;
       ["foryou", "trend", "ch", "ideas", "search"].forEach(k => document.getElementById("mpill-" + k)?.classList.toggle("act", k === sub));
+      document.getElementById("mob-top-search")?.classList.toggle("hidden", sub === "search");
       document.getElementById("msub-foryou")?.classList.toggle("hidden", sub !== "foryou");
       document.getElementById("msub-trend").classList.toggle("hidden", sub !== "trend");
       document.getElementById("msub-ch").classList.toggle("hidden", sub !== "ch");
@@ -12884,7 +12954,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.24";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.25";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

@@ -1024,6 +1024,10 @@ function renderPrinterLive(pr) {
   $("#card-bambu-cloud")?.classList.toggle("hidden", !isBambu);
   $("#btn-sync-cloud-printers")?.classList.toggle("hidden", !isBambu);
   $("#studio-sdcard-card")?.classList.toggle("hidden", !isBambu);
+  $("#btn-studio-sub-sdcard")?.classList.toggle("hidden", !isBambu);
+  if (!isBambu && state._studioSub === "sdcard" && typeof window.setPcStudioSub === "function") {
+    window.setPcStudioSub("library");
+  }
 
   const defaultPrinterTitle = isBambu ? `Bambu Lab ${spec.model}` : `${spec.brand ? spec.brand + " " : ""}${spec.model}`.trim();
   $("#live-printer-name").textContent = pr.name || state.dashboard?.printer_config?.name || defaultPrinterTitle;
@@ -1543,6 +1547,10 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
             </div>`;
         })
         .join("");
+      const logsFold = $("#ai-logs-fold");
+      if (logsFold && aiLogs.slice(0, 3).some((lg) => lg.status === "alert" || lg.status === "warning")) {
+        logsFold.open = true;
+      }
     }
   }
 
@@ -2091,7 +2099,7 @@ function renderOnboardingWizard(data) {
   box.innerHTML = `
     <div class="card-header" style="margin-bottom:4px">
       <div>
-        <h2>${pl ? "🚀 Witaj w SpoolPilot v8.1.1 — Szybki Start w 3 Krokach" : "🚀 Welcome to SpoolPilot v8.1.1 — 3-Step Quick Start"}</h2>
+        <h2>${pl ? "🚀 Witaj w SpoolPilot — Szybki Start w 3 Krokach" : "🚀 Welcome to SpoolPilot — 3-Step Quick Start"}</h2>
         <div class="muted-line">${pl ? "Skonfiguruj swój warsztat w 30 sekund: dowolna drukarka 3D (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), magazyn szpul z wagą/QR/NFC i mostek do Slicerów." : "Set up your workshop in 30 seconds: auto-discover any 3D printer (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), add spools with scale/QR/NFC, and sync your slicer."}</div>
       </div>
       <div class="btn-row wrap">
@@ -3084,13 +3092,50 @@ window.setPcSpoolsSub = (sub) => {
   }
 };
 
+window.setPcModelsSub = (sub) => {
+  const allowed = ["search", "picks", "radar", "rpg"];
+  const target = allowed.includes(sub) ? sub : "search";
+  state._modelsSub = target;
+  document.querySelectorAll("#models-subtabs [data-models-sub]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.modelsSub === target);
+  });
+  allowed.forEach((key) => {
+    document.getElementById(`models-pane-${key}`)?.classList.toggle("hidden", key !== target);
+  });
+};
+
+window.setPcStudioSub = (sub) => {
+  const allowed = ["library", "slicers", "cheatsheets", "sdcard"];
+  const target = allowed.includes(sub) ? sub : "library";
+  state._studioSub = target;
+  document.querySelectorAll("#studio-subtabs [data-studio-sub]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.studioSub === target);
+  });
+  allowed.forEach((key) => {
+    document.getElementById(`studio-pane-${key}`)?.classList.toggle("hidden", key !== target);
+  });
+};
+
+window.setPcMaintSub = (sub) => {
+  const allowed = ["orders", "service", "analytics"];
+  const target = allowed.includes(sub) ? sub : "orders";
+  state._maintSub = target;
+  document.querySelectorAll("#maint-subtabs [data-maint-sub]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.maintSub === target);
+  });
+  allowed.forEach((key) => {
+    document.getElementById(`maint-pane-${key}`)?.classList.toggle("hidden", key !== target);
+  });
+};
+
 window.setPcSettingsCat = (cat) => {
   const target = String(cat || "all");
   document.querySelectorAll("#settings-cat-bar [data-set-filter]").forEach((b) => {
     b.classList.toggle("active", b.dataset.setFilter === target);
   });
   const resolveCat = (card) => {
-    if (card.id === "gamification-reorder-card" || card.querySelector("#form-notifications")) return "workshop";
+    if (card.dataset && card.dataset.settingsCat) return card.dataset.settingsCat;
+    if (card.id === "gamification-reorder-card" || card.querySelector("#form-notifications") || card.querySelector("#form-settings")) return "workshop";
     if (card.querySelector("#btn-backup-run-now") || card.querySelector("#sel-update-channel")) return "backups";
     if (card.querySelector("#apk-qr-img") || card.querySelector("#btn-export-all-slicers-set")) return "slicers";
     if (card.querySelector("#form-ai-guard") || card.querySelector("#form-smart-plug")) return "ai";
@@ -3778,14 +3823,22 @@ function renderDashboardHeroRecs(dashData) {
   const grid = $("#dash-hero-picks-grid");
   if (!grid) return;
 
+  const pickLimit = state.dashHeroExpanded ? 12 : 4;
+  const toggleBtn = $("#btn-dash-toggle-all-recs");
+  if (toggleBtn) {
+    toggleBtn.textContent = state.dashHeroExpanded
+      ? _t("dash_rec.show_less", "Show 4 picks")
+      : _t("dash_rec.show_all", "Show all 12 picks");
+  }
+
   if (state.dashHeroPicks && state.dashHeroPicks.length) {
     grid.innerHTML = state.dashHeroPicks
-      .slice(0, 12)
+      .slice(0, pickLimit)
       .map((it) => renderSingleModelCardHtml(it, { allowDismiss: true, context: "dash" }))
       .join("");
   } else {
     // Zero-latency instant fallback from recommendations_snapshot.top_picks_instant while live 12 picks stream in!
-    const instantPicks = (snap.top_picks_instant || []).slice(0, 12);
+    const instantPicks = (snap.top_picks_instant || []).slice(0, pickLimit);
     if (instantPicks.length) {
       grid.innerHTML = instantPicks.map((bp) => renderBlueprintCardHtml(bp, { allowDismiss: true })).join("");
     }
@@ -3795,6 +3848,11 @@ function renderDashboardHeroRecs(dashData) {
     fetchDashboardLiveHeroPicks(false);
   }
 }
+
+window.toggleDashHeroExpand = () => {
+  state.dashHeroExpanded = !state.dashHeroExpanded;
+  if (state.dashboard) renderDashboardHeroRecs(state.dashboard);
+};
 
 window.jumpToRecHubTheme = (themeId) => {
   const themeToPurpose = {
@@ -3808,6 +3866,7 @@ window.jumpToRecHubTheme = (themeId) => {
     flexi_art: "fun_flexi",
   };
   window.switchTab("models");
+  if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("picks");
   const purp = themeToPurpose[themeId] || "all";
   if ($("#sel-rec-purpose")) $("#sel-rec-purpose").value = purp;
   state.recActiveLane = "all";
@@ -3862,7 +3921,7 @@ async function fetchDashboardLiveHeroPicks(incrementSeed = false) {
       renderDashboardHeroRecs(state.dashboard);
     } else if ($("#dash-hero-picks-grid") && picks.length) {
       $("#dash-hero-picks-grid").innerHTML = picks
-        .slice(0, 12)
+        .slice(0, state.dashHeroExpanded ? 12 : 4)
         .map((it) => renderSingleModelCardHtml(it, { allowDismiss: true, context: "dash" }))
         .join("");
     }
@@ -8524,6 +8583,7 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-dash-refresh-recs")?.addEventListener("click", () => fetchDashboardLiveHeroPicks(true));
   $("#btn-dash-open-rec-hub")?.addEventListener("click", () => {
     window.switchTab("models");
+    if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("picks");
     setTimeout(() => $("#rec-hub-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   });
 
@@ -9723,7 +9783,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.24";
+    const curVer = info?.current_version || "8.3.25";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
