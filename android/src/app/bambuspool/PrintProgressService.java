@@ -401,7 +401,15 @@ public class PrintProgressService extends Service {
             promoteForeground(buildProgressNotification());
         }
 
-        if (NotificationActionReceiver.ACTION_DISMISS_BAR.equals(act) || ACTION_STOP.equals(act)) {
+        if (ACTION_STOP.equals(act)) {
+            stopMqttLoop();
+            detachForeground(true);
+            cancelProgressNotif();
+            try { stopSelf(); } catch (Exception ignored) {}
+            return START_NOT_STICKY;
+        }
+
+        if (NotificationActionReceiver.ACTION_DISMISS_BAR.equals(act)) {
             dismissFromNotificationStatic(this);
             return uiListener == null ? START_NOT_STICKY : START_STICKY;
         }
@@ -949,7 +957,7 @@ public class PrintProgressService extends Service {
 
     /** Idle with the app closed and background watch on: stay connected behind a silent minimised notification. */
     void enterIdleWatch() {
-        if (idleWatching && running) return; // already showing the watch card (idle telemetry arrives every few s)
+        if (idleWatching && inForeground && running) return; // already showing the watch card (idle telemetry arrives every few s)
         idleWatching = true;
         previewForced = false;
         promoteForeground(buildWatchNotification());
@@ -958,17 +966,26 @@ public class PrintProgressService extends Service {
 
     private Notification buildWatchNotification() {
         boolean pl = isPolishPref();
+        boolean activePrintNow = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(this, 1, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             ? new Notification.Builder(this, CHANNEL_WATCH)
             : new Notification.Builder(this);
+        String body;
+        if (activePrintNow) {
+            body = pl
+                ? (printerName + " drukuje w tle — powiadomię po zakończeniu wydruku.")
+                : (printerName + " printing in background — you'll be notified when finished.");
+        } else {
+            body = pl
+                ? (printerName + " wolna — dam znać, gdy ruszy wydruk. Wyłączysz w Ustawieniach.")
+                : (printerName + " idle — you'll be told when a print starts. Turn off in Settings.");
+        }
         b.setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle(pl ? "SpoolPilot czuwa" : "SpoolPilot is watching")
-            .setContentText(pl
-                ? (printerName + " wolna — dam znać, gdy ruszy wydruk. Wyłączysz w Ustawieniach.")
-                : (printerName + " idle — you'll be told when a print starts. Turn off in Settings."))
+            .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -1024,6 +1041,7 @@ public class PrintProgressService extends Service {
     }
 
     private void refreshLockScreenNotification(boolean forceNow) {
+        if (idleWatching) return;
         if (lockBarSuppressed && !previewForced) {
             cancelProgressNotif();
             return;

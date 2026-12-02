@@ -334,6 +334,9 @@ def _k_value(val: Any) -> float | None:
 @dataclass
 class ActivePrintSession:
     print_db_id: int | None = None
+    printer_id: int | None = None
+    ams_type: str = "ams_lite"
+    avg_watts: float = 0.0
     subtask_name: str = ""
     gcode_file: str = ""
     subtask_id: str = ""
@@ -625,6 +628,8 @@ class PrinterHub:
             self._last_rfid_sig.clear()
             self._raw_trays.clear()
             self.state.pop("ams_mapping", None)
+            self._ams_mapping_mono = 0.0
+            self._ams_mapping_from_command = False
             self.state["printer_info"] = {}
             self._bed_cooldown_armed = False
             self._bed_cooldown_title = ""
@@ -673,6 +678,11 @@ class PrinterHub:
                     "finish_ready_to_clear": False,
                     "last_finished_title": "",
                     "job_settings": None,
+                    "skipped_objects": [],
+                    "skipped_objects_count": 0,
+                    "skipped_object_names": [],
+                    "firmware_version": "",
+                    "wifi_signal": "",
                 }
             )
 
@@ -1267,6 +1277,8 @@ class PrinterHub:
 
         tel = await drv.get_status()
         async with self._mqtt_payload_lock:
+            if drv is not self._active_driver:
+                return self.state
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             if not tel.online:
                 self.state["connected"] = False
@@ -1405,7 +1417,13 @@ class PrinterHub:
                 except RuntimeError:
                     pass
 
+        def _is_current_session(cl: mqtt.Client) -> bool:
+            return cl is self._mqtt_client and str(self.state.get("serial_number") or "") == str(serial or "")
+
         def on_connect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
+            if not _is_current_session(cl):
+                _safe_call_soon(disconnected_ev.set)
+                return
             rc_val = getattr(reason_code, "value", reason_code)
             is_failure = getattr(reason_code, "is_failure", bool(rc_val != 0))
             if is_failure:
@@ -1420,22 +1438,24 @@ class PrinterHub:
             logger.info("Connected to printer %s via %s (%s:%d)", serial, mode.upper(), host, port)
             cl.subscribe(f"device/{serial}/report", qos=0)
             self._request_initial_push(cl, serial)
-            _safe_call_soon(self._mark_connected, mode)
+            _safe_call_soon(lambda: _is_current_session(cl) and self._mark_connected(mode))
 
-        def on_disconnect(_cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
+        def on_disconnect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             rc_str = str(reason_code).lower()
             if "not authorized" in rc_str or "bad user" in rc_str:
                 exit_reason["reason"] = "auth_failed"
-            _safe_call_soon(self._mark_disconnected)
+            _safe_call_soon(lambda: _is_current_session(cl) and self._mark_disconnected())
             _safe_call_soon(disconnected_ev.set)
 
-        def on_message(_cl: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
+        def on_message(cl: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
+            if not _is_current_session(cl):
+                return
             try:
                 data = json.loads(msg.payload.decode("utf-8", errors="ignore"))
             except Exception:
                 return
             _safe_call_soon(
-                lambda d=data: asyncio.create_task(self._handle_mqtt_payload(d))
+                lambda d=data, c=cl: _is_current_session(c) and asyncio.create_task(self._handle_mqtt_payload(d))
             )
 
         client.on_connect = on_connect
@@ -1961,6 +1981,7 @@ class PrinterHub:
                         is_empty_report = set(raw_t.keys()) <= {"id"}
                         if mask_present is False or (mask_present is None and is_empty_report):
                             self._raw_trays.pop(f"{ams_id}:{slot_id}", None)
+                            self._last_rfid_sig.pop((ams_id, slot_id), None)
                             t = {}
                             present = False
                         else:
@@ -1977,6 +1998,7 @@ class PrinterHub:
                         if slot_id not in reported_slots and _slot_present_from_mask(slot_id) is False:
                             key = f"{ams_id}:{slot_id}"
                             self._raw_trays.pop(key, None)
+                            self._last_rfid_sig.pop((ams_id, slot_id), None)
                             self.state["ams_trays"][key] = {
                                 "ams_id": ams_id,
                                 "slot_id": slot_id,
@@ -2332,6 +2354,8 @@ class PrinterHub:
                     "AND NOT (printer_id = ? AND ams_id = ? AND slot_id = ?)",
                     (spool_id, printer_id, ams_id, slot_id),
                 )
+                for old_k in [k for k, v in list(self._last_rfid_sig.items()) if k != (ams_id, slot_id) and v == sig]:
+                    self._last_rfid_sig.pop(old_k, None)
             await conn.commit()
             self._last_rfid_sig[(ams_id, slot_id)] = sig
         finally:
@@ -2470,7 +2494,12 @@ class PrinterHub:
         if ga is None or not sess.print_db_id:
             return
         try:
-            used_by_tool = {int(s.slot_id) - 1: float(s.used_g or 0.0) for s in parsed.slots}
+            ga_tools = ga.tools()
+            single_t0 = len(parsed.slots) == 1 and ga_tools == [0]
+            used_by_tool = {
+                (0 if single_t0 else int(s.slot_id) - 1): float(s.used_g or 0.0)
+                for s in parsed.slots
+            }
 
             def obj_grams(oid: int) -> float:
                 g = 0.0
@@ -2484,7 +2513,7 @@ class PrinterHub:
             summary = settings_summary(ga)
             planned_purge_g = 0.0
             for s_w in parsed.slots:
-                t_w = int(s_w.slot_id) - 1
+                t_w = 0 if single_t0 else (int(s_w.slot_id) - 1)
                 tot_w = ga.tool_total_mm(t_w)
                 if tot_w > 0:
                     planned_purge_g += float(s_w.used_g or 0.0) * min(1.0, ga.waste_mm(t_w) / tot_w)
@@ -2809,7 +2838,7 @@ class PrinterHub:
             if not orphans:
                 return
 
-            resolved_status = "completed" if (initial_state == "FINISH" or cur_pct >= 99) else "failed"
+            resolved_status = "completed" if (initial_state == "FINISH" or (initial_state == "IDLE" and cur_pct >= 99)) else "failed"
             for r in orphans:
                 dt_s = parse_iso(r["started_at"])
                 dur_s = int(r["duration_seconds"] or 0)
@@ -2864,7 +2893,7 @@ class PrinterHub:
                     )
         elif new_state in terminal_states:
             if self._initial_state_seen and self._active_session is not None and not self._active_session.finalized:
-                outcome = "completed" if (new_state == "FINISH" or self._active_session.max_progress >= 99) else "failed"
+                outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and self._active_session.max_progress >= 99)) else "failed"
                 await self._finalize_print_session(outcome)
             elif not self._initial_state_seen:
                 if new_state in ("FINISH", "FAILED") and await self._has_orphan_print_for_current_job():
@@ -2877,7 +2906,7 @@ class PrinterHub:
                         sess_late.late_finalize = True
                         if new_state == "FINISH":
                             sess_late.max_progress = max(sess_late.max_progress, 100)
-                        late_outcome = "completed" if (new_state == "FINISH" or sess_late.max_progress >= 99) else "failed"
+                        late_outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and sess_late.max_progress >= 99)) else "failed"
                         logger.info("Late-finalizing print '%s' that ended while offline (%s).", sess_late.subtask_name, late_outcome)
                         await self._finalize_print_session(late_outcome)
                 await self._reconcile_orphaned_printing_rows(new_state)
@@ -3085,6 +3114,9 @@ class PrinterHub:
 
         sess = ActivePrintSession(
             print_db_id=existing_id,
+            printer_id=printer_id,
+            ams_type=str(self.state.get("ams_type") or "ams_lite"),
+            avg_watts=float(self.state.get("avg_watts") or 0.0),
             subtask_name=self.state["subtask_name"],
             gcode_file=self.state["gcode_file"],
             subtask_id=self.state["subtask_id"],
@@ -3104,9 +3136,12 @@ class PrinterHub:
             notified_milestones=already_passed,
             wet_spool_checked=attaching_mid_print,
         )
+        # During PREPARE / layer 0, Bambu often still reports the PREVIOUS print's loaded tray in tray_now.
+        # Only record the initial tray in active_trays_seen once extrusion has actually started (RUNNING or layer >= 1).
         if self.state["active_slot"]:
             init_tray = (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
-            sess.active_trays_seen.append(init_tray)
+            if cur_layer >= 1 or str(self.state.get("gcode_state") or "").upper() == "RUNNING":
+                sess.active_trays_seen.append(init_tray)
             sess.tray_log.append((cur_layer, init_tray))
         # The job's mapping may arrive in the same MQTT report as the state change, just before this session:
         # adopt it only if it is fresh, never a previous job's.
@@ -3150,9 +3185,10 @@ class PrinterHub:
             await asyncio.sleep(4.0)
             if self._active_session is not sess and not sess.finalized:
                 return
+            target_pid = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
             conn = await get_db()
             try:
-                cur = await conn.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (self.state["printer_id"],))
+                cur = await conn.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (target_pid,))
                 prow = await cur.fetchone()
             finally:
                 await conn.close()
@@ -3241,6 +3277,11 @@ class PrinterHub:
         await self._update_active_session_metrics()
         sess.finalized = True
         self.state["job_settings"] = None
+        # Clear Print #1's mapping immediately so a quick Print #2 started within 180s from the printer screen
+        # is never blocked from receiving its own print.mapping.
+        self.state.pop("ams_mapping", None)
+        self._ams_mapping_from_command = False
+        self._ams_mapping_mono = 0.0
         await self._flush_runtime_seconds()
         if sess.print_db_id:
             try:
@@ -3265,7 +3306,7 @@ class PrinterHub:
             duration_sec = max(mono_dur, wall_dur) if wall_dur > 0 else mono_dur
         else:
             duration_sec = mono_dur
-        printer_id = self.state.get("printer_id")
+        printer_id = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
         data_dir = get_data_dir()
 
         drv_type = str(sess.driver_type or self.state.get("driver_type") or "bambu").lower()
@@ -3348,7 +3389,7 @@ class PrinterHub:
             is_pl = self._is_pl()
             default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
             energy_rate = get_effective_energy_rate(settings)
-            avg_watts = float(self.state.get("avg_watts") or settings.get("printer_avg_watts") or 95.0)
+            avg_watts = float(sess.avg_watts or self.state.get("avg_watts") or settings.get("printer_avg_watts") or 95.0)
             low_thresh_g = max(0.0, float(settings.get("low_spool_threshold_g") or 100.0))
 
             cur_pr_row = await conn.execute(
@@ -3394,7 +3435,7 @@ class PrinterHub:
                 breakdown: list[dict[str, Any]] = []
                 primary_type = None
                 primary_col = None
-                ams_type_cur = str(self.state.get("ams_type") or "ams_lite").lower()
+                ams_type_cur = str(sess.ams_type or self.state.get("ams_type") or "ams_lite").lower()
                 default_pairs = {(max(0, s.slot_id - 1) // 4, max(0, s.slot_id - 1) % 4) for s in parsed.slots}
                 claimed_seen_trays: set[tuple[int, int]] = default_pairs & set(sess.active_trays_seen)
                 ams_trays_live = self.state.get("ams_trays") or {}
@@ -3564,8 +3605,9 @@ class PrinterHub:
                 total_cost = round(sum(float(b.get("cost_pln") or 0.0) for b in breakdown), 2)
                 purge_g_val = 0.0
                 if ga is not None:
+                    single_t0 = len(parsed.slots) == 1 and ga.tools() == [0]
                     for s_w in parsed.slots:
-                        t_w = int(s_w.slot_id) - 1
+                        t_w = 0 if single_t0 else (int(s_w.slot_id) - 1)
                         tot_w = ga.tool_total_mm(t_w)
                         if tot_w > 0:
                             purge_g_val += float(s_w.used_g or 0.0) * min(1.0, ga.waste_mm(t_w, stop_layer) / tot_w)

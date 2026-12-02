@@ -115,6 +115,9 @@ function applyGamificationVisibility(enabled) {
   const on = Boolean(enabled);
   state.gamificationEnabled = on;
   document.body?.classList.toggle("gamification-off", !on);
+  if (!on && state.activeTab === "rpg" && typeof window.switchTab === "function") {
+    window.switchTab("dashboard");
+  }
   const dashHdr = $("#dash-recs-card h2");
   if (dashHdr) {
     dashHdr.textContent = on
@@ -212,8 +215,9 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   if (!el) {
     el = document.createElement("div");
     el.id = "live-cc-timeline";
-    el.style.cssText = "margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.3);font-size:0.8rem";
-    anchor.insertAdjacentElement("afterend", el);
+    el.style.cssText = "margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.3);font-size:0.8rem";
+    const host = anchor.closest(".job-metrics-row") || anchor;
+    host.insertAdjacentElement("afterend", el);
   }
   const pl = isPlLang();
   const items = sched.map((c) => ({
@@ -968,8 +972,11 @@ window.switchTab = function switchTab(tabName) {
     loadDiscoverHub(state.activeDiscoverCat, false);
     if (state.dashboard) renderDashboardHeroRecs(state.dashboard);
     if (!state.dashHeroLoadedOnce && !state.dashHeroLoading && !state.recLoading) {
-      if (state.recData?.items?.length) {
-        state.dashHeroItems = state.recData.items.slice(0, 12);
+      const cachedPicks = state.recData?.hero_picks?.length
+        ? state.recData.hero_picks
+        : (state.recData?.all_items || []).slice(0, 12);
+      if (cachedPicks.length) {
+        state.dashHeroPicks = cachedPicks.slice(0, 12);
         state.dashHeroLoadedOnce = true;
         if (state.dashboard) renderDashboardHeroRecs(state.dashboard);
       } else {
@@ -1019,11 +1026,20 @@ function updateTabTitleFromPrinter(pr, gstate, plateCleared) {
   } catch (_) {}
 }
 
+function syncBambuCloudCardVisibility() {
+  const card = $("#card-bambu-cloud");
+  if (!card) return;
+  const isBambu = state._isBambuPrinter !== false;
+  const cat = String(state._settingsCat || "all");
+  card.classList.toggle("hidden", !isBambu || (cat !== "all" && cat !== "printers"));
+}
+
 function renderPrinterLive(pr) {
   if (!pr) return;
   const spec = resolvePrinterSpec(pr);
   const drvMeta = formatDriverBadgeMeta(spec.driver_type, pr.support_badge || spec.support_badge);
   const isBambu = spec.driver_type === "bambu";
+  state._isBambuPrinter = isBambu;
   const pill = $("#pill-printer");
   const connected = Boolean(pr.lan_connected || pr.cloud_mqtt_connected);
   pill.className = `status-pill ${connected ? "online" : "offline"}`;
@@ -1034,7 +1050,7 @@ function renderPrinterLive(pr) {
 
   // Dynamic Brand Adaptation: hide Bambu-only Cloud/SD widgets when non-Bambu printer is active
   $("#btn-quick-sync")?.classList.toggle("hidden", !isBambu);
-  $("#card-bambu-cloud")?.classList.toggle("hidden", !isBambu);
+  syncBambuCloudCardVisibility();
   $("#btn-sync-cloud-printers")?.classList.toggle("hidden", !isBambu);
   $("#studio-sdcard-card")?.classList.toggle("hidden", !isBambu);
   $("#btn-studio-sub-sdcard")?.classList.toggle("hidden", !isBambu);
@@ -1295,7 +1311,11 @@ function renderPrinterLive(pr) {
   if (spoolChip) {
     const pl = isPlLang();
     spoolChip.title = "";
-    if (!isPrintingOrPaused || !fil?.next_color_change) renderColorTimeline(null, null, 0, 0); // drop a stale timeline after the job
+    if (isPrintingOrPaused && fil?.next_color_change) {
+      renderColorTimeline(spoolChip, fil.next_color_change, Number(pr.remaining_minutes || 0), Number(pr.current_layer || 0));
+    } else {
+      renderColorTimeline(null, null, 0, 0); // drop a stale timeline after the job
+    }
     try {
       renderLiveJobInfo(spoolChip, pr);
     } catch (e) {
@@ -1336,8 +1356,6 @@ function renderPrinterLive(pr) {
         spoolChip.innerHTML = pl
           ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${estTotal.toFixed(1)} g)</span>`
           : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${estTotal.toFixed(1)} g total)</span>`;
-        const ncc = fil.next_color_change; // shown in full in the colour-change box below the chip
-        renderColorTimeline(spoolChip, ncc, Number(pr.remaining_minutes || 0), Number(pr.current_layer || 0));
         const shortG = Math.round(Number(fil.shortfall_g || 0));
         if (shortG > 0) {
           spoolChip.innerHTML += pl
@@ -1596,7 +1614,7 @@ function renderDryingBanner(alerts, dueMaintCount) {
     rows.push(`
       <div class="drying-banner-row">
         <div><strong>${esc(_t("banner.maint_due", { model: spec.model }))}</strong> ${esc(_t("banner.maint_tasks", { count: dueMaintCount }))}</div>
-        <button class="btn btn-secondary btn-sm" onclick="switchTab('maintenance')">${esc(_t("banner.open_maint"))}</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchTab('maintenance');setPcMaintSub('service')">${esc(_t("banner.open_maint"))}</button>
       </div>
     `);
   }
@@ -2161,7 +2179,7 @@ function renderOnboardingWizard(data) {
         </div>
         <div class="btn-row wrap">
           <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('studio')">📐 Slicer &amp; 3D Vault</button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">${pl ? "🎯 Propozycje 250+ →" : "🎯 250+ Picks →"}</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models');setPcModelsSub('picks')">${pl ? "🎯 Propozycje 250+ →" : "🎯 250+ Picks →"}</button>
         </div>
       </div>
     </div>
@@ -2257,7 +2275,7 @@ function renderDashboard(data) {
         <strong>${pl ? "Brak zapisanych jeszcze wydruków w historii" : "No prints saved in history yet"}</strong>
         <div class="muted-line">${pl ? "Po ukończeniu pierwszego wydruku LAN lub synchronizacji konta Bambu Cloud pojawią się tutaj miniatury 3MF, zużyte gramy, koszt prądu i szybka wycena 💰." : "After your first completed LAN print or Bambu Cloud sync, 3MF thumbnails, grams used, power cost, and 1-click pricing 💰 will appear here."}</div>
         <div class="btn-row wrap" style="margin-top:4px">
-          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models')">${pl ? "🎯 Wybierz pierwszy model z 250+ propozycji" : "🎯 Pick Your First Model from 250+ Ideas"}</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('models');setPcModelsSub('picks')">${pl ? "🎯 Wybierz pierwszy model z 250+ propozycji" : "🎯 Pick Your First Model from 250+ Ideas"}</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="openModal('modal-cloud')">${pl ? "☁️ Zaimportuj historię z Bambu Cloud" : "☁️ Import History from Bambu Cloud"}</button>
         </div>
       </div>`;
@@ -3147,6 +3165,7 @@ window.setPcMaintSub = (sub) => {
 
 window.setPcSettingsCat = (cat) => {
   const target = String(cat || "all");
+  state._settingsCat = target;
   document.querySelectorAll("#settings-cat-bar [data-set-filter]").forEach((b) => {
     b.classList.toggle("active", b.dataset.setFilter === target);
   });
@@ -3160,9 +3179,11 @@ window.setPcSettingsCat = (cat) => {
     return "all";
   };
   document.querySelectorAll("#tab-settings .settings-grid > .card").forEach((card) => {
+    if (card.id === "card-bambu-cloud") return;
     const c = resolveCat(card);
     card.classList.toggle("hidden", target !== "all" && c !== target);
   });
+  syncBambuCloudCardVisibility();
 };
 
 document.addEventListener("click", (ev) => {
@@ -3971,6 +3992,7 @@ window.setRpgSubView = (viewName) => {
 
 window.activateZeroWasteBounty = (spoolId, maxGrams, queryStr) => {
   if (state.activeTab !== "models") window.switchTab("models");
+  if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("search");
   state.spoolEndFilterActive = true;
   $("#btn-filter-spool-end")?.classList.add("active");
   if ($("#inp-filter-max-g")) $("#inp-filter-max-g").value = String(maxGrams || 90);
@@ -3979,7 +4001,7 @@ window.activateZeroWasteBounty = (spoolId, maxGrams, queryStr) => {
   if ($("#inp-model-query")) $("#inp-model-query").value = queryStr || "";
   updateProFiltersBadge();
   run3DModelSearch(1, false);
-  $("#mega-search-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  setTimeout(() => $("#mega-search-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
 };
 
 function renderRpgGamificationCard(g, lowSpoolTip = "") {
@@ -4901,10 +4923,12 @@ async function loadDiscoverHub(categoryId = "hot", showTrendingInGrid = true) {
 }
 
 window.quickSearchIdea = (queryStr) => {
+  if (state.activeTab !== "models") window.switchTab("models");
+  if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("search");
   if ($("#inp-model-query")) $("#inp-model-query").value = queryStr;
   syncSourcePillsUI("all");
   run3DModelSearch(1, false);
-  $("#models-results-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  setTimeout(() => $("#models-results-heading")?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
 };
 
 window.spinIdeaRoulette = () => {
@@ -5018,6 +5042,7 @@ function renderSearchTelemetryBar(res, allItems) {
 
 async function run3DModelSearch(page = 1, append = false) {
   const gen = state._langGen;
+  const searchSeq = (state._modelSearchSeq = (state._modelSearchSeq || 0) + 1);
   state.hasRunCustomSearch = true;
   const platform = getEffectivePlatformParam();
   const pl = isPlLang();
@@ -5096,7 +5121,7 @@ async function run3DModelSearch(page = 1, append = false) {
 
   try {
     const res = await api(`/api/models/search?${qs.toString()}`);
-    if (gen !== state._langGen) return;
+    if (gen !== state._langGen || searchSeq !== state._modelSearchSeq) return;
     if ($("#external-portals-strip") && res.external_portals) {
       $("#external-portals-strip").innerHTML =
         `<span class="muted-line">${pl ? "Dodatkowe portale (Auto-Strażnik Pobranych):" : "More portals (Auto-Downloads Catcher):"}</span>` +
@@ -5143,7 +5168,7 @@ async function run3DModelSearch(page = 1, append = false) {
       loadMoreBtn.textContent = _t("disc.load_more", { page: page + 1 });
     }
   } catch (err) {
-    if (gen !== state._langGen) return;
+    if (gen !== state._langGen || searchSeq !== state._modelSearchSeq) return;
     if (loadMoreBtn) loadMoreBtn.disabled = false;
     if (!append && grid) {
       grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${esc(err.message)}</p></div>`;
@@ -6941,7 +6966,8 @@ function renderLiveJobInfo(anchor, pr) {
     el = document.createElement("div");
     el.id = "live-job-info";
     el.style.cssText = "margin-top:6px;font-size:0.76rem";
-    (document.getElementById("live-cc-timeline") || anchor).insertAdjacentElement("afterend", el);
+    const host = anchor.closest(".job-metrics-row") || anchor;
+    (document.getElementById("live-cc-timeline") || host).insertAdjacentElement("afterend", el);
   }
   const wasOpen = el.querySelector("details")?.open;
   el.innerHTML = `<div class="btn-row wrap" style="gap:4px">${chips.join("")}${mw}</div>${
@@ -8545,6 +8571,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("#sel-active-printer")?.addEventListener("change", (e) => {
     if (e.target.value === "add_new") {
+      e.target.value = String(state.dashboard?.printer_config?.active_printer_id || "");
+      if (typeof initPrinterPresetsUI === "function") initPrinterPresetsUI();
       openModal("modal-add-printer");
       return;
     }
@@ -8572,6 +8600,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const typing = t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
       if (!typing && !$$(".modal-backdrop:not(.hidden)").length) {
         const activeTab = $(".nav-tab.active")?.dataset?.tab || "";
+        if (activeTab === "models" && typeof window.setPcModelsSub === "function") window.setPcModelsSub("search");
+        if (activeTab === "spools" && typeof window.setPcSpoolsSub === "function") window.setPcSpoolsSub("inventory");
         const target = { spools: "#spools-search", prints: "#prints-search", models: "#inp-model-query" }[activeTab];
         const inp = target ? $(target) : null;
         if (inp) {
@@ -8585,6 +8615,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
       window.switchTab("models");
+      if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("search");
       const searchInp = $("#inp-model-query");
       if (searchInp) {
         searchInp.focus();
@@ -8704,6 +8735,7 @@ document.addEventListener("DOMContentLoaded", () => {
     closeModal("modal-quote");
     toast(pl ? "Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)." : "Order saved and profit added to printer ROI.");
     window.switchTab("maintenance");
+    if (typeof window.setPcMaintSub === "function") window.setPcMaintSub("orders");
   });
   window.markOrderPaid = async (id) => {
     await api(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify({ status: "rozliczone" }) });
@@ -8786,6 +8818,7 @@ window.reopenPrintInStudio = async (printId) => {
       const res = await api("/api/library/upload?open_studio=true", { method: "POST", body: fd });
       toast(pl ? `Zaimportowano ${res.items.length} model(i) do Biblioteki 3D i otwarto w Bambu Studio.` : `Imported ${res.items.length} model(s) to 3D Library & opened in Studio.`);
       window.switchTab("studio");
+      if (typeof window.setPcStudioSub === "function") window.setPcStudioSub("library");
     } catch (err) {
       toast(err.message, "error");
     }
@@ -8797,6 +8830,7 @@ window.reopenPrintInStudio = async (printId) => {
     const res = await api("/api/library/scan-downloads", { method: "POST" });
     toast(pl ? `Zaimportowano / zaktualizowano ${res.imported} modeli 3D w Bibliotece.` : `Imported / updated ${res.imported} 3D model(s) in Library.`);
     window.switchTab("studio");
+    if (typeof window.setPcStudioSub === "function") window.setPcStudioSub("library");
     loadBambuStudioTab();
   };
   $("#btn-scan-win-downloads")?.addEventListener("click", scanDownloadsNow);
@@ -9882,7 +9916,7 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-sync-cloud-printers")?.addEventListener("click", async () => {
     try {
       const res = await api("/api/printers/sync-cloud", { method: "POST" });
-      const cnt = res.synced ?? res.imported ?? res.added ?? res.total ?? (res.printers?.length || 0);
+      const cnt = res.devices_count ?? ((Number(res.added || 0) + Number(res.updated || 0)) || (res.items?.length || 0));
       toast(_t("toast.cloud_printers_synced", { count: cnt }));
       await loadDashboard();
     } catch (err) {
@@ -10110,7 +10144,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.26";
+    const curVer = info?.current_version || "8.3.27";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -10266,12 +10300,14 @@ window.reopenPrintInStudio = async (printId) => {
     if (!box.classList.contains("hidden")) $("#inp-layer-eta")?.focus();
   });
   let layerEtaTimer = null;
+  let layerEtaSeq = 0;
   $("#inp-layer-eta")?.addEventListener("input", (e) => {
     clearTimeout(layerEtaTimer);
+    const reqSeq = ++layerEtaSeq;
     const out = $("#layer-eta-out");
     const n = parseInt(e.target.value, 10);
     if (!out) return;
-    if (!n || n < 1) {
+    if (!n || n < 1 || n > 100000) {
       out.textContent = "";
       return;
     }
@@ -10279,9 +10315,13 @@ window.reopenPrintInStudio = async (printId) => {
       const pl = isPlLang();
       try {
         const r = await fetch(`/api/printer/layer-eta?layer=${n}`);
-        const d = await r.json();
+        const d = await r.json().catch(() => ({}));
+        if (reqSeq !== layerEtaSeq) return;
         if (!r.ok || d.available === false) {
-          out.textContent = d.detail || "—";
+          const msg = typeof d?.detail === "string"
+            ? d.detail
+            : (Array.isArray(d?.detail) ? (d.detail[0]?.msg || "—") : "—");
+          out.textContent = msg;
           return;
         }
         if (d.reached) {
@@ -10293,6 +10333,7 @@ window.reopenPrintInStudio = async (printId) => {
         const clock = new Date(Number(d.eta_epoch) * 1000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
         out.textContent = pl ? `za ~${when} (${clock})` : `in ~${when} (${clock})`;
       } catch (_) {
+        if (reqSeq !== layerEtaSeq) return;
         out.textContent = "—";
       }
     }, 350);
@@ -10378,9 +10419,8 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const resp = await fetch("/api/spools/scan-label", { method: "POST", body: fd });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
+      const data = await api("/api/spools/scan-label", { method: "POST", body: fd });
+      if (!data.ok) {
         const msg = data.error || data.detail || "Scan failed";
         if (st) st.textContent = `⚠️ ${msg}`;
         toast(`⚠️ ${msg}`, "error");
@@ -10529,9 +10569,7 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const resp = await fetch("/api/preflight/check-3mf", { method: "POST", body: fd });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Pre-flight check failed");
+      const data = await api("/api/preflight/check-3mf", { method: "POST", body: fd });
       if (lbl) lbl.textContent = `📄 ${file.name}`;
       renderPreflightResult(data);
     } catch (err) {
@@ -10546,9 +10584,7 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const fd = new FormData();
       fd.append("library_model_id", String(modelId));
-      const resp = await fetch("/api/preflight/check-3mf", { method: "POST", body: fd });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Pre-flight check failed");
+      const data = await api("/api/preflight/check-3mf", { method: "POST", body: fd });
       renderPreflightResult(data);
     } catch (err) {
       if (box) box.innerHTML = `<div style="color:#f87171">⚠️ ${esc(err.message)}</div>`;
@@ -10600,9 +10636,7 @@ window.reopenPrintInStudio = async (printId) => {
       const fd = new FormData();
       if (fileObj) fd.append("file", fileObj);
       if (urlVal) fd.append("spoolman_url", urlVal);
-      const resp = await fetch("/api/spools/import-spoolman", { method: "POST", body: fd });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Spoolman import failed");
+      const data = await api("/api/spools/import-spoolman", { method: "POST", body: fd });
       if (resBox) {
         resBox.classList.remove("hidden");
         resBox.innerHTML = `✅ <strong>${esc(data.message || `Imported ${data.imported}, skipped ${data.skipped_duplicates} duplicates`)}</strong>`;

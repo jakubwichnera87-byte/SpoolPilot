@@ -410,8 +410,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     protected void onStart() {
         super.onStart();
         PrintProgressService.setUiListener(this);
-        if (pageLoaded && !PrintProgressService.isServiceRunning() && PrintProgressService.isBambuConfigured(this)) {
-            startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
+        if (pageLoaded && PrintProgressService.isBambuConfigured(this)) {
+            if (!PrintProgressService.isServiceRunning()) {
+                startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
+            } else {
+                PrintProgressService.requestPushAllStatic();
+            }
         }
     }
 
@@ -1504,7 +1508,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.26";
+            return "8.3.27";
         }
 
         @JavascriptInterface
@@ -1954,8 +1958,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         @JavascriptInterface
         public void startMqtt(String host, int port, String user, String pass, String serial, String modeLabel) {
-            if (!PrintProgressService.isBambuConfigured(MainActivity.this)) return;
+            if (!PrintProgressService.isBambuConfigured(MainActivity.this)) {
+                stopMqtt();
+                return;
+            }
             startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
+        }
+
+        @JavascriptInterface
+        public void stopMqtt() {
+            if (PrintProgressService.isServiceRunning()) {
+                startProgressServiceInternal(PrintProgressService.ACTION_STOP);
+            }
         }
 
         @JavascriptInterface

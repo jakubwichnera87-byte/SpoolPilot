@@ -30,7 +30,9 @@ PC_APP_JS = REPO_ROOT / "frontend" / "app.js"
         ({"ams": 5, "amsId": 0, "slotId": 0}, (1, 1)),
         ({"ams": 128, "amsId": 0, "slotId": 0}, (128, 0)),
         ({"ams": 255, "amsId": 0, "slotId": 0}, (255, 0)),
-        ({"ams": 254, "amsId": 0, "slotId": 0}, (254, 0)),
+        ({"ams": 254, "amsId": 0, "slotId": 0}, (255, 0)),
+        ({"ams": 253, "amsId": 0, "slotId": 0}, (254, 0)),
+        ({"ams": 0, "amsId": 254, "slotId": 0}, (254, 0)),
         # Explicit amsId / slotId formats
         ({"amsId": 0, "slotId": 1}, (0, 1)),
         ({"amsId": 1, "slotId": 2}, (1, 2)),

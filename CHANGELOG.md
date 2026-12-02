@@ -4,6 +4,26 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.27] - 2026-12-01
+
+### Fixed
+- **Live Print Accounting, Color-Change Timeline, Multi-Printer Hub & Bambu Cloud (11 Backend Fixes)** (`backend/printer_hub.py`, `backend/main.py`, `backend/gcode_analysis.py`, `backend/bambu_cloud.py`):
+  - **Color-Change Timeline & AMS Mapping**: stopped passing unused loaded AMS trays into `plan_slots_to_trays()` in `_next_color_change` so explicit `ams_mapping` is never discarded on 2- or 3-color prints in a 4-slot AMS; stopped recording stale previous-print trays during `PREPARE` / layer 0; fixed AMS HT (`128..135`) labels using `format_slot_label()`; fixed dropped first color change when G-code omits explicit `T0` before layer-1 extrusion; backfilled layer-1 color changes occurring before the first `M73 R`; and switched layer/color-change ETA to proportional slicer scaling so Sport/Ludicrous/Silent speed modes never clamp future changes to `0 min` or double-scale.
+  - **Multi-Printer Isolation & Session Lifecycle**: added `printer_id`, `ams_type`, and `avg_watts` to `ActivePrintSession` (reviving mid-print external spool swap accounting and the `delete_printer_from_fleet` active-session guard, and preventing unmount `None` crashes); guarded MQTT `on_connect`/`on_disconnect`/`on_message` callbacks against stale client/serial and `poll_rest_driver_once` against stale drivers; reset `_ams_mapping_*`, `skipped_objects*`, `firmware_version`, and `wifi_signal` on printer switch; cleared stale `ams_mapping` on print finalization so Print #2 within 180 s is never blocked; stopped misclassifying explicit `FAILED` prints at `>= 99%` as `"completed"`; kept unassigned active AMS trays accurate instead of blaming Slot A1; added single-filament `tool = 0` live-gram & purge fallbacks for `slot_id >= 2`; filtered out finalized sessions in `_compute_active_print_filament` and `printer_layer_eta`; and cleared `_last_rfid_sig` on empty slots / slot moves so moving an RFID spool `A1 → A2 → A1` always re-assigns `A1`.
+  - **Bambu Cloud Sync & Breakdown Resync**: fixed incremental `sync_cloud_tasks` pagination by checking the oldest task on each page rather than requiring every task on page 1 to be unknown; wrapped `fetch_cloud_breakdown_for_print` in error handling with `device_id` filtering and 600-task pagination (`limit=50`); and aligned external tray `254` to External #1 (`255:0`) vs `253` to External #2 (`254:0`).
+- **PC Frontend & API Contract (12 Fixes)** (`frontend/app.js`, `frontend/index.html`, `frontend/styles.css`):
+  - Anchored `#live-cc-timeline` and `#live-job-info` outside `.job-metrics-row` flex container so the color-change bar renders full-width below metrics, and decoupled `renderColorTimeline` from `estimated_total_g > 0`.
+  - Fixed `quickSearchIdea()`, `activateZeroWasteBounty()`, `/` and `Ctrl+K` shortcuts, overdue maintenance banner, onboarding/empty-prints CTAs, quote-to-order jump, library upload/scan jumps, and AI Guard settings links so every cross-tab jump activates the exact target sub-tab/category.
+  - Fixed `switchTab("rpg")` recommendation cache reuse (`hero_picks`/`all_items` → `state.dashHeroPicks`), coordinated `#card-bambu-cloud` visibility between WebSocket ticks and `setPcSettingsCat()`, guarded `applyGamificationVisibility(false)` against stranding users on a blank `#tab-rpg`, reset `#sel-active-printer` on `"add_new"`, fixed `sync-cloud` printer count when existing printers update, added monotonic sequence guards to `run3DModelSearch()` and `#inp-layer-eta` (with `max="100000"` and clean 422 message parsing), and routed all 4 FormData upload endpoints through `api()`.
+- **Android Native Services & Mobile WebView (7 Fixes)** (`MainActivity.java`, `PrintProgressService.java`, `android/assets/www/index.html`):
+  - Fixed dead `📱 Bambu Handy` button in AI/Cam tab (`openBambuHandy()` → `openBambuHandyMobile()`).
+  - Stopped `pullBundleFromPc()` from wiping saved Tailscale `remote_base_url` when tapped before opening Settings.
+  - Added `Bridge.stopMqtt()` and unconditional `ACTION_STOP` handling in `PrintProgressService` so switching to a non-Bambu printer immediately terminates the old Bambu MQTT loop.
+  - Added `requestPushAllStatic()` in `MainActivity.onStart()` so resuming the app immediately refreshes the WebView Dashboard.
+  - Fixed multi-printer state bleed (`bundleMerged` check + clearing `active_print_filament`/`cc_sched`/`job_settings`/`printer_info`) in `switchMobilePrinter()`.
+  - Fixed `enterIdleWatch()` `inForeground` guard, active-print watch notification copy (never claiming `"idle"` mid-print), and `refreshLockScreenNotification()` `idleWatching` guard.
+  - Capped `customOps` retries (`<= 20`), dropped orphaned unmapped temp-spool ops, and remapped server IDs for offline-created queue/order/shopping items in `flushPendingOpsToPc()`.
+
 ## [8.3.26] - 2026-12-01
 
 ### Added
