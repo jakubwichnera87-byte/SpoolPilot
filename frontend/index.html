@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.26 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.27 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.26</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.27</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -209,7 +209,7 @@
                   <span><span data-i18n="live.layer">Layer:</span> <strong id="live-layers">0 / 0</strong>
                     <button type="button" id="btn-layer-eta" class="btn btn-ghost btn-sm" style="padding:0 6px;margin-left:2px" title="When will the printer reach a layer?">⏱</button>
                     <span id="layer-eta-box" class="hidden" style="margin-left:4px">
-                      <input type="number" id="inp-layer-eta" class="input" min="1" style="width:64px;padding:1px 4px" />
+                      <input type="number" id="inp-layer-eta" class="input" min="1" max="100000" style="width:64px;padding:1px 4px" />
                       <span id="layer-eta-out" class="muted-line"></span>
                     </span>
                   </span>
@@ -284,7 +284,7 @@
 
             <div class="ai-guard-meta-pills">
               <span id="ai-guard-metrics" class="slot-tag">Sobel Chaos: 0% • Blob: 0%</span>
-              <button type="button" id="ai-autopause-pill" class="slot-tag manual" style="cursor:pointer;border:none" onclick="switchTab('settings')">⏸️ Auto-Pause: OFF</button>
+              <button type="button" id="ai-autopause-pill" class="slot-tag manual" style="cursor:pointer;border:none" onclick="switchTab('settings');setPcSettingsCat('ai')">⏸️ Auto-Pause: OFF</button>
             </div>
 
             <div id="ai-guard-frame-wrap" class="ai-frame-preview hidden">
@@ -295,7 +295,7 @@
             <details class="ai-logs-section ai-logs-fold" id="ai-logs-fold">
               <summary class="ai-logs-hdr">
                 <span data-i18n="live.ai_logs_hdr">📋 Inspection Log &amp; Suspicious Frames</span>
-                <button type="button" class="link-btn" onclick="event.preventDefault();event.stopPropagation();switchTab('settings')" data-i18n="live.ai_sens_link">⚙️ Sensitivity / Auto-Pause</button>
+                <button type="button" class="link-btn" onclick="event.preventDefault();event.stopPropagation();switchTab('settings');setPcSettingsCat('ai')" data-i18n="live.ai_sens_link">⚙️ Sensitivity / Auto-Pause</button>
               </summary>
               <div id="ai-guard-logs-list" class="ai-logs-mini-list">
                 <div class="muted-line" style="font-size:0.76rem" data-i18n="live.ai_logs_empty">No saved alerts — frames are analyzed automatically from layer 2.</div>
@@ -1246,7 +1246,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.26 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.27 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

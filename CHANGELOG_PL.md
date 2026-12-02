@@ -4,6 +4,26 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.27] - 2026-12-01
+
+### Poprawiono
+- **Rozliczanie wydruków, oś zmian kolorów, wielodrukarkowość i Bambu Cloud (11 poprawek backendu)** (`backend/printer_hub.py`, `backend/main.py`, `backend/gcode_analysis.py`, `backend/bambu_cloud.py`):
+  - **Harmonogram zmian kolorów i mapowanie AMS:** przestano przekazywać wszystkie załadowane sloty AMS jako `seen_trays` do `plan_slots_to_trays()` w `_next_color_change`, dzięki czemu jawne `ams_mapping` drukarki nie jest już odrzucane przy wydrukach 2–3-kolorowych w 4-slotowym AMS; zablokowano wpisywanie starej szpuli z poprzedniego wydruku w trakcie `PREPARE` / warstwy 0; naprawiono etykiety AMS HT (`128..135`) przez `format_slot_label()`; naprawiono gubienie pierwszej zmiany koloru bez jawnego `T0`; uzupełniono czas zmian na 1. warstwie przed pierwszym `M73 R`; przełączono wyliczanie ETA warstw i zmian kolorów na skalowanie proporcjonalne, by tryby `Sport / Ludicrous / Silent` nie zerowały ani nie podwajały czasu.
+  - **Izolacja wielu drukarek i cykl sesji:** dodano `printer_id`, `ams_type` i `avg_watts` do `ActivePrintSession` (przywracając rozliczanie zmiany szpuli zewnętrznej w trakcie wydruku i blokadę usuwania drukarki podczas aktywnej sesji, bez crasha na `None` przy zdjęciu szpuli); zabezpieczono callbacki MQTT przed przestarzałymi połączeniami i `poll_rest_driver_once` przed zmianą sterownika; wyzerowano `_ams_mapping_*`, `skipped_objects*`, `firmware_version` i `wifi_signal` przy zmianie drukarki; wyczyszczono stare `ams_mapping` na końcu wydruku (by wydruk #2 w ciągu 180 s nie blokował własnego mapowania); przestano oznaczać jawnie przerwane wydruki (`FAILED` przy `>= 99%`) jako ukończone; zachowano dokładny nieprzypisany slot AMS na żywo bez podstawiania Slotu A1; dodano fallback `tool = 0` dla jednokolorowych wydruków ze slotu `>= 2`; odfiltrowano zakończone sesje w `_compute_active_print_filament` i `printer_layer_eta`; wyczyszczono `_last_rfid_sig` przy opróżnieniu/przeniesieniu slotu (przełożenie szpuli RFID `A1 → A2 → A1` znów poprawnie przypisuje `A1`).
+  - **Synchronizacja i korekta Bambu Cloud:** naprawiono paginację `sync_cloud_tasks` (sprawdzanie najstarszego zadania na stronie zamiast warunku `all(...)`); zabezpieczono `fetch_cloud_breakdown_for_print` blokiem `try/except`, filtrem `device_id` i skanowaniem do 600 zadań (`limit=50`); ujednolicono zewnętrzny slot `254` jako Zewnętrzna #1 (`255:0`), a `253` jako Zewnętrzna #2 (`254:0`).
+- **Frontend PC i kontrakt z API (12 poprawek)** (`frontend/app.js`, `frontend/index.html`, `frontend/styles.css`):
+  - Wyrzucono `#live-cc-timeline` i `#live-job-info` poza flexowy wiersz `.job-metrics-row` (pełna szerokość osi zmian kolorów pod metrykami) i uniezależniono `renderColorTimeline` od `estimated_total_g > 0`.
+  - Naprawiono `quickSearchIdea()`, `activateZeroWasteBounty()`, skróty `/` i `Ctrl+K`, baner serwisu, przyciski onboardingu/pustej historii, skok z wyceny do Zleceń, importy do Biblioteki i linki ustawień Strażnika AI, by zawsze otwierały właściwą podzakładkę/kategorię.
+  - Naprawiono ponowne użycie cache w `switchTab("rpg")`, zsynchronizowano widoczność karty `#card-bambu-cloud` między WebSocketem a filtrem kategorii Ustawień, zabezpieczono wyłączenie grywalizacji na zakładce RPG przed pustym ekranem, zresetowano `#sel-active-printer` po wyborze `add_new`, poprawiono licznik zsynchronizowanych drukarek z Bambu Cloud, dodano strażniki sekwencji do wyszukiwarki 6 silników i `#inp-layer-eta` (`max="100000"`, czyste komunikaty 422) oraz przepuszczono 4 endpointy `FormData` przez `api()`.
+- **Natywny Android i mobilny WebView (7 poprawek)** (`MainActivity.java`, `PrintProgressService.java`, `android/assets/www/index.html`):
+  - Naprawiono niedziałający przycisk `📱 Bambu Handy` w zakładce AI / Kamera (`openBambuHandy()` → `openBambuHandyMobile()`).
+  - Zablokowano kasowanie zapisanego adresu Tailscale VPN w `pullBundleFromPc()` przed otwarciem Ustawień.
+  - Dodano `Bridge.stopMqtt()` i bezwarunkową obsługę `ACTION_STOP` w `PrintProgressService`, aby przełączenie na drukarkę spoza Bambu natychmiast zatrzymywało stare połączenie MQTT.
+  - Dodano `requestPushAllStatic()` w `MainActivity.onStart()`, dzięki czemu powrót do aplikacji natychmiast odświeża ekran Live.
+  - Usunięto przenikanie slotów i danych telemetrii między drukarkami w `switchMobilePrinter()`.
+  - Naprawiono warunek `inForeground` w `enterIdleWatch()`, komunikat powiadomienia w tle w trakcie trwającego wydruku oraz strażnik `idleWatching` w `refreshLockScreenNotification()`.
+  - Dodano limit prób (`<= 20`) dla `customOps`, czyszczenie osieroconych tymczasowych szpul oraz przepisywanie prawdziwych ID z serwera dla pozycji kolejki/zleceń/zakupów dodanych offline.
+
 ## [8.3.26] - 2026-12-01
 
 ### Dodano

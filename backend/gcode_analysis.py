@@ -119,32 +119,48 @@ class GcodeAnalysis:
             row.get(tool, 0.0) for layer, row in self.waste_layer_tool.items() if stop_layer is None or layer <= stop_layer
         )
 
-    def minutes_until_layer(self, layer: int, printer_remaining_min: int) -> int | None:
-        if printer_remaining_min <= 0 or not self.layer_remaining_min:
+    def slicer_remaining_at_layer(self, layer: int) -> int | None:
+        if not self.layer_remaining_min:
             return None
         target = int(layer)
         r = self.layer_remaining_min.get(target)
+        if r is not None:
+            return int(r)
+        keys = sorted(self.layer_remaining_min.keys())
+        lo = None
+        hi = None
+        for k in keys:
+            if k < target:
+                lo = k
+            elif k > target:
+                hi = k
+                break
+        if lo is not None and hi is not None:
+            r_lo = self.layer_remaining_min[lo]
+            r_hi = self.layer_remaining_min[hi]
+            frac = (target - lo) / float(hi - lo)
+            return int(round(r_lo + (r_hi - r_lo) * frac))
+        if lo is not None:
+            return int(self.layer_remaining_min[lo])
+        if hi is not None:
+            return int(self.layer_remaining_min[hi])
+        return None
+
+    def minutes_until_layer(
+        self, layer: int, printer_remaining_min: int, cur_layer: int | None = None
+    ) -> int | None:
+        if printer_remaining_min <= 0 or not self.layer_remaining_min:
+            return None
+        r = self.slicer_remaining_at_layer(layer)
         if r is None:
-            keys = sorted(self.layer_remaining_min.keys())
-            lo = None
-            hi = None
-            for k in keys:
-                if k < target:
-                    lo = k
-                elif k > target:
-                    hi = k
-                    break
-            if lo is not None and hi is not None:
-                r_lo = self.layer_remaining_min[lo]
-                r_hi = self.layer_remaining_min[hi]
-                frac = (target - lo) / float(hi - lo)
-                r = int(round(r_lo + (r_hi - r_lo) * frac))
-            elif lo is not None:
-                r = self.layer_remaining_min[lo]
-            elif hi is not None:
-                r = self.layer_remaining_min[hi]
-            else:
-                return None
+            return None
+        # When current layer has a slicer remaining-time mark, compute the remaining fraction proportionally
+        # against the printer's own remaining_min so Sport/Ludicrous/Silent speed modes never clamp to 0 or double-scale.
+        if cur_layer is not None and int(cur_layer) > 0:
+            r_cur = self.slicer_remaining_at_layer(int(cur_layer))
+            if r_cur is not None and r_cur > 0:
+                delta_slicer = max(0, int(r_cur) - int(r))
+                return int(round(int(printer_remaining_min) * (delta_slicer / float(r_cur))))
         return max(0, int(printer_remaining_min) - int(r))
 
     def object_mm(self, obj_id: int, tool: int | None = None) -> float:
@@ -307,7 +323,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         if tool is not None and t_idx != tool and layer >= 1:
                             if out.start_tool is None:
                                 out.start_tool = tool
-                            out.color_changes.append({"layer": layer, "tool": t_idx, "remaining_min": max(0, last_r)})
+                            out.color_changes.append({"layer": layer, "tool": t_idx, "remaining_min": last_r})
                         tool = t_idx
                         retract_debt = 0.0
                         continue
@@ -340,6 +356,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                         retract_debt -= paid
                                         net_delta -= paid
                                     if net_delta > 0.0:
+                                        if tool is None and layer >= 1:
+                                            tool = 0
                                         t_use = tool if tool is not None else 0
                                         _add(out.mm_layer_tool, layer, t_use, net_delta)
                                         if in_flush or in_change or in_tower:
@@ -348,6 +366,11 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                             _add(out.obj_layer_tool.setdefault(cur_obj, {}), layer, t_use, net_delta)
                                 break
             out.total_layers = max([layer] + list(out.mm_layer_tool.keys()))
+            if out.color_changes:
+                total_r = max(out.layer_remaining_min.values()) if out.layer_remaining_min else 0
+                for cc in out.color_changes:
+                    if int(cc.get("remaining_min", -1)) < 0:
+                        cc["remaining_min"] = max(0, int(total_r))
             ids = out.settings.get("filament_ids", "")
             out.filament_ids = [x.strip() for x in ids.split(";")] if ids else []
     except Exception as exc:

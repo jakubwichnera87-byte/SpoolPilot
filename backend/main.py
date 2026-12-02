@@ -619,7 +619,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.26", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.27", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. A wildcard here let ANY website
 # open in a browser on this PC read printer access codes and drive POST/DELETE routes via fetch().
 # Allowed: localhost / loopback, private LAN & Tailscale (100.64/10, *.ts.net) addresses on any port,
@@ -1750,6 +1750,7 @@ def _compute_active_print_filament(
     mounted_id = pr_state.get("mounted_spool_id")
 
     matched_slot: dict[str, Any] | None = None
+    act_is_ams = isinstance(act_slot, dict) and int(act_slot.get("ams_id", -1)) not in (-1, 254, 255)
     if isinstance(act_slot, dict):
         matched_slot = next(
             (
@@ -1760,15 +1761,20 @@ def _compute_active_print_filament(
             ),
             None,
         )
-    if matched_slot is None or not matched_slot.get("spool"):
-        matched_slot = next((sl for sl in slots if sl.get("is_active_extruder") and sl.get("spool")), None)
-    if matched_slot is None or not matched_slot.get("spool"):
-        matched_slot = next((sl for sl in slots if sl.get("spool")), None)
+    # When actively printing from a known AMS tray (e.g. A3), keep that slot even if it has no spool
+    # assigned — never silently claim A1's spool or the external mounted spool is printing!
+    exact_active_ams_slot = bool(is_printing and act_is_ams and matched_slot is not None)
+    if not exact_active_ams_slot:
+        if matched_slot is None or not matched_slot.get("spool"):
+            matched_slot = next((sl for sl in slots if sl.get("is_active_extruder") and sl.get("spool")), None)
+        if matched_slot is None or not matched_slot.get("spool"):
+            matched_slot = next((sl for sl in slots if sl.get("spool")), None)
 
     mounted_sp = next((s for s in spools if int(s.get("id") or -1) == int(mounted_id or -2)), None) if mounted_id else None
-    act_is_ams = isinstance(act_slot, dict) and int(act_slot.get("ams_id", -1)) not in (-1, 254, 255)
-    # No guessing: when actively feeding from an AMS tray, prefer that AMS slot's spool over an external mounted spool.
-    if act_is_ams and matched_slot and matched_slot.get("spool"):
+    if exact_active_ams_slot:
+        sp = matched_slot.get("spool") if matched_slot else None
+        using_mounted_sp = False
+    elif act_is_ams and matched_slot and matched_slot.get("spool"):
         sp = matched_slot.get("spool")
         using_mounted_sp = False
     else:
@@ -1779,7 +1785,8 @@ def _compute_active_print_filament(
 
     live_g = float(pr_state.get("filament_used_g") or 0.0)
     est_g = float(pr_state.get("estimated_job_grams") or 0.0)
-    sess = getattr(hub, "_active_session", None)
+    raw_sess = getattr(hub, "_active_session", None)
+    sess = raw_sess if (raw_sess is not None and not getattr(raw_sess, "finalized", False)) else None
     parsed_3mf = getattr(sess, "parsed_3mf", None) if sess is not None else None
     per_slot_g = None
     live_sid: int | None = None  # which project filament this spool is feeding (for G-code based live grams)
@@ -1832,12 +1839,18 @@ def _compute_active_print_filament(
             is_estimated = True
 
     ga_live = getattr(sess, "gcode", None) if sess is not None else None
-    skipped_map = getattr(sess, "skipped_objects", None) if (sess is not None and not getattr(sess, "finalized", False)) else None
+    skipped_map = getattr(sess, "skipped_objects", None) if sess is not None else None
     original_est_g = est_g
     skipped_saved_g = 0.0
+    single_t0_live = bool(
+        ga_live is not None
+        and parsed_3mf is not None
+        and len(getattr(parsed_3mf, "slots", None) or []) == 1
+        and ga_live.tools() == [0]
+    )
     if is_printing and ga_live is not None and skipped_map and est_g > 0.0:
         if live_sid is not None:
-            tool_adj = live_sid - 1
+            tool_adj = 0 if single_t0_live else (live_sid - 1)
             tot_adj = ga_live.tool_total_mm(tool_adj)
             if tot_adj > 0:
                 adj_mm = ga_live.counted_mm(tool_adj, None, skipped_map)
@@ -1865,13 +1878,13 @@ def _compute_active_print_filament(
             used_so_far_g, used_source = live_g, "printer"  # exact telemetry (Moonraker/PrusaLink/OctoPrint)
         elif ga_live is not None and live_sid is not None and original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
             # Exact from the G-code: this filament's millimetres in the finished layers + half of the current one.
-            tool_l = live_sid - 1
+            tool_l = 0 if single_t0_live else (live_sid - 1)
             tot_l = ga_live.tool_total_mm(tool_l)
             if tot_l > 0:
                 done_mm = ga_live.counted_mm(tool_l, cur_layer_live - 1, skipped_map)
                 done_mm += 0.5 * ga_live.mm_in_layers(tool_l, cur_layer_live - 1, cur_layer_live)
                 used_so_far_g, used_source = original_est_g * min(1.0, done_mm / tot_l), "gcode"
-        elif est_g > 0.0 and pct_now_f > 0.0:
+        if used_source == "none" and est_g > 0.0 and pct_now_f > 0.0:
             used_so_far_g, used_source = est_g * pct_now_f / 100.0, "estimate"  # planned grams x progress
         if est_g > 0.0:
             used_so_far_g = min(used_so_far_g, est_g)
@@ -1941,7 +1954,8 @@ def _compute_active_print_filament(
 async def printer_layer_eta(layer: int = Query(0, ge=0, le=100000)):
     """Minutes until the printer reaches `layer` (from the slicer's remaining-time marks in the job's G-code).
     Without `layer` (or 0): the next layer."""
-    sess = getattr(hub, "_active_session", None)
+    raw_sess = getattr(hub, "_active_session", None)
+    sess = raw_sess if (raw_sess is not None and not getattr(raw_sess, "finalized", False)) else None
     ga = getattr(sess, "gcode", None) if sess is not None else None
     gstate = str(hub.state.get("gcode_state") or "").upper()
     if ga is None or gstate not in ("RUNNING", "PAUSE", "PREPARE"):
@@ -1955,15 +1969,17 @@ async def printer_layer_eta(layer: int = Query(0, ge=0, le=100000)):
         return {"layer": layer, "current_layer": cur, "total_layers": total, "minutes": 0, "reached": True, "available": True}
     if total and layer > total:
         raise HTTPException(status_code=400, detail=f"This print has {total} layers.")
-    mins = ga.minutes_until_layer(layer, int(hub.state.get("remaining_minutes") or 0))
+    used_proportional = bool(cur > 0 and ga.slicer_remaining_at_layer(cur))
+    mins = ga.minutes_until_layer(layer, int(hub.state.get("remaining_minutes") or 0), cur_layer=cur)
     if mins is None:
         raise HTTPException(status_code=404, detail="No time data for that layer.")
-    try:
-        pf = float(hub.pace_factor()) if hasattr(hub, "pace_factor") else 1.0
-        if 0.4 <= pf <= 2.5 and mins > 0:
-            mins = max(1, int(round(mins * pf)))
-    except Exception:
-        pass
+    if not used_proportional:
+        try:
+            pf = float(hub.pace_factor()) if hasattr(hub, "pace_factor") else 1.0
+            if 0.4 <= pf <= 2.5 and mins > 0:
+                mins = max(1, int(round(mins * pf)))
+        except Exception:
+            pass
     return {
         "layer": layer,
         "current_layer": cur,
@@ -2002,7 +2018,8 @@ def _start_filament_with_tray(sess: Any, labels: dict[int, str], colors: dict[in
 
 def _next_color_change(sess: Any, pr_state: dict[str, Any], rem_min: int, is_printing: bool) -> dict[str, Any] | None:
     """Time until the next planned filament change, from the slicer's own remaining-time marks (M73 R) at each
-    tool change: minutes = printer remaining time - remaining time at that change. None when not applicable."""
+    tool change. Uses proportional scaling against the current layer mark when available so Sport/Ludicrous/Silent
+    speed modes stay accurate. None when not applicable."""
     changes = list(getattr(sess, "color_changes", None) or []) if sess is not None else []
     parsed = getattr(sess, "parsed_3mf", None) if sess is not None else None
     if not is_printing or not changes or rem_min <= 0:
@@ -2024,21 +2041,26 @@ def _next_color_change(sess: Any, pr_state: dict[str, Any], rem_min: int, is_pri
             colors[int(s_est.slot_id)] = s_est.color_hex or ""
         if slots:
             trays_live = pr_state.get("ams_trays") or {}
-            # Predict the target tray among the trays that hold filament (it may not have fed yet in this job).
-            present = []
-            for key, t in trays_live.items():
-                if str((t or {}).get("tray_type") or "").strip():
-                    a, _, b = str(key).partition(":")
-                    present.append((int(a), int(b)))
-            plan = plan_slots_to_trays(
-                slots,
-                present,
-                getattr(sess, "ams_mapping", None) or pr_state.get("ams_mapping") or [],
-                trays_live,
-                getattr(getattr(sess, "gcode", None), "filament_ids", None),
-            )
+            ams_map = getattr(sess, "ams_mapping", None) or pr_state.get("ams_mapping") or []
+            fil_ids = getattr(getattr(sess, "gcode", None), "filament_ids", None)
+            # Trust explicit printer ams_mapping first without passing unused loaded AMS trays as `seen_trays`
+            # (passing all loaded trays discarded valid 2- or 3-color ams_mappings on a 4-slot AMS!).
+            plan: dict[int, tuple[int, int]] = {}
+            if ams_map:
+                plan = plan_slots_to_trays(slots, [], ams_map, trays_live, fil_ids)
+            if not plan:
+                present = []
+                for key, t in trays_live.items():
+                    if str((t or {}).get("tray_type") or "").strip():
+                        a, _, b = str(key).partition(":")
+                        present.append((int(a), int(b)))
+                plan = plan_slots_to_trays(slots, present, [], trays_live, fil_ids)
+            ams_type_cur = str(pr_state.get("ams_type") or "ams_lite")
             for sid, tp in plan.items():
-                labels[int(sid)] = f"{chr(ord('A') + tp[0])}{tp[1] + 1}" if tp[0] < 26 else "Ext"
+                if tp[0] < 26:
+                    labels[int(sid)] = f"{chr(ord('A') + tp[0])}{tp[1] + 1}"
+                else:
+                    labels[int(sid)] = format_slot_label(int(tp[0]), int(tp[1]), ams_type_cur)
                 trays_of[int(sid)] = (int(tp[0]), int(tp[1]))
     except (TypeError, ValueError, AttributeError):
         pass
@@ -2069,8 +2091,18 @@ def _next_color_change(sess: Any, pr_state: dict[str, Any], rem_min: int, is_pri
         return {"minutes": None, "remaining_changes": 0, **base_meta}
     nxt = upcoming[0]
     slot_id = int(nxt.get("tool", 0)) + 1
+    ga = getattr(sess, "gcode", None)
+    nxt_rem = int(nxt.get("remaining_min", 0))
+    if ga is not None and cur_layer > 0 and hasattr(ga, "slicer_remaining_at_layer"):
+        r_cur = ga.slicer_remaining_at_layer(cur_layer)
+        if r_cur is not None and r_cur > 0:
+            eta_mins = int(round(rem_min * (max(0, r_cur - nxt_rem) / float(r_cur))))
+        else:
+            eta_mins = int(round(max(0, rem_min - nxt_rem) * _tf))
+    else:
+        eta_mins = int(round(max(0, rem_min - nxt_rem) * _tf))
     out: dict[str, Any] = {
-        "minutes": int(round(max(0, rem_min - int(nxt.get("remaining_min", 0))) * _tf)),
+        "minutes": eta_mins,
         "layer": int(nxt.get("layer", 0)),
         "filament": slot_id,
         "remaining_changes": len(upcoming),
@@ -5860,7 +5892,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.26.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.27.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -5961,10 +5993,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.26.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.27.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.27.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.27.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -5998,24 +6030,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.26.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.27.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.26.apk",
+        filename="SpoolPilot-v8.3.27.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.27.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.26.exe",
+        filename="SpoolPilot_Setup_v8.3.27.exe",
         media_type="application/octet-stream",
     )
 
@@ -6246,13 +6278,16 @@ async def _set_printer_mounted_spool(printer_id: int | None, spool_id: int | Non
 
     await hub.reload_active_printer_meta()
     sess = getattr(hub, "_active_session", None)
+    cur_gstate = str(hub.state.get("gcode_state") or "").upper()
     if (
-        sess is not None
+        clean_sid is not None
+        and sess is not None
         and not getattr(sess, "finalized", True)
+        and cur_gstate in ("RUNNING", "PAUSE")
         and int(getattr(sess, "printer_id", 0) or 0) == int(printer_id)
     ):
         cur_layer = int(hub.state.get("current_layer") or 0)
-        sess.assign_log.append((cur_layer, (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID), clean_sid))
+        sess.assign_log.append((cur_layer, (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID), int(clean_sid)))
     await hub.broadcast("refresh")
     return {"ok": True, "printer_id": printer_id, "mounted_spool_id": clean_sid}
 

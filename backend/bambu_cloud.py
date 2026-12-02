@@ -495,10 +495,11 @@ def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
     except (ValueError, TypeError):
         slot_id_int = None
 
-    if ams_int == 255 or ams_id_int == 255 or slot_id_int == 255:
+    # Bambu protocol: tray 254 & 255 = External #1 (255:0), tray 253 (or explicit amsId=254) = External #2 (254:0)
+    if ams_int in (254, 255) or ams_id_int == 255 or slot_id_int in (254, 255):
         return (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
 
-    if ams_int in (253, 254) or ams_id_int in (253, 254) or slot_id_int in (253, 254):
+    if ams_int == 253 or ams_id_int in (253, 254) or slot_id_int == 253:
         return (EXTERNAL_AMS_ID_2, EXTERNAL_SLOT_ID)
 
     # Real Bambu Cloud /v1/user-service/my/tasks responses (A1/P1/X1 & AMS Lite) commonly send the
@@ -779,11 +780,8 @@ async def sync_cloud_tasks(
                     for next_offset in (30, 60):
                         if len(prev_page) < 30:
                             break
-                        all_newer_and_unknown = all(
-                            (_safe_tid(ph) > baseline_id) and (str(_safe_tid(ph)) not in known_task_ids)
-                            for ph in prev_page
-                        )
-                        if not all_newer_and_unknown:
+                        oldest_tid = min((_safe_tid(ph) for ph in prev_page if _safe_tid(ph) > 0), default=0)
+                        if oldest_tid <= baseline_id or str(oldest_tid) in known_task_ids:
                             break
                         nxt_data = await fetch_cloud_tasks(token, region, limit=30, offset=next_offset)
                         prev_page = list(nxt_data.get("hits") or [])
@@ -2057,18 +2055,32 @@ async def fetch_cloud_breakdown_for_print(
         else "ams_lite"
     )
 
+    task_serial = (
+        str(task_printer["serial_number"] or "").strip()
+        if (task_printer and "serial_number" in task_printer.keys() and task_printer["serial_number"])
+        else None
+    )
     matched_task: dict[str, Any] | None = None
-    for page in range(5):
-        data = await fetch_cloud_tasks(token, region, limit=30, offset=page * 30)
-        hits = list(data.get("hits") or [])
-        if not hits:
-            break
-        for h in hits:
-            if str(h.get("id") or "") == target_tid:
-                matched_task = h
+    try:
+        for page in range(12):  # up to 600 tasks (12 x 50), matching full history import window
+            data = await fetch_cloud_tasks(
+                token,
+                region,
+                limit=50,
+                offset=page * 50,
+                device_id=task_serial or None,
+            )
+            hits = list(data.get("hits") or [])
+            if not hits:
                 break
-        if matched_task is not None or len(hits) < 30:
-            break
+            for h in hits:
+                if str(h.get("id") or "") == target_tid:
+                    matched_task = h
+                    break
+            if matched_task is not None or len(hits) < 50:
+                break
+    except Exception as exc:
+        return {"ok": False, "error": f"Bambu Cloud request failed: {exc}"}
 
     if matched_task is None:
         return {"ok": False, "error": f"Cloud task #{target_tid} not found in recent Bambu Cloud history."}
