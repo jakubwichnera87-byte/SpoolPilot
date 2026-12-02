@@ -4,6 +4,24 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.29] - 2026-12-01
+
+### Added
+- **Full Filament Labels in Print History (PC + Android)** (`backend/db.py`, `backend/main.py`, `backend/printer_hub.py`, `backend/bambu_cloud.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Added canonical `format_spool_filament_label()` / `format_spool_display_name()` with token deduplication and live spool lookup enrichment in `_serialize_print()`, so both new and pre-existing historical prints display full `material + subtype + color_name` (e.g. `PLA Matte Ash Gray`) across PC History, Android History cards, Android print detail sheets (with flex wrapping), and search.
+- **Global & Per-Spool Drying History with Delete (PC + Android)** (`backend/main.py`, `frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Added `GET /api/drying-logs`, bundled `drying_logs` in `/api/mobile/bundle`, and added offline `delete_drying_log` op support in `/api/mobile/sync-ops`.
+  - Added a dedicated **🔥 Drying History** sub-tab under **Spools** on both PC and Android (plus per-spool drying logs in the Android spool modal) with a **🗑️ Delete** button on every entry that cleanly recalculates `spools.last_dried_at`.
+- **Expanded Analytics & Smart Spool Restock Advisor (PC + Android)** (`backend/burn_rate.py`, `backend/main.py`, `frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Added period filters (`7d`/`30d`/`90d`/`All`), Smart Restock Advisor (burn rate, days remaining, order-by deadline, **4+ roll Bulk Bundle ~15% savings**, 30/60-day material demand forecast, 15–45d Watch List, ♻️ Refill tips, 1-click & bulk **"Add all urgent to shopping list"**), Top Colors/Filaments leaderboard with full labels, Cost/Print + Cost/Hour + Cost/g, Material Reliability (% OK), weekday & time-of-day rhythm, streaks, personal records, inventory health, and drying stats.
+- **Expanded Bambu Studio Tips & Settings Guides (15 → 21 Categories on PC + Android)** (`frontend/app.js`, `frontend/index.html`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Added 6 new guide categories (190+ practical tips): **Settings Recipes**, **Nozzles 0.2–0.8 mm**, **Pro Filaments**, **Bambu Models (A1/P1S/X1C/H2D)**, **Surface & Seams**, and **Pro Workflow**.
+
+### Fixed
+- **Deep Full-Stack Bug Audit (33 Verified Fixes — 12 Backend, 21 PC & Android Frontend)**:
+  - **Backend**: fixed FTPS `.3mf` vs print finalization race, Stream Deck unassigned AMS RFID `remain` & `tray_weight`, period-scoped waste summary & `COALESCE` NULL aggregates, `_auto_complete_expired_dryers` non-regression of newer `last_dried_at`, `sync_cloud_tasks` exact `cloud_task_id` ordering, non-finite cloud weight guard, preservation of `core_weight == 0.0` & `cost_per_kg == 0.0` (free spools/refills), `COALESCE(weight_used, 0.0)` guards, `print_fav` sync op & active printer reload in `/api/mobile/sync-ops`, `printer_spec` forwarding to multi-slicer export, `_load_serialized_spools` in `/api/studio/analyze-3mf`, `skipped_objects` dict reset, and `NaN` protection in `/quote/sheet`.
+  - **PC & Android Frontend**: fixed UTC timestamp parsing (`dryAgoText`/`fmtDate`), `<details open>` preservation in `renderDryingBanner`, `quickDeductPrintMobile` cost & stats sync, active `printing`/`finalizing` status badges, `mobSpoolPickCatColor` subtype reset, `completed_purge_grams` waste KPI alignment, offline relative `photo_url` guard, 30s dryer completion UI refresh, `launchQueueItemMobile` temp-ID flush, unchanged-weight PATCH omission, `print_fav` `cloud_task_id` sync, empty PC URL guard in `downloadPcSqliteDb`, PC `unit_telemetry` snake_case AMS badges, `renderMobColorTimeline` real clock, AI Guard boolean `false` fix, multi-vendor direct LAN IDLE clear, Chamber LED toggle preservation, and `?lang=` propagation on printer switch/reconnect.
+
 ## [8.3.28] - 2026-12-01
 
 ### Fixed

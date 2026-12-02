@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -30,6 +31,8 @@ from .bambu_hardware import (
 )
 from .db import (
     ensure_dirs,
+    format_spool_display_name,
+    format_spool_filament_label,
     get_all_settings,
     get_data_dir,
     get_db,
@@ -892,10 +895,10 @@ async def sync_cloud_tasks(
                 plate_idx = h.get("plateIndex")
                 thumb_file = thumb_map.get(tid_str)
 
-                # 1. Exact match by cloud_task_id or subtask_id
+                # 1. Exact match by cloud_task_id (prioritized over subtask_id to avoid UNIQUE conflicts)
                 cur = await conn.execute(
-                    "SELECT * FROM prints WHERE cloud_task_id = ? OR subtask_id = ? LIMIT 1",
-                    (tid_str, tid_str),
+                    "SELECT * FROM prints WHERE cloud_task_id = ? OR subtask_id = ? ORDER BY CASE WHEN cloud_task_id = ? THEN 0 ELSE 1 END, id DESC LIMIT 1",
+                    (tid_str, tid_str, tid_str),
                 )
                 existing = await cur.fetchone()
 
@@ -1170,9 +1173,10 @@ async def sync_cloud_tasks(
                                 "filament_type": ftype or (spool["material"] if spool else "PLA"),
                                 "color": hex6(fcol),
                                 "spool_id": spool["id"] if spool else None,
-                                "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                                "spool_name": format_spool_display_name(spool)
                                 if spool
                                 else (f"{ftype or 'PLA'} ({hex6(fcol)})"),
+                                "filament_label": format_spool_filament_label(spool) if spool else "",
                                 "cost_pln": slot_cost,
                             }
                         )
@@ -1213,9 +1217,10 @@ async def sync_cloud_tasks(
                             "filament_type": primary_type or "PLA",
                             "color": primary_color or "#00AE42",
                             "spool_id": spool["id"] if spool else None,
-                            "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                            "spool_name": format_spool_display_name(spool)
                             if spool
                             else "Bambu Cloud Archive",
+                            "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": slot_cost,
                         }
                     )
@@ -1350,7 +1355,7 @@ async def sync_cloud_tasks(
                             await conn.execute(
                                 """
                                 UPDATE spools
-                                SET weight_used = ROUND(weight_used + ?, 2),
+                                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
                                     last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN ? ELSE last_used_at END,
                                     updated_at = CASE WHEN updated_at IS NULL OR updated_at < ? THEN ? ELSE updated_at END
                                 WHERE id = ?
@@ -1861,10 +1866,19 @@ async def sync_cloud_filament_manager(
                     if h_sub.upper().startswith(h_type.upper()):
                         h_sub = h_sub[len(h_type):].strip()
                     h_rgba = normalize_rgba(h.get("color") or "#FFFFFF")
-                    tot_w = float(h.get("totalNetWeight") or 1000.0)
+                    def _safe_cloud_w(raw_v: Any, default_v: float) -> float:
+                        if raw_v is None or (isinstance(raw_v, str) and not raw_v.strip()):
+                            return default_v
+                        try:
+                            val = float(raw_v)
+                            return val if math.isfinite(val) else default_v
+                        except (TypeError, ValueError):
+                            return default_v
+
+                    tot_w = _safe_cloud_w(h.get("totalNetWeight"), 1000.0)
                     if tot_w < 50.0:
                         tot_w = 1000.0
-                    net_w = float(h.get("netWeight") if h.get("netWeight") is not None else tot_w)
+                    net_w = _safe_cloud_w(h.get("netWeight"), tot_w)
                     net_w = max(0.0, min(net_w, tot_w))
                     used_w = round(max(0.0, tot_w - net_w), 2)
                     core_w = 250.0 if "bambu" in h_vendor.lower() else 195.0
@@ -2145,9 +2159,10 @@ async def fetch_cloud_breakdown_for_print(
                 "filament_type": ftype or (spool["material"] if spool else "PLA"),
                 "color": hex6(fcol),
                 "spool_id": int(spool["id"]) if spool else None,
-                "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                "spool_name": format_spool_display_name(spool)
                 if spool
                 else f"{ftype or 'PLA'} ({hex6(fcol)})",
+                "filament_label": format_spool_filament_label(spool) if spool else "",
                 "cost_pln": slot_cost,
             }
         )

@@ -758,11 +758,26 @@
       <button type="button" class="mob-subtab" data-mspool-sub="shop" onclick="setMobSpoolsSub('shop')">
         🛒 <span data-i18n="sub_spools_shop">Shopping</span> <span id="mob-shop-sub-cnt" class="badge warn hidden">0</span>
       </button>
+      <button type="button" class="mob-subtab" data-mspool-sub="dry" onclick="setMobSpoolsSub('dry')">
+        🔥 <span data-i18n="sub_spools_dry">Drying</span> <span id="mob-dry-sub-cnt" class="badge info hidden">0</span>
+      </button>
     </div>
 
     <div id="mob-spools-shop-pane" class="hidden">
       <div id="mob-my-shopping" class="card"></div>
       <div id="mob-shopping-list-card" class="shop-list-card hidden"></div>
+    </div>
+
+    <div id="mob-spools-dry-pane" class="hidden">
+      <div class="card">
+        <div class="row" style="margin-bottom:6px">
+          <strong id="mob-dry-hist-title" style="font-size:0.86rem">🔥 Historia suszenia</strong>
+          <button type="button" class="btn btn-sm" onclick="refreshMobDryingHistory(true)">🔄</button>
+        </div>
+        <div class="muted" id="mob-dry-hist-sub" style="margin-bottom:8px">—</div>
+        <select id="mob-dry-spool-filter" class="inp" style="margin-bottom:8px" onchange="renderMobDryingHistory()"></select>
+        <div id="mob-dry-hist-list"></div>
+      </div>
     </div>
 
     <div id="mob-spools-inv-pane" class="flush-list-wrap">
@@ -1014,6 +1029,10 @@
         <div class="grid2" style="margin-top:8px">
           <button class="btn btn-c" onclick="startSpoolDryerMobile()" data-i18n="btn_start_dryer">Start Dryer</button>
           <button class="btn btn-p" onclick="submitSpoolDryForm()" data-i18n="btn_log_dry">Log Spool Drying</button>
+        </div>
+        <div id="sm-dry-logs-wrap" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border)">
+          <div class="muted" id="sm-dry-logs-hdr" style="font-weight:700;margin-bottom:5px">🔥 Historia suszenia tej szpuli</div>
+          <div id="sm-dry-logs-list"></div>
         </div>
       </div>
 
@@ -1781,7 +1800,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.28",
+      getAppVersion: () => "8.3.29",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -2366,7 +2385,7 @@
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
         full_cfg_desc: "Flota drukarek, moduły AMS, Bambu Cloud, stawki prądu/ROI oraz eksport kopii .json / .csv / .db do Pobrane i Google Drive.",
         lbl_spool: "Szpula", btn_edit: "Edytuj", weigh_hdr: "Ważenie na wadze kuchennej (Brutto − Tara = Netto)",
-        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", sub_stats: "Statystyki", btn_to_shop: "Do listy zakupów", sub_spools_inv: "Magazyn", sub_spools_shop: "Zakupy", disc_prefs_fold: "Preferencje i filtry (Cel • Czas • Szpula)", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
+        lbl_gross_w: "Waga brutto z wagi (g)", lbl_tare_w: "Tara pustej rolki (g)", lbl_calc_net: "Wyliczone netto", sub_stats: "Statystyki", btn_to_shop: "Do listy zakupów", sub_spools_inv: "Magazyn", sub_spools_shop: "Zakupy", sub_spools_dry: "Suszenie", disc_prefs_fold: "Preferencje i filtry (Cel • Czas • Szpula)", lbl_net_direct: "…albo po prostu wpisz, ile filamentu zostało (g)", btn_save_weight: "Zapisz wagę",
         dry_hdr: "Suszenie filamentu", btn_snooze_3d: "Wycisz na 3 dni", lbl_hours: "Czas (godz.)", lbl_temp_c: "Temperatura (°C)",
         btn_log_dry: "Zapisz suszenie szpuli", btn_show_qr: "Pokaż kod QR", se_new_hdr: "Nowa szpula filamentu",
         se_brand_cat: "Katalog marek i tary pustej rolki", se_other_brand: "Inna marka (wpisz poniżej)",
@@ -2543,7 +2562,7 @@
         cal_hdr: "Calibration Profile (Optional)", cal_flow: "Flow Ratio", cal_pa_k: "PA K-Factor", cal_nozzle: "Nozzle (°C)", cal_bed: "Bed (°C)",
         waste_purge: "Purge", waste_scrap: "Scrap", waste_pct: "Waste %", waste_cost: "Scrap Cost",
         ph_top_search: "Search 3D models…", sub_stats: "Statistics", btn_to_shop: "To shopping list",
-        sub_spools_inv: "Inventory", sub_spools_shop: "Shopping",
+        sub_spools_inv: "Inventory", sub_spools_shop: "Shopping", sub_spools_dry: "Drying",
         disc_prefs_fold: "Preferences & Filters (Goal • Time • Spool)",
         lbl_bg_watch: "Watch the printer with the app closed",
         lbl_bg_watch_hint: "Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert."
@@ -3802,6 +3821,7 @@
         orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
         queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
         shopping_items: (!hasPendingShopOps && Array.isArray(bundle.shopping_items) && (opts.fromPc || opts.fromRestore || bundle.shopping_items.length)) ? bundle.shopping_items : prevShopping,
+        drying_logs: (!prevPendingOps.some(op => op && (op.kind === "dry" || op.kind === "dryer_stop" || op.kind === "delete_drying_log")) && Array.isArray(bundle.drying_logs) && (opts.fromPc || opts.fromRestore || bundle.drying_logs.length)) ? bundle.drying_logs : (Array.isArray(store.drying_logs) ? store.drying_logs : []),
         saved_models: mergedBookmarks,
         bookmarks: mergedBookmarks,
         dismissed_models: Array.isArray(bundle.dismissed_models) && bundle.dismissed_models.length
@@ -3867,7 +3887,7 @@
       const pcRes = await callPcIfReachable("POST", `/api/printers/${encodeURIComponent(id)}/activate`, {}, { force: true });
       let bundleMerged = false;
       if (pcRes.ok && (flushedOk || !(store.pending_ops || []).length)) {
-        const bRes = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: true });
+        const bRes = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: true });
         if (bRes.ok) {
           try {
             mergeBundleIntoStore(JSON.parse(bRes.body || "{}"), { fromPc: true });
@@ -4408,7 +4428,8 @@
         pcExtrasState.autoOffArmed = true;
         updateAutoOffToggleUi();
       }
-      const guardOn = store.ai_guard?.enabled !== false && String(store.settings?.ai_guard_enabled ?? "1") !== "0";
+      const _aiGuardSettingOn = (val) => val !== false && !["0", "false"].includes(String(val ?? "1").toLowerCase());
+      const guardOn = store.ai_guard?.enabled !== false && _aiGuardSettingOn(store.settings?.ai_guard_enabled);
       const apOn = Boolean(store.settings?.ai_guard_auto_pause);
       const bGuard = document.getElementById("btn-mob-ai-toggle");
       if (bGuard) {
@@ -4426,7 +4447,7 @@
       const pl = isMobPl();
       if (!store.settings) store.settings = {};
       const cur = key === "ai_guard_enabled"
-        ? (store.ai_guard?.enabled !== false && String(store.settings.ai_guard_enabled ?? "1") !== "0")
+        ? (store.ai_guard?.enabled !== false && store.settings.ai_guard_enabled !== false && !["0", "false"].includes(String(store.settings.ai_guard_enabled ?? "1").toLowerCase()))
         : Boolean(store.settings[key]);
       const next = !cur;
       const r = await callPcIfReachable("PATCH", "/api/settings", { [key]: next }, { force: true });
@@ -4953,6 +4974,149 @@
             ["Camera Views / Zoom", "Ctrl+1..6 / Z", "Instant orthogonal views and zoom to selected part."],
             ["Pause / Color Change", "Right-click Preview slider", "Layer color swaps or pauses for embedded magnets/nuts."],
           ]
+        },
+        {
+          id: "presets_recipes",
+          cat: pl ? "🎯 Przepisy" : "🎯 Recipes",
+          title: pl ? "🎯 Gotowe przepisy ustawień Bambu Studio (Cel → Parametry)" : "🎯 Ready-to-Use Bambu Studio Recipes (Goal → Exact Settings)",
+          items: pl ? [
+            ["Figurka / detal (0.4 mm)", "0.08–0.12 mm • Arachne • Outer/Inner", "3 walls, 15% Gyroid — cienkie rysy i czysta zewnętrzna ścianka."],
+            ["Figurka ultra (0.2 mm)", "0.06–0.08 mm • Outer 40–60 mm/s", "Tree Slim + Brim 5 mm — jakość blisko żywicy bez jej zapachu!"],
+            ["Część techniczna / mocna", "0.20 mm • 5–6 walls • 30% Gyroid", "Wytrzymałość dają ściany (walls), NIE 100% wypełnienia."],
+            ["Szybki prototyp", "0.28 mm • 2 walls • 10% Lightning", "Line width 0.45–0.50 mm — ~2× szybciej i oszczędnie pod testy pasowania."],
+            ["Wielokolor AMS (Eko)", "Flush mult. 0.65 + Flush into infill", "Klony (Ctrl+K) 4–8× na jednym stole + Long retraction when cut (40–75% mniej poopu!)."],
+            ["Wodoszczelny wazon", "0.16 mm • 4 walls • Flow +3%", "Szersza linia (0.55 mm) + Scarf seam zamykają mikropory między warstwami."],
+            ["Podpory PLA + PETG", "Interface = PETG • Top Z = 0.0 mm", "Flush 800 mm³! Spód nad podporą jest gładki jak ze stołu i odpada bez śladu."],
+            ["Druk nocny cichy", "Silent (50%) • Aux 0% • Accel 2500", "Eliminuje gwizd wentylatorów i wibracje (<45 dB) bez utraty jakości."],
+            ["TPU 95A (bez AMS)", "External • Max Vol. 3.5 mm³/s", "Retraction 0.4 mm + Avoid crossing wall ON — zero zacięć i nitek."],
+            ["HueForge / Litofan", "0.08 mm • 100% Rectilinear", "Classic wall + Color change po warstwie daje równą przepuszczalność światła."],
+          ] : [
+            ["Miniature (0.4 mm)", "0.08–0.12 mm • Arachne • Outer/Inner", "3 walls, 15% Gyroid — crisp fine detail and clean outer finish."],
+            ["Ultra-detail (0.2 mm)", "0.06–0.08 mm • Outer 40–60 mm/s", "Tree Slim + 5 mm Brim — near-resin detail with zero fumes."],
+            ["Strong functional part", "0.20 mm • 5–6 walls • 30% Gyroid", "Real strength comes from wall loops, NOT 100% infill."],
+            ["Fast fit-test draft", "0.28 mm • 2 walls • 10% Lightning", "0.45–0.50 mm line width — ~2x faster with minimal filament."],
+            ["AMS Multicolor (Eco)", "Flush mult. 0.65 + Flush into infill", "Clone 4–8x on one plate + Long retraction when cut (40–75% less waste!)."],
+            ["Watertight planter", "0.16 mm • 4 walls • Flow +3%", "Wider extrusion (0.55 mm) + Scarf seam seals interlayer pinholes."],
+            ["PLA + PETG supports", "Interface = PETG • Top Z = 0.0 mm", "Flush 800 mm³! Undersides peel off glass-smooth with zero scarring."],
+            ["Quiet night print", "Silent (50%) • Aux 0% • Accel 2500", "Eliminates fan whine and vibration rumble (<45 dB)."],
+            ["TPU 95A (no AMS)", "External • Max Vol. 3.5 mm³/s", "0.4 mm retraction + Avoid crossing wall ON — zero jams or wisps."],
+            ["HueForge / Lithophane", "0.08 mm • 100% Rectilinear", "Classic wall + layer color swaps keep light transmission consistent."],
+          ],
+          tip: pl
+            ? "Zapisz ulubione przepisy jako własne Process Presets w Bambu Studio (np. '0.20 Strong 5W'), żeby nie przeklikiwać parametrów co wydruk!"
+            : "Save favorite recipes as custom Process Presets in Bambu Studio (e.g. '0.20 Strong 5W') for 1-click reuse!"
+        },
+        {
+          id: "nozzles",
+          cat: pl ? "🔩 Dysze" : "🔩 Nozzles",
+          title: pl ? "🔩 Poradnik dysz Bambu (0.2 / 0.4 / 0.6 / 0.8 mm i Hardened Steel)" : "🔩 Bambu Nozzle Guide (0.2 / 0.4 / 0.6 / 0.8 mm & Hardened Steel)",
+          items: pl ? [
+            ["0.2 mm Stainless", "0.06–0.14 mm / linia 0.22 mm", "Figurki, mikro-napisy <3 mm, biżuteria. ZAKAZ dla CF/GF/Wood/Sparkle (zator!)."],
+            ["0.4 mm Std / Hardened", "0.08–0.28 mm / linia 0.42 mm", "Standard do 90% wydruków. Wersja Hardened wymagana do Glow/CF/GF/Wood."],
+            ["0.6 mm Hardened", "0.18–0.42 mm / linia 0.62–0.65 mm", "Szybkie pudła, Gridfinity, PLA-CF/PETG-CF/PA-CF — 35–45% krótszy czas!"],
+            ["0.8 mm Hardened", "0.24–0.56 mm / linia 0.82–0.85 mm", "Grube wazony (Vase mode) i wielkie obudowy — pilnuj Max Volumetric Flow."],
+            ["Quick-Swap A1 / Mini", "Klips bez narzędzi (<30 s)", "Zawsze na ZIMNEJ dyszy (<50°C)! Zaktualizuj rozmiar na drukarce i w Studio."],
+            ["Ścierne (CF/GF/Glow)", "Hardened Nozzle + Gear", "Zwykła stal/mosiądz rozwierca się już po 1–2 szpulach Glow lub Carbon Fiber."],
+          ] : [
+            ["0.2 mm Stainless", "0.06–0.14 mm / 0.22 mm line", "Miniatures, tiny text <3 mm, jewelry. NEVER use with CF/GF/Wood/Sparkle!"],
+            ["0.4 mm Std / Hardened", "0.08–0.28 mm / 0.42 mm line", "All-rounder for 90% of jobs. Hardened Steel needed for Glow/CF/GF/Wood."],
+            ["0.6 mm Hardened", "0.18–0.42 mm / 0.62–0.65 mm line", "Fast Gridfinity, boxes, PLA-CF/PETG-CF/PA-CF — 35–45% faster!"],
+            ["0.8 mm Hardened", "0.24–0.56 mm / 0.82–0.85 mm line", "Thick Vase Mode planters & large shells — watch Max Volumetric Flow."],
+            ["A1 / Mini Quick-Swap", "Tool-free clip (<30 s)", "Always swap COLD (<50C)! Update nozzle diameter on printer & in Studio."],
+            ["Abrasive (CF/GF/Glow)", "Hardened Nozzle + Gears", "Standard stainless/brass wears out after just 1–2 spools of Glow or CF."],
+          ],
+          tip: pl
+            ? "Na dyszy 0.4 mm możesz ustawić Line Width 0.50–0.60 mm (warstwa 0.20 mm) — mocniejsze ścianki bez wymiany dyszy!"
+            : "On a 0.4 mm nozzle you can raise Line Width to 0.50–0.60 mm (0.20 mm layer) for thicker walls without swapping nozzles!"
+        },
+        {
+          id: "filaments_pro",
+          cat: pl ? "🧪 Filamenty Pro" : "🧪 Filaments Pro",
+          title: pl ? "🧪 Poradnik filamentów (Temperatury, Max Flow, Chłodzenie, Suszenie)" : "🧪 Filament Settings Handbook (Temps, Max Flow, Cooling, Drying)",
+          items: pl ? [
+            ["PLA Basic / PLA+", "210–220°C / stół 55–65°C / 21 mm³/s", "Fan 100%, Aux 0–40%, drzwi OTWARTE w P1S/X1C. Susz: 50°C / 6–8h."],
+            ["PLA Matte (Ash Gray)", "215–225°C / stół 55–65°C / 18–20 mm³/s", "Genialnie ukrywa warstwy! Dodaj +1 ścianę dla wytrzymałości. Susz: 50°C / 8h."],
+            ["PLA Silk", "220–230°C / stół 60°C / 10–12 mm³/s", "Outer wall 40–60 mm/s daje lustrzany połysk (zbyt szybko = mat!)."],
+            ["PETG HF", "235–245°C / stół 70°C / 21 mm³/s", "Zawsze wysusz (65°C / 8h)! Fan 20–50%, Aux 0%. Na Smooth PEI użyj kleju."],
+            ["PETG Basic", "245–255°C / stół 70–80°C / 12–15 mm³/s", "Higroskopijny — susz 65°C / 8h. Do przezroczystych: wolno + Fan 15%."],
+            ["TPU 95A / HF", "225–235°C / stół 35–45°C / 3.5–8 mm³/s", "Z szpuli zewnętrznej (NIE do AMS!). Susz 65–70°C / 8h. Klej na gładkim PEI."],
+            ["ASA / ABS", "260–275°C / stół 95–105°C / 16–20 mm³/s", "Tylko zamknięta komora (P1S/X1C/H2D), grzej stół 15 min, wentylacja, Aux 0%."],
+            ["PLA-CF / PETG-CF", "220–255°C / stół 60–75°C / 12–18 mm³/s", "Hardened nozzle (0.4/0.6 mm)! Susz przed drukiem — sztywne, matowe wykończenie."],
+            ["PA6-CF / PAHT-CF", "280–300°C / stół 100°C / 10–14 mm³/s", "Susz 80°C / 8–12h i drukuj prosto z suszarki! Komora zamknięta, klej w sztyfcie."],
+          ] : [
+            ["PLA Basic / PLA+", "210–220C / bed 55–65C / 21 mm³/s", "Fan 100%, Aux 0–40%, open door/top on P1S/X1C. Dry: 50C / 6–8h."],
+            ["PLA Matte (Ash Gray)", "215–225C / bed 55–65C / 18–20 mm³/s", "Hides layer lines superbly! Add +1 wall for strength. Dry: 50C / 8h."],
+            ["PLA Silk", "220–230C / bed 60C / 10–12 mm³/s", "Outer wall 40–60 mm/s for mirror shine (too fast turns dull!)."],
+            ["PETG HF", "235–245C / bed 70C / 21 mm³/s", "Always dry first (65C / 8h)! Fan 20–50%, Aux 0%. Glue on Smooth PEI."],
+            ["PETG Basic", "245–255C / bed 70–80C / 12–15 mm³/s", "Hygroscopic — dry 65C / 8h. For clear glass look: slow + Fan 15%."],
+            ["TPU 95A / HF", "225–235C / bed 35–45C / 3.5–8 mm³/s", "External spool only (NO AMS!). Dry 65–70C / 8h. Glue on smooth PEI."],
+            ["ASA / ABS", "260–275C / bed 95–105C / 16–20 mm³/s", "Enclosed printer only (P1S/X1C/H2D), 15 min bed heat-soak, vent fumes, Aux 0%."],
+            ["PLA-CF / PETG-CF", "220–255C / bed 60–75C / 12–18 mm³/s", "Hardened nozzle (0.4/0.6 mm)! Dry first — stiff, premium matte finish."],
+            ["PA6-CF / PAHT-CF", "280–300C / bed 100C / 10–14 mm³/s", "Dry 80C / 8–12h & print from drybox! Enclosed chamber, glue stick."],
+          ]
+        },
+        {
+          id: "printers_bambu",
+          cat: pl ? "🖨️ Modele Bambu" : "🖨️ Bambu Models",
+          title: pl ? "🖨️ Triki pod model Bambu (A1 / A1 Mini / P1S / X1C / H2D)" : "🖨️ Model-Specific Bambu Tips (A1 / A1 Mini / P1S / X1C / H2D)",
+          items: pl ? [
+            ["A1 / A1 Mini", "Wysokie detale WZDŁUŻ osi Y", "Ruch stołu przód-tył kołysze wąskie modele bokiem — obrót o 90° + Z-hop 0.4 mm ratuje wydruk!"],
+            ["AMS Lite (otwarty)", "Chroń PETG/TPU przed wilgocią", "Nie zostawiaj tygodniami na otwartym AMS Lite — użyj obudowy z silikagelem lub worka."],
+            ["P1S / X1C (komora)", "PLA = otwarte drzwi / góra", "Komora >38°C miękczy PLA i zatyka ekstruder (heat creep). Zamykaj dla ABS/ASA/PA."],
+            ["X1C / H2D LiDAR", "Zapisuj K-Factor w szpuli", "Na czarnej Textured PEI LiDAR bywa mniej dokładny — zapisany K-Factor w SpoolPilot działa zawsze."],
+            ["AMS / AMS 2 Pro", "Silikagel <20% RH", "Szczelny AMS z świeżym silikagelem wydłuża suchość filamentów 3–6×."],
+            ["Serwis okresowy", "Smarowanie co ~100–200h", "Prowadnice X/Y (olej), śruby Z (smar) i mycie PEI płynem — SpoolPilot pilnuje motogodzin!"],
+          ] : [
+            ["A1 / A1 Mini", "Orient tall parts ALONG Y-axis", "Bed motion rocks thin sideways parts — rotate 90 deg + 0.4 mm Z-hop for rock-solid tall prints."],
+            ["AMS Lite (open)", "Shield PETG/TPU from humidity", "Don't leave hygroscopic rolls open for weeks — use dry enclosures or vacuum bags."],
+            ["P1S / X1C (enclosed)", "PLA = crack door / top glass", "Chamber >38C causes PLA heat-creep clogs. Keep closed for ABS/ASA/PA."],
+            ["X1C / H2D LiDAR", "Save K-Factor per spool", "LiDAR struggles on dark Textured PEI — saved K-Factors in SpoolPilot are faster & consistent."],
+            ["AMS / AMS 2 Pro", "Desiccant <20% RH", "Sealed AMS with fresh silica gel keeps spools dry 3–6x longer."],
+            ["Periodic Service", "Lube every ~100–200h", "X/Y rails (oil), Z leadscrews (grease) & dish-soap PEI — SpoolPilot tracks hours automatically!"],
+          ]
+        },
+        {
+          id: "seams_surface",
+          cat: pl ? "✨ Powierzchnia" : "✨ Surface",
+          title: pl ? "✨ Idealna powierzchnia: Scarf Seam, Ironing, Fuzzy Skin i góra" : "✨ Surface Perfection: Scarf Seam, Ironing, Fuzzy Skin & Top Finish",
+          items: pl ? [
+            ["Scarf Joint Seam", "Length 15–20 mm • Steps 10", "Contour and hole — niemal całkowicie kasuje pionowy szew na cylindrach i wazonach!"],
+            ["Ironing (Prasowanie)", "Flow 22–28% • Speed 40–60 • 0.10 mm", "Górne płaszczyzny gładkie jak z wtryskarki — idealne pod tabliczki i wieczka."],
+            ["Top Surface Pattern", "Monotonic Line / Hilbert Curve", "Monotonic usuwa smugi; Hilbert Curve tworzy luksusową jednolitą teksturę."],
+            ["Fuzzy Skin", "Contour • Point 0.3 • Thick 0.15–0.25", "Ukrywa 100% linii warstw i szwów! Świetny chwyt na rączkach i obudowach."],
+            ["Variable Layer Height", "Adaptive (0.50) + Smooth (2×)", "Drobne 0.08 mm tylko na kopułach, szybkie 0.20 mm na pionowych ściankach."],
+            ["Avoid Crossing Wall", "WŁĄCZONE (Detour 300 mm)", "Dysza nie wyjeżdża poza ścianki — koniec z nitkami na PETG, TPU i Silk!"],
+          ] : [
+            ["Scarf Joint Seam", "Length 15–20 mm • Steps 10", "Contour and hole — almost erases vertical seams on cylinders and vases!"],
+            ["Ironing (Top)", "Flow 22–28% • Speed 40–60 • 0.10 mm", "Makes flat tops look injection-molded — amazing for signs and lids."],
+            ["Top Surface Pattern", "Monotonic Line / Hilbert Curve", "Monotonic removes shading bands; Hilbert Curve creates a luxury matte texture."],
+            ["Fuzzy Skin", "Contour • Point 0.3 • Thick 0.15–0.25", "Hides 100% of layer lines and seams! Great grip for handles and cases."],
+            ["Variable Layer Height", "Adaptive (0.50) + Smooth (2x)", "Fine 0.08 mm only on curved domes while keeping vertical walls fast."],
+            ["Avoid Crossing Wall", "ON (Detour 300 mm)", "Keeps travel moves inside the part — dramatically cuts stringing on PETG/TPU/Silk."],
+          ]
+        },
+        {
+          id: "bambu_workflow",
+          cat: pl ? "🚀 Workflow Pro" : "🚀 Pro Workflow",
+          title: pl ? "🚀 Bambu Studio Pro: Print by Object, Płyty, Tekst & .3mf" : "🚀 Bambu Studio Pro: Print by Object, Plates, Text & .3mf",
+          items: pl ? [
+            ["Print by Object", "Others → Special mode → By object", "Drukuje każdy obiekt do końca po kolei — ZERO nitkowania i kolory bez zmian AMS!"],
+            ["Per-Object Settings", "Process → przełącz Global na Objects", "Inne ściany, infill lub podpory dla każdego obiektu na jednej płycie."],
+            ["Wiele płyt w .3mf", "Ikona '+' (Add Plate) w Prepare", "Cały wieloczęściowy projekt w jednym pliku .3mf z osobnymi stołami."],
+            ["Tekst / SVG na modelu", "Ikona 'T' lub PPM → Add Part → SVG", "Wytłocz imię/logo (+0.6 mm) albo wgłęb (-0.6 mm) i pokoloruj w AMS!"],
+            ["Negative Part (otwór)", "PPM → Add Negative Part (Cylinder/Cube)", "Wytnij otwór na śrubę, kabel lub magnes w STL bez otwierania CAD-a!"],
+            ["Diagnostyka Preview", "Color Scheme → Speed / Flow / Layer Time", "W 5 s wykryjesz pasy zmiany połysku (Speed) i wąskie gardła flow przed startem."],
+          ] : [
+            ["Print by Object", "Others → Special mode → By object", "Finishes each object before starting the next — ZERO stringing and 1 swap/part!"],
+            ["Per-Object Settings", "Process → switch Global to Objects", "Override walls, infill, or supports per part on the exact same plate."],
+            ["Multi-Plate .3mf", "'+' (Add Plate) in Prepare toolbar", "Keep an entire multi-part assembly neatly organized in one .3mf file."],
+            ["Text / SVG Tool", "'T' icon or Right-click → Add Part → SVG", "Emboss (+0.6 mm) or deboss (-0.6 mm) custom text/logos and color with AMS!"],
+            ["Negative Part (Cut)", "Right-click → Add Negative Part", "Punch screw holes, cable slots, or magnet pockets into any STL without CAD!"],
+            ["Preview Diagnostics", "Color Scheme → Speed / Flow / Layer Time", "Spot gloss bands (Speed) and flow bottlenecks in 5 seconds before printing."],
+          ],
+          tip: pl
+            ? "Zawsze zapisuj projekty jako .3mf (Save Project), nie .stl — .3mf zachowuje kolory AMS, modyfikatory i ustawienia, a SpoolPilot czyta z niego dokładne gramy!"
+            : "Always save as .3mf (Save Project) instead of .stl — .3mf keeps AMS colors, modifiers & settings, and SpoolPilot reads exact grams from it!"
         }
       ];
     }
@@ -4971,7 +5135,7 @@
       const sub = document.getElementById("mob-guides-sub");
       const srch = document.getElementById("mob-cs-search");
       if (hdr) hdr.textContent = pl ? "📘 Wskazówki Bambu 3D (Bambu Studio / OrcaSlicer)" : "📘 Bambu 3D Tips (Bambu Studio / OrcaSlicer)";
-      if (sub) sub.textContent = pl ? "100% offline • 15 kategorii: warstwy, ściany, infill, podpory, AMS, PEI, prędkość, kalibracja i diagnostyka" : "100% offline • 15 categories: layers, walls, infill, supports, AMS, PEI, speed, calibration & fixes";
+      if (sub) sub.textContent = pl ? "100% offline • 21 kategorii: przepisy ustawień, dysze, filamenty, modele Bambu, powierzchnia, warstwy, AMS, kalibracja i diagnostyka" : "100% offline • 21 categories: recipes, nozzles, filaments, Bambu models, surface, layers, AMS, calibration & fixes";
       if (srch) srch.placeholder = pl ? "Szukaj, np. Gyroid, Purge, Scarf, 0.42..." : "Search, e.g. Gyroid, Purge, Scarf, 0.42...";
 
       const sheets = getMobCheatSheetsData(pl);
@@ -5155,7 +5319,7 @@
         return;
       }
       const flushedOk = await flushPendingOpsToPc(true);
-      const r = await callPcIfReachable("GET", "/api/mobile/bundle", null, { force: true });
+      const r = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: true });
       if (r && r.ok && r.body) {
         try {
           const b = JSON.parse(r.body);
@@ -5407,8 +5571,16 @@
     }
 
     async function launchQueueItemMobile(idx) {
-      const q = (store.queue || [])[idx];
+      let q = (store.queue || [])[idx];
       if (!q) return;
+      if (Number(q.id) < 0) {
+        await flushPendingOpsToPc(true);
+        q = (store.queue || [])[idx] || q;
+        if (Number(q.id) < 0) {
+          alert(isMobPl() ? "Uruchomienie Slicera wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Launching Slicer requires connection to your home PC (Wi-Fi or Tailscale).");
+          return;
+        }
+      }
       const r = await callPcIfReachable("POST", `/api/queue/${encodeURIComponent(q.id)}/launch`, {}, { force: true });
       if (r.ok) {
         q.status = "done";
@@ -5709,16 +5881,25 @@
     function getAmsUnitTelemetryBadge(amsId, unitTypeHint) {
       const uLive = live.amsUnits && live.amsUnits[String(amsId)];
       const uStore = Array.isArray(store.ams_units) ? store.ams_units.find(u => Number(u.id ?? u.ams_id) === Number(amsId)) : null;
-      const src = uLive || uStore;
+      const uSlot = (getEffectiveSlots() || []).find(s => Number(s.ams_id) === Number(amsId) && s.unit_telemetry && typeof s.unit_telemetry === "object")?.unit_telemetry || null;
+      const src = uLive || uStore || uSlot;
       const pType = String(unitTypeHint || store.printer?.ams_type || getActivePrinterSpec().def_ams || "ams_lite").toLowerCase();
       const maxDryC = (amsId >= 128 || pType === "ams_ht") ? 85 : (pType === "ams_2_pro" ? 65 : 0);
+      const isOpenLite = pType === "ams_lite" && Number(amsId) < 128;
 
       const parts = [];
       if (src) {
-        if (src.humidityPct !== undefined && src.humidityPct !== null && src.humidityPct > 0) parts.push(`💧 ${Math.round(src.humidityPct)}% RH`);
-        else if (src.humidityIdx !== undefined && src.humidityIdx !== null && src.humidityIdx > 0) parts.push(`💧 Idx ${src.humidityIdx}/5`);
-        if (src.temp !== undefined && src.temp !== null && Number.isFinite(Number(src.temp)) && Number(src.temp) > 0) parts.push(`🌡️ ${Number(src.temp).toFixed(1)}°C`);
-        if (Number(src.dryTime || 0) > 0) parts.push(`🔥 ${src.dryTempTarget || maxDryC || 65}°C (${Math.round(src.dryTime)}m)`);
+        const humPct = src.humidityPct ?? src.humidity_pct;
+        const humIdx = src.humidityIdx ?? src.humidity_idx;
+        const tempVal = src.temp ?? src.temp_c;
+        const dryMin = Number(src.dryTime ?? src.dry_time_min ?? 0);
+        const dryTemp = src.dryTempTarget ?? src.dry_temp_c ?? maxDryC ?? 65;
+        if (!isOpenLite) {
+          if (humPct !== undefined && humPct !== null && Number(humPct) > 0) parts.push(`💧 ${Math.round(Number(humPct))}% RH`);
+          else if (humIdx !== undefined && humIdx !== null && Number(humIdx) > 0) parts.push(`💧 Idx ${humIdx}/5`);
+        }
+        if (tempVal !== undefined && tempVal !== null && Number.isFinite(Number(tempVal)) && Number(tempVal) > 0) parts.push(`🌡️ ${Number(tempVal).toFixed(1)}°C`);
+        if (dryMin > 0) parts.push(`🔥 ${dryTemp}°C (${Math.round(dryMin)}m)`);
         else if (maxDryC > 0) parts.push(`🔥 max ${maxDryC}°C`);
       } else if (maxDryC > 0) parts.push(`🔥 ${maxDryC}°C`);
       return parts.join(" • ");
@@ -5762,7 +5943,8 @@
         const optsHtml = `<option value="">${pl ? "— Wybierz zamontowaną szpulę —" : "— Select mounted spool —"}</option>` +
           activeSpools.map(s => {
             const rem = Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0));
-            return `<option value="${s.id}" ${Number(s.id) === mountedId ? "selected" : ""}>#${s.id} ${escM(s.brand)} ${escM(s.material)} — ${escM(s.color_name)} (${rem.toFixed(0)}g)</option>`;
+            const matSub = [s.material, s.subtype].filter(Boolean).join(" ");
+            return `<option value="${s.id}" ${Number(s.id) === mountedId ? "selected" : ""}>#${s.id} ${escM(s.brand)} ${escM(matSub)} — ${escM(s.color_name)} (${rem.toFixed(0)}g)</option>`;
           }).join("");
         let mountedCard = "";
         if (mountedSpool) {
@@ -5795,7 +5977,7 @@
         const aId = Number(sl.ams_id);
         const key = (aId === 254 || aId === 255) ? "ext" : String(aId);
         if (!byUnit.has(key)) {
-          const g = { key, amsId: aId, unitType: sl.unit_type || store.printer?.ams_type, slots: [] };
+          const g = { key, amsId: aId, unitType: sl.ams_type || sl.unit_type || store.printer?.ams_type, slots: [] };
           byUnit.set(key, g);
           groups.push(g);
         }
@@ -6386,16 +6568,196 @@
       b.classList.toggle("hidden", tot <= 0);
     }
 
+    function formatMobSpoolFilamentLabel(sp) {
+      if (!sp) return "";
+      const mat = String(sp.material || "").trim();
+      let sub = String(sp.subtype || "").trim();
+      let col = String(sp.color_name || "").trim();
+      if (mat && sub) {
+        const subLow = sub.toLowerCase();
+        const matLow = mat.toLowerCase();
+        if (subLow === matLow || matLow.endsWith(" " + subLow)) sub = "";
+        else if (subLow.startsWith(matLow + " ")) sub = sub.slice(mat.length).trim();
+      }
+      const prefix = [mat, sub].filter(Boolean).join(" ").trim();
+      if (col) {
+        const colLow = col.toLowerCase();
+        if (prefix && (colLow === prefix.toLowerCase() || colLow.startsWith(prefix.toLowerCase() + " "))) return col;
+        if (sub && (colLow === sub.toLowerCase() || colLow.startsWith(sub.toLowerCase() + " "))) {
+          col = col.slice(sub.length).trim();
+        }
+      }
+      return [mat, sub, col].filter(Boolean).join(" ").trim();
+    }
+
+    function formatMobBreakdownFilamentLabel(sb, p) {
+      if (!sb) return String(p?.filament_type || "").trim();
+      if (sb.spool_id !== undefined && sb.spool_id !== null) {
+        const sp = (store.spools || []).find(s => Number(s.id) === Number(sb.spool_id));
+        if (sp) {
+          const lbl = formatMobSpoolFilamentLabel(sp);
+          if (lbl) return lbl;
+        }
+      }
+      const direct = String(sb.filament_label || "").trim();
+      if (direct) return direct;
+      const partsLbl = formatMobSpoolFilamentLabel({
+        material: sb.material || sb.filament_type || p?.filament_type || "",
+        subtype: sb.subtype || "",
+        color_name: sb.color_name || ""
+      });
+      if (partsLbl && (sb.subtype || sb.color_name)) return partsLbl;
+      const rawNm = String(sb.spool_name || "").trim();
+      if (rawNm && !/^(?:Nieprzypisana szpula|Unassigned spool|Bambu Cloud Archive)$/i.test(rawNm)) {
+        return rawNm.replace(/^(?:Bambu Lab|Bambu)\s+/i, "").trim() || rawNm;
+      }
+      return String(sb.filament_type || p?.filament_type || "").trim();
+    }
+
+    function updateMobDryingSubBadge() {
+      const b = document.getElementById("mob-dry-sub-cnt");
+      if (!b) return;
+      const cnt = Array.isArray(store.drying_logs) ? store.drying_logs.length : 0;
+      b.textContent = String(cnt);
+      b.classList.toggle("hidden", cnt <= 0);
+    }
+
     function setMobSpoolsSub(sub) {
-      const target = sub === "shop" ? "shop" : "inv";
+      const target = sub === "shop" ? "shop" : sub === "dry" ? "dry" : "inv";
       document.querySelectorAll("#mob-spools-subtabs [data-mspool-sub]").forEach(b => {
         b.classList.toggle("act", b.getAttribute("data-mspool-sub") === target);
       });
       document.getElementById("mob-spools-inv-pane")?.classList.toggle("hidden", target !== "inv");
       document.getElementById("mob-spools-shop-pane")?.classList.toggle("hidden", target !== "shop");
+      document.getElementById("mob-spools-dry-pane")?.classList.toggle("hidden", target !== "dry");
       if (target === "shop") {
         mobShopRefresh(true);
+      } else if (target === "dry") {
+        renderMobDryingHistory();
+        refreshMobDryingHistory(true);
       }
+    }
+
+    async function refreshMobDryingHistory(force) {
+      try {
+        const r = await callPcIfReachable("GET", "/api/drying-logs?limit=150", null, { force: Boolean(force) });
+        if (r && r.ok && r.body) {
+          const d = JSON.parse(r.body);
+          if (Array.isArray(d.items)) {
+            store.drying_logs = d.items;
+            persist();
+          }
+        }
+      } catch (_) {}
+      renderMobDryingHistory();
+      if (activeSpoolModalId) renderSpoolModalDryingLogs(activeSpoolModalId);
+    }
+
+    function renderMobDryingHistory() {
+      updateMobDryingSubBadge();
+      const box = document.getElementById("mob-dry-hist-list");
+      if (!box) return;
+      const pl = isMobPl();
+      const titleEl = document.getElementById("mob-dry-hist-title");
+      const subEl = document.getElementById("mob-dry-hist-sub");
+      const sel = document.getElementById("mob-dry-spool-filter");
+      if (titleEl) titleEl.textContent = pl ? "🔥 Historia suszenia filamentów" : "🔥 Filament Drying History";
+      const curFilter = sel ? sel.value : "";
+      if (sel) {
+        const spools = (store.spools || []).slice().sort((a, b) => Number(a.id) - Number(b.id));
+        sel.innerHTML = `<option value="">${pl ? "Wszystkie szpule" : "All spools"}</option>` +
+          spools.map(s => `<option value="${Number(s.id)}" ${String(s.id) === String(curFilter) ? "selected" : ""}>#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))}</option>`).join("");
+      }
+      const allLogs = Array.isArray(store.drying_logs) ? store.drying_logs : [];
+      const list = curFilter ? allLogs.filter(x => String(x.spool_id) === String(curFilter)) : allLogs;
+      const totHrs = list.reduce((a, x) => a + Number(x.duration_hours || 0), 0);
+      if (subEl) {
+        subEl.textContent = pl
+          ? `Sesje: ${list.length} • Łącznie: ${totHrs.toFixed(1)} h (kliknij 🗑️ aby usunąć)`
+          : `Sessions: ${list.length} • Total: ${totHrs.toFixed(1)} h (tap 🗑️ to delete)`;
+      }
+      if (!list.length) {
+        box.innerHTML = `<div class="empty-mob-box"><div style="font-size:1.25rem">🔥</div><strong>${pl ? "Brak historii suszenia" : "No drying history yet"}</strong><div class="muted" style="margin-top:4px">${pl ? "Zapisz suszenie lub uruchom suszarkę na karcie szpuli — każdy wpis pojawi się tutaj." : "Log drying or start a dryer timer on any spool card — every session appears here."}</div></div>`;
+        return;
+      }
+      box.innerHTML = list.map(l => {
+        const sp = (store.spools || []).find(s => Number(s.id) === Number(l.spool_id));
+        const lbl = sp ? formatMobSpoolFilamentLabel(sp) : (l.filament_label || `${l.material || "PLA"} ${l.subtype || ""} ${l.color_name || ""}`.replace(/\s+/g, " ").trim() || `#${l.spool_id}`);
+        const hx = (sp && (sp.color_hex || sp.hex)) || l.hex || "#64748b";
+        return `<div class="spool" style="padding:8px 10px">
+          <div class="ring" style="width:26px;height:26px;${spoolRingStyle(hx)}"></div>
+          <div style="flex:1;min-width:0">
+            <strong style="font-size:0.8rem">#${Number(l.spool_id)} ${escM(lbl)}</strong>
+            <div class="muted" style="font-size:0.72rem"><strong>${Number(l.duration_hours || 0).toFixed(1)}h</strong>${l.temp_c ? ` @ ${Number(l.temp_c)}°C` : ""} • ${escM(String(l.dried_at || "").slice(0, 16))}${l.notes ? ` • ${escM(l.notes)}` : ""}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-d" style="flex-shrink:0" onclick="deleteMobDryingLog(${Number(l.id)}, ${Number(l.spool_id)})" title="${pl ? "Usuń" : "Delete"}">🗑️</button>
+        </div>`;
+      }).join("");
+    }
+
+    function renderSpoolModalDryingLogs(spoolId) {
+      const box = document.getElementById("sm-dry-logs-list");
+      const hdr = document.getElementById("sm-dry-logs-hdr");
+      if (!box) return;
+      const pl = isMobPl();
+      if (hdr) hdr.textContent = pl ? "🔥 Historia suszenia tej szpuli" : "🔥 Drying history of this spool";
+      const list = (Array.isArray(store.drying_logs) ? store.drying_logs : []).filter(x => Number(x.spool_id) === Number(spoolId)).slice(0, 12);
+      if (!list.length) {
+        box.innerHTML = `<div class="muted" style="font-size:0.72rem">${pl ? "Brak zapisanych sesji suszenia." : "No drying sessions recorded yet."}</div>`;
+        return;
+      }
+      box.innerHTML = list.map(l => `
+        <div class="row" style="padding:5px 0;border-bottom:1px solid var(--border);gap:6px">
+          <div style="min-width:0;flex:1;font-size:0.74rem">
+            <strong>${Number(l.duration_hours || 0).toFixed(1)}h${l.temp_c ? ` @ ${Number(l.temp_c)}°C` : ""}</strong>
+            <span class="muted"> • ${escM(String(l.dried_at || "").slice(0, 16))}${l.notes ? ` • ${escM(l.notes)}` : ""}</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-d" style="min-height:28px;padding:3px 7px;flex-shrink:0" onclick="deleteMobDryingLog(${Number(l.id)}, ${Number(spoolId)})">🗑️</button>
+        </div>`).join("");
+    }
+
+    async function deleteMobDryingLog(logId, spoolId) {
+      const numId = Number(logId);
+      const spId = Number(spoolId);
+      if (!Array.isArray(store.drying_logs)) store.drying_logs = [];
+      store.drying_logs = store.drying_logs.filter(x => Number(x.id) !== numId);
+      // Recalculate local spool last_dried_at from remaining logs
+      const sp = (store.spools || []).find(s => Number(s.id) === spId);
+      if (sp) {
+        const remLogs = store.drying_logs.filter(x => Number(x.spool_id) === spId);
+        const latest = remLogs[0] || null;
+        sp.last_dried_at = latest ? latest.dried_at : null;
+        sp.last_dried_hours = latest ? latest.duration_hours : null;
+        if (sp.drying) {
+          sp.drying.last_dried_at = sp.last_dried_at;
+          if (!latest) {
+            sp.drying.status = null;
+            sp.drying.moisture_state = null;
+          }
+        }
+      }
+      persist();
+      if (numId > 0) {
+        await queueOrPushOp(
+          { kind: "delete_drying_log", drying_log_id: numId, spool_id: spId },
+          "DELETE",
+          `/api/drying-logs/${encodeURIComponent(numId)}`,
+          null
+        );
+      }
+      vibrateIfEnabled();
+      renderMobDryingHistory();
+      if (activeSpoolModalId && Number(activeSpoolModalId) === spId) {
+        renderSpoolModalDryingLogs(spId);
+        const dr = sp ? evalDrying(sp) : null;
+        const subEl = document.getElementById("sm-sub");
+        if (sp && dr && subEl) {
+          const rem = Math.max(0, (sp.remaining_g !== undefined && sp.remaining_g !== null) ? Number(sp.remaining_g) : (Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)));
+          subEl.textContent = `${tM("rem_lbl")}: ${rem.toFixed(1)} g • ${dr.lbl}`;
+        }
+      }
+      renderSpoolsInventory();
+      renderAmsSlotsSection();
     }
 
     function renderMobMyShopping() {
@@ -6625,7 +6987,7 @@
       document.getElementById("se-brand").value = brand;
       const matSel = document.getElementById("se-mat");
       if (matSel && [...matSel.options].some(o => o.value === baseMat)) matSel.value = baseMat;
-      if (sub) document.getElementById("se-subtype").value = sub;
+      document.getElementById("se-subtype").value = sub;
       document.getElementById("se-color-name").value = c.color_name || "";
       const hex = String(c.hex_color || "#00AE42").toUpperCase();
       document.getElementById("se-hex").value = hex;
@@ -6641,6 +7003,8 @@
       if (bName && bName !== "custom") document.getElementById("se-brand").value = bName === "Bambu Refill" ? "Bambu Lab" : bName;
       if (tareStr) document.getElementById("se-tare-w").value = Number(tareStr) || 200;
     }
+
+    let _mobSpoolEditOrig = null;
 
     function openSpoolEditorModal(spoolId) {
       closeSpoolSheet();
@@ -6673,10 +7037,11 @@
 
       const labelW = sp ? Number(sp.label_weight || 1000) : 1000;
       const remW = sp ? Math.max(0, sp.remaining_g !== undefined && sp.remaining_g !== null ? Number(sp.remaining_g) : (labelW - Number(sp.weight_used || 0))) : 1000;
+      _mobSpoolEditOrig = sp ? { id: Number(sp.id), labelW, remW: Number(remW.toFixed(1)) } : null;
       document.getElementById("se-label-w").value = labelW;
       document.getElementById("se-rem-w").value = Number(remW.toFixed(1));
       document.getElementById("se-tare-w").value = sp ? Number(sp.core_weight ?? 250) : 250;
-      document.getElementById("se-cost-kg").value = sp ? Number(sp.cost_per_kg || sp.effective_cost_per_kg || store.settings?.default_cost_per_kg || 65) : Number(store.settings?.default_cost_per_kg || 65);
+      document.getElementById("se-cost-kg").value = sp ? Number(sp.cost_per_kg ?? sp.effective_cost_per_kg ?? store.settings?.default_cost_per_kg ?? 65) : Number(store.settings?.default_cost_per_kg || 65);
       const fEl = document.getElementById("se-flow-ratio");
       const kEl = document.getElementById("se-pa-k");
       const nEl = document.getElementById("se-nozzle-temp");
@@ -6816,7 +7181,18 @@
               });
             }
           } else {
-            const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, data, { force: true });
+            const patchData = { ...data };
+            if (_mobSpoolEditOrig && Number(_mobSpoolEditOrig.id) === editNum) {
+              const curLabel = Number(data.label_weight || 0);
+              const curRem = Number(Number(data.remaining_g || 0).toFixed(1));
+              if (Math.abs(curLabel - Number(_mobSpoolEditOrig.labelW)) < 0.05 && Math.abs(curRem - Number(_mobSpoolEditOrig.remW)) < 0.05) {
+                delete patchData.label_weight;
+                delete patchData.weight_used;
+                delete patchData.remaining_g;
+                delete patchData.remaining_grams;
+              }
+            }
+            const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, patchData, { force: true });
             if (!pcUpd.ok) {
               if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
               store.pending_ops.push({
@@ -6824,13 +7200,13 @@
                 ts: new Date().toISOString(),
                 kind: "spool_update",
                 spool_id: editNum,
-                spool_data: data,
+                spool_data: patchData,
                 _method: "PATCH",
                 _path: `/api/spools/${encodeURIComponent(editId)}`,
-                _payload: data,
+                _payload: patchData,
                 _ts: Date.now()
               });
-              if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
+              if (idx >= 0 && patchData.weight_used !== undefined) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
             }
           }
           persist();
@@ -6958,7 +7334,8 @@
       const tareW = Number(sp.core_weight ?? 250);
       const rem = Math.max(0, (sp.remaining_g !== undefined && sp.remaining_g !== null) ? Number(sp.remaining_g) : (labelW - Number(sp.weight_used || 0)));
       document.getElementById("sm-ring").style.cssText = spoolRingStyle(sp.color_hex || sp.hex);
-      document.getElementById("sm-title").textContent = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} — ${sp.color_name || ""}`;
+      const filLblTitle = formatMobSpoolFilamentLabel(sp);
+      document.getElementById("sm-title").textContent = `#${sp.id} ${sp.brand ? sp.brand + " " : ""}${filLblTitle || sp.material || ""}`.trim();
       document.getElementById("sm-sub").textContent = `${tM("rem_lbl")}: ${rem.toFixed(1)} g • ${evalDrying(sp).lbl}`;
       document.getElementById("sm-nfc-wait").classList.add("hidden");
       document.getElementById("sm-qr-box").classList.add("hidden");
@@ -6973,7 +7350,7 @@
       if (refInp) refInp.checked = Boolean(sp.is_refill);
       updateLiveWeighNet();
 
-      // Populate drying inputs & active dryer bar
+      // Populate drying inputs, active dryer bar & per-spool drying history
       const dr = evalDrying(sp);
       const actBar = document.getElementById("sm-dryer-active-bar");
       if (actBar) {
@@ -6985,6 +7362,7 @@
       }
       document.getElementById("sm-dry-hrs").value = sp.drying?.recommended_hours || 8;
       document.getElementById("sm-dry-temp").value = sp.drying?.drying_target_temp || getRecommendedDryTemp(sp.material);
+      renderSpoolModalDryingLogs(sp.id);
 
       document.getElementById("sm-btn-nfc").onclick = () => {
         if (Number(sp.id) < 0) {
@@ -7078,14 +7456,31 @@
         sp.drying.drying_until = null;
         sp.drying.needs_drying = false;
       }
+      if (!Array.isArray(store.drying_logs)) store.drying_logs = [];
+      store.drying_logs.unshift({
+        id: _nextMobTempId(),
+        spool_id: Number(sp.id),
+        dried_at: nowIso,
+        duration_hours: hrs,
+        temp_c: temp,
+        notes: isMobPl() ? "Zapisano z telefonu" : "Logged from phone",
+        brand: sp.brand || "",
+        material: sp.material || "PLA",
+        subtype: sp.subtype || "",
+        color_name: sp.color_name || "",
+        filament_label: formatMobSpoolFilamentLabel(sp),
+        hex: sp.color_hex || sp.hex || "#64748b"
+      });
       persist();
-      queueOrPushOp({ kind: "dry", spool_id: sp.id, duration_hours: hrs, temp_c: temp }, "POST", `/api/spools/${encodeURIComponent(sp.id)}/dry`, { duration_hours: hrs, temp_c: temp });
+      queueOrPushOp({ kind: "dry", spool_id: sp.id, duration_hours: hrs, temp_c: temp }, "POST", `/api/spools/${encodeURIComponent(sp.id)}/dry`, { duration_hours: hrs, temp_c: temp })
+        .then(r => { if (r && r.ok) refreshMobDryingHistory(false); });
       vibrateIfEnabled();
       closeSpoolSheet();
       renderAll();
+      renderMobDryingHistory();
       Bridge.notifyUser(
         isMobPl() ? "Zapisano suszenie" : "Drying logged",
-        isMobPl() ? `#${sp.id} ${sp.material}: ${hrs}h w ${temp}°C` : `#${sp.id} ${sp.material}: ${hrs}h at ${temp}°C`
+        isMobPl() ? `#${sp.id} ${formatMobSpoolFilamentLabel(sp) || sp.material}: ${hrs}h w ${temp}°C` : `#${sp.id} ${formatMobSpoolFilamentLabel(sp) || sp.material}: ${hrs}h at ${temp}°C`
       );
     }
 
@@ -7141,6 +7536,13 @@
       btns.forEach(b => { b.disabled = true; });
       try {
         const nowIso = new Date().toISOString().slice(0, 19).replace("T", " ");
+        const startedPrev = sp.drying_started_at || sp.drying?.drying_started_at;
+        const tempPrev = sp.drying_target_temp || sp.drying?.drying_target_temp || getRecommendedDryTemp(sp.material);
+        let elapsedH = Number(sp.drying?.recommended_hours || 6);
+        if (startedPrev) {
+          const ms0 = Date.parse(String(startedPrev).includes("T") ? startedPrev : String(startedPrev).replace(" ", "T") + "Z");
+          if (Number.isFinite(ms0) && Date.now() > ms0) elapsedH = Math.max(0.25, Number(((Date.now() - ms0) / 3600000).toFixed(2)));
+        }
         sp.drying_started_at = null;
         sp.drying_until = null;
         sp.drying_target_temp = null;
@@ -7155,20 +7557,37 @@
           sp.drying.status = "ok";
           sp.drying.moisture_state = "dry";
           sp.drying.needs_drying = false;
+          if (!Array.isArray(store.drying_logs)) store.drying_logs = [];
+          store.drying_logs.unshift({
+            id: _nextMobTempId(),
+            spool_id: Number(sp.id),
+            dried_at: nowIso,
+            duration_hours: elapsedH,
+            temp_c: tempPrev,
+            notes: isMobPl() ? "Ukończony timer suszarki" : "Completed dryer timer",
+            brand: sp.brand || "",
+            material: sp.material || "PLA",
+            subtype: sp.subtype || "",
+            color_name: sp.color_name || "",
+            filament_label: formatMobSpoolFilamentLabel(sp),
+            hex: sp.color_hex || sp.hex || "#64748b"
+          });
         } else {
           sp.drying.status = null;
           sp.drying.moisture_state = null;
         }
         persist();
-        await queueOrPushOp(
+        const stopRes = await queueOrPushOp(
           { kind: "dryer_stop", spool_id: Number(sp.id) || 0, complete: Boolean(complete) },
           "POST",
           `/api/spools/${encodeURIComponent(sp.id)}/dryer/stop`,
           { complete: Boolean(complete) }
         );
+        if (complete && stopRes && stopRes.ok) refreshMobDryingHistory(false);
         vibrateIfEnabled();
         closeSpoolSheet();
         renderAll();
+        renderMobDryingHistory();
       } finally {
         _dryerBusyMobile = false;
         btns.forEach(b => { b.disabled = false; });
@@ -7586,6 +8005,23 @@
       renderMobStats();
     }
 
+    async function mobAddAllUrgentToShopping() {
+      const pl = isMobPl();
+      const shopData = store.filament_shopping_list;
+      const items = Array.isArray(shopData?.items) ? shopData.items : [];
+      if (!items.length) return;
+      let added = 0;
+      for (const it of items) {
+        if (it && it.spool_id) {
+          mobShopAddFromSpool(Number(it.spool_id));
+          added++;
+        }
+      }
+      if (added > 0 && Bridge.notifyUser) {
+        Bridge.notifyUser(pl ? "🛒 Dodano do zakupów" : "🛒 Added to shopping", pl ? `Dodano ${added} pilnych szpul` : `Added ${added} urgent spool(s)`);
+      }
+    }
+
     function renderMobStats() {
       const box = document.getElementById("mob-stats-body");
       if (!box) return;
@@ -7595,41 +8031,151 @@
       const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
       const kg = (g) => g >= 1000 ? `${f1(g / 1000)} kg` : `${Math.round(g)} g`;
       const money = (v) => `${Math.round(v).toLocaleString(pl ? "pl-PL" : undefined)} ${cur}`;
+      const money2 = (v) => `${Number(v || 0).toFixed(2)} ${cur}`;
       const hm = (min) => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
-      const kpi = (lbl, val, color) => `<div class="kpi"><div class="muted">${lbl}</div><div class="kpi-v" style="font-size:0.95rem${color ? `;color:${color}` : ""}">${val}</div></div>`;
+      const kpi = (lbl, val, color) => `<div class="kpi"><div class="muted">${lbl}</div><div class="kpi-v" style="font-size:0.9rem${color ? `;color:${color}` : ""}">${val}</div></div>`;
+      const safeHex = (h) => { const s = String(h || "").trim(); return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : "#888888"; };
+
+      // Build Smart Restock Advisor card (always visible even if prints in period == 0!)
+      const shopData = store.filament_shopping_list || null;
+      const urgentItems = Array.isArray(shopData?.items) ? shopData.items : [];
+      const watchItems = Array.isArray(shopData?.watch_items) ? shopData.watch_items : [];
+      const matDem = Array.isArray(shopData?.material_demand_30d) ? shopData.material_demand_30d : [];
+      const leadD = Number(shopData?.reorder_lead_days || store.settings?.reorder_lead_days || 5);
+      const bb = shopData?.bulk_bundle || null;
+
+      let restockCardHtml = "";
+      if (urgentItems.length || watchItems.length || matDem.length) {
+        let bbBanner = "";
+        if (bb && urgentItems.length) {
+          if (bb.qualifies_now) {
+            bbBanner = `<div style="margin:6px 0;padding:7px 9px;border-radius:9px;background:rgba(0,174,66,0.14);border:1px solid rgba(74,222,128,0.45);font-size:0.74rem">🎁 <strong>${pl ? `Pakiet hurtowy (${bb.current_urgent_rolls} rolek ≥ ${bb.min_rolls_for_discount})` : `Bulk tier ready (${bb.current_urgent_rolls} rolls ≥ ${bb.min_rolls_for_discount})`}</strong> — ${pl ? "oszczędzasz ok." : "save ~"} <strong style="color:#4ade80">${money(bb.est_bulk_savings_pln)}</strong> (~15%)!</div>`;
+          } else {
+            bbBanner = `<div style="margin:6px 0;padding:7px 9px;border-radius:9px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);font-size:0.74rem">💡 ${pl ? `Do rabatu hurtowego (${bb.min_rolls_for_discount}+ rolek) brakuje` : `Add`} <strong>${bb.rolls_needed_for_bulk}</strong> ${pl ? "rol. — oszczędność ok." : "more roll(s) — save ~"} <strong style="color:#7dd3fc">${money(bb.est_bulk_savings_pln)}</strong>!</div>`;
+          }
+        }
+        const urgentRows = urgentItems.map(it => {
+          const isNow = it.reorder_status === "order_now";
+          const lbl = it.filament_label || formatMobSpoolFilamentLabel(it);
+          const ch = safeHex(it.hex);
+          const wk = Number(it.grams_per_week || 0) > 0 ? ` • 🔥 ${Math.round(it.grams_per_week)}g/${pl ? "tydz." : "wk"}` : "";
+          const daysTxt = it.days_remaining != null ? ` • ⏳ ~${it.days_remaining}${pl ? "d" : "d"}` : "";
+          const byTxt = it.reorder_by_date ? ` • ${pl ? "do" : "by"} <strong>${escM(String(it.reorder_by_date).slice(5))}</strong>` : "";
+          const refTag = it.refill_eligible ? ` <span class="badge info">♻️ Refill</span>` : "";
+          return `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--border);gap:6px;align-items:center">
+            <div style="min-width:0;flex:1">
+              <div style="font-size:0.76rem;font-weight:700"><span class="cc-dot" style="background:${ch};display:inline-block;vertical-align:middle;margin-right:4px"></span>${escM(lbl)}${refTag}</div>
+              <div class="muted" style="font-size:0.69rem">${Math.round(it.free_after_queue_g ?? it.remaining_g ?? 0)} g${wk}${daysTxt}${byTxt} • <strong>${it.recommended_rolls || 1}×</strong> (~${money(it.estimated_cost_pln || 0)})</div>
+            </div>
+            <button type="button" class="btn btn-sm ${isNow ? 'btn-w' : ''}" style="min-height:28px;padding:3px 7px;flex-shrink:0" onclick="mobShopAddFromSpool(${Number(it.spool_id)})">🛒 +${it.recommended_rolls || 1}</button>
+          </div>`;
+        }).join("");
+        const matDemRows = matDem.filter(m => m.demand_30d_g > 0 || m.stock_g > 0).slice(0, 6).map(m => {
+          const rw = m.runway_days != null ? `${m.runway_days}d` : "∞";
+          const rwCol = m.runway_days != null && m.runway_days <= leadD ? "#fca5a5" : (m.runway_days != null && m.runway_days <= 21 ? "#fde68a" : "#4ade80");
+          const buy = m.recommended_rolls_30d > 0
+            ? `<strong style="color:#fca5a5">+${m.recommended_rolls_30d}× 1kg</strong>`
+            : (m.recommended_rolls_60d > 0 ? `<span style="color:#fde68a">+${m.recommended_rolls_60d}× (60d)</span>` : `<span style="color:#4ade80">✅ OK</span>`);
+          return `<div class="row" style="font-size:0.73rem;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+            <span><strong>${escM(m.material)}</strong> (${kg(m.free_stock_g)} • ${Math.round(m.grams_per_week || 0)}g/${pl ? "tydz." : "wk"})</span>
+            <span><strong style="color:${rwCol}">${rw}</strong> • ${buy}</span>
+          </div>`;
+        }).join("");
+        const watchRows = watchItems.slice(0, 4).map(w => {
+          const lbl = w.filament_label || formatMobSpoolFilamentLabel(w);
+          const ch = safeHex(w.hex);
+          return `<div class="row" style="font-size:0.72rem;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+            <span style="min-width:0;flex:1"><span class="cc-dot" style="background:${ch};display:inline-block;vertical-align:middle;margin-right:4px"></span>${escM(lbl)} • ⏳ ~${w.days_remaining}d</span>
+            <button type="button" class="btn btn-sm" style="min-height:26px;padding:2px 6px" onclick="mobShopAddFromSpool(${Number(w.spool_id)})">🛒 +1</button>
+          </div>`;
+        }).join("");
+        restockCardHtml = `<div class="card" style="border-color:rgba(245,158,11,0.45)">
+          <div class="row" style="margin-bottom:4px">
+            <strong style="font-size:0.84rem">📦 ${pl ? "Kiedy i jakie szpule kupować" : "When & What Spools to Buy"}</strong>
+            ${urgentItems.length ? `<button type="button" class="btn btn-sm btn-p" style="min-height:28px;padding:3px 8px" onclick="mobAddAllUrgentToShopping()">🛒 ${pl ? "Dodaj pilne" : "Add urgent"}</button>` : ""}
+          </div>
+          <div class="muted" style="font-size:0.7rem">${pl ? `Tempo 30 dni + kolejka + dostawa ~${leadD} dni` : `30d burn rate + queue + ~${leadD}d shipping`}</div>
+          ${bbBanner}
+          ${urgentRows || `<div class="muted" style="margin-top:6px;color:#86efac">✅ ${pl ? "Żadna szpula nie kończy się pilnie!" : "No spools urgently running low!"}</div>`}
+          ${matDemRows ? `<div style="margin-top:8px"><strong style="font-size:0.76rem">📊 ${pl ? "Zapotrzebowanie 30/60 dni wg materiału:" : "30/60d demand by material:"}</strong>${matDemRows}</div>` : ""}
+          ${watchRows ? `<div style="margin-top:8px"><strong style="font-size:0.76rem">👀 ${pl ? "Obserwuj (15–45 dni — dorzuć do pakietu):" : "Watch list (15–45d — bundle for discount):"}</strong>${watchRows}</div>` : ""}
+        </div>`;
+      }
+
       if (!st.count) {
-        box.innerHTML = `<div class="card"><div class="muted">${pl ? "Brak wydruków w tym okresie. Historia synchronizuje się z PC." : "No prints in this period. History syncs from the PC."}</div></div>`;
+        box.innerHTML = `${restockCardHtml}<div class="card"><div class="muted">${pl ? "Brak wydruków w tym okresie. Historia synchronizuje się z PC." : "No prints in this period. History syncs from the PC."}</div></div>`;
         return;
       }
+
+      // Compute extra stats (cost efficiency, material success rate, most expensive, repeated models, drying logs)
+      const totalCostAll = st.filament_cost + st.energy_cost;
+      const costPerPrint = st.count > 0 ? totalCostAll / st.count : 0;
+      const costPerHour = st.hours > 0.05 ? totalCostAll / st.hours : 0;
+      const costPerGram = st.grams > 0.5 ? totalCostAll / st.grams : 0;
+      const dryLogs = Array.isArray(store.drying_logs) ? store.drying_logs : [];
+      const dryHoursTot = dryLogs.reduce((a, x) => a + Number(x.duration_hours || 0), 0);
+      const actSpools = (store.spools || []).filter(s => s && !s.archived);
+      const lowThr = Number(store.settings?.low_spool_threshold_g || 150);
+      const lowCnt = actSpools.filter(s => Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0)) < lowThr).length;
+      const wetCnt = actSpools.filter(s => evalDrying(s).needsDry).length;
+
+      // Repeated models & most expensive in period
+      const DAY_MS = 86400000;
+      const sinceMs = mobStatsPeriod > 0 ? (Date.now() - mobStatsPeriod * DAY_MS) : 0;
+      let mostExp = null;
+      const titleMap = {};
+      const matRel = {};
+      (store.prints || []).forEach(p => {
+        if (!p || p.status === "printing" || p.status === "finalizing") return;
+        const ts = Date.parse(String(p.completed_at || p.started_at || "").replace(" ", "T"));
+        if (mobStatsPeriod > 0 && Number.isFinite(ts) && ts < sinceMs) return;
+        const tc = Number(p.total_cost_pln ?? (Number(p.cost_pln || 0) + Number(p.energy_cost_pln || 0)));
+        if (!mostExp || tc > mostExp.cost) mostExp = { title: p.title || "", cost: tc };
+        const tNorm = String(p.title || "").replace(/\s+/g, " ").trim();
+        if (tNorm) {
+          const tk = tNorm.toLowerCase();
+          if (!titleMap[tk]) titleMap[tk] = { title: tNorm, count: 0 };
+          titleMap[tk].count++;
+        }
+        const mKey = String(p.filament_type || "PLA").toUpperCase();
+        if (!matRel[mKey]) matRel[mKey] = { ok: 0, tot: 0 };
+        matRel[mKey].tot++;
+        if (p.status === "completed") matRel[mKey].ok++;
+      });
+      const topRep = Object.values(titleMap).filter(x => x.count >= 2).sort((a, b) => b.count - a.count).slice(0, 3);
+
       const bars = (arr, labels, color) => {
         const mx = Math.max(1, ...arr);
         return `<div style="display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:6px">${arr.map((v, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><div title="${v}" style="width:100%;height:${Math.max(2, (v / mx) * 56)}px;background:${color};border-radius:3px;opacity:${v ? 1 : 0.25}"></div><span style="font-size:0.58rem;color:var(--muted)">${labels[i]}</span></div>`).join("")}</div>`;
       };
       const wd = pl ? ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
       const hours6 = [0, 1, 2, 3].map(q => st.by_hour.slice(q * 6, q * 6 + 6).reduce((a, b) => a + b, 0));
-      const topCols = st.by_color.slice(0, 6);
+      const topCols = st.by_color.slice(0, 8);
       const maxCol = Math.max(1, ...topCols.map(c => c.grams));
-      const safeHex = (h) => { const s = String(h || "").trim(); return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : "#888888"; };
       const trend = st.trend_pct === null ? "" : ` <span style="color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"} ${Math.abs(st.trend_pct)}%</span>`;
       box.innerHTML = `
+        ${restockCardHtml}
         <div class="card">
           <div class="grid2">
             ${kpi(pl ? "Wydruki" : "Prints", `${st.count}`)}
             ${kpi(pl ? "Udane" : "Success", st.success_pct === null ? "—" : `${f1(st.success_pct)}%`, "#4ade80")}
             ${kpi(pl ? "Filament" : "Filament", `${kg(st.grams)}${trend}`)}
-            ${kpi(pl ? "Koszt filamentu" : "Filament cost", money(st.filament_cost), "#7dd3fc")}
+            ${kpi(pl ? "Łączny koszt" : "Total cost", money(totalCostAll), "#7dd3fc")}
+            ${kpi(pl ? "Koszt / wydruk" : "Cost / print", money2(costPerPrint))}
+            ${kpi(pl ? "Koszt / godz. i / g" : "Cost / h & / g", `${money2(costPerHour)}/h • ${costPerGram.toFixed(2)}/g`)}
             ${kpi(pl ? "Prąd" : "Energy", `${money(st.energy_cost)} • ${f1(st.energy_kwh)} kWh`)}
             ${kpi(pl ? "Czas druku" : "Print time", `${f1(st.hours)} h`)}
             ${kpi(pl ? "Średnio / wydruk" : "Avg / print", `${Math.round(st.avg_grams)} g • ${hm(st.avg_minutes)}`)}
             ${kpi(pl ? "Odpad (płukanie)" : "Waste (purge)", `${kg(st.waste_g)} • ${f1(st.waste_pct)}%`, "#fbbf24")}
             ${kpi(pl ? "Na nieudanych" : "On failed prints", kg(st.failed_g), "#f87171")}
+            ${kpi(pl ? "Suszenie (sesje)" : "Drying sessions", `${dryLogs.length}× (${dryHoursTot.toFixed(1)} h)`)}
           </div>
           <div class="muted" style="margin-top:6px">${pl ? "Statusy" : "Statuses"}: ✅ ${st.completed} • ❌ ${st.failed} • ⏹ ${st.cancelled} • ${pl ? "dni z drukiem" : "active days"}: ${st.active_days} • ${pl ? "tempo" : "pace"}: ~${kg(st.per_week_g)}/${pl ? "tydz." : "week"}</div>
         </div>
         <div class="card">
           <strong style="font-size:0.82rem">🎨 ${pl ? "Najczęściej używane kolory / szpule" : "Most used colours / spools"}</strong>
-          ${topCols.map(c => { const ch = safeHex(c.hex); return `<div style="margin-top:6px"><div class="row" style="font-size:0.74rem"><span><span class="cc-dot" style="background:${ch};display:inline-block;vertical-align:middle"></span> ${escM(c.name)}</span><strong>${kg(c.grams)}</strong></div><div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:3px"><div style="height:100%;width:${(c.grams / maxCol * 100).toFixed(1)}%;background:${ch};border-radius:3px;border:1px solid rgba(255,255,255,.25)"></div></div></div>`; }).join("")}
-          <div class="muted" style="margin-top:8px">${pl ? "Materiały" : "Materials"}: ${st.by_material.map(m => `${escM(m.material)} ${kg(m.grams)}`).join(" • ")}</div>
+          ${topCols.map(c => { const ch = safeHex(c.hex); return `<div style="margin-top:6px"><div class="row" style="font-size:0.74rem;gap:6px"><span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="cc-dot" style="background:${ch};display:inline-block;vertical-align:middle"></span> ${escM(c.name)}</span><strong>${kg(c.grams)}</strong></div><div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:3px"><div style="height:100%;width:${(c.grams / maxCol * 100).toFixed(1)}%;background:${ch};border-radius:3px;border:1px solid rgba(255,255,255,.25)"></div></div></div>`; }).join("")}
+          <div class="muted" style="margin-top:8px">${pl ? "Materiały (skuteczność)" : "Materials (success)"}: ${st.by_material.map(m => { const mr = matRel[m.material]; const pct = mr && mr.tot ? Math.round((mr.ok / mr.tot) * 100) : 100; return `${escM(m.material)} ${kg(m.grams)} (${pct}%)`; }).join(" • ")}</div>
         </div>
         <div class="card">
           <strong style="font-size:0.82rem">📅 ${pl ? "Kiedy drukujesz" : "When you print"}</strong>
@@ -7641,11 +8187,13 @@
           <strong style="font-size:0.82rem">🏆 ${pl ? "Rekordy w okresie" : "Records in the period"}</strong>
           ${st.longest ? `<div class="muted" style="margin-top:4px">⏱ ${pl ? "Najdłuższy" : "Longest"}: <strong>${escM(st.longest.title || "")}</strong> — ${hm(st.longest.duration_seconds / 60)}</div>` : ""}
           ${st.heaviest ? `<div class="muted">⚖️ ${pl ? "Najcięższy" : "Heaviest"}: <strong>${escM(st.heaviest.title || "")}</strong> — ${Math.round(st.heaviest.grams)} g</div>` : ""}
+          ${mostExp && mostExp.cost > 0 ? `<div class="muted">💰 ${pl ? "Najdroższy" : "Most expensive"}: <strong>${escM(mostExp.title)}</strong> — ${money2(mostExp.cost)}</div>` : ""}
+          ${topRep.length ? `<div class="muted">🔁 ${pl ? "Najczęściej drukowane" : "Most repeated"}: ${topRep.map(r => `<strong>${escM(r.title)}</strong> (${r.count}×)`).join(", ")}</div>` : ""}
         </div>
         <div class="card">
-          <strong style="font-size:0.82rem">🧵 ${pl ? "Magazyn" : "Inventory"}</strong>
+          <strong style="font-size:0.82rem">🧵 ${pl ? "Magazyn i zdrowie szpul" : "Inventory & Spool Health"}</strong>
           <div class="muted" style="margin-top:4px">${st.spools_active} ${pl ? "szpul" : "spools"} • ${kg(st.stock_g)} ${pl ? "filamentu" : "of filament"} • ${pl ? "wartość" : "worth"} ~${money(st.stock_value)} • ♻️ refill: ${st.refill_spools}</div>
-          ${st.per_week_g > 0 ? `<div class="muted">${pl ? "Przy obecnym tempie zapas starczy na" : "At the current pace your stock lasts"} ~${Math.round(st.stock_g / st.per_week_g)} ${pl ? "tyg." : "weeks"}</div>` : ""}
+          <div class="muted" style="margin-top:2px">${lowCnt > 0 ? `<span style="color:#fde68a">📉 ${lowCnt} ${pl ? "niski stan" : "low"}</span> • ` : ""}${wetCnt > 0 ? `<span style="color:#fca5a5">💧 ${wetCnt} ${pl ? "do suszenia" : "need drying"}</span> • ` : ""}${st.per_week_g > 0 ? `${pl ? "zapas na" : "runway"} ~<strong>${Math.round(st.stock_g / st.per_week_g)} ${pl ? "tyg." : "wks"}</strong>` : ""}</div>
         </div>`;
     }
 
@@ -7695,13 +8243,14 @@
           const totWaste = compPurge + failScrap;
           w = {
             total_purge_grams: Number(totPurge.toFixed(1)),
+            completed_purge_grams: Number(compPurge.toFixed(1)),
             failed_scrap_grams: Number(failScrap.toFixed(1)),
             waste_pct: totFinG > 0 ? Number(((totWaste / totFinG) * 100).toFixed(1)) : 0,
             total_waste_cost_pln: Number((failCost + purgeCost).toFixed(2))
           };
         }
         wasteBox.innerHTML = `
-          <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_purge"))}</div><div class="wv">${Number(w.total_purge_grams || 0).toFixed(0)} g</div></div>
+          <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_purge"))}</div><div class="wv">${Number(w.completed_purge_grams ?? w.total_purge_grams ?? 0).toFixed(0)} g</div></div>
           <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_scrap"))}</div><div class="wv">${Number(w.failed_scrap_grams || 0).toFixed(0)} g</div></div>
           <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_pct"))}</div><div class="wv">${Number(w.waste_pct || 0).toFixed(1)}%</div></div>
           <div class="waste-cell-mob"><div class="wl">${escM(tM("waste_cost"))}</div><div class="wv">${Number(w.total_waste_cost_pln || 0).toFixed(1)} ${escM(cur)}</div></div>`;
@@ -7832,7 +8381,7 @@
           const lw = Math.max(50, Number(targetSpool.label_weight || 1000));
           targetSpool.remaining_g = Number(Math.max(0, lw - targetSpool.weight_used).toFixed(1));
           targetSpool.remaining_grams = targetSpool.remaining_g;
-          const costKg = Number(targetSpool.cost_per_kg || defCostKg);
+          const costKg = Number(targetSpool.cost_per_kg ?? defCostKg);
           p.cost_pln = Number(((targetG / 1000) * costKg).toFixed(2));
           if (Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]) {
             p.slot_breakdown[0] = { ...p.slot_breakdown[0], grams: targetG, cost_pln: p.cost_pln };
@@ -7840,9 +8389,13 @@
           pushSpoolWeightToBambuCloud(targetSpool);
         }
       }
+      p.total_cost_pln = Number((Number(p.cost_pln || 0) + Number(p.energy_cost_pln || 0)).toFixed(2));
       store.waste_summary = null;
       persist();
+      __dirtyTabs.spools = true;
+      __dirtyTabs.live = true;
       renderPrintsHistoryList();
+      if (!document.getElementById("pane-hist-stats")?.classList.contains("hidden")) renderMobStats();
       vibrateIfEnabled();
       const deductOp = {
         kind: "print_quick_deduct",
@@ -7872,11 +8425,15 @@
 
       const q = (document.getElementById("hist-search-inp")?.value || "").trim().toLowerCase();
       lastFilteredPrints = all.filter(p => {
-        if (activeHistFilter === "completed" && p.status !== "completed") return false;
-        if (activeHistFilter === "failed" && p.status === "completed") return false;
+        const stStr = String(p.status || "").toLowerCase();
+        if (activeHistFilter === "completed" && stStr !== "completed") return false;
+        if (activeHistFilter === "failed" && (stStr === "completed" || stStr === "printing" || stStr === "finalizing")) return false;
         if (activeHistFilter === "fav" && !p.is_favorite) return false;
         if (q) {
-          const hay = `${p.title || ""} ${p.filament_type || ""} ${p.notes || ""} ${p.designer || ""}`.toLowerCase();
+          const bdNames = Array.isArray(p.slot_breakdown)
+            ? p.slot_breakdown.map(sb => `${formatMobBreakdownFilamentLabel(sb, p)} ${sb.spool_name || ""} ${sb.slot_label || ""}`).join(" ")
+            : "";
+          const hay = `${p.title || ""} ${p.filament_type || ""} ${bdNames} ${p.notes || ""} ${p.designer || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -7895,16 +8452,28 @@
 
       const visibleSlice = lastFilteredPrints.slice(0, mobPrintsRenderLimit);
       let html = visibleSlice.map((p, idx) => {
-        const ok = p.status === "completed";
+        const stStr = String(p.status || "").toLowerCase();
+        const ok = stStr === "completed";
+        const isPrintingJob = stStr === "printing" || stStr === "finalizing";
+        const isFailedJob = stStr === "failed";
         const stBadge = ok
           ? `<span class="badge">✅ ${pl ? "Udany" : "Done"}</span>`
-          : `<span class="badge off">❌ ${pl ? "Anulowano" : "Cancelled"}</span>`;
+          : (isPrintingJob
+            ? `<span class="badge info">🖨️ ${pl ? "W druku" : "Printing"}</span>`
+            : `<span class="badge off">❌ ${isFailedJob ? (pl ? "Błąd" : "Failed") : (pl ? "Anulowano" : "Cancelled")}</span>`);
         const favIcon = p.is_favorite ? "⭐ " : "";
         const mins = Math.round(Number(p.duration_seconds || 0) / 60);
         const durStr = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
         const costVal = Number(p.total_cost_pln ?? p.cost_pln ?? 0).toFixed(2);
         const th = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : (base ? base + p.thumbnail_url : "")) : "";
-        const needsQuickDeduct = !p.grams_deducted && String(p.status || "") !== "printing";
+        const bdChipsHtml = Array.isArray(p.slot_breakdown) && p.slot_breakdown.length
+          ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${p.slot_breakdown.slice(0, 4).map(sb => {
+              const lbl = formatMobBreakdownFilamentLabel(sb, p);
+              const ch = /^#[0-9a-fA-F]{3,8}$/.test(String(sb.color || "").trim()) ? sb.color : (p.filament_color || "#00ae42");
+              return `<span style="display:inline-flex;align-items:center;gap:4px;font-size:0.68rem;padding:2px 6px;border-radius:7px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);max-width:100%"><span class="cc-dot" style="width:9px;height:9px;background:${escM(ch)}"></span><span style="overflow-wrap:anywhere">${escM(lbl || sb.slot_label || "PLA")}</span></span>`;
+            }).join("")}</div>`
+          : (p.filament_type ? `<div class="muted" style="font-size:0.69rem;margin-top:2px">🧵 ${escM(p.filament_type)}</div>` : "");
+        const needsQuickDeduct = !p.grams_deducted && !isPrintingJob;
         const qdHtml = needsQuickDeduct ? `
           <div class="mob-qdeduct" onclick="event.stopPropagation()">
             <span>⚖️ ${pl ? "Ile wydrukowano?" : "How much printed?"}</span>
@@ -7923,6 +8492,7 @@
                 ${stBadge}
               </div>
               <div class="muted">${escM(String(p.completed_at || "").slice(0, 16))} • ⏱️ ${durStr} • <strong>${Number(p.filament_grams || 0).toFixed(1)} g</strong> • ${costVal} ${escM(cur)}</div>
+              ${bdChipsHtml}
             </div>
           </div>
           ${qdHtml}
@@ -7957,28 +8527,37 @@
       const filCost = Number(p.cost_pln || 0);
       const totCost = Number(p.total_cost_pln ?? (filCost + eCost));
 
-      const photoSrc = p.photo_url ? (String(p.photo_url).startsWith("http") ? p.photo_url : base + p.photo_url) : "";
-      const thumbSrc = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : base + p.thumbnail_url) : "";
+      const photoSrc = p.photo_url ? (String(p.photo_url).startsWith("http") ? p.photo_url : (base ? base + p.photo_url : "")) : "";
+      const thumbSrc = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : (base ? base + p.thumbnail_url : "")) : "";
       const imgUrl = photoSrc || thumbSrc;
 
       const slotsHtml = Array.isArray(p.slot_breakdown) && p.slot_breakdown.length
-        ? p.slot_breakdown.map(sb => `
-          <div class="row" style="padding:6px 0;border-bottom:1px solid var(--border)">
-            <div style="display:flex;align-items:center;gap:7px">
-              <div class="ring" style="width:22px;height:22px;${spoolRingStyle(sb.color || '#00ae42')}"></div>
-              <span style="font-size:0.8rem"><strong>${escM(sb.slot_label || 'AMS')}</strong>: ${escM(sb.spool_name || sb.filament_type || '')}</span>
+        ? p.slot_breakdown.map(sb => {
+            const filLbl = formatMobBreakdownFilamentLabel(sb, p);
+            const slotLbl = String(sb.slot_label || "AMS").trim();
+            return `
+          <div class="row" style="padding:6px 0;border-bottom:1px solid var(--border);align-items:flex-start;flex-wrap:wrap;gap:6px">
+            <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1">
+              <div class="ring" style="width:22px;height:22px;flex-shrink:0;${spoolRingStyle(sb.color || '#00ae42')}"></div>
+              <span style="font-size:0.8rem;line-height:1.3;overflow-wrap:anywhere"><strong>${escM(slotLbl)}</strong>: ${escM(filLbl || sb.filament_type || "")}</span>
             </div>
-            <span class="muted"><strong style="color:#fff">${Number(sb.grams || 0).toFixed(1)} g</strong> (${Number(sb.cost_pln || 0).toFixed(2)} ${escM(cur)})</span>
-          </div>`).join("")
+            <span class="muted" style="white-space:nowrap;flex-shrink:0"><strong style="color:#fff">${Number(sb.grams || 0).toFixed(1)} g</strong> (${Number(sb.cost_pln || 0).toFixed(2)} ${escM(cur)})</span>
+          </div>`;
+          }).join("")
         : `<div class="muted">${isMobPl() ? "Jednokolorowy" : "Single-color"}: ${escM(p.filament_type || 'PLA')} • ${Number(p.filament_grams || 0).toFixed(1)} g</div>`;
 
       const rawMw = String(p.makerworld_url || "").split(/["'&<]/)[0].trim();
       const pl = isMobPl();
+      const stStr = String(p.status || "").toLowerCase();
+      const stColor = stStr === "completed" ? "#4ade80" : ((stStr === "printing" || stStr === "finalizing") ? "#7dd3fc" : "#fca5a5");
+      const stLabel = stStr === "completed"
+        ? (pl ? "Udany" : "Success")
+        : ((stStr === "printing" || stStr === "finalizing") ? (pl ? "W druku" : "Printing") : (stStr === "cancelled" ? (pl ? "Anulowano" : "Cancelled") : (pl ? "Błąd" : "Failed")));
 
       document.getElementById("pd-body").innerHTML = `
         ${imgUrl ? `<img src="${escM(imgUrl)}" style="width:100%;max-height:190px;object-fit:cover;border-radius:11px;border:1px solid var(--border);margin-bottom:9px" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : ""}
         <div class="grid3">
-          <div class="kpi"><div class="muted">Status</div><div class="kpi-v" style="font-size:0.88rem;color:${p.status === 'completed' ? '#4ade80' : '#fca5a5'}">${p.status === 'completed' ? (pl ? 'Udany' : 'Success') : (pl ? 'Błąd' : 'Failed')}</div></div>
+          <div class="kpi"><div class="muted">Status</div><div class="kpi-v" style="font-size:0.88rem;color:${stColor}">${stLabel}</div></div>
           <div class="kpi"><div class="muted">${pl ? "Czas druku" : "Print time"}</div><div class="kpi-v" style="font-size:0.88rem">${escM(durStr)}</div></div>
           <div class="kpi"><div class="muted">Filament</div><div class="kpi-v" style="font-size:0.88rem">${Number(p.filament_grams || 0).toFixed(1)} g</div></div>
         </div>
@@ -8023,8 +8602,14 @@
       if (!p) return;
       p.is_favorite = !p.is_favorite;
       persist();
-      if (p.id) {
-        queueOrPushOp({ kind: "print_fav", print_id: p.id }, "PATCH", `/api/prints/${encodeURIComponent(p.id)}`, { is_favorite: p.is_favorite });
+      if (p.id || p.cloud_task_id) {
+        const hasRealId = Number(p.id) > 0;
+        queueOrPushOp(
+          { kind: "print_fav", print_id: hasRealId ? Number(p.id) : null, cloud_task_id: p.cloud_task_id ? String(p.cloud_task_id) : null, is_favorite: p.is_favorite },
+          hasRealId ? "PATCH" : null,
+          hasRealId ? `/api/prints/${encodeURIComponent(p.id)}` : null,
+          hasRealId ? { is_favorite: p.is_favorite } : null
+        );
       }
       vibrateIfEnabled();
       renderPrintsHistoryList();
@@ -8371,8 +8956,13 @@
     }
 
     function downloadPcSqliteDb(shareCloud) {
+      const base = getReachablePcBase();
+      if (!base) {
+        alert(isMobPl() ? "Pobranie bazy SQLite wymaga połączenia z serwerem PC (Wi-Fi lub Tailscale)." : "Downloading SQLite DB requires connection to your PC server (Wi-Fi or Tailscale).");
+        return;
+      }
       const dt = new Date().toISOString().slice(0, 10);
-      const url = `${getReachablePcBase()}/api/backup/download`;
+      const url = `${base}/api/backup/download`;
       Bridge.downloadBinaryToDownloads(url, `SpoolPilot_PC_${dt}.db`, "application/octet-stream", Boolean(shareCloud));
     }
 
@@ -8660,6 +9250,7 @@
             : `<div class="muted">${escM(tM("maint_empty"))}</div>`;
         }
         renderPrintsHistoryList();
+        if (!document.getElementById("pane-hist-stats")?.classList.contains("hidden")) renderMobStats();
       }
     }
 
@@ -8668,6 +9259,8 @@
       ensurePrintersList();
       updateNetworkBadge();
       renderFleetBars();
+      updateMobDryingSubBadge();
+      if (!document.getElementById("mob-spools-dry-pane")?.classList.contains("hidden")) renderMobDryingHistory();
 
       const pl = isMobPl();
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
@@ -8680,7 +9273,12 @@
       const camAutoB = document.getElementById("btn-mob-cam-auto");
       if (camAutoB) camAutoB.textContent = _mobCamAutoOn ? (pl ? "🔁 Live 5s: WŁ." : "🔁 Live 5s: ON") : (pl ? "🔁 Live 5s: WYŁ." : "🔁 Live 5s: OFF");
       const camLedB = document.getElementById("btn-mob-cam-led");
-      if (camLedB) camLedB.textContent = pl ? "💡 LED komory" : "💡 Chamber LED";
+      if (camLedB) {
+        const knownLed = (typeof _mobLedState === "boolean") ? _mobLedState : (live.light === true || live.light === "on" ? true : (live.light === false || live.light === "off" ? false : null));
+        camLedB.textContent = knownLed === null
+          ? (pl ? "💡 LED komory" : "💡 Chamber LED")
+          : (knownLed ? (pl ? "💡 LED: WŁ." : "💡 LED: ON") : (pl ? "💡 LED: WYŁ." : "💡 LED: OFF"));
+      }
       const camEmptyEl = document.getElementById("ai-cam-empty-msg");
       if (camEmptyEl && !camEmptyEl.classList.contains("hidden")) {
         camEmptyEl.textContent = pl ? "Kliknij Odśwież obraz, aby pobrać klatkę z kamery drukarki." : "Tap Refresh to capture a live frame from your printer camera.";
@@ -8780,7 +9378,7 @@
       const remG = sp ? Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)) : null;
       return {
         slot_label: formatSlotDisplayTitle(matchedSlot),
-        spool_name: sp ? `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim() : (isMobPl() ? "Nieprzypisana szpula" : "Unassigned spool"),
+        spool_name: sp ? (formatMobSpoolFilamentLabel(sp) || `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim()) : (isMobPl() ? "Nieprzypisana szpula" : "Unassigned spool"),
         color_hex: sp ? (sp.color_hex || sp.hex || "#00ae42") : "#38bdf8",
         estimated_total_g: estG > 0 ? estG : null,
         after_print_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG,
@@ -8825,7 +9423,7 @@
       }
       const sl = (getEffectiveSlots() || []).find(s => Number(s.ams_id) === Number(ams) && Number(s.slot_id) === Number(slot));
       const sp = sl && (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id));
-      return sp ? [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" ") : "";
+      return sp ? formatMobSpoolFilamentLabel(sp) : "";
     }
 
     function renderMobColorTimeline(isPrinting) {
@@ -8846,6 +9444,7 @@
       const real = (m) => Math.max(0, Math.round(m * tf));
       const fmtIn = (m0) => { const m = real(m0); return m < 1 ? (pl ? "teraz" : "now") : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
       const clock = (m) => new Date(Date.now() + real(m) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
+      const clockReal = (m) => new Date(Date.now() + Math.max(0, Math.round(m)) * 60000).toLocaleTimeString(pl ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" });
       const dot = (col, sz) => `<span class="cc-dot" style="background:${escM(col || "#64748b")}${sz ? `;width:${sz}px;height:${sz}px` : ""}"></span>`;
       const who = (c) => { const nm = mobTraySpoolName(c); return `<strong>${escM(c.slot_label || "F" + Number(c.filament || 0))}</strong>${nm ? ` ${escM(nm)}` : ""}`; };
       let head;
@@ -8863,7 +9462,7 @@
       segs.push({ a: fromP, b: 100, col });
       const nowPos = pos(remMin);
       const bar = `<div class="cc-bar" style="height:16px">${segs.map(g => `<span style="position:absolute;top:0;bottom:0;left:${g.a.toFixed(2)}%;width:${Math.max(0.3, g.b - g.a).toFixed(2)}%;background:${escM(g.col)};opacity:${g.b <= nowPos ? 0.35 : 0.95}"></span>`).join("")}<span class="cc-now" style="left:${nowPos.toFixed(2)}%;width:3px;box-shadow:0 0 4px #000"></span></div>
-        <div class="cc-axis"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowPos)}%</span><span>${pl ? "koniec" : "end"} ${clock(remMin)}</span></div>`;
+        <div class="cc-axis"><span>start</span><span>${pl ? "teraz" : "now"} ${Math.round(nowPos)}%</span><span>${pl ? "koniec" : "end"} ${clockReal(remMin)}</span></div>`;
       const wasOpen = el.querySelector("details")?.open;
       const list = upcoming.map((c, i) => {
         const m = Math.max(0, remMin - Number(c.remaining_min));
@@ -11933,7 +12532,8 @@
           }
         }
         const drv = String(dp.driver_type || store.printer?.driver_type || "bambu").toLowerCase();
-        if (drv !== "bambu" || !live.mode || live.state === "IDLE") {
+        const directBambuConnected = drv === "bambu" && Boolean(live.mode) && !String(live.mode).startsWith("PC ") && !String(live.mode).includes(tM("connecting"));
+        if (drv !== "bambu" || !directBambuConnected || live.state === "IDLE") {
           live.state = dp.gcode_state || live.state || "IDLE";
           live.pct = Number(dp.progress_pct || 0);
           live.layer = Number(dp.current_layer || 0);
@@ -12602,13 +13202,16 @@
                 sp.remaining_grams = sp.remaining_g;
                 deductedSpoolsMap.set(Number(sp.id), sp);
                 taskDeductedAny = true;
+                const spFilLbl = formatMobSpoolFilamentLabel(sp);
                 breakdown.push({
                   ams_id: sl ? sl.ams_id : coords.amsId, slot_id: sl ? sl.slot_id : coords.slotId,
                   slot_label: sl ? formatSlotDisplayTitle(sl) : fallbackLabel,
                   grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)),
                   filament_type: ftype || sp.material, color: sp.hex || fhex,
-                  spool_id: sp.id, spool_name: `${sp.brand} ${sp.material} ${sp.color_name}`,
-                  cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
+                  spool_id: sp.id,
+                  spool_name: [sp.brand, spFilLbl].filter(Boolean).join(" ").trim(),
+                  filament_label: spFilLbl,
+                  cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
                 });
               } else {
                 breakdown.push({
@@ -12638,11 +13241,14 @@
               extSp.remaining_grams = extSp.remaining_g;
               deductedSpoolsMap.set(Number(extSp.id), extSp);
               taskDeductedAny = true;
+              const extFilLbl = formatMobSpoolFilamentLabel(extSp);
               breakdown.push({
                 ams_id: 255, slot_id: 0, slot_label: "External / Mounted Spool",
                 grams: grams, planned_grams: plannedG, filament_type: extSp.material, color: extSp.hex,
-                spool_id: extSp.id, spool_name: `${extSp.brand} ${extSp.material} ${extSp.color_name}`,
-                cost_pln: Number(((grams / 1000) * Number(extSp.cost_per_kg || store.settings.default_cost_per_kg || 65)).toFixed(2))
+                spool_id: extSp.id,
+                spool_name: [extSp.brand, extFilLbl].filter(Boolean).join(" ").trim(),
+                filament_label: extFilLbl,
+                cost_pln: Number(((grams / 1000) * Number(extSp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
               });
             }
           }
@@ -12655,6 +13261,7 @@
             const ftype = String(d.targetFilamentType || d.filamentType || "").trim();
             const rawHex = String(d.targetColor || d.sourceColor || "").replace(/^#/, "").slice(0, 6);
             const fhex = /^[0-9a-fA-F]{6}$/.test(rawHex) ? `#${rawHex.toUpperCase()}` : "";
+            const spFilLbl = sp ? formatMobSpoolFilamentLabel(sp) : "";
             breakdown.push({
               ams_id: sl ? sl.ams_id : coords.amsId,
               slot_id: sl ? sl.slot_id : coords.slotId,
@@ -12664,7 +13271,8 @@
               filament_type: sp?.material || ftype || "PLA",
               color: sp?.hex || fhex,
               spool_id: sp ? sp.id : null,
-              spool_name: sp ? `${sp.brand} ${sp.material} ${sp.color_name}` : "",
+              spool_name: sp ? [sp.brand, spFilLbl].filter(Boolean).join(" ").trim() : "",
+              filament_label: spFilLbl,
               cost_pln: 0
             });
           });
@@ -13221,7 +13829,7 @@
             live.eta = Number(p.remaining_minutes || 0);
             live.layer = Number(p.current_layer || 0);
             live.totLayers = Number(p.total_layers || 0);
-            live.job = p.job_name || live.job || "";
+            live.job = p.job_name || (live.state === "IDLE" ? "" : (live.job || ""));
             live.noz = Number(p.nozzle_temp || 0);
             live.nozTarget = Number(p.nozzle_target || 0);
             live.bed = Number(p.bed_temp || 0);
@@ -13344,7 +13952,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.28";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.29";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -13928,6 +14536,8 @@
       const completedAny = autoCompleteExpiredDryersInStore();
       if (completedAny || hadActiveDryer) {
         if (typeof renderSpoolsInventory === "function") renderSpoolsInventory();
+        if (typeof renderAmsSlotsSection === "function") renderAmsSlotsSection();
+        if (completedAny && typeof renderMobDryingHistory === "function") renderMobDryingHistory();
         if (activeSpoolModalId && !document.getElementById("spool-modal")?.classList.contains("hidden")) {
           const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
           if (sp) {
@@ -13936,6 +14546,12 @@
             if (actBar) actBar.classList.toggle("hidden", !dr.isDrying);
             const lblEl = document.getElementById("sm-dryer-active-lbl");
             if (lblEl && dr.isDrying) lblEl.textContent = dr.lbl;
+            const subEl = document.getElementById("sm-sub");
+            if (subEl) {
+              const rem = Math.max(0, (sp.remaining_g !== undefined && sp.remaining_g !== null) ? Number(sp.remaining_g) : (Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)));
+              subEl.textContent = `${tM("rem_lbl")}: ${rem.toFixed(1)} g • ${dr.lbl}`;
+            }
+            if (completedAny && typeof renderSpoolModalDryingLogs === "function") renderSpoolModalDryingLogs(sp.id);
           }
         }
       }
