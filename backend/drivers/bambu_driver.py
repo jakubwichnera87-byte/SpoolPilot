@@ -35,7 +35,7 @@ class BambuPrinterDriver(BasePrinterDriver):
         )
         if self._hub is not None and self._hub.state.get("ip_address") == self.host:
             st = self._hub.state
-            tel.online = bool(st.get("lan_connected"))
+            tel.online = bool(st.get("connected") or st.get("lan_connected") or st.get("cloud_mqtt_connected"))
             tel.state = str(st.get("gcode_state") or ("IDLE" if tel.online else "OFFLINE"))
             tel.raw_state = tel.state
             tel.progress_pct = int(st.get("progress_pct") or 0)

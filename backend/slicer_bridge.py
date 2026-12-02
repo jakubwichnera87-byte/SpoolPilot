@@ -107,7 +107,7 @@ SLICER_DEFINITIONS: dict[str, dict[str, Any]] = {
             r"Creality\Creality Print\CrealityPrint.exe",
             r"Creality Print\CrealityPrint.exe",
         ],
-        "appdata_folder": r"Creality\Creality Print",
+        "appdata_folder": ("Creality", "Creality Print"),
     },
 }
 
@@ -120,12 +120,14 @@ def find_slicer_exe(slicer_id: str) -> Path | None:
     if not spec:
         return None
 
+    local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
     roots = [
         os.environ.get("ProgramFiles", r"C:\Program Files"),
         os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"),
-        os.environ.get("LOCALAPPDATA", ""),
     ]
+    if local_app:
+        roots.append(os.path.join(local_app, "Programs"))
+        roots.append(local_app)
     for root in roots:
         if not root:
             continue
@@ -142,11 +144,15 @@ def find_slicer_exe(slicer_id: str) -> Path | None:
 
 
 def detect_installed_slicers() -> list[dict[str, Any]]:
-    appdata = Path(os.environ.get("APPDATA", "")) if os.environ.get("APPDATA") else None
+    appdata = _resolve_slicer_appdata()
     out: list[dict[str, Any]] = []
     for sid, spec in SLICER_DEFINITIONS.items():
         exe = find_slicer_exe(sid)
-        cfg_dir = (appdata / spec["appdata_folder"]) if appdata else None
+        folder_spec = spec["appdata_folder"]
+        if isinstance(folder_spec, tuple):
+            cfg_dir = appdata.joinpath(*folder_spec) if appdata else None
+        else:
+            cfg_dir = (appdata / folder_spec) if appdata else None
         out.append(
             {
                 "id": sid,
@@ -264,6 +270,30 @@ def open_in_slicer(
         return {"ok": False, "slicer_id": chosen, "slicer_name": slicer_name, "error": str(exc)}
 
 
+def _resolve_slicer_material_defaults(raw_material: Any) -> tuple[str, dict[str, Any], str]:
+    mat_raw = str(raw_material or "PLA").upper().strip().replace("_", "-").replace("PET-G", "PETG")
+    mat = _safe_filename_part(mat_raw)
+    base_key = _safe_filename_part(mat.split("-")[0].strip().partition(" ")[0])
+    alias_key = None
+    if mat_raw in ("PA6-CF", "PA12-CF", "PAHT-CF", "PA6-GF", "PA12-GF", "NYLON-CF"):
+        alias_key = "PA-CF"
+    elif mat_raw in ("PA6", "PA12", "PAHT", "NYLON") or base_key in ("PA6", "PA12", "PAHT", "NYLON"):
+        alias_key = "PA"
+    elif mat_raw in ("PET-GF", "PET-CF"):
+        alias_key = "PET-CF" if "PET-CF" in MATERIAL_SLICER_DEFAULTS else "PETG-CF"
+    elif base_key == "TPE":
+        alias_key = "TPU"
+    elif base_key == "BVOH":
+        alias_key = "PVA"
+    elif mat_raw in ("PLA+", "PLA-GF", "PLA-SILK", "PLA-MATTE"):
+        alias_key = "PLA"
+
+    for k in (mat_raw, mat, alias_key, base_key):
+        if k and k in MATERIAL_SLICER_DEFAULTS:
+            return mat, MATERIAL_SLICER_DEFAULTS[k], k
+    return mat, MATERIAL_SLICER_DEFAULTS["PLA"], "PLA"
+
+
 def _build_json_filament_preset(
     sp: dict[str, Any],
     app_prefix: str = "SpoolPilot",
@@ -271,26 +301,20 @@ def _build_json_filament_preset(
     include_remaining_in_name: bool = True,
     user_id: str = "default",
 ) -> tuple[str, dict[str, Any], str]:
-    mat_raw = str(sp.get("material") or "PLA").upper().strip().replace("PET-G", "PETG")
-    mat = _safe_filename_part(mat_raw)
-    base_key = _safe_filename_part(mat.split("-")[0].strip().partition(" ")[0])
-    m_def = (
-        MATERIAL_SLICER_DEFAULTS.get(mat_raw)
-        or MATERIAL_SLICER_DEFAULTS.get(mat)
-        or MATERIAL_SLICER_DEFAULTS.get(base_key)
-        or MATERIAL_SLICER_DEFAULTS["PLA"]
-    )
-    eff_filament_type = mat_raw if mat_raw in MATERIAL_SLICER_DEFAULTS else (mat if mat in MATERIAL_SLICER_DEFAULTS else base_key)
+    mat, m_def, eff_filament_type = _resolve_slicer_material_defaults(sp.get("material"))
 
     brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
     color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
-    rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
+    rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
     weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
     preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}")[:110].rstrip(" ._-")
     preset_id = f"SP_FIL_{int(sp.get('id') or 0):04d}"
 
     color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
-    cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
+    raw_cost = sp.get("effective_cost_per_kg")
+    if raw_cost is None:
+        raw_cost = sp.get("cost_per_kg")
+    cost_val = round(max(0.0, float(raw_cost) if raw_cost is not None else 25.0), 2)
     density = get_material_density(mat)
     raw_flow = sp.get("flow_ratio")
     flow_ratio = 0.98
@@ -507,23 +531,19 @@ def export_spools_to_prusaslicer(
     written = 0
 
     for sp in active_spools:
-        mat_raw = str(sp.get("material") or "PLA").upper().strip().replace("PET-G", "PETG")
-        mat = _safe_ini_part(_safe_filename_part(mat_raw))
-        base_key = _safe_ini_part(_safe_filename_part(mat.split("-")[0].strip().partition(" ")[0]))
-        m_def = (
-            MATERIAL_SLICER_DEFAULTS.get(mat_raw)
-            or MATERIAL_SLICER_DEFAULTS.get(mat)
-            or MATERIAL_SLICER_DEFAULTS.get(base_key)
-            or MATERIAL_SLICER_DEFAULTS["PLA"]
-        )
+        mat_s, m_def, base_key = _resolve_slicer_material_defaults(sp.get("material"))
+        mat = _safe_ini_part(mat_s)
         brand = _safe_ini_part(_safe_filename_part(str(sp.get("brand") or "Generic")))
         color_name = _safe_ini_part(_safe_filename_part(str(sp.get("color_name") or "Color")))
-        rem_g = int(round(float(sp.get("remaining_g") or 0.0)))
+        rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
         weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
         preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"))[:110].rstrip(" ._-")
 
         color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
-        cost_val = round(float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 25.0), 2)
+        raw_cost = sp.get("effective_cost_per_kg")
+        if raw_cost is None:
+            raw_cost = sp.get("cost_per_kg")
+        cost_val = round(max(0.0, float(raw_cost) if raw_cost is not None else 25.0), 2)
         density = get_material_density(mat)
 
         raw_diam = sp.get("diameter_mm")

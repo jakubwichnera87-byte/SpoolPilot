@@ -958,6 +958,7 @@ window.switchTab = function switchTab(tabName) {
   state.activeTab = tabName;
   $$(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  if (tabName === "spools" && state._spoolsSub === "drying" && typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
   if (tabName === "prints") loadPrints();
   if (tabName === "studio") loadBambuStudioTab();
   if (tabName === "models") {
@@ -2728,7 +2729,7 @@ window.addAllUrgentToShoppingList = async () => {
           material: it.material || "PLA",
           subtype: it.subtype || "",
           color_name: it.color_name || "",
-          rgba: it.hex || "#FFFFFF",
+          color_hex: it.hex || "#FFFFFF",
           is_refill: Boolean(it.refill_eligible || it.is_refill),
           qty: Math.max(1, Number(it.recommended_rolls) || 1),
           label_weight: Number(it.roll_weight_g || 1000),
@@ -8015,6 +8016,7 @@ window.stopSpoolDryer = async (spoolId, complete = true) => {
     closeModal("modal-dry");
     toast(complete ? _t("dry.stopped_toast", "Drying session completed") : _t("dry.cancelled_toast", "Dryer timer cancelled"));
     loadDashboard();
+    if (typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
   } catch (err) {
     toast("⚠️ " + err.message, "error");
   } finally {
@@ -8606,6 +8608,7 @@ function connectWebSocket() {
         if (state.activeTab === "prints") loadPrints();
         else if (state.activeTab === "studio") loadBambuStudioTab();
         else if (state.activeTab === "maintenance") loadMaintenanceAndAnalytics();
+        else if (state.activeTab === "spools" && state._spoolsSub === "drying" && typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
       }
     } catch (_) {}
   };
@@ -9120,6 +9123,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (state.activeTab === "settings") {
       loadBackupsOverview();
+    }
+    if ((state.activeTab === "spools" && state._spoolsSub === "drying") || $("#pc-drying-hist-list")?.children.length) {
+      if (typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
     }
   });
 
@@ -9916,6 +9922,7 @@ window.reopenPrintInStudio = async (printId) => {
       closeModal("modal-dry");
       toast(isPlLang() ? "🔥 Zapisano suszenie!" : "🔥 Drying session saved!");
       loadDashboard();
+      if (typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
     } catch (err) {
       toast(err.message || "Drying save error", "error");
     }
@@ -10715,7 +10722,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.29";
+    const curVer = info?.current_version || "8.3.30";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

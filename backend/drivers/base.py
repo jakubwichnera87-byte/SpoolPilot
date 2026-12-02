@@ -200,17 +200,18 @@ class BasePrinterDriver(ABC):
     def resolve_camera_candidates(self, default_paths: list[str]) -> list[str]:
         """Build ordered list of candidate HTTP snapshot URLs."""
         candidates: list[str] = []
+        url_host = f"[{self.host}]" if (":" in self.host and not self.host.startswith("[")) else self.host
         if self.camera_url:
             if self.camera_url.startswith(("http://", "https://")):
                 candidates.append(self.camera_url)
-            elif self.host:
+            elif url_host:
                 rel = self.camera_url if self.camera_url.startswith("/") else f"/{self.camera_url}"
                 candidates.append(f"{self.base_url}{rel}")
-                if f"http://{self.host}{rel}" not in candidates:
-                    candidates.append(f"http://{self.host}{rel}")
-        if self.host:
+                if f"http://{url_host}{rel}" not in candidates:
+                    candidates.append(f"http://{url_host}{rel}")
+        if url_host:
             for p in default_paths:
-                url = p.format(host=self.host, base_url=self.base_url)
+                url = p.format(host=url_host, base_url=self.base_url)
                 if url not in candidates:
                     candidates.append(url)
         return candidates

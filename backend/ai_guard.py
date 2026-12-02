@@ -591,7 +591,8 @@ class AICameraGuard:
 
         conf = float(result["confidence"])
         is_gemini = str(result["engine"]).startswith("gemini_vision")
-        if conf >= threshold and (
+        can_promote = (not is_gemini) or (result.get("status") != "ok")
+        if can_promote and conf >= threshold and (
             not is_printing
             or self._consecutive_elevated >= 2
             or is_gemini
@@ -610,6 +611,13 @@ class AICameraGuard:
                         msg = f"⚠️ Confirmed suspected {kind} (anomaly {conf:.0f}%)! Inspect the print immediately."
                     result["summary"] = msg
                     result["summary_pl"] = msg
+                else:
+                    pref_en = f"⚠️ Alert threshold ({threshold:.0f}%) exceeded ({conf:.0f}%): "
+                    pref_pl = f"⚠️ Przekroczono próg alarmu ({threshold:.0f}%, pewność {conf:.0f}%): "
+                    if not str(result.get("summary") or "").startswith("⚠️"):
+                        result["summary"] = pref_en + str(result.get("summary") or "")
+                    if not str(result.get("summary_pl") or "").startswith("⚠️"):
+                        result["summary_pl"] = pref_pl + str(result.get("summary_pl") or "")
         elif result["status"] == "alert" and conf < threshold:
             # Respect user's raised sensitivity threshold (> 75%) instead of firing hardcoded CV/Gemini alerts
             result["status"] = "warning" if conf >= 52.0 else "ok"

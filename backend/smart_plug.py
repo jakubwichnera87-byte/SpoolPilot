@@ -112,6 +112,14 @@ class SmartPlugManager:
                     settings.get("smart_plug_device_id") or "",
                     settings.get("smart_plug_local_key") or "",
                 )
+            elif ptype == "webhook":
+                info = {
+                    "reachable": True,
+                    "is_on": bool(self.state.get("is_on", True)),
+                    "power_watts": float(self.state.get("power_watts") or 0.0),
+                    "voltage_v": float(self.state.get("voltage_v") or 230.0),
+                    "today_kwh": float(self.state.get("today_kwh") or 0.0),
+                }
             else:
                 info = {"reachable": True, "is_on": True, "power_watts": 0.0, "voltage_v": 230.0, "today_kwh": 0.0}
 
@@ -186,7 +194,7 @@ class SmartPlugManager:
 
                 await asyncio.get_running_loop().run_in_executor(None, _tuya_sw)
             elif ptype == "webhook":
-                url = ip  # Full webhook URL stored in ip field
+                url = ip if ip.lower().startswith(("http://", "https://")) else f"http://{ip}"
                 async with httpx.AsyncClient(timeout=8.0) as client:
                     r = await client.post(url, json={"state": "on" if turn_on else "off"})
                     r.raise_for_status()

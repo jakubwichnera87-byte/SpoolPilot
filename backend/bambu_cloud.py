@@ -2123,10 +2123,19 @@ async def fetch_cloud_breakdown_for_print(
             }
         aggregated[key]["raw_grams"] += raw_w
 
+    p_status = str(print_row["status"] or "").strip().lower()
+    cloud_status_code = int(matched_task.get("status") or 0)
+    is_incomplete = p_status in ("cancelled", "failed", "aborted") or cloud_status_code == 3
+    recorded_g = float(print_row["filament_grams"] or 0.0)
+    scale_ratio = 1.0
+    if is_incomplete and detail_sum > 0 and 0.0 < recorded_g < detail_sum:
+        scale_ratio = recorded_g / detail_sum
+
     breakdown: list[dict[str, Any]] = []
     total_g = 0.0
     for (ams_id, slot_id), info in aggregated.items():
-        grams = round(info["raw_grams"], 2)
+        planned_slot_g = round(info["raw_grams"], 2)
+        grams = round(info["raw_grams"] * scale_ratio, 2)
         ftype = info["filament_type"]
         fcol = info["rgba"]
         spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
@@ -2155,7 +2164,7 @@ async def fetch_cloud_breakdown_for_print(
                 "slot_id": slot_id,
                 "slot_label": format_slot_label(ams_id, slot_id, task_ams_type),
                 "grams": grams,
-                "planned_grams": grams,
+                "planned_grams": planned_slot_g,
                 "filament_type": ftype or (spool["material"] if spool else "PLA"),
                 "color": hex6(fcol),
                 "spool_id": int(spool["id"]) if spool else None,
@@ -2171,5 +2180,8 @@ async def fetch_cloud_breakdown_for_print(
         "ok": True,
         "cloud_task_id": target_tid,
         "total_grams": total_g,
+        "planned_total_grams": round(detail_sum, 2),
+        "is_incomplete": is_incomplete,
+        "is_planned_estimate": bool(is_incomplete and scale_ratio >= 0.999),
         "breakdown": breakdown,
     }

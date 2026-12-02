@@ -2446,9 +2446,10 @@ class PrinterHub:
 
         out: list[dict[str, Any]] = []
         single_filament = len(parsed.slots) == 1
+        single_t0 = single_filament and ga is not None and ga.tools() == [0]
         for entry in breakdown:
             grams = float(entry.get("grams") or 0.0)
-            tool = int(entry.get("_filament") or 1) - 1
+            tool = 0 if single_t0 else (int(entry.get("_filament") or 1) - 1)
             pair = (int(entry.get("ams_id", -1)), int(entry.get("slot_id", -1)))
             if grams <= 0:
                 out.append(entry)
@@ -2497,7 +2498,7 @@ class PrinterHub:
             out.append(entry)
         return out
 
-    async def _after_gcode_analysis(self, sess: ActivePrintSession, parsed: Parsed3MF) -> None:
+    async def _after_gcode_analysis(self, sess: ActivePrintSession, parsed: Parsed3MF, persist_only: bool = False) -> None:
         """Store the slicer settings and object list with the print, then check the loaded filaments."""
         ga = sess.gcode
         if ga is None or not sess.print_db_id:
@@ -2529,10 +2530,11 @@ class PrinterHub:
             if planned_purge_g <= 0 and float(parsed.purge_grams or 0.0) > 0:
                 planned_purge_g = float(parsed.purge_grams)
             planned_purge_g = round(min(planned_purge_g, float(parsed.total_grams or planned_purge_g)), 2) if planned_purge_g > 0 else 0.0
-            # Live copy for the dashboard / phone (cleared when the job ends)
-            self.state["job_settings"] = {"settings": summary, "objects": objects, "title": sess.subtask_name or ""}
-            await self._check_nozzle_mismatch(summary)
-            await self.broadcast("state")
+            if not persist_only:
+                # Live copy for the dashboard / phone (cleared when the job ends)
+                self.state["job_settings"] = {"settings": summary, "objects": objects, "title": sess.subtask_name or ""}
+                await self._check_nozzle_mismatch(summary)
+                await self.broadcast("state")
             conn = await get_db()
             try:
                 await conn.execute(
@@ -3186,12 +3188,13 @@ class PrinterHub:
                 sess.ftps_running_retried = True
             asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
 
-    async def _fetch_and_parse_active_3mf(self, sess: ActivePrintSession) -> None:
+    async def _fetch_and_parse_active_3mf(self, sess: ActivePrintSession, during_finalize: bool = False) -> None:
         if sess.ftps_in_flight:
             return
         sess.ftps_in_flight = True
         try:
-            await asyncio.sleep(4.0)
+            if not during_finalize:
+                await asyncio.sleep(4.0)
             if self._active_session is not sess and not sess.finalized:
                 return
             target_pid = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
@@ -3236,8 +3239,8 @@ class PrinterHub:
                 sess.gcode = None
             if sess.gcode is not None and len(parsed.slots) >= 2:
                 sess.color_changes = list(sess.gcode.color_changes)
-            if not sess.finalized:
-                await self._after_gcode_analysis(sess, parsed)
+            if not sess.finalized or during_finalize:
+                await self._after_gcode_analysis(sess, parsed, persist_only=during_finalize)
 
             if sess.gcode is not None and sess.skipped_objects:
                 self._sync_skipped_state(sess)
@@ -3329,7 +3332,7 @@ class PrinterHub:
                 waited += 0.5
             if sess.parsed_3mf is None:
                 try:
-                    await self._fetch_and_parse_active_3mf(sess)
+                    await self._fetch_and_parse_active_3mf(sess, during_finalize=True)
                 except Exception as exc:
                     logger.warning("FTPS .3mf fetch during finalization failed for '%s': %s", sess.subtask_name, exc)
 
@@ -3589,7 +3592,7 @@ class PrinterHub:
                             "_filament": int(s_est.slot_id),
                             "ams_id": hw_ams,
                             "slot_id": hw_slot,
-                            "slot_label": format_slot_label(hw_ams, hw_slot, self.state.get("ams_type", "ams_lite")),
+                            "slot_label": format_slot_label(hw_ams, hw_slot, sess.ams_type or self.state.get("ams_type", "ams_lite")),
                             "grams": g,
                             "filament_type": s_est.filament_type or (spool["material"] if spool else ""),
                             "color": s_est.color_hex or (hex6(spool["rgba"]) if spool else "#CCCCCC"),

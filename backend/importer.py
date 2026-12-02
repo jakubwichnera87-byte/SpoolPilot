@@ -99,6 +99,19 @@ def _col(row: Any, key: str, default: Any = None) -> Any:
         return default
 
 
+_SAFE_IMPORT_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _safe_bambuddy_child(base_root: Path, candidate: Path) -> Path | None:
+    try:
+        resolved = candidate.resolve()
+        if resolved.is_relative_to(base_root) and resolved.is_file():
+            return resolved
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _find_bambuddy_photo(bambuddy_data_dir: Path, pa_row: sqlite3.Row) -> Path | None:
     raw_photos = _col(pa_row, "photos")
     if not raw_photos:
@@ -110,35 +123,42 @@ def _find_bambuddy_photo(bambuddy_data_dir: Path, pa_row: sqlite3.Row) -> Path |
     if not names or not isinstance(names, list):
         return None
     photo_name = str(names[0]).strip()
-    if not photo_name:
+    if not photo_name or Path(photo_name).is_absolute():
         return None
 
+    base_root = bambuddy_data_dir.resolve()
     candidates: list[Path] = []
     if _col(pa_row, "file_path"):
-        arch_dir = (bambuddy_data_dir / str(_col(pa_row, "file_path"))).parent
-        candidates.extend([arch_dir / photo_name, arch_dir / "photos" / photo_name])
+        rel_fp = str(_col(pa_row, "file_path")).strip()
+        if rel_fp and not Path(rel_fp).is_absolute():
+            arch_dir = (base_root / rel_fp).parent
+            candidates.extend([arch_dir / photo_name, arch_dir / "photos" / photo_name])
     if _col(pa_row, "thumbnail_path"):
-        th_dir = (bambuddy_data_dir / str(_col(pa_row, "thumbnail_path"))).parent
-        candidates.extend([th_dir / photo_name, th_dir / "photos" / photo_name])
-    candidates.append(bambuddy_data_dir / "photos" / photo_name)
+        rel_th = str(_col(pa_row, "thumbnail_path")).strip()
+        if rel_th and not Path(rel_th).is_absolute():
+            th_dir = (base_root / rel_th).parent
+            candidates.extend([th_dir / photo_name, th_dir / "photos" / photo_name])
+    candidates.append(base_root / "photos" / photo_name)
 
     for c in candidates:
-        if c.is_file():
-            return c
+        safe_c = _safe_bambuddy_child(base_root, c)
+        if safe_c is not None and safe_c.suffix.lower() in _SAFE_IMPORT_IMAGE_EXTS:
+            return safe_c
     return None
 
 
 async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_DIR) -> dict[str, Any]:
-    db_file = bambuddy_data_dir / "bambuddy.db"
+    base_root = bambuddy_data_dir.resolve()
+    db_file = base_root / "bambuddy.db"
     if not db_file.is_file():
         return {"ok": False, "error": f"Bambuddy database not found at {db_file}"}
 
     ensure_dirs()
-    uri = f"file:{db_file.as_posix()}?mode=ro"
+    uri = f"{db_file.as_uri()}?mode=ro"
     src = sqlite3.connect(uri, uri=True)
     src.row_factory = sqlite3.Row
 
-    dst = await get_db()
+    dst = None
     stats = {
         "ok": True,
         "printers": 0,
@@ -159,6 +179,7 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
     }
 
     try:
+        dst = await get_db()
         src_tables = {r["name"] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
         # 1. Settings
@@ -352,9 +373,11 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
             # Locate archived .3mf file on disk
             arch_3mf_str = None
             if _col(pa, "file_path"):
-                cand_3mf = bambuddy_data_dir / str(_col(pa, "file_path"))
-                if cand_3mf.is_file():
-                    arch_3mf_str = str(cand_3mf)
+                rel_3mf = str(_col(pa, "file_path")).strip()
+                if rel_3mf and not Path(rel_3mf).is_absolute():
+                    safe_3mf = _safe_bambuddy_child(base_root, base_root / rel_3mf)
+                    if safe_3mf is not None:
+                        arch_3mf_str = str(safe_3mf)
 
             dur_sec = int(_col(pa, "print_time_seconds") or 0)
             e_kwh = round((dur_sec / 3600.0) * (avg_watts / 1000.0), 3) if dur_sec > 0 else 0.0
@@ -400,12 +423,13 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
 
             thumb_filename = None
             rel_thumb = (_col(pa, "thumbnail_path") or "").strip()
-            if rel_thumb:
-                cand1 = bambuddy_data_dir / rel_thumb
-                cand2 = bambuddy_data_dir / "archive" / rel_thumb
-                src_thumb = cand1 if cand1.is_file() else (cand2 if cand2.is_file() else None)
-                if src_thumb is not None:
-                    thumb_filename = f"bb_{bb_arch_id}.png"
+            if rel_thumb and not Path(rel_thumb).is_absolute():
+                src_thumb = (
+                    _safe_bambuddy_child(base_root, base_root / rel_thumb)
+                    or _safe_bambuddy_child(base_root, base_root / "archive" / rel_thumb)
+                )
+                if src_thumb is not None and src_thumb.suffix.lower() in _SAFE_IMPORT_IMAGE_EXTS:
+                    thumb_filename = f"bb_{bb_arch_id}{src_thumb.suffix.lower()}"
                     dst_thumb = (get_data_dir() / "thumbnails") / thumb_filename
                     if not dst_thumb.is_file():
                         shutil.copy2(src_thumb, dst_thumb)
@@ -649,4 +673,5 @@ async def import_from_bambuddy(bambuddy_data_dir: Path = DEFAULT_BAMBUDDY_DATA_D
         return stats
     finally:
         src.close()
-        await dst.close()
+        if dst is not None:
+            await dst.close()

@@ -470,7 +470,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     protected void onDestroy() {
         PrintProgressService.setUiListener(null);
         if (webView != null) {
-            try { webView.removeJavascriptInterface("Bridge"); } catch (Exception ignored) {}
+            try { webView.removeJavascriptInterface("NativeBridge"); } catch (Exception ignored) {}
             try { webView.stopLoading(); } catch (Exception ignored) {}
             try { webView.destroy(); } catch (Exception ignored) {}
             webView = null;
@@ -1564,7 +1564,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.29";
+            return "8.3.30";
         }
 
         @JavascriptInterface

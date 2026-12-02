@@ -137,9 +137,10 @@ class CameraBroadcaster:
                             break
                 if self._frame and self._frame_ip == ip_address and (not force_refresh or self._frame_mono > req_mono):
                     return self._frame
-                # If worker is still actively serving live viewers, return latest frame rather than kicking off the MJPEG stream
-                if self._viewers > 0 and self._worker_task is not None and not self._worker_task.done() and self._frame and self._frame_ip == ip_address:
-                    return self._frame
+                # If worker is still actively serving/connecting for live viewers on port 6000,
+                # never open a competing socket (Bambu A1/A1 Mini only allows 1 connection on port 6000).
+                if self._viewers > 0 and self._worker_task is not None and not self._worker_task.done():
+                    return self._frame if self._frame_ip == ip_address else None
 
             if eff_proto == "rtsps_322":
                 frame = await self._capture_rtsps_frame(ip_address, access_code, timeout=timeout)

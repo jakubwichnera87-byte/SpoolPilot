@@ -291,8 +291,14 @@ public class PrinterAppWidget extends AppWidgetProvider {
     }
 
     private static SpoolSlotSnap buildSlotSnap(String label, JSONObject sp, int lowThresh) {
-        String mat = sp.optString("material", "PLA");
-        String hex = sp.optString("hex", sp.optString("color_hex", "#00AE42"));
+        String mat = !sp.isNull("material") ? sp.optString("material", "PLA") : "PLA";
+        String hex = !sp.isNull("hex") ? sp.optString("hex", "") : "";
+        if (hex.isEmpty() || "null".equalsIgnoreCase(hex)) {
+            hex = !sp.isNull("color_hex") ? sp.optString("color_hex", "#00AE42") : "#00AE42";
+        }
+        if (hex.isEmpty() || "null".equalsIgnoreCase(hex)) {
+            hex = "#00AE42";
+        }
         double labelW = sp.optDouble("label_weight", 1000.0);
         double usedW = sp.optDouble("weight_used", 0.0);
         int remG = sp.has("remaining_g")

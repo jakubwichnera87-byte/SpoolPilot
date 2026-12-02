@@ -203,7 +203,9 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     if isinstance(densities, list):
                         for idx, d in enumerate(densities):
                             try:
-                                out.slot_density[idx + 1] = float(d)
+                                dv = float(d)
+                                if math.isfinite(dv) and dv > 0:
+                                    out.slot_density[idx + 1] = dv
                             except (ValueError, TypeError):
                                 pass
                 except Exception:
@@ -271,7 +273,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                         g_flush = 0.0
                         g_wipe = 0.0
                         m_fl = re.search(
-                            r";\s*(?:total\s+)?(?:flushed|flush|purge)(?:ed)?\s*(?:filament\s*)?(?:weight\s*)?(?:\[g\]\s*)?[:=]\s*([\d.,\s]+)",
+                            r";\s*(?:total\s+)?(?:flushed|flush|purged|purge)\s*(?:filament\s*)?(?:weight\s*)?(?:\[g\]\s*)?[:=]\s*([\d., \t]+)",
                             header_bytes,
                             re.IGNORECASE,
                         )
@@ -281,7 +283,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                                 if math.isfinite(fv) and fv > 0:
                                     g_flush += fv
                         m_wp = re.search(
-                            r";\s*(?:wipe|prime)\s*tower\s*(?:filament\s*)?(?:weight\s*)?(?:\[g\]\s*)?[:=]\s*([\d.,\s]+)",
+                            r";\s*(?:wipe|prime)\s*tower\s*(?:filament\s*)?(?:weight\s*)?(?:\[g\]\s*)?[:=]\s*([\d., \t]+)",
                             header_bytes,
                             re.IGNORECASE,
                         )
@@ -297,7 +299,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     pass
 
             # 5. Extract best thumbnail PNG
-            p_idx = out.plate_index or wanted_plate or 1
+            p_idx = out.plate_index or effective_wanted_plate or 1
             thumb_candidates = [
                 f"Metadata/plate_{p_idx}.png",
                 "Metadata/plate_1.png",
@@ -367,11 +369,10 @@ def compute_partial_slot_grams(
                             code = line.split(";", 1)[0].strip()
                             if not code:
                                 continue
-                            if code.startswith("M73 L") or code.startswith("M73\tL"):
-                                try:  # Bambu's explicit layer number ("M73 L3") wins over counting
-                                    current_layer = int(code.split("L", 1)[1].split()[0])
-                                except (ValueError, IndexError):
-                                    pass
+                            if code.startswith("M73 ") or code.startswith("M73\t"):
+                                m_l73 = re.match(r"^M73\s+(?:.*\s)?L(\d+)", code)
+                                if m_l73:
+                                    current_layer = int(m_l73.group(1))
                                 continue
                             if code == "M83":
                                 rel_e = True
@@ -448,7 +449,7 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
             last_r = -1
             # "M73 P12 R150" = progress / minutes left, "M73 L3" = layer (Bambu). NOT "M73.2 R1.0" (time-magnitude reset).
             m73_r_re = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
-            m73_l_re = re.compile(r"^M73\s+L(\d+)")
+            m73_l_re = re.compile(r"^M73\s+(?:.*\s)?L(\d+)")
             layer_re = re.compile(r";\s*layer\s+num/total_layer_num:\s*(\d+)")
             with zf.open(entry) as fh:
                 for raw_line in fh:

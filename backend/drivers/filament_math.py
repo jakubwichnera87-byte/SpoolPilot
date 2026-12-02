@@ -49,7 +49,7 @@ def get_material_density(material: str | None) -> float:
     """Resolve polymer density in g/cm^3 from any brand/material label."""
     if not material:
         return 1.24
-    norm = " ".join(str(material).upper().replace("_", "-").split()).strip()
+    norm = " ".join(str(material).upper().replace("_", "-").replace("PET-G", "PETG").split()).strip()
     if norm in MATERIAL_DENSITY_G_CM3:
         return MATERIAL_DENSITY_G_CM3[norm]
     # Check longest matching token first (e.g. "PLA-CF" before "PLA", "PETG-CF" before "PETG")
@@ -58,6 +58,10 @@ def get_material_density(material: str | None) -> float:
     for key in sorted(MATERIAL_DENSITY_G_CM3.keys(), key=len, reverse=True):
         if _re.search(rf"(?:^|[^A-Z0-9]){_re.escape(key)}(?:$|[^A-Z0-9])", norm):
             return MATERIAL_DENSITY_G_CM3[key]
+    if _re.search(r"(?:^|[^A-Z0-9])PA(?:6|12|HT)(?:$|[^A-Z0-9])", norm):
+        return MATERIAL_DENSITY_G_CM3.get("PA", 1.14)
+    if _re.search(r"(?:^|[^A-Z0-9])TPU\d{2}[AD](?:$|[^A-Z0-9])", norm):
+        return MATERIAL_DENSITY_G_CM3.get("TPU", 1.21)
     first = norm.partition(" ")[0].split("-")[0]
     return MATERIAL_DENSITY_G_CM3.get(first, 1.24)
 
@@ -68,24 +72,44 @@ def mm_to_grams(length_mm: float, material: str | None = "PLA", diameter_mm: flo
     For 1.75 mm filament:
       area = pi * (1.75 / 2)^2 = 2.405281875 mm^2 = 0.002405281875 cm^3 per mm.
     """
-    if length_mm is None or float(length_mm) <= 0.0:
+    if length_mm is None:
         return 0.0
-    diam = float(diameter_mm) if diameter_mm and float(diameter_mm) > 0 else 1.75
+    try:
+        len_val = float(length_mm)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(len_val) or len_val <= 0.0:
+        return 0.0
+    try:
+        diam_raw = float(diameter_mm) if diameter_mm is not None else 1.75
+        diam = diam_raw if (math.isfinite(diam_raw) and diam_raw > 0.0) else 1.75
+    except (TypeError, ValueError):
+        diam = 1.75
     radius_mm = diam / 2.0
     area_mm2 = math.pi * (radius_mm ** 2)
-    volume_cm3 = (float(length_mm) * area_mm2) / 1000.0
+    volume_cm3 = (len_val * area_mm2) / 1000.0
     density = get_material_density(material)
     return round(volume_cm3 * density, 2)
 
 
 def grams_to_mm(grams: float, material: str | None = "PLA", diameter_mm: float = 1.75) -> float:
     """Convert filament weight (grams) into length (mm)."""
-    if grams is None or float(grams) <= 0.0:
+    if grams is None:
         return 0.0
-    diam = float(diameter_mm) if diameter_mm and float(diameter_mm) > 0 else 1.75
+    try:
+        g_val = float(grams)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(g_val) or g_val <= 0.0:
+        return 0.0
+    try:
+        diam_raw = float(diameter_mm) if diameter_mm is not None else 1.75
+        diam = diam_raw if (math.isfinite(diam_raw) and diam_raw > 0.0) else 1.75
+    except (TypeError, ValueError):
+        diam = 1.75
     area_mm2 = math.pi * ((diam / 2.0) ** 2)
     density = get_material_density(material)
-    volume_cm3 = float(grams) / density
+    volume_cm3 = g_val / density
     return round((volume_cm3 * 1000.0) / area_mm2, 1)
 
 
