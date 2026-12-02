@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.35] - 2026-12-02
+
+### Dodano
+- **Wybór Refill vs Ze szpulą oraz podział zakupów (ile Refilli i ile ze szpulą) na PC i Androidzie** (`backend/db.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Dodano kolumnę `refill_qty` z migracją w `shopping_list`, pełną obsługę podziału `refill_qty` + `spool_qty` w `POST`/`PATCH`/`GET /api/shopping-list`, łączenie tej samej pozycji filamentu niezależnie od `is_refill`, podsumowanie stanu magazynu (w tym wolnych szpul z archiwum) oraz tworzenie dokładnej liczby szpul `is_refill=0` i `is_refill=1` po kliknięciu **Kupione → dodaj do magazynu** (zarówno online na PC, jak i offline na Androidzie 4G/5G).
+  - Dodano wygodne liczniki `🧵 Szpula [−/+]` i `♻️ Refill [−/+]` na każdej pozycji listy zakupów, przyciski `100% szpula` / `100% refill`, osobne pola ilości w katalogu kolorów oraz podsumowanie i eksport podziału przy kopiowaniu/udostępnianiu listy (PC + Android).
+  - Dodano przełącznik 1-kliknięciem `♻️ Refill` ↔ `🧵 Ze szpulą` na każdej karcie szpuli, filtry `🧵 Ze szpulą` i `♻️ Refill` na PC i Androidzie oraz jawny wybór formatu szpuli w edytorze szpuli na Androidzie (z synchronizacją offline `spool_refill` w `/api/mobile/sync-ops`).
+- **Pełny Magazyn filamentów na telefonie (Android)** (`backend/main.py`, `android/assets/www/index.html`):
+  - Dodano górny pasek podsumowania magazynu KPI (liczba szpul, pozostałe kg, wartość zapasu oraz klikalne filtry `🧵 Ze szpulą`, `♻️ Refill`, `⚠️ Końcówki`, `💧 Do suszenia`), sortowanie szpul (`Domyślnie`, `Najmniej g`, `Najwięcej g`, `Najmniej %`, `Materiał`, `Marka`), szybki przycisk `🛒` na kartach szpul oraz zakładkę **`📦 Archiwum`** synchronizowaną przez `/api/mobile/bundle` (`archived_spools`) z przywracaniem 1 dotknięciem (`↩️ Przywróć` + `spool_restore`).
+
 ## [8.3.34] - 2026-12-02
 
 ### Poprawiono
