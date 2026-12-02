@@ -336,7 +336,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.28\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.29\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");

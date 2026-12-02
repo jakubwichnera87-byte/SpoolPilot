@@ -815,3 +815,54 @@ async def get_all_settings(conn: aiosqlite.Connection) -> dict[str, Any]:
     cur = await conn.execute("SELECT key, value FROM settings")
     rows = await cur.fetchall()
     return {r["key"]: r["value"] for r in rows}
+
+
+def _spool_field(spool: Any, key: str) -> str:
+    if spool is None:
+        return ""
+    try:
+        val = spool[key]
+    except (KeyError, IndexError, TypeError):
+        val = getattr(spool, key, "") if not isinstance(spool, dict) else spool.get(key, "")
+    return str(val or "").strip()
+
+
+def format_spool_filament_label(spool: Any) -> str:
+    """Return canonical filament label including subtype, e.g. 'PLA Matte Ash Gray'."""
+    material = _spool_field(spool, "material")
+    subtype = _spool_field(spool, "subtype")
+    color_name = _spool_field(spool, "color_name")
+    parts: list[str] = []
+    if material:
+        parts.append(material)
+    if subtype:
+        sub_low = subtype.lower()
+        mat_low = material.lower()
+        if mat_low and sub_low.startswith(mat_low + " "):
+            subtype = subtype[len(material):].strip()
+        elif mat_low and (sub_low == mat_low or mat_low.endswith(" " + sub_low)):
+            subtype = ""
+        if subtype:
+            parts.append(subtype)
+    prefix = " ".join(parts).strip()
+    if color_name:
+        col_low = color_name.lower()
+        if prefix and (col_low == prefix.lower() or col_low.startswith(prefix.lower() + " ")):
+            return color_name
+        if subtype and (col_low == subtype.lower() or col_low.startswith(subtype.lower() + " ")):
+            color_name = color_name[len(subtype):].strip()
+        if color_name:
+            parts.append(color_name)
+    return " ".join(p for p in parts if p).strip()
+
+
+def format_spool_display_name(spool: Any) -> str:
+    """Return full display name including brand, material, subtype, and color, e.g. 'Bambu Lab PLA Matte Ash Gray'."""
+    brand = _spool_field(spool, "brand")
+    label = format_spool_filament_label(spool)
+    if brand and label:
+        if label.lower().startswith(brand.lower() + " "):
+            return label
+        return f"{brand} {label}".strip()
+    return brand or label
+

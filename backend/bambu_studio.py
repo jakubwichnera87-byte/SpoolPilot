@@ -266,7 +266,11 @@ def inspect_3mf_with_spools(
                 ),
             )
 
-        eff_rate = float(best_sp.get("effective_cost_per_kg") or best_sp.get("cost_per_kg") or default_cost_kg) if best_sp else default_cost_kg
+        if best_sp is not None:
+            eff_c = best_sp.get("effective_cost_per_kg")
+            eff_rate = float(eff_c) if eff_c is not None else (float(best_sp["cost_per_kg"]) if best_sp.get("cost_per_kg") is not None else default_cost_kg)
+        else:
+            eff_rate = default_cost_kg
         scost = round((req_g / 1000.0) * eff_rate, 2)
         filament_cost_pln = round(filament_cost_pln + scost, 2)
 
@@ -911,7 +915,9 @@ def export_spools_to_bambu_studio_presets(
             sys_index=sys_index,
         )
 
-        cost_kg = round(max(0.0, float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or 60.0)), 2)
+        eff_c_exp = sp.get("effective_cost_per_kg")
+        raw_cost_exp = float(eff_c_exp) if eff_c_exp is not None else (float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else 60.0)
+        cost_kg = round(max(0.0, raw_cost_exp), 2)
         cost_str = f"{cost_kg:.2f}" if cost_kg % 1 else str(int(cost_kg))
         col_hex = hex6(sp.get("hex") or sp.get("rgba") or "#00AE42")
         explicit_cali_flow = next(

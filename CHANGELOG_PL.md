@@ -4,6 +4,24 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.29] - 2026-12-01
+
+### Dodano
+- **Pełne nazwy filamentów w Historii wydruków (PC + Android)** (`backend/db.py`, `backend/main.py`, `backend/printer_hub.py`, `backend/bambu_cloud.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Dodano kanoniczne formatowanie `format_spool_filament_label()` / `format_spool_display_name()` z deduplikacją powtórzonych słów oraz wzbogacaniem w locie w `_serialize_print()`, dzięki czemu zarówno nowe, jak i starsze wydruki w bazie wyświetlają pełną nazwę `materiał + podtyp + kolor` (np. **`PLA Matte Ash Gray`**) w Historii PC, na kartach i w szczegółach Historii na Androidzie (z zawijaniem wierszy bez ucinania) oraz w wyszukiwarce.
+- **Historia suszenia z możliwością usuwania (PC + Android)** (`backend/main.py`, `frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Dodano globalny endpoint `GET /api/drying-logs`, dołączono `drying_logs` do `/api/mobile/bundle` i dodano obsługę operacji offline `delete_drying_log` w `/api/mobile/sync-ops`.
+  - Dodano trzecią podzakładkę **🔥 Historia suszenia** w **Szpulach** zarówno na PC, jak i na Androidzie (oraz historię suszenia danej szpuli w jej oknie szczegółów na Androidzie) z przyciskiem **🗑️ Usuń** przy każdym wpisie, który automatycznie przelicza `last_dried_at`.
+- **Rozbudowane Statystyki i Inteligentny Doradca Zakupów Szpul (PC + Android)** (`backend/burn_rate.py`, `backend/main.py`, `frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Dodano przełącznik okresu (`7d` / `30d` / `90d` / `Wszystko`), **Doradcę Zakupów Szpul** (tempo zużycia g/tydzień, dni zapasu, data zamówienia, baner **pakietu 4+ szpul z oszczędnością ~15%**, prognoza zapotrzebowania materiałów na 30/60 dni, Lista obserwacyjna 15–45 dni, wskazówki ♻️ Refill, przyciski dodawania pojedynczo i hurtowo do Listy zakupów), ranking **Top kolorów/filamentów** z pełnymi nazwami, **Koszt/wydruk + Koszt/h + Koszt/g**, **Niezawodność materiałów (% OK)**, rytm tygodnia i pory dnia, serie (streaks), rekordy, kondycję magazynu i statystyki suszenia.
+- **Rozbudowane Tipy do Bambu Studio i Poradniki Ustawień (15 → 21 kategorii na PC + Android)** (`frontend/app.js`, `frontend/index.html`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Dodano 6 obszernych nowych kategorii (190+ wskazówek): **Gotowe recepty ustawień**, **Dysze 0.2–0.8 mm**, **Filamenty Pro**, **Modele Bambu (A1 / P1S / X1C / H2D)**, **Powierzchnia i szwy** oraz **Workflow Pro**.
+
+### Poprawiono
+- **Dogłębny przegląd błędów całego stosu (33 zweryfikowane poprawki — 12 Backend, 21 PC i Android)**:
+  - **Backend**: wyeliminowano wyścig FTPS `.3mf` z finalizacją wydruku, naprawiono odczyt `remain` i `tray_weight` nieprzypisanych slotów RFID AMS na Stream Decku, zakres czasowy odpadów i `COALESCE` w agregatach SQL, zablokowano cofanie nowszego `last_dried_at` przez `_auto_complete_expired_dryers`, poprawiono priorytet `cloud_task_id` w `sync_cloud_tasks`, zabezpieczono niefinitywne wagi z Chmury, zachowano `core_weight == 0.0` i `cost_per_kg == 0.0` (darmowe szpule/refile), dodano `COALESCE(weight_used, 0.0)`, dodano operację `print_fav` i odświeżanie aktywnej drukarki w `/api/mobile/sync-ops`, przekazano `printer_spec` do eksportu wielu slicerów, przełączono `/api/studio/analyze-3mf` na `_load_serialized_spools`, poprawiono reset `skipped_objects` na słownik i zabezpieczono `NaN` w `/quote/sheet`.
+  - **Frontend PC i Android**: poprawiono parsowanie czasu UTC (`dryAgoText`/`fmtDate`), zachowanie `<details open>` w `renderDryingBanner`, przeliczanie kosztów i statystyk po `quickDeductPrintMobile`, etykiety aktywnych wydruków `printing`/`finalizing`, reset podtypu w `mobSpoolPickCatColor`, spójność odpadów `completed_purge_grams`, strażnik offline `photo_url`, odświeżanie UI po zakończeniu 30-sekundowego timera suszarki, wysyłkę temp-ID w `launchQueueItemMobile`, pomijanie niezmienionej wagi w PATCH, synchronizację `print_fav` po `cloud_task_id`, strażnik pustego adresu w `downloadPcSqliteDb`, obsługę `unit_telemetry` (snake_case) z PC, zegar rzeczywisty w `renderMobColorTimeline`, zachowanie `false` dla Strażnika AI, czyszczenie `live.job` po IDLE w bezpośrednim LAN multi-vendor, zachowanie stanu oświetlenia komory LED oraz przekazywanie `?lang=` przy zmianie/ponownym łączeniu drukarki.
+
 ## [8.3.28] - 2026-12-01
 
 ### Poprawiono

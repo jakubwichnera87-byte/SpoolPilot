@@ -79,9 +79,22 @@ async def enrich_spools_with_burn_rate(
             "reorder_lead_days": lead_days,
             "order_now_count": 0,
             "order_soon_count": 0,
+            "watch_count": 0,
             "total_spools_to_order": 0,
             "total_recommended_rolls": 0,
             "total_estimated_cost_pln": 0.0,
+            "next_order_by_date": None,
+            "bulk_bundle": {
+                "min_rolls_for_discount": 4,
+                "current_urgent_rolls": 0,
+                "combined_30d_rolls": 0,
+                "rolls_needed_for_bulk": 4,
+                "qualifies_now": False,
+                "qualifies_with_watch": False,
+                "est_bulk_savings_pln": 0.0,
+            },
+            "material_demand_30d": [],
+            "watch_items": [],
             "items": [],
         }
 
@@ -98,7 +111,7 @@ async def enrich_spools_with_burn_rate(
             for r in await cur_q.fetchall()
         }
 
-    # 1. Direct 30-day spool_usage_logs per spool
+    # 1. Direct 30-day spool_usage_logs per spool (includes quick-deducted grams on cancelled prints)
     cur_ul = await conn.execute(
         """
         SELECT spool_id,
@@ -107,7 +120,6 @@ async def enrich_spools_with_burn_rate(
         FROM spool_usage_logs
         WHERE spool_id IS NOT NULL
           AND grams_used > 0
-          AND COALESCE(status, 'completed') != 'cancelled'
           AND created_at >= datetime('now', '-30 days')
         GROUP BY spool_id
         """
@@ -125,7 +137,7 @@ async def enrich_spools_with_burn_rate(
                COUNT(*) AS prints_30d
         FROM prints
         WHERE filament_grams > 0
-          AND COALESCE(status, 'completed') NOT IN ('cancelled', 'printing')
+          AND COALESCE(status, 'completed') NOT IN ('cancelled', 'printing', 'finalizing')
           AND COALESCE(completed_at, started_at, created_at) >= datetime('now', '-30 days')
         GROUP BY COALESCE(NULLIF(filament_type, ''), 'PLA')
         """
@@ -149,10 +161,11 @@ async def enrich_spools_with_burn_rate(
     today_date = now_utc.date()
 
     try:
-        raw_low = float(cfg.get("low_spool_threshold_g") or 120.0)
-        low_thresh = max(10.0, raw_low) if math.isfinite(raw_low) else 120.0
+        raw_low_val = cfg.get("low_spool_threshold_g")
+        raw_low = float(raw_low_val) if (raw_low_val is not None and str(raw_low_val).strip() != "") else 100.0
+        low_thresh = max(0.0, raw_low) if math.isfinite(raw_low) else 100.0
     except (ValueError, TypeError, OverflowError):
-        low_thresh = 120.0
+        low_thresh = 100.0
 
     for sp in spools:
         sid = int(sp["id"])
@@ -243,50 +256,112 @@ def build_filament_shopping_list(
     default_cost_kg: float = 60.0,
     lead_days: int = 5,
 ) -> dict[str, Any]:
-    """Builds the Smart Filament Shopping List (`order_now` + `order_soon`) with roll recommendations & PLN cost."""
+    """Builds the Smart Filament Shopping List (`order_now` + `order_soon`) with roll recommendations,
+    watch list (15-45d), 30/60-day material demand forecast, and bulk-order bundle advisor."""
+    from .db import format_spool_filament_label
+
     candidates: list[dict[str, Any]] = []
+    watch_items: list[dict[str, Any]] = []
+    mat_agg: dict[str, dict[str, Any]] = {}
+    has_reusable_bambu_spool = any(
+        (not sp.get("archived"))
+        and ("bambu" in str(sp.get("brand") or "").lower())
+        and (not bool(sp.get("is_refill")))
+        for sp in spools
+    )
+
     for sp in spools:
         if sp.get("archived"):
             continue
         fc = sp.get("forecast") or {}
-        st = fc.get("reorder_status")
-        if st not in ("order_now", "order_soon"):
-            continue
-
+        st = fc.get("reorder_status") or "idle"
         gpd = float(fc.get("grams_per_day") or 0.0)
+        gpw = float(fc.get("grams_per_week") or round(gpd * 7.0, 1))
+        g30 = float(fc.get("grams_30d") or round(gpd * 30.0, 1))
         avail_g = float(fc.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
+        rem_g = float(sp.get("remaining_g") or 0.0)
         label_w = max(250.0, float(sp.get("label_weight") or 1000.0))
         roll_kg = round(label_w / 1000.0, 2)
-        unit_cost_kg = float(sp.get("effective_cost_per_kg") or sp.get("cost_per_kg") or default_cost_kg)
+        eff_c = sp.get("effective_cost_per_kg")
+        unit_cost_kg = float(eff_c) if eff_c is not None else (float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else default_cost_kg)
         roll_price_pln = round(unit_cost_kg * roll_kg, 2)
+        fil_label = format_spool_filament_label(sp) or f"{sp.get('material') or 'PLA'} {sp.get('color_name') or ''}".strip()
+
+        # Aggregate 30d/60d demand & stock per material family
+        fam = _norm_mat(sp.get("material"))
+        m_ent = mat_agg.setdefault(
+            fam,
+            {
+                "material": fam,
+                "active_spools": 0,
+                "stock_g": 0.0,
+                "free_stock_g": 0.0,
+                "demand_30d_g": 0.0,
+                "demand_60d_g": 0.0,
+                "grams_per_week": 0.0,
+                "unit_cost_kg": unit_cost_kg,
+            },
+        )
+        m_ent["active_spools"] += 1
+        m_ent["stock_g"] += rem_g
+        m_ent["free_stock_g"] += avail_g
+        m_ent["demand_30d_g"] += g30
+        m_ent["demand_60d_g"] += g30 * 2.0
+        m_ent["grams_per_week"] += gpw
+
+        days_rem = fc.get("days_remaining")
+        is_bambu = "bambu" in str(sp.get("brand") or "").lower()
+        refill_eligible = bool(is_bambu and (has_reusable_bambu_spool or sp.get("is_refill")))
+        reserved_q = float(sp.get("reserved_queue_g") or 0.0)
+
+        if reserved_q > rem_g and reserved_q > 0:
+            reason = "queue_exceeds_stock"
+        elif days_rem is not None and days_rem <= lead_days:
+            reason = "runout_before_delivery"
+        elif st == "order_now":
+            reason = "low_stock"
+        elif st == "order_soon":
+            reason = "order_soon"
+        else:
+            reason = "plan_ahead"
 
         # Recommend enough rolls to cover at least 30 days of burn-rate (minimum 1 roll, max 5)
         needed_30d_g = max(label_w * 0.5, (gpd * 30.0) - avail_g)
         rec_rolls = max(1, min(5, int(math.ceil(needed_30d_g / label_w))))
         est_cost = round(rec_rolls * roll_price_pln, 2)
 
-        candidates.append(
-            {
-                "spool_id": int(sp["id"]),
-                "brand": sp.get("brand") or "Bambu Lab",
-                "material": sp.get("material") or "PLA",
-                "subtype": sp.get("subtype") or "",
-                "color_name": sp.get("color_name") or "",
-                "hex": sp.get("hex") or "#00AE42",
-                "remaining_g": round(float(sp.get("remaining_g") or 0.0), 1),
-                "free_after_queue_g": round(avail_g, 1),
-                "in_ams": bool(sp.get("assigned_slots")),
-                "grams_per_day": gpd,
-                "days_remaining": fc.get("days_remaining"),
-                "estimated_runout_date": fc.get("estimated_runout_date"),
-                "reorder_by_date": fc.get("reorder_by_date"),
-                "reorder_status": st,
-                "recommended_rolls": rec_rolls,
-                "roll_weight_g": int(round(label_w)),
-                "unit_roll_price_pln": roll_price_pln,
-                "estimated_cost_pln": est_cost,
-            }
-        )
+        entry = {
+            "spool_id": int(sp["id"]),
+            "brand": sp.get("brand") or "Bambu Lab",
+            "material": sp.get("material") or "PLA",
+            "subtype": sp.get("subtype") or "",
+            "color_name": sp.get("color_name") or "",
+            "filament_label": fil_label,
+            "hex": sp.get("hex") or "#00AE42",
+            "remaining_g": round(rem_g, 1),
+            "free_after_queue_g": round(avail_g, 1),
+            "reserved_queue_g": round(reserved_q, 1),
+            "in_ams": bool(sp.get("assigned_slots")),
+            "is_refill": bool(sp.get("is_refill")),
+            "refill_eligible": refill_eligible,
+            "grams_per_day": gpd,
+            "grams_per_week": round(gpw, 1),
+            "grams_30d": round(g30, 1),
+            "days_remaining": days_rem,
+            "estimated_runout_date": fc.get("estimated_runout_date"),
+            "reorder_by_date": fc.get("reorder_by_date"),
+            "reorder_status": st,
+            "urgency_reason": reason,
+            "recommended_rolls": rec_rolls,
+            "roll_weight_g": int(round(label_w)),
+            "unit_roll_price_pln": roll_price_pln,
+            "estimated_cost_pln": est_cost,
+        }
+
+        if st in ("order_now", "order_soon"):
+            candidates.append(entry)
+        elif days_rem is not None and days_rem <= 45:
+            watch_items.append(entry)
 
     candidates.sort(
         key=lambda x: (
@@ -295,18 +370,73 @@ def build_filament_shopping_list(
             x["free_after_queue_g"],
         )
     )
+    watch_items.sort(key=lambda x: (x["days_remaining"] if x["days_remaining"] is not None else 999, x["free_after_queue_g"]))
 
     order_now_cnt = sum(1 for c in candidates if c["reorder_status"] == "order_now")
     order_soon_cnt = sum(1 for c in candidates if c["reorder_status"] == "order_soon")
     tot_rolls = sum(int(c["recommended_rolls"]) for c in candidates)
     tot_pln = round(sum(float(c["estimated_cost_pln"]) for c in candidates), 2)
 
+    # Bulk-order bundle advisor (Bambu / common EU 4+ roll bulk discount tier ~15%)
+    bulk_min_rolls = 4
+    combined_30d_rolls = tot_rolls + sum(int(w["recommended_rolls"]) for w in watch_items if (w["days_remaining"] or 99) <= 30)
+    rolls_to_bulk = max(0, bulk_min_rolls - tot_rolls)
+    est_bulk_savings_pln = round(tot_pln * 0.15, 2) if tot_rolls >= bulk_min_rolls else round(
+        (tot_pln + rolls_to_bulk * default_cost_kg) * 0.15, 2
+    ) if candidates else 0.0
+    next_order_date = next((c["reorder_by_date"] for c in candidates if c.get("reorder_by_date")), None)
+
+    material_demand_30d: list[dict[str, Any]] = []
+    for fam, m in mat_agg.items():
+        d30 = round(m["demand_30d_g"], 1)
+        d60 = round(m["demand_60d_g"], 1)
+        stk = round(m["stock_g"], 1)
+        free_stk = round(m["free_stock_g"], 1)
+        gpd_fam = d30 / 30.0 if d30 > 0 else 0.0
+        runway = int(round(free_stk / gpd_fam)) if gpd_fam >= 0.15 else None
+        deficit_30d = round(max(0.0, d30 - free_stk), 1)
+        deficit_60d = round(max(0.0, d60 - free_stk), 1)
+        rec_rolls_30 = int(math.ceil(deficit_30d / 1000.0)) if deficit_30d > 50 else 0
+        rec_rolls_60 = int(math.ceil(deficit_60d / 1000.0)) if deficit_60d > 50 else 0
+        material_demand_30d.append(
+            {
+                "material": fam,
+                "active_spools": m["active_spools"],
+                "stock_g": stk,
+                "free_stock_g": free_stk,
+                "grams_per_week": round(m["grams_per_week"], 1),
+                "demand_30d_g": d30,
+                "demand_60d_g": d60,
+                "runway_days": runway,
+                "deficit_30d_g": deficit_30d,
+                "deficit_60d_g": deficit_60d,
+                "recommended_rolls_30d": rec_rolls_30,
+                "recommended_rolls_60d": rec_rolls_60,
+                "est_cost_30d_pln": round(rec_rolls_30 * (float(m["unit_cost_kg"]) if m.get("unit_cost_kg") is not None else default_cost_kg), 2),
+            }
+        )
+    material_demand_30d.sort(key=lambda x: (-x["demand_30d_g"], x["runway_days"] if x["runway_days"] is not None else 9999))
+
     return {
         "reorder_lead_days": lead_days,
         "order_now_count": order_now_cnt,
         "order_soon_count": order_soon_cnt,
+        "watch_count": len(watch_items),
         "total_spools_to_order": len(candidates),
         "total_recommended_rolls": tot_rolls,
         "total_estimated_cost_pln": tot_pln,
+        "next_order_by_date": next_order_date,
+        "bulk_bundle": {
+            "min_rolls_for_discount": bulk_min_rolls,
+            "current_urgent_rolls": tot_rolls,
+            "combined_30d_rolls": combined_30d_rolls,
+            "rolls_needed_for_bulk": rolls_to_bulk,
+            "qualifies_now": tot_rolls >= bulk_min_rolls,
+            "qualifies_with_watch": combined_30d_rolls >= bulk_min_rolls,
+            "est_bulk_savings_pln": est_bulk_savings_pln,
+        },
+        "material_demand_30d": material_demand_30d,
+        "watch_items": watch_items[:12],
         "items": candidates,
     }
+

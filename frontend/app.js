@@ -285,9 +285,7 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
 function dryAgoText(dr) {
   const pl = isPlLang();
   if (!dr || !dr.last_dried_at) return pl ? "nie suszona" : "never dried";
-  const raw = String(dr.last_dried_at);
-  const iso = raw.includes("T") ? raw : raw.replace(" ", "T") + "Z"; // same rule as fmtDate
-  const t = new Date(iso).getTime();
+  const t = parseUtcIsoMs(dr.last_dried_at);
   if (!Number.isFinite(t)) return "";
   const days = Math.floor((Date.now() - t) / 86400000);
   if (days <= 0) return pl ? "suszona dziś" : "dried today";
@@ -785,9 +783,9 @@ function fmtFinishClock(epochSec, remainingMin) {
 
 function fmtDate(iso) {
   if (!iso) return "—";
-  const clean = iso.includes("T") ? iso : iso.replace(" ", "T") + "Z";
-  const d = new Date(clean);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  const ms = parseUtcIsoMs(iso);
+  if (!Number.isFinite(ms)) return String(iso).slice(0, 16);
+  const d = new Date(ms);
   const loc = typeof window.getDateLocaleTag === "function" ? window.getDateLocaleTag() : "pl-PL";
   return d.toLocaleString(loc, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
@@ -1642,14 +1640,15 @@ function renderDryingBanner(alerts, dueMaintCount) {
   });
   banner.classList.toggle("hidden", !rows.length);
   if (rows.length > 1) {
+    const wasOpen = Boolean(banner.querySelector("details.drying-fold")?.open);
     const pl = isPlLang();
     const dryCnt = (alerts || []).length;
     const summaryParts = [];
     if (dryCnt > 0) summaryParts.push(pl ? `💧 ${dryCnt} szpul wymaga suszenia` : `💧 ${dryCnt} spools need drying`);
     if (dueMaintCount > 0) summaryParts.push(pl ? `🛠️ ${dueMaintCount} zadań serwisowych` : `🛠️ ${dueMaintCount} service tasks due`);
-    const names = (alerts || []).slice(0, 3).map((sp) => `${sp.material} ${sp.color_name}`).join(", ");
+    const names = (alerts || []).slice(0, 3).map((sp) => `${sp.material} ${sp.subtype || ""} ${sp.color_name}`.replace(/\s+/g, " ").trim()).join(", ");
     banner.innerHTML = `
-      <details class="drying-fold">
+      <details class="drying-fold"${wasOpen ? " open" : ""}>
         <summary class="drying-fold-summary">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">
             <strong>${esc(summaryParts.join(" • "))}</strong>
@@ -2287,12 +2286,14 @@ function renderDashboard(data) {
     $("#recent-prints-grid").innerHTML = data.recent_prints
       .map((p) => {
         const thumb = p.thumbnail_url ? `<img class="print-thumb" src="${esc(p.thumbnail_url)}" alt="" loading="lazy" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('div'),{className:'print-thumb-placeholder',textContent:'🧊'}))" />` : `<div class="print-thumb-placeholder">🧊</div>`;
+        const filSummary = formatPrintFilamentsSummaryPc(p);
         return `
           <div class="print-mini-card">
             ${thumb}
             <div class="print-mini-body">
               <div class="print-mini-title" title="${esc(p.title)}">${p.is_favorite ? "⭐ " : ""}${esc(p.title)}</div>
               <div class="print-mini-meta"><strong>${p.filament_grams.toFixed(1)} g</strong> • ${fmtPln(p.total_cost_pln)} • ${fmtDuration(p.duration_seconds)}</div>
+              ${filSummary ? `<div class="print-mini-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(filSummary)}">🧵 ${esc(filSummary)}</div>` : ""}
               <div class="print-mini-meta" style="display:flex;justify-content:space-between;align-items:center">
                 <span><span class="source-pill ${esc(p.source)}">${esc(p.source)}</span> ${fmtDate(p.completed_at)}</span>
                 <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)})'>💰</button>
@@ -2712,9 +2713,41 @@ async function renderMyShoppingList() {
   if (keep.qty) $("#shop-add-qty").value = keep.qty;
 }
 
+window.addAllUrgentToShoppingList = async () => {
+  const pl = isPlLang();
+  const shopData = state._lastShopForecast || state.dashboard?.filament_shopping_list;
+  const items = (shopData?.items || []).filter((it) => it && it.spool_id);
+  if (!items.length) return;
+  let added = 0;
+  for (const it of items) {
+    try {
+      await api("/api/shopping-list", {
+        method: "POST",
+        body: JSON.stringify({
+          brand: it.brand || "Bambu Lab",
+          material: it.material || "PLA",
+          subtype: it.subtype || "",
+          color_name: it.color_name || "",
+          rgba: it.hex || "#FFFFFF",
+          is_refill: Boolean(it.refill_eligible || it.is_refill),
+          qty: Math.max(1, Number(it.recommended_rolls) || 1),
+          label_weight: Number(it.roll_weight_g || 1000),
+          source_spool_id: Number(it.spool_id),
+        }),
+      });
+      added++;
+    } catch (_) {}
+  }
+  if (added > 0) {
+    toast(pl ? `🛒 Dodano ${added} pilnych szpul do listy zakupów!` : `🛒 Added ${added} urgent spool(s) to your shopping list!`);
+    loadShoppingList();
+  }
+};
+
 function renderFilamentShoppingListCard(shopData, targetId) {
   const card = document.getElementById(targetId);
   if (!card) return;
+  if (shopData) state._lastShopForecast = shopData;
   const items = shopData?.items || [];
   if (!items.length) {
     card.classList.add("hidden");
@@ -2725,6 +2758,29 @@ function renderFilamentShoppingListCard(shopData, targetId) {
   const lead = Number(shopData.reorder_lead_days || 5);
   const totRolls = Number(shopData.total_recommended_rolls || items.length);
   const totPln = Number(shopData.total_estimated_cost_pln || 0);
+  const bb = shopData.bulk_bundle || null;
+  let bundleHtml = "";
+  if (bb && totRolls > 0) {
+    if (bb.qualifies_now) {
+      bundleHtml = `<div style="margin:6px 0 10px;padding:8px 10px;border-radius:10px;background:rgba(0,174,66,0.12);border:1px solid rgba(74,222,128,0.4);font-size:0.8rem">
+        🎁 <strong>${pl ? `Pakiet hurtowy gotowy (${totRolls} rolek ≥ ${bb.min_rolls_for_discount})` : `Bulk discount tier ready (${totRolls} rolls ≥ ${bb.min_rolls_for_discount})`}</strong> — ${pl ? "zamawiając razem oszczędzasz ok." : "bundling saves approx."} <strong style="color:#4ade80">~${fmtPln(bb.est_bulk_savings_pln)}</strong> (~15%)!
+        ${shopData.next_order_by_date ? ` • 📆 ${pl ? "Najbliższy termin" : "Next deadline"}: <strong>${fmtShortDayMonth(shopData.next_order_by_date)}</strong>` : ""}
+      </div>`;
+    } else {
+      const needMore = Number(bb.rolls_needed_for_bulk || 0);
+      bundleHtml = `<div style="margin:6px 0 10px;padding:8px 10px;border-radius:10px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.35);font-size:0.8rem">
+        💡 <strong>${pl ? `Do rabatu hurtowego (${bb.min_rolls_for_discount}+ rolek) brakuje ${needMore} rol.` : `Add ${needMore} more roll(s) for ${bb.min_rolls_for_discount}+ bulk discount`}</strong>
+        ${bb.qualifies_with_watch ? (pl ? " — dobierz z listy „Obserwuj (15–45 dni)” poniżej i zaoszczędź " : " — bundle with Watch List (15–45d) below to save ") : (pl ? " — łączne oszczędności ok. " : " — est. savings ")}
+        <strong style="color:#7dd3fc">~${fmtPln(bb.est_bulk_savings_pln)}</strong>!
+      </div>`;
+    }
+  }
+  const reasonLabel = (r) => {
+    if (r === "queue_exceeds_stock") return pl ? "⚠️ Kolejka > zapas" : "⚠️ Queue > stock";
+    if (r === "runout_before_delivery") return pl ? "🚚 Braknie przed dostawą" : "🚚 Runs out before delivery";
+    if (r === "low_stock") return pl ? "📉 Niski stan" : "📉 Low stock";
+    return pl ? "⏳ Wkrótce koniec" : "⏳ Running low soon";
+  };
   card.classList.remove("hidden");
   card.innerHTML = `
     <div class="card-header" style="margin-bottom:8px">
@@ -2736,8 +2792,10 @@ function renderFilamentShoppingListCard(shopData, targetId) {
         ${shopData.order_now_count > 0 ? `<span class="dry-pill due">🚨 ${shopData.order_now_count} ${pl ? "pilne" : "urgent"}</span>` : ""}
         ${shopData.order_soon_count > 0 ? `<span class="dry-pill soon">🛒 ${shopData.order_soon_count} ${pl ? "wkrótce" : "soon"}</span>` : ""}
         <span class="slot-tag rfid">📦 ${totRolls}× ${pl ? "rolka" : "rolls"} • ~<strong>${fmtPln(totPln)}</strong></span>
+        <button type="button" class="btn btn-primary btn-sm" onclick="addAllUrgentToShoppingList()">🛒 ${pl ? "Dodaj wszystkie do listy" : "Add all to list"}</button>
       </div>
     </div>
+    ${bundleHtml}
     <div class="shopping-list-grid">
       ${items
         .map((it) => {
@@ -2745,17 +2803,20 @@ function renderFilamentShoppingListCard(shopData, targetId) {
           const dotCls = isDarkHexColor(it.hex) ? " dark-spool-ring" : "";
           const daysStr = it.days_remaining != null ? `⏳ ~${it.days_remaining} ${pl ? "dni" : "d"}` : "";
           const byStr = it.reorder_by_date ? `${pl ? "Zamów do" : "Order by"} ${fmtShortDayMonth(it.reorder_by_date)}` : "";
+          const filTitle = it.filament_label || `${it.material || ""} ${it.subtype || ""} ${it.color_name || ""}`.replace(/\s+/g, " ").trim();
+          const wkStr = Number(it.grams_per_week || 0) > 0 ? ` • 🔥 ${Math.round(it.grams_per_week)} g/${pl ? "tydz." : "wk"}` : "";
+          const refTip = it.refill_eligible ? ` <span class="slot-tag" title="${pl ? "Masz wielorazowe szpule Bambu — kup tańszy Refill!" : "You own reusable Bambu spools — buy cheaper Refill!"}">♻️ Refill</span>` : "";
           return `
             <div class="shopping-item-row ${isNow ? "urgent" : "soon"}">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
                 <span class="bd-dot${dotCls}" style="background:${esc(it.hex || "#00ae42")};width:14px;height:14px;flex-shrink:0"></span>
                 <div style="min-width:0">
-                  <strong style="font-size:0.82rem">#${it.spool_id} ${esc(it.brand)} ${esc(it.material)} ${esc(it.subtype || "")} — ${esc(it.color_name)}</strong>
+                  <strong style="font-size:0.84rem">#${it.spool_id} ${esc(filTitle)}</strong> <span class="muted-line" style="display:inline;font-size:0.72rem">(${esc(it.brand)})</span>${refTip}
                   <div class="muted-line" style="font-size:0.73rem">
-                    <strong>${Math.round(it.free_after_queue_g ?? it.remaining_g ?? 0)} g</strong> ${pl ? "wolne" : "free"}
-                    ${it.grams_per_day > 0 ? ` • 📉 ~${Number(it.grams_per_day).toFixed(1)} ${pl ? "g/dzień" : "g/day"}` : ""}
+                    <strong>${Math.round(it.free_after_queue_g ?? it.remaining_g ?? 0)} g</strong> ${pl ? "wolne" : "free"}${wkStr}
                     ${daysStr ? ` • ${daysStr}` : ""}
                     ${byStr ? ` • <strong>${esc(byStr)}</strong>` : ""}
+                    • <span>${esc(reasonLabel(it.urgency_reason))}</span>
                   </div>
                 </div>
               </div>
@@ -3115,16 +3176,91 @@ function updatePcShoppingSubBadge() {
 }
 
 window.setPcSpoolsSub = (sub) => {
-  const target = sub === "shopping" ? "shopping" : "inventory";
+  const target = sub === "shopping" ? "shopping" : sub === "drying" ? "drying" : "inventory";
   state._spoolsSub = target;
   document.querySelectorAll("#spools-subtabs [data-spools-sub]").forEach((b) => {
     b.classList.toggle("active", b.dataset.spoolsSub === target);
   });
   document.getElementById("spools-pane-inventory")?.classList.toggle("hidden", target !== "inventory");
   document.getElementById("spools-pane-shopping")?.classList.toggle("hidden", target !== "shopping");
+  document.getElementById("spools-pane-drying")?.classList.toggle("hidden", target !== "drying");
   if (target === "shopping") {
     loadShoppingList();
+  } else if (target === "drying") {
+    loadPcGlobalDryingHistory();
   }
+};
+
+window.loadPcGlobalDryingHistory = async () => {
+  const listEl = document.getElementById("pc-drying-hist-list");
+  if (!listEl) return;
+  const pl = isPlLang();
+  const titleEl = document.getElementById("pc-drying-hist-title");
+  const subEl = document.getElementById("pc-drying-hist-sub");
+  if (titleEl) titleEl.textContent = pl ? "🔥 Historia suszenia filamentów" : "🔥 Filament Drying History";
+  const sel = document.getElementById("pc-drying-spool-filter");
+  const curFilter = sel ? sel.value : "";
+  if (sel) {
+    const spools = (state.dashboard?.spools || []).slice().sort((a, b) => Number(a.id) - Number(b.id));
+    const opts = [
+      `<option value="">${pl ? "Wszystkie szpule" : "All spools"}</option>`,
+      ...spools.map((s) => {
+        const lbl = formatSpoolFilamentLabelPc(s) || `${s.material || "PLA"} ${s.color_name || ""}`.trim();
+        return `<option value="${Number(s.id)}" ${String(s.id) === String(curFilter) ? "selected" : ""}>#${Number(s.id)} ${esc(lbl)}</option>`;
+      }),
+    ];
+    sel.innerHTML = opts.join("");
+  }
+  try {
+    const qs = curFilter ? `?spool_id=${encodeURIComponent(curFilter)}&limit=200` : "?limit=200";
+    const res = await api(`/api/drying-logs${qs}`);
+    const items = Array.isArray(res?.items) ? res.items : [];
+    const cntBadge = document.getElementById("spools-dry-sub-cnt");
+    if (cntBadge && !curFilter) {
+      cntBadge.textContent = String(items.length);
+      cntBadge.classList.toggle("hidden", items.length <= 0);
+    }
+    if (subEl) {
+      subEl.textContent = pl
+        ? `Sesje: ${items.length} • Łącznie: ${Number(res?.total_hours || 0).toFixed(1)} h suszenia (możesz usunąć dowolny wpis)`
+        : `Sessions: ${items.length} • Total: ${Number(res?.total_hours || 0).toFixed(1)} h drying (click trash to delete any entry)`;
+    }
+    if (!items.length) {
+      listEl.innerHTML = `<div class="empty-state-box" style="padding:20px"><div class="empty-state-icon">🔥</div><strong>${pl ? "Brak zapisanych sesji suszenia" : "No drying sessions recorded yet"}</strong><div class="muted-line">${pl ? "Uruchom suszarkę lub zapisz ręczne suszenie na karcie wybranej szpuli — każdy wpis pojawi się tutaj." : "Start a dryer timer or log drying from any spool card — every session appears here."}</div></div>`;
+      return;
+    }
+    listEl.innerHTML = items
+      .map((l) => {
+        const dotCls = isDarkHexColor(l.hex) ? " dark-spool-ring" : "";
+        const filLbl = l.filament_label || `${l.material || "PLA"} ${l.subtype || ""} ${l.color_name || ""}`.replace(/\s+/g, " ").trim();
+        return `<div class="log-item">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+            <span class="bd-dot${dotCls}" style="background:${esc(l.hex || "#64748b")};width:14px;height:14px;flex-shrink:0"></span>
+            <div style="min-width:0">
+              <div><strong>#${Number(l.spool_id)} ${esc(filLbl)}</strong> <span class="slot-tag" style="margin-left:4px">${Number(l.duration_hours || 0).toFixed(1)}h${l.temp_c ? ` @ ${Number(l.temp_c)}°C` : ""}</span></div>
+              <div class="muted-line">${fmtDate(l.dried_at)}${l.notes ? ` • ${esc(l.notes)}` : ""}</div>
+            </div>
+          </div>
+          <div class="btn-row" style="flex-shrink:0">
+            <button type="button" class="btn btn-danger-ghost btn-sm" title="${pl ? "Usuń wpis suszenia" : "Delete drying entry"}" onclick="removeGlobalDryingLog(${Number(l.id)}, ${Number(l.spool_id)})">🗑️</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="muted-line">${esc(err?.message || "Failed to load drying history")}</div>`;
+  }
+};
+
+window.removeGlobalDryingLog = async (logId, spoolId) => {
+  const pl = isPlLang();
+  await api(`/api/drying-logs/${Number(logId)}`, { method: "DELETE" });
+  toast(pl ? "🗑️ Usunięto wpis z historii suszenia." : "🗑️ Drying history entry deleted.");
+  await loadPcGlobalDryingHistory();
+  if (spoolId && $("#dry-spool-id")?.value && Number($("#dry-spool-id").value) === Number(spoolId)) {
+    refreshDryingLogsList(spoolId);
+  }
+  loadDashboard();
 };
 
 window.setPcModelsSub = (sub) => {
@@ -6476,6 +6612,158 @@ function getStudioCheatSheetsData(pl) {
         ["Z (with object selected)", "Zoom to Object", "Centers and zooms the camera directly onto the selected part."],
       ],
     },
+    {
+      id: "presets_recipes",
+      cat: pl ? "🎯 Gotowe przepisy" : "🎯 Settings Recipes",
+      title: pl ? "🎯 Gotowe przepisy ustawień Bambu Studio (Cel → Dokładne parametry)" : "🎯 Ready-to-Use Bambu Studio Settings Recipes (Goal → Exact Values)",
+      headers: pl ? ["Cel wydruku", "Kluczowe ustawienia", "Dlaczego to działa"] : ["Print Goal", "Exact Parameters", "Why It Works"],
+      rows: pl ? [
+        ["Figurka / detal (0.4 mm)", "0.08–0.12 mm • Arachne • 3 walls • Outer/Inner • 15% Gyroid", "Arachne zachowuje cienkie rysy twarzy, Outer/Inner daje równą fakturę bez artefaktów."],
+        ["Figurka ultra-detal (0.2 mm)", "0.06–0.08 mm • Outer wall 40–60 mm/s • Tree Slim • Brim 5 mm", "Jakość zbliżona do żywicy SLA na A1/P1/X1 bez zapachu żywicy!"],
+        ["Część techniczna / uchwyt", "0.20 mm • 5–6 walls • 25–35% Gyroid/Cross Hatch • Inner/Outer", "Wytrzymałość dają ściany (walls), NIE 100% infill. 5 ścian bije 80% wypełnienia."],
+        ["Szybki prototyp / test pasowania", "0.28 mm • 2 walls • 10% Lightning/Gyroid • 0.45–0.50 mm line width", "Drukuje ~2× szybciej przy minimalnym zużyciu filamentu — idealny do testu wymiarów."],
+        ["Wielokolor AMS (Eko / mało poopu)", "Flushing mult. 0.65 • Flush into infill ON • Clone 4–8× na stole • Long retraction when cut", "Oszczędza 40–75% odpadu! 8 breloków generuje tyle samo poopu co 1 brelok."],
+        ["Wodoszczelny wazon / doniczka", "0.16 mm • 4 walls (lub 0.6 mm dysza × 2 walls) • Flow +3% • Seam Random/Scarf", "Szersza linia (0.55–0.65 mm) + lekki nadmiar flow zamyka mikropory między ścieżkami."],
+        ["Idealne podpory PLA + PETG", "Support Interface = PETG (do PLA) • Top Z = 0.0 mm • Interface spacing = 0 • Flush 800 mm³", "PLA i PETG się nie kleją — spód nad podporą jest gładki jak ze stołu!"],
+        ["Druk nocny cichy (<45 dB)", "Silent Mode (50%) • Accel Outer 2500 • Aux Fan 0% • Chamber Fan 40%", "Eliminuje gwizd wentylatorów i rezonans stołu w nocy bez spadku jakości."],
+        ["Elastyczne TPU 95A (bez AMS)", "External spool • Max Vol. Speed 3.5 mm³/s • Retraction 0.4 mm • Avoid crossing wall ON", "Stałe powolne ciśnienie eliminuje zacięcia i nitkowanie w ekstruderze."],
+        ["HueForge / Litofan", "0.08 mm (1st layer 0.16) • 100% Rectilinear (Aligned) • Classic wall • Color change po warstwie", "Pełne 100% wypełnienie zapewnia powtarzalną przepuszczalność światła (TD)."],
+      ] : [
+        ["Miniature / detail (0.4 mm)", "0.08–0.12 mm • Arachne • 3 walls • Outer/Inner • 15% Gyroid", "Arachne preserves tiny features while Outer/Inner delivers ultra-clean outer walls."],
+        ["Ultra-detail miniature (0.2 mm)", "0.06–0.08 mm • Outer wall 40–60 mm/s • Tree Slim • 5 mm Brim", "Near-resin detail on A1/P1/X1 with zero toxic resin cleanup."],
+        ["Strong mechanical part", "0.20 mm • 5–6 walls • 25–35% Gyroid/Cross Hatch • Inner/Outer", "Strength comes from wall loops, NOT 100% infill. 5 walls beats 80% infill."],
+        ["Fast draft / fit test", "0.28 mm • 2 walls • 10% Lightning/Gyroid • 0.45–0.50 mm line width", "Prints ~2x faster using minimal filament — ideal for checking tolerances."],
+        ["AMS Multicolor (Eco / low poop)", "Flushing mult. 0.65 • Flush into infill ON • Clone 4–8x • Long retraction when cut", "Cuts purge waste by 40–75%! 8 keychains create the same purge as 1."],
+        ["Watertight vase / planter", "0.16 mm • 4 walls (or 0.6 mm nozzle × 2 walls) • Flow +3% • Scarf seam", "Wider extrusions + slight over-extrusion seal microscopic interlayer pinholes."],
+        ["Glass-smooth PLA+PETG supports", "Support Interface = PETG (for PLA) • Top Z = 0.0 mm • Spacing 0 • Flush 800 mm³", "PLA & PETG do not bond — undersides peel off looking like the build plate."],
+        ["Quiet night print (<45 dB)", "Silent Mode (50%) • Outer Accel 2500 • Aux Fan 0% • Chamber Fan 40%", "Removes fan whine and vibration rumble at night with even cleaner walls."],
+        ["Flexible TPU 95A (no AMS)", "External spool • Max Vol. Speed 3.5 mm³/s • Retraction 0.4 mm • Avoid crossing wall ON", "Low constant volumetric pressure prevents jams and stringing."],
+        ["HueForge / Lithophane", "0.08 mm (1st layer 0.16) • 100% Rectilinear • Classic wall • Layer color changes", "Solid 100% fill guarantees predictable light Transmission Distance (TD)."],
+      ],
+      tip: pl
+        ? "Zapisuj swoje sprawdzone przepisy jako własne Process Presets w Bambu Studio (np. '0.20 Strong 5W', '0.12 Clean Scarf') — oszczędza to masę klikania przy każdym projekcie!"
+        : "Save your favorite recipes as custom Process Presets in Bambu Studio (e.g. '0.20 Strong 5W', '0.12 Clean Scarf') so they are always one click away!",
+    },
+    {
+      id: "nozzles",
+      cat: pl ? "🔩 Dysze 0.2–0.8" : "🔩 Nozzles 0.2–0.8",
+      title: pl ? "🔩 Poradnik dysz Bambu (0.2 / 0.4 / 0.6 / 0.8 mm i stal hartowana)" : "🔩 Bambu Nozzle Guide (0.2 / 0.4 / 0.6 / 0.8 mm & Hardened Steel)",
+      headers: pl ? ["Dysza", "Warstwa / Linia", "Zastosowanie i uwagi"] : ["Nozzle", "Layer / Line Width", "Best Use & Notes"],
+      rows: pl ? [
+        ["0.2 mm Stainless Steel", "0.06–0.14 mm / linia 0.22 mm", "Figurki, napisy <3 mm, biżuteria, breloki z drobnym logo. NIE do CF/GF/Sparkle/Wood (zatyka się!)."],
+        ["0.4 mm Stainless / Hardened", "0.08–0.28 mm / linia 0.42 mm", "Uniwersalny standard 90% wydruków. Wersja Hardened Steel wymagana do Glow-in-the-dark, CF, GF, Wood, Metal."],
+        ["0.6 mm Hardened Steel", "0.18–0.42 mm / linia 0.62–0.65 mm", "Szybkie pudła, organizery, uchwyty, PLA-CF / PETG-CF / PA-CF. 2 ściany 0.6 ≈ 3 ściany 0.4, czas krótszy o 35–45%!"],
+        ["0.8 mm Hardened Steel", "0.24–0.56 mm / linia 0.82–0.85 mm", "Masywne wazony (Vase mode z grubą ścianką!), formy, szybkie obudowy. Ogranicz Max Vol. Flow żeby nie niedolewać."],
+        ["Wymiana w A1 / A1 Mini", "Quick-Swap na klips (<30 sek.)", "Zawsze ZIMNA dysza (<50°C)! Po zmianie rozmiaru zaktualizuj dyszę w menu drukarki ORAZ w Bambu Studio."],
+        ["Materiały ścierne (CF/GF/Glow)", "Tylko Hardened Steel + Hardened Extruder Gear", "Zwykła dysza mosiężna/stalowa wyciera się po 1–2 rolkach Glow/CF i traci dokładność wymiarową."],
+      ] : [
+        ["0.2 mm Stainless Steel", "0.06–0.14 mm / 0.22 mm width", "Miniatures, tiny text <3 mm, jewelry, sharp logos. NEVER use with CF/GF/Wood/Sparkle (clogs!)."],
+        ["0.4 mm Stainless / Hardened", "0.08–0.28 mm / 0.42 mm width", "All-rounder for 90% of prints. Hardened Steel is required for Glow, CF, GF, Wood, and Metal fills."],
+        ["0.6 mm Hardened Steel", "0.18–0.42 mm / 0.62–0.65 mm width", "Fast boxes, Gridfinity, brackets, PLA-CF/PETG-CF/PA-CF. 35–45% faster with stronger single walls!"],
+        ["0.8 mm Hardened Steel", "0.24–0.56 mm / 0.82–0.85 mm width", "Thick Vase Mode planters & massive shells. Watch Max Volumetric Flow so hotend keeps up."],
+        ["A1 / A1 Mini Quick-Swap", "Tool-free clip (<30 sec)", "Always swap COLD (<50C)! Update nozzle size both on the printer screen AND in Bambu Studio."],
+        ["Abrasive filaments (CF/GF/Glow)", "Hardened Nozzle + Hardened Gears", "Standard stainless/brass wears oversized after just 1–2 spools of Glow or Carbon Fiber."],
+      ],
+      tip: pl
+        ? "Na dyszy 0.4 mm możesz ustawić Outer/Inner Line Width na 0.50–0.60 mm (przy 0.20 mm warstwie) — dostajesz grubsze i mocniejsze ścianki BEZ zmiany dyszy!"
+        : "With a 0.4 mm nozzle you can safely push Line Width to 0.50–0.60 mm (at 0.20 mm layer) for stronger walls without swapping nozzles!",
+    },
+    {
+      id: "filaments_pro",
+      cat: pl ? "🧪 Filamenty Pro" : "🧪 Filaments Pro",
+      title: pl ? "🧪 Poradnik parametrów filamentów (Temperatury, Max Flow, Chłodzenie, Suszenie)" : "🧪 Filament Settings Handbook (Temps, Max Flow, Cooling, Drying)",
+      headers: pl ? ["Filament", "Dysza / Stół / Flow", "Chłodzenie, Komora i Suszenie"] : ["Filament", "Nozzle / Bed / Max Flow", "Cooling, Chamber & Drying"],
+      rows: pl ? [
+        ["PLA Basic / PLA+", "210–220°C / 55–65°C / 21 mm³/s", "Fan 100%, Aux 0–40%, drzwi OTWARTE w P1S/X1C. Suszenie: 50°C / 6–8h."],
+        ["PLA Matte (np. Ash Gray)", "215–225°C / 55–65°C / 18–20 mm³/s", "Świetnie ukrywa warstwy! Lekko bardziej kruchy niż Basic — dodaj +1 ścianę. Suszenie: 50°C / 8h."],
+        ["PLA Silk (Błyszczący)", "220–230°C / 60°C / 10–12 mm³/s", "Outer wall 40–60 mm/s dla lustrzanego połysku (za szybko = matowy!). Zawsze powolna 1. warstwa."],
+        ["PETG HF (High Flow)", "235–245°C / 70°C / 21 mm³/s", "Zawsze wysusz przed drukiem (65°C / 8h)! Fan 20–50%, Aux 0%. Na Smooth PEI użyj kleju (separator)."],
+        ["PETG Basic / Translucent", "245–255°C / 70–80°C / 12–15 mm³/s", "Higroskopijny — susz 65°C / 8h. Wolniej = czystsza przezroczystość (flow 1.01, fan 15%)."],
+        ["TPU 95A / 95A HF", "225–235°C / 35–45°C / 3.5–8 mm³/s", "NIE wkładaj do AMS (wyjątek: Bambu TPU for AMS 68D). Susz 65–70°C / 8h. Klej na gładkim PEI."],
+        ["ASA / ABS", "260–275°C / 95–105°C / 16–20 mm³/s", "Tylko zamknięta komora (P1S/X1C/H2D)! Podgrzej stół 15 min przed startem, wentylacja, Fan 10–30%, Aux 0%."],
+        ["PLA-CF / PETG-CF", "220–255°C / 60–75°C / 12–18 mm³/s", "Hardened nozzle (0.4/0.6 mm)! Susz przed drukiem, matowe wykończenie premium, sztywne części."],
+        ["PA6-CF / PAHT-CF (Nylon)", "280–300°C / 100°C / 10–14 mm³/s", "Krytyczne suszenie 80°C / 8–12h i druk wprost z suszarki! Komora zamknięta, Fan 0–20%, klej w sztyfcie."],
+      ] : [
+        ["PLA Basic / PLA+", "210–220C / 55–65C / 21 mm³/s", "Fan 100%, Aux 0–40%, open door/top on P1S/X1C. Dry: 50C / 6–8h."],
+        ["PLA Matte (e.g. Ash Gray)", "215–225C / 55–65C / 18–20 mm³/s", "Hides layer lines superbly! Slightly less layer adhesion than Basic — add +1 wall. Dry: 50C / 8h."],
+        ["PLA Silk", "220–230C / 60C / 10–12 mm³/s", "Cap Outer wall at 40–60 mm/s for mirror gloss (too fast turns dull!). Slow first layer."],
+        ["PETG HF (High Flow)", "235–245C / 70C / 21 mm³/s", "Always dry first (65C / 8h)! Fan 20–50%, Aux 0%. Use glue stick as release agent on Smooth PEI."],
+        ["PETG Basic / Translucent", "245–255C / 70–80C / 12–15 mm³/s", "Very hygroscopic — dry 65C / 8h. Slower speed + low fan gives crystal-clear glass look."],
+        ["TPU 95A / 95A HF", "225–235C / 35–45C / 3.5–8 mm³/s", "Never feed into AMS (except Bambu TPU for AMS 68D). Dry 65–70C / 8h. Glue on smooth PEI."],
+        ["ASA / ABS", "260–275C / 95–105C / 16–20 mm³/s", "Enclosed printer only (P1S/X1C/H2D)! Heat-soak bed 15 min, vent fumes, Fan 10–30%, Aux 0%."],
+        ["PLA-CF / PETG-CF", "220–255C / 60–75C / 12–18 mm³/s", "Hardened nozzle (0.4/0.6 mm)! Dry before printing — ultra-stiff matte carbon finish."],
+        ["PA6-CF / PAHT-CF (Nylon)", "280–300C / 100C / 10–14 mm³/s", "Mandatory 80C / 8–12h drying & print directly from drybox! Enclosed, Fan 0–20%, glue stick."],
+      ],
+      tip: pl
+        ? "PLA Matte (jak Ash Gray czy Charcoal) najlepiej wygląda przy 215–220°C i równej prędkości zewnętrznej ścianki 120–160 mm/s — zero pasków połysku!"
+        : "PLA Matte (like Ash Gray or Charcoal) looks cleanest at 215–220C with a uniform 120–160 mm/s outer wall speed — zero sheen bands!",
+    },
+    {
+      id: "printers_bambu",
+      cat: pl ? "🖨️ Modele Bambu" : "🖨️ Bambu Models",
+      title: pl ? "🖨️ Ustawienia pod konkretny model Bambu (A1 / A1 Mini / P1S / X1C / H2D)" : "🖨️ Model-Specific Bambu Tips (A1 / A1 Mini / P1S / X1C / H2D)",
+      headers: pl ? ["Model / System", "Kluczowy nawyk", "Dlaczego ma znaczenie"] : ["Model / System", "Key Habit / Setting", "Why It Matters"],
+      rows: pl ? [
+        ["A1 / A1 Mini (Bed-Slinger)", "Ustaw wysokie, wąskie modele WZDŁUŻ osi Y + Z-hop 0.4 mm", "Ruch stołu przód-tył kołysze cienkie modele ustawione poprzecznie — obrót o 90° ratuje wydruk!"],
+        ["A1 / A1 Mini + AMS Lite", "Nie zostawiaj PETG/TPU tygodniami na otwartym AMS Lite", "AMS Lite jest otwarty — używaj obudowy z silikagelem lub chowaj szpule do worków próżniowych."],
+        ["P1S / X1C (Zamknięta komora)", "Dla PLA uchyl drzwi lub zdejmij górną szybę; dla PETG/ABS/ASA zamknij", "Zbyt ciepła komora (>38°C) miękczy PLA w ekstruderze i powoduje heat creep (zator)."],
+        ["X1C / H2D (LiDAR & Auto Flow)", "Wyłącz Auto Flow Calibration na czarnej / błyszczącej płycie PEI", "LiDAR słabiej czyta na Textured PEI i połysku — lepiej zapisać skalibrowany K-factor na stałe w szpuli."],
+        ["AMS / AMS 2 Pro", "Dosyp silikagel w pojemnikach + trzymaj wilgotność <20% RH", "Szpule w szczelnym AMS z silikagelem pozostają suche 3–6× dłużej niż na półce."],
+        ["Konserwacja Bambu", "Smaruj prowadnice X/Y i śruby Z co ~100–200h; myj PEI płynem co ~10 wydruków", "SpoolPilot pilnuje motogodzin automatycznie w zakładce Serwis i przypomni na czas!"],
+      ] : [
+        ["A1 / A1 Mini (Bed-Slinger)", "Orient tall narrow parts ALONG Y-axis + Z-hop 0.4 mm", "Bed acceleration rocks thin sideways parts — rotating 90 deg stabilizes tall prints dramatically."],
+        ["A1 / A1 Mini + AMS Lite", "Don't leave PETG/TPU on open AMS Lite for weeks", "AMS Lite is open-air — use dry enclosures or return hygroscopic spools to vacuum bags."],
+        ["P1S / X1C (Enclosed)", "Crack door or top glass for PLA; keep closed for ABS/ASA/PA", "Chamber temps >38C soften PLA inside the extruder and trigger heat-creep clogs."],
+        ["X1C / H2D (LiDAR)", "Skip Auto Flow Cal on dark/textured plates; save K-factor", "LiDAR struggles on Textured PEI — saved spool K-factors are faster and more consistent."],
+        ["AMS / AMS 2 Pro", "Add desiccant pods & keep humidity <20% RH", "Sealed AMS with fresh silica gel keeps spools dry 3–6x longer between drying cycles."],
+        ["Bambu Maintenance", "Lube X/Y rails & Z-screws every ~100–200h; dish-soap PEI regularly", "SpoolPilot tracks exact print hours in the Maintenance tab and reminds you automatically!"],
+      ],
+    },
+    {
+      id: "seams_surface",
+      cat: pl ? "✨ Powierzchnia i szwy" : "✨ Surface & Seams",
+      title: pl ? "✨ Idealna powierzchnia: Scarf Seam, Prasowanie (Ironing), Fuzzy Skin i góra" : "✨ Surface Perfection: Scarf Seam, Ironing, Fuzzy Skin & Top Patterns",
+      headers: pl ? ["Funkcja Bambu Studio", "Rekomendowane wartości", "Efekt wizualny"] : ["Bambu Studio Feature", "Recommended Values", "Visual Result"],
+      rows: pl ? [
+        ["Scarf Joint Seam (Szew skośny)", "Contour and hole • Length 15–20 mm • Steps 10 • Flow 1.0", "Prawie całkowicie kasuje pionową bliznę szwu na cylindrach, wazonach i rurkach!"],
+        ["Ironing (Prasowanie góry)", "Top surfaces • Speed 40–60 mm/s • Flow 22–28% • Spacing 0.10 mm", "Górna płaszczyzna wygląda jak wtryskarka! Idealne pod tabliczki z tekstem i pudełka."],
+        ["Top Surface Pattern", "Monotonic Line (płaskie) / Concentric (okrągłe) / Hilbert Curve (matowe)", "Monotonic Line usuwa smugi; Hilbert Curve daje luksusową, jednolitą teksturę bez linii."],
+        ["Fuzzy Skin (Faktura skóry)", "Contour • Point distance 0.3 mm • Thickness 0.15–0.25 mm", "Ukrywa 100% linii warstw i szwów! Świetny chwyt na rączkach, obudowach i doniczkach."],
+        ["Variable Layer Height", "Ikona na górnym pasku → Adaptive (0.50) + Smooth (2×)", "Daje gęste warstwy 0.08 mm tylko na kopułach i zaokrągleniach, a 0.20 mm na prostych ścianach."],
+        ["Avoid Crossing Wall", "WŁĄCZONE (Max detour 300 mm) dla PETG/TPU/Silk", "Dysza porusza się nad wnętrzem modelu — zero nitek na zewnątrz i brak bąbli na ściankach."],
+      ] : [
+        ["Scarf Joint Seam", "Contour and hole • Length 15–20 mm • Steps 10 • Flow 1.0", "Virtually erases the vertical seam line on cylinders, vases, and curved shells!"],
+        ["Ironing (Top surfaces)", "Top surfaces • Speed 40–60 mm/s • Flow 22–28% • Spacing 0.10 mm", "Makes flat tops look injection-molded! Amazing for signs, lids, and coasters."],
+        ["Top Surface Pattern", "Monotonic Line (flat) / Concentric (round) / Hilbert Curve (matte)", "Monotonic removes shading streaks; Hilbert Curve gives a luxury textured finish."],
+        ["Fuzzy Skin", "Contour • Point distance 0.3 mm • Thickness 0.15–0.25 mm", "Hides 100% of layer lines and seams! Great grippy texture on handles & enclosures."],
+        ["Variable Layer Height", "Top toolbar icon → Adaptive (0.50) + Smooth (2x)", "Uses fine 0.08 mm layers only on shallow domes/curves while keeping straight walls fast."],
+        ["Avoid Crossing Wall", "ON (Max detour 300 mm) for PETG/TPU/Silk", "Keeps travel moves inside the part — dramatically reduces exterior stringing and zits."],
+      ],
+    },
+    {
+      id: "bambu_workflow",
+      cat: pl ? "🚀 Workflow Pro" : "🚀 Pro Workflow",
+      title: pl ? "🚀 Bambu Studio Pro Workflow: Print by Object, Płyty, Tekst & Projekty .3mf" : "🚀 Bambu Studio Pro Workflow: Print by Object, Multi-Plate, Text & .3mf",
+      headers: pl ? ["Technika", "Gdzie kliknąć", "Zysk w codziennym druku"] : ["Technique", "Where to Find It", "Real-World Benefit"],
+      rows: pl ? [
+        ["Print by Object (Sekwencyjnie)", "Others → Special mode → Print sequence: By object", "Drukuje każdy obiekt do końca przed kolejnym — ZERO nitkowania i różne kolory bez zmian AMS!"],
+        ["Ustawienia Per-Object", "Zakładka Process → przełącz Global na Objects", "Jedna płyta, różne ścianki/infill/podpory dla każdego obiektu osobno!"],
+        ["Wiele płyt w jednym .3mf", "Ikona '+' (Add Plate) na górze widoku Prepare", "Trzymaj cały wieloczęściowy projekt (np. korpus + pokrywa + klipsy) w jednym pliku .3mf."],
+        ["Wytłaczanie tekstu / SVG", "Zaznacz model → ikona 'T' (Text) lub PPM → Add Part → SVG", "Dodasz numer, imię lub logo wprost na modelu (Emboss +0.6 mm lub Deboss -0.6 mm + kolor AMS!)."],
+        ["Negative Part (Wycinanie otworu)", "PPM na model → Add Negative Part (Cylinder / Cube)", "Wytniesz otwór na śrubę, kabel lub magnes w pobranym STL bez otwierania CAD-a!"],
+        ["Porównanie przed drukiem (Preview)", "Color Scheme → przełącz Line Type / Speed / Flow / Layer Time", "W 5 sekund wykryjesz wąskie gardła prędkości, skoki połysku (Speed) i słabe mosty!"],
+      ] : [
+        ["Print by Object (Sequential)", "Others → Special mode → Print sequence: By object", "Finishes each part before starting the next — ZERO stringing and multi-color with 1 swap/part!"],
+        ["Per-Object Overrides", "Process panel → switch Global to Objects", "Set different wall counts, infill, or supports per part on the exact same plate."],
+        ["Multi-Plate .3mf Projects", "Click '+' (Add Plate) in Prepare toolbar", "Keep an entire multi-part assembly organized inside a single .3mf project file."],
+        ["Text & SVG Emboss/Deboss", "Select part → 'T' icon (Text) or Right-click → Add Part → SVG", "Add crisp text/logos (+0.6 mm raised or -0.6 mm recessed) and color them with AMS!"],
+        ["Negative Part (Boolean Cut)", "Right-click part → Add Negative Part (Cylinder / Cube)", "Punch clean screw holes, magnet pockets, or cable slots into any STL without CAD!"],
+        ["Preview Diagnostic Views", "Color Scheme → inspect Speed / Flow / Layer Time", "Spot gloss-band speed jumps, volumetric bottlenecks, and overheating areas in 5 seconds!"],
+      ],
+      tip: pl
+        ? "Zawsze zapisuj gotowe projekty jako .3mf (File → Save Project), a nie .stl — plik .3mf pamięta kolory AMS, podpory, modyfikatory i ustawienia, a SpoolPilot odczyta z niego dokładne gramy!"
+        : "Always save projects as .3mf (File -> Save Project) instead of .stl — .3mf preserves AMS colors, modifiers & settings, and SpoolPilot extracts exact grams from it!",
+    },
   ];
 }
 
@@ -6807,6 +7095,59 @@ window.openPairPhoneModal = async (defaultMode = "pair") => {
   }
 };
 
+function formatSpoolFilamentLabelPc(sp) {
+  if (!sp) return "";
+  const mat = String(sp.material || "").trim();
+  let sub = String(sp.subtype || "").trim();
+  const col = String(sp.color_name || "").trim();
+  if (mat && sub) {
+    if (sub.toLowerCase() === mat.toLowerCase()) sub = "";
+    else if (sub.toLowerCase().startsWith(mat.toLowerCase() + " ")) sub = sub.slice(mat.length).trim();
+  }
+  const prefix = [mat, sub].filter(Boolean).join(" ").trim();
+  if (col && prefix && col.toLowerCase().startsWith(prefix.toLowerCase())) return col;
+  return [mat, sub, col].filter(Boolean).join(" ").trim();
+}
+
+function formatBreakdownFilamentLabelPc(b, p) {
+  if (!b) return String(p?.filament_type || "").trim();
+  if (b.spool_id !== undefined && b.spool_id !== null) {
+    const sp = (state.dashboard?.spools || []).find((s) => Number(s.id) === Number(b.spool_id));
+    if (sp) {
+      const lbl = formatSpoolFilamentLabelPc(sp);
+      if (lbl) return lbl;
+    }
+  }
+  const direct = String(b.filament_label || "").trim();
+  if (direct) return direct;
+  const partsLbl = formatSpoolFilamentLabelPc({
+    material: b.material || b.filament_type || p?.filament_type || "",
+    subtype: b.subtype || "",
+    color_name: b.color_name || "",
+  });
+  if (partsLbl && (b.subtype || b.color_name)) return partsLbl;
+  const rawName = String(b.spool_name || "").trim();
+  if (rawName && !/^(?:Nieprzypisana szpula|Unassigned spool|Bambu Cloud Archive)$/i.test(rawName)) {
+    return rawName.replace(/^(?:Bambu Lab|Bambu)\s+/i, "").trim() || rawName;
+  }
+  return String(b.filament_type || p?.filament_type || "").trim();
+}
+
+function formatPrintFilamentsSummaryPc(p) {
+  const bd = Array.isArray(p?.slot_breakdown) ? p.slot_breakdown : [];
+  const labels = [];
+  const seen = new Set();
+  for (const b of bd) {
+    const lbl = formatBreakdownFilamentLabelPc(b, p);
+    if (lbl && !seen.has(lbl.toLowerCase())) {
+      seen.add(lbl.toLowerCase());
+      labels.push(lbl);
+    }
+  }
+  if (labels.length) return labels.join(" + ");
+  return String(p?.filament_type || "").trim();
+}
+
 /* Prints History */
 async function loadPrints() {
   const gen = state._langGen;
@@ -6838,10 +7179,14 @@ async function loadPrints() {
           (b) => {
             const cHex = b.color || "#00ae42";
             const dCls = isDarkHexColor(cHex) ? " dark-spool-ring" : "";
-            return `<span class="bd-chip"><span class="bd-dot${dCls}" style="background:${esc(cHex)}"></span>${esc(b.slot_label || "")}: ${Number(b.grams || 0).toFixed(1)} g</span>`;
+            const filLbl = formatBreakdownFilamentLabelPc(b, p);
+            const slotTxt = String(b.slot_label || "").trim();
+            const labelPart = slotTxt && filLbl ? `${slotTxt} • ${filLbl}` : (filLbl || slotTxt);
+            return `<span class="bd-chip"><span class="bd-dot${dCls}" style="background:${esc(cHex)}"></span>${esc(labelPart)}: ${Number(b.grams || 0).toFixed(1)} g</span>`;
           }
         )
         .join("");
+      const filSummary = formatPrintFilamentsSummaryPc(p);
       return `
         <div class="print-row-card">
           ${thumb}
@@ -6855,7 +7200,7 @@ async function loadPrints() {
               ${safeUrl(p.photo_url) ? `<a href="${safeUrl(p.photo_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">📸 Photo ↗</a>` : ""}
               ${p.has_3mf ? `<a href="/api/prints/${Number(p.id)}/download-3mf" class="mw-link">📥 .3mf</a>` : ""}
             </div>
-            <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)} ${p.filament_type ? `• ${esc(p.filament_type)}` : ""}</div>
+            <div class="muted-line">${fmtDate(p.completed_at)} • ${fmtDuration(p.duration_seconds)}${filSummary ? ` • ${esc(filSummary)}` : ""}</div>
             ${bdHtml || Number(p.purge_grams) > 0 ? `<div class="breakdown-chips">${bdHtml}${Number(p.purge_grams) > 0 ? `<span class="bd-chip" title="${isPlLang() ? "Płukanie przy zmianie koloru + wieża czyszcząca (wliczone w sumę)" : "Colour-change purge + prime tower (included in the total)"}">♻️ ${isPlLang() ? "odpad" : "waste"} ${Number(p.purge_grams).toFixed(1)} g</span>` : ""}</div>` : ""}
             ${printDetailsHtml(p)}
             ${p.grams_deducted && p.status !== "printing" ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="openUsageCorrection(${Number(p.id)})">✏️ ${isPlLang() ? "Popraw zużycie" : "Correct usage"}</button>` : ""}
@@ -7011,9 +7356,9 @@ window.openUsageCorrection = async (printId) => {
     const archivedSp = allDashSpools.find((s) => Number(s.id) === sid);
     spools.push(archivedSp || {
       id: sid,
-      material: b.filament_type || "",
-      subtype: "",
-      color_name: b.spool_name || `#${sid}`,
+      material: b.material || b.filament_type || "",
+      subtype: b.subtype || "",
+      color_name: b.color_name || b.filament_label || b.spool_name || `#${sid}`,
       hex: b.color || "#888888",
       archived: true,
       assigned_slots: [],
@@ -7155,17 +7500,40 @@ window.toggleFavoritePrint = async (printId, fav) => {
 };
 
 /* Client Orders, Printer ROI, Maintenance & Analytics */
+window.setPcAnalyticsPeriod = (days) => {
+  state._analyticsDays = Math.max(0, Number(days) || 0);
+  document.querySelectorAll("#pc-analytics-period-pills [data-an-days]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.anDays) === state._analyticsDays);
+  });
+  loadMaintenanceAndAnalytics();
+};
+
 async function loadMaintenanceAndAnalytics() {
   const gen = state._langGen;
-  const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api("/api/analytics"), api("/api/orders")]);
+  const anDays = Number(state._analyticsDays || 0);
+  const anUrl = anDays > 0 ? `/api/analytics?days=${encodeURIComponent(anDays)}` : "/api/analytics";
+  const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api(anUrl), api("/api/orders")]);
   if (gen !== state._langGen) return;
   const spec = resolvePrinterSpec();
   const pl = isPlLang();
 
-  renderFilamentShoppingListCard(
-    an?.filament_shopping_list || state.dashboard?.filament_shopping_list,
-    "analytics-shopping-list-card"
-  );
+  // Localize period switcher buttons
+  document.querySelectorAll("#pc-analytics-period-pills [data-an-days]").forEach((b) => {
+    const d = Number(b.dataset.anDays);
+    b.classList.toggle("active", d === anDays);
+    b.textContent = d === 0 ? (pl ? "Wszystko" : "All time") : (pl ? `${d} dni` : `${d}d`);
+  });
+  if ($("#pc-an-hdr-title")) $("#pc-an-hdr-title").textContent = pl ? "📊 Zaawansowane statystyki i planowanie zakupów szpul" : "📊 Advanced Analytics & Spool Restock Advisor";
+  if ($("#pc-an-hdr-sub")) $("#pc-an-hdr-sub").textContent = pl
+    ? "Wydajność, koszty, rytm druku, najczęstsze kolory i prognoza kiedy oraz jakie szpule zamówić"
+    : "Efficiency, costs, printing rhythm, top colors, and forecast of when & which spools to buy";
+  if ($("#pc-an-colors-title")) $("#pc-an-colors-title").textContent = pl ? "🎨 Najczęściej używane kolory i filamenty" : "🎨 Most Used Colors & Filaments";
+  if ($("#pc-an-colors-sub")) $("#pc-an-colors-sub").textContent = pl ? "Pełne nazwy (materiał + typ + kolor), gramy i koszt" : "Full names (material + subtype + color), grams & cost";
+  if ($("#pc-an-rhythm-title")) $("#pc-an-rhythm-title").textContent = pl ? "📅 Kiedy drukujesz, serie i rekordy" : "📅 Printing Rhythm, Streaks & Records";
+  if ($("#pc-an-rhythm-sub")) $("#pc-an-rhythm-sub").textContent = pl ? "Rozkład dni tygodnia, pory dnia, rekordy i kondycja magazynu" : "Weekday/time distribution, records & inventory health";
+
+  const shopListData = an?.filament_shopping_list || state.dashboard?.filament_shopping_list;
+  renderFilamentShoppingListCard(shopListData, "analytics-shopping-list-card");
 
   if (ord && ord.roi) {
     const r = ord.roi;
@@ -7228,25 +7596,184 @@ async function loadMaintenanceAndAnalytics() {
     (l) => `<div class="log-item"><div><strong>✅ ${esc(pl ? l.item_name : trMaintItemName(l.item_name))}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
   ).join("");
 
-  const s = an.summary;
+  const s = an.summary || {};
+  const st = an.streaks || {};
+  const drySt = an.drying_stats || {};
+  const kgFmt = (g) => {
+    const n = Number(g || 0);
+    return n >= 1000 ? `${(n / 1000).toFixed(2)} kg` : `${Math.round(n)} g`;
+  };
+  const trendBadge = st.trend_pct === null || st.trend_pct === undefined
+    ? ""
+    : ` <span style="font-size:0.75rem;color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"}${Math.abs(st.trend_pct)}%</span>`;
+
+  const kpiGrid = $("#analytics-kpi-grid");
+  if (kpiGrid) {
+    kpiGrid.innerHTML = [
+      { l: pl ? "Wydruki (udane / wszystkie)" : "Prints (done / total)", v: `${Number(s.completed_count || 0)} / ${Number(s.total_finished || 0)} (${Number(s.success_rate_pct || 0).toFixed(1)}%)` },
+      { l: pl ? "Zużyty filament" : "Filament used", v: `${kgFmt(s.total_grams)}${trendBadge}` },
+      { l: pl ? "Łączny koszt (mat.+prąd)" : "Total cost (mat.+power)", v: `${fmtPln(s.combined_cost_pln || 0)}` },
+      { l: pl ? "Średnio / wydruk" : "Avg / print", v: `${fmtPln(s.cost_per_print_pln || 0)} • ${Math.round(s.avg_grams_per_print || 0)} g` },
+      { l: pl ? "Koszt / godz. i / g" : "Cost / hour & / g", v: `${fmtPln(s.cost_per_hour_pln || 0)}/h • ${Number(s.cost_per_gram_pln || 0).toFixed(3)}/g` },
+      { l: pl ? "Czas druku / prąd" : "Print time / power", v: `${Number(s.total_hours || 0).toFixed(1)} h • ${Number(s.energy_kwh || 0).toFixed(2)} kWh` },
+      { l: pl ? "Tempo tygodniowe" : "Weekly pace", v: `~${kgFmt(st.grams_per_week || 0)}/${pl ? "tydz." : "wk"}` },
+      { l: pl ? "Suszenie (sesje)" : "Drying sessions", v: `${Number(drySt.total_sessions || 0)}× (${Number(drySt.total_hours || 0).toFixed(1)} h)` },
+    ].map((c) => `<div class="waste-kpi"><div class="waste-kpi-lbl">${esc(c.l)}</div><div class="waste-kpi-val">${c.v}</div></div>`).join("");
+  }
+
+  // 30/60-day Material Restock Planner & Watch List (15-45d)
+  const restockCard = $("#analytics-restock-planner-card");
+  if (restockCard) {
+    const matDem = Array.isArray(shopListData?.material_demand_30d) ? shopListData.material_demand_30d : [];
+    const watch = Array.isArray(shopListData?.watch_items) ? shopListData.watch_items : [];
+    const leadD = Number(shopListData?.reorder_lead_days || 5);
+    const matRows = matDem.length
+      ? `<div class="cs-table-wrap"><table class="cs-table">
+          <thead><tr>
+            <th>${pl ? "Materiał" : "Material"}</th>
+            <th>${pl ? "W magazynie" : "In stock"}</th>
+            <th>${pl ? "Tempo / tydz." : "Burn / wk"}</th>
+            <th>${pl ? "Zapotrzeb. 30d" : "30d demand"}</th>
+            <th>${pl ? "Zapas na" : "Runway"}</th>
+            <th>${pl ? "Ile dokupić (30d / 60d)" : "Buy (30d / 60d)"}</th>
+          </tr></thead>
+          <tbody>${matDem.map((m) => {
+            const rw = m.runway_days !== null && m.runway_days !== undefined ? `${m.runway_days} ${pl ? "dni" : "d"}` : "∞";
+            const rwColor = m.runway_days !== null && m.runway_days <= leadD ? "#fca5a5" : (m.runway_days !== null && m.runway_days <= 21 ? "#fde68a" : "#4ade80");
+            const buyTxt = m.recommended_rolls_30d > 0
+              ? `<strong style="color:#fca5a5">+${m.recommended_rolls_30d}× 1kg</strong> (~${fmtPln(m.est_cost_30d_pln)})`
+              : (m.recommended_rolls_60d > 0
+                ? `<span style="color:#fde68a">0 / +${m.recommended_rolls_60d}× (60d)</span>`
+                : `<span style="color:#4ade80">✅ OK</span>`);
+            return `<tr>
+              <td><strong>${esc(m.material)}</strong> <span class="muted-line" style="display:inline">(${m.active_spools})</span></td>
+              <td>${kgFmt(m.free_stock_g)}</td>
+              <td>${Math.round(m.grams_per_week || 0)} g</td>
+              <td>${kgFmt(m.demand_30d_g)}</td>
+              <td><strong style="color:${rwColor}">${esc(rw)}</strong></td>
+              <td>${buyTxt}</td>
+            </tr>`;
+          }).join("")}</tbody>
+        </table></div>`
+      : `<div class="muted-line">${pl ? "Dodaj szpule i wykonaj kilka wydruków, aby wyliczyć 30- i 60-dniową prognozę zakupów." : "Add spools and complete a few prints to unlock 30/60-day restock forecasting."}</div>`;
+
+    const watchHtml = watch.length
+      ? `<div style="margin-top:12px">
+          <div style="font-weight:700;font-size:0.84rem;margin-bottom:6px">👀 ${pl ? "Obserwuj (skończą się za 15–45 dni — dobre do dorzucenia w pakiet 4+ rolek):" : "Watch List (running out in 15–45d — ideal to bundle for 4+ roll discounts):"}</div>
+          <div class="shopping-list-grid">${watch.map((w) => {
+            const dotCls = isDarkHexColor(w.hex) ? " dark-spool-ring" : "";
+            const lbl = w.filament_label || `${w.material} ${w.subtype || ""} ${w.color_name || ""}`.replace(/\s+/g, " ").trim();
+            return `<div class="shopping-item-row" style="border-color:rgba(56,189,248,0.35)">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                <span class="bd-dot${dotCls}" style="background:${esc(w.hex || "#38bdf8")};width:12px;height:12px;flex-shrink:0"></span>
+                <div style="min-width:0">
+                  <strong style="font-size:0.8rem">#${w.spool_id} ${esc(lbl)}</strong>
+                  <div class="muted-line" style="font-size:0.72rem">${Math.round(w.free_after_queue_g)} g • ~${Math.round(w.grams_per_week || 0)} g/${pl ? "tydz." : "wk"} • ⏳ ~${w.days_remaining} ${pl ? "dni" : "d"}${w.reorder_by_date ? ` • ${pl ? "Zamów do" : "Order by"} <strong>${fmtShortDayMonth(w.reorder_by_date)}</strong>` : ""}</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(w.spool_id)}, 1)">🛒 +1</button>
+            </div>`;
+          }).join("")}</div>
+        </div>`
+      : "";
+
+    restockCard.innerHTML = `
+      <div class="card-header" style="margin-bottom:8px">
+        <div>
+          <h2 style="font-size:0.96rem">📦 ${pl ? "Planer zakupów filamentu (30 / 60 dni) — Kiedy i jakie szpule kupować" : "Filament Restock Planner (30 / 60 Days) — When & What to Buy"}</h2>
+          <div class="muted-line">${pl ? `Uwzględnia tempo zużycia z ostatnich 30 dni, kolejkę wydruków i czas dostawy (${leadD} dni)` : `Factors in 30-day burn rate, queued jobs, and ${leadD}-day shipping lead time`}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('spools');setPcSpoolsSub('shopping')">🛒 ${pl ? "Otwórz listę zakupów" : "Open Shopping List"}</button>
+      </div>
+      ${matRows}
+      ${watchHtml}
+    `;
+  }
+
   renderWasteStrip(an?.waste, "analytics-waste-strip");
   renderWasteStrip(an?.waste, "prints-waste-strip");
   $("#analytics-summary-line").textContent = pl
     ? `Skuteczność: ${s.success_rate_pct}% • Średnio: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Energia: ${s.energy_kwh} kWh`
     : `Success: ${s.success_rate_pct}% • Avg: ${s.avg_grams_per_print} g (${s.avg_minutes_per_print} min) • Power: ${s.energy_kwh} kWh`;
-  const maxG = Math.max(10, ...an.daily_14d.map((d) => Number(d.grams || 0)));
-  $("#chart-daily-bars").innerHTML = an.daily_14d.map((d) => {
+  const maxG = Math.max(10, ...(an.daily_14d || []).map((d) => Number(d.grams || 0)));
+  $("#chart-daily-bars").innerHTML = (an.daily_14d || []).map((d) => {
     const hPct = Math.max(4, Math.round((Number(d.grams || 0) / maxG) * 100));
-    return `<div class="bar-col"><div class="bar-val">${Math.round(d.grams)}g</div><div class="bar-fill" style="height:${hPct}%"></div><div class="bar-lbl">${esc(d.day.slice(5))}</div></div>`;
+    return `<div class="bar-col"><div class="bar-val">${Math.round(Number(d.grams || 0))}g</div><div class="bar-fill" style="height:${hPct}%"></div><div class="bar-lbl">${esc(String(d.day || "").slice(5))}</div></div>`;
   }).join("");
 
-  $("#chart-materials-list").innerHTML = an.by_material.map(
-    (m) => `<div class="log-item"><div><strong>🧵 ${esc(m.material)}</strong> (${m.count})</div><div><strong>${m.grams} g</strong> • <span style="color:#4ade80">${fmtPln(m.cost_pln)}</span></div></div>`
+  $("#chart-materials-list").innerHTML = (an.by_material || []).map(
+    (m) => `<div class="log-item"><div><strong>🧵 ${esc(m.material)}</strong> (${m.count} • <span style="color:#4ade80">${Number(m.success_rate_pct ?? 100).toFixed(0)}% OK</span>)</div><div><strong>${Number(m.grams || 0).toFixed(1)} g</strong> • <span style="color:#4ade80">${fmtPln(m.cost_pln || 0)}</span></div></div>`
   ).join("");
 
-  $("#chart-monthly-list").innerHTML = an.monthly.map(
-    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count} • ${m.hours}h)</div><strong>${fmtPln(Number(m.filament_pln) + Number(m.energy_pln))}</strong></div>`
+  $("#chart-monthly-list").innerHTML = (an.monthly || []).map(
+    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count} • ${Number(m.hours || 0).toFixed(1)}h)</div><strong>${fmtPln(Number(m.filament_pln || 0) + Number(m.energy_pln || 0))}</strong></div>`
   ).join("");
+
+  // Top Colors & Filaments Leaderboard (with full PLA Matte Ash Gray names)
+  const topColsEl = $("#analytics-top-colors-list");
+  if (topColsEl) {
+    const cols = Array.isArray(an.by_color) ? an.by_color : [];
+    const maxColG = Math.max(1, ...cols.map((c) => Number(c.grams || 0)));
+    topColsEl.innerHTML = cols.length
+      ? cols.map((c) => {
+          const pct = Math.max(4, Math.round((Number(c.grams || 0) / maxColG) * 100));
+          const dotCls = isDarkHexColor(c.hex) ? " dark-spool-ring" : "";
+          return `<div class="log-item" style="flex-direction:column;align-items:stretch;gap:5px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span style="display:flex;align-items:center;gap:7px;min-width:0"><span class="bd-dot${dotCls}" style="background:${esc(c.hex || "#00ae42")};width:12px;height:12px;flex-shrink:0"></span><strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</strong> <span class="muted-line" style="display:inline">(${Number(c.prints_count || 0)}×)</span></span>
+              <span style="white-space:nowrap"><strong>${kgFmt(c.grams)}</strong> • <span style="color:#4ade80">${fmtPln(c.cost_pln || 0)}</span></span>
+            </div>
+            <div style="height:6px;border-radius:4px;background:rgba(255,255,255,0.08);overflow:hidden"><div style="height:100%;width:${pct}%;background:${esc(c.hex || "#00ae42")};border-radius:4px"></div></div>
+          </div>`;
+        }).join("")
+      : `<div class="muted-line">${pl ? "Brak danych o kolorach w wybranym okresie." : "No color usage data in this period."}</div>`;
+  }
+
+  // Printing Rhythm, Streaks, Records & Inventory Health
+  const rhythmEl = $("#analytics-rhythm-box");
+  if (rhythmEl) {
+    const wdArr = Array.isArray(an.by_weekday) ? an.by_weekday : [0, 0, 0, 0, 0, 0, 0];
+    const wdLbls = pl ? ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+    const hrArr = Array.isArray(an.by_hour_blocks) ? an.by_hour_blocks : [0, 0, 0, 0];
+    const hrLbls = ["0–6", "6–12", "12–18", "18–24"];
+    const miniBars = (arr, lbls, color) => {
+      const mx = Math.max(1, ...arr);
+      return `<div style="display:flex;align-items:flex-end;gap:4px;height:62px;margin-top:6px">${arr.map((v, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><span style="font-size:0.65rem;color:var(--text-muted)">${v || ""}</span><div style="width:100%;height:${Math.max(3, Math.round((v / mx) * 38))}px;background:${color};border-radius:3px;opacity:${v ? 1 : 0.2}"></div><span style="font-size:0.68rem;color:var(--text-muted)">${lbls[i]}</span></div>`).join("")}</div>`;
+    };
+    rhythmEl.innerHTML = `
+      <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:12px">
+        <div><div class="muted-line" style="font-size:0.75rem">${pl ? "Dni tygodnia" : "Day of week"}</div>${miniBars(wdArr, wdLbls, "#38bdf8")}</div>
+        <div><div class="muted-line" style="font-size:0.75rem">${pl ? "Pora dnia" : "Time of day"}</div>${miniBars(hrArr, hrLbls, "#a78bfa")}</div>
+      </div>
+      <div class="muted-line" style="margin-top:8px">🔥 ${pl ? "Aktualna seria" : "Current streak"}: <strong>${Number(st.current_days || 0)} ${pl ? "dni" : "d"}</strong> • ${pl ? "Rekord" : "Best"}: <strong>${Number(st.best_days || 0)} ${pl ? "dni" : "d"}</strong> • ${pl ? "Dni z drukiem" : "Active days"}: <strong>${Number(st.active_days || 0)}</strong></div>
+    `;
+  }
+
+  const recEl = $("#analytics-records-box");
+  if (recEl) {
+    const rec = an.records || {};
+    const rep = Array.isArray(rec.top_repeated) ? rec.top_repeated : [];
+    const lines = [];
+    if (rec.longest) lines.push(`⏱️ ${pl ? "Najdłuższy" : "Longest"}: <strong>${esc(rec.longest.title)}</strong> (${fmtDuration(rec.longest.duration_seconds)})`);
+    if (rec.heaviest) lines.push(`⚖️ ${pl ? "Najcięższy" : "Heaviest"}: <strong>${esc(rec.heaviest.title)}</strong> (${Number(rec.heaviest.grams).toFixed(1)} g)`);
+    if (rec.most_expensive) lines.push(`💰 ${pl ? "Najdroższy" : "Most expensive"}: <strong>${esc(rec.most_expensive.title)}</strong> (${fmtPln(rec.most_expensive.total_cost_pln)})`);
+    if (rep.length) lines.push(`🔁 ${pl ? "Najczęściej drukowane" : "Most repeated"}: ${rep.slice(0, 3).map((r) => `<strong>${esc(r.title)}</strong> (${r.count}×)`).join(", ")}`);
+    recEl.innerHTML = lines.length
+      ? `<div style="padding:9px 11px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:0.8rem;display:grid;gap:4px"><strong>🏆 ${pl ? "Rekordy w okresie" : "Records"}</strong>${lines.map((x) => `<div>${x}</div>`).join("")}</div>`
+      : "";
+  }
+
+  const invEl = $("#analytics-inventory-health-box");
+  if (invEl) {
+    const ih = an.inventory_health || {};
+    invEl.innerHTML = `<div style="padding:9px 11px;border-radius:10px;background:rgba(0,174,66,0.08);border:1px solid rgba(74,222,128,0.3);font-size:0.8rem">
+      <strong>🧵 ${pl ? "Kondycja magazynu" : "Inventory Health"}:</strong>
+      ${Number(ih.active_spools || 0)} ${pl ? "szpul" : "spools"} • <strong>${kgFmt(ih.total_stock_g || 0)}</strong> (~<strong>${fmtPln(ih.total_stock_value_pln || 0)}</strong>)
+      ${ih.runway_weeks ? ` • ⏳ ${pl ? "zapas na" : "runway"} ~<strong>${ih.runway_weeks} ${pl ? "tyg." : "wks"}</strong>` : ""}
+      ${ih.low_spools_count > 0 ? ` • <span style="color:#fde68a">📉 ${ih.low_spools_count} ${pl ? "niski stan" : "low"}</span>` : ""}
+      ${ih.wet_spools_count > 0 ? ` • <span style="color:#fca5a5">💧 ${ih.wet_spools_count} ${pl ? "do suszenia" : "need drying"}</span>` : ""}
+    </div>`;
+  }
 }
 
 function trMaintItemName(raw) {
@@ -7506,6 +8033,7 @@ async function refreshDryingLogsList(spoolId) {
 window.removeDryingLog = async (logId, spoolId) => {
   await api(`/api/drying-logs/${logId}`, { method: "DELETE" });
   await refreshDryingLogsList(spoolId);
+  if (state._spoolsSub === "drying") loadPcGlobalDryingHistory();
   loadDashboard();
 };
 
@@ -10187,7 +10715,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.28";
+    const curVer = info?.current_version || "8.3.29";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

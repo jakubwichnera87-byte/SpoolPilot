@@ -49,7 +49,15 @@ from .bambu_hardware import (
     get_printer_spec,
 )
 from .camera_stream import camera_broadcaster
-from .db import ensure_dirs, get_all_settings, get_data_dir, get_db, set_setting
+from .db import (
+    ensure_dirs,
+    format_spool_display_name,
+    format_spool_filament_label,
+    get_all_settings,
+    get_data_dir,
+    get_db,
+    set_setting,
+)
 from .drivers import (
     BasePrinterDriver,
     create_printer_driver,
@@ -678,7 +686,7 @@ class PrinterHub:
                     "finish_ready_to_clear": False,
                     "last_finished_title": "",
                     "job_settings": None,
-                    "skipped_objects": [],
+                    "skipped_objects": {},
                     "skipped_objects_count": 0,
                     "skipped_object_names": [],
                     "firmware_version": "",
@@ -2419,9 +2427,10 @@ class PrinterHub:
                     "slot_label": format_slot_label(pair[0], pair[1], self.state.get("ams_type", "ams_lite")),
                     "grams": round(grams, 2),
                     "spool_id": sp["id"] if sp is not None else None,
-                    "spool_name": f"{sp['brand']} {sp['material']} {sp['color_name']}".strip()
+                    "spool_name": format_spool_display_name(sp)
                     if sp is not None
                     else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
+                    "filament_label": format_spool_filament_label(sp) if sp is not None else "",
                     "cost_pln": round((grams / 1000.0) * cost_kg, 2),
                 }
             )
@@ -3227,7 +3236,8 @@ class PrinterHub:
                 sess.gcode = None
             if sess.gcode is not None and len(parsed.slots) >= 2:
                 sess.color_changes = list(sess.gcode.color_changes)
-            await self._after_gcode_analysis(sess, parsed)
+            if not sess.finalized:
+                await self._after_gcode_analysis(sess, parsed)
 
             if sess.gcode is not None and sess.skipped_objects:
                 self._sync_skipped_state(sess)
@@ -3236,7 +3246,7 @@ class PrinterHub:
                 (thumbs_dir / thumb_name).write_bytes(parsed.thumbnail_bytes)
                 sess.thumbnail_file = thumb_name
 
-            if sess.print_db_id:
+            if sess.print_db_id and not sess.finalized:
                 conn = await get_db()
                 try:
                     clean_title = parsed.title or sess.subtask_name or "Wydruk"
@@ -3249,7 +3259,7 @@ class PrinterHub:
                             planned_grams = CASE WHEN ? > 0 THEN ? ELSE planned_grams END,
                             filament_grams = CASE WHEN grams_deducted = 0 AND ? > 0 THEN ? ELSE filament_grams END,
                             thumbnail_file = COALESCE(?, thumbnail_file)
-                        WHERE id = ?
+                        WHERE id = ? AND status = 'printing'
                         """,
                         (
                             clean_title,
@@ -3310,10 +3320,9 @@ class PrinterHub:
         data_dir = get_data_dir()
 
         drv_type = str(sess.driver_type or self.state.get("driver_type") or "bambu").lower()
-        if drv_type == "bambu" and sess.parsed_3mf is None and (sess.subtask_name or sess.gcode_file):
-            # A fetch started at session start may still be running (e.g. late finalization right after
-            # attaching): calling again would return immediately because of the in-flight guard, and the print
-            # would then be finalized with 0 g. Wait for it (bounded) before deciding.
+        if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file):
+            # Wait unconditionally for any in-flight FTPS download + G-code analysis so finalization
+            # never moves the .3mf out from under the worker thread or misses G-code purge/skip accounting.
             waited = 0.0
             while sess.ftps_in_flight and waited < 90.0:
                 await asyncio.sleep(0.5)
@@ -3585,9 +3594,10 @@ class PrinterHub:
                             "filament_type": s_est.filament_type or (spool["material"] if spool else ""),
                             "color": s_est.color_hex or (hex6(spool["rgba"]) if spool else "#CCCCCC"),
                             "spool_id": spool["id"] if spool else None,
-                            "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                            "spool_name": format_spool_display_name(spool)
                             if spool
                             else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
+                            "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": c_pln,
                         }
                     )
@@ -3683,7 +3693,7 @@ class PrinterHub:
                             await conn.execute(
                                 """
                                 UPDATE spools
-                                SET weight_used = ROUND(weight_used + ?, 2),
+                                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
                                     last_used_at = ?,
                                     updated_at = datetime('now')
                                 WHERE id = ?
@@ -3757,9 +3767,10 @@ class PrinterHub:
                             "filament_type": mat_type,
                             "color": col_hex,
                             "spool_id": int(spool["id"]) if spool else None,
-                            "spool_name": f"{spool['brand']} {spool['material']} {spool['color_name']}".strip()
+                            "spool_name": format_spool_display_name(spool)
                             if spool
                             else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
+                            "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": total_cost,
                         }
                     ]
@@ -3813,7 +3824,7 @@ class PrinterHub:
                         await conn.execute(
                             """
                             UPDATE spools
-                            SET weight_used = ROUND(weight_used + ?, 2),
+                            SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
                                 last_used_at = ?,
                                 updated_at = datetime('now')
                             WHERE id = ?
