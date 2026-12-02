@@ -4,6 +4,24 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.32] - 2026-12-02
+
+### Dodano
+- **32 Poradniki Bambu Studio / OrcaSlicer (+11 nowych kategorii, 280+ wskazówek — PC + Android, PL + EN)** (`frontend/app.js`, `frontend/index.html`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Rozbudowano Poradniki Studio z 21 do **32 kategorii offline**: **Płyty robocze (PEI/SuperTack/Efekty)**, **Malowanie kolorów AMS**, **Modyfikatory, Height Range i Boolean**, **Gwinty, nakrętki, zatrzaski i łożyska**, **HueForge i Litofany**, **Krystalicznie przezroczyste druki (Clear PETG/PC)**, **Chłodzenie i komora**, **Suszenie i przechowywanie**, **Bambu Studio vs OrcaSlicer**, **Druk seryjny i Auto-Refill AMS** oraz **Kody błędów Bambu (HMS) i Cold Pull** — plus przycisk **Rozwiń / Zwiń wszystko** na Androidzie.
+- **Ulepszone widgety ekranu głównego Android (wszystkie 4 widgety)** (`android/res/drawable/widget_*.xml`, `android/res/layout/widget_*.xml`, `android/res/xml/widget_info*.xml`, `android/src/app/bambuspool/PrinterAppWidget.java`, `MiniPrinterWidget.java`, `SlimStatusWidget.java`, `SpoolRackWidget.java`, `PrintProgressService.java`):
+  - Nowe ciemne gradientowe tła, wydzielone kafelki slotów i stopki, zaokrąglone pigułki statusu i skrótów, gładkie zaokrąglone paski postępu, odczyt następnej zmiany koloru (`🎨 →A1 14m`), duży `%` + szybki przycisk Szpul (`🧵`) w Command Center, 4dp pasek postępu w Slim Status Bar, etykiety slotów (`A1–A4`) + zaokrąglone paski koloru + paski poziomu napełnienia + alert niskiego stanu w Regale Szpul oraz polskie/angielskie opisy i `targetCellWidth`/`targetCellHeight` w selektorze widgetów Androida.
+
+### Zmieniono
+- **Oczyszczenie i dopracowanie interfejsu PC oraz Android (100% funkcji zachowane)** (`frontend/styles.css`, `android/assets/www/index.html`):
+  - Czystsza hierarchia kart, obramowań, aktywnych zakładek, ulepszony wygląd kart Poradników Studio i pigułek parametrów, wyraźne focus-ringi i dyskretne paski przewijania bez usuwania żadnej funkcji.
+
+### Poprawiono
+- **Deduplikacja statystyk kolorów/szpul i automatyczne łączenie `#000000` (PC + Android)** (`backend/main.py`, `android/assets/www/index.html`):
+  - Połączono rozdrobnione wpisy bez nazwy i z surowym heksem (`PLA`, `PETG`, `PLA (#000000)`, `PETG (#000000)`) w rankingu **Najczęściej używane kolory / szpule** z pasującymi szpulami z magazynu (ten sam materiał + kolor RGB, preferując aktywne `Basic`) lub czystymi nazwami domyślnymi (`PLA Basic Black`, `PETG Basic Black`, `PLA Basic White`, `PLA Basic Gray`) bez nadpisywania nazwanych szpul; oczyszczono też `(#000000)` w Historii wydruków (`_enrich_breakdown_entry`).
+- **Poprawki z audytu na żywo w Playwright Chromium** (`frontend/app.js`, `android/assets/www/index.html`):
+  - Synchroniczne czyszczenie/tłumaczenie kontenerów Statystyk i Globalnej Historii Suszenia na PC oraz `#sm-dry-logs-hdr` na Androidzie przy zmianie języka PL→EN (0 wycieków na 9 600+ elementach PC i 5 200+ Androida) oraz pełne osłony `try/catch` w `refreshDryingLogsList` / `removeDryingLog` / `removeGlobalDryingLog`.
+
 ## [8.3.31] - 2026-12-02
 
 ### Poprawiono

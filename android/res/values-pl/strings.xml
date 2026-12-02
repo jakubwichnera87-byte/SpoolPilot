@@ -5,4 +5,8 @@
     <string name="sc_search">Szukaj modelu 3D</string>
     <string name="sc_quote">Kalkulator wyceny</string>
     <string name="sc_spools">Szpule i suszenie</string>
+    <string name="w_desc_command">Postęp druku na żywo, warstwa i ETA, następna zmiana koloru, temp. dyszy/stołu, 4 sloty AMS, Strażnik AI i szybkie skróty</string>
+    <string name="w_desc_mini">Kompaktowy kafelek 2×2 z dużym %, paskiem postępu, godziną końca, temperaturami i aktywną szpulą</string>
+    <string name="w_desc_slim">Smukły pasek 4×1 z postępem druku, ETA, temperaturami i statusem Strażnika AI</string>
+    <string name="w_desc_rack">4 sloty AMS / regał szpul z kolorami, pozostałymi gramami, paskami napełnienia i alertem niskiego stanu</string>
 </resources>

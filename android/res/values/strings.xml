@@ -5,4 +5,8 @@
     <string name="sc_search">3D Model Search</string>
     <string name="sc_quote">Print Quote</string>
     <string name="sc_spools">Spools &amp; Drying</string>
+    <string name="w_desc_command">Live print progress, layer &amp; ETA, next color swap, nozzle/bed temps, 4 AMS slots, AI Guard &amp; quick actions</string>
+    <string name="w_desc_mini">Compact square print monitor with live %, rounded progress bar, finish clock, temps &amp; active spool</string>
+    <string name="w_desc_slim">Ultra-slim single-row telemetry bar with progress strip, ETA, temperatures &amp; AI Guard status</string>
+    <string name="w_desc_rack">Live 4-slot AMS / filament rack with rounded color swatches, remaining grams, fill bars &amp; low-spool alerts</string>
 </resources>

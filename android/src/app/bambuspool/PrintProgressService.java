@@ -602,6 +602,7 @@ public class PrintProgressService extends Service {
             snap.put("noz", nozzleTemp);
             snap.put("bed", bedTemp);
             snap.put("bedTargetCooldownC", bedTargetCooldownC);
+            snap.put("nextCcShort", nextColorChangeShort(isPolishPref()));
             snap.put("savedAtMs", System.currentTimeMillis());
             MqttHelper.saveLiveSnapshot(this, snap);
             PrinterAppWidget.updateAllWidgets(this);
@@ -1108,6 +1109,53 @@ public class PrintProgressService extends Service {
             return pl
                 ? ("🎨 Zmiana koloru za " + in + " (" + at + ") → " + target + " • zostało " + left)
                 : ("🎨 Colour change in " + in + " (" + at + ") → " + target + " • " + left + " left");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String nextColorChangeShort(boolean pl) {
+        try {
+            if (!"RUNNING".equals(gcodeState) && !"PREPARE".equals(gcodeState) && !"PAUSE".equals(gcodeState)) return "";
+            long now = System.currentTimeMillis();
+            if (now - ccLoadedMs > 30_000L) {
+                ccLoadedMs = now;
+                JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
+                ccSched = store.optJSONObject("cc_sched");
+            }
+            if (ccSched == null || etaMin <= 0 || jobName.isEmpty()) return "";
+            if (!jobName.equals(ccSched.optString("job", ""))) return "";
+            org.json.JSONArray arr = ccSched.optJSONArray("schedule");
+            if (arr == null || arr.length() == 0) return "";
+            String prevKey = ccPhysicalTrayKey(ccSched.optJSONObject("start"));
+            java.util.HashSet<String> seenKeys = new java.util.HashSet<>();
+            if (!prevKey.isEmpty()) seenKeys.add(prevKey);
+            int totalMin = Math.max(ccSched.optInt("total_min", 0), etaMin);
+            int slicerCur = layer <= 0 ? totalMin : (ccSched.optInt("slicer_rem_cur", 0) > 0 ? ccSched.optInt("slicer_rem_cur", 0) : Math.min(totalMin, etaMin));
+            JSONObject next = null;
+            int totalReal = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject c = arr.optJSONObject(i);
+                if (c == null) continue;
+                String key = ccPhysicalTrayKey(c);
+                if (!key.isEmpty()) seenKeys.add(key);
+                if (!prevKey.isEmpty() && key.equals(prevKey)) continue;
+                prevKey = key;
+                totalReal++;
+                int cLayer = c.optInt("layer", 0);
+                if (cLayer < layer || (cLayer == layer && c.optInt("remaining_min", 0) >= slicerCur)) continue;
+                if (next == null) next = c;
+            }
+            if (totalReal == 0 || seenKeys.size() <= 1 || next == null) return "";
+            double tf = ccSched.optDouble("time_factor", 1.0);
+            if (!(tf > 0.5 && tf < 2.0)) tf = 1.0;
+            int mins = slicerCur > 0
+                ? (int) Math.round(etaMin * (Math.max(0, slicerCur - next.optInt("remaining_min", 0)) / (double) slicerCur))
+                : (int) Math.round(Math.max(0, etaMin - next.optInt("remaining_min", 0)) * tf);
+            String target = next.optString("slot_label", "");
+            if (target.isEmpty()) target = "F" + next.optInt("filament", 0);
+            String in = mins < 1 ? (pl ? "teraz" : "now") : (mins < 60 ? (mins + "m") : ((mins / 60) + "h" + (mins % 60) + "m"));
+            return "🎨 →" + target + " " + in;
         } catch (Exception e) {
             return "";
         }

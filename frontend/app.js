@@ -3288,13 +3288,17 @@ window.loadPcGlobalDryingHistory = async () => {
 
 window.removeGlobalDryingLog = async (logId, spoolId) => {
   const pl = isPlLang();
-  await api(`/api/drying-logs/${Number(logId)}`, { method: "DELETE" });
-  toast(pl ? "🗑️ Usunięto wpis z historii suszenia." : "🗑️ Drying history entry deleted.");
-  await loadPcGlobalDryingHistory();
-  if (spoolId && $("#dry-spool-id")?.value && Number($("#dry-spool-id").value) === Number(spoolId)) {
-    refreshDryingLogsList(spoolId);
+  try {
+    await api(`/api/drying-logs/${Number(logId)}`, { method: "DELETE" });
+    toast(pl ? "🗑️ Usunięto wpis z historii suszenia." : "🗑️ Drying history entry deleted.");
+    await loadPcGlobalDryingHistory();
+    if (spoolId && $("#dry-spool-id")?.value && Number($("#dry-spool-id").value) === Number(spoolId)) {
+      refreshDryingLogsList(spoolId);
+    }
+    loadDashboard();
+  } catch (err) {
+    toast("⚠️ " + (err?.message || err), "error");
   }
-  loadDashboard();
 };
 
 window.setPcModelsSub = (sub) => {
@@ -6798,6 +6802,253 @@ function getStudioCheatSheetsData(pl) {
         ? "Zawsze zapisuj gotowe projekty jako .3mf (File → Save Project), a nie .stl — plik .3mf pamięta kolory AMS, podpory, modyfikatory i ustawienia, a SpoolPilot odczyta z niego dokładne gramy!"
         : "Always save projects as .3mf (File -> Save Project) instead of .stl — .3mf preserves AMS colors, modifiers & settings, and SpoolPilot extracts exact grams from it!",
     },
+    {
+      id: "build_plates",
+      cat: pl ? "🧲 Płyty robocze" : "🧲 Build Plates",
+      title: pl ? "🧲 Poradnik płyt roboczych (Textured PEI, Smooth PEI, SuperTack, Efekty)" : "🧲 Build Plate Guide (Textured PEI, Smooth PEI, SuperTack & Effect Sheets)",
+      headers: pl ? ["Typ płyty", "Stół / Separator", "Kiedy używać i jak czyścić"] : ["Plate Type", "Bed Temp / Release", "Best Use & Cleaning"],
+      rows: pl ? [
+        ["Textured PEI (Złota)", "PLA 55–65°C • PETG 70–80°C", "Uniwersalny król codziennego druku! Delikatna chropowata faktura ukrywa linie spodu; PETG odchodzi po ostygnięciu."],
+        ["Smooth PEI / High Temp", "PLA 55°C • PETG 70°C + KLEJ!", "Idealnie płaski, satynowy spód do tabliczek i części klejonych. Dla PETG/TPU/PC ZAWSZE klej w sztyfcie jako separator!"],
+        ["Cool Plate SuperTack", "PLA 45°C • PETG 65°C (bez kleju)", "Ekstremalna przyczepność w niższej temperaturze — oszczędza prąd i eliminuje podwinięcia bez brima!"],
+        ["Płyty 3D Effect (Carbon / Holo)", "Ustaw Smooth PEI • 1st layer 30 mm/s", "Przenoszą wzór karbonu lub hologramu na spód modelu! Myj TYLKO ciepłą wodą + płynem do naczyń (nigdy acetonem!)."],
+        ["Mycie płyty (Złota zasada)", "Ciepła woda + zwykły płyn do naczyń", "IPA tylko rozmazuje tłuszcz z palców — raz na 5–10 wydruków umyj płytę pod kranem bez dotykania powierzchni roboczej!"],
+        ["Stygnięcie przed zdjęciem", "Poczekaj aż stół spadnie <35°C", "Model sam odskoczy z kliknięciem — nie zdzieraj szpachelką na gorąco, bo uszkodzisz powłokę PEI!"],
+      ] : [
+        ["Textured PEI (Gold)", "PLA 55–65C • PETG 70–80C", "Daily workhorse! Fine grain hides bottom lines; PETG self-releases cleanly once cool."],
+        ["Smooth PEI / High Temp", "PLA 55C • PETG 70C + GLUE!", "Glass-flat satin bottoms for signs and glued parts. ALWAYS apply glue stick as a release barrier for PETG/TPU/PC!"],
+        ["Cool Plate SuperTack", "PLA 45C • PETG 65C (no glue)", "Ultra-strong grip at lower bed temps — cuts power draw and prevents corner warping without brims!"],
+        ["3D Effect Plates (Carbon / Holo)", "Select Smooth PEI • 1st layer 30 mm/s", "Transfers carbon weave or holographic shimmer onto layer 1! Wash ONLY with warm dish soap (never acetone!)."],
+        ["Plate washing (Golden rule)", "Warm water + plain dish soap", "IPA smears skin oils around — wash under tap with dish soap every 5–10 prints and never touch the print surface!"],
+        ["Wait for cooldown", "Let bed cool below 35C", "Prints self-pop with a crisp click — never pry hot parts off PEI or you risk tearing the coating!"],
+      ],
+      warn: pl
+        ? "PETG i TPU potrafią na stałe rozerwać gładką powłokę Smooth PEI — zawsze nałóż cienką warstwę kleju w sztyfcie jako warstwę rozdzielającą!"
+        : "PETG and TPU can permanently rip Smooth PEI coatings — always apply a thin layer of glue stick as a release barrier!",
+    },
+    {
+      id: "painting_ams",
+      cat: pl ? "🎨 Malowanie AMS" : "🎨 AMS Painting",
+      title: pl ? "🎨 Malowanie kolorów AMS w Bambu Studio (Color Painting & Mniej Poopu)" : "🎨 Bambu Studio AMS Color Painting & Waste-Cutting Guide",
+      headers: pl ? ["Narzędzie / Opcja", "Ustawienie", "Jak malować czysto i oszczędnie"] : ["Tool / Setting", "Value", "How to Paint Cleanly & Save Purge"],
+      rows: pl ? [
+        ["Fill (Wiaderko) + Smart Fill", "Klawisz N → Fill • Kąt 15–35°", "Jednym kliknięciem maluje całe płaszczyzny po krawędziach modelu zamiast ręcznego męczenia pędzlem."],
+        ["Height Range (Malowanie warstw)", "Klawisz N → Height Range", "Maluje pasy po wysokości (np. podstawa + napis) — daje tylko 1 zmianę koloru zamiast 50!"],
+        ["Gap Fill / Edge Detection", "Smart Fill Angle 25–30°", "Zapobiega „rozlewaniu się” koloru na sąsiednie zaokrąglone ścianki przy figurkach."],
+        ["Kolejność 1. warstwy (Face-down)", "Plate Settings → First layer filament seq.", "Dla tabliczek/breloków drukowanych napisem w dół ustaw NAJPIERW kolor tekstu, potem tło — ostre litery bez rozmycia!"],
+        ["Flush into Object / Infill", "PPM na obiekt → Flush options", "Wrzucaj czyszczenie koloru w wypełnienie lub w dodatkowy „model śmietnikowy” (np. brelok/kostkę) obok na płycie!"],
+        ["Mnożnik płukania (Flushing Vol.)", "Multiplier 0.60–0.70 (jasny→ciemny 0.5)", "Domyślne 1.00 marnuje 30–40% filamentu; podnoś wysoko (≥0.85) TYLKO dla czarny → biały/żółty!"],
+        ["Prime Tower (Wieża)", "Width 25–35 mm • Volume 35 mm³", "Stabilizuje ciśnienie w dyszy po zmianie koloru — nie wyłączaj przy szczegółowych grafikach i napisach."],
+      ] : [
+        ["Fill (Bucket) + Smart Fill", "Key N → Fill • Angle 15–35°", "Colors entire faces cleanly along sharp edges in one click instead of hand-brushing."],
+        ["Height Range Painting", "Key N → Height Range", "Paints horizontal bands (e.g. base + raised text) — triggers just 1 color swap instead of 50!"],
+        ["Edge Detection tuning", "Smart Fill Angle 25–30°", "Prevents paint from bleeding across adjacent curved surfaces on figurines."],
+        ["First Layer Sequence (Face-down)", "Plate Settings → First layer filament seq.", "For face-down logos/keychains, print the TEXT/DETAIL color FIRST, then background — razor-sharp lettering!"],
+        ["Flush into Object / Infill", "Right-click model → Flush options", "Hide purge inside infill or drop a sacrifice fidget/Gridfinity bin on the plate as a 'Flush into Object' target!"],
+        ["Flushing Volumes Multiplier", "Multiplier 0.60–0.70 (light→dark 0.5)", "Default 1.00 wastes 30–40% filament; only keep high (>=0.85) for dark → white/yellow transitions!"],
+        ["Prime Tower tuning", "Width 25–35 mm • Volume 35 mm³", "Re-pressurizes the nozzle cleanly after swaps — keep ON for crisp logos and fine lettering."],
+      ],
+      tip: pl
+        ? "Układając model wielokolorowy płasko (napis na górze/dole zamiast na pionowej ścianie), często redukujesz liczbę zmian koloru z 80 do 3!"
+        : "Orienting multicolor logos flat on top/bottom instead of vertical walls often slashes AMS swaps from 80 down to just 3!",
+    },
+    {
+      id: "modifiers_mesh",
+      cat: pl ? "🧩 Modyfikatory" : "🧩 Modifiers",
+      title: pl ? "🧩 Modyfikatory, Height Range, Boolean i Split (Bez CAD-a!)" : "🧩 Modifiers, Height Range, Mesh Booleans & Split (No CAD Needed!)",
+      headers: pl ? ["Funkcja Bambu Studio", "Gdzie kliknąć", "Praktyczne zastosowanie"] : ["Bambu Studio Tool", "Where to Click", "Practical Use Case"],
+      rows: pl ? [
+        ["Height Range Modifier", "PPM na model → Height range modifier", "Np. dół 0–4 mm z 50% infill dla ciężaru, a góra 4–80 mm z 10% Gyroid lub drobniejszą warstwą 0.12 mm!"],
+        ["Primitive Modifier (Cube/Cyl)", "PPM → Add Modifier → Cylinder/Cube", "Wzmocnij TYLKO strefę wokół śruby (6 ścian, 60% infill) lub wyłącz Fuzzy Skin na otworach i gwintach."],
+        ["Negative Part (Wycięcie)", "PPM → Add Negative Part", "Natychmiast wytniesz otwór na magnes, kabel, śrubę M3 albo ścięcie podstawy bez eksportu z Fusion/Blender."],
+        ["Mesh Boolean (Cięcie/Łączenie)", "Zaznacz 2 obiekty → ikona Boolean", "Łącz (Union), odejmuj (Difference) lub wycinaj część wspólną (Intersection) bezpośrednio na stole!"],
+        ["Split to Objects vs Parts", "Ikony 'O' / 'P' na górnym pasku", "Split to Objects rozdziela leżące elementy na stole; Split to Parts utrzymuje części w powietrzu (np. wielokolor AMS)."],
+        ["Support Enforcer / Blocker", "PPM → Add Support Blocker / Paint (L)", "Zablokuj zbędne podpory w małych otworach śrub (gdzie mostek sam da radę) i oszczędź czas czyszczenia."],
+      ] : [
+        ["Height Range Modifier", "Right-click model → Height range modifier", "Example: bottom 0–4 mm at 50% infill for weighted base, upper 4–80 mm at 10% Gyroid or fine 0.12 mm layers!"],
+        ["Primitive Modifier (Cube/Cyl)", "Right-click → Add Modifier → Cylinder/Cube", "Reinforce ONLY bolt zones (6 walls, 60% infill) or disable Fuzzy Skin around screw holes and threads."],
+        ["Negative Part (Cutout)", "Right-click → Add Negative Part", "Punch clean magnet pockets, cable pass-throughs, or M3 bolt holes straight inside the slicer without CAD."],
+        ["Mesh Boolean", "Select 2 objects → Boolean toolbar icon", "Combine (Union), subtract (Difference), or intersect meshes right on the build plate!"],
+        ["Split to Objects vs Parts", "'O' / 'P' icons on top toolbar", "Split to Objects drops parts onto the bed; Split to Parts preserves floating Z-heights for multicolor assemblies."],
+        ["Support Blocker / Enforcer", "Right-click → Support Blocker / Key L", "Block unnecessary supports inside small screw holes where bridges span cleanly without cleanup."],
+      ],
+      tip: pl
+        ? "Chcesz cięższą podstawkę? Dodaj Modifier Cube na dole + ustaw 80% infill, albo Pause at Layer i wsyp kulki stalowe / nakrętki M8 do wypełnienia!"
+        : "Want a weighted base? Add a bottom Modifier Cube at 80% infill, or add a Pause at Layer and drop steel BBs / M8 nuts inside!",
+    },
+    {
+      id: "threads_fasteners",
+      cat: pl ? "🔩 Gwinty i łożyska" : "🔩 Threads & Parts",
+      title: pl ? "🔩 Drukowane gwinty, nakrętki, zatrzaski i łożyska" : "🔩 3D-Printed Threads, Captive Nuts, Snap-Fits & Bearings",
+      headers: pl ? ["Element mechaniczny", "Parametry w Studio", "Wskazówka konstruktorska"] : ["Mechanical Element", "Slicer Settings", "Engineering Tip"],
+      rows: pl ? [
+        ["Gwint drukowany (M6–M20)", "Warstwa 0.12 mm • Outer/Inner • Precise wall", "Dodaj luz 0.15–0.20 mm na boku lub X-Y contour -0.08 mm; unikaj gwintów <M6 (lepiej wkładka mosiężna)."],
+        ["Wkładki termotopliwe (Heat-set)", "Min. 4–5 Wall loops • 220–240°C grot", "M3: otwór Ø4.0 mm, M4: Ø5.3 mm, M5: Ø6.4 mm. Wciskaj prosto do ~90% i dociśnij płaskim metalem na zero!"],
+        ["Ukryta nakrętka (Captive Nut)", "Pause at Layer • luz sześciokąta +0.25 mm", "Kieszeń o 0.2 mm głębsza niż nakrętka — dysza nigdy nie uderzy w stal przy zamykaniu dachu!"],
+        ["Zatrzaski (Snap-fit hooks)", "Drukuj PŁASKO (zgięcie w płaszczyźnie X/Y)", "PETG lub ABS/ASA znoszą setki zgięć; PLA po czasie odkształca się plastycznie (creep)."],
+        ["Łożyska 608 / 625 / MR105", "Ø22.20 / Ø16.20 / Ø10.20 mm • 4 ściany", "Dodaj fazę 0.5 mm na wejściu gniazda — łożysko wchodzi równiutko bez pękania ścianki."],
+        ["Otwory pod śruby z łbem stożk.", "Kąt 45° bez podpór + 1-warstwowy mostek", "Dla otworu od dołu dodaj 1 warstwę (0.20 mm) mostka ofiarnego zamiast podpór — przebijasz wiertłem w 2 s!"],
+      ] : [
+        ["Printed threads (M6–M20)", "0.12 mm layer • Outer/Inner • Precise wall", "Use 0.15–0.20 mm side clearance or -0.08 mm X-Y contour; below M6 use heat-set brass inserts instead."],
+        ["Heat-set brass inserts", "4–5 Wall loops min • Iron 220–240C", "M3: Ø4.0 mm, M4: Ø5.3 mm, M5: Ø6.4 mm. Press straight to 90% then flush-press with a flat metal block!"],
+        ["Captive hex nuts", "Pause at Layer • hex clearance +0.25 mm", "Make pocket 0.2 mm deeper than nut thickness so the nozzle never collides with steel when bridging!"],
+        ["Snap-fit cantilevers", "Print FLAT (flex along X/Y layer lines)", "PETG and ABS/ASA survive hundreds of flex cycles; PLA gradually creeps under constant spring load."],
+        ["608 / 625 / MR105 Bearings", "Ø22.20 / Ø16.20 / Ø10.20 mm • 4 walls", "Add a 0.5 mm lead-in chamfer on the bore so bearings press in straight without splitting walls."],
+        ["Floating counterbores", "1-layer (0.20 mm) sacrificial bridge", "Bridges cleanly in mid-air with zero support scars — punch through with a drill bit in 2 seconds!"],
+      ],
+    },
+    {
+      id: "lithophane_hueforge",
+      cat: pl ? "🖼️ HueForge & Litofan" : "🖼️ HueForge & Litho",
+      title: pl ? "🖼️ HueForge, Litofany i Płaskorzeźby wielokolorowe" : "🖼️ HueForge, Lithophanes & Multicolor Relief Plaques",
+      headers: pl ? ["Technika", "Dokładne ustawienia", "Klucz do ostrego obrazu"] : ["Technique", "Exact Settings", "Key to Sharp Results"],
+      rows: pl ? [
+        ["HueForge (Filament Painting)", "Warstwa 0.08 mm • 1st layer 0.16 mm • 100% Infill", "Ustaw Sparse Infill 100% Rectilinear (Aligned) i Wall Generator = Classic, aby zachować dokładne TD kolorów!"],
+        ["HueForge — Zmiany koloru", "Preview → PPM na warstwie → Change Filament", "Zawsze sprawdzaj numery warstw z HueForge po pocięciu (Slice), bo zmiana 1st layer przesuwa indeks o 1!"],
+        ["Litofan (Zdjęcie pod światło)", "PIONOWO wzdłuż osi Y • 0.12 mm • 99% infill", "Drukowanie w pionie daje ~4× wyższą rozdzielczość szczegółów twarzy niż na płasko! Dodaj 8 mm Brim."],
+        ["Litofan — Najlepszy filament", "Biały PLA Matte / Cool White (TD 2–4)", "Zwykły biały PLA Basic lub Matte Ivory White daje ciepły kontrast; unikaj żółtawych i półprzezroczystych."],
+        ["Tabliczki / Breloki Face-Down", "Arachne • 1st layer 0.20 • Line width 0.35–0.40", "Drobniejsza szerokość linii 1. warstwy (0.35 mm) na płycie Textured PEI czyni małe litery żyletą!"],
+        ["Kolorowy litofan CMYK", "Bambu CMYK PLA Bundle + 0.2/0.4 mm", "Kolejność warstw C/M/Y/W tworzy pełnokolorowe zdjęcie podświetlane LED 6500K."],
+      ] : [
+        ["HueForge (Filament Painting)", "0.08 mm layer • 0.16 mm 1st • 100% Infill", "Use 100% Rectilinear infill and Classic wall generator so Transmission Distance (TD) blends stay accurate!"],
+        ["HueForge — Layer Swaps", "Preview → Right-click layer → Change Filament", "Always verify exact swap layer numbers AFTER slicing — changing first-layer height shifts indices by 1!"],
+        ["Lithophane (Backlit Photo)", "STAND UPRIGHT along Y-axis • 0.12 mm • 99%", "Vertical orientation yields ~4x sharper facial detail than laying flat! Add an 8 mm outer Brim."],
+        ["Lithophane — Best Filament", "White PLA Basic / Matte Ivory (TD 2–4)", "Consistent white PLA gives crisp grayscale tonal range; avoid translucent or high-TD whites."],
+        ["Face-Down Plaques / Keychains", "Arachne • 1st layer 0.20 • Width 0.35–0.40", "Narrower first-layer line width (0.35 mm) on Textured PEI renders tiny text razor-sharp!"],
+        ["Color CMYK Lithophane", "Bambu CMYK PLA Bundle + 0.2/0.4 mm", "Layered Cyan/Magenta/Yellow/White blends into vivid full-color photos over a 6500K LED backlight."],
+      ],
+    },
+    {
+      id: "clear_glass",
+      cat: pl ? "💎 Druk jak szkło" : "💎 Glass-Clear",
+      title: pl ? "💎 Krystalicznie przezroczyste wydruki (Clear PETG / PC)" : "💎 Printing Optical Glass-Clear Parts (Clear PETG / PC)",
+      headers: pl ? ["Parametr", "Wartość pod przejrzystość", "Dlaczego usuwa mleczną mgiełkę"] : ["Parameter", "Glass-Clear Value", "Why It Eliminates Cloudiness"],
+      rows: pl ? [
+        ["Suszenie (Obowiązkowe!)", "PETG 65°C / 8h (zero bąbelków pary!)", "Każda mikrobąbelka pary rozprasza światło — mokry Clear PETG zawsze wyjdzie mleczny."],
+        ["Wysokość warstwy", "0.10–0.12 mm (równe wszystkie warstwy)", "Mniejsze szczeliny powietrzne między sąsiednimi ścieżkami = mniej załamań światła."],
+        ["Wypełnienie (Infill)", "100% Aligned Rectilinear • Kąt 0° (jedna oś!)", "Wszystkie nitki biegną równolegle w jednym kierunku jak światłowód — zero kratki rozpraszającej!"],
+        ["Liczba ścian i Top/Bottom", "1–2 Wall loops • 0 Top / 0 Bottom shells", "Eliminuje krzyżujące się warstwy wierzchnie; całość to jednolite równoległe ścieżki."],
+        ["Flow Ratio & Temperatura", "Flow 1.01–1.03 • Dysza +10°C (255–265°C)", "Lekki nadmiar gorącego tworzywa całkowicie zalewa mikroszczeliny powietrzne między nitkami."],
+        ["Prędkość i Chłodzenie", "20–30 mm/s WSZĘDZIE • Fan 0% (WYŁ.!)", "Wolne, powolne stygnięcie stapia sąsiednie ścieżki w jedną niemal optyczną bryłę!"],
+      ] : [
+        ["Drying (Mandatory!)", "PETG 65C / 8h (zero steam micro-bubbles!)", "Even microscopic moisture bubbles scatter light — wet Clear PETG always prints milky."],
+        ["Layer Height", "0.10–0.12 mm (uniform throughout)", "Smaller air pockets between adjacent extrusions mean dramatically less internal refraction."],
+        ["Infill Pattern & Angle", "100% Aligned Rectilinear • 0° Angle", "Every strand runs strictly parallel in one direction like optical fibers — zero cross-hatch haze!"],
+        ["Walls & Top/Bottom", "1–2 Wall loops • 0 Top / 0 Bottom shells", "Prevents criss-crossing top/bottom lines so light travels through a uniform solid block."],
+        ["Flow Ratio & Nozzle Temp", "Flow 1.01–1.03 • Nozzle +10C (255–265C)", "Slight hot over-extrusion completely fills microscopic air voids between lines."],
+        ["Speed & Cooling Fan", "20–30 mm/s EVERYWHERE • Part Fan 0% (OFF!)", "Slow, hot fusion welds adjacent passes into a near-transparent glass-like block!"],
+      ],
+      tip: pl
+        ? "Na koniec lekko przeszlifuj papierem wodnym 400→2000 i psiknij bezbarwnym lakierem akrylowym (gloss clear coat) — efekt jak prawdziwe szkło!"
+        : "Wet-sand 400→2000 grit and mist with gloss acrylic clear coat for true lens-like optical clarity!",
+    },
+    {
+      id: "cooling_chambers",
+      cat: pl ? "❄️ Chłodzenie i komora" : "❄️ Cooling & Chamber",
+      title: pl ? "❄️ Chłodzenie (Part / Aux / Chamber Fan) i Zarządzanie Komorą" : "❄️ Cooling (Part / Aux / Chamber Fan) & Chamber Control",
+      headers: pl ? ["Wentylator / Strefa", "Zalecenia per materiał", "Typowe pułapki i efekty"] : ["Fan / Zone", "Per-Material Setting", "Common Traps & Effects"],
+      rows: pl ? [
+        ["Part Cooling Fan (Głowica)", "PLA 100% • PETG 25–50% • ABS/ASA 10–25%", "Zbyt mocny nawiew na PETG/ABS powoduje słaby zgrzew i rozwarstwianie przy obciążeniu."],
+        ["Aux Fan (Boczny P1S/X1C)", "PLA/PETG duże płaskie: 0% • Małe detale: 40–70%", "Najczęstszy winowajca podwijania lewego narożnika płyty w P1S/X1C! Wyłączaj dla pudełek i Gridfinity."],
+        ["Chamber Exhaust Fan", "PLA 70–100% (otwarte drzwi) • ABS/ASA 0–20%", "Dla PLA trzymaj komorę <38°C (chroni przed heat creep); dla ABS/ASA nie wyciągaj ciepła w trakcie druku."],
+        ["No Cooling First Layers", "PLA: 1 warstwa • PETG/ABS: 2–3 warstwy", "Ciepła pierwsza warstwa wtapia się w płytę PEI — koniec z odklejaniem drobnych elementów!"],
+        ["Slow Down for Better Cooling", "Min layer time: PLA 6–8s • PETG 10–12s", "Automatycznie zwalnia na czubkach wieżyczek, uszach figurek i cienkich słupkach, żeby nie topiły się w glut."],
+        ["Preheat Komory (ABS/ASA/PC)", "Stół 100°C przez 15–20 min przed startem", "Rozgrzewa wnętrze P1S/X1C do 45–55°C — drastycznie ogranicza skurcz i pękanie wysokich części!"],
+      ] : [
+        ["Part Cooling Fan (Toolhead)", "PLA 100% • PETG 25–50% • ABS/ASA 10–25%", "Excessive cooling on PETG/ABS causes weak layer bonds and delamination under load."],
+        ["Aux Fan (Left P1S/X1C)", "Large flat PLA/PETG: 0% • Fine details: 40–70%", "#1 culprit behind left-corner warping on P1S/X1C! Turn OFF for boxes and Gridfinity bins."],
+        ["Chamber Exhaust Fan", "PLA 70–100% (open door) • ABS/ASA 0–20%", "Keep chamber <38C for PLA (prevents heat creep); don't dump heat during ABS/ASA prints."],
+        ["No Cooling First Layers", "PLA: 1 layer • PETG/ABS: 2–3 layers", "Warm first layers bond deeply into PEI — stops small parts from popping loose early!"],
+        ["Slow Down for Better Cooling", "Min layer time: PLA 6–8s • PETG 10–12s", "Auto-slows narrow spires, figurine ears, and thin posts so they solidify before the next layer."],
+        ["Chamber Heat-Soak (ABS/ASA/PC)", "Bed at 100C for 15–20 min before print", "Warms P1S/X1C enclosure to 45–55C — dramatically cuts warping and layer splitting on tall parts!"],
+      ],
+    },
+    {
+      id: "drying_storage",
+      cat: pl ? "💧 Suszenie i mag." : "💧 Drying & Storage",
+      title: pl ? "💧 Suszenie filamentów, objawy wilgoci i przechowywanie szpul" : "💧 Filament Drying, Moisture Symptoms & Spool Storage",
+      headers: pl ? ["Temat / Materiał", "Temperatura i czas", "Na co uważać"] : ["Topic / Material", "Temp & Duration", "Watch Out For"],
+      rows: pl ? [
+        ["Objawy mokrej szpuli", "Trzaski przy dyszy • nitki • matowe bąble", "Mokre PLA robi się kruche (pęka w rurce PTFE AMS!); mokry PETG/TPU tworzy włosy i porowatą skórkę."],
+        ["PLA / PLA Matte / Silk", "50–55°C przez 4–8 godzin", "NIE przekraczaj 55°C — zwoje PLA miękną (~60°C) i potrafią się skleić na szpuli!"],
+        ["PETG / PETG HF / PCTG", "65°C przez 6–8 godzin", "NOWA fabrycznie zafoliowana szpula PETG często bywa wilgotna — zawsze warto dosuszyć przed dużym drukiem!"],
+        ["TPU 95A / ABS / ASA", "TPU 55–65°C (8h) • ABS/ASA 75–80°C (6–8h)", "TPU pije wodę w kilka godzin na otwartym powietrzu — przy długich wydrukach podawaj wprost z suszarki."],
+        ["PA6-CF / PAHT-CF / PC", "80–85°C przez 8–12 godzin", "Używaj szpul High-Temp (nie zwykłych Bambu PLA max 70°C!) i drukuj prosto z podgrzewanego dryboxa."],
+        ["Magazynowanie & Silikagel", "Worki próżniowe / AMS <15–20% RH", "Pomarańczowy silikagel (bez kobaltu!) łatwo zregenerujesz w piekarniku/suszarcę w 100°C; zapisuj suszenia w SpoolPilot!"],
+      ] : [
+        ["Wet filament symptoms", "Popping/hissing • heavy stringing • fuzzy blobs", "Wet PLA turns brittle (snaps inside AMS PTFE tubes!); wet PETG/TPU creates strings and rough zits."],
+        ["PLA / PLA Matte / Silk", "50–55C for 4–8 hours", "NEVER exceed 55C — PLA softens near 60C and strands can fuse together on the spool!"],
+        ["PETG / PETG HF / PCTG", "65C for 6–8 hours", "Even brand-new factory-sealed PETG often arrives damp — dry before critical prints!"],
+        ["TPU 95A / ABS / ASA", "TPU 55–65C (8h) • ABS/ASA 75–80C (6–8h)", "TPU absorbs moisture in hours in open air — feed straight from a heated drybox for long prints."],
+        ["PA6-CF / PAHT-CF / PC", "80–85C for 8–12 hours", "Requires High-Temp spools (standard Bambu reusable spools max out at 70C!) and drybox feeding."],
+        ["Storage & Desiccant", "Vacuum bags / AMS <15–20% RH", "Orange (cobalt-free!) indicating silica gel recharges cleanly; log every cycle in SpoolPilot Drying History!"],
+      ],
+      tip: pl
+        ? "Rejestruj każde suszenie w SpoolPilot (Szpule → Historia suszenia) — aplikacja policzy, kiedy szpula ponownie wymaga dosuszenia!"
+        : "Log every drying cycle in SpoolPilot (Spools → Drying History) — the app automatically tracks when each spool gets damp again!",
+    },
+    {
+      id: "orca_vs_bambu",
+      cat: pl ? "🐋 Orca vs Bambu" : "🐋 Orca vs Bambu",
+      title: pl ? "🐋 Bambu Studio vs OrcaSlicer — Różnice, Kalibracje i Kiedy Który" : "🐋 Bambu Studio vs OrcaSlicer — Key Differences & When to Use Which",
+      headers: pl ? ["Obszar", "Bambu Studio", "OrcaSlicer"] : ["Area", "Bambu Studio", "OrcaSlicer"],
+      rows: pl ? [
+        ["Integracja MakerWorld & Cloud", "Natywna (1-klik .3mf + profile + Bambu Handy)", "Działa świetnie w LAN-Only i przez Network Plugin (część nowych firmware wymaga trybu Developer/LAN)."],
+        ["Wbudowane testy kalibracji", "Flow Dynamics (PA) + Flow Rate (podstawowe)", "Pełen zestaw: Temp Tower, Flow Pass 1 & 2, PA Pattern/Tower, Retraction, Tolerance, Max Flow, VFA!"],
+        ["Zaawansowane ściany i szwy", "Scarf Seam, Arachne, Precise Wall (stabilne)", "Dodatkowo: Small Area Flow Compensation, precyzyjne strojenie Scarf, Reverse on Odd, eksperymentalne ulepszenia."],
+        ["Wsparcie dla innych drukarek", "Głównie Bambu Lab + podstawowe profile", "Pierwszorzędne profile Klipper, Voron, Prusa, Creality, Elegoo, Flashforge i Bambu w jednym programie."],
+        ["Eksport profili ze SpoolPilot", "Bezpośredni Sync profili filamentów (1 klik)", "Pełny eksport JSON/profile — identyczne K-Factor i Flow Ratio przeniesiesz między oba slicery!"],
+      ] : [
+        ["MakerWorld & Cloud Sync", "Native (1-click .3mf + profiles + Bambu Handy)", "Works great over LAN-Only / Network Plugin (newer Bambu firmware may require LAN Developer mode)."],
+        ["Built-in Calibration Suite", "Flow Dynamics (PA) + Flow Rate basics", "Complete built-in suite: Temp Tower, Flow Pass 1 & 2, PA Pattern, Retraction, Tolerance, Max Flow, VFA!"],
+        ["Advanced Walls & Seams", "Scarf Seam, Arachne, Precise Wall (rock-solid)", "Adds Small Area Flow Compensation, granular Scarf tuning, and bleeding-edge extrusion features."],
+        ["Multi-Brand Fleet Support", "Bambu Lab first + basic third-party profiles", "First-class Klipper, Voron, Prusa, Creality, Elegoo, Flashforge & Bambu in one unified slicer."],
+        ["SpoolPilot Profile Sync", "1-click direct filament profile export", "Full JSON/profile export — carry identical K-Factor & Flow Ratio across both slicers seamlessly!"],
+      ],
+    },
+    {
+      id: "batch_farm",
+      cat: pl ? "🏭 Druk seryjny" : "🏭 Batch & Costing",
+      title: pl ? "🏭 Druk seryjny, Auto-Refill AMS i Wycena Wydruków" : "🏭 Batch Production, AMS Auto-Refill & Accurate Print Pricing",
+      headers: pl ? ["Technika produkcji", "Ustawienie / Wzór", "Jak zwiększyć zysk i niezawodność"] : ["Production Technique", "Setting / Formula", "How to Boost Reliability & Margin"],
+      rows: pl ? [
+        ["AMS Filament Backup (Auto-Refill)", "Device → AMS Settings → Auto-Refill ON", "Załaduj 2 szpule IDENTYCZNEGO typu i koloru (np. końcówka 80g + nowa 1kg) — drukarka sama przełączy bez przestoju!"],
+        ["Batching wielokolorowy", "Klony (Ctrl+K) 6–12× na jednej płycie", "Tyle samo poopu AMS dla 10 sztuk co dla 1 — koszt jednostkowy spada nawet o 60%!"],
+        ["Kolejność By Object (Serie)", "Others → Print sequence: By object", "Jeśli 1 element się odklei, reszta stołu jest bezpieczna (a przejazdy nie zostawiają nitek)."],
+        ["Kalkulacja wyceny zlecenia", "(Filament + Purge + Prąd) × 1.15–1.25 + praca", "Zawsze doliczaj 15–20% rezerwy na nieudane próby, zużycie dyszy/PEI i czas przygotowania pliku."],
+        ["Zabezpieczenie przed brakiem", "SpoolPilot → Planer zakupów + Statystyki", "Sprawdzaj prognozę dni do końca szpuli zanim odpalisz serię na noc, żeby nie utknąć w połowie zlecenia."],
+      ] : [
+        ["AMS Filament Backup (Auto-Refill)", "Device → AMS Settings → Auto-Refill ON", "Load 2 spools with IDENTICAL type & color (e.g. 80g tail + fresh 1kg) — auto-switches seamlessly overnight!"],
+        ["Multicolor Batching", "Clone (Ctrl+K) 6–12x on a single plate", "Exact same AMS purge waste for 10 units as for 1 — drops per-unit cost by up to 60%!"],
+        ["Sequential Batching", "Others → Print sequence: By object", "If one piece detaches, earlier finished pieces stay untouched and travel stringing disappears."],
+        ["Job Quote Formula", "(Filament + Purge + Power) × 1.15–1.25 + labor", "Always include 15–20% failure/wear margin for nozzles, PEI plates, and slicing/prep time."],
+        ["Stockout Prevention", "SpoolPilot → Smart Restock Planner", "Check predicted days-left before launching overnight batches so you never stall mid-order."],
+      ],
+    },
+    {
+      id: "error_codes",
+      cat: pl ? "🚨 Kody HMS i Zatory" : "🚨 HMS & Clogs",
+      title: pl ? "🚨 Najczęstsze kody błędów Bambu (HMS) i Cold Pull krok po kroku" : "🚨 Common Bambu HMS Error Codes & Step-by-Step Cold Pull",
+      headers: pl ? ["Kod HMS / Problem", "Przyczyna", "Szybka naprawa"] : ["HMS Code / Issue", "Root Cause", "Fast Fix"],
+      rows: pl ? [
+        ["HMS 0700 (AMS Overload / Pullback)", "Zbyt ciasny łuk PTFE, zaklinowana szpula lub karton", "Sprawdź rurki PTFE pod kątem przetarć, załóż adapter na kartonową szpulę i upewnij się, że nic nie haczy."],
+        ["HMS 0300 (Bed Level / Nozzle Force)", "Resztka plastiku na czubku dyszy lub krzywa płyta", "Rozgrzej dyszę do 200°C, przetrzyj mosiężną szczotką / silikonowym wiperem i sprawdź ułożenie płyty PEI."],
+        ["HMS 1200 (Filament Cutter Stuck)", "Stępione ostrze lub zablokowana dźwignia noża", "Wyjmij rurkę PTFE, cofnij dźwignię ręcznie; wymieniaj tanie ostrze cutter blade co ~5000 zmian koloru!"],
+        ["HMS 0C00 (Nozzle Temp / Sensor)", "Luźna wtyczka termistora / grzałki hotendu", "Wyłącz drukarkę, sprawdź wtyczki hotendu w głowicy (w A1 sprawdź styki za klipsem szybkozłączki)."],
+        ["Cold Pull (Czyszczenie zatoru)", "250°C (wsuń PLA) → schłódź do 95°C → pociągnij!", "Wyciąga spalone drobinki i resztki CF/PETG prosto z wnętrza dyszy — powtórz 2× aż końcówka będzie idealnie czysta."],
+        ["Przetarte rurki PTFE", "Filament ślizga się po ostrym zgięciu po ~500–800h", "Zawsze trzymaj zapasową rurkę PTFE 4×2.5 mm — przetarta rurka powoduje losowe błędy podawania AMS!"],
+      ] : [
+        ["HMS 0700 (AMS Overload / Pullback)", "Tight PTFE bend, tangled spool, or cardboard rim", "Check PTFE tubes for wear, slip plastic rim adapters onto cardboard spools, and clear snagging."],
+        ["HMS 0300 (Bed Level / Nozzle Force)", "Plastic ooze on nozzle tip or misaligned plate", "Heat nozzle to 200C, clean tip/silicone wiper, and re-seat the build plate against rear alignment tabs."],
+        ["HMS 1200 (Filament Cutter Stuck)", "Dull cutter blade or jammed lever", "Release PTFE, wiggle cutter lever free; replace the cheap cutter blade every ~5,000 AMS swaps!"],
+        ["HMS 0C00 (Nozzle Temp / Sensor)", "Loose hotend thermistor / heater connector", "Power off printer and firmly re-seat hotend plugs (on A1 check the magnetic quick-swap contacts)."],
+        ["Cold Pull (Unclogging Nozzle)", "250C (push PLA) → cool to 95C → firm pull!", "Extracts burnt debris and stray CF/PETG particles right out of the nozzle — repeat 2x until tip is spotless."],
+        ["Worn PTFE Tubes", "Abrasive filament wears bends after ~500–800h", "Keep spare 4×2.5 mm PTFE tubing on hand — worn tubes trigger random AMS feed/retract failures!"],
+      ],
+      warn: pl
+        ? "Zanim odkręcisz cokolwiek przy elektronice głowicy (wtyczki termistora/wentylatora), ZAWSZE wyłącz zasilacz z tyłu drukarki!"
+        : "Before unplugging any toolhead thermistor or fan cable, ALWAYS flip the rear power switch OFF first!",
+    },
   ];
 }
 
@@ -8059,17 +8310,25 @@ window.stopSpoolDryer = async (spoolId, complete = true) => {
 };
 
 async function refreshDryingLogsList(spoolId) {
-  const logs = await api(`/api/spools/${spoolId}/drying-logs`);
-  $("#dry-logs-list").innerHTML = logs.length
-    ? logs.map((l) => `<div class="log-item"><div><strong>${Number(l.duration_hours).toFixed(1)}h ${l.temp_c ? `@ ${l.temp_c}°C` : ""}</strong><div class="muted-line">${fmtDate(l.dried_at)}${l.notes ? ` • ${esc(l.notes)}` : ""}</div></div><button class="btn btn-ghost btn-sm" onclick="removeDryingLog(${l.id}, ${spoolId})">🗑️</button></div>`).join("")
-    : `<p class="muted-line">${isPlLang() ? "Brak zapisanych sesji suszenia." : "No drying sessions recorded yet."}</p>`;
+  const box = $("#dry-logs-list");
+  if (!box) return;
+  try {
+    const logs = await api(`/api/spools/${spoolId}/drying-logs`);
+    box.innerHTML = logs.length
+      ? logs.map((l) => `<div class="log-item"><div><strong>${Number(l.duration_hours).toFixed(1)}h ${l.temp_c ? `@ ${l.temp_c}°C` : ""}</strong><div class="muted-line">${fmtDate(l.dried_at)}${l.notes ? ` • ${esc(l.notes)}` : ""}</div></div><button class="btn btn-ghost btn-sm" onclick="removeDryingLog(${l.id}, ${spoolId})">🗑️</button></div>`).join("")
+      : `<p class="muted-line">${isPlLang() ? "Brak zapisanych sesji suszenia." : "No drying sessions recorded yet."}</p>`;
+  } catch (_) {}
 }
 
 window.removeDryingLog = async (logId, spoolId) => {
-  await api(`/api/drying-logs/${logId}`, { method: "DELETE" });
-  await refreshDryingLogsList(spoolId);
-  if (state._spoolsSub === "drying") loadPcGlobalDryingHistory();
-  loadDashboard();
+  try {
+    await api(`/api/drying-logs/${logId}`, { method: "DELETE" });
+    await refreshDryingLogsList(spoolId);
+    if (typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
+    loadDashboard();
+  } catch (err) {
+    toast("⚠️ " + (err?.message || err), "error");
+  }
 };
 
 window.snoozeDrying = async (spoolId) => {
@@ -9110,13 +9369,19 @@ document.addEventListener("DOMContentLoaded", () => {
       $("#maint-items-grid")?.children.length ||
       $("#roi-summary-line")?.textContent?.trim() ||
       $("#client-orders-list")?.children.length ||
-      $("#analytics-waste-strip")?.children.length
+      $("#analytics-waste-strip")?.children.length ||
+      $("#analytics-kpi-grid")?.children.length ||
+      $("#analytics-restock-planner-card")?.children.length
     );
     const hadStudioDom = Boolean(
       state.activeTab === "studio" ||
       $("#studio-projects-grid")?.children.length ||
       $("#studio-presets-line")?.textContent?.trim() ||
       $("#print-queue-list")?.children.length
+    );
+    const hadPcDryingDom = Boolean(
+      (state.activeTab === "spools" && state._spoolsSub === "drying") ||
+      $("#pc-drying-hist-list")?.children.length
     );
     [
       "#prints-list",
@@ -9125,15 +9390,35 @@ document.addEventListener("DOMContentLoaded", () => {
       "#maint-logs-list",
       "#roi-summary-line",
       "#client-orders-list",
+      "#analytics-kpi-grid",
+      "#analytics-restock-planner-card",
       "#analytics-waste-strip",
       "#analytics-shopping-list-card",
+      "#analytics-top-colors-list",
+      "#analytics-rhythm-box",
+      "#analytics-records-box",
+      "#analytics-inventory-health-box",
       "#my-shopping-list-card",
+      "#pc-drying-hist-list",
       "#studio-projects-grid",
       "#print-queue-list",
     ].forEach((sel) => {
       const el = $(sel);
       if (el) el.innerHTML = "";
     });
+    const plNow = isPlLang();
+    if ($("#pc-an-hdr-title")) $("#pc-an-hdr-title").textContent = plNow ? "📊 Zaawansowane statystyki i planowanie zakupów szpul" : "📊 Advanced Analytics & Spool Restock Advisor";
+    if ($("#pc-an-hdr-sub")) $("#pc-an-hdr-sub").textContent = plNow ? "Wydajność, koszty, rytm druku, najczęstsze kolory i prognoza kiedy oraz jakie szpule zamówić" : "Output, costs, printing rhythm, top colors & forecast of when and which spools to buy";
+    if ($("#pc-an-colors-title")) $("#pc-an-colors-title").textContent = plNow ? "🎨 Najczęściej używane kolory i filamenty" : "🎨 Most Used Colors & Filaments";
+    if ($("#pc-an-colors-sub")) $("#pc-an-colors-sub").textContent = plNow ? "Pełne nazwy (materiał + typ + kolor), gramy i koszt" : "Full names (material + subtype + color), grams & cost";
+    if ($("#pc-an-rhythm-title")) $("#pc-an-rhythm-title").textContent = plNow ? "📅 Kiedy drukujesz, serie i rekordy" : "📅 Printing Rhythm, Streaks & Records";
+    if ($("#pc-an-rhythm-sub")) $("#pc-an-rhythm-sub").textContent = plNow ? "Rozkład dni tygodnia, pory dnia, rekordy i kondycja magazynu" : "Weekday/time distribution, records & inventory health";
+    const allPill = document.querySelector('#pc-analytics-period-pills [data-an-days="0"]');
+    if (allPill) allPill.textContent = plNow ? "Wszystko" : "All";
+    if ($("#pc-drying-hist-title")) $("#pc-drying-hist-title").textContent = plNow ? "🔥 Historia suszenia filamentów" : "🔥 Filament Drying History";
+    if ($("#pc-drying-hist-sub")) $("#pc-drying-hist-sub").textContent = plNow ? "Wszystkie zapisane sesje suszenia z możliwością usunięcia" : "All recorded drying sessions with one-click delete";
+    const dryAllOpt = document.querySelector('#pc-drying-spool-filter option[value=""]');
+    if (dryAllOpt) dryAllOpt.textContent = plNow ? "Wszystkie szpule" : "All spools";
     if (state.shopping) {
       renderMyShoppingList();
     }
@@ -9157,8 +9442,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (state.activeTab === "settings") {
       loadBackupsOverview();
     }
-    if ((state.activeTab === "spools" && state._spoolsSub === "drying") || $("#pc-drying-hist-list")?.children.length) {
-      if (typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
+    if (hadPcDryingDom && typeof loadPcGlobalDryingHistory === "function") {
+      loadPcGlobalDryingHistory();
     }
   });
 
@@ -10755,7 +11040,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.31";
+    const curVer = info?.current_version || "8.3.32";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -10,9 +10,10 @@ import android.graphics.Color;
 import android.widget.RemoteViews;
 
 /**
- * SpoolPilot v8.2.0 Home Screen Widget 4/4: AMS / Filament Rack (4x2)
- * Shows live 4 AMS slots (or Top 4 active spools) with exact hex color bars,
- * material, remaining grams, <100g low warning, HH:MM timestamp, and 1-tap to Spools / AI Scanner.
+ * SpoolPilot v8.3 Home Screen Widget 4/4: AMS / Filament Rack (4x2)
+ * Shows 4 elevated glass slot cards with slot labels (A1–A4), rounded hex color swatch pills,
+ * material + subtype, remaining grams, individual fill-level progress bars, low-spool alert pill,
+ * HH:MM timestamp, and 1-tap to Spools / AI Scanner / Refresh.
  */
 public class SpoolRackWidget extends AppWidgetProvider {
 
@@ -39,32 +40,54 @@ public class SpoolRackWidget extends AppWidgetProvider {
         PendingIntent scanPi = PrinterAppWidget.makeOpenAppPendingIntent(context, 41, "spoolpilot://scan");
         PendingIntent refreshPi = PrinterAppWidget.makeRefreshPendingIntent(context, 42);
 
+        int[] slotIds = new int[]{R.id.wr_slot1, R.id.wr_slot2, R.id.wr_slot3, R.id.wr_slot4};
         int[] barIds = new int[]{R.id.wr_bar1, R.id.wr_bar2, R.id.wr_bar3, R.id.wr_bar4};
         int[] matIds = new int[]{R.id.wr_mat1, R.id.wr_mat2, R.id.wr_mat3, R.id.wr_mat4};
         int[] gIds = new int[]{R.id.wr_g1, R.id.wr_g2, R.id.wr_g3, R.id.wr_g4};
+        int[] fillIds = new int[]{R.id.wr_fill1, R.id.wr_fill2, R.id.wr_fill3, R.id.wr_fill4};
+
+        int lowInRack = 0;
+        for (int k = 0; k < 4; k++) {
+            PrinterAppWidget.SpoolSlotSnap sp = (k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
+            if (sp != null && sp.low) lowInRack++;
+        }
+        int totalLow = Math.max(lowInRack, d.lowSpoolCount);
+        String lowBadgeTxt = totalLow > 0
+            ? ("⚠️ " + totalLow + (d.pl ? " nisk." : " low"))
+            : "✓ OK";
+        int lowBadgeCol = totalLow > 0 ? Color.parseColor("#FBBF24") : Color.parseColor("#4ADE80");
 
         for (int id : ids) {
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_spool_rack);
             rv.setTextViewText(R.id.wr_title, d.pl ? "🧵 Regał Szpul / AMS" : "🧵 AMS / Filament Rack");
+            rv.setTextViewText(R.id.wr_low_badge, lowBadgeTxt);
+            rv.setTextColor(R.id.wr_low_badge, lowBadgeCol);
             rv.setTextViewText(R.id.wr_time, d.timeHHMM);
 
             for (int k = 0; k < 4; k++) {
                 PrinterAppWidget.SpoolSlotSnap sp = (k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
                 if (sp != null) {
+                    String sLbl = (sp.label != null && !sp.label.trim().isEmpty()) ? sp.label.trim() : ("A" + (k + 1));
+                    rv.setTextViewText(slotIds[k], sLbl);
+                    rv.setTextColor(slotIds[k], sp.low ? Color.parseColor("#FBBF24") : Color.parseColor("#94A3B8"));
                     rv.setInt(
                         barIds[k],
-                        "setBackgroundColor",
-                        PrinterAppWidget.safeReadableTextColor(sp.colorInt, Color.parseColor("#64748B"))
+                        "setColorFilter",
+                        PrinterAppWidget.safeReadableTextColor(sp.colorInt, Color.parseColor("#475569"))
                     );
-                    rv.setTextViewText(matIds[k], sp.material);
-                    String gTxt = (sp.low ? "⚠️ " : "") + sp.remainingGrams + "g";
+                    rv.setTextViewText(matIds[k], sp.shortMaterialLabel());
+                    String gTxt = (sp.low ? "⚠️" : "") + sp.remainingGrams + "g";
                     rv.setTextViewText(gIds[k], gTxt);
-                    rv.setTextColor(gIds[k], sp.low ? Color.parseColor("#F87171") : Color.parseColor("#EEF2F7"));
+                    rv.setTextColor(gIds[k], sp.low ? Color.parseColor("#F87171") : Color.parseColor("#F1F5F9"));
+                    rv.setProgressBar(fillIds[k], 100, sp.fillPct, false);
                 } else {
-                    rv.setInt(barIds[k], "setBackgroundColor", Color.parseColor("#243144"));
+                    rv.setTextViewText(slotIds[k], "A" + (k + 1));
+                    rv.setTextColor(slotIds[k], Color.parseColor("#475569"));
+                    rv.setInt(barIds[k], "setColorFilter", Color.parseColor("#243144"));
                     rv.setTextViewText(matIds[k], "—");
                     rv.setTextViewText(gIds[k], d.pl ? "Pusty" : "Empty");
                     rv.setTextColor(gIds[k], Color.parseColor("#64748B"));
+                    rv.setProgressBar(fillIds[k], 100, 0, false);
                 }
             }
 
