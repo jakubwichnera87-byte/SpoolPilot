@@ -188,6 +188,60 @@
     .mob-cs-desc { font-size: 0.74rem; color: var(--muted); line-height: 1.4; margin-top: 2px; word-break: break-word; }
     .mob-cs-tip { margin-top: 8px; padding: 7px 9px; border-radius: 8px; font-size: 0.74rem; line-height: 1.4; background: rgba(0,174,66,0.11); border: 1px solid rgba(0,174,66,0.32); }
     .mob-cs-warn { margin-top: 8px; padding: 7px 9px; border-radius: 8px; font-size: 0.74rem; line-height: 1.4; background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.38); }
+    /* v8.3.32 Mobile UI Clarity & Surface Polish (100% features preserved) */
+    body {
+      background: radial-gradient(circle at top right, rgba(0,174,66,0.08), transparent 44%), var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+    .hdr {
+      position: sticky;
+      top: 0;
+      z-index: 44;
+      margin: -11px -11px 10px;
+      padding: 10px 11px 9px;
+      background: #0c121b;
+      border-bottom: 1px solid rgba(148,163,184,0.14);
+    }
+    .card, .mob-fold-card {
+      border-color: rgba(148,163,184,0.15);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.03), 0 4px 14px rgba(0,0,0,0.2);
+    }
+    .kpi, .spool, .mcard, .ch-card {
+      border: 1px solid rgba(148,163,184,0.12);
+    }
+    .bnav {
+      background: #0d131d;
+      border-top: 1px solid rgba(148,163,184,0.16);
+      box-shadow: 0 -6px 22px rgba(0,0,0,0.32);
+    }
+    .bnav button.act {
+      color: #4ade80;
+      background: rgba(0,174,66,0.16);
+      box-shadow: inset 0 2px 0 #4ade80;
+    }
+    .mob-subtabs {
+      background: rgba(15, 22, 33, 0.9);
+      border-color: rgba(148,163,184,0.15);
+      padding: 4px;
+    }
+    .mob-subtab.act {
+      box-shadow: 0 2px 8px rgba(0,174,66,0.28);
+    }
+    .inp:focus {
+      outline: none;
+      border-color: rgba(56,189,248,0.65);
+      box-shadow: 0 0 0 2px rgba(56,189,248,0.16);
+    }
+    .mob-fold-card.mob-cs-card[open] {
+      border-color: rgba(0,174,66,0.42);
+    }
+    .mob-cs-val {
+      background: rgba(0,174,66,0.11);
+      border-color: rgba(74,222,128,0.26);
+    }
+    .modal-sheet {
+      box-shadow: 0 -10px 36px rgba(0,0,0,0.55);
+    }
   </style>
 </head>
 <body>
@@ -1774,9 +1828,14 @@
   <!-- TAB: OFFLINE BAMBU STUDIO / ORCASLICER CHEAT SHEETS -->
   <div id="p-guides" class="pane">
     <div class="card" style="border-color:rgba(0,174,66,0.42)">
-      <strong id="mob-guides-title" style="font-size:0.92rem;display:block">📘 Bambu Studio / OrcaSlicer Cheat Sheets</strong>
-      <div id="mob-guides-sub" class="muted" style="font-size:0.72rem;margin-top:2px">Works 100% offline • line widths, layers, AMS purge, checkboxes &amp; materials</div>
-      <input id="mob-cs-search" type="search" class="inp" style="margin:8px 0 0" placeholder="Search, e.g. Gyroid, Purge, 0.42..." oninput="renderMobCheatSheets()" />
+      <div class="row" style="align-items:flex-start">
+        <div style="min-width:0;flex:1">
+          <strong id="mob-guides-title" style="font-size:0.92rem;display:block">📘 Bambu Studio / OrcaSlicer Guides</strong>
+          <div id="mob-guides-sub" class="muted" style="font-size:0.72rem;margin-top:2px">100% offline • 32 categories (280+ practical tips)</div>
+        </div>
+        <button type="button" id="mob-cs-toggle-all" class="btn btn-sm" style="flex-shrink:0" onclick="toggleAllMobGuides()">▾ Expand</button>
+      </div>
+      <input id="mob-cs-search" type="search" class="inp" style="margin:8px 0 0" placeholder="Search, e.g. Gyroid, Purge, HMS, PEI, 0.42..." oninput="renderMobCheatSheets()" />
     </div>
     <div id="mob-cs-pills" class="chips-scroll" style="margin-bottom:9px"></div>
     <div id="mob-cs-body"></div>
@@ -1800,7 +1859,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.31",
+      getAppVersion: () => "8.3.32",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
@@ -3066,10 +3125,17 @@
           if (smDryLbl) smDryLbl.textContent = tM("dry_state_drying");
           const smDryTemp = document.getElementById("sm-dryer-active-temp");
           if (smDryTemp) smDryTemp.textContent = "";
+          const smDryLogsHdr = document.getElementById("sm-dry-logs-hdr");
+          if (smDryLogsHdr) smDryLogsHdr.textContent = pl ? "🔥 Historia suszenia tej szpuli" : "🔥 Drying history of this spool";
+          const smDryLogsList = document.getElementById("sm-dry-logs-list");
+          if (smDryLogsList) smDryLogsList.innerHTML = "";
         }
       }
       if (typeof renderMobCheatSheets === "function" && (currentMobTab === "guides" || document.getElementById("mob-cs-body")?.children.length)) {
         renderMobCheatSheets();
+      } else {
+        const togBtn = document.getElementById("mob-cs-toggle-all");
+        if (togBtn) togBtn.textContent = (typeof mobCsExpandAll !== "undefined" && mobCsExpandAll) ? (pl ? "▴ Zwiń" : "▴ Collapse") : (pl ? "▾ Rozwiń" : "▾ Expand");
       }
       if (typeof updateMobCloudLoginUi === "function") updateMobCloudLoginUi();
       const cloudMsgEl = document.getElementById("cfg-cloud-msg");
@@ -5125,9 +5191,249 @@
           tip: pl
             ? "Zawsze zapisuj projekty jako .3mf (Save Project), nie .stl — .3mf zachowuje kolory AMS, modyfikatory i ustawienia, a SpoolPilot czyta z niego dokładne gramy!"
             : "Always save as .3mf (Save Project) instead of .stl — .3mf keeps AMS colors, modifiers & settings, and SpoolPilot reads exact grams from it!"
+        },
+        {
+          id: "build_plates",
+          cat: pl ? "🧲 Płyty" : "🧲 Build Plates",
+          title: pl ? "🧲 Płyty robocze (Textured PEI, Smooth PEI, SuperTack, Efekty)" : "🧲 Build Plate Guide (Textured PEI, Smooth, SuperTack & Effects)",
+          items: pl ? [
+            ["Textured PEI (Złota)", "PLA 55–65°C • PETG 70–80°C", "Codzienny standard! Ukrywa linie spodu; PETG odskakuje po ostygnięciu."],
+            ["Smooth PEI / High Temp", "PLA 55°C • PETG 70°C + KLEJ!", "Gładki spód; dla PETG/TPU/PC ZAWSZE klej w sztyfcie jako separator!"],
+            ["Cool Plate SuperTack", "PLA 45°C • PETG 65°C", "Mocny chwyt bez kleju i bez brima przy niższym poborze prądu."],
+            ["Płyty 3D Effect (Carbon/Holo)", "Smooth PEI • 1st 30 mm/s", "Przenoszą wzór na spód! Myj TYLKO ciepłą wodą + płynem (bez acetonu!)."],
+            ["Mycie płyty", "Woda + zwykły płyn do naczyń", "IPA rozmazuje tłuszcz — myj pod kranem co 5–10 wydruków i nie dotykaj palcami."],
+            ["Stygnięcie przed zdjęciem", "Poczekaj aż stół <35°C", "Model sam odskoczy z kliknięciem bez niszczenia powłoki PEI."],
+          ] : [
+            ["Textured PEI (Gold)", "PLA 55–65C • PETG 70–80C", "Daily workhorse! Hides bottom lines; PETG self-releases once cool."],
+            ["Smooth PEI / High Temp", "PLA 55C • PETG 70C + GLUE!", "Satin flat bottom; ALWAYS apply glue stick as a release barrier for PETG/TPU/PC!"],
+            ["Cool Plate SuperTack", "PLA 45C • PETG 65C", "Strong grip without glue or brims at lower bed temperatures."],
+            ["3D Effect Plates (Carbon/Holo)", "Smooth PEI • 1st 30 mm/s", "Transfers pattern to layer 1! Wash ONLY with warm dish soap (no acetone!)."],
+            ["Plate washing", "Warm water + plain dish soap", "IPA smears skin oils — wash under tap every 5–10 prints and avoid fingerprints."],
+            ["Cooldown release", "Wait until bed <35C", "Parts self-pop cleanly without prying or tearing the PEI layer."],
+          ],
+          warn: pl
+            ? "PETG i TPU potrafią oderwać powłokę Smooth PEI — zawsze nałóż cienką warstwę kleju w sztyfcie jako separator!"
+            : "PETG and TPU can tear Smooth PEI coatings — always use a thin layer of glue stick as a release barrier!"
+        },
+        {
+          id: "painting_ams",
+          cat: pl ? "🎨 Malowanie AMS" : "🎨 AMS Painting",
+          title: pl ? "🎨 Malowanie kolorów AMS i cięcie poopu w Bambu Studio" : "🎨 Bambu Studio AMS Color Painting & Waste-Cutting Guide",
+          items: pl ? [
+            ["Fill (Wiaderko) + Smart Fill", "Klawisz N → Fill • 15–35°", "Maluje całe płaszczyzny po krawędziach jednym kliknięciem."],
+            ["Height Range Painting", "Klawisz N → Height Range", "Malowanie warstwowe po wysokości — 1 zmiana koloru zamiast 50!"],
+            ["Kolejność 1. warstwy", "Plate Settings → 1st layer seq.", "Dla tabliczek face-down drukuj NAJPIERW kolor tekstu, potem tło — ostre litery!"],
+            ["Flush into Object / Infill", "PPM na obiekt → Flush options", "Chowaj płukanie w wypełnieniu lub w dodatkowym modelu na płycie!"],
+            ["Mnożnik Flushing Vol.", "0.60–0.70 (ciemny→biały ≥0.85)", "Domyślne 1.00 marnuje 30–40% filamentu."],
+            ["Prime Tower (Wieża)", "Width 25–35 mm • 35 mm³", "Stabilizuje ciśnienie po zmianie koloru dla ostrych napisów."],
+          ] : [
+            ["Fill (Bucket) + Smart Fill", "Key N → Fill • 15–35°", "Colors whole faces along sharp edges in one click."],
+            ["Height Range Painting", "Key N → Height Range", "Paints horizontal height bands — 1 color swap instead of 50!"],
+            ["First Layer Sequence", "Plate Settings → 1st layer seq.", "For face-down plaques, print TEXT color FIRST, then background — razor-sharp text!"],
+            ["Flush into Object / Infill", "Right-click → Flush options", "Dump purge into infill or a sacrifice fidget/bin sitting beside your model!"],
+            ["Flushing Volumes Mult.", "0.60–0.70 (dark→white ≥0.85)", "Default 1.00 wastes 30–40% filament."],
+            ["Prime Tower", "Width 25–35 mm • 35 mm³", "Re-pressurizes nozzle after swaps for crisp logos and lettering."],
+          ],
+          tip: pl
+            ? "Układając logo płasko na górze/dole zamiast na pionowej ścianie, często zmniejszasz zmiany AMS z 80 do 3!"
+            : "Placing multicolor logos flat on top/bottom instead of vertical walls often cuts AMS swaps from 80 down to 3!"
+        },
+        {
+          id: "modifiers_mesh",
+          cat: pl ? "🧩 Modyfikatory" : "🧩 Modifiers",
+          title: pl ? "🧩 Modyfikatory, Height Range, Boolean i Split (Bez CAD!)" : "🧩 Modifiers, Height Range, Mesh Booleans & Split (No CAD!)",
+          items: pl ? [
+            ["Height Range Modifier", "PPM → Height range modifier", "Inny infill/warstwa na dole (np. 0–4 mm 50%) i inny wyżej (10% Gyroid)."],
+            ["Primitive Modifier", "PPM → Add Modifier (Cube/Cyl)", "6 ścian + 60% infill TYLKO przy śrubie lub wyłączenie Fuzzy Skin na otworach."],
+            ["Negative Part (Wycięcie)", "PPM → Add Negative Part", "Wytnij otwór na magnes, kabel lub śrubę M3 bez otwierania CAD-a!"],
+            ["Mesh Boolean", "Zaznacz 2 obiekty → Boolean", "Łącz (Union), odejmuj (Difference) lub wycinaj część wspólną na stole."],
+            ["Split to Objects vs Parts", "Ikony 'O' / 'P' na pasku", "Objects = na stół; Parts = zachowuje pozycję w powietrzu (wielokolor AMS)."],
+            ["Support Blocker (L)", "PPM → Support Blocker", "Zablokuj zbędne podpory w małych otworach śrub, gdzie mostek da radę."],
+          ] : [
+            ["Height Range Modifier", "Right-click → Height range", "Different infill/layer at bottom (e.g. 0–4 mm 50%) vs upper shell (10% Gyroid)."],
+            ["Primitive Modifier", "Right-click → Add Modifier", "Put 6 walls / 60% infill ONLY around bolts or disable Fuzzy Skin in holes."],
+            ["Negative Part", "Right-click → Add Negative Part", "Punch magnet pockets, cable slots, or M3 holes directly without CAD!"],
+            ["Mesh Boolean", "Select 2 objects → Boolean", "Union, Difference, or Intersect meshes right on the build plate."],
+            ["Split Objects vs Parts", "'O' / 'P' toolbar icons", "Objects drops to bed; Parts keeps floating Z positions for multicolor assemblies."],
+            ["Support Blocker (L)", "Right-click → Support Blocker", "Skip annoying supports inside small bolt holes where bridges print cleanly."],
+          ],
+          tip: pl
+            ? "Potrzebujesz ciężkiej podstawki? Dodaj Modifier Cube na dole (80% infill) albo Pause at Layer i wsyp nakrętki M8!"
+            : "Need a weighted base? Add a bottom Modifier Cube (80% infill) or Pause at Layer to drop M8 nuts inside!"
+        },
+        {
+          id: "threads_fasteners",
+          cat: pl ? "🔩 Gwinty" : "🔩 Threads",
+          title: pl ? "🔩 Drukowane gwinty, nakrętki, zatrzaski i łożyska" : "🔩 3D-Printed Threads, Captive Nuts, Snap-Fits & Bearings",
+          items: pl ? [
+            ["Gwint drukowany M6–M20", "0.12 mm • Outer/Inner • Precise", "Luz 0.15–0.20 mm lub X-Y contour -0.08 mm; poniżej M6 użyj wkładek."],
+            ["Wkładki mosiężne Heat-set", "Min. 4–5 ścian • 220–240°C", "M3: Ø4.0, M4: Ø5.3, M5: Ø6.4 mm. Dociśnij płaskim metalem na zero!"],
+            ["Ukryta nakrętka", "Pause at Layer • +0.25 mm luz", "Kieszeń +0.2 mm głębsza, by dysza nigdy nie zahaczyła o stal."],
+            ["Zatrzaski (Snap-fits)", "Drukuj PŁASKO (X/Y)", "PETG/ASA znoszą setki zgięć; PLA z czasem odkształca się plastycznie."],
+            ["Łożyska 608 / 625 / MR105", "Ø22.20 / Ø16.20 / Ø10.20 mm", "Faza 0.5 mm na wejściu ułatwia równe wciśnięcie bez pęknięcia."],
+            ["Otwór od dołu bez podpór", "1-warstwowy mostek (0.20 mm)", "Zamyka pogłębienie w powietrzu — przebijasz wiertłem w 2 sekundy!"],
+          ] : [
+            ["Printed threads M6–M20", "0.12 mm • Outer/Inner • Precise", "0.15–0.20 mm clearance or -0.08 mm X-Y contour; use brass inserts below M6."],
+            ["Heat-set brass inserts", "4–5 walls min • 220–240C iron", "M3: Ø4.0, M4: Ø5.3, M5: Ø6.4 mm. Flush-press with flat metal right after!"],
+            ["Captive hex nuts", "Pause at Layer • +0.25 mm gap", "Pocket +0.2 mm deeper so the nozzle clears the steel safely."],
+            ["Snap-fit hooks", "Print FLAT (along X/Y)", "PETG/ASA flex hundreds of times; PLA slowly creeps under spring load."],
+            ["608 / 625 / MR105 Bearings", "Ø22.20 / Ø16.20 / Ø10.20 mm", "Add a 0.5 mm entry chamfer so bearings seat straight without cracking walls."],
+            ["Floating counterbores", "1-layer sacrificial bridge (0.20)", "Clean bridge with zero support scars — drill out cleanly in 2 seconds!"],
+          ]
+        },
+        {
+          id: "lithophane_hueforge",
+          cat: pl ? "🖼️ HueForge" : "🖼️ HueForge",
+          title: pl ? "🖼️ HueForge, Litofany i Tabliczki Face-Down" : "🖼️ HueForge, Lithophanes & Face-Down Plaques",
+          items: pl ? [
+            ["HueForge (Filament Painting)", "0.08 mm • 1st 0.16 • 100% infill", "100% Rectilinear (Aligned) + Classic wall dla dokładnego mieszania TD."],
+            ["HueForge — Zmiany koloru", "Preview → PPM → Change Filament", "Sprawdź numery warstw po Slice — inna 1. warstwa przesuwa indeks o 1!"],
+            ["Litofan (Zdjęcie 3D)", "PIONOWO wzdłuż osi Y • 0.12 mm", "4× ostrzejszy detal niż na płasko! 99% rectilinear + 8 mm Brim."],
+            ["Najlepszy biały pod litofan", "PLA Basic / Matte Ivory White", "Stałe TD (2–4) daje idealny kontrast przy podświetleniu LED."],
+            ["Tabliczki / Breloki Face-Down", "Arachne • 1st width 0.35–0.40 mm", "Węższa 1. warstwa na Textured PEI robi małe napisy ostre jak żyleta!"],
+            ["Litofan kolorowy CMYK", "Bambu CMYK PLA + LED 6500K", "Warstwy C/M/Y/W tworzą pełnokolorowe zdjęcie po podświetleniu."],
+          ] : [
+            ["HueForge (Filament Painting)", "0.08 mm • 1st 0.16 • 100% infill", "100% Rectilinear (Aligned) + Classic wall for accurate TD color blending."],
+            ["HueForge — Layer Swaps", "Preview → Right-click → Change", "Verify exact layer numbers AFTER slicing — first-layer height shifts index by 1!"],
+            ["Lithophane (Backlit Photo)", "UPRIGHT along Y-axis • 0.12 mm", "4x sharper detail than laying flat! 99% rectilinear + 8 mm Brim."],
+            ["Best lithophane white", "PLA Basic / Matte Ivory White", "Consistent TD (2–4) delivers crisp grayscale contrast on LED panels."],
+            ["Face-Down Plaques", "Arachne • 1st width 0.35–0.40 mm", "Narrower first-layer width on Textured PEI makes tiny text razor-sharp!"],
+            ["Color CMYK Lithophane", "Bambu CMYK PLA + 6500K LED", "Layered C/M/Y/W creates vivid full-color backlit photographs."],
+          ]
+        },
+        {
+          id: "clear_glass",
+          cat: pl ? "💎 Jak szkło" : "💎 Glass-Clear",
+          title: pl ? "💎 Krystalicznie przezroczyste druki (Clear PETG / PC)" : "💎 Optical Glass-Clear Prints (Clear PETG / PC)",
+          items: pl ? [
+            ["Suszenie (Obowiązkowe!)", "PETG 65°C / 8h", "Mikrobąbelki pary z wilgoci natychmiast dają mleczną mgiełkę."],
+            ["Wysokość warstwy", "0.10–0.12 mm (stała)", "Mniejsze szczeliny między ścieżkami = mniej rozpraszania światła."],
+            ["Infill & Kąt", "100% Aligned Rectilinear • 0°", "Wszystkie nitki równolegle w jednej osi jak światłowód!"],
+            ["Ściany i Góra/Dół", "1–2 ściany • 0 Top / 0 Bottom", "Bez krzyżujących się warstw, które mącą przejrzystość."],
+            ["Flow & Temperatura", "Flow 1.01–1.03 • 255–265°C", "Lekki gorący nadmiar wypełnia mikroszczeliny powietrzne."],
+            ["Prędkość i Nawiew", "20–30 mm/s • Part Fan 0%!", "Wolne stygnięcie stapia nitki w niemal optyczne szkło."],
+          ] : [
+            ["Drying (Mandatory!)", "PETG 65C / 8h", "Microscopic moisture steam bubbles immediately turn parts cloudy."],
+            ["Layer Height", "0.10–0.12 mm (uniform)", "Smaller gaps between strands cut internal light scattering."],
+            ["Infill & Angle", "100% Aligned Rectilinear • 0°", "Every strand runs parallel in one direction like optical fibers!"],
+            ["Walls & Top/Bottom", "1–2 walls • 0 Top / 0 Bottom", "Avoids criss-crossing surfaces that create hazy refraction."],
+            ["Flow & Nozzle Temp", "Flow 1.01–1.03 • 255–265C", "Slight hot over-extrusion seals microscopic air pockets."],
+            ["Speed & Cooling", "20–30 mm/s • Part Fan 0%!", "Slow hot fusion welds passes into a near-transparent glass block."],
+          ],
+          tip: pl
+            ? "Szlif wodny 400→2000 + bezbarwny lakier błyszczący (gloss clear coat) daje przejrzystość jak prawdziwa soczewka!"
+            : "Wet-sand 400→2000 grit + gloss clear coat turns it virtually lens-clear!"
+        },
+        {
+          id: "cooling_chambers",
+          cat: pl ? "❄️ Chłodzenie" : "❄️ Cooling",
+          title: pl ? "❄️ Chłodzenie (Part / Aux / Chamber Fan) i Komora" : "❄️ Cooling (Part / Aux / Chamber Fan) & Chamber Control",
+          items: pl ? [
+            ["Part Cooling Fan", "PLA 100% • PETG 25–50% • ABS 15%", "Za mocny nawiew na PETG/ABS osłabia zgrzew między warstwami."],
+            ["Aux Fan (P1S/X1C)", "Duże PLA/PETG: 0% • Detale: 50%", "Główny winowajca podwijania lewego narożnika! Wyłącz dla pudełek."],
+            ["Chamber Fan (Komora)", "PLA: 70–100% + drzwi otwarte", "Dla PLA trzymaj komorę <38°C (chroni przed zatorami heat creep)."],
+            ["No Cooling First Layers", "PLA: 1 • PETG/ABS: 2–3 warstwy", "Ciepły start mocno wtapia pierwszą warstwę w płytę PEI."],
+            ["Min Layer Time", "PLA 6–8s • PETG 10–12s", "Zwalnia na cienkich czubkach i uszach figurek, by nie topiły się w glut."],
+            ["Preheat Komory (ABS/ASA)", "Stół 100°C przez 15–20 min", "Rozgrzewa wnętrze do 45–55°C — drastycznie zmniejsza skurcz i pękanie!"],
+          ] : [
+            ["Part Cooling Fan", "PLA 100% • PETG 25–50% • ABS 15%", "Excess fan on PETG/ABS weakens layer adhesion."],
+            ["Aux Fan (P1S/X1C)", "Large PLA/PETG: 0% • Details: 50%", "#1 cause of left-corner warping! Keep OFF for boxes & Gridfinity."],
+            ["Chamber Fan", "PLA: 70–100% + cracked door", "Keep PLA chamber <38C to prevent heat-creep clogs."],
+            ["No Cooling First Layers", "PLA: 1 • PETG/ABS: 2–3 layers", "Warm initial layers bond tightly into the PEI surface."],
+            ["Min Layer Time", "PLA 6–8s • PETG 10–12s", "Auto-slows tiny spires and figurine tips so they cool properly."],
+            ["Chamber Heat-Soak (ABS/ASA)", "Bed 100C for 15–20 min", "Pre-warms chamber to 45–55C — cuts warping and layer splitting dramatically!"],
+          ]
+        },
+        {
+          id: "drying_storage",
+          cat: pl ? "💧 Suszenie" : "💧 Drying",
+          title: pl ? "💧 Suszenie filamentów, objawy wilgoci i przechowywanie" : "💧 Filament Drying, Moisture Symptoms & Storage",
+          items: pl ? [
+            ["Objawy mokrej szpuli", "Trzaski • nitki • kruche PLA", "Mokre PLA pęka w rurkach AMS; mokry PETG/TPU zostawia bąble i włosy."],
+            ["PLA / Matte / Silk", "50–55°C / 4–8h", "NIE przekraczaj 55°C — zwoje PLA miękną (~60°C) i sklejają się!"],
+            ["PETG / PETG HF / PCTG", "65°C / 6–8h", "Nawet fabrycznie nowa szpula PETG często wymaga wysuszenia!"],
+            ["TPU / ABS / ASA", "TPU 60°C (8h) • ABS/ASA 75–80°C", "TPU chłonie wilgoć w kilka godzin — drukuj prosto z suszarki."],
+            ["PA6-CF / PAHT-CF / PC", "80–85°C / 8–12h (High-Temp!)", "Zwykła szpula Bambu wytrzymuje max 70°C — używaj High-Temp!"],
+            ["Silikagel & AMS", "<15–20% RH • Pomarańczowy żel", "Regeneruj silikagel w 100°C i zapisuj suszenia w SpoolPilot!"],
+          ] : [
+            ["Wet spool symptoms", "Popping • stringing • brittle PLA", "Wet PLA snaps inside AMS tubes; wet PETG/TPU leaves blobs and wisps."],
+            ["PLA / Matte / Silk", "50–55C / 4–8h", "NEVER exceed 55C — PLA softens near 60C and strands fuse together!"],
+            ["PETG / PETG HF / PCTG", "65C / 6–8h", "Even brand-new sealed PETG spools often benefit from drying first!"],
+            ["TPU / ABS / ASA", "TPU 60C (8h) • ABS/ASA 75–80C", "TPU absorbs moisture in hours — feed directly from a drybox."],
+            ["PA6-CF / PAHT-CF / PC", "80–85C / 8–12h (High-Temp!)", "Standard Bambu spools max at 70C — use High-Temp spools!"],
+            ["Silica Gel & AMS", "<15–20% RH • Orange desiccant", "Recharge silica gel at 100C and log drying cycles in SpoolPilot!"],
+          ],
+          tip: pl
+            ? "Zapisuj każde suszenie w zakładce Szpule → Historia suszenia — SpoolPilot sam ostrzeże, gdy szpula znów złapie wilgoć!"
+            : "Log every cycle in Spools → Drying History — SpoolPilot tracks moisture age automatically!"
+        },
+        {
+          id: "orca_vs_bambu",
+          cat: pl ? "🐋 Orca vs Bambu" : "🐋 Orca vs Bambu",
+          title: pl ? "🐋 Bambu Studio vs OrcaSlicer — Różnice i Kalibracje" : "🐋 Bambu Studio vs OrcaSlicer — Differences & Calibration",
+          items: pl ? [
+            ["MakerWorld & Cloud", "Bambu: Natywne 1-klik .3mf", "Orca: Świetna w LAN-Only / Developer Mode."],
+            ["Menu Kalibracji", "Bambu: PA + Flow podstawowe", "Orca: Pełny pakiet (Temp, Flow 1/2, PA Pattern, VFA, Tolerance, Max Flow)!"],
+            ["Zaawansowane ściany", "Bambu: Stabilne Scarf + Arachne", "Orca: + Small Area Flow Comp i szczegółowe strojenie Scarf."],
+            ["Inne drukarki", "Bambu: Głównie ekosystem Bambu", "Orca: Klipper, Voron, Prusa, Creality, Elegoo, Bambu razem."],
+            ["Sync ze SpoolPilot", "Oba slicery 1-klik!", "K-Factor i Flow Ratio ze szpul działają w obu programach."],
+          ] : [
+            ["MakerWorld & Cloud", "Bambu: Native 1-click .3mf", "Orca: Great in LAN-Only / Developer Mode."],
+            ["Calibration Menu", "Bambu: Basic PA + Flow", "Orca: Full suite (Temp, Flow 1/2, PA Pattern, VFA, Tolerance, Max Flow)!"],
+            ["Advanced Walls", "Bambu: Rock-solid Scarf + Arachne", "Orca: + Small Area Flow Comp & granular Scarf controls."],
+            ["Multi-Brand Printers", "Bambu: Bambu ecosystem first", "Orca: Klipper, Voron, Prusa, Creality, Elegoo & Bambu unified."],
+            ["SpoolPilot Sync", "Both slicers 1-click!", "Saved K-Factor & Flow Ratio sync cleanly to both."],
+          ]
+        },
+        {
+          id: "batch_farm",
+          cat: pl ? "🏭 Druk seryjny" : "🏭 Batch & Cost",
+          title: pl ? "🏭 Druk seryjny, Auto-Refill AMS i Wycena Zleceń" : "🏭 Batch Production, AMS Auto-Refill & Job Pricing",
+          items: pl ? [
+            ["AMS Auto-Refill (Backup)", "AMS Settings → Auto-Refill ON", "2 szpule tego samego materiału i koloru przełączą się same w nocy!"],
+            ["Batching AMS (Klony)", "Ctrl+K 6–12× na jednej płycie", "Tyle samo poopu dla 10 sztuk co dla 1 — koszt spada nawet o 60%!"],
+            ["By Object (Serie)", "Others → Print sequence: By object", "Odklejenie 1 sztuki nie niszczy wcześniej ukończonych części."],
+            ["Wzór wyceny zlecenia", "(Filament + Purge + Prąd) × 1.2 + praca", "Doliczaj 15–20% rezerwy na próby, dyszę/PEI i przygotowanie."],
+            ["Planer zakupów", "SpoolPilot → Statystyki", "Sprawdź prognozę dni do końca szpuli przed serią na noc."],
+          ] : [
+            ["AMS Auto-Refill (Backup)", "AMS Settings → Auto-Refill ON", "2 identical type+color spools auto-switch seamlessly overnight!"],
+            ["Multicolor Batching", "Ctrl+K 6–12x on one plate", "Same AMS purge for 10 units as for 1 — cuts unit cost up to 60%!"],
+            ["Sequential Batching", "Others → Print sequence: By object", "One detached part won't ruin already finished pieces."],
+            ["Job Quote Formula", "(Filament + Purge + Power) × 1.2 + labor", "Include 15–20% margin for retries, nozzles/PEI, and prep time."],
+            ["Stockout Check", "SpoolPilot → Stats & Restock", "Check predicted days-left before launching overnight batches."],
+          ]
+        },
+        {
+          id: "error_codes",
+          cat: pl ? "🚨 Kody HMS" : "🚨 HMS & Clogs",
+          title: pl ? "🚨 Kody błędów Bambu (HMS) i Cold Pull krok po kroku" : "🚨 Common Bambu HMS Error Codes & Cold Pull Guide",
+          items: pl ? [
+            ["HMS 0700 (AMS Overload)", "PTFE / szpula kartonowa / supeł", "Sprawdź łuki PTFE, załóż adapter na karton i usuń opór na szpuli."],
+            ["HMS 0300 (Bed / Nozzle Force)", "Plastik na dyszy lub krzywa płyta", "Rozgrzej do 200°C, oczyść dyszę/wiper i dociśnij płytę do tylnych ograniczników."],
+            ["HMS 1200 (Cutter Stuck)", "Stępione ostrze noża filamentu", "Odepnij PTFE, cofnij dźwignię; wymieniaj ostrze co ~5000 zmian AMS!"],
+            ["HMS 0C00 (Nozzle Sensor)", "Luźna wtyczka hotendu/termistora", "WYŁĄCZ ZASILACZ, dociśnij wtyczki (w A1 sprawdź styki szybkozłączki)."],
+            ["Cold Pull (Odtykanie)", "250°C PLA → schłódź 95°C → pociągnij!", "Wyciąga przypalone resztki CF/PETG prosto z dyszy — powtórz 2×."],
+            ["Przetarte PTFE", "Wymiana po ~500–800h (4×2.5 mm)", "Przetarta rurka na zagięciu daje losowe błędy podawania AMS."],
+          ] : [
+            ["HMS 0700 (AMS Overload)", "PTFE bend / cardboard / tangle", "Inspect PTFE bends, add cardboard rim adapters, and clear spool snags."],
+            ["HMS 0300 (Bed / Nozzle Force)", "Ooze on tip or misaligned plate", "Heat to 200C, wipe tip/silicone wiper, and seat plate against rear tabs."],
+            ["HMS 1200 (Cutter Stuck)", "Dull filament cutter blade", "Release PTFE, free lever; swap cheap cutter blade every ~5,000 AMS swaps!"],
+            ["HMS 0C00 (Nozzle Sensor)", "Loose hotend/thermistor plug", "POWER OFF FIRST, re-seat hotend plugs (on A1 check quick-swap contacts)."],
+            ["Cold Pull (Unclog)", "250C PLA → cool to 95C → pull!", "Extracts burnt CF/PETG debris cleanly from nozzle — repeat 2x."],
+            ["Worn PTFE Tubes", "Replace every ~500–800h (4×2.5)", "Worn PTFE bends cause random AMS feed and retract failures."],
+          ],
+          warn: pl
+            ? "Przed odpinaniem wtyczek głowicy (termistor/grzałka/wentylator) ZAWSZE wyłącz główny wyłącznik z tyłu drukarki!"
+            : "Before unplugging any toolhead cable (thermistor/heater/fan), ALWAYS flip the rear power switch OFF first!"
         }
       ];
     }
+
+    let mobCsExpandAll = false;
+    window.toggleAllMobGuides = function() {
+      mobCsExpandAll = !mobCsExpandAll;
+      renderMobCheatSheets();
+    };
 
     window.setMobCsCat = function(id) {
       mobCsCat = id || "all";
@@ -5142,11 +5448,16 @@
       const hdr = document.getElementById("mob-guides-title");
       const sub = document.getElementById("mob-guides-sub");
       const srch = document.getElementById("mob-cs-search");
-      if (hdr) hdr.textContent = pl ? "📘 Wskazówki Bambu 3D (Bambu Studio / OrcaSlicer)" : "📘 Bambu 3D Tips (Bambu Studio / OrcaSlicer)";
-      if (sub) sub.textContent = pl ? "100% offline • 21 kategorii: przepisy ustawień, dysze, filamenty, modele Bambu, powierzchnia, warstwy, AMS, kalibracja i diagnostyka" : "100% offline • 21 categories: recipes, nozzles, filaments, Bambu models, surface, layers, AMS, calibration & fixes";
-      if (srch) srch.placeholder = pl ? "Szukaj, np. Gyroid, Purge, Scarf, 0.42..." : "Search, e.g. Gyroid, Purge, Scarf, 0.42...";
-
+      const togBtn = document.getElementById("mob-cs-toggle-all");
       const sheets = getMobCheatSheetsData(pl);
+      const totalTips = sheets.reduce((acc, s) => acc + (s.items ? s.items.length : 0), 0);
+      if (hdr) hdr.textContent = pl ? "📘 Poradniki Bambu Studio / OrcaSlicer" : "📘 Bambu Studio / OrcaSlicer Guides";
+      if (sub) sub.textContent = pl
+        ? `100% offline • ${sheets.length} kategorii (${totalTips}+ wskazówek): przepisy, płyty, AMS, modyfikatory, gwinty, HueForge, szkło, chłodzenie, suszenie, HMS i więcej`
+        : `100% offline • ${sheets.length} categories (${totalTips}+ tips): recipes, plates, AMS painting, modifiers, threads, HueForge, clear PETG, cooling, drying, HMS & more`;
+      if (srch) srch.placeholder = pl ? "Szukaj, np. Gyroid, Purge, HMS, PEI, Scarf, 0.42..." : "Search, e.g. Gyroid, Purge, HMS, PEI, Scarf, 0.42...";
+      if (togBtn) togBtn.textContent = mobCsExpandAll ? (pl ? "▴ Zwiń" : "▴ Collapse") : (pl ? "▾ Rozwiń" : "▾ Expand");
+
       const q = String(srch?.value || "").trim().toLowerCase();
       pills.innerHTML = [
         `<button class="pill-tab${mobCsCat === "all" ? " act" : ""}" onclick="setMobCsCat('all')">${pl ? "Wszystkie" : "All"} (${sheets.length})</button>`,
@@ -5169,7 +5480,7 @@
         return;
       }
 
-      const autoOpen = mobCsCat !== "all" || Boolean(q);
+      const autoOpen = mobCsExpandAll || mobCsCat !== "all" || Boolean(q);
       body.innerHTML = filtered.map(s => `
         <details class="mob-fold-card mob-cs-card"${autoOpen ? " open" : ""}>
           <summary>${escM(s.title)}</summary>
@@ -7982,13 +8293,83 @@
       const mats = {}, cols = {}, days = new Set();
       const spoolById = {};
       (spools || []).forEach(s => { if (s && s.id !== undefined) spoolById[Number(s.id)] = s; });
+      const normHex6 = (raw) => {
+        let s = String(raw || "").trim().replace(/^#/, "").toUpperCase();
+        if (s.length === 8 && /^[0-9A-F]{8}$/.test(s)) s = s.slice(0, 6);
+        if (s.length === 3 && /^[0-9A-F]{3}$/.test(s)) s = s.split("").map(c => c + c).join("");
+        return /^[0-9A-F]{6}$/.test(s) ? `#${s}` : "";
+      };
+      const hexRgb = (hx) => {
+        if (!hx || hx.length !== 7 || hx[0] !== "#") return null;
+        return [parseInt(hx.slice(1, 3), 16), parseInt(hx.slice(3, 5), 16), parseInt(hx.slice(5, 7), 16)];
+      };
+      const rgbDist = (h1, h2) => {
+        const a = hexRgb(h1), b = hexRgb(h2);
+        if (!a || !b) return 999;
+        return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      };
+      const baseMat = (raw) => {
+        const s = String(raw || "").replace(/\s*\(#?[0-9A-Fa-f]{3,8}\)\s*/g, " ").trim();
+        const tok = s ? s.split(/[\s\-_/]+/)[0].toUpperCase() : "";
+        return tok || "PLA";
+      };
+      const GENERIC_SUBS = new Set(["BASIC", "MATTE", "SILK", "HF", "CF", "GF", "PRO", "PLUS", "PLA+", "TOUGH", "SPARKLE", "METAL", "MARBLE", "WOOD", "GLOW", "AERO", "SUPPORT", "TRANSPARENT", "TRANSLUCENT"]);
+      const isGenericLabel = (lbl, matBase) => {
+        let s = String(lbl || "").replace(/\s*\(#?[0-9A-Fa-f]{3,8}\)\s*/g, " ").replace(/#?[0-9A-Fa-f]{6,8}\b/g, "").replace(/^[\s\-–—:/()]+|[\s\-–—:/()]+$/g, "");
+        if (!s || s === "?") return true;
+        const toks = s.split(/[\s\-_/]+/).filter(Boolean).map(t => t.toUpperCase());
+        if (!toks.length) return true;
+        if (toks.length === 1 && (toks[0] === matBase || ["PLA", "PETG", "ABS", "ASA", "TPU", "PC", "PA", "PA6", "PA12", "PVA", "HIPS", "PCTG", "PET"].includes(toks[0]))) return true;
+        if (toks.length === 2 && toks[0] === matBase && GENERIC_SUBS.has(toks[1])) return true;
+        return false;
+      };
+      const defaultColForHex = (hx) => {
+        const rgb = hexRgb(hx);
+        if (!rgb) return "";
+        const mx = Math.max(rgb[0], rgb[1], rgb[2]), mn = Math.min(rgb[0], rgb[1], rgb[2]);
+        if (mx <= 42) return "Basic Black";
+        if (mn >= 232) return "Basic White";
+        if ((mx - mn) <= 18 && mx >= 95 && mx <= 195) return "Basic Gray";
+        return "";
+      };
+      const fmtSpoolLabel = (sp) => {
+        const parts = [];
+        [sp.material, sp.subtype, sp.color_name].forEach(v => {
+          const s = String(v || "").trim();
+          if (!s) return;
+          if (!parts.some(p => p.toLowerCase() === s.toLowerCase() || p.toLowerCase().includes(s.toLowerCase()))) parts.push(s);
+        });
+        return parts.join(" ");
+      };
+      const spoolCands = [];
+      (spools || []).forEach(s => {
+        if (!s) return;
+        const nm = fmtSpoolLabel(s);
+        const mt = baseMat(s.material);
+        const hx = normHex6(s.color_hex || s.hex || s.rgba);
+        if (nm && hx && !isGenericLabel(nm, mt)) {
+          spoolCands.push({
+            name: nm, mat: mt, hex: hx, archived: Boolean(s.archived),
+            isBasic: String(s.subtype || nm).toLowerCase().includes("basic"),
+            usedG: num(s.weight_used)
+          });
+        }
+      });
       // Same filament on several spools counts as one colour: "PLA Basic Black", whatever spool it came from
       const filamentName = (b, p) => {
         const sp = b && b.spool_id !== undefined && b.spool_id !== null ? spoolById[Number(b.spool_id)] : null;
-        if (sp) return { name: [sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" "), hex: sp.color_hex || sp.hex || b.color };
-        const nm = String((b && b.spool_name) || "").replace(/^Bambu Lab\s+/i, "").trim();
-        return { name: nm || String((b && b.filament_type) || p.filament_type || "?"), hex: (b && b.color) || p.filament_color };
+        if (sp) {
+          const nm = fmtSpoolLabel(sp);
+          return { name: nm || baseMat(sp.material), mat: baseMat(sp.material), hex: normHex6(sp.color_hex || sp.hex || sp.rgba || (b && b.color)) || "#888888", hasSpool: true };
+        }
+        const rawNm = String((b && (b.filament_label || b.spool_name)) || "").replace(/^Bambu Lab\s+/i, "").trim();
+        const hexInNm = rawNm.match(/#([0-9A-Fa-f]{6,8})\b/);
+        const mt = baseMat((b && (b.filament_type || b.material)) || p.filament_type || "PLA");
+        const hx = normHex6((b && b.color) || (hexInNm ? hexInNm[1] : "") || p.filament_color) || "#888888";
+        return { name: rawNm || mt, mat: mt, hex: hx, hasSpool: false };
       };
+      const rawColorRows = [];
+      const histNamedMap = {};
       let dur = 0, durN = 0;
       cur.forEach(({ p, t }) => {
         const st = String(p.status || "");
@@ -8013,20 +8394,63 @@
         const bd = Array.isArray(p.slot_breakdown) ? p.slot_breakdown.filter(b => b && num(b.grams) > 0) : [];
         if (bd.length) {
           bd.forEach(b => {
-            const mat = String(b.filament_type || p.filament_type || "?").toUpperCase();
-            mats[mat] = (mats[mat] || 0) + num(b.grams);
+            const mat = baseMat(b.filament_type || b.material || p.filament_type || "?");
+            const bg = num(b.grams);
+            mats[mat] = (mats[mat] || 0) + bg;
             const fn = filamentName(b, p);
-            const key = `${fn.name.toLowerCase()}|${String(fn.hex || "").toUpperCase()}`;
-            const c = cols[key] || (cols[key] = { name: fn.name, hex: fn.hex || "#888888", grams: 0 });
-            c.grams += num(b.grams);
+            rawColorRows.push({ ...fn, grams: bg });
+            if (!isGenericLabel(fn.name, fn.mat)) {
+              const hk = fn.name.toLowerCase();
+              const he = histNamedMap[hk] || (histNamedMap[hk] = { name: fn.name, mat: fn.mat, hex: fn.hex, isBasic: fn.name.toLowerCase().includes("basic"), grams: 0 });
+              he.grams += bg;
+            }
           });
         } else if (g > 0) {
-          const mat = String(p.filament_type || "?").toUpperCase();
+          const mat = baseMat(p.filament_type || "?");
           mats[mat] = (mats[mat] || 0) + g;
-          const key = `${mat}|${String(p.filament_color || "").toUpperCase()}`;
-          const c = cols[key] || (cols[key] = { name: mat, hex: p.filament_color || "#888888", grams: 0 });
-          c.grams += g;
+          const hx = normHex6(p.filament_color) || "#888888";
+          rawColorRows.push({ name: mat, mat, hex: hx, hasSpool: false, grams: g });
         }
+      });
+      const histCands = Object.values(histNamedMap);
+      const resolveColorBucket = (row) => {
+        if (isGenericLabel(row.name, row.mat)) {
+          let bestSp = null, bestSc = null;
+          for (const sc of spoolCands) {
+            if (sc.mat !== row.mat) continue;
+            const dist = rgbDist(row.hex, sc.hex);
+            if (dist > 45) continue;
+            const dScore = dist <= 12 ? 0 : dist;
+            const cand = [dScore, sc.archived ? 1 : 0, sc.isBasic ? 0 : 1, -sc.usedG];
+            if (!bestSc || cand[0] < bestSc[0] || (cand[0] === bestSc[0] && (cand[1] < bestSc[1] || (cand[1] === bestSc[1] && (cand[2] < bestSc[2] || (cand[2] === bestSc[2] && cand[3] < bestSc[3])))))) {
+              bestSc = cand; bestSp = sc;
+            }
+          }
+          if (bestSp) return { name: bestSp.name, hex: bestSp.hex };
+          let bestH = null, bestHSc = null;
+          for (const hc of histCands) {
+            if (hc.mat !== row.mat) continue;
+            const dist = rgbDist(row.hex, hc.hex);
+            if (dist > 45) continue;
+            const dScore = dist <= 12 ? 0 : dist;
+            const cand = [dScore, hc.isBasic ? 0 : 1, -hc.grams];
+            if (!bestHSc || cand[0] < bestHSc[0] || (cand[0] === bestHSc[0] && (cand[1] < bestHSc[1] || (cand[1] === bestHSc[1] && cand[2] < bestHSc[2])))) {
+              bestHSc = cand; bestH = hc;
+            }
+          }
+          if (bestH) return { name: bestH.name, hex: bestH.hex };
+          const defCol = defaultColForHex(row.hex);
+          if (defCol) return { name: `${row.mat} ${defCol}`, hex: row.hex };
+          return { name: row.mat, hex: row.hex };
+        }
+        const cleanNm = String(row.name || "").replace(/\s*\(#?[0-9A-Fa-f]{6,8}\)\s*$/, "").trim() || row.mat;
+        return { name: cleanNm, hex: row.hex };
+      };
+      rawColorRows.forEach(row => {
+        const res = resolveColorBucket(row);
+        const key = res.name.toLowerCase();
+        const c = cols[key] || (cols[key] = { name: res.name, hex: res.hex || "#888888", grams: 0 });
+        c.grams += row.grams;
       });
       const finished = out.completed + out.failed + out.cancelled;
       out.success_pct = finished ? Math.round((out.completed / finished) * 1000) / 10 : null;
@@ -14144,7 +14568,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.31";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.32";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

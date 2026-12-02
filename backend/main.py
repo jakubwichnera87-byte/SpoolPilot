@@ -622,7 +622,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.31", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.32", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. A wildcard here let ANY website
 # open in a browser on this PC read printer access codes and drive POST/DELETE routes via fetch().
 # Allowed: localhost / loopback, private LAN & Tailscale (100.64/10, *.ts.net) addresses on any port,
@@ -1631,6 +1631,25 @@ def _enrich_breakdown_entry(entry: Any, spools_by_id: dict[int, Any] | None) -> 
             out["filament_label"] = cleaned or str(out.get("filament_type") or "").strip()
         else:
             out["filament_label"] = str(out.get("filament_type") or "").strip()
+    # Clean raw hex tags like "PETG (#000000)" / "PLA (#000000)" when no spool matched by ID
+    if sp is None:
+        cur_lbl = str(out.get("filament_label") or "").strip()
+        m_hex_tag = re.match(r"^([A-Za-z0-9+\-]+(?:\s+(?:Basic|Matte|HF|Silk|Pro|Plus))?)\s*\(#?([0-9A-Fa-f]{6,8})\)$", cur_lbl, re.I)
+        if m_hex_tag:
+            mat_tok = m_hex_tag.group(1).strip()
+            hx6 = m_hex_tag.group(2)[:6].upper()
+            r_v, g_v, b_v = int(hx6[0:2], 16), int(hx6[2:4], 16), int(hx6[4:6], 16)
+            if not out.get("color"):
+                out["color"] = f"#{hx6}"
+            has_sub = " " in mat_tok
+            if max(r_v, g_v, b_v) <= 42:
+                out["filament_label"] = f"{mat_tok} {'Black' if has_sub else 'Basic Black'}"
+            elif min(r_v, g_v, b_v) >= 232:
+                out["filament_label"] = f"{mat_tok} {'White' if has_sub else 'Basic White'}"
+            elif (max(r_v, g_v, b_v) - min(r_v, g_v, b_v)) <= 18 and 95 <= max(r_v, g_v, b_v) <= 195:
+                out["filament_label"] = f"{mat_tok} {'Gray' if has_sub else 'Basic Gray'}"
+            else:
+                out["filament_label"] = mat_tok
     return out
 
 
@@ -2986,6 +3005,89 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
         prev_grams = 0.0
         earliest_in_period: datetime | None = None
 
+        # Build canonical color-bucket matcher so bare/hex-only historical entries (e.g. "PETG", "PETG (#000000)",
+        # "PLA (#000000)") automatically merge into the matching spool ("PETG Basic Black", "PLA Basic Black", etc.)
+        # instead of fragmenting "Most Used Colors" into duplicate rows.
+        def _norm_hex6(raw_hx: Any) -> str:
+            s = str(raw_hx or "").strip().lstrip("#").upper()
+            if len(s) == 8 and all(c in "0123456789ABCDEF" for c in s):
+                s = s[:6]
+            if len(s) == 3 and all(c in "0123456789ABCDEF" for c in s):
+                s = "".join(c * 2 for c in s)
+            if len(s) == 6 and all(c in "0123456789ABCDEF" for c in s):
+                return f"#{s}"
+            return ""
+
+        def _hex_rgb(hx6: str) -> tuple[int, int, int] | None:
+            if not hx6 or len(hx6) != 7 or not hx6.startswith("#"):
+                return None
+            try:
+                return (int(hx6[1:3], 16), int(hx6[3:5], 16), int(hx6[5:7], 16))
+            except ValueError:
+                return None
+
+        def _rgb_dist(h1: str, h2: str) -> float:
+            c1, c2 = _hex_rgb(h1), _hex_rgb(h2)
+            if c1 is None or c2 is None:
+                return 999.0
+            return ((c1[0] - c2[0]) ** 2 + (c1[1] - c2[1]) ** 2 + (c1[2] - c2[2]) ** 2) ** 0.5
+
+        def _base_mat(raw_m: Any) -> str:
+            s = re.sub(r"\s*\(#?[0-9A-Fa-f]{3,8}\)\s*", " ", str(raw_m or "")).strip()
+            tok = re.split(r"[\s\-_/]+", s)[0].upper() if s else ""
+            return tok or "PLA"
+
+        _GENERIC_SUBTYPES = {"BASIC", "MATTE", "SILK", "HF", "CF", "GF", "PRO", "PLUS", "PLA+", "TOUGH", "SPARKLE", "METAL", "MARBLE", "WOOD", "GLOW", "AERO", "SUPPORT", "TRANSPARENT", "TRANSLUCENT"}
+
+        def _is_generic_color_label(lbl_str: str, mat_base: str) -> bool:
+            s = re.sub(r"\s*\(#?[0-9A-Fa-f]{3,8}\)\s*", " ", lbl_str or "").strip()
+            s = re.sub(r"#?[0-9A-Fa-f]{6,8}\b", "", s).strip(" -–—:/()")
+            if not s or s == "?":
+                return True
+            toks = [t.upper() for t in re.split(r"[\s\-_/]+", s) if t]
+            if not toks:
+                return True
+            if len(toks) == 1 and (toks[0] == mat_base or toks[0] in ("PLA", "PETG", "ABS", "ASA", "TPU", "PC", "PA", "PA6", "PA12", "PVA", "HIPS", "PCTG", "PET")):
+                return True
+            if len(toks) == 2 and toks[0] == mat_base and toks[1] in _GENERIC_SUBTYPES:
+                return True
+            return False
+
+        def _default_color_for_hex(hx6: str) -> str:
+            rgb = _hex_rgb(hx6)
+            if rgb is None:
+                return ""
+            r, g, b = rgb
+            mx, mn = max(r, g, b), min(r, g, b)
+            if mx <= 42:
+                return "Basic Black"
+            if mn >= 232:
+                return "Basic White"
+            if (mx - mn) <= 18 and 95 <= mx <= 195:
+                return "Basic Gray"
+            return ""
+
+        # Collect inventory spool candidates for generic label resolution
+        spool_color_cands: list[dict[str, Any]] = []
+        for sp_row in spools_lookup.values():
+            sp_lbl = format_spool_filament_label(sp_row)
+            sp_mat = _base_mat(sp_row.get("material"))
+            sp_hx = _norm_hex6(sp_row.get("hex") or sp_row.get("rgba"))
+            if sp_lbl and sp_hx and not _is_generic_color_label(sp_lbl, sp_mat):
+                spool_color_cands.append(
+                    {
+                        "name": sp_lbl,
+                        "mat": sp_mat,
+                        "hex": sp_hx,
+                        "archived": bool(sp_row.get("archived")),
+                        "is_basic": "basic" in str(sp_row.get("subtype") or sp_lbl).lower(),
+                        "used_g": float(sp_row.get("weight_used") or 0.0),
+                    }
+                )
+
+        raw_color_items: list[dict[str, Any]] = []
+        named_history_cands: list[dict[str, Any]] = []
+
         for pr_row in all_rows:
             dt_p = parse_iso(str(pr_row["ts"] or "")) if pr_row["ts"] else None
             if dt_p is not None:
@@ -3034,18 +3136,15 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 for b in bd_list:
                     bg = float(b.get("grams") or 0.0)
                     bc = float(b.get("cost_pln") or 0.0)
-                    lbl = str(b.get("filament_label") or b.get("filament_type") or b.get("material") or pr_row["filament_type"] or "PLA").strip()
-                    hx = hex6(b.get("color") or pr_row["filament_color"] or "#00AE42")
-                    ckey = f"{lbl.lower()}|{hx.upper()}"
-                    ce = by_color_map.setdefault(
-                        ckey,
-                        {"name": lbl, "hex": hx, "grams": 0.0, "cost_pln": 0.0, "prints_count": 0},
-                    )
-                    ce["grams"] = round(ce["grams"] + bg, 1)
-                    ce["cost_pln"] = round(ce["cost_pln"] + bc, 2)
-                    ce["prints_count"] += 1
+                    lbl_raw = str(b.get("filament_label") or b.get("spool_name") or b.get("filament_type") or b.get("material") or pr_row["filament_type"] or "PLA").strip()
+                    lbl_raw = re.sub(r"^Bambu Lab\s+", "", lbl_raw, flags=re.IGNORECASE).strip()
+                    m_hx = re.search(r"#([0-9A-Fa-f]{6,8})\b", lbl_raw)
+                    hx = _norm_hex6(b.get("color") or (m_hx.group(1) if m_hx else "") or pr_row["filament_color"]) or hex6(b.get("color") or pr_row["filament_color"] or "#00AE42")
+                    m_name = _base_mat(b.get("filament_type") or b.get("material") or pr_row["filament_type"] or "PLA")
+                    raw_color_items.append({"lbl": lbl_raw, "mat": m_name, "hex": hx, "grams": bg, "cost": bc, "has_spool": b.get("spool_id") is not None})
+                    if not _is_generic_color_label(lbl_raw, m_name):
+                        named_history_cands.append({"name": lbl_raw, "mat": m_name, "hex": hx, "is_basic": "basic" in lbl_raw.lower(), "grams": bg})
 
-                    m_name = str(b.get("filament_type") or b.get("material") or pr_row["filament_type"] or "PLA").strip() or "PLA"
                     me = by_material_map.setdefault(
                         m_name,
                         {"material": m_name, "count": 0, "completed_count": 0, "grams": 0.0, "cost_pln": 0.0},
@@ -3054,28 +3153,84 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                     me["cost_pln"] = round(me["cost_pln"] + bc, 2)
                     mats_in_print.add(m_name)
             elif g_val > 0:
-                lbl = str(pr_row["filament_type"] or "PLA").strip() or "PLA"
-                hx = hex6(pr_row["filament_color"] or "#00AE42")
-                ckey = f"{lbl.lower()}|{hx.upper()}"
-                ce = by_color_map.setdefault(
-                    ckey,
-                    {"name": lbl, "hex": hx, "grams": 0.0, "cost_pln": 0.0, "prints_count": 0},
-                )
-                ce["grams"] = round(ce["grams"] + g_val, 1)
-                ce["cost_pln"] = round(ce["cost_pln"] + float(pr_row["cost_pln"] or 0.0), 2)
-                ce["prints_count"] += 1
+                m_name = _base_mat(pr_row["filament_type"] or "PLA")
+                hx = _norm_hex6(pr_row["filament_color"]) or hex6(pr_row["filament_color"] or "#00AE42")
+                raw_color_items.append({"lbl": m_name, "mat": m_name, "hex": hx, "grams": g_val, "cost": float(pr_row["cost_pln"] or 0.0), "has_spool": False})
 
                 me = by_material_map.setdefault(
-                    lbl,
-                    {"material": lbl, "count": 0, "completed_count": 0, "grams": 0.0, "cost_pln": 0.0},
+                    m_name,
+                    {"material": m_name, "count": 0, "completed_count": 0, "grams": 0.0, "cost_pln": 0.0},
                 )
                 me["grams"] = round(me["grams"] + g_val, 1)
                 me["cost_pln"] = round(me["cost_pln"] + float(pr_row["cost_pln"] or 0.0), 2)
-                mats_in_print.add(lbl)
+                mats_in_print.add(m_name)
             for m_seen in mats_in_print:
                 by_material_map[m_seen]["count"] += 1
                 if is_ok_print:
                     by_material_map[m_seen]["completed_count"] += 1
+
+        # Aggregate named history candidates by canonical name
+        hist_named_agg: dict[str, dict[str, Any]] = {}
+        for nc in named_history_cands:
+            nk = nc["name"].lower()
+            cur_h = hist_named_agg.setdefault(nk, {**nc, "grams": 0.0})
+            cur_h["grams"] += nc["grams"]
+        hist_cands_list = list(hist_named_agg.values())
+
+        def _resolve_color_label(item: dict[str, Any]) -> tuple[str, str]:
+            lbl = item["lbl"]
+            mat = item["mat"]
+            hx = item["hex"]
+            if _is_generic_color_label(lbl, mat):
+                # 1. Best matching spool in user's inventory (same base material, RGB dist <= 45; Basic preferred on tie)
+                best_sp = None
+                best_sp_score: tuple[float, int, int, float] | None = None
+                for sc in spool_color_cands:
+                    if sc["mat"] != mat:
+                        continue
+                    dist = _rgb_dist(hx, sc["hex"])
+                    if dist > 45.0:
+                        continue
+                    score = (0.0 if dist <= 12.0 else dist, 1 if sc["archived"] else 0, 0 if sc["is_basic"] else 1, -sc["used_g"])
+                    if best_sp_score is None or score < best_sp_score:
+                        best_sp_score = score
+                        best_sp = sc
+                if best_sp is not None:
+                    return best_sp["name"], best_sp["hex"]
+                # 2. Best matching named filament already present in print history
+                best_h = None
+                best_h_score: tuple[float, int, float] | None = None
+                for hc in hist_cands_list:
+                    if hc["mat"] != mat:
+                        continue
+                    dist = _rgb_dist(hx, hc["hex"])
+                    if dist > 45.0:
+                        continue
+                    score_h = (0.0 if dist <= 12.0 else dist, 0 if hc["is_basic"] else 1, -hc["grams"])
+                    if best_h_score is None or score_h < best_h_score:
+                        best_h_score = score_h
+                        best_h = hc
+                if best_h is not None:
+                    return best_h["name"], best_h["hex"]
+                # 3. Clean standard colour fallback (e.g. #000000 -> "PLA Basic Black", #FFFFFF -> "PLA Basic White")
+                def_col = _default_color_for_hex(hx)
+                if def_col:
+                    return f"{mat} {def_col}", hx
+                return mat, hx
+            # Strip trailing raw hex tag if a real name is already present
+            clean_lbl = re.sub(r"\s*\(#?[0-9A-Fa-f]{6,8}\)\s*$", "", lbl).strip() or mat
+            return clean_lbl, hx
+
+        for item in raw_color_items:
+            canon_lbl, canon_hx = _resolve_color_label(item)
+            ckey = canon_lbl.lower()
+            ce = by_color_map.setdefault(
+                ckey,
+                {"name": canon_lbl, "hex": canon_hx, "grams": 0.0, "cost_pln": 0.0, "prints_count": 0},
+            )
+            ce["grams"] = round(ce["grams"] + item["grams"], 1)
+            ce["cost_pln"] = round(ce["cost_pln"] + item["cost"], 2)
+            ce["prints_count"] += 1
 
         by_material = []
         for me in sorted(by_material_map.values(), key=lambda x: -x["grams"]):
@@ -6413,7 +6568,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.31.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.32.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -6514,10 +6669,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.31.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.32.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -6551,24 +6706,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.31.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.32.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.31.apk",
+        filename="SpoolPilot-v8.3.32.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.31.exe",
+        filename="SpoolPilot_Setup_v8.3.32.exe",
         media_type="application/octet-stream",
     )
 

@@ -11,8 +11,9 @@ import android.widget.RemoteViews;
 import java.util.Locale;
 
 /**
- * SpoolPilot v8.2.0 Home Screen Widget 3/4: Slim Status Bar (4x1)
- * Single-row telemetry pill: 🟢 68% · 24m · 220°/65° · 🛡️ OK · 17:55 · 🔄
+ * SpoolPilot v8.3 Home Screen Widget 3/4: Slim Status Bar (4x1)
+ * Sleek telemetry bar with bottom 4dp rounded progress strip:
+ * 🟢 68% · 24m → 17:55 · 220°/65° · 🛡️ OK · 🔄
  */
 public class SlimStatusWidget extends AppWidgetProvider {
 
@@ -39,7 +40,9 @@ public class SlimStatusWidget extends AppWidgetProvider {
         PendingIntent refreshPi = PrinterAppWidget.makeRefreshPendingIntent(context, 31);
 
         boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
-        String pctOrState = activePrint ? (d.pct + "% · " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM)) : d.stateLabel;
+        String pctOrState = activePrint
+            ? (d.pct + "% · " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM))
+            : d.stateLabel;
         String summary = String.format(
             Locale.US,
             "%s %s · %.0f°/%.0f° · %s",
@@ -55,6 +58,7 @@ public class SlimStatusWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.ws_summary, summary);
             rv.setTextViewText(R.id.ws_ai, d.aiBadge);
             rv.setTextColor(R.id.ws_ai, d.aiColor);
+            rv.setProgressBar(R.id.ws_progress, 100, d.barProgress, false);
             rv.setOnClickPendingIntent(R.id.widget_slim_root, openPi);
             rv.setOnClickPendingIntent(R.id.ws_refresh, refreshPi);
             mgr.updateAppWidget(id, rv);

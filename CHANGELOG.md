@@ -4,6 +4,24 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.32] - 2026-12-02
+
+### Added
+- **32 Bambu Studio / OrcaSlicer Guides (+11 New Categories, 280+ Tips — PC + Android, EN + PL)** (`frontend/app.js`, `frontend/index.html`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Expanded Studio Guides from 21 to **32 offline categories** with **Build Plates**, **AMS Color Painting**, **Modifiers & Booleans**, **Threads & Fasteners**, **HueForge & Lithophanes**, **Glass-Clear PETG/PC**, **Cooling & Chamber**, **Drying & Storage**, **OrcaSlicer vs Bambu Studio**, **Batch Production & AMS Auto-Refill**, and **Bambu HMS Codes & Cold Pull**, plus an **Expand / Collapse All** toggle on Android.
+- **Upgraded Android Home Screen Widgets (All 4 Widgets)** (`android/res/drawable/widget_*.xml`, `android/res/layout/widget_*.xml`, `android/res/xml/widget_info*.xml`, `android/src/app/bambuspool/PrinterAppWidget.java`, `MiniPrinterWidget.java`, `SlimStatusWidget.java`, `SpoolRackWidget.java`, `PrintProgressService.java`):
+  - Sleek dark-slate gradient backgrounds, elevated slot/footer tiles, pill status & action controls, rounded gradient progress bars, live next multi-color change readout (`🎨 →A1 14m`), Command Center big `%` + Spools shortcut (`🧵`), Slim Bar live 4dp progress strip, Spool Rack slot labels (`A1–A4`) + rounded color swatch pills + fill-level bars + low-spool pill, and localized widget picker descriptions (`targetCellWidth`/`targetCellHeight`).
+
+### Changed
+- **Refined PC & Android UI Craft (100% Features Preserved)** (`frontend/styles.css`, `android/assets/www/index.html`):
+  - Cleaner surface depth, crisp borders, subtle active indicators, refined Studio Guides cards & parameter pills, accessible focus rings, and sleek desktop scrollbars without removing any feature.
+
+### Fixed
+- **Colour / Spool Stats Deduplication & `#000000` Canonicalization (PC + Android)** (`backend/main.py`, `android/assets/www/index.html`):
+  - Merged fragmented generic/hex-only entries (`PLA`, `PETG`, `PLA (#000000)`, `PETG (#000000)`) in **Most Used Colours / Spools** into matching user inventory spools or clean standard names (`PLA Basic Black`, `PETG Basic Black`, `PLA Basic White`, `PLA Basic Gray`) while preserving named spools untouched; also cleaned raw `(#000000)` tags in Print History `_enrich_breakdown_entry()`.
+- **Live Playwright Browser QA Fixes** (`frontend/app.js`, `android/assets/www/index.html`):
+  - Synchronously cleared/re-translated PC Analytics & Global Drying History containers and Android `#sm-dry-logs-hdr` on immediate PL→EN switches (0 leaks across 9,600+ PC and 5,200+ Android DOM elements), and guarded `refreshDryingLogsList` / `removeDryingLog` / `removeGlobalDryingLog` against transient fetch errors.
+
 ## [8.3.31] - 2026-12-02
 
 ### Fixed

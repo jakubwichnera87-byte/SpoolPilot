@@ -3,43 +3,69 @@
     android:id="@+id/widget_slim_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="horizontal"
+    android:orientation="vertical"
     android:background="@drawable/widget_bg"
     android:paddingStart="12dp"
     android:paddingEnd="10dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="8dp"
+    android:paddingTop="7dp"
+    android:paddingBottom="7dp"
     android:gravity="center_vertical">
 
-    <TextView
-        android:id="@+id/ws_summary"
-        android:layout_width="0dp"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:text="🟢 READY · 0°/0° · 12:00"
-        android:textColor="#EEF2F7"
-        android:textSize="12sp"
-        android:textStyle="bold"
-        android:singleLine="true"
-        android:ellipsize="end" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
-    <TextView
-        android:id="@+id/ws_ai"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="🛡️ OK"
-        android:textColor="#4ADE80"
-        android:textSize="11sp"
-        android:textStyle="bold"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp" />
+        <TextView
+            android:id="@+id/ws_summary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="🟢 READY · 0°/0° · 12:00"
+            android:textColor="#F1F5F9"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end" />
 
-    <TextView
-        android:id="@+id/ws_refresh"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="🔄"
-        android:textColor="#38BDF8"
-        android:textSize="14sp"
-        android:paddingStart="4dp" />
+        <TextView
+            android:id="@+id/ws_ai"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:text="🛡️ OK"
+            android:textColor="#4ADE80"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="5dp" />
+
+        <TextView
+            android:id="@+id/ws_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:text="🔄"
+            android:textColor="#38BDF8"
+            android:textSize="12sp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/ws_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_marginTop="5dp"
+        android:max="100"
+        android:progress="0"
+        android:progressDrawable="@drawable/widget_progress_green" />
 </LinearLayout>

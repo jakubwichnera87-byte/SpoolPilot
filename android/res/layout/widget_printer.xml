@@ -7,6 +7,7 @@
     android:background="@drawable/widget_bg"
     android:padding="12dp">
 
+    <!-- Header: Printer Name + Status Pill + Quick Action Pills -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -19,7 +20,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="🟢 SpoolPilot 3D"
-            android:textColor="#EEF2F7"
+            android:textColor="#F1F5F9"
             android:textSize="13sp"
             android:textStyle="bold"
             android:singleLine="true"
@@ -29,43 +30,90 @@
             android:id="@+id/w_state"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
             android:text="READY"
             android:textColor="#4ADE80"
-            android:textSize="11sp"
+            android:textSize="10sp"
             android:textStyle="bold"
-            android:layout_marginEnd="6dp" />
+            android:layout_marginEnd="5dp" />
+
+        <TextView
+            android:id="@+id/w_spools_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:text="🧵"
+            android:textSize="12sp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:layout_marginEnd="4dp" />
 
         <TextView
             android:id="@+id/w_scan_btn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
             android:text="📷"
-            android:textSize="14sp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp" />
+            android:textSize="12sp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:layout_marginEnd="4dp" />
 
         <TextView
             android:id="@+id/w_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
             android:text="🔄"
             android:textColor="#38BDF8"
-            android:textSize="14sp"
-            android:paddingStart="4dp"
-            android:paddingEnd="2dp" />
+            android:textSize="12sp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/w_job"
+    <!-- Job Name + Crisp Percentage Readout -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
-        android:text="Ready to print (Wi-Fi / Tailscale / LTE)"
-        android:textColor="#B8C5D6"
-        android:textSize="12sp"
-        android:singleLine="true"
-        android:ellipsize="end" />
+        android:layout_marginTop="5dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
+        <TextView
+            android:id="@+id/w_job"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Ready to print (Wi-Fi / Tailscale / LTE)"
+            android:textColor="#CBD5E1"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/w_pct_big"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="—"
+            android:textColor="#4ADE80"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:singleLine="true" />
+    </LinearLayout>
+
+    <!-- Rounded Gradient Progress Bar -->
     <ProgressBar
         android:id="@+id/w_progress"
         style="?android:attr/progressBarStyleHorizontal"
@@ -75,9 +123,9 @@
         android:layout_marginBottom="6dp"
         android:max="100"
         android:progress="0"
-        android:progressTint="#00AE42"
-        android:progressBackgroundTint="#243144" />
+        android:progressDrawable="@drawable/widget_progress_green" />
 
+    <!-- Layer, ETA / Next Color Change & Nozzle/Bed Temps -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -90,7 +138,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="No active print"
-            android:textColor="#8B9BB0"
+            android:textColor="#94A3B8"
             android:textSize="11sp"
             android:singleLine="true"
             android:ellipsize="end" />
@@ -99,16 +147,23 @@
             android:id="@+id/w_temps"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
             android:text="🔥 0°  🛏️ 0°"
-            android:textColor="#EEF2F7"
+            android:textColor="#F1F5F9"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Elevated Footer Strip: 4 AMS Dots + Active Spool + AI Guard + Timestamp -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/widget_tile_bg"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
@@ -118,7 +173,7 @@
             android:layout_height="wrap_content"
             android:text="●"
             android:textColor="#00AE42"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:paddingEnd="3dp" />
 
         <TextView
@@ -127,7 +182,7 @@
             android:layout_height="wrap_content"
             android:text="●"
             android:textColor="#38BDF8"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:paddingEnd="3dp" />
 
         <TextView
@@ -136,7 +191,7 @@
             android:layout_height="wrap_content"
             android:text="●"
             android:textColor="#F59E0B"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:paddingEnd="3dp" />
 
         <TextView
@@ -145,7 +200,7 @@
             android:layout_height="wrap_content"
             android:text="○"
             android:textColor="#475569"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:paddingEnd="6dp" />
 
         <TextView
@@ -154,8 +209,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="PLA 1000g"
-            android:textColor="#CBD5E1"
+            android:textColor="#E2E8F0"
             android:textSize="10sp"
+            android:textStyle="bold"
             android:singleLine="true"
             android:ellipsize="end" />
 
@@ -167,6 +223,7 @@
             android:textColor="#4ADE80"
             android:textSize="10sp"
             android:textStyle="bold"
+            android:paddingStart="6dp"
             android:paddingEnd="6dp" />
 
         <TextView

@@ -7,12 +7,13 @@
     android:background="@drawable/widget_bg"
     android:padding="10dp">
 
+    <!-- Header: Title + Low Alert Pill + Timestamp + Quick Actions -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:layout_marginBottom="8dp">
+        android:layout_marginBottom="7dp">
 
         <TextView
             android:id="@+id/wr_title"
@@ -20,10 +21,26 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="🧵 AMS / Filament Rack"
-            android:textColor="#EEF2F7"
+            android:textColor="#F1F5F9"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:singleLine="true" />
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/wr_low_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="✓ OK"
+            android:textColor="#4ADE80"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:layout_marginEnd="5dp" />
 
         <TextView
             android:id="@+id/wr_time"
@@ -32,27 +49,36 @@
             android:text="12:00"
             android:textColor="#64748B"
             android:textSize="10sp"
-            android:paddingEnd="6dp" />
+            android:paddingEnd="5dp" />
 
         <TextView
             android:id="@+id/wr_scan_btn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
             android:text="📷"
-            android:textSize="14sp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp" />
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="1dp"
+            android:paddingBottom="1dp"
+            android:layout_marginEnd="4dp" />
 
         <TextView
             android:id="@+id/wr_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_bg"
             android:text="🔄"
             android:textColor="#38BDF8"
-            android:textSize="14sp"
-            android:paddingStart="4dp" />
+            android:textSize="12sp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="1dp"
+            android:paddingBottom="1dp" />
     </LinearLayout>
 
+    <!-- 4 Elevated Glass Slot Tiles -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -60,123 +86,217 @@
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
+        <!-- Slot 1 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_tile_bg"
             android:orientation="vertical"
             android:gravity="center"
-            android:padding="3dp">
+            android:padding="5dp">
             <TextView
-                android:id="@+id/wr_bar1"
-                android:layout_width="match_parent"
-                android:layout_height="12dp"
-                android:background="#00AE42" />
-            <TextView
-                android:id="@+id/wr_mat1"
+                android:id="@+id/wr_slot1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="PLA"
+                android:text="A1"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9sp"
+                android:textStyle="bold"
                 android:singleLine="true" />
+            <ImageView
+                android:id="@+id/wr_bar1"
+                android:layout_width="match_parent"
+                android:layout_height="9dp"
+                android:layout_marginTop="3dp"
+                android:src="@drawable/widget_swatch_pill"
+                android:scaleType="fitXY"
+                android:contentDescription="Slot 1 color" />
+            <TextView
+                android:id="@+id/wr_mat1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:text="PLA"
+                android:textColor="#CBD5E1"
+                android:textSize="9sp"
+                android:singleLine="true"
+                android:ellipsize="end" />
             <TextView
                 android:id="@+id/wr_g1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="1000g"
-                android:textColor="#EEF2F7"
+                android:textColor="#F1F5F9"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:singleLine="true" />
+            <ProgressBar
+                android:id="@+id/wr_fill1"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_marginTop="3dp"
+                android:max="100"
+                android:progress="100"
+                android:progressDrawable="@drawable/widget_progress_slot" />
         </LinearLayout>
 
+        <!-- Slot 2 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_tile_bg"
             android:orientation="vertical"
             android:gravity="center"
-            android:padding="3dp">
+            android:padding="5dp">
             <TextView
-                android:id="@+id/wr_bar2"
-                android:layout_width="match_parent"
-                android:layout_height="12dp"
-                android:background="#38BDF8" />
-            <TextView
-                android:id="@+id/wr_mat2"
+                android:id="@+id/wr_slot2"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="PETG"
+                android:text="A2"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9sp"
+                android:textStyle="bold"
                 android:singleLine="true" />
+            <ImageView
+                android:id="@+id/wr_bar2"
+                android:layout_width="match_parent"
+                android:layout_height="9dp"
+                android:layout_marginTop="3dp"
+                android:src="@drawable/widget_swatch_pill"
+                android:scaleType="fitXY"
+                android:contentDescription="Slot 2 color" />
+            <TextView
+                android:id="@+id/wr_mat2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:text="PETG"
+                android:textColor="#CBD5E1"
+                android:textSize="9sp"
+                android:singleLine="true"
+                android:ellipsize="end" />
             <TextView
                 android:id="@+id/wr_g2"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="750g"
-                android:textColor="#EEF2F7"
+                android:textColor="#F1F5F9"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:singleLine="true" />
+            <ProgressBar
+                android:id="@+id/wr_fill2"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_marginTop="3dp"
+                android:max="100"
+                android:progress="75"
+                android:progressDrawable="@drawable/widget_progress_slot" />
         </LinearLayout>
 
+        <!-- Slot 3 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_tile_bg"
             android:orientation="vertical"
             android:gravity="center"
-            android:padding="3dp">
+            android:padding="5dp">
             <TextView
-                android:id="@+id/wr_bar3"
-                android:layout_width="match_parent"
-                android:layout_height="12dp"
-                android:background="#F59E0B" />
-            <TextView
-                android:id="@+id/wr_mat3"
+                android:id="@+id/wr_slot3"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="PLA"
+                android:text="A3"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9sp"
+                android:textStyle="bold"
                 android:singleLine="true" />
+            <ImageView
+                android:id="@+id/wr_bar3"
+                android:layout_width="match_parent"
+                android:layout_height="9dp"
+                android:layout_marginTop="3dp"
+                android:src="@drawable/widget_swatch_pill"
+                android:scaleType="fitXY"
+                android:contentDescription="Slot 3 color" />
+            <TextView
+                android:id="@+id/wr_mat3"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:text="PLA"
+                android:textColor="#CBD5E1"
+                android:textSize="9sp"
+                android:singleLine="true"
+                android:ellipsize="end" />
             <TextView
                 android:id="@+id/wr_g3"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="500g"
-                android:textColor="#EEF2F7"
+                android:textColor="#F1F5F9"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:singleLine="true" />
+            <ProgressBar
+                android:id="@+id/wr_fill3"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_marginTop="3dp"
+                android:max="100"
+                android:progress="50"
+                android:progressDrawable="@drawable/widget_progress_slot" />
         </LinearLayout>
 
+        <!-- Slot 4 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:background="@drawable/widget_tile_bg"
             android:orientation="vertical"
             android:gravity="center"
-            android:padding="3dp">
+            android:padding="5dp">
             <TextView
-                android:id="@+id/wr_bar4"
-                android:layout_width="match_parent"
-                android:layout_height="12dp"
-                android:background="#243144" />
-            <TextView
-                android:id="@+id/wr_mat4"
+                android:id="@+id/wr_slot4"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:text="A4"
+                android:textColor="#94A3B8"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:singleLine="true" />
+            <ImageView
+                android:id="@+id/wr_bar4"
+                android:layout_width="match_parent"
+                android:layout_height="9dp"
+                android:layout_marginTop="3dp"
+                android:src="@drawable/widget_swatch_pill"
+                android:scaleType="fitXY"
+                android:contentDescription="Slot 4 color" />
+            <TextView
+                android:id="@+id/wr_mat4"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
                 android:text="—"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
-                android:singleLine="true" />
+                android:textSize="9sp"
+                android:singleLine="true"
+                android:ellipsize="end" />
             <TextView
                 android:id="@+id/wr_g4"
                 android:layout_width="wrap_content"
@@ -186,6 +306,15 @@
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:singleLine="true" />
+            <ProgressBar
+                android:id="@+id/wr_fill4"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_marginTop="3dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_progress_slot" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

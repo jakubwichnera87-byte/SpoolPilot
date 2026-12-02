@@ -21,10 +21,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * SpoolPilot v8.2.0 Home Screen Widget 1/4: Command Center Pro (4x2)
- * Displays large %, progress bar, job name, layer & ETA, Nozzle/Bed °C,
- * 4 colored AMS dots (or Active Mounted Spool), AI Spaghetti Guard badge, HH:MM timestamp,
- * plus 1-tap refresh and quick-open AI Spool Label Scanner.
+ * SpoolPilot v8.3 Home Screen Widget 1/4: Command Center Pro (4x2)
+ * Displays large %, rounded gradient progress bar, job name, layer & ETA (+ next multi-color swap),
+ * Nozzle/Bed °C, 4 colored AMS dots + active spool full label, AI Guard badge, HH:MM timestamp,
+ * plus 1-tap Spools, AI Label Scanner, and live refresh.
  */
 public class PrinterAppWidget extends AppWidgetProvider {
 
@@ -33,18 +33,42 @@ public class PrinterAppWidget extends AppWidgetProvider {
     static final class SpoolSlotSnap {
         final String label;
         final String material;
+        final String subtype;
+        final String colorName;
         final String colorHex;
         final int colorInt;
         final int remainingGrams;
+        final int fillPct;
         final boolean low;
 
-        SpoolSlotSnap(String label, String material, String colorHex, int colorInt, int remainingGrams, boolean low) {
+        SpoolSlotSnap(String label, String material, String subtype, String colorName, String colorHex, int colorInt, int remainingGrams, int fillPct, boolean low) {
             this.label = label;
             this.material = material;
+            this.subtype = subtype;
+            this.colorName = colorName;
             this.colorHex = colorHex;
             this.colorInt = colorInt;
             this.remainingGrams = remainingGrams;
+            this.fillPct = fillPct;
             this.low = low;
+        }
+
+        String shortMaterialLabel() {
+            String m = material != null ? material.trim() : "PLA";
+            String sub = subtype != null ? subtype.trim() : "";
+            if (!sub.isEmpty() && !m.toLowerCase(Locale.ROOT).contains(sub.toLowerCase(Locale.ROOT))) {
+                return m + " " + sub;
+            }
+            return m;
+        }
+
+        String fullSpoolLabel() {
+            String base = shortMaterialLabel();
+            String col = colorName != null ? colorName.trim() : "";
+            if (!col.isEmpty() && !base.toLowerCase(Locale.ROOT).contains(col.toLowerCase(Locale.ROOT))) {
+                return base + " " + col;
+            }
+            return base;
         }
     }
 
@@ -58,6 +82,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
         String meta;
         String etaShort;
         int pct;
+        int layer;
+        int totLayers;
         int barProgress;
         double noz;
         double bed;
@@ -66,6 +92,9 @@ public class PrinterAppWidget extends AppWidgetProvider {
         String timeHHMM;
         /** Wall-clock end of the running print ("21:45" / "Sat 01:10"); empty when ETA is unknown. */
         String endHHMM = "";
+        /** Compact next multi-color change chip (e.g. "🎨 →A1 14m"); empty on single-color prints. */
+        String nextCcShort = "";
+        int lowSpoolCount = 0;
         List<SpoolSlotSnap> rackSpools = new ArrayList<>();
         SpoolSlotSnap activeSpool;
     }
@@ -104,6 +133,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
     static String stateDot(String state) {
         if ("FAILED".equals(state)) return "🔴";
         if ("PAUSE".equals(state)) return "🟡";
+        if ("FINISH".equals(state)) return "🔵";
         return "🟢";
     }
 
@@ -128,11 +158,12 @@ public class PrinterAppWidget extends AppWidgetProvider {
         d.state = snap.optString("state", "IDLE").toUpperCase(Locale.ROOT);
         String job = snap.optString("job", "");
         d.pct = Math.max(0, Math.min(100, snap.optInt("pct", 0)));
-        int layer = snap.optInt("layer", 0);
-        int totLayers = snap.optInt("totLayers", 0);
+        d.layer = snap.optInt("layer", 0);
+        d.totLayers = snap.optInt("totLayers", 0);
         int eta = snap.optInt("eta", 0);
         d.noz = snap.optDouble("noz", 0.0);
         d.bed = snap.optDouble("bed", 0.0);
+        d.nextCcShort = snap.optString("nextCcShort", "").trim();
         double settingsCoolC = st != null ? st.optDouble("bed_cooled_temp_c", 35.0) : 35.0;
         double coolTargetC = snap.optDouble("bedTargetCooldownC", settingsCoolC);
         if (coolTargetC <= 0.0) coolTargetC = 35.0;
@@ -145,28 +176,31 @@ public class PrinterAppWidget extends AppWidgetProvider {
             ? formatClock(finishAtMs, d.pl) : "";
 
         if ("RUNNING".equals(d.state) || "PREPARE".equals(d.state)) {
-            d.stateLabel = ("PREPARE".equals(d.state) ? (d.pl ? "PRZYGOT." : "PREP") : (d.pl ? "DRUK" : "PRINT")) + " " + d.pct + "%";
+            d.stateLabel = "PREPARE".equals(d.state) ? (d.pl ? "PRZYGOT." : "PREP") : (d.pl ? "DRUK" : "PRINT");
             d.stateColor = Color.parseColor("#4ADE80");
             d.barProgress = d.pct;
             d.jobLabel = job.isEmpty() ? (d.pl ? "Trwa drukowanie…" : "Printing in progress…") : job;
             d.etaShort = eta > 0 ? (eta + "m") : "…";
-            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM);
+            String baseMeta = (d.pl ? "W. " : "L ") + d.layer + "/" + d.totLayers + " · ETA " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM);
+            d.meta = d.nextCcShort.isEmpty() ? baseMeta : (baseMeta + " · " + d.nextCcShort);
         } else if ("PAUSE".equals(d.state)) {
-            d.stateLabel = (d.pl ? "PAUZA " : "PAUSED ") + d.pct + "%";
+            d.stateLabel = d.pl ? "PAUZA" : "PAUSED";
             d.stateColor = Color.parseColor("#FCD34D");
             d.barProgress = d.pct;
             d.jobLabel = job.isEmpty() ? (d.pl ? "Wydruk wstrzymany" : "Print paused") : job;
             d.etaShort = eta > 0 ? (eta + "m") : "—";
-            d.meta = (d.pl ? "W. " : "L ") + layer + "/" + totLayers + " · ETA " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM);
+            d.meta = (d.pl ? "W. " : "L ") + d.layer + "/" + d.totLayers + " · ETA " + d.etaShort + (d.endHHMM.isEmpty() ? "" : " → " + d.endHHMM);
         } else if ("FAILED".equals(d.state)) {
             d.stateLabel = d.pl ? "BŁĄD" : "ERROR";
             d.stateColor = Color.parseColor("#FCA5A5");
             d.barProgress = d.pct;
             d.jobLabel = job.isEmpty() ? (d.pl ? "Wydruk zatrzymany" : "Print stopped / failed") : job;
             d.etaShort = "—";
-            d.meta = (d.pl ? "Warstwa " : "Layer ") + layer + "/" + totLayers;
+            d.meta = (d.pl ? "Warstwa " : "Layer ") + d.layer + "/" + d.totLayers;
+            d.nextCcShort = "";
         } else if ("FINISH".equals(d.state)) {
             d.etaShort = "0m";
+            d.nextCcShort = "";
             if (d.bed > coolTargetC) {
                 d.stateLabel = d.pl ? "STUDZENIE" : "COOLING";
                 d.stateColor = Color.parseColor("#38BDF8");
@@ -174,7 +208,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
                 d.jobLabel = job.isEmpty() ? (d.pl ? "Ukończono — studzenie" : "Done — cooling bed") : ("✅ " + job);
                 d.meta = String.format(Locale.US, "❄️ %.0f°C → ≤%.0f°C", d.bed, coolTargetC);
             } else {
-                d.stateLabel = d.pl ? "UKOŃCZONO ✓" : "DONE ✓";
+                d.stateLabel = d.pl ? "GOTOWE ✓" : "DONE ✓";
                 d.stateColor = Color.parseColor("#4ADE80");
                 d.barProgress = 100;
                 d.jobLabel = job.isEmpty() ? (d.pl ? "Gotowa do druku" : "Ready to print") : ("✅ " + job);
@@ -182,6 +216,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
             }
         } else {
             d.etaShort = "—";
+            d.nextCcShort = "";
             d.stateLabel = d.pl ? "GOTOWA" : "READY";
             d.stateColor = Color.parseColor("#4ADE80");
             d.barProgress = 0;
@@ -220,17 +255,23 @@ public class PrinterAppWidget extends AppWidgetProvider {
         JSONArray spoolsArr = store.optJSONArray("spools");
         JSONArray slotsArr = store.optJSONArray("slots");
         List<JSONObject> activeSpools = new ArrayList<>();
+        int lowThresh = st != null ? st.optInt("low_spool_threshold_g", 100) : 100;
+        if (lowThresh <= 0) lowThresh = 100;
+
         if (spoolsArr != null) {
             for (int i = 0; i < spoolsArr.length(); i++) {
                 JSONObject sp = spoolsArr.optJSONObject(i);
                 if (sp != null && !sp.optBoolean("archived", false)) {
                     activeSpools.add(sp);
+                    double lW = sp.optDouble("label_weight", 1000.0);
+                    double uW = sp.optDouble("weight_used", 0.0);
+                    int rG = sp.has("remaining_g")
+                        ? (int) Math.round(sp.optDouble("remaining_g", Math.max(0.0, lW - uW)))
+                        : (int) Math.round(Math.max(0.0, lW - uW));
+                    if (rG <= lowThresh) d.lowSpoolCount++;
                 }
             }
         }
-
-        int lowThresh = st != null ? st.optInt("low_spool_threshold_g", 100) : 100;
-        if (lowThresh <= 0) lowThresh = 100;
 
         boolean hasAnySlotSpool = false;
         if (slotsArr != null && slotsArr.length() > 0) {
@@ -244,7 +285,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
                 }
                 JSONObject sp = spId != 0L ? findSpoolById(activeSpools, spId) : null;
                 if (sp != null) {
-                    String lbl = sl.optString("title", "S" + (i + 1));
+                    String lbl = sl.optString("slot_label", "");
+                    if (lbl.isEmpty()) lbl = sl.optString("title", "A" + (i + 1));
                     d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
                     hasAnySlotSpool = true;
                 } else {
@@ -292,6 +334,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
 
     private static SpoolSlotSnap buildSlotSnap(String label, JSONObject sp, int lowThresh) {
         String mat = !sp.isNull("material") ? sp.optString("material", "PLA") : "PLA";
+        String sub = !sp.isNull("subtype") ? sp.optString("subtype", "") : "";
+        String colNm = !sp.isNull("color_name") ? sp.optString("color_name", "") : "";
         String hex = !sp.isNull("hex") ? sp.optString("hex", "") : "";
         if (hex.isEmpty() || "null".equalsIgnoreCase(hex)) {
             hex = !sp.isNull("color_hex") ? sp.optString("color_hex", "#00AE42") : "#00AE42";
@@ -299,18 +343,23 @@ public class PrinterAppWidget extends AppWidgetProvider {
         if (hex.isEmpty() || "null".equalsIgnoreCase(hex)) {
             hex = "#00AE42";
         }
-        double labelW = sp.optDouble("label_weight", 1000.0);
+        double labelW = Math.max(100.0, sp.optDouble("label_weight", 1000.0));
         double usedW = sp.optDouble("weight_used", 0.0);
         int remG = sp.has("remaining_g")
-            ? (int) Math.round(sp.optDouble("remaining_g", Math.max(0, labelW - usedW)))
+            ? (int) Math.round(sp.optDouble("remaining_g", Math.max(0.0, labelW - usedW)))
             : (int) Math.round(Math.max(0.0, labelW - usedW));
+        int safeRem = Math.max(0, remG);
+        int fillPct = Math.max(0, Math.min(100, (int) Math.round((safeRem / labelW) * 100.0)));
         return new SpoolSlotSnap(
             label,
             mat,
+            sub,
+            colNm,
             hex,
             safeParseColor(hex, Color.parseColor("#00AE42")),
-            Math.max(0, remG),
-            remG <= lowThresh
+            safeRem,
+            fillPct,
+            safeRem <= lowThresh
         );
     }
 
@@ -398,10 +447,13 @@ public class PrinterAppWidget extends AppWidgetProvider {
         PendingIntent openPi = makeOpenAppPendingIntent(context, 10, null);
         PendingIntent refreshPi = makeRefreshPendingIntent(context, 11);
         PendingIntent scanPi = makeOpenAppPendingIntent(context, 12, "spoolpilot://scan");
+        PendingIntent spoolsPi = makeOpenAppPendingIntent(context, 13, "spoolpilot://tab/spools");
 
+        boolean activePrint = "RUNNING".equals(d.state) || "PREPARE".equals(d.state) || "PAUSE".equals(d.state);
+        String pctBig = activePrint ? (d.pct + "%") : ("FINISH".equals(d.state) ? "100%" : "—");
         String temps = String.format(Locale.US, "🔥 %.0f°  🛏️ %.0f°", d.noz, d.bed);
         String activeSpoolTxt = d.activeSpool != null
-            ? (d.activeSpool.material + " " + d.activeSpool.remainingGrams + "g")
+            ? (d.activeSpool.fullSpoolLabel() + " · " + d.activeSpool.remainingGrams + "g")
             : (d.pl ? "Brak szpuli" : "No spool");
 
         int[] dotIds = new int[]{R.id.w_ams_dot1, R.id.w_ams_dot2, R.id.w_ams_dot3, R.id.w_ams_dot4};
@@ -412,6 +464,8 @@ public class PrinterAppWidget extends AppWidgetProvider {
             rv.setTextViewText(R.id.w_state, d.stateLabel);
             rv.setTextColor(R.id.w_state, d.stateColor);
             rv.setTextViewText(R.id.w_job, d.jobLabel);
+            rv.setTextViewText(R.id.w_pct_big, pctBig);
+            rv.setTextColor(R.id.w_pct_big, d.stateColor);
             rv.setProgressBar(R.id.w_progress, 100, d.barProgress, false);
             rv.setTextViewText(R.id.w_meta, d.meta);
             rv.setTextViewText(R.id.w_temps, temps);
@@ -435,6 +489,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
             }
 
             rv.setOnClickPendingIntent(R.id.widget_root, openPi);
+            rv.setOnClickPendingIntent(R.id.w_spools_btn, spoolsPi);
             rv.setOnClickPendingIntent(R.id.w_refresh, refreshPi);
             rv.setOnClickPendingIntent(R.id.w_scan_btn, scanPi);
             mgr.updateAppWidget(id, rv);

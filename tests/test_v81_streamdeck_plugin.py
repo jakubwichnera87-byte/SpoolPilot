@@ -113,7 +113,7 @@ async def test_backend_streamdeck_status_and_ai_guard_inspect_endpoint():
 
         main_mod.DEFAULT_BAMBUDDY_DATA_DIR = Path(tmp_data) / "_no_bambuddy"
         await db_mod.init_db()
-        assert main_mod.app.version == "8.3.31"
+        assert main_mod.app.version == "8.3.32"
 
         conn = await db_mod.get_db()
         try:
@@ -177,7 +177,7 @@ async def test_backend_streamdeck_status_and_ai_guard_inspect_endpoint():
             assert r_stat.status_code == 200
             st = r_stat.json()
             assert st["ok"] is True
-            assert st["version"] == "8.3.31"
+            assert st["version"] == "8.3.32"
             assert st["printer"]["progress_pct"] == 67
             assert st["printer"]["chamber_light"] is True
             assert st["active_spool"]["spool"]["material"] == "PETG"
