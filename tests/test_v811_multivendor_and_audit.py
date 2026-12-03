@@ -465,7 +465,7 @@ async def test_ai_guard_off_persistence_and_gemini_key_tester(tmp_path: Path, mo
         r_ok = await client.post("/api/ai-guard/test-key", json={})
         assert r_ok.status_code == 200
         assert r_ok.json()["ok"] is True
-        assert "gemini-3-flash-preview" in r_ok.json()["message"]
+        assert "gemini-3.5-flash-lite" in r_ok.json()["message"]
 
         mode_box["code"] = 401
         r_bad = await client.post("/api/ai-guard/test-key", json={"api_key": "AIzaBadKey"})
@@ -889,7 +889,7 @@ async def test_exhaustive_openapi_get_routes_and_crud_lifecycles(tmp_path: Path,
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8090") as client:
         schema = (await client.get("/openapi.json")).json()
         assert schema["info"]["title"] == "SpoolPilot"
-        assert schema["info"]["version"] == "8.3.42"
+        assert schema["info"]["version"] == "8.3.43"
 
         checked_routes: list[str] = []
         for path, methods in schema["paths"].items():

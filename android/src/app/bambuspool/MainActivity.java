@@ -224,9 +224,19 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         return false;
     }
 
+    private final java.util.List<String> pendingJsCalls = new java.util.ArrayList<String>();
+    private final Object pendingJsLock = new Object();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            String savedCam = savedInstanceState.getString("pendingCameraCaptureUri", null);
+            if (savedCam != null && !savedCam.isEmpty()) {
+                try { pendingCameraCaptureUri = Uri.parse(savedCam); } catch (Exception ignored) {}
+            }
+            pendingSafWriteFileName = savedInstanceState.getString("pendingSafWriteFileName", null);
+        }
         Window w = getWindow();
         if (w != null) {
             w.setStatusBarColor(Color.parseColor("#0A0E13"));
@@ -254,6 +264,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
+                flushPendingJsCalls();
                 flushPendingDeepLinks();
             }
 
@@ -467,8 +478,21 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingCameraCaptureUri != null) {
+            outState.putString("pendingCameraCaptureUri", pendingCameraCaptureUri.toString());
+        }
+        if (pendingSafWriteFileName != null) {
+            outState.putString("pendingSafWriteFileName", pendingSafWriteFileName);
+        }
+    }
+
+    @Override
     protected void onStop() {
-        PrintProgressService.clearUiListener(this, true);
+        if (!launchingChildActivity) {
+            PrintProgressService.clearUiListener(this, true);
+        }
         super.onStop();
     }
 
@@ -531,6 +555,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        launchingChildActivity = false;
         if (requestCode == REQ_SAF_CREATE_DOC) {
             final String content = pendingSafWriteContent;
             final String fname = pendingSafWriteFileName;
@@ -1544,12 +1569,43 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         } catch (Exception ignored) {}
     }
 
-    private void sendToJs(final String fnCall) {
+    private void flushPendingJsCalls() {
+        final java.util.List<String> batch;
+        synchronized (pendingJsLock) {
+            if (pendingJsCalls.isEmpty()) return;
+            batch = new java.util.ArrayList<String>(pendingJsCalls);
+            pendingJsCalls.clear();
+        }
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (webView != null) {
+                if (webView == null || !pageLoaded) return;
+                for (String call : batch) {
+                    try { webView.evaluateJavascript(call, null); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    private void sendToJs(final String fnCall) {
+        if (fnCall == null || fnCall.isEmpty()) return;
+        if (!pageLoaded || webView == null) {
+            synchronized (pendingJsLock) {
+                if (pendingJsCalls.size() >= 32) pendingJsCalls.remove(0);
+                pendingJsCalls.add(fnCall);
+            }
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView != null && pageLoaded) {
                     webView.evaluateJavascript(fnCall, null);
+                } else {
+                    synchronized (pendingJsLock) {
+                        if (pendingJsCalls.size() >= 32) pendingJsCalls.remove(0);
+                        pendingJsCalls.add(fnCall);
+                    }
                 }
             }
         });
@@ -1586,7 +1642,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.42";
+            return "8.3.43";
         }
 
         @JavascriptInterface
@@ -1836,7 +1892,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         if (isLocalOrVpn) {
                             try {
                                 JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
-                                String pairTok = stJson.optString("pc_pair_token", "").trim();
+                                String pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
                                 if (!pairTok.isEmpty()) {
                                     conn.setRequestProperty("Authorization", "Bearer " + pairTok);
                                 }

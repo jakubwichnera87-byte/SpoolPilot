@@ -41,10 +41,81 @@ logger = logging.getLogger(__name__)
 
 
 GEMINI_VISION_MODELS = (
-    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
 )
+
+_DISCOVERED_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_LAST_WORKING_MODEL: str | None = None
+
+
+def _rank_gemini_model_id(mid: str) -> tuple[int, tuple[int, ...], int]:
+    """Rank active Gemini vision models: prefer newest Flash-Lite / Flash GA, avoid preview/pro/legacy."""
+    low = mid.lower()
+    nums = tuple(int(x) for x in re.findall(r"\d+", low)[:3]) or (0,)
+    is_flash = "flash" in low
+    is_lite = "lite" in low
+    is_preview = "preview" in low or "exp" in low
+    tier = 3 if (is_flash and is_lite and not is_preview) else (2 if (is_flash and not is_preview) else (1 if is_flash else 0))
+    return (tier, nums, 0 if not is_preview else -1)
+
+
+async def discover_gemini_vision_models(client: httpx.AsyncClient, api_key: str) -> list[str]:
+    """Query Google AI Studio /v1beta/models (cached 1h) to auto-discover live vision-capable Gemini Flash models."""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return list(GEMINI_VISION_MODELS)
+    cache_key = clean_key[-8:]
+    now_m = time.monotonic()
+    cached = _DISCOVERED_MODELS_CACHE.get(cache_key)
+    if cached and (now_m - cached[0]) < 3600.0 and cached[1]:
+        return list(cached[1])
+    discovered: list[str] = []
+    try:
+        resp = await client.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            params={"key": clean_key, "pageSize": "100"},
+            timeout=10.0,
+        )
+        if resp.status_code == 200:
+            for item in (resp.json().get("models") or []):
+                methods = item.get("supportedGenerationMethods") or []
+                if "generateContent" not in methods:
+                    continue
+                raw_name = str(item.get("name") or "").strip()
+                mid = raw_name.split("/")[-1] if "/" in raw_name else raw_name
+                low = mid.lower()
+                if not low.startswith("gemini-"):
+                    continue
+                if any(bad in low for bad in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "computer-use", "gemini-1.", "gemini-2.0", "gemini-2.5-flash-preview", "gemini-2.5-pro", "gemini-3.7-flash")):
+                    continue
+                if low == "gemini-2.5-flash":
+                    continue
+                discovered.append(mid)
+            discovered.sort(key=_rank_gemini_model_id, reverse=True)
+            if discovered:
+                _DISCOVERED_MODELS_CACHE[cache_key] = (now_m, discovered[:12])
+    except Exception as exc:
+        logger.debug("Gemini dynamic model discovery failed: %s", exc)
+    return discovered[:12]
+
+
+def get_ordered_gemini_models(extra: list[str] | None = None) -> list[str]:
+    out: list[str] = []
+    if _LAST_WORKING_MODEL:
+        out.append(_LAST_WORKING_MODEL)
+    for m in GEMINI_VISION_MODELS:
+        if m not in out:
+            out.append(m)
+    for m in extra or []:
+        if m and m not in out:
+            out.append(m)
+    return out
+
 
 LANG_NAMES = {
     "en": "English",
@@ -137,6 +208,7 @@ class AICameraGuard:
         return self.last_result
 
     async def test_gemini_api_key(self, api_key: str) -> dict[str, Any]:
+        global _LAST_WORKING_MODEL
         clean_key = (api_key or "").strip()
         if not clean_key:
             return {
@@ -150,34 +222,43 @@ class AICameraGuard:
         }
         last_status = 0
         last_err = "Could not reach Google Gemini API."
+        tried: set[str] = set()
         async with httpx.AsyncClient(timeout=12.0) as client:
-            for model_name in GEMINI_VISION_MODELS[:2]:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
-                try:
-                    resp = await client.post(url, json=payload)
-                    last_status = resp.status_code
-                    if resp.status_code == 200:
-                        return {
-                            "ok": True,
-                            "model": model_name,
-                            "status_code": 200,
-                            "message": f"✅ Connected ({model_name})",
-                        }
-                    err_msg = ""
+            candidates = get_ordered_gemini_models()
+            for phase in range(2):
+                for model_name in candidates:
+                    if model_name in tried:
+                        continue
+                    tried.add(model_name)
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
                     try:
-                        err_msg = str(resp.json().get("error", {}).get("message", "") or "").strip()[:180]
-                    except Exception:
-                        err_msg = resp.text[:180].strip()
-                    last_err = f"HTTP {resp.status_code} ({model_name}): {err_msg or 'Request rejected'}"
-                    if resp.status_code in (400, 401, 403, 429):
-                        return {
-                            "ok": False,
-                            "model": model_name,
-                            "status_code": resp.status_code,
-                            "error": last_err,
-                        }
-                except Exception as exc:
-                    last_err = f"{model_name}: {exc}"
+                        resp = await client.post(url, json=payload)
+                        last_status = resp.status_code
+                        if resp.status_code == 200:
+                            _LAST_WORKING_MODEL = model_name
+                            return {
+                                "ok": True,
+                                "model": model_name,
+                                "status_code": 200,
+                                "message": f"✅ Connected ({model_name})",
+                            }
+                        err_msg = ""
+                        try:
+                            err_msg = str(resp.json().get("error", {}).get("message", "") or "").strip()[:180]
+                        except Exception:
+                            err_msg = resp.text[:180].strip()
+                        last_err = f"HTTP {resp.status_code} ({model_name}): {err_msg or 'Request rejected'}"
+                        if resp.status_code in (400, 401, 403, 429):
+                            return {
+                                "ok": False,
+                                "model": model_name,
+                                "status_code": resp.status_code,
+                                "error": last_err,
+                            }
+                    except Exception as exc:
+                        last_err = f"{model_name}: {exc}"
+                if phase == 0:
+                    candidates = await discover_gemini_vision_models(client, clean_key)
         return {"ok": False, "status_code": last_status or 502, "error": last_err}
 
     def reset_session(self) -> None:
@@ -371,76 +452,90 @@ class AICameraGuard:
             "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}],
             "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
         }
+        global _LAST_WORKING_MODEL
         last_err = None
         clean_key = api_key.strip()
+        tried: set[str] = set()
+        auth_failed = False
         async with httpx.AsyncClient(timeout=20.0) as client:
-            for model_name in GEMINI_VISION_MODELS:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
-                try:
-                    resp = await client.post(url, json=payload)
-                    if resp.status_code != 200:
-                        msg = ""
-                        try:
-                            msg = resp.json().get("error", {}).get("message", "")[:140]
-                        except Exception:
-                            msg = resp.text[:140]
-                        last_err = f"HTTP {resp.status_code} ({model_name}): {msg}"
-                        logger.warning("Gemini Vision %s failed: %s", model_name, last_err)
-                        if resp.status_code in (401, 403):
-                            break
+            candidates = get_ordered_gemini_models()
+            for phase in range(2):
+                if auth_failed:
+                    break
+                for model_name in candidates:
+                    if model_name in tried:
                         continue
-                    data = resp.json()
-                    cands = data.get("candidates") or []
-                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                    non_thought_texts = [
-                        str(p.get("text") or "")
-                        for p in parts
-                        if isinstance(p, dict) and not p.get("thought") and p.get("text")
-                    ]
-                    if not non_thought_texts:
+                    tried.add(model_name)
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
+                    try:
+                        resp = await client.post(url, json=payload)
+                        if resp.status_code != 200:
+                            msg = ""
+                            try:
+                                msg = resp.json().get("error", {}).get("message", "")[:140]
+                            except Exception:
+                                msg = resp.text[:140]
+                            last_err = f"HTTP {resp.status_code} ({model_name}): {msg}"
+                            logger.warning("Gemini Vision %s failed: %s", model_name, last_err)
+                            if resp.status_code in (401, 403):
+                                auth_failed = True
+                                break
+                            continue
+                        data = resp.json()
+                        cands = data.get("candidates") or []
+                        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
                         non_thought_texts = [
                             str(p.get("text") or "")
                             for p in parts
-                            if isinstance(p, dict) and p.get("text")
+                            if isinstance(p, dict) and not p.get("thought") and p.get("text")
                         ]
-                    text = "".join(non_thought_texts).strip()
-                    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-                    text = re.sub(r"\s*```$", "", text).strip()
-                    parsed = json.loads(text)
-                    self._last_gemini_error = None
-                    spag = float(parsed.get("spaghetti_score") or 0.0)
-                    blob = float(parsed.get("blob_score") or 0.0)
-                    raw_status = str(parsed.get("status") or "ok").lower()
-                    raw_anom = parsed.get("anomaly_score")
-                    # Always store FAILURE/ANOMALY score (0-100) in confidence, never "98% confident it's OK"!
-                    if raw_anom is not None:
-                        anom_score = float(raw_anom)
-                    elif raw_status == "ok":
-                        anom_score = max(spag, blob)
-                    else:
-                        anom_score = max(spag, blob, float(parsed.get("confidence") or 0.0))
-                    default_done = (
-                        "Analiza Gemini Vision zakończona."
-                        if norm_lang == "pl"
-                        else "Gemini Vision inspection complete."
-                    )
-                    summary_txt = str(parsed.get("summary") or parsed.get("summary_pl") or default_done)
-                    return {
-                        "dark_frame": False,
-                        "status": raw_status if raw_status in ("ok", "warning", "alert") else "ok",
-                        "engine": f"gemini_vision ({model_name})",
-                        "spaghetti_score": spag,
-                        "blob_score": blob,
-                        "diagonal_chaos_pct": 0.0,
-                        "anomaly_score": round(min(100.0, max(0.0, anom_score)), 1),
-                        "confidence": round(min(100.0, max(0.0, anom_score)), 1),
-                        "summary": summary_txt,
-                        "summary_pl": summary_txt,
-                    }
-                except Exception as exc:
-                    last_err = f"{model_name}: {exc}"
-                    logger.warning("Gemini Vision %s error: %s", model_name, exc)
-                    continue
+                        if not non_thought_texts:
+                            non_thought_texts = [
+                                str(p.get("text") or "")
+                                for p in parts
+                                if isinstance(p, dict) and p.get("text")
+                            ]
+                        text = "".join(non_thought_texts).strip()
+                        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+                        text = re.sub(r"\s*```$", "", text).strip()
+                        parsed = json.loads(text)
+                        _LAST_WORKING_MODEL = model_name
+                        self._last_gemini_error = None
+                        spag = float(parsed.get("spaghetti_score") or 0.0)
+                        blob = float(parsed.get("blob_score") or 0.0)
+                        raw_status = str(parsed.get("status") or "ok").lower()
+                        raw_anom = parsed.get("anomaly_score")
+                        # Always store FAILURE/ANOMALY score (0-100) in confidence, never "98% confident it's OK"!
+                        if raw_anom is not None:
+                            anom_score = float(raw_anom)
+                        elif raw_status == "ok":
+                            anom_score = max(spag, blob)
+                        else:
+                            anom_score = max(spag, blob, float(parsed.get("confidence") or 0.0))
+                        default_done = (
+                            "Analiza Gemini Vision zakończona."
+                            if norm_lang == "pl"
+                            else "Gemini Vision inspection complete."
+                        )
+                        summary_txt = str(parsed.get("summary") or parsed.get("summary_pl") or default_done)
+                        return {
+                            "dark_frame": False,
+                            "status": raw_status if raw_status in ("ok", "warning", "alert") else "ok",
+                            "engine": f"gemini_vision ({model_name})",
+                            "spaghetti_score": spag,
+                            "blob_score": blob,
+                            "diagonal_chaos_pct": 0.0,
+                            "anomaly_score": round(min(100.0, max(0.0, anom_score)), 1),
+                            "confidence": round(min(100.0, max(0.0, anom_score)), 1),
+                            "summary": summary_txt,
+                            "summary_pl": summary_txt,
+                        }
+                    except Exception as exc:
+                        last_err = f"{model_name}: {exc}"
+                        logger.warning("Gemini Vision %s error: %s", model_name, exc)
+                        continue
+                if phase == 0 and not auth_failed:
+                    candidates = await discover_gemini_vision_models(client, clean_key)
         self._last_gemini_error = last_err or "Gemini Vision unavailable"
         return None
 
@@ -586,11 +681,16 @@ class AICameraGuard:
             if gem_res is not None:
                 result = gem_res
             elif self._last_gemini_error:
-                fb_note = (
-                    f"[Gemini API błąd — fallback CV v2: {self._last_gemini_error[:90]}]"
-                    if is_pl
-                    else f"[Gemini API fallback to CV v2: {self._last_gemini_error[:90]}]"
-                )
+                err_low = str(self._last_gemini_error).lower()
+                if "429" in err_low or "quota" in err_low or "rate" in err_low:
+                    short_reason = "limit API" if is_pl else "API rate limit"
+                elif "401" in err_low or "403" in err_low or "api key" in err_low:
+                    short_reason = "błędny klucz API" if is_pl else "invalid API key"
+                elif "404" in err_low or "no longer available" in err_low:
+                    short_reason = "model niedostępny" if is_pl else "model unavailable"
+                else:
+                    short_reason = "offline"
+                fb_note = f"(CV v2 • Gemini: {short_reason})"
                 result["summary_pl"] = f"{result['summary_pl']} {fb_note}"
                 result["summary"] = result["summary_pl"]
         else:

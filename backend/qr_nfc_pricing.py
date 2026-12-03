@@ -208,9 +208,12 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
         fmt_badge = ("♻️ Refill" if is_refill else ("🧵 Szpula" if is_pl else "🧵 Spool"))
         noz_t = sp.get("nozzle_temp")
         bed_t = sp.get("bed_temp")
-        temp_line = ""
-        if noz_t or bed_t:
-            temp_line = f" • 🌡️ {int(noz_t or 220)}°/{int(bed_t or 60)}°C"
+        temp_parts: list[str] = []
+        if noz_t is not None and str(noz_t).strip() != "":
+            temp_parts.append(f"{int(round(float(noz_t)))}°C")
+        if bed_t is not None and str(bed_t).strip() != "":
+            temp_parts.append(f"{int(round(float(bed_t)))}°C")
+        temp_line = f" • 🌡️ {'/'.join(temp_parts)}" if temp_parts else ""
         tare_lbl = "Tara" if is_pl else "Tare"
         dry_lbl = "Suszenie" if is_pl else "Dry"
 

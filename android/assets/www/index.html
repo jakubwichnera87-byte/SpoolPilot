@@ -12,40 +12,40 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body { max-width: 100%; overflow-x: hidden; }
-    body { font-family: -apple-system, Roboto, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 11px 11px calc(92px + env(safe-area-inset-bottom, 0px)); font-variant-numeric: tabular-nums; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 6px; flex-wrap: wrap; }
-    .title { font-weight: 800; font-size: 0.98rem; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
-    .badge { font-size: 0.64rem; padding: 3px 7px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.18); color: #4ade80; display: inline-flex; align-items: center; gap: 3px; max-width: 100%; }
-    .badge.warn { background: rgba(245,158,11,0.2); color: #fcd34d; }
-    .badge.off { background: rgba(239,68,68,0.2); color: #fca5a5; }
-    .badge.info { background: rgba(56,189,248,0.2); color: #7dd3fc; }
-    .badge.purp { background: rgba(148,163,184,0.18); color: #cbd5e1; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
-    .muted { color: var(--muted); font-size: 0.75rem; line-height: 1.38; }
+    body { font-family: -apple-system, Roboto, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 12px 12px calc(94px + env(safe-area-inset-bottom, 0px)); font-variant-numeric: tabular-nums; line-height: 1.42; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 6px; flex-wrap: wrap; }
+    .title { font-weight: 800; font-size: 1.02rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; letter-spacing: -0.01em; }
+    .badge { font-size: 0.66rem; padding: 3px 8px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.16); color: #4ade80; display: inline-flex; align-items: center; gap: 3px; max-width: 100%; }
+    .badge.warn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .badge.off { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .badge.info { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+    .badge.purp { background: rgba(148,163,184,0.16); color: #cbd5e1; }
+    .card { background: var(--card); border: 1px solid rgba(148,163,184,0.15); border-radius: 15px; padding: 14px 13px; margin-bottom: 12px; }
+    .muted { color: var(--muted); font-size: 0.76rem; line-height: 1.46; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-    .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-    .kpi { background: var(--elev); border-radius: 11px; padding: 9px 10px; min-width: 0; }
-    .kpi-v { font-size: 1.06rem; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .bar { height: 8px; background: #090d12; border-radius: 99px; overflow: hidden; margin: 7px 0; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+    .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+    .kpi { background: var(--elev); border: 1px solid rgba(148,163,184,0.09); border-radius: 12px; padding: 10px 11px; min-width: 0; }
+    .kpi-v { font-size: 1.08rem; font-weight: 800; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar { height: 8px; background: #090d12; border-radius: 99px; overflow: hidden; margin: 8px 0; }
     .bar > div { height: 100%; background: var(--accent); transition: width .3s; }
     .bar.cool > div { background: var(--cloud); }
     .btn {
-      border: 1px solid var(--border); background: var(--elev); color: var(--text);
-      min-height: 38px; padding: 8px 11px; border-radius: 10px; font-weight: 700; font-size: 0.76rem;
+      border: 1px solid rgba(148,163,184,0.2); background: var(--elev); color: var(--text);
+      min-height: 38px; padding: 8px 12px; border-radius: 11px; font-weight: 700; font-size: 0.77rem;
       cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-      line-height: 1.15; text-align: center;
+      line-height: 1.18; text-align: center;
     }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { opacity: 0.45; pointer-events: none; }
-    .btn-sm { min-height: 36px; padding: 6px 9px; font-size: 0.73rem; }
-    .btn-lg { min-height: 42px; padding: 10px 14px; font-size: 0.81rem; }
+    .btn-sm { min-height: 36px; padding: 6px 10px; font-size: 0.74rem; }
+    .btn-lg { min-height: 44px; padding: 10px 14px; font-size: 0.82rem; }
     .btn-p { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .btn-c { background: rgba(56,189,248,0.14); border-color: rgba(56,189,248,0.45); color: #bae6fd; }
-    .btn-w { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.45); color: #fde68a; }
-    .btn-d { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.45); color: #fecaca; }
-    .spool { display: flex; gap: 10px; align-items: center; padding: 10px; background: var(--elev); border-radius: 12px; margin-bottom: 7px; }
+    .btn-c { background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.38); color: #bae6fd; }
+    .btn-w { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.38); color: #fde68a; }
+    .btn-d { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.38); color: #fecaca; }
+    .spool { display: flex; gap: 11px; align-items: center; padding: 11px; background: var(--elev); border: 1px solid rgba(148,163,184,0.08); border-radius: 13px; margin-bottom: 8px; }
     .ring { width: 35px; height: 35px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,0.28); flex-shrink: 0; }
     .bnav { position: fixed; bottom: 0; left: 0; right: 0; background: #0d131c; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); padding: 4px 4px max(8px, env(safe-area-inset-bottom)); z-index: 50; }
     .bnav button { background: none; border: none; color: var(--muted); font-size: 0.65rem; font-weight: 700; min-height: 52px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; transition: background .15s, color .15s; }
@@ -1911,7 +1911,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.42",
+      getAppVersion: () => "8.3.43",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3903,6 +3903,7 @@
         dry_days_petg_abs: prevSt.dry_days_petg_abs ?? 7,
         low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 150,
         low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 150,
+        extra_reusable_spools: prevSt.extra_reusable_spools ?? "0",
         energy_night_rate_kwh: prevSt.energy_night_rate_kwh ?? prevSt.night_energy_cost_per_kwh ?? 0.72,
         night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.72,
         auto_daily_backup: prevSt.auto_daily_backup ?? true,
@@ -5606,7 +5607,7 @@
     let mobCsGroup = "all";
     let mobDiagSymptom = "stringing";
     let mobDiagMat = "PLA";
-    const MOB_STUDIO_MATERIAL_COMPARE = {"PLA Basic":{"hdt":"55°C","uv":"Low","tough":"★★★☆☆","ease":"★★★★★","ams":"✅ Yes","dry":"50°C / 6h","cost":"65–95 PLN/kg"},"PLA Matte":{"hdt":"55°C","uv":"Low","tough":"★★★☆☆","ease":"★★★★★","ams":"✅ Yes","dry":"50°C / 6h","cost":"75–105 PLN/kg"},"PETG HF":{"hdt":"72°C","uv":"Good","tough":"★★★★☆","ease":"★★★★☆","ams":"✅ Yes","dry":"65°C / 8h","cost":"75–110 PLN/kg"},"ABS":{"hdt":"95°C","uv":"Low","tough":"★★★★☆","ease":"★★★☆☆","ams":"✅ Yes (Encl.)","dry":"80°C / 8h","cost":"80–115 PLN/kg"},"ASA":{"hdt":"100°C","uv":"★★★★★","tough":"★★★★☆","ease":"★★★☆☆","ams":"✅ Yes (Encl.)","dry":"80°C / 8h","cost":"95–135 PLN/kg"},"TPU 95A":{"hdt":"60°C","uv":"Good","tough":"★★★★★","ease":"★★★☆☆","ams":"⚠️ External","dry":"55°C / 8h","cost":"110–150 PLN/kg"},"PLA-CF":{"hdt":"58°C","uv":"Med","tough":"★★★★☆","ease":"★★★★☆","ams":"✅ Hardened","dry":"55°C / 8h","cost":"130–170 PLN/kg"},"PA6-CF":{"hdt":"180°C","uv":"Good","tough":"★★★★★","ease":"★★☆☆☆","ams":"⚠️ Drybox+Hard.","dry":"85°C / 12h","cost":"220–320 PLN/kg"}};
+    const MOB_STUDIO_MATERIAL_COMPARE = {"PLA Basic":{"hdt":"55°C","uv":"Low","tough":"★★★☆☆","ease":"★★★★★","ams":"✅ Yes","dry":"50°C / 6h","cost":"$16–24 / 65–95 PLN"},"PLA Matte":{"hdt":"55°C","uv":"Low","tough":"★★★☆☆","ease":"★★★★★","ams":"✅ Yes","dry":"50°C / 6h","cost":"$19–26 / 75–105 PLN"},"PETG HF":{"hdt":"72°C","uv":"Good","tough":"★★★★☆","ease":"★★★★☆","ams":"✅ Yes","dry":"65°C / 8h","cost":"$19–28 / 75–110 PLN"},"ABS":{"hdt":"95°C","uv":"Low","tough":"★★★★☆","ease":"★★★☆☆","ams":"✅ Yes (Encl.)","dry":"80°C / 8h","cost":"$20–29 / 80–115 PLN"},"ASA":{"hdt":"100°C","uv":"★★★★★","tough":"★★★★☆","ease":"★★★☆☆","ams":"✅ Yes (Encl.)","dry":"80°C / 8h","cost":"$24–34 / 95–135 PLN"},"TPU 95A":{"hdt":"60°C","uv":"Good","tough":"★★★★★","ease":"★★★☆☆","ams":"⚠️ External","dry":"55°C / 8h","cost":"$28–38 / 110–150 PLN"},"PLA-CF":{"hdt":"58°C","uv":"Med","tough":"★★★★☆","ease":"★★★★☆","ams":"✅ Hardened","dry":"55°C / 8h","cost":"$32–42 / 130–170 PLN"},"PA6-CF":{"hdt":"180°C","uv":"Good","tough":"★★★★★","ease":"★★☆☆☆","ams":"⚠️ Drybox+Hard.","dry":"85°C / 12h","cost":"$55–80 / 220–320 PLN"}};
     const MOB_PRINT_DOCTOR_PL = [{"id":"stringing","icon":"🕸️","label":"Nitkowanie (Stringing)","guideId":"drying_storage","base":["Wysusz szpulę przed drukiem (wilgoć gotuje się w dyszy i wypycha nitki!).","Obniż temperaturę dyszy o -5°C do -10°C i sprawdź Retraction Length (0.8 mm direct drive).","Włącz 'Avoid crossing walls' oraz 'Z-hop = Auto/Spiral 0.4 mm' w zakładce Quality/Others."],"byMat":{"PLA":"PLA: 205–215°C • Susz 50°C / 6h • Retract 0.8 mm.","PETG":"PETG: ZAWSZE susz 65°C / 8h • 235–245°C • Retract 0.8–1.0 mm, Wipe ON.","ABS":"ABS/ASA: Susz 80°C / 8h • 250–260°C • Retract 0.8 mm.","TPU":"TPU: OBOWIĄZKOWO susz 55°C / 8h • 220–228°C • Avoid Crossing Walls ON + Retract 0.5 mm.","CF":"PA/CF: Susz 80–90°C / 10h i drukuj z aktywnego dryboxa!"}},{"id":"warping","icon":"🍌","label":"Odklejone rogi (Warping)","guideId":"adhesion","base":["Umyj płytę PEI ciepłą wodą z płynem do naczyń (IPA tylko rozmazuje tłuszcz z palców!).","Dodaj Outer Brim 5–8 mm (Brim-object gap 0.1 mm) lub Mouse Ears na ostrych narożnikach.","Wyłącz Aux Fan (0%) i chłodzenie na pierwszych 3 warstwach ('No cooling for first 3 layers')."],"byMat":{"PLA":"PLA: Stół 60–65°C (Textured PEI) • Aux Fan 0% • Zamknij okno/przeciągi.","PETG":"PETG: Stół 75–80°C • Wentylator 0% przez 3 warstwy, potem max 40%.","ABS":"ABS/ASA: Stół 100°C + wygrzej komorę 15 min (50–60°C) • Drzwi ZAMKNIĘTE • Brim 8 mm.","TPU":"TPU: Stół 40–45°C • Wolna 1. warstwa 25 mm/s (bez brima).","CF":"PA-CF: Stół 100°C + klej w sztyfcie + komora 60°C + Brim 10 mm!"}},{"id":"layershift","icon":"📉","label":"Przesunięcie warstw","guideId":"infill","base":["ZMIEŃ wypełnienie z Grid na Gyroid lub Cross Hatch (Grid uderza dyszą w skrzyżowania!).","Włącz 'Reduce infill retraction = OFF' + 'Z-Hop 0.4 mm' oraz sprawdź naciąg pasków XY.","Upewnij się, że kabel stołu/PTFE ani podwinięty nawis nie blokują ruchu głowicy."],"byMat":{"PLA":"PLA: Zwolnij Travel do 400 mm/s i zwiększ chłodzenie nawisów, żeby rogi się nie podwijały.","PETG":"PETG: Oczyść dyszę z klusków (bloby twardnieją i wybijają krok silnika!).","ABS":"ABS/ASA: Jeśli róg się podwinął w górę, głowica w niego uderzy — najpierw usuń warping.","TPU":"TPU: Sprawdź opór szpuli i zmniejsz Travel Accel do 4000 mm/s².","CF":"CF: Obniż przyspieszenie ścian do 5000 mm/s² przy ciężkich częściach."}},{"id":"pillowing","icon":"🕳️","label":"Dziury na górze (Pillowing)","guideId":"walls","base":["Zwiększ Top Shell Layers do minimum 5 (lub Top Shell Thickness ≥ 1.0 mm).","Podnieś Infill z 5–10% do 15–20% (Gyroid / Adaptive Cubic) pod płaskimi dachami.","Zwiększ chłodzenie (Part Fan) na mostach nad wypełnieniem, żeby nitki nie zapadały się w dół."],"byMat":{"PLA":"PLA: 5–6 warstw góry przy 0.16–0.20 mm • Part Fan 100%.","PETG":"PETG: 5 warstw góry • Bridge Fan 70% • Flow Ratio sprawdź kalibracją.","ABS":"ABS/ASA: 6 warstw góry + 20% Gyroid (niższy nawiew wymaga więcej warstw przykrycia).","TPU":"TPU: 6 warstw góry • 20% Gyroid • Wolny Top Surface 40 mm/s.","CF":"CF: 5 warstw góry • Top Surface Width 0.40 mm dla gładkiego dachu."}},{"id":"overhangs","icon":"🌊","label":"Brzydkie nawisy / Mosty","guideId":"overhangs_bridges","base":["Włącz 'Slow down for overhangs' (50% → 25 mm/s, 75% → 15 mm/s) i wyłącz 'Thick bridges'.","Zmień Wall Order na 'Inner/Outer' i zmniejsz wysokość warstwy (0.12–0.16 mm) na strefie nawisu.","Ustaw Bridge Flow 0.88–0.92 oraz max nawiew (Part Fan 100% PLA / 70% PETG) na mostach."],"byMat":{"PLA":"PLA: Obniż dyszę do 210°C + Part Fan 100% + otwórz drzwi/pokrywę w P1S/X1C!","PETG":"PETG: 235–240°C • Overhang Fan 75% • Bridge Speed 25 mm/s.","ABS":"ABS/ASA: Włącz krótkie podbicie wentylatora (Overhang Fan 40–50%) tylko na mostach!","TPU":"TPU: Unikaj nawisów >45° lub użyj Tree Supports z Top Z-dist 0.24 mm.","CF":"CF: Włókna węglowe świetnie trzymają nawisy — wystarczy 0.16 mm + 30 mm/s."}},{"id":"blobs","icon":"🫧","label":"Bąble, pryszcze i strzelanie","guideId":"drying_storage","base":["Słyszysz ciche strzelanie z dyszy? Filament jest MOKRY — wysusz go w suszarce przed drukiem!","Sprawdź czy to nie Random Seam (zmień na Aligned) lub Power-Loss Recovery na wolnej karcie SD.","Zrób kalibrację Flow Ratio (za duży Flow = nadmiar plastiku wyciska się w krosty)."],"byMat":{"PLA":"PLA: Susz 50°C / 6h • Flow 0.96–0.98 • Wyłącz Random Seam.","PETG":"PETG: #1 przyczyna pryszczy to wilgoć — susz 65°C / 8h + zmniejsz Flow o -2%.","ABS":"ABS/ASA: Susz 80°C / 8h • Sprawdź K-Factor (Pressure Advance).","TPU":"TPU: Mokre TPU tworzy pianę i pryszcze po 1 dniu na powietrzu — susz 55°C / 8h!","CF":"PA/CF: ZAWSZE drukuj z zamkniętego dryboxa po suszeniu 85°C / 10h."}},{"id":"delamination","icon":"📏","label":"Pękanie / Rozwarstwianie","guideId":"cooling_chambers","base":["Podnieś temperaturę dyszy o +10°C (za zimny plastik nie zgrzewa się z dolną warstwą!).","Zmniejsz chłodzenie (Part Fan / Aux Fan) — zbyt silny nawiew zamraża warstwę przed zgrzaniem.","Sprawdź Max Volumetric Speed — przy zbyt szybkim druku hotend nie nadąża topić rdzenia nitki."],"byMat":{"PLA":"PLA/Silk: 220–225°C (Silk wymaga wyższej temp i max 60 mm/s na ścianie!).","PETG":"PETG: 250–255°C • Part Fan max 30–40% (100% fan czyni PETG kruchym jak szkło!).","ABS":"ABS/ASA: Komora min 50°C • Part Fan 10–20% • Zero przeciągów!","TPU":"TPU: 228–235°C • Part Fan 30–50% • Max Vol Speed 3 mm³/s.","CF":"PA-CF: 280–295°C • Part Fan 0–15% • Wyżarzanie 90°C/6h wzmacnia spoiny!"}},{"id":"elephant","icon":"🐘","label":"Stopa słonia (Elephant Foot)","guideId":"tolerances","base":["Ustaw 'Elephant foot compensation' na 0.15–0.20 mm (zakładka Quality).","Obniż temperaturę stołu o -5°C po 1. warstwie i dodaj w CAD fazkę Chamfer 0.5–1.0 mm na spodzie.","Sprawdź 1st Layer Flow Ratio (obniż na 0.95 jeśli spód wyraźnie wylewa się na boki)."],"byMat":{"PLA":"PLA: Comp 0.15 mm • Stół 55–60°C (nie 70°C — PLA mięknie przy 60°C!).","PETG":"PETG: Comp 0.18 mm • Stół 75°C.","ABS":"ABS/ASA: Comp 0.20 mm • Stół 100°C (nie wyżej niż trzeba).","TPU":"TPU: Comp 0.15 mm • Stół 40°C.","CF":"CF: Comp 0.15 mm • Zawsze fazuj dolną krawędź w CAD."}},{"id":"ringing","icon":"🦓","label":"Prążki VFA / Ghosting","guideId":"noise_vibration","base":["Uruchom ponownie kalibrację rezonansów (Input Shaping / Vibration Compensation) i sprawdź paski XY.","Postaw drukarkę na ciężkiej płycie betonowej 40×40 cm + piance zamiast na chybotliwym biurku.","Puść test VFA w OrcaSlicer — na CoreXY prędkość 150–180 mm/s daje często MNIEJ prążków niż 80 mm/s!"],"byMat":{"PLA":"PLA: Przełącz na PLA Matte (ukrywa 80% VFA) lub ustaw Outer Wall 150–170 mm/s.","PETG":"PETG: Błyszczący PETG uwypukla VFA — ustaw stałą prędkość ścian zewnętrznych 100–130 mm/s.","ABS":"ABS/ASA: Accel Outer Wall 3000–4000 mm/s² + stabilna temperatura komory.","TPU":"TPU: Wolne równe 30–40 mm/s eliminuje falowanie.","CF":"CF: Matowe włókna niemal całkowicie maskują VFA."}},{"id":"seam","icon":"🪡","label":"Brzydki szew (Z-Seam)","guideId":"seams_surface","base":["Włącz 'Scarf Joint Seam' (Contour, długość 15–20 mm, 10 kroków) — szew znika na cylindrach!","Skalibruj K-Factor / Pressure Advance (zły K robi dziurę albo zgrubienie dokładnie na szwie).","Namaluj ręcznie linię szwu (Seam Painting) w tylnym, ostrym narożniku modelu."],"byMat":{"PLA":"PLA: Scarf Seam + K-Factor ~0.020 • Seam Gap 8–10%.","PETG":"PETG: Scarf Seam + K-Factor ~0.035–0.045 • Wipe before external loop ON.","ABS":"ABS/ASA: K-Factor ~0.025–0.035 • Seam Aligned.","TPU":"TPU: Bez Scarf Seam (użyj Aligned + Wipe on loops).","CF":"CF: Scarf Seam na PLA-CF/PETG-CF daje praktycznie bezszwowe obudowy!"}},{"id":"clog","icon":"🚫","label":"Zator dyszy / Brak ekstruzji","guideId":"error_codes","base":["Wykonaj Cold Pull: grzej 250°C (przepchnij PLA) → schłódź do 95°C → stanowczo wyciągnij filament!","Sprawdź Heat Creep: przy PLA w zamkniętym P1S/X1C uchyl górną szybę lub drzwi (komora >38°C topi PLA w ekstruderze!).","Sprawdź czy filament z drobinkami (CF/Wood/Marble/Glow) nie był puszczony przez dyszę 0.2 mm."],"byMat":{"PLA":"PLA: Otwórz drzwi/szybę w P1S/X1C! Cold Pull na 95°C czyści dyszę w 2 min.","PETG":"PETG: Po PETG przepłucz dyszę PLA na 250°C zanim przejdziesz na niższe temperatury.","ABS":"ABS/ASA: Jeśli zmieniasz z ABS na PLA, przepchnij 100 mm PLA w 255°C żeby wypchnąć resztki ABS!","TPU":"TPU: Zbyt szybki druk zgniótł filament w zębatkach — zwolnij Max Vol Speed do 2.5 mm³/s.","CF":"CF/Wood: Przejdź na dyszę 0.6 mm ze stali hartowanej."}},{"id":"firstlayer","icon":"🧲","label":"Zła 1. warstwa (Szpary / Fale)","guideId":"build_plates","base":["Sprawdź w Bambu Studio czy wybrany typ płyty (Textured PEI vs Smooth PEI) zgadza się z fizyczną płytą!","Oczyść końcówkę dyszy z resztek plastiku przed poziomowaniem (brudna dysza fałszuje Z-offset!).","Umyj płytę płynem do naczyń i włącz Auto Bed Leveling przed drukiem (na A1 sprawdź 3 śrubki mocowania grzałki hotendu!)."],"byMat":{"PLA":"PLA: Textured PEI 60°C • 1st Layer Speed 40–50 mm/s.","PETG":"PETG: Textured PEI 75–80°C • 1st Layer Speed 35 mm/s (nie wciskaj zbyt nisko!).","ABS":"ABS/ASA: Textured/Engineering 100°C + cienka warstwa kleju w sztyfcie.","TPU":"TPU: 1st Layer 25 mm/s • Na Smooth PEI ZAWSZE daj klej rozdzielający!","CF":"PA-CF: Engineering/Textured 100°C + klej PVP + wolna 1. warstwa 30 mm/s."}}];
     const MOB_PRINT_DOCTOR_EN = [{"id":"stringing","icon":"🕸️","label":"Stringing / Oozing","guideId":"drying_storage","base":["Dry the spool first (trapped moisture boils inside the nozzle and pushes molten wisps!).","Drop nozzle temp by -5C to -10C and verify Retraction Length (0.8 mm direct drive).","Enable 'Avoid crossing walls' and 'Z-hop = Auto/Spiral 0.4 mm'."],"byMat":{"PLA":"PLA: 205–215C • Dry 50C / 6h • Retract 0.8 mm.","PETG":"PETG: ALWAYS dry 65C / 8h • 235–245C • Retract 0.8–1.0 mm, Wipe ON.","ABS":"ABS/ASA: Dry 80C / 8h • 250–260C • Retract 0.8 mm.","TPU":"TPU: MUST dry 55C / 8h • 220–228C • Avoid Crossing Walls ON + Retract 0.5 mm.","CF":"PA/CF: Dry 80–90C / 10h and feed straight from an active drybox!"}},{"id":"warping","icon":"🍌","label":"Warping / Corner Lift","guideId":"adhesion","base":["Wash PEI plate with warm water & dish soap (IPA alone only smears finger oils!).","Add Outer Brim 5–8 mm (0.1 mm gap) or Mouse Ears on sharp model corners.","Turn Aux Fan OFF (0%) and set 'No cooling for first 3 layers'."],"byMat":{"PLA":"PLA: Bed 60–65C (Textured PEI) • Aux Fan 0% • Block room drafts.","PETG":"PETG: Bed 75–80C • Part fan 0% for 3 layers, then max 40%.","ABS":"ABS/ASA: Bed 100C + 15 min chamber heat-soak (50–60C) • Door CLOSED • 8 mm Brim.","TPU":"TPU: Bed 40–45C • Slow 1st layer 25 mm/s (no brim needed).","CF":"PA-CF: Bed 100C + glue stick + 60C chamber + 10 mm Brim!"}},{"id":"layershift","icon":"📉","label":"Layer Shift","guideId":"infill","base":["SWITCH infill from Grid to Gyroid or Cross Hatch (Grid crosses over itself and clips the nozzle!).","Set 'Reduce infill retraction = OFF' + 'Z-Hop 0.4 mm' and verify XY belt tension.","Check for curled overhangs, snagging PTFE tubes, or loose bed plate alignment."],"byMat":{"PLA":"PLA: Lower travel to 400 mm/s and boost overhang fan so edges don't curl up into the nozzle.","PETG":"PETG: Wipe nozzle blobs — hardened PETG globs catch the nozzle and skip stepper steps!","ABS":"ABS/ASA: A warped corner lifting 1 mm will strike the toolhead — fix bed adhesion first.","TPU":"TPU: Reduce spool drag and lower Travel Accel to 4000 mm/s².","CF":"CF: Cap wall accel to 5000 mm/s² on tall heavy engineering parts."}},{"id":"pillowing","icon":"🕳️","label":"Top Holes / Pillowing","guideId":"walls","base":["Increase Top Shell Layers to at least 5 (or Top Shell Thickness ≥ 1.0 mm).","Raise Sparse Infill from 5–10% to 15–20% (Gyroid / Adaptive Cubic) under flat roofs.","Boost Part Fan speed on internal bridges so strands don't sag into infill pockets."],"byMat":{"PLA":"PLA: 5–6 top layers at 0.16–0.20 mm • Part Fan 100%.","PETG":"PETG: 5 top layers • Bridge Fan 70% • Check Flow Ratio calibration.","ABS":"ABS/ASA: 6 top layers + 20% Gyroid (low fan needs extra layers to bridge cleanly).","TPU":"TPU: 6 top layers • 20% Gyroid • Slow Top Surface 40 mm/s.","CF":"CF: 5 top layers • Top Surface Width 0.40 mm for crisp roof finish."}},{"id":"overhangs","icon":"🌊","label":"Droopy Overhangs / Bridges","guideId":"overhangs_bridges","base":["Enable 'Slow down for overhangs' (50% → 25 mm/s, 75% → 15 mm/s) and set 'Thick bridges = OFF'.","Switch Wall Order to 'Inner/Outer' and use thinner layers (0.12–0.16 mm) on steep slopes.","Set Bridge Flow 0.88–0.92 and peak fan (100% PLA / 70% PETG) on overhangs."],"byMat":{"PLA":"PLA: Drop nozzle to 210C + Part Fan 100% + crack door/top lid open on P1S/X1C!","PETG":"PETG: 235–240C • Overhang Fan 75% • Bridge Speed 25 mm/s.","ABS":"ABS/ASA: Enable targeted Overhang/Bridge Fan 40–50% while keeping normal fan low!","TPU":"TPU: Avoid overhangs >45° or add Tree Supports with 0.24 mm Top Z-distance.","CF":"CF: Carbon fiber stiffens overhangs well — 0.16 mm + 30 mm/s prints super crisp."}},{"id":"blobs","icon":"🫧","label":"Blobs, Zits & Popping","guideId":"drying_storage","base":["Hear faint popping/crackling at the nozzle? Filament is WET — dry it thoroughly first!","Check if Seam Position is 'Random' (switch to Aligned) or if slow SD card stalls moves.","Run Flow Ratio calibration (over-extrusion squeezes excess blobs onto outer walls)."],"byMat":{"PLA":"PLA: Dry 50C / 6h • Flow 0.96–0.98 • Avoid Random Seam.","PETG":"PETG: #1 cause of zits is moisture — dry 65C / 8h + drop Flow by -2%.","ABS":"ABS/ASA: Dry 80C / 8h • Calibrate K-Factor (Pressure Advance).","TPU":"TPU: Wet TPU foams & zits after just 1 humid day — dry 55C / 8h!","CF":"PA/CF: ALWAYS print from a sealed drybox after drying at 85C / 10h."}},{"id":"delamination","icon":"📏","label":"Weak Layers / Cracking","guideId":"cooling_chambers","base":["Raise nozzle temp by +10C (too cold prevents polymer chains from fusing across layers!).","Lower Part Fan & Aux Fan — excessive cooling freezes strands before they weld.","Verify Max Volumetric Speed — outrunning hotend melt capacity creates brittle layers."],"byMat":{"PLA":"PLA/Silk: 220–225C (PLA Silk needs higher temp and max 60 mm/s outer walls!).","PETG":"PETG: 250–255C • Cap Part Fan at 30–40% (100% fan makes PETG brittle!).","ABS":"ABS/ASA: Chamber min 50C • Part Fan 10–20% • Zero cold drafts!","TPU":"TPU: 228–235C • Part Fan 30–50% • Max Vol Speed 3 mm³/s.","CF":"PA-CF: 280–295C • Part Fan 0–15% • Annealing 90C/6h boosts layer bond!"}},{"id":"elephant","icon":"🐘","label":"Elephant Foot (Squished Base)","guideId":"tolerances","base":["Set 'Elephant foot compensation' to 0.15–0.20 mm under Quality settings.","Drop bed temp -5C after layer 1 and add a 0.5–1.0 mm bottom Chamfer in CAD.","Check 1st Layer Flow Ratio (lower to 0.95 if the first layer squishes wide)."],"byMat":{"PLA":"PLA: Comp 0.15 mm • Bed 55–60C (never 70C — PLA softens at 60C!).","PETG":"PETG: Comp 0.18 mm • Bed 75C.","ABS":"ABS/ASA: Comp 0.20 mm • Bed 100C.","TPU":"TPU: Comp 0.15 mm • Bed 40C.","CF":"CF: Comp 0.15 mm • Always chamfer bottom edges in CAD."}},{"id":"ringing","icon":"🦓","label":"VFA / Ringing / Ghosting","guideId":"noise_vibration","base":["Re-run Input Shaping / Vibration Compensation and check XY belt tension.","Place printer on a heavy 40×40 cm concrete paver + foam pad instead of a wobbly desk.","Run OrcaSlicer's VFA speed test — 150–180 mm/s on CoreXY often beats 80 mm/s for smooth walls!"],"byMat":{"PLA":"PLA: Switch to PLA Matte (hides 80% of VFA) or tune Outer Wall to 150–170 mm/s.","PETG":"PETG: Glossy PETG highlights VFA — keep outer wall speed uniform at 100–130 mm/s.","ABS":"ABS/ASA: Outer Wall Accel 3000–4000 mm/s² + steady chamber temp.","TPU":"TPU: Uniform 30–40 mm/s removes wall ripples.","CF":"CF: Matte carbon texture naturally conceals VFA."}},{"id":"seam","icon":"🪡","label":"Visible / Bulging Z-Seam","guideId":"seams_surface","base":["Enable 'Scarf Joint Seam' (Contour, length 15–20 mm, 10 steps) — erases seams on cylinders!","Calibrate K-Factor / Pressure Advance (bad PA creates gaps or bulges right at the seam).","Use Seam Painting to hide the seam cleanly inside a sharp rear corner."],"byMat":{"PLA":"PLA: Scarf Seam + K-Factor ~0.020 • Seam Gap 8–10%.","PETG":"PETG: Scarf Seam + K-Factor ~0.035–0.045 • Wipe before external loop ON.","ABS":"ABS/ASA: K-Factor ~0.025–0.035 • Seam Aligned.","TPU":"TPU: Skip Scarf Seam (use Aligned + Wipe on loops).","CF":"CF: Scarf Seam on PLA-CF/PETG-CF yields virtually seamless enclosures!"}},{"id":"clog","icon":"🚫","label":"Nozzle Clog / Under-Extrusion","guideId":"error_codes","base":["Run a Cold Pull: heat to 250C (push PLA) → cool to 95C → pull firmly upward!","Check for Heat Creep: on enclosed P1S/X1C crack the top glass/door open for PLA (chamber >38C jams extruder!).","Verify abrasive/filled filaments (CF/Wood/Marble/Glow) weren't run through a 0.2 mm nozzle."],"byMat":{"PLA":"PLA: Vent door/top lid on P1S/X1C! 95C Cold Pull clears partial clogs in 2 min.","PETG":"PETG: Purge at 250C when switching down from PETG to PLA.","ABS":"ABS/ASA: When swapping ABS→PLA, purge 100 mm PLA at 255C to flush high-temp residue!","TPU":"TPU: Excessive speed buckled filament in gears — cap Max Vol Speed to 2.5 mm³/s.","CF":"CF/Wood: Step up to a 0.6 mm hardened steel nozzle."}},{"id":"firstlayer","icon":"🧲","label":"Bad 1st Layer (Gaps / Ripples)","guideId":"build_plates","base":["Verify the selected Build Plate in Bambu Studio (Textured vs Smooth PEI) matches your physical plate!","Wipe molten ooze off the nozzle tip before bed leveling (ooze skews Z-offset probe!).","Wash plate with dish soap, enable Bed Leveling (on A1/A1 Mini check the 3 heater-block screws behind the hotend!)."],"byMat":{"PLA":"PLA: Textured PEI 60C • 1st Layer Speed 40–50 mm/s.","PETG":"PETG: Textured PEI 75–80C • 1st Layer Speed 35 mm/s (don't over-squish!).","ABS":"ABS/ASA: Textured/Engineering 100C + thin glue stick coat.","TPU":"TPU: 1st Layer 25 mm/s • On Smooth PEI ALWAYS apply glue stick as release agent!","CF":"PA-CF: Engineering/Textured 100C + PVP glue + slow 30 mm/s 1st layer."}}];
 
@@ -5642,7 +5643,7 @@
       ];
       const txt = lines.join("\n");
       if (typeof Bridge.shareText === "function") {
-        Bridge.shareText(txt, s.title);
+        Bridge.shareText(s.title, txt);
       } else if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(txt).catch(() => {});
       }
@@ -5747,6 +5748,12 @@
       const box = document.getElementById("mob-cs-calcs");
       if (!box) return;
       const pl = isMobPl();
+      const prevVals = {};
+      ["mcs-flow-old", "mcs-flow-exp", "mcs-flow-meas", "mcs-vol-w", "mcs-vol-h", "mcs-vol-s", "mcs-noz-sel", "mcs-bolt-sel", "mcs-ams-model", "mcs-ams-purge", "mcs-ams-copies", "mcs-ams-price", "mcs-cmp-a", "mcs-cmp-b"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.value !== "") prevVals[id] = el.value;
+      });
+      const defKgCost = Math.max(5, Math.round(Number(store.settings?.default_cost_per_kg || 85)));
       const boltKeys = Object.keys(MOB_STUDIO_BOLT_TABLE || {});
       const matKeys = Object.keys(MOB_STUDIO_MATERIAL_COMPARE || {});
       box.innerHTML = `
@@ -5758,18 +5765,18 @@
           <div style="background:var(--elev);border-radius:9px;padding:7px">
             <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration"}</div>
             <div class="grid3" style="gap:4px">
-              <label class="muted" style="font-size:0.64rem">${pl ? "Stary" : "Old"}<input id="mcs-flow-old" type="number" step="0.01" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
-              <label class="muted" style="font-size:0.64rem">${pl ? "Wzór mm" : "Target"}<input id="mcs-flow-exp" type="number" step="0.01" value="0.84" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
-              <label class="muted" style="font-size:0.64rem">${pl ? "Pomiar" : "Meas."}<input id="mcs-flow-meas" type="number" step="0.01" value="0.86" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Stary" : "Old"}<input id="mcs-flow-old" type="number" min="0.1" step="0.01" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Wzór mm" : "Target"}<input id="mcs-flow-exp" type="number" min="0.05" step="0.01" value="0.84" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Pomiar" : "Meas."}<input id="mcs-flow-meas" type="number" min="0.05" step="0.01" value="0.86" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
             </div>
             <div id="mcs-flow-res" class="badge ok" style="margin-top:5px;display:block;text-align:center">—</div>
           </div>
           <div style="background:var(--elev);border-radius:9px;padding:7px">
             <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">⚡ ${pl ? "Max Volumetric Speed (mm³/s)" : "Volumetric Flow (mm³/s)"}</div>
             <div class="grid3" style="gap:4px">
-              <label class="muted" style="font-size:0.64rem">${pl ? "Szer." : "Width"}<input id="mcs-vol-w" type="number" step="0.02" value="0.42" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
-              <label class="muted" style="font-size:0.64rem">${pl ? "Warstwa" : "Layer"}<input id="mcs-vol-h" type="number" step="0.02" value="0.20" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
-              <label class="muted" style="font-size:0.64rem">${pl ? "mm/s" : "mm/s"}<input id="mcs-vol-s" type="number" step="10" value="200" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Szer." : "Width"}<input id="mcs-vol-w" type="number" min="0.1" step="0.02" value="0.42" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Warstwa" : "Layer"}<input id="mcs-vol-h" type="number" min="0.04" step="0.02" value="0.20" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "mm/s" : "mm/s"}<input id="mcs-vol-s" type="number" min="1" step="10" value="200" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
             </div>
             <div id="mcs-vol-res" class="badge ok" style="margin-top:5px;display:block;text-align:center">—</div>
           </div>
@@ -5798,7 +5805,7 @@
               <label class="muted" style="font-size:0.64rem">${pl ? "Model (g)" : "Model (g)"}<input id="mcs-ams-model" type="number" min="1" step="5" value="25" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${pl ? "Purge (g)" : "Purge (g)"}<input id="mcs-ams-purge" type="number" min="0" step="5" value="60" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${pl ? "Szt./płyta" : "Copies"}<input id="mcs-ams-copies" type="number" min="1" max="50" step="1" value="6" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
-              <label class="muted" style="font-size:0.64rem">${pl ? "Cena/kg" : "Cost/kg"}<input id="mcs-ams-price" type="number" min="10" step="5" value="85" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Cena/kg" : "Cost/kg"}<input id="mcs-ams-price" type="number" min="1" step="5" value="${defKgCost}" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
             </div>
             <div id="mcs-ams-res" class="badge ok" style="margin-top:5px;display:block;text-align:center;white-space:normal;line-height:1.35">—</div>
           </div>
@@ -5815,27 +5822,36 @@
             <div id="mcs-cmp-res" style="font-size:0.7rem"></div>
           </div>
         </div>`;
+      Object.entries(prevVals).forEach(([id, v]) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v;
+      });
       updateMobGuideCalcs();
     };
 
     window.updateMobGuideCalcs = function() {
       const pl = isMobPl();
-      const fOld = Number(document.getElementById("mcs-flow-old")?.value) || 0.98;
-      const fExp = Number(document.getElementById("mcs-flow-exp")?.value) || 0.84;
-      const fMeas = Math.max(0.05, Number(document.getElementById("mcs-flow-meas")?.value) || 0.84);
+      const posNum = (id, def, minV) => {
+        const raw = document.getElementById(id)?.value;
+        const n = raw === "" || raw === undefined || raw === null ? NaN : Number(raw);
+        return Number.isFinite(n) && n >= minV ? n : def;
+      };
+      const fOld = posNum("mcs-flow-old", 0.98, 0.1);
+      const fExp = posNum("mcs-flow-exp", 0.84, 0.05);
+      const fMeas = posNum("mcs-flow-meas", 0.84, 0.05);
       const fNew = Math.max(0.6, Math.min(1.4, (fOld * fExp) / fMeas));
       const fEl = document.getElementById("mcs-flow-res");
       if (fEl) fEl.textContent = pl ? `Nowy Flow: ${fNew.toFixed(3)}` : `New Flow: ${fNew.toFixed(3)}`;
 
-      const vw = Number(document.getElementById("mcs-vol-w")?.value) || 0.42;
-      const vh = Number(document.getElementById("mcs-vol-h")?.value) || 0.2;
-      const vs = Number(document.getElementById("mcs-vol-s")?.value) || 200;
+      const vw = posNum("mcs-vol-w", 0.42, 0.1);
+      const vh = posNum("mcs-vol-h", 0.2, 0.04);
+      const vs = posNum("mcs-vol-s", 200, 1);
       const vol = vw * vh * vs;
       const vNote = vol <= 3.5 ? "✅ TPU OK" : vol <= 14 ? "✅ PLA/PETG" : vol <= 21 ? "⚡ PLA/HF" : (pl ? "⚠️ Za szybko (>21)" : "⚠️ Over limit (>21)");
       const vEl = document.getElementById("mcs-vol-res");
       if (vEl) vEl.textContent = `${vol.toFixed(1)} mm³/s • ${vNote}`;
 
-      const noz = Number(document.getElementById("mcs-noz-sel")?.value) || 0.4;
+      const noz = posNum("mcs-noz-sel", 0.4, 0.1);
       const nEl = document.getElementById("mcs-noz-res");
       if (nEl) nEl.textContent = `${(noz * 0.2).toFixed(2)}–${(noz * 0.75).toFixed(2)} mm (opt ${(noz * 0.5).toFixed(2)})`;
 
@@ -5844,10 +5860,10 @@
       const bEl = document.getElementById("mcs-bolt-res");
       if (bEl && b) bEl.textContent = pl ? `Luz ${b.clear} • Insert ${b.insert}` : `Clear ${b.clear} • Insert ${b.insert}`;
 
-      const amsM = Math.max(1, Number(document.getElementById("mcs-ams-model")?.value) || 25);
-      const amsP = Math.max(0, Number(document.getElementById("mcs-ams-purge")?.value) || 60);
-      const amsN = Math.max(1, Math.min(50, Math.round(Number(document.getElementById("mcs-ams-copies")?.value) || 6)));
-      const amsPrice = Math.max(1, Number(document.getElementById("mcs-ams-price")?.value) || 85);
+      const amsM = posNum("mcs-ams-model", 25, 1);
+      const amsP = posNum("mcs-ams-purge", 60, 0);
+      const amsN = Math.max(1, Math.min(50, Math.round(posNum("mcs-ams-copies", 6, 1))));
+      const amsPrice = posNum("mcs-ams-price", Math.max(5, Number(store.settings?.default_cost_per_kg || 85)), 1);
       const cur = typeof getCurrencySuffix === "function" ? getCurrencySuffix() : "PLN";
       const purgeBatch = amsP / amsN;
       const cSingle = ((amsM + amsP) / 1000) * amsPrice;
@@ -8541,10 +8557,12 @@
       if (!card) return;
       const pl = isMobPl();
       const prevWhDet = card.querySelector("details.mob-shop-wh");
-      const keepWhOpen = prevWhDet ? prevWhDet.open : true;
+      const keepWhOpen = prevWhDet ? prevWhDet.open : false;
       const keepWhQuery = String(document.getElementById("mob-shop-wh-search")?.value || "");
       const prevCatDet = card.querySelector("details.mob-shop-cat-det");
-      const keepCatOpen = prevCatDet ? prevCatDet.open : true;
+      const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
+      const open = items.filter(x => !x.bought);
+      const keepCatOpen = prevCatDet ? prevCatDet.open : (open.length === 0);
       const prevBulkDet = card.querySelector("details.mob-shop-bulk");
       const keepBulkOpen = prevBulkDet ? prevBulkDet.open : false;
       const keepBulk = {
@@ -8555,8 +8573,6 @@
       };
       const catCols = ensureMobLocalColorCatalogSync();
       const catBrandsCnt = new Set(catCols.map(c => c.manufacturer)).size;
-      const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
-      const open = items.filter(x => !x.bought);
       const done = items.filter(x => x.bought);
       const rolls = open.reduce((a, x) => a + mobShopSplit(x).qty, 0);
       const totalRefills = open.reduce((a, x) => a + mobShopSplit(x).refillQty, 0);
@@ -8695,9 +8711,20 @@
       const cur = Math.max(0, Math.min(99, parseInt(store.settings.extra_reusable_spools || "0", 10) || 0));
       const next = Math.max(0, Math.min(99, cur + Number(delta || 0)));
       store.settings.extra_reusable_spools = String(next);
-      persist(true);
+      const patch = { extra_reusable_spools: String(next) };
+      const existingStOp = (store.pending_ops || []).find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object");
+      if (existingStOp) {
+        existingStOp._payload = { ...existingStOp._payload, ...patch };
+        existingStOp._ts = Date.now();
+        persist(true);
+        flushPendingOpsToPc();
+      } else if (typeof queueOrPushOp === "function") {
+        queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", patch);
+      } else {
+        persist(true);
+        callPcIfReachable("PATCH", "/api/settings", patch).catch(() => {});
+      }
       vibrateIfEnabled();
-      callPcIfReachable("PATCH", "/api/settings", { extra_reusable_spools: String(next) }).catch(() => {});
       renderMobMyShopping();
     };
 
@@ -12023,7 +12050,7 @@
 
       const hdrDot = document.getElementById("hdr-brand-dot");
       if (hdrDot) {
-        hdrDot.textContent = isOnline ? "🟢" : (live.connStatus === "connecting" || live.brokerConnected ? "🟡" : "🔴");
+        hdrDot.textContent = isOnline ? "🟢" : (live.connStatus === "connecting" || (live.brokerConnected && live.connStatus !== "offline") ? "🟡" : "🔴");
       }
       const liveCardEl = document.getElementById("mob-live-strip-card");
       if (liveCardEl) {
@@ -16479,24 +16506,42 @@
       // 4. EAN-13 / EAN-8 / UPC-A / Code128 filament box barcode (8-14 digits)
       const eanDigits = s.replace(/[\s-]+/g, "");
       if (/^\d{8,14}$/.test(eanDigits)) {
-        const allSpools = [...(store.spools || []), ...(store.archived_spools || [])];
-        const hitSpool = allSpools.find(sp => {
+        const matchesEan = (sp) => {
           const se = String(sp?.ean_barcode || "").replace(/\D/g, "");
           if (se && se === eanDigits) return true;
           return String(sp?.notes || "").includes(eanDigits);
-        });
-        if (hitSpool) {
+        };
+        const hitActive = (store.spools || []).find(sp => !sp.archived && matchesEan(sp));
+        if (hitActive) {
           vibrateIfEnabled();
           mobTab("spools");
-          openSpoolSheet(hitSpool.id);
+          openSpoolSheet(hitActive.id);
           return true;
         }
-        const matchedBrand = _matchFilamentBrandFromEan(eanDigits);
+        const hitArchived = (store.archived_spools || []).find(matchesEan);
+        const matchedBrand = hitArchived?.brand || _matchFilamentBrandFromEan(eanDigits);
         vibrateIfEnabled();
         mobTab("spools");
         openSpoolEditorModal(null);
         const eanEl = document.getElementById("se-ean");
         if (eanEl) eanEl.value = eanDigits;
+        if (hitArchived) {
+          const setV = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
+          setV("se-brand", hitArchived.brand || "Bambu Lab");
+          setV("se-mat", String(hitArchived.material || "PLA").toUpperCase());
+          setV("se-subtype", hitArchived.subtype || "");
+          setV("se-color-name", hitArchived.color_name || "");
+          const hx = String(hitArchived.color_hex || hitArchived.hex || "").trim();
+          if (/^#[0-9a-fA-F]{6}$/.test(hx)) {
+            setV("se-hex", hx.toUpperCase());
+            setV("se-color-picker", hx.toLowerCase());
+            if (typeof renderPaletteSwatches === "function") renderPaletteSwatches(hx.toUpperCase());
+          }
+          if (hitArchived.core_weight != null) setV("se-tare-w", hitArchived.core_weight);
+          if (hitArchived.label_weight != null) { setV("se-label-w", hitArchived.label_weight); setV("se-rem-w", hitArchived.label_weight); }
+          if (typeof setMobEditorRefill === "function") setMobEditorRefill(Boolean(hitArchived.is_refill));
+          return true;
+        }
         if (matchedBrand) {
           const brandEl = document.getElementById("se-brand");
           if (brandEl) brandEl.value = matchedBrand;
@@ -16755,7 +16800,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.42";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.43";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -17038,20 +17083,41 @@
           }
         }
 
-        // Path 2: Standalone 4G/5G Direct Gemini 3 Flash (works in a store with PC OFF!)
+        // Path 2: Standalone 4G/5G Direct Gemini Vision (works in a store with PC OFF + auto-discovers live models!)
         if (!scanned && gemKey) {
           const promptTxt = "Extract filament spool label specs as strict JSON only: {brand,material,subtype,color_name,color_hex,initial_grams,spool_tare_grams,nozzle_temp_min,nozzle_temp_max,bed_temp,diameter_mm,ean_barcode,confidence}. Convert kg to grams.";
           const payload = JSON.stringify({
             contents: [{ parts: [{ text: promptTxt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }],
             generationConfig: { temperature: 0.1, maxOutputTokens: 512, responseMimeType: "application/json" }
           });
-          for (const model of ["gemini-3-flash-preview", "gemini-3.1-flash-lite"]) {
-            const res = await httpAsync("POST", `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(gemKey)}`, payload, "");
-            if (res && res.ok) {
-              const parsed = JSON.parse(res.body || "{}");
-              const txt = (parsed.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("").trim();
-              const mObj = txt.match(/\{[\s\S]*\}/);
-              if (mObj) { scanned = JSON.parse(mObj[0]); break; }
+          let modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite"];
+          const triedM = new Set();
+          for (let phase = 0; phase < 2 && !scanned; phase++) {
+            for (const model of modelsToTry) {
+              if (triedM.has(model)) continue;
+              triedM.add(model);
+              const res = await httpAsync("POST", `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(gemKey)}`, payload, "");
+              if (res && res.ok) {
+                try {
+                  const parsed = JSON.parse(res.body || "{}");
+                  const txt = (parsed.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("").trim();
+                  const mObj = txt.match(/\{[\s\S]*\}/);
+                  if (mObj) { scanned = JSON.parse(mObj[0]); break; }
+                } catch (_) {}
+              }
+            }
+            if (!scanned && phase === 0) {
+              try {
+                const listRes = await httpAsync("GET", `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(gemKey)}&pageSize=100`, "", "");
+                if (listRes && listRes.ok) {
+                  const listJson = JSON.parse(listRes.body || "{}");
+                  modelsToTry = (listJson.models || [])
+                    .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+                    .map(m => String(m.name || "").split("/").pop())
+                    .filter(id => /^gemini-/i.test(id) && /flash/i.test(id) && !/embedding|imagen|veo|tts|audio|1\.|2\.0|^gemini-2\.5-flash$/i.test(id))
+                    .slice(0, 6);
+                }
+              } catch (_) {}
             }
           }
         }

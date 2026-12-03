@@ -571,8 +571,11 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private volatile int workerGen = 0;
+
     private synchronized void stopMqttLoop() {
         running = false;
+        workerGen++;
         final SSLSocket sock = mqttSocket;
         mqttSocket = null;
         if (sock != null) {
@@ -595,6 +598,7 @@ public class PrintProgressService extends Service {
     private synchronized void startMqttBackground() {
         stopMqttLoop();
         running = true;
+        workerGen++;
         workerThread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -766,6 +770,14 @@ public class PrintProgressService extends Service {
     }
 
     private void markPrinterOfflineInternal(String modeLabel, boolean keepBroker) {
+        markPrinterOfflineInternal(modeLabel, keepBroker, -1, true);
+    }
+
+    private void markPrinterOfflineInternal(String modeLabel, boolean keepBroker, int expectedGen, boolean allowStopIfIdle) {
+        // Ignore superseded workers so a dying socket can never clobber a newer active session.
+        if (expectedGen >= 0 && expectedGen != workerGen) {
+            return;
+        }
         boolean wasOnline = printerOnline;
         printerOnline = false;
         brokerConnected = keepBroker;
@@ -779,20 +791,22 @@ public class PrintProgressService extends Service {
         if (idleWatching && inForeground) {
             try { promoteForeground(buildWatchNotification()); } catch (Exception ignored) {}
         }
-        if (isCurrentWorker()) {
+        // Deliver status to WebView from worker, pinger, or staleWatchdog as long as session generation matches.
+        if (running && (expectedGen < 0 || expectedGen == workerGen)) {
             notifyUiStatus(keepBroker ? "printer_offline" : "disconnected", modeLabel != null ? modeLabel : "");
         }
-        if (wasOnline && !previewForced && !idleWatching && inForeground) {
+        if (allowStopIfIdle && wasOnline && !previewForced && !idleWatching && inForeground) {
             finishIdleNotification();
         }
     }
 
     private boolean connectAndReadOnce(String host, int port, String user, String pass, String sn, String modeLabel, int timeoutMs) {
         SSLSocket sock = null;
+        final int myGen = workerGen;
         final boolean isCloudBroker = host != null && host.toLowerCase(Locale.ROOT).contains("bambulab.com");
         try {
             sock = MqttHelper.connectTlsWithSni(this, host, port, timeoutMs);
-            if (!isCurrentWorker()) {
+            if (!isCurrentWorker() || myGen != workerGen) {
                 try { sock.close(); } catch (Exception ignored) {}
                 return false;
             }
@@ -809,7 +823,7 @@ public class PrintProgressService extends Service {
             byte[] connack = new byte[rem1];
             in.readFully(connack);
             if ((h1 & 0xF0) != 0x20 || rem1 < 2 || connack[1] != 0) {
-                if (isCurrentWorker()) notifyUiStatus("auth_failed", modeLabel);
+                if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("auth_failed", modeLabel);
                 return false;
             }
 
@@ -830,12 +844,12 @@ public class PrintProgressService extends Service {
                 lastPrinterDataMs = sessionConnectMs;
                 if ("OFFLINE".equals(gcodeState)) gcodeState = "IDLE";
                 persistSnapshotAndUpdateWidget();
-                if (isCurrentWorker()) notifyUiStatus("connected", modeLabel);
+                if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("connected", modeLabel);
             } else {
                 // Cloud MQTT broker accepts TCP/CONNACK even when the printer is powered OFF!
                 // Wait for a real printer report packet before confirming ONLINE.
                 printerOnline = false;
-                if (isCurrentWorker()) notifyUiStatus("broker_connected", modeLabel);
+                if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("broker_connected", modeLabel);
             }
 
             final SSLSocket activeSock = sock;
@@ -844,10 +858,12 @@ public class PrintProgressService extends Service {
                 @Override
                 public void run() {
                     long lastProbeSentMs = sessionConnectMs;
+                    long offlineSinceMs = sessionConnectMs;
                     boolean offlineNotifiedThisSession = false;
-                    while (running && mqttSocket == activeSock && !activeSock.isClosed()) {
+                    while (running && myGen == workerGen && mqttSocket == activeSock && !activeSock.isClosed()) {
                         try {
                             Thread.sleep(16000);
+                            if (!running || myGen != workerGen || mqttSocket != activeSock || activeSock.isClosed()) break;
                             synchronized (out) {
                                 out.write(new byte[]{(byte) 0xC0, 0x00});
                                 out.flush();
@@ -859,7 +875,8 @@ public class PrintProgressService extends Service {
                                 if (!gotSessionMsg) {
                                     if (!offlineNotifiedThisSession && (now - sessionConnectMs) >= 15_000L) {
                                         offlineNotifiedThisSession = true;
-                                        markPrinterOfflineInternal(modeLabel, true);
+                                        offlineSinceMs = now;
+                                        markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
                                     // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~75s
                                     if ((now - lastProbeSentMs) >= 45_000L) {
@@ -884,7 +901,21 @@ public class PrintProgressService extends Service {
                                         }
                                     } else if (silentMs >= 72_000L) {
                                         offlineNotifiedThisSession = true;
-                                        markPrinterOfflineInternal(modeLabel, true);
+                                        offlineSinceMs = now;
+                                        markPrinterOfflineInternal(modeLabel, true, myGen, true);
+                                    }
+                                } else {
+                                    // Printer went offline mid-session: keep re-probing PUSHALL every 45s & retry LAN every 75s on Wi-Fi!
+                                    if ((now - lastProbeSentMs) >= 45_000L) {
+                                        lastProbeSentMs = now;
+                                        synchronized (out) {
+                                            out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
+                                            out.flush();
+                                        }
+                                    }
+                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 75_000L) {
+                                        try { activeSock.close(); } catch (Exception ignored) {}
+                                        break;
                                     }
                                 }
                             } else {
@@ -910,7 +941,7 @@ public class PrintProgressService extends Service {
             pinger.setDaemon(true);
             pinger.start();
 
-            while (isCurrentWorker() && !sock.isClosed()) {
+            while (isCurrentWorker() && myGen == workerGen && !sock.isClosed()) {
                 int hdr = in.readUnsignedByte();
                 int rlen = MqttHelper.readVarLen(in);
                 byte[] payload = new byte[rlen];
@@ -930,10 +961,13 @@ public class PrintProgressService extends Service {
             }
             return true;
         } catch (Exception e) {
-            markPrinterOfflineInternal(modeLabel, false);
+            // Do not call stopSelf() here: allow runPersistentLoop() to try Cloud MQTT fallback cleanly.
+            markPrinterOfflineInternal(modeLabel, false, myGen, false);
             return false;
         } finally {
-            brokerConnected = false;
+            if (myGen == workerGen) {
+                brokerConnected = false;
+            }
             if (sock != null) {
                 try { sock.close(); } catch (Exception ignored) {}
             }
