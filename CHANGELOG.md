@@ -4,6 +4,19 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.40] - 2026-12-02
+
+### Added
+- **Advanced Multi-Brand & Material-Tailored Filament Catalog (580+ Colors · 15 Brands · 100% Local Offline on PC & Android)** (`backend/filament_catalog.py`, `backend/db.py`, `backend/main.py`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`):
+  - Expanded the built-in catalog from 130 to **580 official colors across 15 manufacturers** (Bambu Lab, Polymaker, Sunlu, eSUN, Elegoo, Rosa3D, Spectrum Filaments, Prusament, Overture, Fiberlogy, Devil Design, Creality, Eryone, Anycubic, 3DJake) and **86 distinct material lines** — including dedicated **PLA Matte** palettes for every single brand plus Bambu Lab's full 20-line lineup (`PLA Matte`, `PLA Basic`, `PLA Silk`, `PLA Metal`, `PLA Marble`, `PLA Sparkle`, `PLA Galaxy`, `PLA Glow`, `PLA Wood`, `PLA-CF`, `PETG HF`, `PETG Basic`, `PETG Translucent`, `PETG-CF`, `ABS`, `ASA`, `TPU 95A HF`, `PAHT-CF`, `PC`, `Support for PLA`).
+  - Redesigned the shopping-list catalog picker on BOTH PC and Android with **Material Category Pills** (`All`, `✨ PLA Matte`, `PLA / PLA+`, `PLA Silk`, `PLA Special`, `PETG`, `ABS / ASA`, `TPU`, `Engineering`), **All Manufacturers / Per-Brand Selector**, **Interactive Material-Line Chips**, **Hue Family Quick Filters**, **Live Warehouse (`📦` / `⚠️`) & Cart (`🛒`) Badges** on every swatch, **Material Specs & Refill Availability Strip** (temps, AMS, Refill & free archived spools), roll weight selector (`250g/500g/1000g/2000g`), tactile `−`/`+` steppers, and a **Custom Color Creator** backed by `POST /api/catalogs/colors`.
+  - Upgraded both PC and Android Spool Editor catalog pickers with category/brand filtering and accurate multi-brand material/subtype parsing (`PolyTerra PLA Matte`, `ePLA-Matte`, `Easy PET-G`, etc.).
+
+### Fixed
+- **Legacy DB Catalog Upgrade & Material Line Parsing** (`backend/db.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - `init_db()` now merges all missing built-in colors in a single set-diff pass even on pre-existing non-empty databases (ensuring upgraded installs never miss `PLA Matte` or newly added manufacturers) with zero duplicates.
+  - Replaced naive whitespace material splitting with `parseCatalogMaterialLine()` / `mobParseCatalogMaterialLine()` so prefixed lines like `PolyTerra PLA Matte` or `Easy PET-G` store canonical `PLA` / `PETG` base materials and clean subtypes.
+
 ## [8.3.39] - 2026-12-02
 
 ### Added
