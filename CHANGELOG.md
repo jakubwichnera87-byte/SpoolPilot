@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.39] - 2026-12-02
+
+### Added
+- **100% Local Offline Color Catalog on Android (Shopping List & Spool Editor) + Expanded 130-Color Palette** (`backend/db.py`, `android/assets/www/index.html`, `MqttHelper.java`, `MainActivity.java`):
+  - Embedded the full 130-color built-in catalog (`MOB_BUILTIN_COLOR_CATALOG`) directly inside Android AND added `Bridge.loadBundledColorCatalog()` (`MqttHelper.loadBundledColorCatalogRaw()`) so picking spools to buy from the Color Catalog works **100% locally offline** on every phone (including upgraded installs, 4G/5G, and Airplane Mode without PC), while still silently merging any extra custom PC colors in the background when reachable.
+  - Expanded `CATALOG_ADDITIONS` in `backend/db.py` to 130 built-in colors across full Bambu Lab **PLA Basic, PLA Matte, PLA Silk, PETG HF, PETG Basic, PETG Translucent, ABS, ASA, TPU 95A HF** + Polymaker, Prusament, Fiberlogy, Devil Design, Sunlu, and eSUN.
+
 ## [8.3.38] - 2026-12-02
 
 ### Added

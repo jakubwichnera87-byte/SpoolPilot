@@ -686,9 +686,61 @@ DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
 ]
 
 
-# Bambu Lab PETG Basic (released after the original catalog). Colour hex values are close approximations of the
-# product photos; names follow the store listings.
+# Official Bambu Lab filament lines & colors added after the initial seed; init_db() inserts any missing rows
+# cleanly into existing databases without duplicating user entries.
 CATALOG_ADDITIONS: list[tuple[str, str, str, str]] = [
+    # Bambu Lab PLA Basic (full core palette)
+    ("Bambu Lab", "PLA Basic", "Red", "#C12E1F"),
+    ("Bambu Lab", "PLA Basic", "Light Gray", "#D1D3D5"),
+    ("Bambu Lab", "PLA Basic", "Gray", "#8E9089"),
+    ("Bambu Lab", "PLA Basic", "Dark Gray", "#545454"),
+    ("Bambu Lab", "PLA Basic", "Blue", "#0A2CA5"),
+    ("Bambu Lab", "PLA Basic", "Blue Gray", "#5B6579"),
+    ("Bambu Lab", "PLA Basic", "Indigo Purple", "#482960"),
+    ("Bambu Lab", "PLA Basic", "Purple", "#5E43B7"),
+    ("Bambu Lab", "PLA Basic", "Pink", "#F55A74"),
+    ("Bambu Lab", "PLA Basic", "Hot Pink", "#F5547C"),
+    ("Bambu Lab", "PLA Basic", "Beige", "#F7E6DE"),
+    ("Bambu Lab", "PLA Basic", "Brown", "#9D432C"),
+    ("Bambu Lab", "PLA Basic", "Cocoa Brown", "#6F5034"),
+    ("Bambu Lab", "PLA Basic", "Bronze", "#847D48"),
+    ("Bambu Lab", "PLA Basic", "Maroon Red", "#9D2235"),
+    ("Bambu Lab", "PLA Basic", "Mistletoe Green", "#3F8E43"),
+    ("Bambu Lab", "PLA Basic", "Bright Green", "#BECF00"),
+    ("Bambu Lab", "PLA Basic", "Turquoise", "#00B1B7"),
+    ("Bambu Lab", "PLA Basic", "Yellow", "#F4EE2A"),
+    ("Bambu Lab", "PLA Basic", "Pumpkin Orange", "#FF9016"),
+    # Bambu Lab PLA Matte (full core palette)
+    ("Bambu Lab", "PLA Matte", "Nardo Gray", "#757575"),
+    ("Bambu Lab", "PLA Matte", "Bone White", "#CBC6B8"),
+    ("Bambu Lab", "PLA Matte", "Desert Tan", "#E8DBB7"),
+    ("Bambu Lab", "PLA Matte", "Lilac Purple", "#AE96D4"),
+    ("Bambu Lab", "PLA Matte", "Terracotta", "#B15533"),
+    ("Bambu Lab", "PLA Matte", "Grass Green", "#61C680"),
+    ("Bambu Lab", "PLA Matte", "Plum", "#950051"),
+    ("Bambu Lab", "PLA Matte", "Mandarin Orange", "#F99963"),
+    ("Bambu Lab", "PLA Matte", "Dark Blue", "#042F56"),
+    ("Bambu Lab", "PLA Matte", "Dark Red", "#BB3D43"),
+    ("Bambu Lab", "PLA Matte", "Dark Brown", "#7D6556"),
+    ("Bambu Lab", "PLA Matte", "Caramel", "#AE835B"),
+    # Bambu Lab PLA Silk
+    ("Bambu Lab", "PLA Silk", "White", "#F4F5F6"),
+    ("Bambu Lab", "PLA Silk", "Blue", "#008BDA"),
+    ("Bambu Lab", "PLA Silk", "Candy Red", "#D02727"),
+    ("Bambu Lab", "PLA Silk", "Candy Green", "#018814"),
+    ("Bambu Lab", "PLA Silk", "Purple", "#8671CB"),
+    ("Bambu Lab", "PLA Silk", "Pink", "#F3A1B8"),
+    ("Bambu Lab", "PLA Silk", "Rose Gold", "#BA9594"),
+    # Bambu Lab PETG HF
+    ("Bambu Lab", "PETG HF", "Yellow", "#FFD00B"),
+    ("Bambu Lab", "PETG HF", "Orange", "#F75403"),
+    ("Bambu Lab", "PETG HF", "Lake Blue", "#1F79E5"),
+    ("Bambu Lab", "PETG HF", "Cream", "#F9DFB9"),
+    ("Bambu Lab", "PETG HF", "Dark Gray", "#515151"),
+    ("Bambu Lab", "PETG HF", "Forest Green", "#39541A"),
+    ("Bambu Lab", "PETG HF", "Lime Green", "#6EE53C"),
+    ("Bambu Lab", "PETG HF", "Peanut Brown", "#875718"),
+    # Bambu Lab PETG Basic
     ("Bambu Lab", "PETG Basic", "Black", "#000000"),
     ("Bambu Lab", "PETG Basic", "White", "#FFFFFF"),
     ("Bambu Lab", "PETG Basic", "Gray", "#8E9089"),
@@ -701,6 +753,33 @@ CATALOG_ADDITIONS: list[tuple[str, str, str, str]] = [
     ("Bambu Lab", "PETG Basic", "Navy Blue", "#0C2340"),
     ("Bambu Lab", "PETG Basic", "Misty Blue", "#8AA8C8"),
     ("Bambu Lab", "PETG Basic", "Dark Brown", "#4D3324"),
+    # Bambu Lab PETG Translucent
+    ("Bambu Lab", "PETG Translucent", "Clear", "#F2F4F7"),
+    ("Bambu Lab", "PETG Translucent", "Gray", "#8E8E8E"),
+    ("Bambu Lab", "PETG Translucent", "Teal", "#77EDD7"),
+    ("Bambu Lab", "PETG Translucent", "Light Blue", "#61B0FF"),
+    ("Bambu Lab", "PETG Translucent", "Orange", "#FF911A"),
+    ("Bambu Lab", "PETG Translucent", "Olive", "#748C45"),
+    ("Bambu Lab", "PETG Translucent", "Brown", "#C9A381"),
+    ("Bambu Lab", "PETG Translucent", "Purple", "#D6ABFF"),
+    # Bambu Lab ABS & ASA
+    ("Bambu Lab", "ABS", "Black", "#000000"),
+    ("Bambu Lab", "ABS", "White", "#FFFFFF"),
+    ("Bambu Lab", "ABS", "Silver", "#87909A"),
+    ("Bambu Lab", "ABS", "Red", "#D32941"),
+    ("Bambu Lab", "ABS", "Blue", "#0A2CA5"),
+    ("Bambu Lab", "ABS", "Orange", "#FF6A13"),
+    ("Bambu Lab", "ABS", "Bambu Green", "#00AE42"),
+    ("Bambu Lab", "ABS", "Tangerine Yellow", "#FFC72C"),
+    ("Bambu Lab", "ASA", "White", "#FFFFFF"),
+    ("Bambu Lab", "ASA", "Blue", "#2140B4"),
+    ("Bambu Lab", "ASA", "Red", "#E02928"),
+    ("Bambu Lab", "ASA", "Green", "#00A6A0"),
+    # Bambu Lab TPU 95A HF
+    ("Bambu Lab", "TPU 95A HF", "White", "#FFFFFF"),
+    ("Bambu Lab", "TPU 95A HF", "Gray", "#939393"),
+    ("Bambu Lab", "TPU 95A HF", "Red", "#EC0000"),
+    ("Bambu Lab", "TPU 95A HF", "Blue", "#5EA9FD"),
 ]
 
 

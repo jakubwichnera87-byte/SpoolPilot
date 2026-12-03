@@ -1886,8 +1886,9 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.38",
+      getAppVersion: () => "8.3.39",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
+      loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
       saveStateAsync: (s) => { setTimeout(() => { try { localStorage.setItem("bs_mob", s); } catch (_) {} }, 0); },
       updateLiveWidgetSnapshot: () => {},
@@ -3829,8 +3830,8 @@
       // CRITICAL #6: Empty/sanitized seed_bundle.json on APK update MUST NEVER overwrite existing user state in localStorage!
       if (isSeed && hasExistingUserStoreData(store)) {
         if (bundle.hardware_catalog && !store.hardware_catalog) store.hardware_catalog = bundle.hardware_catalog;
-        if (Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length && (!store._catalogColors || store._catalogColors.length < bundle.catalog_colors.length)) {
-          store._catalogColors = bundle.catalog_colors;
+        if (Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length) {
+          store._catalogColors = mergeMobCatalogColors(store._catalogColors, bundle.catalog_colors);
         }
         if (Array.isArray(bundle.smart_blueprints) && bundle.smart_blueprints.length && (!store.smart_blueprints || store.smart_blueprints.length < bundle.smart_blueprints.length)) {
           store.smart_blueprints = bundle.smart_blueprints;
@@ -4018,9 +4019,10 @@
           : (Array.isArray(bundle.pinned_themes) && bundle.pinned_themes.length ? bundle.pinned_themes : prevPinnedThemes),
         last_auto_backup_date: bundle.last_auto_backup_date || prevAutoBackupDate,
         pending_ops: prevPendingOps,
-        _catalogColors: (Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length)
-          ? bundle.catalog_colors
-          : (Array.isArray(store._catalogColors) ? store._catalogColors : []),
+        _catalogColors: mergeMobCatalogColors(
+          Array.isArray(store._catalogColors) ? store._catalogColors : [],
+          Array.isArray(bundle.catalog_colors) ? bundle.catalog_colors : []
+        ),
         printers_list: mergedPrintersList
       };
       const hasPendingSettingsPatch = prevPendingOps.some(op => op && op.kind === "settings_patch");
@@ -4055,7 +4057,8 @@
       }
       store.settings.reorder_lead_days = Math.max(1, Math.min(30, Number(store.settings.reorder_lead_days ?? 5) || 5));
       if ((!bundle.settings?.language || opts.isSeed || bundle.sanitized_seed) && prevLang) store.settings.language = prevLang;
-      ensurePrintersList();
+      ensureMobLocalColorCatalogSync();
+    ensurePrintersList();
       if (!Array.isArray(store.slots) || !store.slots.length) {
         store.slots = buildSlotsForPrinterConfig(store.printer, []);
       }
@@ -7220,17 +7223,84 @@
       }
     }
 
-    async function mobShopLoadCatalog() {
-      if (store._catalogColors && store._catalogColors.length) return true;
-      const r = await callPcIfReachable("GET", "/api/catalogs", null, { force: true });
-      if (r && r.ok) {
-        try {
-          const cols = JSON.parse(r.body || "{}").colors || [];
-          if (cols.length) {
-            store._catalogColors = cols;
-            persist();
+    // 100% local offline built-in color catalog (130+ official Bambu Lab & multi-brand colors)
+    const MOB_BUILTIN_COLOR_CATALOG = [["Bambu Lab","PLA Basic","Bambu Green","#00AE42"],["Bambu Lab","PLA Basic","Black","#000000"],["Bambu Lab","PLA Basic","Jade White","#FFFFFF"],["Bambu Lab","PLA Basic","Gold","#E4BD68"],["Bambu Lab","PLA Basic","Silver","#A6A9AA"],["Bambu Lab","PLA Basic","Orange","#FF6A13"],["Bambu Lab","PLA Basic","Sunflower Yellow","#FEC600"],["Bambu Lab","PLA Basic","Cobalt Blue","#0056B8"],["Bambu Lab","PLA Basic","Cyan","#0086D6"],["Bambu Lab","PLA Basic","Magenta","#EC008C"],["Bambu Lab","PLA Matte","Charcoal","#1E293B"],["Bambu Lab","PLA Matte","Ivory White","#F8FAFC"],["Bambu Lab","PLA Matte","Ash Gray","#9B9EA0"],["Bambu Lab","PLA Matte","Scarlet Red","#DE4343"],["Bambu Lab","PLA Matte","Ice Blue","#A3D8E1"],["Bambu Lab","PLA Matte","Sakura Pink","#E8AFCF"],["Bambu Lab","PLA Matte","Latte Brown","#AE835B"],["Bambu Lab","PLA Matte","Lemon Yellow","#F7D959"],["Bambu Lab","PLA Matte","Marine Blue","#0078BF"],["Bambu Lab","PLA Matte","Dark Green","#2D5A27"],["Bambu Lab","PLA Silk","Gold","#D97706"],["Bambu Lab","PLA Silk","Copper","#B45309"],["Bambu Lab","PLA Silk","Silver","#CBD5E1"],["Bambu Lab","PETG HF","Black","#111827"],["Bambu Lab","PETG HF","White","#F1F5F9"],["Bambu Lab","PETG HF","Gray","#64748B"],["Bambu Lab","PETG HF","Blue","#0056B8"],["Bambu Lab","PETG HF","Red","#DC2626"],["Bambu Lab","PETG HF","Green","#00AE42"],["Bambu Lab","ASA","Black","#18181B"],["Bambu Lab","ASA","Gray","#71717A"],["Bambu Lab","TPU 95A HF","Black","#0F172A"],["Bambu Lab","TPU 95A HF","Yellow","#EAB308"],["Polymaker","PolyTerra PLA","Charcoal Black","#1F2937"],["Polymaker","PolyTerra PLA","Cotton White","#F9FAFB"],["Polymaker","PolyLite PETG","Teal","#14B8A6"],["Polymaker","PolyLite ASA","Galaxy Gray","#6B7280"],["Fiberlogy","Easy PLA","Graphite","#334155"],["Fiberlogy","Easy PET-G","Orange","#F97316"],["Devil Design","PLA","Bright Green","#22C55E"],["Devil Design","PETG","Ruby Red","#B91C1C"],["Prusament","PLA","Prusa Orange","#FA6831"],["Prusament","PETG","Galaxy Black","#1E1E24"],["Sunlu","PLA+","Black","#090D16"],["Sunlu","PETG","Pure White","#FFFFFF"],["eSUN","PLA+","Cold White","#F8FAFC"],["eSUN","ABS+","Fire Engine Red","#EF4444"],["Bambu Lab","PLA Basic","Red","#C12E1F"],["Bambu Lab","PLA Basic","Light Gray","#D1D3D5"],["Bambu Lab","PLA Basic","Gray","#8E9089"],["Bambu Lab","PLA Basic","Dark Gray","#545454"],["Bambu Lab","PLA Basic","Blue","#0A2CA5"],["Bambu Lab","PLA Basic","Blue Gray","#5B6579"],["Bambu Lab","PLA Basic","Indigo Purple","#482960"],["Bambu Lab","PLA Basic","Purple","#5E43B7"],["Bambu Lab","PLA Basic","Pink","#F55A74"],["Bambu Lab","PLA Basic","Hot Pink","#F5547C"],["Bambu Lab","PLA Basic","Beige","#F7E6DE"],["Bambu Lab","PLA Basic","Brown","#9D432C"],["Bambu Lab","PLA Basic","Cocoa Brown","#6F5034"],["Bambu Lab","PLA Basic","Bronze","#847D48"],["Bambu Lab","PLA Basic","Maroon Red","#9D2235"],["Bambu Lab","PLA Basic","Mistletoe Green","#3F8E43"],["Bambu Lab","PLA Basic","Bright Green","#BECF00"],["Bambu Lab","PLA Basic","Turquoise","#00B1B7"],["Bambu Lab","PLA Basic","Yellow","#F4EE2A"],["Bambu Lab","PLA Basic","Pumpkin Orange","#FF9016"],["Bambu Lab","PLA Matte","Nardo Gray","#757575"],["Bambu Lab","PLA Matte","Bone White","#CBC6B8"],["Bambu Lab","PLA Matte","Desert Tan","#E8DBB7"],["Bambu Lab","PLA Matte","Lilac Purple","#AE96D4"],["Bambu Lab","PLA Matte","Terracotta","#B15533"],["Bambu Lab","PLA Matte","Grass Green","#61C680"],["Bambu Lab","PLA Matte","Plum","#950051"],["Bambu Lab","PLA Matte","Mandarin Orange","#F99963"],["Bambu Lab","PLA Matte","Dark Blue","#042F56"],["Bambu Lab","PLA Matte","Dark Red","#BB3D43"],["Bambu Lab","PLA Matte","Dark Brown","#7D6556"],["Bambu Lab","PLA Matte","Caramel","#AE835B"],["Bambu Lab","PLA Silk","White","#F4F5F6"],["Bambu Lab","PLA Silk","Blue","#008BDA"],["Bambu Lab","PLA Silk","Candy Red","#D02727"],["Bambu Lab","PLA Silk","Candy Green","#018814"],["Bambu Lab","PLA Silk","Purple","#8671CB"],["Bambu Lab","PLA Silk","Pink","#F3A1B8"],["Bambu Lab","PLA Silk","Rose Gold","#BA9594"],["Bambu Lab","PETG HF","Yellow","#FFD00B"],["Bambu Lab","PETG HF","Orange","#F75403"],["Bambu Lab","PETG HF","Lake Blue","#1F79E5"],["Bambu Lab","PETG HF","Cream","#F9DFB9"],["Bambu Lab","PETG HF","Dark Gray","#515151"],["Bambu Lab","PETG HF","Forest Green","#39541A"],["Bambu Lab","PETG HF","Lime Green","#6EE53C"],["Bambu Lab","PETG HF","Peanut Brown","#875718"],["Bambu Lab","PETG Basic","Black","#000000"],["Bambu Lab","PETG Basic","White","#FFFFFF"],["Bambu Lab","PETG Basic","Gray","#8E9089"],["Bambu Lab","PETG Basic","Red","#C12E1F"],["Bambu Lab","PETG Basic","Orange","#F75403"],["Bambu Lab","PETG Basic","Yellow","#F4D53F"],["Bambu Lab","PETG Basic","Green","#00AE42"],["Bambu Lab","PETG Basic","Blue","#0A2CA5"],["Bambu Lab","PETG Basic","Reflex Blue","#1F2A8C"],["Bambu Lab","PETG Basic","Navy Blue","#0C2340"],["Bambu Lab","PETG Basic","Misty Blue","#8AA8C8"],["Bambu Lab","PETG Basic","Dark Brown","#4D3324"],["Bambu Lab","PETG Translucent","Clear","#F2F4F7"],["Bambu Lab","PETG Translucent","Gray","#8E8E8E"],["Bambu Lab","PETG Translucent","Teal","#77EDD7"],["Bambu Lab","PETG Translucent","Light Blue","#61B0FF"],["Bambu Lab","PETG Translucent","Orange","#FF911A"],["Bambu Lab","PETG Translucent","Olive","#748C45"],["Bambu Lab","PETG Translucent","Brown","#C9A381"],["Bambu Lab","PETG Translucent","Purple","#D6ABFF"],["Bambu Lab","ABS","Black","#000000"],["Bambu Lab","ABS","White","#FFFFFF"],["Bambu Lab","ABS","Silver","#87909A"],["Bambu Lab","ABS","Red","#D32941"],["Bambu Lab","ABS","Blue","#0A2CA5"],["Bambu Lab","ABS","Orange","#FF6A13"],["Bambu Lab","ABS","Bambu Green","#00AE42"],["Bambu Lab","ABS","Tangerine Yellow","#FFC72C"],["Bambu Lab","ASA","White","#FFFFFF"],["Bambu Lab","ASA","Blue","#2140B4"],["Bambu Lab","ASA","Red","#E02928"],["Bambu Lab","ASA","Green","#00A6A0"],["Bambu Lab","TPU 95A HF","White","#FFFFFF"],["Bambu Lab","TPU 95A HF","Gray","#939393"],["Bambu Lab","TPU 95A HF","Red","#EC0000"],["Bambu Lab","TPU 95A HF","Blue","#5EA9FD"]];
+
+    function getMobBuiltinColorCatalog() {
+      return MOB_BUILTIN_COLOR_CATALOG.map(r => ({
+        manufacturer: r[0],
+        material: r[1],
+        color_name: r[2],
+        hex_color: r[3]
+      }));
+    }
+
+    function mergeMobCatalogColors(baseList, extraList) {
+      const out = [];
+      const seen = new Map();
+      const ingest = (arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const item of arr) {
+          if (!item || typeof item !== "object") continue;
+          const mfr = String(item.manufacturer || "").trim();
+          const mat = String(item.material || "").trim();
+          const name = String(item.color_name || "").trim();
+          const hex = String(item.hex_color || item.hex || "#888888").trim();
+          if (!mfr || !mat || !name) continue;
+          const key = `${mfr.toLowerCase()}|${mat.toLowerCase()}|${name.toLowerCase()}`;
+          const norm = { manufacturer: mfr, material: mat, color_name: name, hex_color: hex };
+          if (seen.has(key)) {
+            out[seen.get(key)] = norm;
+          } else {
+            seen.set(key, out.length);
+            out.push(norm);
           }
-        } catch (_) {}
+        }
+      };
+      ingest(baseList);
+      ingest(extraList);
+      return out;
+    }
+
+    function ensureMobLocalColorCatalogSync() {
+      let merged = Array.isArray(store._catalogColors) ? store._catalogColors : [];
+      const beforeLen = merged.length;
+      merged = mergeMobCatalogColors(getMobBuiltinColorCatalog(), merged);
+      try {
+        if (typeof Bridge.loadBundledColorCatalog === "function") {
+          const bundled = safeJsonParse(Bridge.loadBundledColorCatalog(), []);
+          if (Array.isArray(bundled) && bundled.length) {
+            merged = mergeMobCatalogColors(merged, bundled);
+          }
+        }
+      } catch (_) {}
+      store._catalogColors = merged;
+      if (merged.length !== beforeLen) {
+        try { persist(); } catch (_) {}
+      }
+      return store._catalogColors;
+    }
+
+    let _mobCatPcSyncedOnce = false;
+    async function mobShopLoadCatalog() {
+      // 1. Instantly hydrate 100% locally on the phone (built-in + APK seed_bundle.json + cached store) — zero PC needed!
+      ensureMobLocalColorCatalogSync();
+      // 2. Silently merge any extra custom user colors from PC in the background without ever blocking offline UI
+      if (!_mobCatPcSyncedOnce) {
+        _mobCatPcSyncedOnce = true;
+        callPcIfReachable("GET", "/api/catalogs", null).then(r => {
+          if (!r || !r.ok) { _mobCatPcSyncedOnce = false; return; }
+          const cols = safeJsonParse(r.body, {}).colors || [];
+          if (Array.isArray(cols) && cols.length) {
+            const prevLen = (store._catalogColors || []).length;
+            store._catalogColors = mergeMobCatalogColors(store._catalogColors, cols);
+            if (store._catalogColors.length !== prevLen) {
+              persist();
+              if (document.getElementById("ms-brand")) mobShopCat("brand");
+              if (document.getElementById("se-cat-brand")) mobSpoolCat("brand");
+            }
+          }
+        }).catch(() => { _mobCatPcSyncedOnce = false; });
       }
       return Boolean(store._catalogColors && store._catalogColors.length);
     }
@@ -15623,7 +15693,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.38";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.39";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

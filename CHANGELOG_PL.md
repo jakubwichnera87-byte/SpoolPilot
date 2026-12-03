@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.39] - 2026-12-02
+
+### Dodano
+- **W 100% lokalny Katalog Kolorów na telefonie (Lista zakupów i Edytor szpul) + Rozszerzona baza 130 kolorów** (`backend/db.py`, `android/assets/www/index.html`, `MqttHelper.java`, `MainActivity.java`):
+  - Wbudowano pełny katalog 130 kolorów (`MOB_BUILTIN_COLOR_CATALOG`) bezpośrednio w aplikację Android oraz dodano natywny mostek `Bridge.loadBundledColorCatalog()` (`MqttHelper.loadBundledColorCatalogRaw()`), dzięki czemu wybieranie szpul do kupienia z Katalogu Kolorów działa **natychmiast lokalnie w 100% offline** (także po aktualizacji ze starszego APK, na 4G/5G i przy wyłączonym PC), a gdy PC jest dostępny — w tle dogrywa dodatkowo własne kolory użytkownika.
+  - Rozszerzono `CATALOG_ADDITIONS` w `backend/db.py` do 130 kolorów obejmujących pełne palety Bambu Lab (**PLA Basic, PLA Matte, PLA Silk, PETG HF, PETG Basic, PETG Translucent, ABS, ASA, TPU 95A HF**) oraz Polymaker, Prusament, Fiberlogy, Devil Design, Sunlu i eSUN.
+
 ## [8.3.38] - 2026-12-02
 
 ### Dodano
