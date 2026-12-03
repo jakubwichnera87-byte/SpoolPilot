@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.41] - 2026-12-02
+
+### Dodano
+- **Wielka Rozbudowa Poradników Studio Guides (32 → 52 kategorie · 420+ praktycznych wskazówek · 4 kalkulatory 3D offline na PC i Android)** (`frontend/studio_guides_extra.js`, `frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Dodano **20 zupełnie nowych poradników eksperckich (+140 konkretnych recept)**: Łączenie materiałów w AMS (`PLA+PETG`, PVA/BVOH, HIPS), Figurki RPG na dyszy `0.2 mm`, Nawisy i Mosty, Print-in-Place & Flexi, Spiral Vase i tekstury Fuzzy Skin, TPU i elastyczne (`85A–68D`), Kompozyty CF/GF i wyżarzanie PA/PC, Post-Processing i malowanie, Zasady CAD i DFM pod FDM, Wodoszczelność i kontakt z żywnością, Gridfinity / Multiboard / Skådis, Cosplay i dzielenie dużych modeli, Pauzy na warstwie / ukryte magnesy / G-Code, Harmonogram konserwacji (`50h–1000h`), Wyciszanie i walka z VFA, Bezpieczeństwo / opary VOC i filtracja bezkwasowa, Klipper i multi-vendor, Wycena wydruków i biznes 3D, Projekty `.3MF`/`.STEP` oraz Szybka Matryca Wyboru.
+  - Dodano **8 zakładek grup tematycznych** (`Wszystkie`, `⭐ Zapisane`, `Slicer i Ustawienia`, `Materiały i Filamenty`, `AMS, Figurki i Tekstury`, `CAD, Mechanika i Pro`, `Sprzęt, Płyty i Farma`, `Kalibracja i Naprawy`), **przypinanie ulubionych poradników (`⭐`)**, **kopiowanie / udostępnianie 1-klikiem (`📋`/`📤`)**, licznik dopasowań oraz **4 wbudowane kalkulatory 3D offline** (Flow Ratio, Volumetric Speed `mm³/s`, dobór warstwy pod dyszę, otwory pod śruby i inserty `M2–M6`) na PC i Androidzie.
+
 ## [8.3.40] - 2026-12-02
 
 ### Dodano

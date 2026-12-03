@@ -155,31 +155,36 @@ def test_color_dedup_fallback_without_inventory_spools():
 
 
 def test_studio_guides_expanded_to_32_categories_pc_and_android():
-    """Verify PC and Android both expose all 32 bilingual Bambu Studio Guides including the 11 new categories."""
+    """Verify PC and Android both expose all 52 bilingual Bambu Studio Guides including all legacy and v8.3.41 categories."""
     pc_js = PC_APP_JS.read_text(encoding="utf-8")
     and_html = ANDROID_HTML.read_text(encoding="utf-8")
 
-    # Extract getStudioCheatSheetsData from PC app.js and run in Node for EN and PL
-    m_pc = re.search(r"(function getStudioCheatSheetsData\(pl\) \{[\s\S]*?\n\})\n\nwindow\.setStudioCsCat", pc_js)
+    # Extract getStudioCheatSheetsData from PC app.js (plus studio_guides_extra.js) and run in Node for EN and PL
+    m_pc = re.search(r"(function getStudioCheatSheetsData\(pl\) \{[\s\S]*?\n\})\n\n(?:function _getSavedStudioGuideIds|window\.setStudioCsCat)", pc_js)
     assert m_pc, "Could not locate getStudioCheatSheetsData in frontend/app.js"
-    pc_probe = m_pc.group(1) + "\nconsole.log(JSON.stringify({en: getStudioCheatSheetsData(false), pl: getStudioCheatSheetsData(true)}));"
-    pc_data = json.loads(subprocess.run(["node", "-e", pc_probe], capture_output=True, text=True, check=True).stdout)
+    extra_js_path = (REPO_ROOT / "frontend" / "studio_guides_extra.js").as_posix()
+    pc_probe = (
+        f"global.window = {{}}; require({json.dumps(extra_js_path)});\n"
+        + m_pc.group(1)
+        + "\nconsole.log(JSON.stringify({en: getStudioCheatSheetsData(false), pl: getStudioCheatSheetsData(true)}));"
+    )
+    pc_data = json.loads(subprocess.run(["node"], input=pc_probe, capture_output=True, text=True, check=True).stdout)
 
-    assert len(pc_data["en"]) == 32
-    assert len(pc_data["pl"]) == 32
+    assert len(pc_data["en"]) >= 52
+    assert len(pc_data["pl"]) == len(pc_data["en"])
     pc_ids = [s["id"] for s in pc_data["en"]]
     for gid in EXPECTED_NEW_GUIDES:
-        assert gid in pc_ids, f"Missing new PC guide: {gid}"
-    assert sum(len(s["rows"]) for s in pc_data["en"]) >= 250
+        assert gid in pc_ids, f"Missing PC guide: {gid}"
+    assert sum(len(s["rows"]) for s in pc_data["en"]) >= 400
 
-    # Extract getMobCheatSheetsData from Android index.html and run in Node for EN and PL
-    m_and = re.search(r"(function getMobCheatSheetsData\(pl\) \{[\s\S]*?\n    \})\n\n    let mobCsExpandAll", and_html)
+    # Extract getMobCheatSheetsData + MOB_EXTRA_GUIDES_* from Android index.html and run in Node for EN and PL
+    m_and = re.search(r"(function getMobCheatSheetsData\(pl\) \{[\s\S]*?const MOB_EXTRA_GUIDES_EN = \[[\s\S]*?\];)\n\n    let mobCsExpandAll", and_html)
     assert m_and, "Could not locate getMobCheatSheetsData in android/assets/www/index.html"
     and_probe = m_and.group(1) + "\nconsole.log(JSON.stringify({en: getMobCheatSheetsData(false), pl: getMobCheatSheetsData(true)}));"
-    and_data = json.loads(subprocess.run(["node", "-e", and_probe], capture_output=True, text=True, check=True).stdout)
+    and_data = json.loads(subprocess.run(["node"], input=and_probe, capture_output=True, text=True, check=True).stdout)
 
-    assert len(and_data["en"]) == 32
-    assert len(and_data["pl"]) == 32
+    assert len(and_data["en"]) == len(pc_data["en"])
+    assert len(and_data["pl"]) == len(pc_data["pl"])
     and_ids = [s["id"] for s in and_data["en"]]
     assert and_ids == pc_ids, f"PC and Android guide IDs drifted: {set(pc_ids) ^ set(and_ids)}"
     assert "toggleAllMobGuides" in and_html
