@@ -4,6 +4,12 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.54] - 2026-12-03
+
+### Improved & Hardened
+- **Soft-Torque Auto-Eject (`M17 Y0.3` Safety Fuse + Back-of-Bed Guard + `G28 Y` Recovery) (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8354_soft_safe_auto_eject.py`):**
+  - Upgraded Auto-Eject with `M17 S` / `M17 Y0.3` soft-torque Y-axis limiting + gentle `F1200` push, back-of-bed clearance guard (`<= 135 mm` A1 mini / `<= 211 mm` A1), actual X-center alignment, full A1 (`256 mm` / `X-48`) & A1 mini (`180 mm` / `X-13`) envelope detection, Lift-Z-FIRST (`max_layer_z + 20 mm`), `M17 R` restore, `G28 Y` recovery, and automatic deduplication of cooldown waits when combined with Active Post-Print Cooling.
+
 ## [8.3.53] - 2026-12-03
 
 ### Improved

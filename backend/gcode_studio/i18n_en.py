@@ -298,9 +298,9 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "watch_out": "Ensure clear space in front of the printer — bed extends fully forward (Y180).",
     },
     "auto_eject_cool": {
-        "name": "Auto-Eject (Cool & Push Off)",
-        "short_desc": "Actively cools bed with 100% fan (6–7 min, no M190 R error!) then pushes part off.",
-        "watch_out": "Small PLA parts on Textured PEI ONLY (never SuperTack or PETG! Height/by-object guarded).",
+        "name": "Auto-Eject (Soft-Torque M17 Y0.3 Push Off)",
+        "short_desc": "Cools 7 min, drops Y-motor torque to 30% (M17 Y0.3 — stalls gently if stuck!), pushes off & re-homes Y.",
+        "watch_out": "Soft M17 Y0.3 fuse + back-clearance guard + G28 Y — loose PLA on Textured PEI ONLY (never SuperTack / PETG!).",
     },
     "anti_ooze_clean_tip": {
         "name": "Anti-Ooze Clean Tip (End G-code)",

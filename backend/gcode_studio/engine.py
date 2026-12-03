@@ -597,20 +597,22 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="auto_eject_cool",
-        name="Auto-Eject (Zrzut po ostygnięciu)",
+        name="Auto-Eject (Miękki zrzut M17 Y0.3 po ostygnięciu)",
         category="Koniec & Automatyzacja",
         icon="🔄",
-        short_desc="Aktywnie chłodzi stół wentylatorem 100% (6 min, bez błędu M190 R!) i zsuwa model.",
+        short_desc="Chłodzi stół 7 min, obniża moc silnika Y do 30% (M17 Y0.3 — odpuści przy oporze!) i delikatnie zsuwa model.",
         details=(
             "CO ROBI:\n"
-            "• Wyłącza grzanie dyszy i stołu (M104 S0, M140 S0), chłodzi model i płytę nadmuchem 100% przez 6 minut (G4 S360 — w pełni bezpieczne na A1 mini bez błędu HMS od M190 R!), "
-            "a następnie delikatnym ruchem zsuwa wystudzony model z przodu płyty.\n\n"
+            "• Wyłącza grzanie (M104 S0, M140 S0) i chłodzi 7 min wentylatorem 100% (bez błędu M190 R!).\n"
+            "• Sprawdza potrójną blokadę kolizji: wysokość < 120 mm, brak trybu 'by object' ORAZ wolne miejsce z tyłu płyty (<= 135 mm A1 mini / <= 211 mm A1), żeby nie zjechać dyszą w model!\n"
+            "• Obniża prąd silnika osi Y do 30% (M17 Y0.3) i pcha powoli (F1200) w środku modelu: jeśli PLA odskoczyło — zsunie je; jeśli trzyma — silnik miękko przeskoczy krokami i 'odpuści' zamiast wygiąć dyszę!\n"
+            "• Po ruchu podnosi NAJPIERW oś Z (+20 mm nad model), przywraca moc (M17 R), bazuje oś Y (G28 Y) i parkuje.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• Stosuj WYŁĄCZNIE do małych, prostych modeli na Textured PEI (gdzie PLA samo puszcza po wystygnięciu).\n"
-            "• NIE używaj z płytą SuperTack ani przy PETG (za mocno trzymają — głowica mogłaby się zablokować!)."
+            "• Stosuj WYŁĄCZNIE do małych, prostych modeli z PLA na Textured PEI (gdzie PLA samo puszcza po wystygnięciu).\n"
+            "• NIE używaj z płytą SuperTack ani przy PETG — nawet przy 30% mocy zatrzask przedniej osłonki A1 może puścić na przyklejonym modelu!"
         ),
         badge="Uwaga",
-        watch_out="Tylko do małych modeli z PLA na Textured PEI (nigdy SuperTack ani PETG!).",
+        watch_out="Miękki bezpiecznik M17 Y0.3 + blokada tyłu stołu + G28 Y — tylko do luźnego PLA na Textured PEI (nigdy SuperTack / PETG!).",
     ),
     Preset(
         id="anti_ooze_clean_tip",
@@ -2738,50 +2740,84 @@ def _apply_present_print(end_gcode: str) -> Tuple[str, List[str]]:
     return g, [f"Dodano wysunięcie stołu na Y{park_y:g} z bezpiecznym parkowaniem X{park_x:g} (prezentacja wydruku)"]
 
 
-def _apply_auto_eject(end_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
+def _apply_auto_eject(
+    end_gcode: str,
+    is_raw_gcode: bool = False,
+    base_printer: str = "",
+    skip_cooldown: bool = False,
+) -> Tuple[str, List[str]]:
+    """
+    Soft-torque Auto-Eject ('try gently, stall safely if stuck'):
+    - Uses printer envelope (A1 mini 180mm / A1 256mm) so A1 never descends into center of bed!
+    - Triple collision guard: max_layer_z < 120mm, not 'by object', AND back of plate clear (>=30mm behind model).
+    - Drops Y-motor current to 30% (M17 S / M17 Y0.3) and pushes gently (F1200 = 20mm/s): loose PLA slides off,
+      stuck prints stall the Y motor softly instead of bending the nozzle/hotend!
+    - Lifts Z FIRST above model (max_layer_z + 20mm), restores motor current (M17 R), re-homes Y (G28 Y), and parks.
+    """
+    env = _detect_printer_envelope(end_gcode, base_printer)
+    max_z = env["max_z"]
+    bed_min = env["bed_min"]
+    bed_max = env["bed_max"]
+    back_safe_y = bed_max - 30.0  # 135mm on A1 mini, 211mm on A1 -> ensures clear space behind print before descending!
+    park_x = env["park_x"]
+    park_y = env["park_y"]
+
+    cool_lines = "" if skip_cooldown else (
+        "M106 P1 S255 ; cooling fan 100pct\n"
+        "G4 S420 ; active 7-min cooldown (~32C on bed without M190 R HMS error)\n"
+        "M106 P1 S0\n"
+    )
+
     if is_raw_gcode:
         eject = (
-            "\n; (Preset) Auto-Eject after active fan bed cooldown (Bambu-safe, no M190 R!)\n"
+            "\n; (Preset) Soft-Torque Auto-Eject (M17 Y0.3 safety fuse + G28 Y recovery, NO M190 R!)\n"
             "M400\n"
             "M104 S0 ; hotend off\n"
             "M140 S0 ; bed off\n"
-            "M106 P1 S255 ; cooling fan 100pct\n"
-            "G4 S420 ; active 7-min cooldown (~32C on A1 mini bed without HMS error)\n"
-            "M106 P1 S0\n"
-            "G90\nG1 X-13 F6000\n"
-            "G91\nG1 Z10 F1200 ; safe clear height\nG90\n"
-            "G1 X90 Y165 F12000 ; safe behind model (away from back steel tab)\n"
-            "G1 Z3 F600 ; safe push height above PEI\n"
-            "G1 Y5 F2400 ; gentle push off front edge\n"
-            "G1 Y165 F6000\n"
-            "G1 Z40 F1200\n"
-            "G1 X-13 Y180 F6000\n"
+            f"{cool_lines}"
+            "G91\n"
+            "G1 Z15 F1200 ; lift Z FIRST before any XY move\n"
+            "G90\n"
+            f"G1 X{env['center_x']:g} Y{bed_max:g} F6000 ; safe behind model (away from back steel tab)\n"
+            "M17 S ; save factory motor currents\n"
+            "M17 Y0.3 ; soft-torque Y fuse (30pct power — stalls gently if print is still stuck!)\n"
+            "G1 Z4 F600 ; push height (4mm above PEI, clears brims)\n"
+            "G1 Y5 F1200 ; slow gentle push (20mm/s) off front edge\n"
+            "M400\n"
+            "G91\n"
+            "G1 Z40 F1200 ; lift Z FIRST before re-homing Y\n"
+            "G90\n"
+            "M17 R ; restore full motor currents\n"
+            "G28 Y ; re-home Y safely in case soft-torque Y skipped steps\n"
+            f"G1 X{park_x:g} Y{park_y:g} F6000 ; clean park\n"
         )
     else:
         eject = (
-            "\n; (Preset) Auto-Eject after active fan bed cooldown (guarded against tall/by-object prints, no M190 R!)\n"
-            "{if max_layer_z < 120.0 && print_sequence != \"by object\"}\n"
+            "\n; (Preset) Soft-Torque Auto-Eject (M17 Y0.3 fuse + back-clearance guard + G28 Y recovery, NO M190 R!)\n"
+            f"{{if max_layer_z < 120.0 && print_sequence != \"by object\" && (first_layer_print_min[1] + first_layer_print_size[1]) <= {back_safe_y:.1f}}}\n"
             "M400\n"
             "M104 S0 ; hotend off\n"
             "M140 S0 ; bed off\n"
-            "M106 P1 S255 ; cooling fan 100pct\n"
-            "G4 S420 ; active 7-min cooldown (~32C on A1 mini bed without HMS error)\n"
-            "M106 P1 S0\n"
+            f"{cool_lines}"
             "G90\n"
-            "G1 Z{min(max_layer_z + 15.0, 180.0)} F1200 ; lift safely BEFORE moving XY\n"
-            "G1 X90 Y165 F12000 ; safe behind model (away from back steel tab)\n"
-            "G1 Z3 F600 ; safe push height above PEI\n"
-            "G1 Y5 F2400 ; gentle push off front edge\n"
-            "G1 Y165 F6000\n"
-            "G1 Z40 F1200\n"
-            "G1 X-13 Y180 F6000\n"
+            f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST before moving XY\n"
+            f"G1 X{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}} Y{bed_max:g} F6000 ; align behind actual model X center\n"
+            "M17 S ; save factory motor currents\n"
+            "M17 Y0.3 ; soft-torque Y fuse (30pct power — stalls gently if print is still stuck!)\n"
+            "G1 Z4 F600 ; push height (4mm above PEI, clears brims)\n"
+            "G1 Y5 F1200 ; slow gentle push (20mm/s) off front edge\n"
+            "M400\n"
+            f"G1 Z{{min(max_layer_z + 20.0, {max_z:.1f})}} F1200 ; lift Z FIRST above model BEFORE restoring/homing Y!\n"
+            "M17 R ; restore full motor currents\n"
+            "G28 Y ; re-home Y safely in case soft-torque Y skipped steps on resistance\n"
+            f"G1 X{park_x:g} Y{park_y:g} F6000 ; clean park\n"
             "{endif}\n"
         )
     if re.search(r"^\s*M18\b", end_gcode, flags=re.M):
         g = re.sub(r"(?=^\s*M18\b)", eject, end_gcode, count=1, flags=re.M)
     else:
         g = end_gcode + eject
-    return g, ["Dodano bezpieczną sekwencję Auto-Eject (7 min chłodzenia + blokada dla wysokich / by-object)"]
+    return g, ["Dodano miękki Auto-Eject (bezpiecznik M17 Y0.3 + blokada tyłu stołu + G28 Y)"]
 
 
 def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
@@ -3581,7 +3617,8 @@ def apply_presets_to_3mf(
                 log.extend([f"[Prezentacja] {n}" for n in notes])
 
             elif pid == "auto_eject_cool":
-                end_gcode, notes = _apply_auto_eject(end_gcode)
+                has_other_cool = any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"))
+                end_gcode, notes = _apply_auto_eject(end_gcode, skip_cooldown=has_other_cool)
                 log.extend([f"[Auto-Eject] {n}" for n in notes])
 
             elif pid == "anti_ooze_clean_tip":

@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.54] - 2026-12-03
+
+### Ulepszono i Utwardzono
+- **Miękki Auto-Eject z bezpiecznikiem `M17 Y0.3` + blokadą tyłu stołu + `G28 Y` (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8354_soft_safe_auto_eject.py`):**
+  - Ulepszono Auto-Eject o ograniczenie mocy silnika Y do 30% (`M17 S` / `M17 Y0.3` + delikatny ruch `F1200`), blokadę wolnego tyłu płyty (`<= 135 mm` A1 mini / `<= 211 mm` A1), celowanie w środek X wydruku, pełne wsparcie A1 (`256 mm` / `X-48`) i A1 mini (`180 mm` / `X-13`), podniesienie Z przed powrotem (`max_layer_z + 20 mm`), przywrócenie `M17 R`, bazowanie `G28 Y` oraz pomijanie podwójnego chłodzenia przy włączonym Aktywnym chłodzeniu po druku.
+
 ## [8.3.53] - 2026-12-03
 
 ### Ulepszono

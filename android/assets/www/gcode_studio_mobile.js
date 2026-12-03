@@ -1137,6 +1137,17 @@
       );
     }
     if (c.present_print) endLines.push(`G1 X${parkX} F6000 ; Safe off-bed clearance\nG1 X${parkX} Y180 F6000 ; Present print`);
+    if (c.auto_eject) {
+      const bedMax = isA1Full ? 241 : 165;
+      const backSafe = bedMax - 30;
+      endLines.push(
+        `{if max_layer_z < 120.0 && print_sequence != "by object" && (first_layer_print_min[1] + first_layer_print_size[1]) <= ${backSafe}.0}`,
+        `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200\nG1 X{max(15.0, min(${bedMax}.0, first_layer_center_no_wipe_tower[0]))} Y${bedMax} F6000`,
+        `M17 S\nM17 Y0.3 ; Soft-torque 30% Y fuse (stalls gently if stuck!)\nG1 Z4 F600\nG1 Y5 F1200\nM400`,
+        `G1 Z{min(max_layer_z + 20.0, ${maxZ}.0)} F1200 ; Lift Z FIRST\nM17 R\nG28 Y ; Re-home Y safely\nG1 X${parkX} Y180 F6000`,
+        `{endif}`
+      );
+    }
     if (c.end_melody === "Cisza (Mute)") {
       endLines.push("; End melody muted");
     } else if (endMel) {
@@ -1324,7 +1335,7 @@
           ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
           ${mobChk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +10 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz poniżej.", "Lifts +10 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode below."))}
           ${mobChk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
-          ${mobChk("auto_eject", tr("Auto-Eject (zsuwanie wydruku)", "Auto-Eject (Experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk głowicą — tylko do druku seryjnego PLA!", "After 7 min cooldown pushes short print off bed — batch PLA runs only!"))}
+          ${mobChk("auto_eject", tr("Auto-Eject — miękki zrzut M17 Y0.3 (⚠️ eksperymentalne)", "Auto-Eject — Soft-Torque M17 Y0.3 (⚠️ experimental)"), tr("Obniża moc silnika Y do 30% (odpuści przy oporze!), zsuwa mały model PLA, podnosi Z i bazuje Y (G28 Y). Blokuje tył płyty!", "Drops Y-motor to 30% torque (stalls gently if stuck!), pushes small PLA part off, lifts Z & re-homes Y (G28 Y). Back-clearance guarded!"))}
           ${mobChk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk, gdy wykryje zablokowaną lub splątaną szpulę filamentu.", "Pauses print automatically if a tangled or jammed spool is detected."))}
           ${mobChk("plate_detect", tr("Wykrywanie kodu QR płyty roboczej", "Build Plate QR Detection"), tr("Sprawdza kod QR na płycie (wyłącz dla zamienników PEO/PEY bez kodu QR).", "Verifies plate QR code (disable for 3rd-party PEO/PEY plates without QR)."))}
           ${mobChk("motor_noise_cancel", tr("Tłumienie hałasu silników", "Motor Noise Cancellation"), tr("Aktywne wyciszanie silników krokowych podczas druku (zalecane ON).", "Active stepper motor noise reduction during printing (recommended ON)."))}
