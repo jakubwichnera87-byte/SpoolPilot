@@ -772,35 +772,35 @@ PRESETS: List[Preset] = [
         name="Chłodzenie stołu do ~39°C (5 min, bezpieczne bez M190 R!)",
         category="Koniec & Automatyzacja",
         icon="❄️",
-        short_desc="Aktywnie studzi model i płytę +20 mm nad wydrukiem przez 5 min (300 s, ~39°C) z omiataniem 5 punktów.",
+        short_desc="Aktywnie studzi model i płytę +10 mm nad wydrukiem przez 5 min (300 s, ~39°C) z omiataniem 5 punktów.",
         details=(
             "CO ROBI:\n"
-            "• Wyłącza grzałki (M104 S0, M140 S0), podnosi Z na +25 mm NAD najwyższą warstwę, ustawia wentylator +20 mm nad wydrukiem i omiata 5 punktów nadmuchem 100% przez 5 min (300 s — stół A1 mini schodzi z 65–70°C do ok. 38–39°C!).\n"
+            "• Wyłącza grzałki (M104 S0, M140 S0), podnosi Z na +15 mm NAD najwyższą warstwę, ustawia wentylator +10 mm nad wydrukiem i omiata 5 punktów nadmuchem 100% przez 5 min (300 s — stół A1 mini schodzi z 65–70°C do ok. 38–39°C!).\n"
             "• NIE używa komendy M190 R (która na firmware A1/A1 mini wywoływała fałszywy błąd HMS limitu stołu!).\n"
-            "• Pełna ochrona przed kolizją: dla wysokich wydruków (>155 mm na A1 mini / >231 mm na A1) lub trybu Print by Object NIE wlatuje nad stół — podnosi Z na maksimum i dmucha bezpiecznie z boku.\n"
-            "• Jeśli zaznaczysz razem z 'Turbo-chłodzenie 90s', NIE sumują się — wykonuje się jeden cykl 300 s.\n\n"
+            "• Pełna ochrona przed kolizją: dla skrajnie wysokich wydruków pod sam sufit (>175 mm na A1 mini / >251 mm na A1, gdzie brakuje już 5 mm luzu) lub trybu Print by Object NIE wlatuje nad stół — podnosi Z na maksimum i dmucha bezpiecznie z boku.\n"
+            "• Jeśli zaznaczysz razem z 'Szybkie chłodzenie 90 s', NIE sumują się — wykonuje się jeden cykl 300 s.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Dopiero po wystudzeniu drukarka parkuje na bok, gra melodię i wysyła powiadomienie 'Gotowe!' — zdejmujesz PETG/PLA bezpiecznie bez wyginania."
         ),
         badge="AMS Safe",
-        watch_out="100% ochrona przed kolizją (A1 i A1 mini, zero błędów HMS); wydłuża końcówkę o 5 min (300 s). Nie trzeba łączyć z Turbo 90s.",
+        watch_out="100% ochrona przed kolizją (A1 i A1 mini, zero błędów HMS); wydłuża końcówkę o 5 min (300 s) mocnego nadmuchu +10 mm.",
     ),
     Preset(
         id="post_print_fan_cool_90s",
         name="Szybkie chłodzenie wydruku (90 s wentylator 100%)",
         category="Koniec & Automatyzacja",
         icon="💨",
-        short_desc="Krótka wersja (90 s) aktywnego chłodzenia +20 mm NAD modelem — szybko utwardza wydruk bez czekania na stół.",
+        short_desc="Krótka wersja (90 s) aktywnego chłodzenia +10 mm NAD modelem — szybko utwardza wydruk bez czekania na stół.",
         details=(
             "CO ROBI:\n"
             "• To krótszy wariant (90 s zamiast 5 min) tego samego bezpiecznego chłodzenia nad modelem.\n"
-            "• Podnosi Z na +25 mm NAD najwyższą warstwę, ustawia wentylator +20 mm nad wydrukiem i omiata model nadmuchem 100% (M106 P1 S255) przez 90 sekund, po czym podnosi Z i parkuje na bok.\n"
-            "• Dla wysokich wydruków lub Print by Object podnosi Z na maksimum i dmucha z boku (zero ryzyka kolizji).\n\n"
+            "• Podnosi Z na +15 mm NAD najwyższą warstwę, ustawia wentylator +10 mm nad wydrukiem i omiata model nadmuchem 100% (M106 P1 S255) przez 90 sekund, po czym podnosi Z i parkuje na bok.\n"
+            "• Dla skrajnie wysokich wydruków pod sam sufit (>175 mm / >251 mm) lub Print by Object podnosi Z na maksimum i dmucha z boku (zero ryzyka kolizji).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Nie musisz łączyć z 'Chłodzenie do ~39°C' — jeśli włączysz oba naraz, i tak wygra dłuższy czas (300 s)."
         ),
         badge="AMS Safe",
-        watch_out="Krótka wersja (90 s) chłodzenia +20 mm nad modelem; pełna ochrona kolizji dla A1 i A1 mini.",
+        watch_out="Krótka wersja (90 s) mocnego nadmuchu +10 mm nad modelem; pełna ochrona kolizji dla A1 i A1 mini.",
     ),
     Preset(
         id="slow_anneal_cooldown",
@@ -3032,9 +3032,10 @@ def _apply_unified_post_cooling(
     """
     Single smooth overhead post-print cooling block — NEVER bounces up/down twice, NEVER uses M190 R,
     and is 100% mathematically collision-guarded across A1 mini (180mm), A1 (256mm), and CoreXY (250mm):
-    - Overhead sweep ONLY runs when max_layer_z <= (max_z - 25mm) AND print_sequence != "by object".
-    - Guarantees >= 25mm clearance on approach and >= 20mm (2.0 cm) air gap during entire 5-point sweep.
-    - For tall prints or Print by Object, lifts Z FIRST to full max_z ceiling BEFORE parking off-bed!
+    - Overhead sweep runs up to max_layer_z <= (max_z - 5mm) AND print_sequence != "by object"
+      (full +10mm hover up to 170mm A1 mini / 246mm A1, >=5mm headroom up to 175mm / 251mm;
+       only prints practically touching Z180/Z256 ceiling where 0-4mm remains cool from the side!).
+    - For ceiling-touching prints or Print by Object, lifts Z FIRST to full max_z ceiling BEFORE parking off-bed!
     """
     notes: List[str] = []
     if not wait_bed_temp and turbo_fan_sec <= 0 and not slow_anneal and not explicit_cool_sec:
@@ -3042,7 +3043,7 @@ def _apply_unified_post_cooling(
 
     env = _detect_printer_envelope(end_gcode, base_printer)
     max_z = env["max_z"]
-    safe_ceiling = max_z - 25.0  # 155mm on A1 mini, 231mm on A1 -> guarantees >=25mm approach & >=20mm hover!
+    safe_ceiling = max_z - 5.0  # 175mm on A1 mini, 251mm on A1 -> guarantees >=5-10mm clearance & prevents 0mm scrape at Z180/Z256!
     bed_min = env["bed_min"]
     bed_max = env["bed_max"]
     park_x = env["park_x"]
@@ -3050,13 +3051,13 @@ def _apply_unified_post_cooling(
 
     if is_raw_gcode:
         if raw_max_z is not None and raw_max_z <= safe_ceiling:
-            z_safe = f"{min(raw_max_z + 25.0, max_z):.2f}"
-            z_hover = f"{min(raw_max_z + 20.0, max_z):.2f}"
+            z_safe = f"{min(raw_max_z + 15.0, max_z):.2f}"
+            z_hover = f"{min(raw_max_z + 10.0, max_z):.2f}"
             z_up = f"{min(raw_max_z + 80.0, max_z):.2f}"
             move_in = (
-                f"G90\nG1 Z{z_safe} F1200 ; lift Z FIRST (+25mm above model) before any XY move\n"
+                f"G90\nG1 Z{z_safe} F1200 ; lift Z FIRST (+15mm above model) before any XY move\n"
                 f"G1 X{env['center_x']:g} Y{env['center_y']:g} F6000 ; center fan duct (behind nozzle) over bed center\n"
-                f"G1 Z{z_hover} F1200 ; safe +20mm (2cm) above tallest layer\n"
+                f"G1 Z{z_hover} F1200 ; safe +10mm (1cm) strong airflow above tallest layer\n"
             )
             move_out = (
                 f"G1 Z{z_up} F1200 ; lift Z FIRST before parking\n"
@@ -3067,15 +3068,15 @@ def _apply_unified_post_cooling(
             move_in = ""
             move_out = ""
     else:
-        # ALWAYS lift Z FIRST (+25mm) before ANY X/Y move (even if user manually deleted factory Z-lift!),
+        # ALWAYS lift Z FIRST (+15mm) before ANY X/Y move (even if user manually deleted factory Z-lift!),
         # clamp X/Y strictly inside [bed_min..bed_max] (clear of plate edges & rear steel alignment tab),
         # and shift Y by -14mm so the part-cooling fan (behind nozzle) sits dead-center over the print!
         move_in = (
             "G90\n"
-            f"G1 Z{{min(max_layer_z + 25.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+25mm) before moving over plate\n"
+            f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over plate\n"
             f"G1 X{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}} "
             f"Y{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}} F6000 ; center cooling fan (behind nozzle) over print\n"
-            f"G1 Z{{min(max_layer_z + 20.0, {max_z:.1f})}} F1200 ; settle safely +20mm (2cm) above tallest model\n"
+            f"G1 Z{{min(max_layer_z + 10.0, {max_z:.1f})}} F1200 ; settle safely +10mm (1cm) above tallest model\n"
         )
         move_out = (
             f"G1 Z{{min(max_layer_z + 80.0, {max_z:.1f})}} F1200 ; lift Z FIRST before parking\n"
@@ -3113,7 +3114,7 @@ def _apply_unified_post_cooling(
         lines.append("M140 S0 ; ensure bed heater is off")
         if not is_raw_gcode:
             # Double collision guard:
-            # 1) max_layer_z <= safe_ceiling (max_z - 25mm) -> guarantees >=25mm approach & >=20mm sweep clearance!
+            # 1) max_layer_z <= safe_ceiling (max_z - 5mm) -> prevents 0-4mm scraping on Z180/Z256 ceiling-touching prints!
             # 2) print_sequence != "by object" -> prevents sweeping over a taller earlier object!
             lines.append(f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}")
         if move_in:
@@ -3159,9 +3160,9 @@ def _apply_unified_post_cooling(
             lines.append(f"G1 X{park_x:g} Y{park_y:g} F6000")
             lines.append("{endif}")
         if wait_bed_temp is not None:
-            notes.append(f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +20 mm z omiataniem, pełna ochrona kolizji)")
+            notes.append(f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +10 mm z omiataniem, pełna ochrona kolizji)")
         elif turbo_fan_sec > 0 or explicit_cool_sec:
-            notes.append(f"Aktywny nadmuch 100% przez {cool_sec} s (+20 mm z omiataniem, pełna ochrona kolizji)")
+            notes.append(f"Aktywny nadmuch 100% przez {cool_sec} s (+10 mm z omiataniem, pełna ochrona kolizji)")
         else:
             notes.append(f"Spokojne dochłodzenie po Anti-Warp ({cool_sec} s)")
 

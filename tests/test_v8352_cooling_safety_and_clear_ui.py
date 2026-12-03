@@ -52,37 +52,37 @@ M18 X Y Z
 
 
 def test_a1_mini_cooling_collision_guards_and_z_first_ordering():
-    """Verify A1 mini overhead sweep guards <= 155mm, lifts Z +25mm FIRST, hovers +20mm, and in {else} lifts Z180 BEFORE X-13."""
+    """Verify A1 mini overhead sweep guards <= 175mm, lifts Z +15mm FIRST, hovers +10mm, and in {else} lifts Z180 BEFORE X-13."""
     from backend.gcode_studio.engine import _apply_unified_post_cooling
 
     out, _ = _apply_unified_post_cooling(A1_MINI_END_SAMPLE, wait_bed_temp=39, base_printer="Bambu Lab A1 mini 0.4 nozzle")
     cool_block = out.split("; (Preset) Unified Post-Print Cooling", 1)[1]
-    assert '{if max_layer_z <= 155.0 && print_sequence != "by object"}' in cool_block
+    assert '{if max_layer_z <= 175.0 && print_sequence != "by object"}' in cool_block
     assert not re.search(r"^\s*M190\s+R", out, flags=re.M)
 
-    # In the overhead branch: Z+25 lift MUST precede any X/Y move over the bed
-    if_part = cool_block.split('{if max_layer_z <= 155.0 && print_sequence != "by object"}', 1)[1].split("{else}", 1)[0]
-    pos_z_lift = if_part.index("G1 Z{min(max_layer_z + 25.0, 180.0)}")
+    # In the overhead branch: Z+15 lift MUST precede any X/Y move over the bed
+    if_part = cool_block.split('{if max_layer_z <= 175.0 && print_sequence != "by object"}', 1)[1].split("{else}", 1)[0]
+    pos_z_lift = if_part.index("G1 Z{min(max_layer_z + 15.0, 180.0)}")
     pos_xy_in = if_part.index("first_layer_center_no_wipe_tower[0]")
-    pos_z_hover = if_part.index("G1 Z{min(max_layer_z + 20.0, 180.0)}")
+    pos_z_hover = if_part.index("G1 Z{min(max_layer_z + 10.0, 180.0)}")
     pos_z_out = if_part.index("G1 Z{min(max_layer_z + 80.0, 180.0)}")
     pos_park_x = if_part.index("G1 X-13 F6000")
     assert pos_z_lift < pos_xy_in < pos_z_hover < pos_z_out < pos_park_x
 
-    # In the {else} branch (tall >155mm or by-object): Z180 lift MUST precede X-13!
+    # In the {else} branch (ceiling-touching >175mm or by-object): Z180 lift MUST precede X-13!
     else_part = cool_block.split("{else}", 1)[1].split("{endif}", 1)[0]
     assert else_part.index("G1 Z180 F1200") < else_part.index("G1 X-13 F6000")
 
 
 def test_a1_full_size_256mm_never_drives_down_to_z180_or_wrong_x():
-    """Verify Bambu Lab A1 (256x256x256) uses 231mm guard, Z256 ceiling, and X-48 park — NEVER Z180 or X-13!"""
+    """Verify Bambu Lab A1 (256x256x256) uses 251mm guard, Z256 ceiling, and X-48 park — NEVER Z180 or X-13!"""
     from backend.gcode_studio.engine import _apply_unified_post_cooling, _apply_anti_ooze_clean_tip
 
     out, _ = _apply_unified_post_cooling(A1_FULL_END_SAMPLE, wait_bed_temp=39, base_printer="Bambu Lab A1 0.4 nozzle")
     cool_block = out.split("; (Preset) Unified Post-Print Cooling", 1)[1]
-    assert '{if max_layer_z <= 231.0 && print_sequence != "by object"}' in cool_block
-    assert "G1 Z{min(max_layer_z + 25.0, 256.0)}" in cool_block
-    assert "G1 Z{min(max_layer_z + 20.0, 256.0)}" in cool_block
+    assert '{if max_layer_z <= 251.0 && print_sequence != "by object"}' in cool_block
+    assert "G1 Z{min(max_layer_z + 15.0, 256.0)}" in cool_block
+    assert "G1 Z{min(max_layer_z + 10.0, 256.0)}" in cool_block
     else_part = cool_block.split("{else}", 1)[1].split("{endif}", 1)[0]
     assert "G1 Z256 F1200" in else_part
     assert "G1 Z180" not in else_part
@@ -96,26 +96,26 @@ def test_a1_full_size_256mm_never_drives_down_to_z180_or_wrong_x():
 
 
 def test_raw_gcode_blocks_overhead_flight_on_by_object_or_tall_prints():
-    """Verify raw .gcode patching NEVER flies over the bed if print_sequence is by-object or printed Z > max_z - 25."""
+    """Verify raw .gcode patching NEVER flies over the bed if print_sequence is by-object or printed Z > max_z - 5."""
     from backend.gcode_studio.engine import _extract_safe_raw_max_z, _apply_unified_post_cooling
 
     by_obj_gcode = "; max_z_height: 40.0\n; print_sequence = by object\nG90\nG1 Z40.0 F1200\n; MACHINE_END_GCODE_START\nM18\n"
     assert _extract_safe_raw_max_z(by_obj_gcode) is None
 
-    # Misleading header (30mm) vs actual printed move (162mm) -> must detect 162mm and block A1 mini overhead flight!
-    tall_gcode = "; max_z_height: 30.0\nG90\nG1 Z162.4 F1200\n; MACHINE_END_GCODE_START\nM18\n"
+    # Misleading header (30mm) vs actual ceiling-touching move (177.4mm) -> must detect 177.4mm and block A1 mini overhead flight!
+    tall_gcode = "; max_z_height: 30.0\nG90\nG1 Z177.4 F1200\n; MACHINE_END_GCODE_START\nM18\n"
     true_z = _extract_safe_raw_max_z(tall_gcode)
-    assert true_z == pytest.approx(162.4)
+    assert true_z == pytest.approx(177.4)
     out, _ = _apply_unified_post_cooling(A1_MINI_END_SAMPLE, wait_bed_temp=39, is_raw_gcode=True, raw_max_z=true_z)
-    assert "center fan duct" not in out  # stayed parked, did NOT fly over 162.4mm tall model!
+    assert "center fan duct" not in out  # stayed parked, did NOT scrape 177.4mm ceiling-touching model!
 
-    # Safe short print (45mm) on A1 mini -> lifts to 70mm FIRST, hovers at 65mm (+20mm)
+    # Safe short print (45mm) on A1 mini -> lifts to 60mm FIRST (+15mm), hovers at 55mm (+10mm)
     short_gcode = "; max_z_height: 45.0\nG90\nG1 Z45.0 F1200\n; MACHINE_END_GCODE_START\nM18\n"
     assert _extract_safe_raw_max_z(short_gcode) == pytest.approx(45.0)
     out_s, _ = _apply_unified_post_cooling(A1_MINI_END_SAMPLE, turbo_fan_sec=90, is_raw_gcode=True, raw_max_z=45.0)
-    assert "G1 Z70.00 F1200" in out_s
-    assert "G1 Z65.00 F1200" in out_s
-    assert out_s.index("G1 Z70.00 F1200") < out_s.index("G1 X90 Y76 F6000") < out_s.index("G1 Z65.00 F1200")
+    assert "G1 Z60.00 F1200" in out_s
+    assert "G1 Z55.00 F1200" in out_s
+    assert out_s.index("G1 Z60.00 F1200") < out_s.index("G1 X90 Y76 F6000") < out_s.index("G1 Z55.00 F1200")
 
 
 def test_unified_90s_mode_and_no_duplicate_pc_checkbox(monkeypatch):
@@ -145,7 +145,7 @@ def test_unified_90s_mode_and_no_duplicate_pc_checkbox(monkeypatch):
     eg = res["machine_end_gcode"]
     assert "total 90s" in eg
     assert "M140 S55" not in eg
-    assert '{if max_layer_z <= 155.0 && print_sequence != "by object"}' in eg
+    assert '{if max_layer_z <= 175.0 && print_sequence != "by object"}' in eg
 
     pc_src = PC_GS_JS.read_text(encoding="utf-8")
     assert 'chk("post_fan_cool_90s"' not in pc_src
@@ -188,7 +188,7 @@ def test_android_unified_cooling_ui_dependencies_offline():
             page.wait_for_timeout(150)
             end_code = page.locator("#mob-wiz-code-ta").input_value()
             assert "G4 S90" in end_code
-            assert "max_layer_z <= 155.0" in end_code
+            assert "max_layer_z <= 175.0" in end_code
 
             if lang == "en":
                 txt = page.locator("#mob-gcode-root").inner_text()

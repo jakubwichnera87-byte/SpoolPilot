@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.53] - 2026-12-03
+
+### Ulepszono
+- **Mocniejsze chłodzenie nad modelem na `+10 mm` i szerszy próg wysokości (`backend/gcode_studio/engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8352_cooling_safety_and_clear_ui.py`):**
+  - Obniżono wysokość 5-punktowego omiatania z `+20 mm` do **`+10 mm`** (podejście `+15 mm` najpierw w Z) dla wyraźnie mocniejszego nadmuchu oraz poszerzono próg przelotu nad modelem do `max_z - 5 mm` (`<= 175 mm` na A1 mini / `<= 251 mm` na A1) przy zachowaniu pełnej ochrony *Print by Object* i skrajnie wysokich wydruków pod sufit.
+
 ## [8.3.52] - 2026-12-03
 
 ### Naprawiono i Ulepszono

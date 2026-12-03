@@ -4,6 +4,12 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.53] - 2026-12-03
+
+### Improved
+- **Stronger +10 mm Post-Print Cooling Sweep & Wider Ceiling Guard (`backend/gcode_studio/engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8352_cooling_safety_and_clear_ui.py`):**
+  - Lowered overhead 5-point cooling sweep hover from `+20 mm` to **`+10 mm`** (`+15 mm` Z-first approach) for stronger directional airflow, and widened the overhead sweep threshold to `max_z - 5 mm` (`<= 175 mm` on A1 mini / `<= 251 mm` on A1) while preserving full `by object` and ceiling-touching safety guards.
+
 ## [8.3.52] - 2026-12-03
 
 ### Fixed & Improved
