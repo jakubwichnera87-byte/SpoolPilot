@@ -167,6 +167,7 @@ def scale_m1006_volume(gcode: str, volume_pct: int) -> str:
 
     def _scale_line(m: re.Match) -> str:
         prefix, rest = m.group(1), m.group(2)
+        code, sep, comment = rest.partition(";")
         def _rep(vm: re.Match) -> str:
             letter = vm.group(1)
             orig = int(vm.group(2))
@@ -174,7 +175,7 @@ def scale_m1006_volume(gcode: str, volume_pct: int) -> str:
                 return f"{letter}0"
             scaled = 0 if vp == 0 else max(1, min(100, round(orig * vp / 100.0)))
             return f"{letter}{scaled}"
-        return prefix + re.sub(r"\b([LMN])(\d+)\b", _rep, rest)
+        return prefix + re.sub(r"\b([LMN])(\d+)\b", _rep, code) + sep + comment
 
     return re.sub(r"^(\s*M1006\s+)(A\d+[^\r\n]*)$", _scale_line, gcode, flags=re.M)
 
@@ -212,6 +213,7 @@ import wave
 
 _play_lock = threading.Lock()
 _wav_file_cache: Dict[str, str] = {}
+_WAV_CACHE_MAX = 24
 
 
 def _bambu_note_to_hz(note: int) -> float:
@@ -220,12 +222,14 @@ def _bambu_note_to_hz(note: int) -> float:
 
 
 def _ensure_melody_wav_file(melody_key: str, volume_pct: int = 100, sample_rate: int = 22050) -> str:
-    """Synthesizes a crisp piezo/buzzer-style PCM WAV file in %TEMP% (works on ALL Windows speakers/headsets)."""
+    """Synthesizes a crisp piezo/buzzer-style PCM WAV file in %TEMP% (thread-safe, atomic, bounded cache)."""
     vp = max(5, min(100, int(volume_pct)))
     cache_key = f"{melody_key}_{vp}"
-    cached = _wav_file_cache.get(cache_key)
-    if cached and os.path.isfile(cached):
-        return cached
+    with _play_lock:
+        cached = _wav_file_cache.get(cache_key)
+        if cached and os.path.isfile(cached):
+            return cached
+
     spec = MELODY_SPECS[melody_key]
     samples: List[int] = []
     two_pi = 2.0 * math.pi
@@ -243,7 +247,6 @@ def _ensure_melody_wav_file(melody_key: str, volume_pct: int = 100, sample_rate:
         fade_out = min(int(sample_rate * 0.015), n_frames // 2)
         for i in range(n_frames):
             t = i / sample_rate
-            # Warm piezo-like blend: fundamental + soft 3rd harmonic (sounds just like Bambu A1 speaker!)
             phase = two_pi * freq * t
             val = 0.78 * math.sin(phase) + 0.22 * math.sin(3.0 * phase)
             env = 1.0
@@ -252,16 +255,36 @@ def _ensure_melody_wav_file(melody_key: str, volume_pct: int = 100, sample_rate:
             elif fade_out > 0 and i >= n_frames - fade_out:
                 env = (n_frames - i) / fade_out
             samples.append(max(-32767, min(32767, int(amp * env * val))))
-        # Tiny 12ms crisp gap between notes so repeated notes articulate clearly
         samples.extend([0] * int(sample_rate * 0.012))
 
-    wav_path = os.path.join(tempfile.gettempdir(), f"bambu_jukebox_{cache_key}.wav")
-    with wave.open(wav_path, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
-    _wav_file_cache[cache_key] = wav_path
+    tmp_dir = tempfile.gettempdir()
+    wav_path = os.path.join(tmp_dir, f"bambu_jukebox_{cache_key}.wav")
+    raw_frames = struct.pack(f"<{len(samples)}h", *samples)
+    with _play_lock:
+        fd, tmp_wav = tempfile.mkstemp(prefix="bambu_jukebox_", suffix=".tmp", dir=tmp_dir)
+        os.close(fd)
+        try:
+            with wave.open(tmp_wav, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(raw_frames)
+            os.replace(tmp_wav, wav_path)
+        except Exception:
+            try:
+                os.unlink(tmp_wav)
+            except OSError:
+                pass
+            raise
+        _wav_file_cache[cache_key] = wav_path
+        while len(_wav_file_cache) > _WAV_CACHE_MAX:
+            old_k = next(iter(_wav_file_cache))
+            old_p = _wav_file_cache.pop(old_k, None)
+            if old_p and old_p != wav_path:
+                try:
+                    os.unlink(old_p)
+                except OSError:
+                    pass
     return wav_path
 
 

@@ -5194,13 +5194,21 @@ details[open].shop-add > summary::before {
   padding: 4px 9px;
 }
 
+#gcode-studio-root .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#gcode-studio-root .row.wrap {
+  flex-wrap: wrap;
+}
 .gs-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 10px;
 }
 .gs-cards-grid.cols-3 {
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
 }
 .gs-card {
   display: flex;
@@ -5456,6 +5464,7 @@ details[open].shop-add > summary::before {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 9px 12px;
   border-radius: 9px;
@@ -5480,7 +5489,8 @@ details[open].shop-add > summary::before {
 }
 .gs-search-inp {
   width: 100%;
-  min-width: 260px;
+  min-width: 0;
+  flex: 1 1 220px;
   max-width: 440px;
 }
 .gs-tools-grid {
@@ -5501,12 +5511,15 @@ details[open].shop-add > summary::before {
 }
 .gs-diff-row {
   display: grid;
-  grid-template-columns: minmax(110px, 1.2fr) 1fr 1fr;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   font-size: 0.74rem;
   padding: 4px 6px;
   border-radius: 6px;
   background: rgba(24, 32, 44, 0.7);
+}
+.gs-diff-row code {
+  word-break: break-all;
 }
 .gs-diff-a { color: #fca5a5; word-break: break-all; }
 .gs-diff-b { color: #86efac; word-break: break-all; }

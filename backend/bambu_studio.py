@@ -982,8 +982,17 @@ def export_spools_to_bambu_studio_presets(
             sys_index=sys_index,
         )
 
+        def _safe_num(val: Any, default: float) -> float:
+            if val is None or val == "":
+                return default
+            try:
+                f = float(val)
+                return f if math.isfinite(f) else default
+            except (ValueError, TypeError):
+                return default
+
         eff_c_exp = sp.get("effective_cost_per_kg")
-        raw_cost_exp = float(eff_c_exp) if eff_c_exp is not None else (float(sp["cost_per_kg"]) if sp.get("cost_per_kg") is not None else 60.0)
+        raw_cost_exp = _safe_num(eff_c_exp, _safe_num(sp.get("cost_per_kg"), 60.0))
         cost_kg = round(max(0.0, raw_cost_exp), 2)
         cost_str = f"{cost_kg:.2f}" if cost_kg % 1 else str(int(cost_kg))
         col_hex = hex6(sp.get("hex") or sp.get("rgba") or "#00AE42")
@@ -1082,42 +1091,92 @@ def export_spools_to_bambu_studio_presets(
                 "subtype": sp.get("subtype") or "",
                 "color_name": col_name,
                 "color_hex": col_hex,
-                "remaining_g": round(float(sp.get("remaining_g") or 0.0), 1),
+                "remaining_g": round(max(0.0, _safe_num(sp.get("remaining_g"), 0.0)), 1),
                 "cost_per_kg_pln": cost_kg,
                 "assigned_slots": sp.get("assigned_slots") or [],
                 "needs_drying": bool(drying_meta.get("needs_drying") or drying_meta.get("is_due")),
             }
         )
 
+    def _parse_info_kv(ip: Path) -> dict[str, str]:
+        out: dict[str, str] = {}
+        if not ip.is_file():
+            return out
+        try:
+            for ln in ip.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    out[k.strip()] = v.strip()
+        except OSError:
+            pass
+        return out
+
+    app_blk = conf.get("app") if isinstance(conf.get("app"), dict) else {}
+    cloud_sync_on = app_blk.get("sync_user_preset") is True
+
     # 1. Sweep any orphaned, archived, renamed, or legacy weight-suffixed BambuSpool/SpoolPilot .json/.info files
     #    without deleting unchanged canonical files (prevents Bambu Cloud preset duplication!).
     removed_orphans = 0
     removed_duplicates = 0
-    for _uid_str, f_dir, _acc_dir in targets:
-        f_dir.mkdir(parents=True, exist_ok=True)
+    for uid_str, f_dir, _acc_dir in targets:
+        try:
+            f_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        eff_uid_clean = uid_str if uid_str.isdigit() else ""
         clean_dirs = [f_dir]
         if (f_dir / "base").is_dir():
             clean_dirs.append(f_dir / "base")
         for cdir in clean_dirs:
+            # Handle orphaned stems (pair .json + .info cleanly so Cloud Sync tombstones work)
+            orphan_stems: set[str] = set()
             for pattern in _MANAGED_PRESET_GLOBS:
                 for old_f in cdir.glob(pattern):
                     if cdir == f_dir and old_f.stem in canonical_stems:
                         continue
-                    is_dup = bool(_WEIGHT_SUFFIX_STEM_RE.match(old_f.stem))
-                    try:
-                        old_f.unlink(missing_ok=True)
-                        removed_orphans += 1
-                        if is_dup:
-                            removed_duplicates += 1
-                    except Exception:
-                        pass
+                    orphan_stems.add(old_f.stem)
+            for ostem in orphan_stems:
+                oj = cdir / f"{ostem}.json"
+                oi = cdir / f"{ostem}.info"
+                is_dup = bool(_WEIGHT_SUFFIX_STEM_RE.match(ostem))
+                o_info = _parse_info_kv(oi)
+                o_sid = o_info.get("setting_id", "").strip()
+                if cloud_sync_on and eff_uid_clean and o_sid and oi.is_file() and cdir == f_dir:
+                    if o_info.get("sync_info") != "delete":
+                        try:
+                            prev_t = int(o_info.get("updated_time") or "0")
+                        except ValueError:
+                            prev_t = 0
+                        ts = max(now_epoch, prev_t + 10)
+                        try:
+                            oi.write_text(
+                                f"sync_info = delete\nuser_id = {eff_uid_clean}\nsetting_id = {o_sid}\n"
+                                f"base_id = {o_info.get('base_id', '')}\nupdated_time = {ts}\n",
+                                encoding="utf-8",
+                            )
+                            removed_orphans += 1
+                            if is_dup:
+                                removed_duplicates += 1
+                        except OSError:
+                            pass
+                    continue
+                for target_f in (oj, oi):
+                    if target_f.is_file():
+                        try:
+                            target_f.unlink(missing_ok=True)
+                            removed_orphans += 1
+                            if is_dup:
+                                removed_duplicates += 1
+                        except OSError:
+                            pass
 
     # 2. Write only new or actually modified canonical presets (skip identical files so weight updates cause 0 churn)
     for safe_stem, _profile_name, raw_json, user_setting_id, parent_base_id in prepared_presets:
         for uid_str, f_dir, _acc_dir in targets:
             json_path = f_dir / f"{safe_stem}.json"
             info_path = f_dir / f"{safe_stem}.info"
-            if json_path.is_file() and info_path.is_file():
+            cur_info = _parse_info_kv(info_path)
+            if json_path.is_file() and info_path.is_file() and cur_info.get("sync_info") != "delete":
                 try:
                     if json_path.read_text(encoding="utf-8", errors="ignore") == raw_json:
                         unchanged_count += 1
@@ -1126,17 +1185,27 @@ def export_spools_to_bambu_studio_presets(
                     pass
             # `user\default\filament\*.info` requires empty `user_id = `, while numeric account folders get `uid_str`
             eff_uid = uid_str if uid_str.isdigit() else ""
+            existing_sid = cur_info.get("setting_id", "").strip()
+            eff_sid = existing_sid or user_setting_id
             sync_mode = "update" if (json_path.is_file() or info_path.is_file()) else "create"
+            try:
+                prev_t = int(cur_info.get("updated_time") or "0")
+            except ValueError:
+                prev_t = 0
+            eff_ts = max(now_epoch, prev_t + 5)
             info_text = (
                 f"sync_info = {sync_mode}\n"
                 f"user_id = {eff_uid}\n"
-                f"setting_id = {user_setting_id}\n"
-                f"base_id = {parent_base_id}\n"
-                f"updated_time = {now_epoch}\n"
+                f"setting_id = {eff_sid}\n"
+                f"base_id = {cur_info.get('base_id') or parent_base_id}\n"
+                f"updated_time = {eff_ts}\n"
             )
-            json_path.write_text(raw_json, encoding="utf-8")
-            info_path.write_text(info_text, encoding="utf-8")
-            files_written += 1
+            try:
+                json_path.write_text(raw_json, encoding="utf-8")
+                info_path.write_text(info_text, encoding="utf-8")
+                files_written += 1
+            except OSError as exc:
+                logger.debug("Skipping locked preset %s: %s", json_path, exc)
 
     # 3. Remove legacy dead `filament_inventory/bambuspool_inventory.json` and save diagnostic snapshot in SpoolPilot data/
     for _uid_str, _f_dir, acc_dir in targets:
@@ -1156,7 +1225,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "SpoolPilot",
-            "version": "8.3.48",
+            "version": "8.3.49",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),

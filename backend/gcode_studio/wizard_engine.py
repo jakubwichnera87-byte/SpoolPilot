@@ -48,6 +48,11 @@ from .engine import (
     _apply_unified_post_cooling,
     _apply_wait_bed_cool,
     _bed_cool_seconds_for_target,
+    _detect_bambu_preset_version,
+    _get_active_bambu_user_dir,
+    _get_all_bambu_user_dirs,
+    _get_bambu_exe,
+    _get_bambu_studio_root,
     _mute_m1006,
     _replace_melody,
     _replace_start_melody,
@@ -58,7 +63,6 @@ from .engine import (
     get_bambu_profile_bed_type,
     set_bambu_profile_bed_type,
 )
-from ..bambu_studio import detect_bambu_studio_preset_version
 from .melodies import MELODY_SPECS, melody_key_from_label, scale_m1006_volume
 
 WIZARD_MELODY_OPTIONS: List[str] = [
@@ -257,9 +261,21 @@ WIZARD_TEMPLATES: Dict[str, WizardConfig] = {
 }
 
 
+def _find_system_machine_dirs() -> List[Path]:
+    dirs: List[Path] = []
+    bs_root = _get_bambu_studio_root()
+    if bs_root is not None:
+        dirs.append(bs_root / "system" / "BBL" / "machine")
+    exe = _get_bambu_exe()
+    if exe is not None:
+        dirs.append(exe.parent / "resources" / "profiles" / "BBL" / "machine")
+    dirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\machine"))
+    return [d for d in dirs if d.exists()]
+
+
 def list_available_printers() -> List[str]:
     """Lists installed Bambu Studio A1 mini / A1 machine presets."""
-    sys_m = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "machine"
+    sys_dirs = _find_system_machine_dirs()
     found: List[str] = []
     preferred = [
         "Bambu Lab A1 mini 0.4 nozzle",
@@ -271,19 +287,37 @@ def list_available_printers() -> List[str]:
         "Bambu Lab A1 0.6 nozzle",
         "Bambu Lab A1 0.8 nozzle",
     ]
-    if sys_m.exists():
-        for name in preferred:
-            if (sys_m / f"{name}.json").exists():
-                found.append(name)
+    for name in preferred:
+        if any((d / f"{name}.json").is_file() for d in sys_dirs):
+            found.append(name)
     return found or ["Bambu Lab A1 mini 0.4 nozzle"]
 
 
+def _validate_system_template_name(raw_name: str) -> str:
+    name = str(raw_name or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name or ":" in name or name.startswith("."):
+        raise ValueError(f"Nieprawidłowa nazwa szablonu drukarki: {raw_name!r}")
+    return name
+
+
 def load_printer_templates(base_printer: str) -> Dict[str, Any]:
-    """Resolves machine JSON + included start/end/timelapse templates for any A1 / A1 mini preset."""
-    sys_m = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "machine"
-    p_file = sys_m / f"{base_printer}.json"
-    if not p_file.exists():
-        p_file = sys_m / "Bambu Lab A1 mini 0.4 nozzle.json"
+    """Resolves machine JSON + included start/end/timelapse templates for any A1 / A1 mini preset safely."""
+    safe_printer = _validate_system_template_name(base_printer)
+    sys_dirs = _find_system_machine_dirs()
+    if not sys_dirs:
+        raise FileNotFoundError("Nie znaleziono katalogu systemowych profili drukarek Bambu Studio.")
+
+    sys_m: Optional[Path] = None
+    p_file: Optional[Path] = None
+    for d in sys_dirs:
+        cand = (d / f"{safe_printer}.json").resolve()
+        if cand.is_relative_to(d.resolve()) and cand.is_file():
+            sys_m = d
+            p_file = cand
+            break
+
+    if p_file is None or sys_m is None:
+        raise FileNotFoundError(f"Nie znaleziono szablonu systemowego dla drukarki '{safe_printer}'.")
 
     meta = json.loads(p_file.read_text(encoding="utf-8"))
     setting_id = meta.get("setting_id", "GM020")
@@ -292,9 +326,16 @@ def load_printer_templates(base_printer: str) -> Dict[str, Any]:
     end_g = meta.get("machine_end_gcode", "")
     tl_g = meta.get("time_lapse_gcode", "")
 
+    sys_m_resolved = sys_m.resolve()
     for inc in meta.get("include", []):
-        inc_p = sys_m / f"{inc}.json"
-        if inc_p.exists():
+        if not isinstance(inc, str):
+            continue
+        try:
+            safe_inc = _validate_system_template_name(inc)
+        except ValueError:
+            continue
+        inc_p = (sys_m / f"{safe_inc}.json").resolve()
+        if inc_p.is_relative_to(sys_m_resolved) and inc_p.is_file():
             inc_d = json.loads(inc_p.read_text(encoding="utf-8"))
             if "machine_start_gcode" in inc_d:
                 start_g = inc_d["machine_start_gcode"]
@@ -303,10 +344,10 @@ def load_printer_templates(base_printer: str) -> Dict[str, Any]:
             if "time_lapse_gcode" in inc_d:
                 tl_g = inc_d["time_lapse_gcode"]
 
-    # Fallback if nozzle variant inherits templates from 0.4 nozzle
+    # Fallback if nozzle variant inherits templates from 0.4 nozzle of the SAME printer family
     if not start_g:
-        fallback = "Bambu Lab A1 0.4 nozzle" if "A1 " in base_printer and "mini" not in base_printer else "Bambu Lab A1 mini 0.4 nozzle"
-        if fallback != base_printer:
+        fallback = "Bambu Lab A1 0.4 nozzle" if ("A1 " in safe_printer and "mini" not in safe_printer) else "Bambu Lab A1 mini 0.4 nozzle"
+        if fallback != safe_printer:
             fb = load_printer_templates(fallback)
             start_g = start_g or fb["machine_start_gcode"]
             end_g = end_g or fb["machine_end_gcode"]
@@ -395,7 +436,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         if smkey in MELODY_SPECS:
             start_g, note = _replace_start_melody(start_g, smkey, svol)
             changes.append(note)
-        elif smkey == "mute" and not cfg.start_sound:
+        elif smkey == "mute" or (not cfg.start_sound and smkey == "factory"):
             start_g, c = _mute_m1006(start_g)
             if c:
                 saved_sec += 5
@@ -522,10 +563,10 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         end_g, ao_notes = _apply_anti_ooze_clean_tip(end_g)
         changes.append("Anty-nitka: czyszczenie końcówki dyszy na szczotce po druku")
 
-    if cfg.end_bed_mode == "warm_55" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown:
+    if cfg.end_bed_mode == "warm_55" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown and not cfg.post_fan_cool_90s:
         end_g, _ = _apply_keep_bed_warm(end_g, 55)
         changes.append("Stół po druku: 55°C")
-    elif cfg.end_bed_mode == "warm_70" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown:
+    elif cfg.end_bed_mode == "warm_70" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown and not cfg.post_fan_cool_90s:
         end_g, _ = _apply_keep_bed_warm(end_g, 70)
         changes.append("Stół po druku: 70°C")
 
@@ -675,10 +716,7 @@ def save_wizard_profile_to_bambu(
 
     profile_name = cfg.profile_name.strip() or f"{cfg.base_printer} - Custom"
     safe_fname = _sanitize_profile_filename(profile_name)
-    try:
-        preset_version = detect_bambu_studio_preset_version() or "2.9.2.62"
-    except Exception:
-        preset_version = "2.9.2.62"
+    preset_version = _detect_bambu_preset_version()
 
     profile_data: Dict[str, Any] = {
         "from": "User",
@@ -697,23 +735,18 @@ def save_wizard_profile_to_bambu(
     if built["before_layer_change_gcode"].strip():
         profile_data["before_layer_change_gcode"] = built["before_layer_change_gcode"]
 
-    user_root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
-    targets: List[Tuple[Path, str]] = []
-    if user_root.exists():
-        for d in user_root.iterdir():
-            if d.is_dir() and (d.name == "default" or d.name.isdigit()):
-                targets.append((d / "machine", "" if d.name == "default" else d.name))
+    targets = [(udir / "machine", uid) for udir, uid in _get_all_bambu_user_dirs()]
     if not targets:
-        targets.append((user_root / "default" / "machine", ""))
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
 
     # Handle in-place rename cleanly when editing an existing profile under a new name
     replaced_old_path: Optional[str] = None
-    old_stem: Optional[str] = None
     if editing_path:
         ep = Path(editing_path)
         if ep.is_file():
             old_stem = ep.stem
-            if old_stem != safe_fname:
+            is_different = (old_stem.lower() != safe_fname.lower()) if os.name == "nt" else (old_stem != safe_fname)
+            if is_different:
                 try:
                     delete_user_bambu_profile(str(ep))
                     replaced_old_path = str(ep)
@@ -753,12 +786,9 @@ def save_wizard_profile_to_bambu(
 
 def list_user_printer_profiles() -> List[Tuple[str, str]]:
     """Returns [(display_name, json_path), ...] of all user printer profiles in active Bambu Studio dir."""
-    user_root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
-    if not user_root.exists():
+    active = _get_active_bambu_user_dir()
+    if active is None:
         return []
-    # Prefer numeric logged-in account folder over default
-    candidates = [d for d in user_root.iterdir() if d.is_dir() and d.name.isdigit()]
-    active = max(candidates, key=lambda d: d.stat().st_mtime) if candidates else (user_root / "default")
     mdir = active / "machine"
     if not mdir.exists():
         return []
@@ -776,7 +806,7 @@ def list_user_printer_profiles() -> List[Tuple[str, str]]:
 def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[str]]:
     """
     Loads an existing Bambu Studio user printer profile (.json) back into a WizardConfig!
-    1) Uses embedded '; @WIZARD_STATE {...}' if present (100% exact restore).
+    1) Uses embedded '; @WIZARD_STATE_B64 ...' if present (100% exact restore).
     2) Otherwise heuristically detects EVERY setting from start/end/layer/timelapse G-code!
     Returns (WizardConfig, detected_notes).
     """
@@ -816,11 +846,12 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
 
     if sg:
         cfg.ams_load = ("M620 S" in sg) and ("ULTRA_START" not in sg.upper())
-        if "G1 E5 " in sg or "G1 E10 F{" in sg:
+        # Exact match order matching _apply_custom_flush (6+4=10mm, 15+10=25mm, 25+25=50mm) + legacy patterns
+        if "G1 E6 F300" in sg or "G1 E4 F{" in sg or "G1 E5 " in sg:
             cfg.flush_amount = "10 mm (minimum)"
-        elif "G1 E18 " in sg or "G1 E12 F{" in sg:
+        elif "G1 E15 F300" in sg or "G1 E10 F{" in sg or "G1 E18 " in sg or "G1 E12 F{" in sg:
             cfg.flush_amount = "25 mm (Poop Saver)"
-        elif "G1 E30 " in sg or "G1 E25 F{" in sg:
+        elif "G1 E25 F300" in sg or "G1 E25 F{" in sg or "G1 E30 " in sg:
             cfg.flush_amount = "50 mm (połowa)"
         else:
             cfg.flush_amount = "100 mm (fabryczny)"
@@ -846,7 +877,11 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         cfg.parallel_preheat = ("keep nozzle prewarmed" in sg) or ("parallel" in sg.lower()) or ("M104 S140" in sg and "M190 S" in sg)
         cfg.bed_heat_soak = ("Heat Soak" in sg) or bool(re.search(r"M190[^\n]*\n\s*;[^\n]*Heat Soak", sg))
         cfg.vibration_sweep = bool(re.search(r"^\s*M970\b", sg, flags=re.M))
-        cfg.nozzle_wipe = ("Skipped long nozzle wipe" not in sg) and ("G1 X-13.5" in sg and "wipe nozzle" in sg.lower())
+        cfg.nozzle_wipe = (
+            "Skipped nozzle wipe" not in sg
+            and "Skipped long nozzle wipe" not in sg
+            and ("G1 X-13.5" in sg and "wipe nozzle" in sg.lower())
+        )
         if "Skipped ABL" in sg or not re.search(r"^\s*G29\s+A1\b", sg, flags=re.M):
             cfg.abl_mode = "skip"
         elif re.search(r"^\s*M1002\s+set_flag\s+g29_before_print_flag=1", sg, flags=re.M):
@@ -861,7 +896,7 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         else:
             cfg.flow_cal_mode = "checkbox"
 
-        if "Prime line removed" in sg or "No Prime Line" in sg:
+        if "Skipped prime line" in sg or "Prime line removed" in sg or "No Prime Line" in sg:
             cfg.prime_line = "none"
         elif "Short 35mm prime line" in sg:
             cfg.prime_line = "short"
@@ -932,16 +967,19 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         m_tot_cool = re.search(r"(?:total |unified active cooldown \()(\d+)s", eg)
         m_cool = re.search(r"(?:Wait for bed to cool to |M190 R)(\d+)", eg)
         if m_tot_cool:
-            cfg.wait_bed_cool = True
             s_det = int(m_tot_cool.group(1))
-            cfg.wait_bed_cool_sec = s_det
-            cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
+            if s_det == 90 and "turbo" in eg.lower() and not m_cool:
+                cfg.post_fan_cool_90s = True
+            else:
+                cfg.wait_bed_cool = True
+                cfg.wait_bed_cool_sec = s_det
+                cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
         elif m_cool:
             cfg.wait_bed_cool = True
             t_det = int(m_cool.group(1))
             cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(int(x) - t_det))
             cfg.wait_bed_cool_sec = _bed_cool_seconds_for_target(int(cfg.wait_bed_cool_temp))
-        cfg.post_fan_cool_90s = ("G4 S90" in eg) or ("turbo fan cooling" in eg.lower())
+        cfg.post_fan_cool_90s = cfg.post_fan_cool_90s or ("turbo fan cooling" in eg.lower()) or (not cfg.wait_bed_cool and "G4 S90" in eg)
         cfg.end_lamp_blink = ("LED blink" in eg)
         cfg.end_showcase_pose = ("Showcase Pose" in eg)
         cfg.present_print = ("Present print" in eg) or ("Y180" in eg)
@@ -971,7 +1009,8 @@ def test_wizard_in_cli(
     override_gcodes: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Tests the generated wizard G-code by actually slicing sample_3mf through Bambu Studio CLI."""
-    if not os.path.isfile(BAMBU_EXE):
+    bambu_exe = _get_bambu_exe()
+    if not bambu_exe:
         return {"ok": False, "error": "Brak bambu-studio.exe"}
     if not os.path.isfile(sample_3mf):
         return {"ok": False, "error": "Wybierz najpierw plik .3mf do testu cięcia"}
@@ -979,8 +1018,8 @@ def test_wizard_in_cli(
     built = build_wizard_gcodes(cfg)
     if override_gcodes:
         for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
-            if k in override_gcodes:
-                built[k] = override_gcodes[k]
+            if k in override_gcodes and override_gcodes[k] is not None:
+                built[k] = str(override_gcodes[k])
     # Include the exact Base64 state tag that save_wizard_profile_to_bambu writes so CLI tests it too
     built["machine_end_gcode"] = f"{_strip_wizard_state_comments(built['machine_end_gcode'])}\n{_encode_wizard_state_comment(cfg)}\n"
 
@@ -991,43 +1030,60 @@ def test_wizard_in_cli(
         out_dir = str(Path(td) / "out")
         os.makedirs(out_dir)
 
-        with zipfile.ZipFile(sample_3mf, "r") as zin, zipfile.ZipFile(tmp_3mf, "w", zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                if re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
-                    continue
-                data = zin.read(item.filename)
-                if item.filename == "Metadata/project_settings.config":
-                    d = json.loads(data.decode("utf-8"))
-                    d["machine_start_gcode"] = built["machine_start_gcode"]
-                    d["machine_end_gcode"] = built["machine_end_gcode"]
-                    d["time_lapse_gcode"] = built["time_lapse_gcode"]
-                    d["before_layer_change_gcode"] = built["before_layer_change_gcode"]
-                    d["curr_bed_type"] = curr_bed
-                    cur_t = d.get(t_key, ["0"])
-                    cur_t0 = cur_t[0] if isinstance(cur_t, list) and cur_t else str(cur_t)
-                    if cur_t0 in ("0", ""):
-                        n_fil = max(1, len(d.get("nozzle_temperature", ["220"])))
-                        d[t_key] = [default_t] * n_fil
-                        d[t_init_key] = [default_t] * n_fil
-                    data = json.dumps(d, indent=4).encode("utf-8")
-                elif re.match(r"Metadata/plate_\d+\.json$", item.filename):
-                    try:
-                        pj = json.loads(data.decode("utf-8"))
-                        pj["bed_type"] = json_bed
-                        data = json.dumps(pj).encode("utf-8")
-                    except Exception:
-                        pass
-                elif item.filename == "Metadata/model_settings.config":
-                    txt = data.decode("utf-8", errors="ignore")
-                    txt = re.sub(r'\s*<metadata\s+key="bed_type"\s+value="[^"]*"\s*/>', "", txt)
-                    data = txt.encode("utf-8")
-                zout.writestr(item, data)
+        patched_settings = False
+        try:
+            with zipfile.ZipFile(sample_3mf, "r") as zin, zipfile.ZipFile(tmp_3mf, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    if re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
+                        continue
+                    data = zin.read(item.filename)
+                    if item.filename == "Metadata/project_settings.config":
+                        d = json.loads(data.decode("utf-8"))
+                        d["machine_start_gcode"] = built["machine_start_gcode"]
+                        d["machine_end_gcode"] = built["machine_end_gcode"]
+                        d["time_lapse_gcode"] = built["time_lapse_gcode"]
+                        d["before_layer_change_gcode"] = built["before_layer_change_gcode"]
+                        d["curr_bed_type"] = curr_bed
+                        cur_t = d.get(t_key, ["0"])
+                        cur_t0 = cur_t[0] if isinstance(cur_t, list) and cur_t else str(cur_t)
+                        if cur_t0 in ("0", ""):
+                            raw_nt = d.get("nozzle_temperature", ["220"])
+                            n_fil = max(1, len(raw_nt) if isinstance(raw_nt, list) else 1)
+                            d[t_key] = [default_t] * n_fil
+                            d[t_init_key] = [default_t] * n_fil
+                        data = json.dumps(d, indent=4).encode("utf-8")
+                        patched_settings = True
+                    elif re.match(r"Metadata/plate_\d+\.json$", item.filename):
+                        try:
+                            pj = json.loads(data.decode("utf-8"))
+                            pj["bed_type"] = json_bed
+                            data = json.dumps(pj).encode("utf-8")
+                        except Exception:
+                            pass
+                    elif item.filename == "Metadata/model_settings.config":
+                        txt = data.decode("utf-8", errors="ignore")
+                        txt = re.sub(r'\s*<metadata\s+key="bed_type"\s+value="[^"]*"\s*/>', "", txt)
+                        data = txt.encode("utf-8")
+                    zout.writestr(item, data)
+        except (zipfile.BadZipFile, json.JSONDecodeError, OSError) as exc:
+            return {"ok": False, "error": f"Nieprawidłowy plik .3mf: {exc}"}
 
-        r = subprocess.run([BAMBU_EXE, "--slice", "0", "--outputdir", out_dir, tmp_3mf], timeout=35, check=False)
-        gfile = Path(out_dir) / "plate_1.gcode"
-        if r.returncode != 0 or not gfile.exists():
+        if not patched_settings:
+            return {"ok": False, "error": "Plik .3mf nie zawiera Metadata/project_settings.config (nie jest projektem Bambu Studio)."}
+
+        run_kw: Dict[str, Any] = {"timeout": 35, "check": False, "capture_output": True}
+        if os.name == "nt":
+            run_kw["creationflags"] = 0x08000000
+        try:
+            r = subprocess.run([str(bambu_exe), "--slice", "0", "--outputdir", out_dir, tmp_3mf], **run_kw)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "Przekroczono limit czasu testu CLI (35s)."}
+
+        gfiles = sorted(Path(out_dir).glob("plate_*.gcode"))
+        if r.returncode != 0 or not gfiles:
             return {"ok": False, "error": f"Błąd cięcia CLI (kod {r.returncode}) — sprawdź składnię G-code!"}
 
+        gfile = gfiles[0]
         gcode = gfile.read_text(encoding="utf-8", errors="ignore")
         # Check for leaked placeholders in executable commands
         s = gcode.find("; EXECUTABLE_BLOCK_START")

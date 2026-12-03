@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.49] - 2026-12-03
+
+### Naprawiono i Utwardzono
+- **Głęboki audyt i naprawa błędów w G-code Studio, Bambu Cloud Sync, Kreatorze, Slicer Bridge oraz UI PC i Android (`backend/gcode_studio/`, `backend/bambu_studio.py`, `backend/slicer_bridge.py`, `frontend/gcode_studio.js`, `frontend/styles.css`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/index.html`):**
+  - **Bezpieczeństwo i API:** Zastąpiono fallback na CWD dynamicznym `_get_bambu_studio_root()`/`_get_bambu_exe()`, wymuszono ścisły układ `<uid|default>/<kind>/<file>.json` i `allowed_kinds` w `_validate_user_profile_path`, dodano obronę przed Zip-Slip i bombą ZIP (5 MB), zablokowano path-traversal w `load_printer_templates`, utwardzono `_sanitize_profile_filename` (nazwy zastrzeżone Windows, znaki kontrolne), naprawiono parsowanie `"false"`/`"0"` w Kreatorze, przeniesiono wywołania blokujące do `asyncio.to_thread` i dodano limit + czyszczenie plików tymczasowych `_DOWNLOAD_STORE`.
+  - **Bambu Cloud Sync i Slicer Bridge:** Zapisywanie nagrobków `sync_info = delete` (z podbitym `updated_time`) przy usuwaniu/zmianie nazwy/sprzątaniu sierot w chmurze zapobiega ich przywracaniu przez Bambu Cloud; zablokowano klonowanie profili do innych katalogów użytkowników przy edycji w miejscu; naprawiono parser `BambuStudio.conf` (stopka `# MD5 checksum` + zapis atomowy); rozszerzono sprzątanie duplikatów (`BambuSpool #` i `SpoolPilot #`); utwardzono OrcaSlicer, Creality Print i PrusaSlicer.
+  - **Silnik G-code, Kreator i Melodie:** Naprawiono patchowanie surowych `.gcode` (`is_raw_gcode=True`, zero nierozwiniętych `{...}`), zakotwiczono regex `M18`, naprawiono `disable_timelapse`, wprowadzono atomowy zapis `.3mf`/`.gcode`/Wieży Temperatur, naprawiono synchronizację 1–2 filamentów, temperatury `SuperTack`/`Engineering` i ponowne wstrzykiwanie Wieży Temperatur, naprawiono wyciszanie melodii startowej i konflikt `post_fan_cool_90s` w Kreatorze, dodano cross-platformowe wykrywanie procesu Bambu Studio oraz naprawiono `scale_m1006_volume` (komentarze `;`) i atomowy cache WAV.
+  - **UI PC i Android:** Naprawiono zmianę języka PL↔EN na żywo + tłumaczenia katalogu EN (`trLabel`), domyślny język i toasty na Androidzie (`showMobToast`), dodano parametry presetów na Androidzie, niedestrukcyjny pasek pliku, zachowywanie fokusu wyszukiwarki i szkiców edycji profili, zachowywanie `base_printer`, obsługę `Engineering Plate`, strażników wyścigów (`wizSeq`/`melSeq`), auto-ładowanie po powrocie z offline, fallback schowka i 0 px poziomego overflow na Androidzie `412×915`.
+
 ## [8.3.48] - 2026-12-03
 
 ### Dodano i Naprawiono
