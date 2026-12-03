@@ -1126,6 +1126,17 @@
         </div>
       </div>
 
+      <!-- FILAMENT USAGE HISTORY -->
+      <div class="card" id="sm-usage-logs-card" style="background:var(--elev)">
+        <div class="row" style="margin-bottom:6px;gap:6px">
+          <div style="font-weight:700;font-size:0.84rem" id="sm-usage-logs-hdr">📊 Filament Usage History</div>
+          <button type="button" class="btn btn-sm" style="padding:3px 8px;min-height:28px" onclick="renderSpoolModalUsageLogs(activeSpoolModalId, mobSpoolUsageFilter, true)" title="Refresh">↻</button>
+        </div>
+        <div id="sm-usage-kpi" class="grid2" style="gap:6px;margin-bottom:7px"></div>
+        <div id="sm-usage-filters" class="chips" style="margin-bottom:6px"></div>
+        <div id="sm-usage-logs-list" style="max-height:240px;overflow-y:auto"></div>
+      </div>
+
       <div class="row" style="gap:6px;margin-bottom:8px">
         <button class="btn btn-sm" style="flex:1" onclick="mobShopAddFromSpool(activeSpoolModalId)">🛒 <span data-i18n="btn_to_shop">To shopping list</span></button>
         <label class="btn btn-sm" style="flex:1;justify-content:center;gap:6px"><input type="checkbox" id="sm-is-refill" onchange="mobSetRefill(activeSpoolModalId, this.checked)"> ♻️ Refill</label>
@@ -1911,7 +1922,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.44",
+      getAppVersion: () => "8.3.45",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3215,6 +3226,14 @@
           if (smDryLogsHdr) smDryLogsHdr.textContent = pl ? "🔥 Historia suszenia tej szpuli" : "🔥 Drying history of this spool";
           const smDryLogsList = document.getElementById("sm-dry-logs-list");
           if (smDryLogsList) smDryLogsList.innerHTML = "";
+          const smUsageHdr = document.getElementById("sm-usage-logs-hdr");
+          if (smUsageHdr) smUsageHdr.textContent = pl ? "📊 Historia użycia filamentu" : "📊 Filament Usage History";
+          const smUsageKpi = document.getElementById("sm-usage-kpi");
+          if (smUsageKpi) smUsageKpi.innerHTML = "";
+          const smUsageFlt = document.getElementById("sm-usage-filters");
+          if (smUsageFlt) smUsageFlt.innerHTML = "";
+          const smUsageList = document.getElementById("sm-usage-logs-list");
+          if (smUsageList) smUsageList.innerHTML = "";
         }
       }
       if (typeof renderMobCheatSheets === "function" && (currentMobTab === "guides" || document.getElementById("mob-cs-body")?.children.length)) {
@@ -4035,6 +4054,7 @@
         queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
         shopping_items: (!hasPendingShopOps && Array.isArray(bundle.shopping_items) && (opts.fromPc || opts.fromRestore || bundle.shopping_items.length)) ? bundle.shopping_items : prevShopping,
         drying_logs: (!prevPendingOps.some(op => op && (op.kind === "dry" || op.kind === "dryer_stop" || op.kind === "delete_drying_log")) && Array.isArray(bundle.drying_logs) && (opts.fromPc || opts.fromRestore || bundle.drying_logs.length)) ? bundle.drying_logs : (Array.isArray(store.drying_logs) ? store.drying_logs : []),
+        spool_usage_logs: (Array.isArray(bundle.spool_usage_logs) && (opts.fromPc || opts.fromRestore || bundle.spool_usage_logs.length)) ? bundle.spool_usage_logs : (Array.isArray(store.spool_usage_logs) ? store.spool_usage_logs : []),
         saved_models: mergedBookmarks,
         bookmarks: mergedBookmarks,
         dismissed_models: Array.isArray(bundle.dismissed_models) && bundle.dismissed_models.length
@@ -8923,6 +8943,7 @@
               <div class="muted" style="font-size:0.7rem;margin-top:2px">${isRef ? (pl ? "Sam wkład (bez plastikowej szpuli)" : "Filament-only refill") : (pl ? "Pusta szpula wielorazowa dostępna pod Refill" : "Reusable empty spool available for Refills")}</div>
               <div class="row" style="gap:5px;margin-top:6px;justify-content:flex-start;flex-wrap:wrap">
                 <button class="btn btn-sm btn-p" onclick="mobRestoreSpool(${idNum})">↩️ ${pl ? "Przywróć" : "Restore"}</button>
+                <button class="btn btn-sm" onclick="openSpoolSheet(${idNum}, 'usage')">📊 ${pl ? "Historia" : "History"}</button>
                 <button class="btn btn-sm" onclick="mobShopAddFromSpool(${idNum})">🛒 ${pl ? "Kup ponownie" : "Reorder"}</button>
               </div>
             </div>
@@ -8996,6 +9017,7 @@
             ${buildMobSpoolForecastStrip(sp)}
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;align-items:center;flex-shrink:0">
+            <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolSheet(${idNum}, 'usage')" title="${pl ? "Historia użycia" : "Usage history"}">📊</button>
             <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})" title="Edit">✏️</button>
             <button class="btn btn-sm" onclick="event.stopPropagation();mobShopAddFromSpool(${idNum})" title="${pl ? "Do listy zakupów" : "Add to shopping list"}">🛒</button>
           </div>
@@ -9542,8 +9564,183 @@
         : (isMobPl() ? "Przytrzymaj naklejkę NTAG213/215 nieruchomo przez 1 sekundę." : "Hold the NTAG213/215 tag steady for 1 second."));
     };
 
-    function openSpoolSheet(spoolId) {
-      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+    let mobSpoolUsageFilter = "all";
+
+    function getMobSpoolUsageLogsLocal(spoolId) {
+      const sid = Number(spoolId);
+      const fromLogs = (Array.isArray(store.spool_usage_logs) ? store.spool_usage_logs : [])
+        .filter(l => l && Number(l.spool_id) === sid)
+        .map(l => ({ ...l }));
+      const seenPrintIds = new Set(fromLogs.map(l => Number(l.print_id || 0)).filter(Boolean));
+      const allPrints = Array.isArray(store.prints) ? store.prints : [];
+      allPrints.forEach(p => {
+        if (!p) return;
+        const pid = Number(p.id || 0);
+        if (pid && seenPrintIds.has(pid)) return;
+        let matchedGrams = 0;
+        let matchedCost = 0;
+        const bd = Array.isArray(p.slot_breakdown) ? p.slot_breakdown : (Array.isArray(p.filament_breakdown) ? p.filament_breakdown : (Array.isArray(p.spools_used) ? p.spools_used : []));
+        if (bd.length) {
+          bd.forEach(b => {
+            if (b && Number(b.spool_id) === sid) {
+              matchedGrams += Number(b.grams || b.grams_used || 0);
+              matchedCost += Number(b.cost_pln || b.cost || 0);
+            }
+          });
+        } else if (Number(p.spool_id || 0) === sid && Number(p.filament_grams || 0) > 0) {
+          matchedGrams = Number(p.filament_grams || 0);
+          matchedCost = Number(p.cost_pln || 0);
+        }
+        if (matchedGrams > 0) {
+          if (pid) seenPrintIds.add(pid);
+          fromLogs.push({
+            id: pid ? -pid : -(fromLogs.length + 1),
+            spool_id: sid,
+            print_id: pid || null,
+            print_title: p.title || p.subtask_name || "3D Print",
+            grams_used: matchedGrams,
+            cost_pln: matchedCost,
+            status: p.status || "completed",
+            print_status: p.status || "completed",
+            duration_seconds: p.duration_seconds || null,
+            printer_name: p.printer_name || "",
+            source: p.cloud_task_id ? "cloud" : "lan",
+            event_time: p.completed_at || p.started_at || p.created_at || "",
+            created_at: p.completed_at || p.started_at || p.created_at || ""
+          });
+        }
+      });
+      fromLogs.sort((a, b) => String(b.event_time || b.created_at || "").localeCompare(String(a.event_time || a.created_at || "")));
+      return fromLogs;
+    }
+
+    function _paintMobSpoolUsageLogsDom(spoolId, logs, filter) {
+      const pl = isMobPl();
+      const cur = String(store.settings?.currency || "PLN").toUpperCase();
+      const hdr = document.getElementById("sm-usage-logs-hdr");
+      const kpiEl = document.getElementById("sm-usage-kpi");
+      const fltEl = document.getElementById("sm-usage-filters");
+      const listEl = document.getElementById("sm-usage-logs-list");
+      if (!listEl) return;
+      if (hdr) hdr.textContent = pl ? "📊 Historia użycia filamentu" : "📊 Filament Usage History";
+
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId))
+        || (store.archived_spools || []).find(s => Number(s.id) === Number(spoolId))
+        || null;
+      const labelW = Math.max(1, Number(sp?.label_weight || 1000));
+      const normSt = (l) => String(l.print_status || l.status || "completed").toLowerCase();
+      const isFail = (st) => st === "failed" || st === "cancelled" || st === "canceled" || st === "error";
+      const fmtLocalTs = (iso) => {
+        const s = String(iso || "").trim();
+        if (!s) return "";
+        const norm = s.includes("T") ? (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z") : s.replace(" ", "T") + "Z";
+        const d = new Date(norm);
+        if (Number.isNaN(d.getTime())) return s.slice(5, 16).replace("T", " ");
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+      const fmtDur = (sec) => {
+        const s = Math.max(0, Math.round(Number(sec || 0)));
+        if (!s) return "";
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        return h > 0 ? `${h}h ${m}m` : `${Math.max(1, m)}m`;
+      };
+
+      let totalG = 0, totalCost = 0, okCnt = 0, failCnt = 0;
+      logs.forEach(l => {
+        totalG += Number(l.grams_used || 0);
+        totalCost += Number(l.cost_pln || 0);
+        if (isFail(normSt(l))) failCnt++; else okCnt++;
+      });
+      const avgG = logs.length ? totalG / logs.length : 0;
+      const pctUsed = Math.min(100, (totalG / labelW) * 100);
+
+      if (kpiEl) {
+        kpiEl.innerHTML = `
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:9px;padding:7px 9px">
+            <div class="muted" style="font-size:0.66rem">${pl ? "Zużycie z logów" : "Logged used"}</div>
+            <strong style="font-size:0.86rem">${totalG.toFixed(1)} g <span class="muted" style="font-weight:500">(${pctUsed.toFixed(0)}%)</span></strong>
+          </div>
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:9px;padding:7px 9px">
+            <div class="muted" style="font-size:0.66rem">${pl ? "Wydruki • Koszt" : "Prints • Cost"}</div>
+            <strong style="font-size:0.86rem">${logs.length}× · ${totalCost.toFixed(1)} ${escM(cur)}</strong>
+          </div>`;
+      }
+      if (fltEl) {
+        if (!logs.length) {
+          fltEl.innerHTML = "";
+        } else {
+          fltEl.innerHTML = `
+            <button type="button" class="pill-tab${filter === "all" ? " act" : ""}" onclick="renderSpoolModalUsageLogs(${Number(spoolId)}, 'all', false)">${pl ? "Wszystkie" : "All"} (${logs.length})</button>
+            <button type="button" class="pill-tab${filter === "ok" ? " act" : ""}" onclick="renderSpoolModalUsageLogs(${Number(spoolId)}, 'ok', false)">✅ ${okCnt}</button>
+            ${failCnt > 0 ? `<button type="button" class="pill-tab${filter === "fail" ? " act" : ""}" onclick="renderSpoolModalUsageLogs(${Number(spoolId)}, 'fail', false)">❌ ${failCnt}</button>` : ""}
+            <span class="muted" style="font-size:0.68rem;margin-left:auto;align-self:center">Ø ${avgG.toFixed(1)} g</span>`;
+        }
+      }
+      const visible = logs.filter(l => {
+        const st = normSt(l);
+        if (filter === "ok" && isFail(st)) return false;
+        if (filter === "fail" && !isFail(st)) return false;
+        return true;
+      });
+      if (!visible.length) {
+        listEl.innerHTML = `<div class="muted" style="font-size:0.74rem;padding:4px 0">${
+          logs.length
+            ? (pl ? "Brak wpisów w tym filtrze." : "No entries in this filter.")
+            : (pl ? "Brak jeszcze zarejestrowanych wydruków z tą szpulą." : "No usage entries recorded for this spool yet.")
+        }</div>`;
+        return;
+      }
+      listEl.innerHTML = visible.slice(0, 60).map(l => {
+        const failed = isFail(normSt(l));
+        const ico = failed ? "❌" : "✅";
+        const gVal = Number(l.grams_used || 0);
+        const gTxt = gVal >= 0 ? `-${gVal.toFixed(1)} g` : `+${Math.abs(gVal).toFixed(1)} g`;
+        const ts = fmtLocalTs(l.event_time || l.created_at);
+        const dur = fmtDur(l.duration_seconds);
+        const costVal = Number(l.cost_pln || 0);
+        const metaParts = [ts, dur ? `⏱ ${dur}` : "", l.printer_name ? `🖨️ ${l.printer_name}` : ""].filter(Boolean).join(" • ");
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:0.78rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ico} ${escM(l.print_title || (pl ? "Wydruk 3D" : "3D Print"))}</div>
+            <div class="muted" style="font-size:0.68rem;margin-top:1px">${escM(metaParts)}</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0">
+            <strong style="font-size:0.8rem;color:${failed ? "#fca5a5" : "#4ade80"}">${escM(gTxt)}</strong>
+            ${costVal > 0 ? `<div class="muted" style="font-size:0.67rem">${costVal.toFixed(2)} ${escM(cur)}</div>` : ""}
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    async function renderSpoolModalUsageLogs(spoolId, filter = "all", forceRemote = false) {
+      mobSpoolUsageFilter = filter || "all";
+      const sid = Number(spoolId);
+      const localLogs = getMobSpoolUsageLogsLocal(sid);
+      _paintMobSpoolUsageLogsDom(sid, localLogs, mobSpoolUsageFilter);
+
+      if (sid <= 0) return;
+      if (!forceRemote && !store.lan_base_url && !store.remote_base_url) return;
+      try {
+        const r = await callPcIfReachable("GET", `/api/spools/${sid}/logs?limit=200`, null, forceRemote ? { force: true } : {});
+        if (r && r.ok) {
+          const remoteLogs = JSON.parse(r.body || "[]");
+          if (Array.isArray(remoteLogs)) {
+            const others = (Array.isArray(store.spool_usage_logs) ? store.spool_usage_logs : []).filter(x => Number(x?.spool_id) !== sid);
+            store.spool_usage_logs = [...remoteLogs, ...others].slice(0, 800);
+            saveStore();
+            if (Number(activeSpoolModalId) === sid) {
+              _paintMobSpoolUsageLogsDom(sid, getMobSpoolUsageLogsLocal(sid), mobSpoolUsageFilter);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    function openSpoolSheet(spoolId, focusSection = "") {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId))
+        || (store.archived_spools || []).find(s => Number(s.id) === Number(spoolId));
       if (!sp) {
         alert(isMobPl()
           ? `Nie znaleziono szpuli #${spoolId} w pamięci telefonu — zsynchronizuj z PC lub sprawdź archiwum.`
@@ -9584,6 +9781,7 @@
       document.getElementById("sm-dry-hrs").value = sp.drying?.recommended_hours || 8;
       document.getElementById("sm-dry-temp").value = sp.drying?.drying_target_temp || getRecommendedDryTemp(sp.material);
       renderSpoolModalDryingLogs(sp.id);
+      renderSpoolModalUsageLogs(sp.id, "all", false);
 
       document.getElementById("sm-btn-nfc").onclick = () => {
         if (Number(sp.id) < 0) {
@@ -9606,6 +9804,11 @@
         return `<button class="btn btn-sm ${isLoadedHere ? 'btn-p' : ''}" onclick="assignSlotMobile(${Number(sp.id)}, ${aId}, ${sId})">${isLoadedHere ? '✓ ' : ''}${escM(lbl)}</button>`;
       }).join("");
       document.getElementById("spool-modal").classList.remove("hidden");
+      if (focusSection === "usage") {
+        setTimeout(() => {
+          document.getElementById("sm-usage-logs-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 60);
+      }
     }
 
     function updateLiveWeighNet() {
@@ -16812,7 +17015,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.44";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.45";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

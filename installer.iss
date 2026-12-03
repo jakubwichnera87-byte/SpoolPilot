@@ -1,9 +1,9 @@
-; Inno Setup Script for SpoolPilot v8.3.44 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
+; Inno Setup Script for SpoolPilot v8.3.45 — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
 #ifndef AppVersion
-  #define AppVersion "8.3.44"
+  #define AppVersion "8.3.45"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "SpoolPilot_Setup_v8.3.44"
+  #define OutputBaseFilename "SpoolPilot_Setup_v8.3.45"
 #endif
 
 [Setup]
