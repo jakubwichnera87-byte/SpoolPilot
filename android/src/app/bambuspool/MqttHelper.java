@@ -343,7 +343,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.38\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.39\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -582,6 +582,29 @@ public final class MqttHelper {
                 return "{}";
             }
         }
+    }
+
+    /** Reads the APK's bundled www/seed_bundle.json directly even when a saved user store already exists. */
+    public static String loadBundledSeedRaw(Context ctx) {
+        if (ctx == null) return "{}";
+        try (InputStream is = ctx.getAssets().open("www/seed_bundle.json")) {
+            String content = readStreamUtf8(is);
+            return content != null && !content.isEmpty() ? content : "{}";
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /** Extracts the bundled catalog_colors JSON array from assets/www/seed_bundle.json for 100% offline mobile color selection. */
+    public static String loadBundledColorCatalogRaw(Context ctx) {
+        try {
+            JSONObject seed = new JSONObject(loadBundledSeedRaw(ctx));
+            org.json.JSONArray arr = seed.optJSONArray("catalog_colors");
+            if (arr != null && arr.length() > 0) {
+                return arr.toString();
+            }
+        } catch (Exception ignored) {}
+        return "[]";
     }
 
     public static boolean saveStoreRaw(Context ctx, String json) {

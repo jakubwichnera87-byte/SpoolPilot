@@ -1570,12 +1570,17 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.38";
+            return "8.3.39";
         }
 
         @JavascriptInterface
         public String loadState() {
             return MqttHelper.loadStoreRaw(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String loadBundledColorCatalog() {
+            return MqttHelper.loadBundledColorCatalogRaw(MainActivity.this);
         }
 
         @JavascriptInterface
