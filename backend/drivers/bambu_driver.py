@@ -33,9 +33,18 @@ class BambuPrinterDriver(BasePrinterDriver):
             supports_ams=True,
             supports_chamber_light=True,
         )
-        if self._hub is not None and self._hub.state.get("ip_address") == self.host:
+        st_ip_raw = str(self._hub.state.get("ip_address") or "").strip() if self._hub is not None else ""
+        st_sn = str(self._hub.state.get("serial_number") or "").strip() if self._hub is not None else ""
+        same_host = bool(self.host and st_ip_raw and (st_ip_raw == self.host or st_ip_raw.split("://")[-1].split(":")[0].split("/")[0] == self.host))
+        same_serial = bool(self.serial_number and st_sn and st_sn.upper() == self.serial_number.strip().upper())
+        if self._hub is not None and (same_host or same_serial):
             st = self._hub.state
-            tel.online = bool(st.get("connected") or st.get("lan_connected") or st.get("cloud_mqtt_connected"))
+            tel.online = bool(
+                st.get("printer_online")
+                or st.get("connected")
+                or st.get("lan_connected")
+                or st.get("cloud_mqtt_connected")
+            )
             tel.state = str(st.get("gcode_state") or ("IDLE" if tel.online else "OFFLINE"))
             tel.raw_state = tel.state
             tel.progress_pct = int(st.get("progress_pct") or 0)
@@ -51,7 +60,7 @@ class BambuPrinterDriver(BasePrinterDriver):
             tel.remaining_minutes = int(st.get("remaining_minutes") or 0)
             tel.firmware_version = str(st.get("firmware_version") or "")
             if not tel.online:
-                tel.error_message = str(st.get("lan_error") or "Bambu LAN MQTT disconnected.")
+                tel.error_message = str(st.get("lan_error") or "Bambu printer offline / MQTT disconnected.")
             return tel
 
         # Standalone read-only TLS port 8883 reachability + credential handshake probe

@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import re
+import secrets
 import shutil
 import ssl
 import time
@@ -33,6 +34,7 @@ from .bambu_cloud import (
     EXTERNAL_SLOT_ID,
     _norm_title,
     color_distance,
+    get_bound_devices,
     get_cloud_mqtt_host,
     hex6,
     normalize_rgba,
@@ -441,6 +443,13 @@ class PrinterHub:
         self._notif_prefs: dict[str, str] = {}
         self._prefs_loaded_mono: float = 0.0
 
+        # Online / Offline tracking & staleness watchdog
+        self._active_mqtt_mode: str = ""
+        self._last_rx_mono: float = 0.0
+        self._offline_since_mono: float | None = None
+        self._had_confirmed_online: bool = False
+        self._last_status_notif_mono: float = 0.0
+
         self.state: dict[str, Any] = {
             "printer_id": None,
             "name": "Bambu Lab A1 Mini",
@@ -469,10 +478,17 @@ class PrinterHub:
             "printer_info": {},
             "job_settings": None,
             "connected": False,
+            "printer_online": False,
+            "broker_connected": False,
             "lan_connected": False,
             "cloud_mqtt_connected": False,
+            "cloud_device_online": None,
             "connection_mode": "disconnected",
             "last_message_at": None,
+            "last_seen": None,
+            "online_since": None,
+            "offline_since": None,
+            "lan_error": None,
             "wifi_signal": None,
             "gcode_state": "OFFLINE",
             "state_pl": STATE_EN["OFFLINE"],
@@ -655,13 +671,25 @@ class PrinterHub:
             self._bed_cooldown_armed = False
             self._bed_cooldown_title = ""
             self._cleared_subtask = ""
+            self._active_mqtt_mode = ""
+            self._last_rx_mono = 0.0
+            self._offline_since_mono = None
+            self._had_confirmed_online = False
             self.state.update(
                 {
                     "connected": False,
+                    "printer_online": False,
+                    "broker_connected": False,
                     "lan_connected": False,
                     "cloud_mqtt_connected": False,
+                    "cloud_device_online": None,
                     "connection_mode": "disconnected",
                     "last_message_at": None,
+                    "last_seen": None,
+                    "online_since": None,
+                    "offline_since": None,
+                    "lan_error": None,
+                    "wifi_signal": None,
                     "gcode_state": "OFFLINE",
                     "state_pl": self._state_label("OFFLINE"),
                     "stage_code": -1,
@@ -1320,21 +1348,17 @@ class PrinterHub:
                 return self.state
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             if not tel.online:
-                self.state["connected"] = False
-                self.state["lan_connected"] = False
-                self.state["connection_mode"] = "disconnected"
-                self.state["gcode_state"] = "OFFLINE"
-                self.state["state_pl"] = self._state_label("OFFLINE")
-                self.state["stage_pl"] = tel.error_message or (
-                    "Brak połączenia z drukarką" if self._is_pl() else "Printer unreachable"
+                self._set_printer_offline(
+                    reason=tel.error_message or (
+                        "Brak połączenia z drukarką" if self._is_pl() else "Printer unreachable"
+                    ),
+                    keep_broker=False,
+                    broadcast=False,
                 )
-                self._last_running_tick_mono = None
                 await self.broadcast("state")
                 return self.state
 
-            self.state["connected"] = True
-            self.state["lan_connected"] = True
-            self.state["connection_mode"] = drv.driver_type
+            self._set_printer_online(drv.driver_type, now_iso=now_iso, broadcast=False)
             self.state["last_message_at"] = now_iso
             if tel.firmware_version:
                 self.state["firmware_version"] = tel.firmware_version
@@ -1439,7 +1463,7 @@ class PrinterHub:
         exit_reason = {"reason": "disconnected"}
         loop = asyncio.get_running_loop()
 
-        client_id = f"bambuspool_{mode}_{int(time.time()) % 100000}"
+        client_id = f"bambuspool_{mode}_{secrets.token_hex(4)}"
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, protocol=mqtt.MQTTv311)
         client.username_pw_set(username, password)
 
@@ -1448,6 +1472,12 @@ class PrinterHub:
             tls_ctx.check_hostname = False
             tls_ctx.verify_mode = ssl.CERT_NONE
         client.tls_set_context(tls_ctx)
+
+        session_meta: dict[str, Any] = {
+            "connect_mono": 0.0,
+            "last_rx_mono": 0.0,
+            "last_probe_mono": 0.0,
+        }
 
         def _safe_call_soon(fn: Any, *args: Any) -> None:
             if not loop.is_closed():
@@ -1474,10 +1504,18 @@ class PrinterHub:
                 _safe_call_soon(disconnected_ev.set)
                 return
 
-            logger.info("Connected to printer %s via %s (%s:%d)", serial, mode.upper(), host, port)
+            logger.info("Connected to %s broker for printer %s (%s:%d)", mode.upper(), serial, host, port)
+            session_meta["connect_mono"] = time.monotonic()
             cl.subscribe(f"device/{serial}/report", qos=0)
             self._request_initial_push(cl, serial)
-            _safe_call_soon(lambda: _is_current_session(cl) and self._mark_connected(mode))
+            if mode == "lan":
+                # Direct LAN MQTT connects to the printer itself, proving the printer is powered ON.
+                session_meta["last_rx_mono"] = time.monotonic()
+                _safe_call_soon(lambda: _is_current_session(cl) and self._mark_connected(mode))
+            else:
+                # Bambu Cloud MQTT broker accepts connections even when the printer is powered OFF!
+                # Keep printer_online=False until an actual report arrives from the printer.
+                _safe_call_soon(lambda: _is_current_session(cl) and self._mark_broker_connected(mode))
 
         def on_disconnect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             rc_str = str(reason_code).lower()
@@ -1489,6 +1527,9 @@ class PrinterHub:
         def on_message(cl: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
             if not _is_current_session(cl):
                 return
+            now_m = time.monotonic()
+            session_meta["last_rx_mono"] = now_m
+            self._last_rx_mono = now_m
             try:
                 data = json.loads(msg.payload.decode("utf-8", errors="ignore"))
             except Exception:
@@ -1503,17 +1544,89 @@ class PrinterHub:
         client.on_message = on_message
 
         self._mqtt_client = client
+        self._active_mqtt_mode = mode
+        keepalive_sec = 20 if mode == "lan" else 30
         try:
-            await loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=30))
+            await loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=keepalive_sec))
             if self._mqtt_client is not client or self._stop_event.is_set() or self._reconnect_event.is_set():
                 await self._disconnect_mqtt_async(client)
                 return "reconnecting" if self._reconnect_event.is_set() else "disconnected"
             client.loop_start()
         except Exception as exc:
             logger.debug("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
+            self.state["lan_error"] = str(exc) if mode == "lan" else self.state.get("lan_error")
             await self._disconnect_mqtt_async(client)
             return "connect_error"
 
+        async def _staleness_watchdog() -> None:
+            cloud_checked_initial = False
+            while not disconnected_ev.is_set() and not self._stop_event.is_set() and not self._reconnect_event.is_set():
+                await asyncio.sleep(5.0)
+                if not _is_current_session(client):
+                    return
+                conn_m = float(session_meta["connect_mono"] or 0.0)
+                if conn_m <= 0.0:
+                    continue
+                now_m = time.monotonic()
+                last_rx = float(session_meta["last_rx_mono"] or 0.0)
+                is_on = bool(self.state.get("printer_online"))
+
+                if mode == "cloud_mqtt":
+                    if not is_on:
+                        # No telemetry reply within 12s of Cloud broker connect -> printer is powered off
+                        if last_rx <= 0.0 and (now_m - conn_m) >= 12.0 and not cloud_checked_initial:
+                            cloud_checked_initial = True
+                            cloud_on = await self._check_cloud_device_online(serial, password, host)
+                            self.state["cloud_device_online"] = cloud_on
+                            if not _is_current_session(client):
+                                return
+                            if float(session_meta["last_rx_mono"] or 0.0) <= 0.0:
+                                self._set_printer_offline(
+                                    reason=(
+                                        "Drukarka wyłączona lub offline (Cloud nasłuchuje)"
+                                        if self._is_pl()
+                                        else "Printer powered off or offline (Cloud listening)"
+                                    ),
+                                    keep_broker=True,
+                                    broadcast=True,
+                                )
+                        elif last_rx <= 0.0 and (now_m - float(session_meta["last_probe_mono"] or conn_m)) >= 45.0:
+                            session_meta["last_probe_mono"] = now_m
+                            self._request_initial_push(client, serial)
+                    else:
+                        silent_s = now_m - (last_rx or conn_m)
+                        if silent_s >= 45.0 and float(session_meta["last_probe_mono"] or 0.0) < (last_rx or conn_m):
+                            session_meta["last_probe_mono"] = now_m
+                            self._request_initial_push(client, serial)
+                        elif silent_s >= 65.0:
+                            cloud_on = await self._check_cloud_device_online(serial, password, host)
+                            self.state["cloud_device_online"] = cloud_on
+                            if not _is_current_session(client):
+                                return
+                            # Re-check whether a report arrived while querying cloud API
+                            if (time.monotonic() - float(session_meta["last_rx_mono"] or conn_m)) >= 60.0 and cloud_on is not True:
+                                self._set_printer_offline(
+                                    reason=(
+                                        "Drukarka przeszła w tryb offline (brak odpowiedzi)"
+                                        if self._is_pl()
+                                        else "Printer went offline (no response)"
+                                    ),
+                                    keep_broker=True,
+                                    broadcast=True,
+                                )
+                else:
+                    # Direct LAN MQTT: probe after 45s silence and force-close half-open socket after 65s
+                    silent_s = now_m - (last_rx or conn_m)
+                    if silent_s >= 45.0 and float(session_meta["last_probe_mono"] or 0.0) < (last_rx or conn_m):
+                        session_meta["last_probe_mono"] = now_m
+                        self._request_initial_push(client, serial)
+                    elif silent_s >= 65.0:
+                        logger.info("LAN MQTT silent for %.0fs on %s — marking printer offline", silent_s, serial)
+                        self.state["lan_error"] = "LAN MQTT heartbeat timeout"
+                        disconnected_ev.set()
+                        return
+
+        watchdog_task = asyncio.create_task(_staleness_watchdog())
         try:
             wait_tasks = [
                 asyncio.create_task(disconnected_ev.wait()),
@@ -1528,29 +1641,180 @@ class PrinterHub:
             if self._reconnect_event.is_set():
                 exit_reason["reason"] = "reconnecting"
         finally:
+            watchdog_task.cancel()
+            try:
+                await watchdog_task
+            except asyncio.CancelledError:
+                pass
             await self._disconnect_mqtt_async(client)
             self._mark_disconnected()
 
         return exit_reason["reason"]
 
-    def _mark_connected(self, mode: str) -> None:
+    async def _check_cloud_device_online(self, serial: str, token: str, mqtt_host: str) -> bool | None:
+        if not serial or not token:
+            return None
+        region = "china" if "cn." in str(mqtt_host or "").lower() else "global"
+        try:
+            devices = await get_bound_devices(token, region=region)
+            sn_u = serial.strip().upper()
+            for dev in devices or []:
+                if str(dev.get("dev_id") or "").strip().upper() == sn_u:
+                    if "online" in dev:
+                        return bool(dev.get("online"))
+        except Exception as exc:
+            logger.debug("Cloud device online probe failed: %s", exc)
+        return None
+
+    async def _emit_online_offline_notif(self, came_online: bool, mode: str = "") -> None:
+        try:
+            prefs = await self._get_prefs()
+            pref_key = "notify_printer_online" if came_online else "notify_printer_offline"
+            if (prefs.get(pref_key) or "true").strip().lower() != "true":
+                return
+            is_pl = self._is_pl()
+            pname = str(self.state.get("name") or self.state.get("model") or "Printer")
+            if came_online:
+                mode_lbl = "LAN MQTT" if mode == "lan" else ("Cloud MQTT" if mode == "cloud_mqtt" else str(mode or "").upper())
+                title = f"🟢 {pname} — Online" if is_pl else f"🟢 {pname} — Online"
+                body = (
+                    f"Drukarka jest dostępna ({mode_lbl})." if is_pl else f"Printer is online ({mode_lbl})."
+                )
+            else:
+                title = f"🔴 {pname} — Offline"
+                body = (
+                    "Drukarka została wyłączona lub utraciła połączenie z siecią."
+                    if is_pl
+                    else "Printer was powered off or lost network connection."
+                )
+            conn = await get_db()
+            try:
+                await emit_notification(
+                    conn,
+                    category="printer_online" if came_online else "printer_offline",
+                    severity="success" if came_online else "warning",
+                    title=title,
+                    body=body,
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.debug("Printer online/offline notification failed: %s", exc)
+
+    def _set_printer_online(self, mode: str, now_iso: str | None = None, broadcast: bool = True) -> None:
+        ts = now_iso or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        was_online = bool(self.state.get("printer_online"))
+        was_confirmed_before = self._had_confirmed_online
+        self._had_confirmed_online = True
+        self._offline_since_mono = None
         self.state["connected"] = True
-        self.state["lan_connected"] = mode == "lan"
+        self.state["printer_online"] = True
+        self.state["broker_connected"] = True
+        self.state["lan_connected"] = mode == "lan" or mode not in ("cloud_mqtt", "disconnected", "cloud_standby", "")
         self.state["cloud_mqtt_connected"] = mode == "cloud_mqtt"
-        self.state["connection_mode"] = mode
-        if self.state["gcode_state"] == "OFFLINE":
+        if mode == "cloud_mqtt":
+            self.state["cloud_device_online"] = True
+        self.state["connection_mode"] = mode or "lan"
+        self.state["last_seen"] = ts
+        self.state["lan_error"] = None
+        if not was_online:
+            self.state["online_since"] = ts
+            self.state["offline_since"] = None
+        if self.state.get("gcode_state") == "OFFLINE":
             self.state["gcode_state"] = "IDLE"
             self.state["state_pl"] = self._state_label("IDLE")
             self.state["stage_pl"] = "Połączono" if self._is_pl() else "Connected"
-        asyncio.create_task(self.broadcast("state"))
+        if not was_online and was_confirmed_before:
+            now_m = time.monotonic()
+            if now_m - self._last_status_notif_mono >= 20.0:
+                self._last_status_notif_mono = now_m
+                try:
+                    asyncio.create_task(self._emit_online_offline_notif(True, mode))
+                except RuntimeError:
+                    pass
+        if broadcast:
+            try:
+                asyncio.create_task(self.broadcast("state"))
+            except RuntimeError:
+                pass
 
-    def _mark_disconnected(self) -> None:
+    def _set_printer_offline(
+        self,
+        reason: str = "",
+        keep_broker: bool = False,
+        broadcast: bool = True,
+    ) -> None:
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        was_online = bool(self.state.get("printer_online"))
+        if self._offline_since_mono is None:
+            self._offline_since_mono = time.monotonic()
         self.state["connected"] = False
+        self.state["printer_online"] = False
+        self.state["broker_connected"] = bool(keep_broker)
         self.state["lan_connected"] = False
         self.state["cloud_mqtt_connected"] = False
-        self.state["connection_mode"] = "disconnected"
+        if keep_broker:
+            self.state["cloud_device_online"] = False
+        self.state["connection_mode"] = "cloud_standby" if keep_broker else "disconnected"
+        if was_online or not self.state.get("offline_since"):
+            self.state["offline_since"] = ts
+        self.state["online_since"] = None
+        self.state["gcode_state"] = "OFFLINE"
+        self.state["state_pl"] = self._state_label("OFFLINE")
+        self.state["stage_code"] = -1
+        self.state["stage_pl"] = reason or (
+            "Drukarka wyłączona lub brak połączenia" if self._is_pl() else "Printer offline or unreachable"
+        )
+        # Clear misleading stale live readings when powered off / disconnected
+        self.state["nozzle_temp"] = 0.0
+        self.state["nozzle_target"] = 0.0
+        self.state["nozzle_2_temp"] = None
+        self.state["nozzle_2_target"] = 0.0
+        self.state["bed_temp"] = 0.0
+        self.state["bed_target"] = 0.0
+        self.state["chamber_temp"] = None
+        self.state["chamber_target"] = 0.0
+        self.state["cooling_fan_pct"] = 0
+        self.state["heatbreak_fan_pct"] = 0
+        self.state["aux_fan_pct"] = 0
+        self.state["chamber_fan_pct"] = 0
+        self.state["wifi_signal"] = None
+        self.state["remaining_minutes"] = 0
         self._last_running_tick_mono = None
-        asyncio.create_task(self.broadcast("state"))
+        if was_online:
+            now_m = time.monotonic()
+            if now_m - self._last_status_notif_mono >= 20.0:
+                self._last_status_notif_mono = now_m
+                try:
+                    asyncio.create_task(self._emit_online_offline_notif(False))
+                except RuntimeError:
+                    pass
+        if broadcast:
+            try:
+                asyncio.create_task(self.broadcast("state"))
+            except RuntimeError:
+                pass
+
+    def _mark_broker_connected(self, mode: str) -> None:
+        self.state["broker_connected"] = True
+        if not self.state.get("printer_online"):
+            self.state["connection_mode"] = "cloud_standby"
+            self.state["gcode_state"] = "OFFLINE"
+            self.state["state_pl"] = self._state_label("OFFLINE")
+            self.state["stage_pl"] = (
+                "Sprawdzanie statusu drukarki (Cloud)…" if self._is_pl() else "Checking printer status (Cloud)…"
+            )
+        try:
+            asyncio.create_task(self.broadcast("state"))
+        except RuntimeError:
+            pass
+
+    def _mark_connected(self, mode: str) -> None:
+        self._set_printer_online(mode, broadcast=True)
+
+    def _mark_disconnected(self) -> None:
+        self._set_printer_offline(keep_broker=False, broadcast=True)
 
     async def _tick_runtime_counter(self) -> None:
         mono = time.monotonic()
@@ -1614,6 +1878,17 @@ class PrinterHub:
     async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         self.state["last_message_at"] = now_iso
+        self.state["last_seen"] = now_iso
+
+        has_printer_payload = isinstance(data.get("print"), dict) or isinstance(data.get("info"), dict)
+        if has_printer_payload:
+            # If the printer returns after being offline for >60s, treat the first telemetry packet as a re-attach
+            # so a print that started while offline does not trigger a fake "Print Started" or wipe live progress.
+            if self._offline_since_mono is not None and (time.monotonic() - self._offline_since_mono) > 60.0:
+                self._initial_state_seen = False
+            if not self.state.get("printer_online"):
+                mode = self._active_mqtt_mode or ("lan" if self.state.get("lan_connected") else "cloud_mqtt")
+                self._set_printer_online(mode, now_iso=now_iso, broadcast=False)
 
         info_block = data.get("info")
         if isinstance(info_block, dict) and info_block.get("command") == "get_version":
@@ -1989,13 +2264,26 @@ class PrinterHub:
                     hum_idx = _int_or_none(unit.get("humidity"))
                     hum_pct = _int_or_none(unit.get("humidity_raw"))
                     temp_c = _float_or_none(unit.get("temp"))
-                    self.state["ams_units_info"][str(ams_id)] = {
-                        "id": ams_id,
-                        "humidity_idx": hum_idx,
-                        "humidity_pct": hum_pct,
-                        "temp_c": temp_c,
-                        "dry_time_min": int(_int_or_none(unit.get("dry_time")) or 0),
-                    }
+                    dry_time_val = _int_or_none(unit.get("dry_time"))
+                    prev_u = dict(self.state["ams_units_info"].get(str(ams_id)) or {"id": ams_id})
+                    prev_u["id"] = ams_id
+                    if hum_idx is not None:
+                        prev_u["humidity_idx"] = hum_idx
+                    elif "humidity_idx" not in prev_u:
+                        prev_u["humidity_idx"] = None
+                    if hum_pct is not None:
+                        prev_u["humidity_pct"] = hum_pct
+                    elif "humidity_pct" not in prev_u:
+                        prev_u["humidity_pct"] = None
+                    if temp_c is not None:
+                        prev_u["temp_c"] = temp_c
+                    elif "temp_c" not in prev_u:
+                        prev_u["temp_c"] = None
+                    if dry_time_val is not None:
+                        prev_u["dry_time_min"] = int(dry_time_val)
+                    elif "dry_time_min" not in prev_u:
+                        prev_u["dry_time_min"] = 0
+                    self.state["ams_units_info"][str(ams_id)] = prev_u
                     if (hum_pct is not None and hum_pct > 0) or (hum_idx is not None and hum_idx > 0):
                         await self._maybe_record_ams_humidity(ams_id, hum_pct, hum_idx, temp_c)
 

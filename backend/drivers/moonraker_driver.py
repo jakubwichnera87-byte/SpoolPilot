@@ -60,7 +60,7 @@ class MoonrakerDriver(BasePrinterDriver):
 
         query_url = (
             f"{self.base_url}/printer/objects/query"
-            "?print_stats&extruder&heater_bed&virtual_sdcard&display_status"
+            "?print_stats&extruder&heater_bed&virtual_sdcard&display_status&webhooks"
         )
         try:
             async with httpx.AsyncClient(timeout=self.timeout_sec, verify=False) as client:
@@ -86,6 +86,16 @@ class MoonrakerDriver(BasePrinterDriver):
                 tel.online = False
                 tel.state = "OFFLINE"
                 tel.error_message = "Moonraker reachable, but Klippy MCU is not ready or powered off."
+                return tel
+            webhooks = as_dict(status_obj.get("webhooks"))
+            wh_state = str(webhooks.get("state") or "").strip().lower()
+            if wh_state in ("shutdown", "error", "disconnected"):
+                tel.online = False
+                tel.state = "OFFLINE"
+                tel.raw_state = wh_state
+                tel.error_message = str(
+                    webhooks.get("state_message") or f"Klippy MCU {wh_state} (printer offline)."
+                ).strip()
                 return tel
             p_stats = as_dict(status_obj.get("print_stats"))
             extruder = as_dict(status_obj.get("extruder"))

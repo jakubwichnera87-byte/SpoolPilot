@@ -220,12 +220,13 @@ def evaluate_spool_drying(
     moisture_state = "dry"
     label_pl = "OK"
 
+    parsed_drying_temp = _safe_opt_int(drying_target_temp)
     if is_drying:
         status = "drying"
         moisture_state = "drying"
         needs_drying = False
         rem_txt = _format_remaining_hm(drying_remaining_sec)
-        temp_sfx = f" · {int(drying_target_temp)}°C" if drying_target_temp is not None else ""
+        temp_sfx = f" · {parsed_drying_temp}°C" if parsed_drying_temp is not None else ""
         label_pl = f"Suszenie ({rem_txt}{temp_sfx})" if is_pl else f"Drying ({rem_txt}{temp_sfx})"
     elif interval_days <= 0:
         status = "disabled"
@@ -321,11 +322,7 @@ def evaluate_spool_drying(
         "is_drying": is_drying,
         "drying_started_at": drying_started_at,
         "drying_until": drying_until,
-        "drying_target_temp": (
-            int(float(drying_target_temp))
-            if drying_target_temp is not None and math.isfinite(float(drying_target_temp))
-            else None
-        ),
+        "drying_target_temp": parsed_drying_temp,
         "drying_remaining_sec": drying_remaining_sec,
         "label": label_pl,
         "label_pl": label_pl,

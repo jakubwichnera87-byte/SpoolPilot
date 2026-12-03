@@ -64,7 +64,7 @@ public class PrintProgressService extends Service {
 
     private volatile String printerName = "Bambu Lab 3D";
     private volatile String serial = "";
-    private volatile String gcodeState = "IDLE";
+    private volatile String gcodeState = "OFFLINE";
     private volatile String jobName = "";
     private volatile int pct = 0;
     private volatile int layer = 0;
@@ -79,6 +79,11 @@ public class PrintProgressService extends Service {
     private volatile boolean bedCooldownArmed = false;
     private volatile boolean plateCleared = false;
     private volatile boolean inForeground = false;
+    private volatile boolean printerOnline = false;
+    private volatile boolean brokerConnected = false;
+    private volatile boolean isCloudModeSession = false;
+    private volatile long brokerConnectedSinceMs = 0L;
+    private volatile String activeConnModeLabel = "";
 
     // Stale-data watchdog: the printer can disappear after a print (smart plug auto-off, sleep, Wi-Fi drop, or a
     // cloud MQTT session that stays connected with no printer messages). Without fresh data the last state
@@ -315,6 +320,11 @@ public class PrintProgressService extends Service {
         super.onCreate();
         instance = this;
         ensureChannels();
+        try {
+            JSONObject prevSnap = MqttHelper.loadLiveSnapshot(this);
+            long prevSeen = prevSnap.optLong("lastSeenMs", prevSnap.optLong("savedAtMs", 0L));
+            if (prevSeen > 0L) lastPrinterDataMs = prevSeen;
+        } catch (Exception ignored) {}
         registerNetworkHandoff();
         watchdogHandler.postDelayed(staleWatchdog, 60_000L);
     }
@@ -322,7 +332,13 @@ public class PrintProgressService extends Service {
     /** Ends cooling / printing states that can no longer be confirmed by the printer (see STALE_* constants). */
     void checkStaleState() {
         long now = System.currentTimeMillis();
-        if (lastPrinterDataMs <= 0L) return; // nothing received yet in this service run
+        if (lastPrinterDataMs <= 0L) {
+            if (brokerConnected && isCloudModeSession && !printerOnline && brokerConnectedSinceMs > 0L
+                    && (now - brokerConnectedSinceMs) >= 18_000L) {
+                markPrinterOfflineInternal(activeConnModeLabel, true);
+            }
+            return;
+        }
         long silentMs = now - lastPrinterDataMs;
         if (silentMs > 5L * 60_000L && running && !serial.isEmpty()) {
             // Quiet is normal during a long pause: ask the printer for its full state first. A live printer answers
@@ -341,12 +357,10 @@ public class PrintProgressService extends Service {
             return;
         }
         if (isActivePrint && silentMs > STALE_ACTIVE_CLEAR_MS) {
-            gcodeState = "IDLE";
-            lastState = "IDLE";
             etaMin = 0;
             bedCooldownArmed = false;
             printerDataStale = false;
-            persistSnapshotAndUpdateWidget();
+            markPrinterOfflineInternal(activeConnModeLabel, brokerConnected);
             finishIdleNotification();
             return;
         }
@@ -438,7 +452,9 @@ public class PrintProgressService extends Service {
         }
 
         boolean activePrintNow = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState) || "PAUSE".equals(gcodeState);
-        if (uiListener == null && !activePrintNow && isBgWatchEnabled(this)) {
+        boolean coolingNow = !activePrintNow && ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState))
+            && bedCooldownArmed && bedTemp > bedTargetCooldownC;
+        if (!activePrintNow && !coolingNow && !previewForced) {
             idleWatching = true;
             promoteForeground(buildWatchNotification());
         } else {
@@ -607,17 +623,20 @@ public class PrintProgressService extends Service {
         try {
             JSONObject snap = new JSONObject();
             snap.put("printerName", printerName);
-            snap.put("state", gcodeState);
+            snap.put("online", printerOnline);
+            snap.put("state", printerOnline ? gcodeState : "OFFLINE");
+            snap.put("connMode", activeConnModeLabel != null ? activeConnModeLabel : "");
             snap.put("job", jobName);
             snap.put("pct", pct);
             snap.put("layer", layer);
             snap.put("totLayers", totLayers);
             snap.put("eta", etaMin);
             snap.put("finishAtMs", currentEtaEndMs());
-            snap.put("noz", nozzleTemp);
-            snap.put("bed", bedTemp);
+            snap.put("noz", printerOnline ? nozzleTemp : 0.0);
+            snap.put("bed", printerOnline ? bedTemp : 0.0);
             snap.put("bedTargetCooldownC", bedTargetCooldownC);
             snap.put("nextCcShort", nextColorChangeShort(isPolishPref()));
+            snap.put("lastSeenMs", lastPrinterDataMs);
             snap.put("savedAtMs", System.currentTimeMillis());
             MqttHelper.saveLiveSnapshot(this, snap);
             PrinterAppWidget.updateAllWidgets(this);
@@ -746,8 +765,31 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private void markPrinterOfflineInternal(String modeLabel, boolean keepBroker) {
+        boolean wasOnline = printerOnline;
+        printerOnline = false;
+        brokerConnected = keepBroker;
+        gcodeState = "OFFLINE";
+        lastState = "OFFLINE";
+        nozzleTemp = 0.0;
+        bedTemp = 0.0;
+        etaMin = 0;
+        bedCooldownArmed = false;
+        persistSnapshotAndUpdateWidget();
+        if (idleWatching && inForeground) {
+            try { promoteForeground(buildWatchNotification()); } catch (Exception ignored) {}
+        }
+        if (isCurrentWorker()) {
+            notifyUiStatus(keepBroker ? "printer_offline" : "disconnected", modeLabel != null ? modeLabel : "");
+        }
+        if (wasOnline && !previewForced && !idleWatching && inForeground) {
+            finishIdleNotification();
+        }
+    }
+
     private boolean connectAndReadOnce(String host, int port, String user, String pass, String sn, String modeLabel, int timeoutMs) {
         SSLSocket sock = null;
+        final boolean isCloudBroker = host != null && host.toLowerCase(Locale.ROOT).contains("bambulab.com");
         try {
             sock = MqttHelper.connectTlsWithSni(this, host, port, timeoutMs);
             if (!isCurrentWorker()) {
@@ -758,7 +800,7 @@ public class PrintProgressService extends Service {
             final OutputStream out = sock.getOutputStream();
             DataInputStream in = new DataInputStream(sock.getInputStream());
 
-            String cid = "bambuspool_svc_" + (System.currentTimeMillis() % 100000);
+            String cid = "bambuspool_svc_" + Long.toHexString(System.nanoTime() & 0xFFFFFFFFL);
             out.write(MqttHelper.buildConnectPacket(cid, user, pass));
             out.flush();
 
@@ -776,18 +818,88 @@ public class PrintProgressService extends Service {
             out.flush();
             mqttSocket = sock;
 
-            if (isCurrentWorker()) notifyUiStatus("connected", modeLabel);
+            final long sessionConnectMs = System.currentTimeMillis();
+            brokerConnected = true;
+            isCloudModeSession = isCloudBroker;
+            brokerConnectedSinceMs = sessionConnectMs;
+            activeConnModeLabel = modeLabel;
+
+            if (!isCloudBroker) {
+                // Direct LAN MQTT connects to the printer itself, proving it is powered ON.
+                printerOnline = true;
+                lastPrinterDataMs = sessionConnectMs;
+                if ("OFFLINE".equals(gcodeState)) gcodeState = "IDLE";
+                persistSnapshotAndUpdateWidget();
+                if (isCurrentWorker()) notifyUiStatus("connected", modeLabel);
+            } else {
+                // Cloud MQTT broker accepts TCP/CONNACK even when the printer is powered OFF!
+                // Wait for a real printer report packet before confirming ONLINE.
+                printerOnline = false;
+                if (isCurrentWorker()) notifyUiStatus("broker_connected", modeLabel);
+            }
 
             final SSLSocket activeSock = sock;
+            final String sessionSn = sn;
             Thread pinger = new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    long lastProbeSentMs = sessionConnectMs;
+                    boolean offlineNotifiedThisSession = false;
                     while (running && mqttSocket == activeSock && !activeSock.isClosed()) {
                         try {
-                            Thread.sleep(18000);
+                            Thread.sleep(16000);
                             synchronized (out) {
                                 out.write(new byte[]{(byte) 0xC0, 0x00});
                                 out.flush();
+                            }
+                            long now = System.currentTimeMillis();
+                            long lastRx = lastPrinterDataMs;
+                            if (isCloudBroker) {
+                                boolean gotSessionMsg = lastRx >= sessionConnectMs;
+                                if (!gotSessionMsg) {
+                                    if (!offlineNotifiedThisSession && (now - sessionConnectMs) >= 15_000L) {
+                                        offlineNotifiedThisSession = true;
+                                        markPrinterOfflineInternal(modeLabel, true);
+                                    }
+                                    // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~75s
+                                    if ((now - lastProbeSentMs) >= 45_000L) {
+                                        lastProbeSentMs = now;
+                                        synchronized (out) {
+                                            out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
+                                            out.flush();
+                                        }
+                                    }
+                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 75_000L) {
+                                        try { activeSock.close(); } catch (Exception ignored) {}
+                                        break;
+                                    }
+                                } else if (printerOnline) {
+                                    offlineNotifiedThisSession = false;
+                                    long silentMs = now - lastRx;
+                                    if (silentMs >= 48_000L && lastProbeSentMs < lastRx) {
+                                        lastProbeSentMs = now;
+                                        synchronized (out) {
+                                            out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
+                                            out.flush();
+                                        }
+                                    } else if (silentMs >= 72_000L) {
+                                        offlineNotifiedThisSession = true;
+                                        markPrinterOfflineInternal(modeLabel, true);
+                                    }
+                                }
+                            } else {
+                                // Direct LAN MQTT: send pushall after 48s silence and drop half-open socket after 72s
+                                long silentMs = now - Math.max(lastRx, sessionConnectMs);
+                                if (silentMs >= 48_000L && lastProbeSentMs < Math.max(lastRx, sessionConnectMs)) {
+                                    lastProbeSentMs = now;
+                                    synchronized (out) {
+                                        out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
+                                        out.flush();
+                                    }
+                                } else if (silentMs >= 72_000L) {
+                                    try { activeSock.close(); } catch (Exception ignored) {}
+                                    break;
+                                }
                             }
                         } catch (Exception e) {
                             break;
@@ -818,9 +930,10 @@ public class PrintProgressService extends Service {
             }
             return true;
         } catch (Exception e) {
-            if (isCurrentWorker()) notifyUiStatus("disconnected", modeLabel);
+            markPrinterOfflineInternal(modeLabel, false);
             return false;
         } finally {
+            brokerConnected = false;
             if (sock != null) {
                 try { sock.close(); } catch (Exception ignored) {}
             }
@@ -877,11 +990,26 @@ public class PrintProgressService extends Service {
         try {
             JSONObject root = new JSONObject(jsonStr);
             JSONObject pr = root.optJSONObject("print");
-            if (pr == null) return;
+            JSONObject infoObj = root.optJSONObject("info");
+            if (pr == null && infoObj == null) return;
 
-            boolean changed = false;
-            boolean stateJustChanged = false;
+            boolean cameOnline = !printerOnline;
+            printerOnline = true;
             lastPrinterDataMs = System.currentTimeMillis();
+            if (cameOnline) {
+                if ("OFFLINE".equals(gcodeState)) gcodeState = "IDLE";
+                notifyUiStatus("connected", (activeConnModeLabel != null && !activeConnModeLabel.isEmpty()) ? activeConnModeLabel : "MQTT");
+                if (idleWatching && inForeground) {
+                    try { promoteForeground(buildWatchNotification()); } catch (Exception ignored) {}
+                }
+            }
+            if (pr == null) {
+                if (cameOnline) persistSnapshotAndUpdateWidget();
+                return;
+            }
+
+            boolean changed = cameOnline;
+            boolean stateJustChanged = cameOnline;
             if (printerDataStale) {
                 printerDataStale = false;
                 stateJustChanged = true; // redraw without the "no data" warning
@@ -1053,18 +1181,27 @@ public class PrintProgressService extends Service {
         Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             ? new Notification.Builder(this, CHANNEL_WATCH)
             : new Notification.Builder(this);
+        String title;
         String body;
-        if (activePrintNow) {
+        if (!printerOnline) {
+            String lastTxt = lastPrinterDataMs > 0L ? PrinterAppWidget.formatClock(lastPrinterDataMs, pl) : "";
+            title = "🔴 " + printerName + " — Offline";
+            body = lastTxt.isEmpty()
+                ? (pl ? "Drukarka offline — czuwam w tle i połączę po włączeniu." : "Printer offline — watching in background until powered on.")
+                : (pl ? ("Drukarka offline (ostatnio " + lastTxt + ") — czuwam w tle.") : ("Printer offline (last seen " + lastTxt + ") — watching in background."));
+        } else if (activePrintNow) {
+            title = "🟢 " + printerName + (pl ? " — Online (druk)" : " — Online (printing)");
             body = pl
                 ? (printerName + " drukuje w tle — powiadomię po zakończeniu wydruku.")
                 : (printerName + " printing in background — you'll be notified when finished.");
         } else {
+            title = "🟢 " + printerName + (pl ? " — Online" : " — Online");
             body = pl
-                ? (printerName + " wolna — dam znać, gdy ruszy wydruk. Wyłączysz w Ustawieniach.")
-                : (printerName + " idle — you'll be told when a print starts. Turn off in Settings.");
+                ? (printerName + " online i wolna — dam znać, gdy ruszy wydruk.")
+                : (printerName + " online & idle — you'll be told when a print starts.");
         }
         b.setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle(pl ? "SpoolPilot czuwa" : "SpoolPilot is watching")
+            .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -1266,9 +1403,16 @@ public class PrintProgressService extends Service {
             title = pl ? "🟢 Gotowa — Wydruk ukończony" : "🟢 Ready — Print completed";
             detail = jobName + String.format(Locale.US, pl ? " • Stół %.1f°C (zimny)" : " • Bed %.1f°C (cooled)", bedTemp);
             showBar = false;
+        } else if (!printerOnline || "OFFLINE".equals(gcodeState)) {
+            String lastTxt = lastPrinterDataMs > 0L ? PrinterAppWidget.formatClock(lastPrinterDataMs, pl) : "";
+            title = "🔴 " + printerName + " — Offline";
+            detail = lastTxt.isEmpty()
+                ? (pl ? "Drukarka wyłączona lub brak połączenia" : "Printer powered off or unreachable")
+                : (pl ? ("Ostatnio online: " + lastTxt) : ("Last seen online: " + lastTxt));
+            showBar = false;
         } else {
-            title = "🟢 " + printerName + (pl ? " — Gotowa" : " — Ready");
-            detail = String.format(Locale.US, pl ? "Połączono • Stół %.1f°C • Dysza %.1f°C" : "Connected • Bed %.1f°C • Nozzle %.1f°C", bedTemp, nozzleTemp);
+            title = "🟢 " + printerName + (pl ? " — Online (Gotowa)" : " — Online (Ready)");
+            detail = String.format(Locale.US, pl ? "Online • Stół %.1f°C • Dysza %.1f°C" : "Online • Bed %.1f°C • Nozzle %.1f°C", bedTemp, nozzleTemp);
             showBar = false;
         }
 

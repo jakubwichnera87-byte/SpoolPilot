@@ -4,6 +4,22 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.38] - 2026-12-02
+
+### Added
+- **Truthful Printer ONLINE vs OFFLINE Detection & Display (Backend, PC, Mini-HUD, Android App, Service & Home-Screen Widgets)** (`backend/printer_hub.py`, `backend/drivers/moonraker_driver.py`, `backend/main.py`, `frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`, `PrintProgressService.java`, `PrinterAppWidget.java`, `MiniPrinterWidget.java`, `SlimStatusWidget.java`):
+  - Separated MQTT broker connectivity (`broker_connected`) from real printer liveness (`printer_online`, `last_seen`, `online_since`, `offline_since`). Bambu Cloud MQTT no longer falsely reports a powered-off printer as Online/Ready; a 12s initial silence check + 45s/65s `pushall` watchdog detects power-off while keeping the Cloud subscription open for instant Online detection on power-on.
+  - Added clear `🟢 Online` vs `🔴 Offline` badges (with `Last seen HH:MM` timestamps, red-bordered offline cards, `"OFF"` progress, and dimmed `"—"` temperatures) across PC Topbar, PC Dashboard, Desktop Mini-HUD, Android Header & Dashboard, Foreground/Watch Notifications, and all Android Home-Screen Widgets (`4×2`, `2×2`, `4×1`).
+  - Added optional **Printer Offline / Printer Online** notification toggles in PC Settings (`notify_printer_offline`, `notify_printer_online`).
+
+### Fixed
+- **Backend & Multi-Vendor Drivers (8 fixes)** (`backend/printer_hub.py`, `backend/drivers/moonraker_driver.py`, `backend/drivers/bambu_driver.py`, `backend/smart_plug.py`, `backend/bambu_cloud.py`, `backend/notifier.py`, `backend/main.py`):
+  - `_mark_disconnected()` now transitions `gcode_state` to `"OFFLINE"` and clears stale nozzle/bed/chamber temps & fans; randomized MQTT `client_id` prevents broker kick-off collisions; partial AMS unit MQTT delta packets now merge instead of blanking `humidity_pct`/`temp_c`.
+  - Moonraker driver now queries `&webhooks` and detects Klippy `shutdown`/`error`/`disconnected` as `OFFLINE`; `BambuPrinterDriver` matches normalized host/serial; `smart_plug.py` replaces dead `cloud_connected` key with `printer_online`; AI Camera Guard skips offline printers; Bambu Cloud login/logout triggers `hub.force_reconnect()`; hardened `sync_cloud_tasks()` status parsing and `evaluate_spool_drying()` `drying_target_temp` parsing.
+- **PC Frontend & Android Hardening (7 fixes)** (`frontend/i18n.js`, `frontend/app.js`, `android/assets/www/index.html`, `MainActivity.java`, `PrintProgressService.java`):
+  - Fixed duplicated `"Mini-HUD Mini-HUD"` / `"Quote Quote"` labels destroying emoji icons in PC Tools menu; fixed `translatePrinterState()` returning stale Polish text on `OFFLINE`; added `_dashReqSeq` stale-response guard to `loadDashboard()` and WebSocket disconnect offline indicator.
+  - Fixed Android `MainActivity` PendingIntent requestCode collision with `MiniPrinterWidget`, removed duplicate `clearFinishedPrintState()` notification flash, guarded Android HTTP JSON parsing with `safeJsonParse()`, preserved `lastSeenMs` across service cold starts, and triggered immediate widget/telemetry refresh on `switchMobilePrinter()`.
+
 ## [8.3.37] - 2026-12-02
 
 ### Added

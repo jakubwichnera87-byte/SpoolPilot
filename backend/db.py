@@ -609,6 +609,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "bed_cooled_temp_c": "35",
     "notify_drying_reminder": "true",
     "notify_maintenance_due": "true",
+    "notify_printer_offline": "true",
+    "notify_printer_online": "true",
     "dry_days_pa_tpu": "3",
     "dry_days_petg_abs": "7",
     "dry_days_pla": "30",

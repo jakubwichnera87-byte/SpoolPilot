@@ -2516,6 +2516,48 @@ select.status-pill option {
   gap: 11px;
 }
 
+.live-status-strip.is-online {
+  border-color: rgba(34, 197, 94, 0.38);
+}
+
+.live-status-strip.is-offline {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: linear-gradient(135deg, rgba(28, 20, 24, 0.96) 0%, rgba(15, 16, 22, 0.98) 100%);
+}
+
+.live-status-strip.is-offline .temp-chip {
+  opacity: 0.62;
+}
+
+.printer-online-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.printer-online-pill.is-online {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.48);
+  color: #86efac;
+}
+
+.printer-online-pill.is-offline {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.48);
+  color: #fca5a5;
+}
+
+.state-badge.offline {
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
 .live-strip-top {
   display: flex;
   justify-content: space-between;
