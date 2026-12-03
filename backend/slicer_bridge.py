@@ -297,6 +297,36 @@ def _resolve_slicer_material_defaults(raw_material: Any) -> tuple[str, dict[str,
     return mat, MATERIAL_SLICER_DEFAULTS["PLA"], "PLA"
 
 
+def _safe_nonneg_float(val: Any, default: float) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        f = float(val)
+        return max(0.0, f) if math.isfinite(f) else default
+    except (ValueError, TypeError):
+        return default
+
+
+_SLICER_MATERIAL_BASE_IDS: dict[str, str] = {
+    "PLA": "GFSL99_02",
+    "PLA+": "GFSL99_02",
+    "PLA-CF": "GFSL98_00",
+    "PETG": "GFSG99_02",
+    "PETG-CF": "GFSG98_00",
+    "PCTG": "GFSG97_00",
+    "TPU": "GFSU99_02",
+    "ABS": "GFSB99_00",
+    "ASA": "GFSB98_00",
+    "PC": "GFSC99_00",
+    "PA": "GFSN99_00",
+    "PA-CF": "GFSN98_00",
+    "PPA-CF": "GFSN97_00",
+    "PPS-CF": "GFST98_00",
+    "PET-CF": "GFST99_00",
+    "PVA": "GFSS99_00",
+}
+
+
 def _build_json_filament_preset(
     sp: dict[str, Any],
     app_prefix: str = "SpoolPilot",
@@ -315,9 +345,9 @@ def _build_json_filament_preset(
 
     color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
     raw_cost = sp.get("effective_cost_per_kg")
-    if raw_cost is None:
+    if raw_cost is None or raw_cost == "":
         raw_cost = sp.get("cost_per_kg")
-    cost_val = round(max(0.0, float(raw_cost) if raw_cost is not None else 25.0), 2)
+    cost_val = round(_safe_nonneg_float(raw_cost, 25.0), 2)
     density = get_material_density(mat)
     raw_flow = sp.get("flow_ratio")
     flow_ratio = 0.98
@@ -362,6 +392,7 @@ def _build_json_filament_preset(
         "filament_settings_id": [preset_name],
         "filament_vendor": [brand],
         "filament_type": [eff_filament_type],
+        "default_filament_colour": [color_hex],
         "filament_colour": [color_hex],
         "filament_cost": [f"{cost_val:.2f}"],
         "filament_density": [f"{density:.2f}"],
@@ -384,13 +415,15 @@ def _build_json_filament_preset(
         except (ValueError, TypeError):
             pass
     now_ts = int(time.time())
-    eff_uid = str(user_id or "default").strip() or "default"
+    uid_raw = str(user_id or "").strip()
+    eff_uid = uid_raw if uid_raw.isdigit() else ""
     eff_sync = "update" if sync_mode == "update" else "create"
+    base_id = _SLICER_MATERIAL_BASE_IDS.get(eff_filament_type, "GFSL99_02")
     info_text = (
         f"sync_info = {eff_sync}\n"
         f"user_id = {eff_uid}\n"
         f"setting_id = {preset_id}\n"
-        "base_id = GFSA04\n"
+        f"base_id = {base_id}\n"
         f"updated_time = {now_ts}\n"
     )
     return preset_name, payload, info_text
@@ -569,8 +602,11 @@ def export_spools_to_orcaslicer(
                 for old in cdir.glob(pattern):
                     if cdir == f_dir and old.stem in canonical_stems:
                         continue
-                    old.unlink(missing_ok=True)
-                    removed_orphans += 1
+                    try:
+                        old.unlink(missing_ok=True)
+                        removed_orphans += 1
+                    except OSError:
+                        pass
 
         for p_name, raw_json, sp in prepared:
             json_path = f_dir / f"{p_name}.json"
@@ -578,7 +614,9 @@ def export_spools_to_orcaslicer(
             written += 1
             if json_path.is_file() and info_path.is_file():
                 try:
-                    if json_path.read_text(encoding="utf-8", errors="ignore") == raw_json:
+                    info_existing = info_path.read_text(encoding="utf-8", errors="ignore")
+                    is_marked_delete = bool(re.search(r"^\s*sync_info\s*=\s*delete\b", info_existing, re.MULTILINE | re.IGNORECASE))
+                    if not is_marked_delete and json_path.read_text(encoding="utf-8", errors="ignore") == raw_json:
                         unchanged_count += 1
                         continue
                 except OSError:
@@ -592,9 +630,12 @@ def export_spools_to_orcaslicer(
                 user_id=eff_uid,
                 sync_mode=sync_mode,
             )
-            json_path.write_text(raw_json, encoding="utf-8")
-            info_path.write_text(info_txt, encoding="utf-8")
-            files_written += 1
+            try:
+                json_path.write_text(raw_json, encoding="utf-8")
+                info_path.write_text(info_txt, encoding="utf-8")
+                files_written += 1
+            except OSError:
+                pass
 
     return {
         "ok": True,
@@ -619,7 +660,7 @@ def export_spools_to_creality_print(
         return {"ok": False, "slicer": "creality_print", "written": 0, "error": "APPDATA not set"}
 
     creality_root = base_appdata / "Creality" / "Creality Print"
-    target_entries: list[tuple[Path, str]] = []
+    target_entries: list[tuple[Path, str, str]] = []
     if creality_root.is_dir():
         ver_dirs = [
             d for d in creality_root.iterdir()
@@ -630,22 +671,35 @@ def export_spools_to_creality_print(
             best_ver = ver_dirs[0]
             ver_parts = best_ver.name.split(".")
             ver_str = ".".join((ver_parts + ["0", "0", "0", "0"])[:4])
-            target_entries.append((best_ver / "user" / "default" / "filament", ver_str))
+            default_dir = best_ver / "user" / "default" / "filament"
+            target_entries.append((default_dir, ver_str, "default"))
+            seen_creality = {default_dir}
+            u_root = best_ver / "user"
+            if u_root.is_dir():
+                for child in u_root.iterdir():
+                    if child.is_dir() and child.name.isdigit():
+                        sub = child / "filament"
+                        if sub not in seen_creality:
+                            seen_creality.add(sub)
+                            target_entries.append((sub, ver_str, child.name))
     if not target_entries:
-        target_entries.append((creality_root / "6.0" / "user" / "default" / "filament", "6.0.0.0"))
+        target_entries.append((creality_root / "6.0" / "user" / "default" / "filament", "6.0.0.0", "default"))
 
     active_spools = [s for s in spools if not s.get("archived")]
     written = 0
     files_written = 0
     unchanged_count = 0
     removed_orphans = 0
-    for f_dir, ver_str in target_entries:
-        f_dir.mkdir(parents=True, exist_ok=True)
+    for f_dir, ver_str, eff_uid in target_entries:
+        try:
+            f_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
         prepared: list[tuple[str, str]] = []
         canonical_stems: set[str] = set()
         for sp in active_spools:
             p_name, data, _ = _build_json_filament_preset(
-                sp, app_prefix="SpoolPilot", version_str=ver_str, include_remaining_in_name=False
+                sp, app_prefix="SpoolPilot", version_str=ver_str, include_remaining_in_name=False, user_id=eff_uid
             )
             raw_json = json.dumps(data, indent=2, ensure_ascii=False)
             canonical_stems.add(p_name)
@@ -655,8 +709,11 @@ def export_spools_to_creality_print(
             for old in f_dir.glob(pattern):
                 if old.stem in canonical_stems and old.suffix == ".json":
                     continue
-                old.unlink(missing_ok=True)
-                removed_orphans += 1
+                try:
+                    old.unlink(missing_ok=True)
+                    removed_orphans += 1
+                except OSError:
+                    pass
 
         for p_name, raw_json in prepared:
             json_path = f_dir / f"{p_name}.json"
@@ -668,8 +725,11 @@ def export_spools_to_creality_print(
                         continue
                 except OSError:
                     pass
-            json_path.write_text(raw_json, encoding="utf-8")
-            files_written += 1
+            try:
+                json_path.write_text(raw_json, encoding="utf-8")
+                files_written += 1
+            except OSError:
+                pass
 
     return {
         "ok": True,
@@ -679,7 +739,7 @@ def export_spools_to_creality_print(
         "unchanged_count": unchanged_count,
         "removed_orphans": removed_orphans,
         "spools_count": len(active_spools),
-        "target_folders": [str(d) for d, _ in target_entries],
+        "target_folders": [str(d) for d, _, _ in target_entries],
     }
 
 
@@ -696,10 +756,13 @@ def export_spools_to_prusaslicer(
     cfg_dir = base_appdata / "PrusaSlicer"
     fil_dir = cfg_dir / "filament"
     fil_dir.mkdir(parents=True, exist_ok=True)
-    (fil_dir / "SpoolPilot_Config_Bundle.ini").unlink(missing_ok=True)
+    try:
+        (fil_dir / "SpoolPilot_Config_Bundle.ini").unlink(missing_ok=True)
+    except OSError:
+        pass
 
     active_spools = [s for s in spools if not s.get("archived")]
-    bundle_lines: list[str] = ["# generated by SpoolPilot v8.3.48 — PrusaSlicer Filament Config Bundle", ""]
+    bundle_lines: list[str] = ["# generated by SpoolPilot v8.3.49 — PrusaSlicer Filament Config Bundle", ""]
     prepared: list[tuple[str, str]] = []
     canonical_stems: set[str] = set()
     written = 0
@@ -709,14 +772,14 @@ def export_spools_to_prusaslicer(
         mat = _safe_ini_part(mat_s)
         brand = _safe_ini_part(_safe_filename_part(str(sp.get("brand") or "Generic")))
         color_name = _safe_ini_part(_safe_filename_part(str(sp.get("color_name") or "Color")))
-        rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
+        rem_g = int(round(_safe_nonneg_float(sp.get("remaining_g"), 0.0)))
         preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}"))[:110].rstrip(" ._-")
 
         color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
         raw_cost = sp.get("effective_cost_per_kg")
-        if raw_cost is None:
+        if raw_cost is None or raw_cost == "":
             raw_cost = sp.get("cost_per_kg")
-        cost_val = round(max(0.0, float(raw_cost) if raw_cost is not None else 25.0), 2)
+        cost_val = round(_safe_nonneg_float(raw_cost, 25.0), 2)
         density = get_material_density(mat)
 
         raw_diam = sp.get("diameter_mm")
@@ -781,7 +844,7 @@ def export_spools_to_prusaslicer(
                     kv_lines.append(f'start_filament_gcode = "M900 K{pa_val:.4f} ; SpoolPilot PA K-factor"')
             except (ValueError, TypeError):
                 pass
-        ini_text = "# generated by SpoolPilot v8.3.48\n" + "\n".join(kv_lines) + "\n"
+        ini_text = "# generated by SpoolPilot v8.3.49\n" + "\n".join(kv_lines) + "\n"
         canonical_stems.add(preset_name)
         prepared.append((preset_name, ini_text))
 
@@ -795,8 +858,11 @@ def export_spools_to_prusaslicer(
         for old in fil_dir.glob(pattern):
             if old.stem in canonical_stems:
                 continue
-            old.unlink(missing_ok=True)
-            removed_orphans += 1
+            try:
+                old.unlink(missing_ok=True)
+                removed_orphans += 1
+            except OSError:
+                pass
 
     for preset_name, ini_text in prepared:
         ini_path = fil_dir / f"{preset_name}.ini"
@@ -806,10 +872,16 @@ def export_spools_to_prusaslicer(
                     continue
             except OSError:
                 pass
-        ini_path.write_text(ini_text, encoding="utf-8")
+        try:
+            ini_path.write_text(ini_text, encoding="utf-8")
+        except OSError:
+            pass
 
     bundle_path = cfg_dir / "SpoolPilot_Config_Bundle.ini"
-    bundle_path.write_text("\n".join(bundle_lines), encoding="utf-8")
+    try:
+        bundle_path.write_text("\n".join(bundle_lines), encoding="utf-8")
+    except OSError:
+        pass
 
     return {
         "ok": True,

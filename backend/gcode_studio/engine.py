@@ -24,6 +24,51 @@ BAMBU_EXE = r"C:\Program Files\Bambu Studio\bambu-studio.exe"
 CUSTOM_PRESETS_FILE = Path(__file__).parent / "custom_presets.json"
 
 
+def _get_bambu_studio_root() -> Optional[Path]:
+    """Resolve Bambu Studio config root safely without ever falling back to relative CWD."""
+    override = (os.environ.get("BAMBUSPOOL_STUDIO_APPDATA_DIR") or "").strip()
+    if override:
+        return Path(override)
+    appdata = (os.environ.get("APPDATA") or "").strip()
+    if appdata:
+        return Path(appdata) / "BambuStudio"
+    try:
+        from ..bambu_studio import get_bambu_studio_appdata_dir
+        found = get_bambu_studio_appdata_dir()
+        if found is not None:
+            return Path(found)
+    except Exception:
+        pass
+    return None
+
+
+def _get_bambu_exe() -> Optional[Path]:
+    """Resolve bambu-studio executable dynamically (respecting BAMBU_EXE override and OS install paths)."""
+    if BAMBU_EXE and os.path.isfile(BAMBU_EXE):
+        return Path(BAMBU_EXE)
+    try:
+        from ..bambu_studio import find_bambu_studio_exe
+        found = find_bambu_studio_exe()
+        if found is not None and Path(found).is_file():
+            return Path(found)
+    except Exception:
+        pass
+    return None
+
+
+def _detect_bambu_preset_version() -> str:
+    """Detect installed Bambu Studio preset schema version (falls back to 02.09.02.62)."""
+    try:
+        from ..bambu_studio import detect_bambu_studio_preset_version
+        ver = detect_bambu_studio_preset_version(_get_bambu_studio_root())
+        if ver and str(ver).strip():
+            return str(ver).strip()
+    except Exception:
+        pass
+    return "02.09.02.62"
+
+
+
 @dataclass
 class Preset:
     id: str
@@ -2314,17 +2359,17 @@ def detect_bambu_studio_project() -> Optional[str]:
         candidates.sort(key=lambda x: x[0], reverse=True)
         return candidates[0][1]
 
-    # 2. Fallback to BambuStudio.conf recent_projects -> 001
-    conf_path = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "BambuStudio.conf"
-    if conf_path.exists():
-        try:
-            data = json.loads(conf_path.read_text(encoding="utf-8", errors="ignore"))
-            recent = data.get("recent_projects", {})
-            first = recent.get("001")
-            if first and os.path.isfile(first):
-                return first
-        except Exception:
-            pass
+    # 2. Fallback to BambuStudio.conf recent_projects -> 001 (via _read_bambu_conf which strips MD5 footer)
+    try:
+        data = _read_bambu_conf()
+        if isinstance(data, dict):
+            recent = data.get("recent_projects")
+            if isinstance(recent, dict):
+                first = recent.get("001")
+                if isinstance(first, str) and first and os.path.isfile(first):
+                    return first
+    except Exception:
+        pass
     return None
 
 
@@ -2467,10 +2512,15 @@ def _apply_no_prime_line(start_gcode: str) -> Tuple[str, List[str]]:
     return start_gcode, ["Nie znaleziono sekcji linii rozruchowej"]
 
 
-def _apply_short_prime_line(start_gcode: str) -> Tuple[str, List[str]]:
+def _apply_short_prime_line(start_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
+    if is_raw_gcode:
+        m_temp = re.search(r"^\s*M10[49]\s+S(\d{3})\b", start_gcode, flags=re.M)
+        temp_line = f"M104 S{m_temp.group(1)}\n" if (m_temp and int(m_temp.group(1)) >= 175) else ""
+    else:
+        temp_line = "M104 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
     short_prime = (
         "; (Preset) Short 35mm prime line\n"
-        "M104 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
+        f"{temp_line}"
         "G90\nM83\n"
         "G0 X68 Y-2.5 F30000\n"
         "G0 Z0.3 F18000\n"
@@ -2651,13 +2701,13 @@ def _apply_disable_clump_detect(timelapse_gcode: str) -> Tuple[str, List[str]]:
     return timelapse_gcode, ["Nie znaleziono sekcji sprawdzania zatorów (lub timelapse jest już pusty)"]
 
 
-def _apply_daily_driver_start(start_gcode: str) -> Tuple[str, List[str]]:
+def _apply_daily_driver_start(start_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
     all_notes: List[str] = []
     g, n = _apply_turbo_start_ams(start_gcode)
     all_notes.extend(n)
     g, n = _apply_parallel_preheat(g)
     all_notes.extend(n)
-    g, n = _apply_short_prime_line(g)
+    g, n = _apply_short_prime_line(g, is_raw_gcode=is_raw_gcode)
     all_notes.extend(n)
     return g, all_notes
 
@@ -2677,8 +2727,8 @@ def _apply_present_print(end_gcode: str) -> Tuple[str, List[str]]:
         "G1 X-13 F6000 ; clear toolhead off left side of bed first\n"
         "G1 X-13 Y180 F6000 ; present bed forward safely\n"
     )
-    if "M18" in end_gcode:
-        g = re.sub(r"(?=\bM18\b)", snippet, end_gcode, count=1)
+    if re.search(r"^\s*M18\b", end_gcode, flags=re.M):
+        g = re.sub(r"(?=^\s*M18\b)", snippet, end_gcode, count=1, flags=re.M)
     else:
         g = end_gcode + snippet
     return g, ["Dodano wysunięcie stołu na Y180 z bezpiecznym parkowaniem X-13 (prezentacja wydruku)"]
@@ -2723,14 +2773,14 @@ def _apply_auto_eject(end_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, 
             "G1 X-13 Y180 F6000\n"
             "{endif}\n"
         )
-    if "M18" in end_gcode:
-        g = re.sub(r"(?=\bM18\b)", eject, end_gcode, count=1)
+    if re.search(r"^\s*M18\b", end_gcode, flags=re.M):
+        g = re.sub(r"(?=^\s*M18\b)", eject, end_gcode, count=1, flags=re.M)
     else:
         g = end_gcode + eject
     return g, ["Dodano bezpieczną sekwencję Auto-Eject (7 min chłodzenia + blokada dla wysokich / by-object)"]
 
 
-def _apply_anti_ooze_clean_tip(end_gcode: str) -> Tuple[str, List[str]]:
+def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
     """
     3-Stage Anti-Ooze Clean Tip (eliminates hanging string WITHOUT breaking hot AMS cut M620/T255!):
     1) Crisp -1.8 mm snap-retract right after G92 E0 (no string when lifting off the print).
@@ -2783,17 +2833,28 @@ def _apply_anti_ooze_clean_tip(end_gcode: str) -> Tuple[str, List[str]]:
         notes.append("Opróżnienie końcówki dyszy (-4.5 mm nad zsypem) tuż PRZED obcięciem filamentu M620/T255")
 
     # Stage 3: Post-cut 20s freeze (<150C) + Bambu factory F3000-latch / F30000-snap wiper sequence
+    if is_raw_gcode:
+        z_lift_snippet = (
+            "G1 X-13.5 F3000 ; stay off-bed first\n"
+            "G91\n"
+            "G1 Z3.0 F1200 ; safe +3mm relative clearance lift\n"
+            "G90\n"
+        )
+    else:
+        z_lift_snippet = (
+            "{if print_sequence == \"by object\"}\n"
+            "G1 X-13.5 F3000 ; stay off-bed first\n"
+            "G1 Z180 F1200 ; full Z180 clearance in by-object mode so taller earlier objects are safe!\n"
+            "{else}\n"
+            "G1 Z{min(max_layer_z + 3.0, 180.0)} F1200 ; lift +3mm above highest layer FIRST\n"
+            "{endif}\n"
+        )
     wipe_block = (
         "\n; (Preset) Anti-Ooze Clean Tip 3/3 (freeze <150C & Bambu F3000/F30000 wiper snap, collision-guarded)\n"
         "M104 S0 ; nozzle heater off\n"
         "M106 P1 S255 ; blast nozzle tip 100pct fan\n"
         "G90\n"
-        "{if print_sequence == \"by object\"}\n"
-        "G1 X-13.5 F3000 ; stay off-bed first\n"
-        "G1 Z180 F1200 ; full Z180 clearance in by-object mode so taller earlier objects are safe!\n"
-        "{else}\n"
-        "G1 Z{min(max_layer_z + 3.0, 180.0)} F1200 ; lift +3mm above highest layer FIRST\n"
-        "{endif}\n"
+        f"{z_lift_snippet}"
         "G1 X-13.5 F3000 ; latch purge wiper paddle gently (Bambu F3000 speed)\n"
         "G4 S20 ; 20s freeze below 150C glass-transition so zero secondary ooze forms\n"
         "G1 X0 F30000 ; high-speed wiper snap 1\n"
@@ -3443,7 +3504,15 @@ def apply_presets_to_3mf(
             log.extend([f"[Chłodzenie] {n}" for n in cnotes])
 
         # Apply accumulated temperature deltas safely
-        n_filaments = max(1, len(cfg.get("nozzle_temperature", ["220"])))
+        raw_nt = cfg.get("nozzle_temperature", ["220"])
+        n_filaments = max(1, len(raw_nt) if isinstance(raw_nt, list) else 1)
+
+        def _as_list(val: Any) -> List[str]:
+            if isinstance(val, list):
+                return [str(x) for x in val]
+            if val is None:
+                return []
+            return [str(val)]
 
         def _expand(val_list: List[str]) -> List[str]:
             if len(val_list) == 1 and n_filaments > 1:
@@ -3452,26 +3521,40 @@ def apply_presets_to_3mf(
 
         if temp_delta:
             for key in ("nozzle_temperature", "nozzle_temperature_initial_layer"):
-                base = filament_ov.get(key) or cfg.get(key, ["220"])
-                base = _expand(list(base))
+                base = _expand(_as_list(filament_ov.get(key) or cfg.get(key, ["220"])))
                 updated = []
                 for v in base:
                     try:
-                        updated.append(str(min(260, int(float(v)) + temp_delta)))
-                    except ValueError:
+                        val = int(float(v))
+                        # Never cool down high-temp materials (>260C) when boosting temperature
+                        cap = max(val, min(300, val + temp_delta)) if temp_delta > 0 else max(150, val + temp_delta)
+                        updated.append(str(cap))
+                    except (ValueError, TypeError):
                         updated.append(v)
                 filament_ov[key] = updated
 
         if bed_first_layer_delta:
-            for key in ("textured_plate_temp_initial_layer", "hot_plate_temp_initial_layer", "cool_plate_temp_initial_layer"):
-                if key in cfg:
+            for key in (
+                "textured_plate_temp_initial_layer",
+                "hot_plate_temp_initial_layer",
+                "cool_plate_temp_initial_layer",
+                "supertack_plate_temp_initial_layer",
+                "eng_plate_temp_initial_layer",
+            ):
+                src_vals = filament_ov.get(key) if key in filament_ov else cfg.get(key)
+                if src_vals is not None:
+                    base = _expand(_as_list(src_vals))
                     updated = []
-                    for v in cfg[key]:
+                    for v in base:
                         try:
                             val = int(float(v))
-                            # A1 mini physical bed limit is 80C; cap safely at 75C to prevent PID overshoot error!
-                            updated.append(str(min(75, val + bed_first_layer_delta)) if val > 0 else "0")
-                        except ValueError:
+                            # A1 mini physical bed limit is 80C; cap safely at 75C without cooling down higher-temp presets
+                            if val > 0:
+                                nxt = max(val, min(75, val + bed_first_layer_delta)) if bed_first_layer_delta > 0 else max(0, val + bed_first_layer_delta)
+                                updated.append(str(nxt))
+                            else:
+                                updated.append("0")
+                        except (ValueError, TypeError):
                             updated.append(v)
                     filament_ov[key] = updated
 
@@ -3499,75 +3582,94 @@ def apply_presets_to_3mf(
         new_plate_json_bed = _plate_json_map.get(new_bed_type, "") if new_bed_type else ""
         has_any_change = bool(process_ov or expanded_filament_ov or machine_ov or strip_modifiers)
 
-        # Write modified .3mf
-        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                # Strip stale pre-sliced G-code when settings/plate changed so Bambu Studio never shows outdated plate/G-code
-                if has_any_change and re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
-                    continue
+        # Write modified .3mf atomically via temp file so input_path == output_path never truncates input
+        out_p = Path(output_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_3mf_", suffix=".3mf", dir=str(out_p.parent))
+        os.close(tmp_fd)
+        try:
+            with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    # Strip stale pre-sliced G-code when settings/plate changed so Bambu Studio never shows outdated plate/G-code
+                    if has_any_change and re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
+                        continue
 
-                data = zin.read(item.filename)
-                if item.filename == "Metadata/project_settings.config":
-                    cfg.update(process_ov)
-                    cfg.update(expanded_filament_ov)
-                    cfg.update(machine_ov)
-                    diffs = cfg.get("different_settings_to_system", [])
-                    if isinstance(diffs, list) and len(diffs) >= 5:
-                        diffs[0] = _merge_diff_list(diffs[0], process_ov.keys())
-                        for idx in range(1, len(diffs) - 1):
-                            diffs[idx] = _merge_diff_list(diffs[idx], expanded_filament_ov.keys())
-                        diffs[-1] = _merge_diff_list(diffs[-1], machine_ov.keys())
-                        cfg["different_settings_to_system"] = diffs
-                    data = json.dumps(cfg, indent=4).encode("utf-8")
+                    data = zin.read(item.filename)
+                    if item.filename == "Metadata/project_settings.config":
+                        cfg.update(process_ov)
+                        cfg.update(expanded_filament_ov)
+                        cfg.update(machine_ov)
+                        diffs = cfg.get("different_settings_to_system", [])
+                        if isinstance(diffs, list) and len(diffs) >= 3:
+                            diffs[0] = _merge_diff_list(diffs[0], process_ov.keys())
+                            for idx in range(1, len(diffs) - 1):
+                                diffs[idx] = _merge_diff_list(diffs[idx], expanded_filament_ov.keys())
+                            diffs[-1] = _merge_diff_list(diffs[-1], machine_ov.keys())
+                            cfg["different_settings_to_system"] = diffs
+                        data = json.dumps(cfg, indent=4).encode("utf-8")
 
-                elif re.match(r"Metadata/filament_settings_\d+\.config$", item.filename) and filament_ov:
-                    try:
-                        fcfg = json.loads(data.decode("utf-8"))
-                        for k, v in filament_ov.items():
-                            fcfg[k] = [v[0]] if isinstance(v, list) else v
-                        data = json.dumps(fcfg, indent=4).encode("utf-8")
-                    except Exception:
-                        pass
+                    elif (m_fil := re.match(r"Metadata/filament_settings_(\d+)\.config$", item.filename)) and expanded_filament_ov:
+                        try:
+                            fcfg = json.loads(data.decode("utf-8"))
+                            slot_idx = max(0, int(m_fil.group(1)) - 1)
+                            for k, v in expanded_filament_ov.items():
+                                if isinstance(v, list):
+                                    if not v:
+                                        continue
+                                    picked = v[slot_idx] if slot_idx < len(v) else v[0]
+                                    fcfg[k] = [picked]
+                                else:
+                                    fcfg[k] = v
+                            data = json.dumps(fcfg, indent=4).encode("utf-8")
+                        except Exception:
+                            pass
 
-                elif re.match(r"Metadata/machine_settings_\d+\.config$", item.filename) and machine_ov:
-                    try:
-                        mcfg = json.loads(data.decode("utf-8"))
-                        mcfg.update(machine_ov)
-                        data = json.dumps(mcfg, indent=4).encode("utf-8")
-                    except Exception:
-                        pass
+                    elif re.match(r"Metadata/machine_settings_\d+\.config$", item.filename) and machine_ov:
+                        try:
+                            mcfg = json.loads(data.decode("utf-8"))
+                            mcfg.update(machine_ov)
+                            data = json.dumps(mcfg, indent=4).encode("utf-8")
+                        except Exception:
+                            pass
 
-                elif new_plate_json_bed and re.match(r"Metadata/plate_\d+\.json$", item.filename):
-                    try:
-                        pj = json.loads(data.decode("utf-8"))
-                        pj["bed_type"] = new_plate_json_bed
-                        data = json.dumps(pj).encode("utf-8")
-                    except Exception:
-                        pass
+                    elif new_plate_json_bed and re.match(r"Metadata/plate_\d+\.json$", item.filename):
+                        try:
+                            pj = json.loads(data.decode("utf-8"))
+                            pj["bed_type"] = new_plate_json_bed
+                            data = json.dumps(pj).encode("utf-8")
+                        except Exception:
+                            pass
 
-                elif item.filename == "Metadata/model_settings.config" and (strip_modifiers or new_plate_json_bed):
-                    text = data.decode("utf-8")
-                    if strip_modifiers:
-                        text = re.sub(r'\s*<part id="\d+" subtype="modifier_part">.*?</part>', "", text, flags=re.S)
-                    if new_plate_json_bed:
-                        # Remove per-plate bed_type override from MakerWorld .3mf so project curr_bed_type always wins!
-                        text = re.sub(r'\s*<metadata\s+key="bed_type"\s+value="[^"]*"\s*/>', "", text)
-                    data = text.encode("utf-8")
+                    elif item.filename == "Metadata/model_settings.config" and (strip_modifiers or new_plate_json_bed):
+                        text = data.decode("utf-8")
+                        if strip_modifiers:
+                            text = re.sub(r'\s*<part id="\d+" subtype="modifier_part">.*?</part>', "", text, flags=re.S)
+                        if new_plate_json_bed:
+                            # Remove per-plate bed_type override from MakerWorld .3mf so project curr_bed_type always wins!
+                            text = re.sub(r'\s*<metadata\s+key="bed_type"\s+value="[^"]*"\s*/>', "", text)
+                        data = text.encode("utf-8")
 
-                elif item.filename == "3D/3dmodel.model" and strip_modifiers:
-                    text = data.decode("utf-8")
-                    # Remove modifier component IDs that were tagged modifier_part in model_settings.config
-                    try:
-                        ms = zin.read("Metadata/model_settings.config").decode("utf-8")
-                        mod_ids = re.findall(r'<part id="(\d+)" subtype="modifier_part">', ms)
-                        for mid in mod_ids:
-                            text = re.sub(rf'\s*<component[^>]*objectid="{mid}"[^>]*/>', "", text)
-                    except Exception:
-                        pass
-                    data = text.encode("utf-8")
+                    elif item.filename == "3D/3dmodel.model" and strip_modifiers:
+                        text = data.decode("utf-8")
+                        # Remove modifier component IDs that were tagged modifier_part in model_settings.config
+                        try:
+                            ms = zin.read("Metadata/model_settings.config").decode("utf-8")
+                            mod_ids = re.findall(r'<part id="(\d+)" subtype="modifier_part">', ms)
+                            for mid in mod_ids:
+                                text = re.sub(rf'\s*<component[^>]*objectid="{mid}"[^>]*/>', "", text)
+                        except Exception:
+                            pass
+                        data = text.encode("utf-8")
 
-                zout.writestr(item, data)
+                    zout.writestr(item, data)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
+    os.replace(tmp_name, str(out_p))
     return log
 
 
@@ -3582,6 +3684,24 @@ def apply_presets_to_gcode(
     text = Path(input_path).read_text(encoding="utf-8", errors="ignore")
     log: List[str] = []
 
+    def _apply_to_start_section(gcode_txt: str, fn: Callable[[str], Tuple[str, List[str]]]) -> Tuple[str, List[str]]:
+        idx = gcode_txt.find("; MACHINE_START_GCODE_END")
+        if idx == -1:
+            idx = gcode_txt.find("MACHINE_START_GCODE_END")
+        if idx != -1:
+            head, tail = gcode_txt[:idx], gcode_txt[idx:]
+            head, notes = fn(head)
+            return head + tail, notes
+        return fn(gcode_txt)
+
+    def _apply_to_end_section(gcode_txt: str, fn: Callable[[str], Tuple[str, List[str]]]) -> Tuple[str, List[str]]:
+        idx = gcode_txt.rfind("MACHINE_END_GCODE_START")
+        if idx != -1:
+            head, tail = gcode_txt[:idx], gcode_txt[idx:]
+            tail, notes = fn(tail)
+            return head + tail, notes
+        return fn(gcode_txt)
+
     def _inject_at_layer(gcode_txt: str, layer_num_1based: int, snippet: str) -> Tuple[str, bool]:
         # Bambu Studio marks layers with "; layer num/total_layer_count: N/M" or "M73 L{N}"
         pat = rf"(; layer num/total_layer_count:\s*{layer_num_1based}/\d+[^\n]*\n)"
@@ -3594,43 +3714,43 @@ def apply_presets_to_gcode(
 
     for pid in preset_ids:
         if pid == "daily_driver_start":
-            text, notes = _apply_daily_driver_start(text)
+            text, notes = _apply_to_start_section(text, lambda s: _apply_daily_driver_start(s, is_raw_gcode=True))
             log.extend([f"[Codzienny Start] {n}" for n in notes])
 
         elif pid == "turbo_start_ams":
-            text, notes = _apply_turbo_start_ams(text)
+            text, notes = _apply_to_start_section(text, _apply_turbo_start_ams)
             log.extend([f"[Turbo Start AMS] {n}" for n in notes])
 
         elif pid == "parallel_preheat":
-            text, notes = _apply_parallel_preheat(text)
+            text, notes = _apply_to_start_section(text, _apply_parallel_preheat)
             log.extend([f"[Grzanie Równoległe] {n}" for n in notes])
 
         elif pid == "force_full_calibration":
-            text, notes = _apply_force_full_calibration(text)
+            text, notes = _apply_to_start_section(text, _apply_force_full_calibration)
             log.extend([f"[Pełna Kalibracja] {n}" for n in notes])
 
         elif pid == "short_prime_line":
-            text, notes = _apply_short_prime_line(text)
+            text, notes = _apply_to_start_section(text, lambda s: _apply_short_prime_line(s, is_raw_gcode=True))
             log.extend([f"[Krótka Prime Line] {n}" for n in notes])
 
         elif pid == "z_offset_plus_002":
-            text, notes = _apply_z_offset_delta(text, +0.02)
+            text, notes = _apply_to_start_section(text, lambda s: _apply_z_offset_delta(s, +0.02))
             log.extend([f"[Z-Offset +0.02] {n}" for n in notes])
 
         elif pid == "z_offset_minus_002":
-            text, notes = _apply_z_offset_delta(text, -0.02)
+            text, notes = _apply_to_start_section(text, lambda s: _apply_z_offset_delta(s, -0.02))
             log.extend([f"[Z-Offset -0.02] {n}" for n in notes])
 
         elif pid == "disable_vibration_sweep":
-            text, notes = _apply_disable_vibration_sweep(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_vibration_sweep)
             log.extend([f"[Wibracje OFF] {n}" for n in notes])
 
         elif pid == "disable_flow_calibration":
-            text, notes = _apply_disable_flow_cal(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_flow_cal)
             log.extend([f"[Flow Cal OFF] {n}" for n in notes])
 
         elif pid == "disable_bed_leveling":
-            text, notes = _apply_disable_abl(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_abl)
             log.extend([f"[ABL OFF] {n}" for n in notes])
 
         elif pid == "mute_start_sound_only":
@@ -3655,11 +3775,11 @@ def apply_presets_to_gcode(
                 log.append("[Mute Koniec] Nie znaleziono sekcji końca druku")
 
         elif pid == "disable_tangle_detect":
-            text, notes = _apply_disable_tangle(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_tangle)
             log.extend([f"[Tangle OFF] {n}" for n in notes])
 
         elif pid == "disable_plate_detect":
-            text, notes = _apply_disable_plate_detect(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_plate_detect)
             log.extend([f"[Plate Check OFF] {n}" for n in notes])
 
         elif pid == "disable_clump_detect":
@@ -3672,19 +3792,19 @@ def apply_presets_to_gcode(
             log.append(f"[Spaghetti OFF] Wyłączono M981 S1 ({n}x)")
 
         elif pid == "disable_logo_lamp":
-            text, notes = _apply_disable_logo_lamp(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_logo_lamp)
             log.extend([f"[Lampka OFF] {n}" for n in notes])
 
         elif pid == "disable_pei_z_offset":
-            text, notes = _apply_disable_pei_z_offset(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_pei_z_offset)
             log.extend([f"[PEI Offset OFF] {n}" for n in notes])
 
         elif pid == "disable_motor_noise_cancel":
-            text, notes = _apply_disable_motor_noise_cancel(text)
+            text, notes = _apply_to_start_section(text, _apply_disable_motor_noise_cancel)
             log.extend([f"[Noise Cancel OFF] {n}" for n in notes])
 
         elif pid == "disable_ams_unload_end":
-            text, notes = _apply_disable_ams_unload_end(text)
+            text, notes = _apply_to_end_section(text, _apply_disable_ams_unload_end)
             log.extend([f"[Bez cofania AMS] {n}" for n in notes])
 
         elif pid == "mute_sounds":
@@ -3692,24 +3812,24 @@ def apply_presets_to_gcode(
             log.append(f"[Mute] Usunięto {cnt} linii M1006")
 
         elif pid == "skip_nozzle_wipe":
-            text, notes = _apply_skip_nozzle_wipe(text)
+            text, notes = _apply_to_start_section(text, _apply_skip_nozzle_wipe)
             log.extend([f"[Skip Wipe] {n}" for n in notes])
 
         elif pid == "half_flush_poop":
-            text, notes = _apply_half_flush(text)
+            text, notes = _apply_to_start_section(text, _apply_half_flush)
             log.extend([f"[Poop Saver] {n}" for n in notes])
 
         elif pid == "bed_heat_soak_2min":
-            text, notes = _apply_bed_heat_soak(text, 120)
+            text, notes = _apply_to_start_section(text, lambda s: _apply_bed_heat_soak(s, 120))
             log.extend([f"[Heat Soak 2 min] {n}" for n in notes])
 
         elif pid == "no_prime_line":
-            text, notes = _apply_no_prime_line(text)
+            text, notes = _apply_to_start_section(text, _apply_no_prime_line)
             log.extend([f"[No Prime Line] {n}" for n in notes])
 
         elif pid == "disable_timelapse":
             new_t, n = re.subn(
-                r";={10,}\s*date:.*?(?=; CHANGE_LAYER|; OBJECT_ID|; FEATURE:|\Z)",
+                r";={10,}\s*date:.*?(?=; CHANGE_LAYER|; OBJECT_ID|; FEATURE:|; MACHINE_END_GCODE_START|; EXECUTABLE_BLOCK_END|; CONFIG_BLOCK_START|\Z)",
                 "; (Preset) Timelapse removed\n",
                 text,
                 flags=re.S,
@@ -3758,30 +3878,19 @@ def apply_presets_to_gcode(
             log.append(f"[Temp Boost] Podbita temperatura (+10°C) w {cnt} komendach")
 
         elif pid == "keep_bed_warm":
-            # Only replace M140 S0 inside end block (last 300 lines)
-            idx = text.rfind("MACHINE_END_GCODE_START")
-            if idx != -1:
-                head, tail = text[:idx], text[idx:]
-                tail, notes = _apply_keep_bed_warm(tail, 55)
-                text = head + tail
-                log.extend([f"[Ciepły stół] {n}" for n in notes])
-            else:
-                text, notes = _apply_keep_bed_warm(text, 55)
-                log.extend([f"[Ciepły stół] {n}" for n in notes])
+            text, notes = _apply_to_end_section(text, lambda s: _apply_keep_bed_warm(s, 55))
+            log.extend([f"[Ciepły stół] {n}" for n in notes])
 
         elif pid == "present_print":
-            text, notes = _apply_present_print(text)
+            text, notes = _apply_to_end_section(text, _apply_present_print)
             log.extend([f"[Prezentacja] {n}" for n in notes])
 
         elif pid == "auto_eject_cool":
-            text, notes = _apply_auto_eject(text, is_raw_gcode=True)
+            text, notes = _apply_to_end_section(text, lambda s: _apply_auto_eject(s, is_raw_gcode=True))
             log.extend([f"[Auto-Eject] {n}" for n in notes])
 
         elif pid == "anti_ooze_clean_tip":
-            idx = text.rfind("MACHINE_END_GCODE_START")
-            head, tail = (text[:idx], text[idx:]) if idx != -1 else ("", text)
-            tail, notes = _apply_anti_ooze_clean_tip(tail)
-            text = head + tail
+            text, notes = _apply_to_end_section(text, lambda s: _apply_anti_ooze_clean_tip(s, is_raw_gcode=True))
             log.extend([f"[Anty-nitka] {n}" for n in notes])
 
         elif pid == "pause_at_layer":
@@ -3837,7 +3946,19 @@ def apply_presets_to_gcode(
         text = head + tail
         log.extend([f"[Chłodzenie] {n}" for n in cnotes])
 
-    Path(output_path).write_text(text, encoding="utf-8")
+    out_p = Path(output_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_gcode_", suffix=".gcode", dir=str(out_p.parent))
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp_name, str(out_p))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return log
 
 
@@ -3847,22 +3968,27 @@ def apply_presets_to_gcode(
 
 def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[str, Any]:
     """Runs Bambu Studio CLI headless slicing to measure exact print time & optionally bake G-code."""
-    if not os.path.isfile(BAMBU_EXE):
+    bambu_exe = _get_bambu_exe()
+    if not bambu_exe:
         return {"ok": False, "error": "Nie znaleziono bambu-studio.exe"}
 
     with tempfile.TemporaryDirectory(prefix="bambu_mod_slice_") as tmpdir:
-        cmd = [BAMBU_EXE, "--slice", "0", "--outputdir", tmpdir]
+        cmd = [str(bambu_exe), "--slice", "0", "--outputdir", tmpdir]
         if export_baked_3mf:
             cmd += ["--export-3mf", "baked.3mf"]
         cmd.append(path_3mf)
 
+        run_kw: Dict[str, Any] = {"timeout": 45, "check": False, "capture_output": True}
+        if os.name == "nt":
+            run_kw["creationflags"] = 0x08000000
         try:
-            proc = subprocess.run(cmd, timeout=45, check=False)
+            proc = subprocess.run(cmd, **run_kw)
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "Przekroczono limit czasu cięcia (45s)"}
 
         res_file = Path(tmpdir) / "result.json"
-        gcode_file = Path(tmpdir) / "plate_1.gcode"
+        gcodes = sorted(Path(tmpdir).glob("plate_*.gcode"))
+        gcode_file = gcodes[0] if gcodes else (Path(tmpdir) / "plate_1.gcode")
         if not res_file.exists() or not gcode_file.exists():
             return {"ok": False, "error": f"Bambu Studio CLI nie wygenerował wyniku (kod {proc.returncode})"}
 
@@ -3892,15 +4018,27 @@ def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[
                 pass
 
             baked_src = Path(tmpdir) / "baked.3mf"
-            with zipfile.ZipFile(baked_src, "r") as zin, zipfile.ZipFile(path_3mf, "w", zipfile.ZIP_DEFLATED) as zout:
-                for item in zin.infolist():
-                    data = zin.read(item.filename)
-                    if item.filename == "Metadata/slice_info.config" and orig_model_id:
-                        txt = data.decode("utf-8", errors="ignore").replace('key="printer_model_id" value=""', f'key="printer_model_id" value="{orig_model_id}"')
-                        data = txt.encode("utf-8")
-                    zout.writestr(item, data)
+            out_p = Path(path_3mf)
+            tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_baked_", suffix=".3mf", dir=str(out_p.parent))
+            os.close(tmp_fd)
+            try:
+                with zipfile.ZipFile(baked_src, "r") as zin, zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zout:
+                    for item in zin.infolist():
+                        data = zin.read(item.filename)
+                        if item.filename == "Metadata/slice_info.config" and orig_model_id:
+                            txt = data.decode("utf-8", errors="ignore").replace('key="printer_model_id" value=""', f'key="printer_model_id" value="{orig_model_id}"')
+                            data = txt.encode("utf-8")
+                        zout.writestr(item, data)
+                os.replace(tmp_name, str(out_p))
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
 
-        plate = res.get("sliced_plates", [{}])[0]
+        sliced_plates = res.get("sliced_plates") or []
+        plate = sliced_plates[0] if (isinstance(sliced_plates, list) and sliced_plates) else {}
         return {
             "ok": True,
             "model_time": m_time.group(1).strip() if m_time else f"{int(plate.get('main_predication', 0))}s",
@@ -3913,8 +4051,9 @@ def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[
 
 
 def open_in_bambu_studio(file_path: str) -> None:
-    if os.path.isfile(BAMBU_EXE) and os.path.isfile(file_path):
-        subprocess.Popen([BAMBU_EXE, file_path])
+    bambu_exe = _get_bambu_exe()
+    if bambu_exe and os.path.isfile(file_path):
+        subprocess.Popen([str(bambu_exe), file_path])
 
 
 # ---------------------------------------------------------------------------
@@ -3922,13 +4061,24 @@ def open_in_bambu_studio(file_path: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _get_custom_combos_path() -> Path:
+    for env_key in ("SPOOLPILOT_DATA_DIR", "BAMBUSPOOL_DATA_DIR"):
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw:
+            dd = Path(raw)
+            dd.mkdir(parents=True, exist_ok=True)
+            return dd / "gcode_studio_combos.json"
     try:
         from ..db import get_data_dir
         dd = get_data_dir()
         dd.mkdir(parents=True, exist_ok=True)
         return dd / "gcode_studio_combos.json"
     except Exception:
-        return CUSTOM_PRESETS_FILE
+        fallback = Path.home() / ".spoolpilot"
+        try:
+            fallback.mkdir(parents=True, exist_ok=True)
+            return fallback / "gcode_studio_combos.json"
+        except Exception:
+            return CUSTOM_PRESETS_FILE
 
 
 def load_custom_combos() -> Dict[str, List[str]]:
@@ -3942,7 +4092,10 @@ def load_custom_combos() -> Dict[str, List[str]]:
             "🎨 PLA Matte Idealny (Mocne warstwy Z)": ["tuned_pla_matte", "daily_driver_start", "disable_clump_detect"],
         }
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        parsed = json.loads(p.read_text(encoding="utf-8-sig"))
+        if isinstance(parsed, dict):
+            return {str(k): [str(x) for x in v] for k, v in parsed.items() if isinstance(v, list)}
+        return {}
     except Exception:
         return {}
 
@@ -3950,7 +4103,17 @@ def load_custom_combos() -> Dict[str, List[str]]:
 def save_custom_combos(combos: Dict[str, List[str]]) -> None:
     p = _get_custom_combos_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(combos, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_combos_", suffix=".json", dir=str(p.parent))
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(combos, indent=2, ensure_ascii=False))
+        os.replace(tmp_name, str(p))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -3959,7 +4122,24 @@ def save_custom_combos(combos: Dict[str, List[str]]) -> None:
 
 def _load_system_a1m_templates() -> Tuple[str, str, str, str]:
     """Loads live Bambu Studio A1 mini 0.4 nozzle start/end/timelapse/before_layer templates."""
-    sys_m = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "machine"
+    cand_dirs: List[Path] = []
+    root = _get_bambu_studio_root()
+    if root is not None:
+        cand_dirs.append(root / "system" / "BBL" / "machine")
+    exe = _get_bambu_exe()
+    if exe is not None:
+        cand_dirs.append(exe.parent / "resources" / "profiles" / "BBL" / "machine")
+    cand_dirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\machine"))
+
+    sys_m: Optional[Path] = None
+    probe = "Bambu Lab A1 mini 0.4 nozzle template machine_start_gcode.json"
+    for d in cand_dirs:
+        if (d / probe).is_file():
+            sys_m = d
+            break
+    if sys_m is None:
+        raise FileNotFoundError("Nie znaleziono systemowych szablonów Bambu Lab A1 mini w Bambu Studio.")
+
     start_g = json.loads((sys_m / "Bambu Lab A1 mini 0.4 nozzle template machine_start_gcode.json").read_text(encoding="utf-8")).get("machine_start_gcode", "")
     end_g = json.loads((sys_m / "Bambu Lab A1 mini 0.4 nozzle template machine_end_gcode.json").read_text(encoding="utf-8")).get("machine_end_gcode", "")
     tl_g = json.loads((sys_m / "Bambu Lab A1 mini 0.4 nozzle template time_lapse_gcode.json").read_text(encoding="utf-8")).get("time_lapse_gcode", "")
@@ -4124,7 +4304,7 @@ def save_as_bambu_printer_profile(
         "is_custom_defined": "0",
         "name": profile_name,
         "printer_settings_id": profile_name,
-        "version": "2.9.2.62",
+        "version": _detect_bambu_preset_version(),
     }
     if start_gcode != orig_start:
         profile_data["machine_start_gcode"] = start_gcode
@@ -4136,14 +4316,9 @@ def save_as_bambu_printer_profile(
         profile_data["before_layer_change_gcode"] = "\n".join(layer_injections) + "\n"
 
     # Find all Bambu Studio user folders (logged-in numeric IDs + default)
-    user_root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
-    targets: List[Tuple[Path, str]] = []
-    if user_root.exists():
-        for d in user_root.iterdir():
-            if d.is_dir() and (d.name == "default" or d.name.isdigit()):
-                targets.append((d / "machine", "" if d.name == "default" else d.name))
+    targets = [(udir / "machine", uid) for udir, uid in _get_all_bambu_user_dirs()]
     if not targets:
-        targets.append((user_root / "default" / "machine", ""))
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
 
     now = int(time.time())
     safe_fname = _sanitize_profile_filename(profile_name)
@@ -4153,7 +4328,7 @@ def save_as_bambu_printer_profile(
         mdir.mkdir(parents=True, exist_ok=True)
         jpath = mdir / f"{safe_fname}.json"
         ipath = mdir / f"{safe_fname}.info"
-        jpath.write_text(json.dumps(profile_data, indent=4), encoding="utf-8")
+        jpath.write_text(json.dumps(profile_data, indent=4, ensure_ascii=False), encoding="utf-8")
         _write_bambu_info_file(ipath, uid, "GM020", now)
         saved_paths.append(str(jpath))
 
@@ -4282,69 +4457,89 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
     gcode_hdr = ""
 
     if ext == ".3mf":
-        with zipfile.ZipFile(file_path, "r") as z:
-            names = z.namelist()
-            if "Metadata/project_settings.config" in names:
-                cfg = json.loads(z.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
-                info["printer"] = cfg.get("printer_settings_id", "?")
-                f_ids = cfg.get("filament_settings_id", ["?"])
-                info["filament"] = f_ids[0] if isinstance(f_ids, list) and f_ids else str(f_ids)
-                info["build_plate"] = cfg.get("curr_bed_type", "?")
-                info["layer_height"] = f"{cfg.get('layer_height', '?')} mm"
-                info["wall_loops"] = str(cfg.get("wall_loops", "?"))
-                info["infill"] = f"{cfg.get('sparse_infill_density', '?')} ({cfg.get('sparse_infill_pattern', '?')})"
-                nt = cfg.get("nozzle_temperature", ["?"])
-                info["nozzle_temp"] = f"{nt[0] if isinstance(nt, list) else nt}°C"
-                plate_temp_key_map = {
-                    "Textured PEI Plate": "textured_plate_temp",
-                    "High Temp Plate": "hot_plate_temp",
-                    "Supertack Plate": "supertack_plate_temp",
-                    "Cool Plate": "cool_plate_temp",
-                    "Engineering Plate": "eng_plate_temp",
-                }
-                bt_key = plate_temp_key_map.get(info["build_plate"], "textured_plate_temp")
-                bt = cfg.get(bt_key) or cfg.get("textured_plate_temp", ["?"])
-                bt0 = bt[0] if isinstance(bt, list) else bt
-                info["bed_temp"] = f"{bt0}°C"
-                try:
-                    if float(bt0) > 75:
-                        info["warnings"].append(f"Wysoka temperatura stołu ({bt0}°C)! A1 mini ma limit 80°C — zalecane ≤74°C!")
-                except (ValueError, TypeError):
-                    pass
-                mv = cfg.get("filament_max_volumetric_speed", ["0"])
-                try:
-                    info["max_vol_flow"] = float(mv[0] if isinstance(mv, list) else mv)
-                except ValueError:
-                    info["max_vol_flow"] = 0.0
-                start_g = cfg.get("machine_start_gcode", "")
-                end_g = cfg.get("machine_end_gcode", "")
-                tl_g = cfg.get("time_lapse_gcode", "")
+        try:
+            with zipfile.ZipFile(file_path, "r") as z:
+                names = z.namelist()
+                if "Metadata/project_settings.config" in names:
+                    cfg = json.loads(z.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+                    if not isinstance(cfg, dict):
+                        cfg = {}
+                    info["printer"] = cfg.get("printer_settings_id", "?")
+                    f_ids = cfg.get("filament_settings_id", ["?"])
+                    info["filament"] = str(f_ids[0]) if (isinstance(f_ids, list) and f_ids) else (str(f_ids) if f_ids else "?")
+                    info["build_plate"] = cfg.get("curr_bed_type", "?")
+                    info["layer_height"] = f"{cfg.get('layer_height', '?')} mm"
+                    info["wall_loops"] = str(cfg.get("wall_loops", "?"))
+                    info["infill"] = f"{cfg.get('sparse_infill_density', '?')} ({cfg.get('sparse_infill_pattern', '?')})"
+                    nt = cfg.get("nozzle_temperature", ["?"])
+                    nt0 = nt[0] if (isinstance(nt, list) and nt) else (nt if not isinstance(nt, list) else "?")
+                    info["nozzle_temp"] = f"{nt0}°C"
+                    plate_temp_key_map = {
+                        "Textured PEI Plate": "textured_plate_temp",
+                        "High Temp Plate": "hot_plate_temp",
+                        "Supertack Plate": "supertack_plate_temp",
+                        "Cool Plate": "cool_plate_temp",
+                        "Engineering Plate": "eng_plate_temp",
+                    }
+                    bt_key = plate_temp_key_map.get(info["build_plate"], "textured_plate_temp")
+                    bt = cfg.get(bt_key) or cfg.get("textured_plate_temp", ["?"])
+                    bt0 = bt[0] if (isinstance(bt, list) and bt) else (bt if not isinstance(bt, list) else "?")
+                    info["bed_temp"] = f"{bt0}°C"
+                    try:
+                        if float(bt0) > 75:
+                            info["warnings"].append(f"Wysoka temperatura stołu ({bt0}°C)! A1 mini ma limit 80°C — zalecane ≤74°C!")
+                    except (ValueError, TypeError):
+                        pass
+                    mv = cfg.get("filament_max_volumetric_speed", ["0"])
+                    mv0 = mv[0] if (isinstance(mv, list) and mv) else (mv if not isinstance(mv, list) else "0")
+                    try:
+                        info["max_vol_flow"] = float(mv0)
+                    except (ValueError, TypeError):
+                        info["max_vol_flow"] = 0.0
+                    start_g = str(cfg.get("machine_start_gcode") or "")
+                    end_g = str(cfg.get("machine_end_gcode") or "")
+                    tl_g = str(cfg.get("time_lapse_gcode") or "")
 
-            if "Metadata/model_settings.config" in names:
-                ms = z.read("Metadata/model_settings.config").decode("utf-8", errors="ignore")
-                info["modifiers_count"] = len(re.findall(r'subtype="modifier_part"', ms))
+                if "Metadata/model_settings.config" in names:
+                    ms = z.read("Metadata/model_settings.config").decode("utf-8", errors="ignore")
+                    info["modifiers_count"] = len(re.findall(r'subtype="modifier_part"', ms))
 
-            if "Metadata/plate_1.gcode" in names:
-                gcode_hdr = z.read("Metadata/plate_1.gcode")[:3000].decode("utf-8", errors="ignore")
-            elif "Metadata/slice_info.config" in names:
-                si = z.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
-                mp = re.search(r'key="prediction" value="(\d+)"', si)
-                mw = re.search(r'key="weight" value="([0-9.]+)"', si)
-                if mp:
-                    sec = int(mp.group(1))
-                    info["total_time"] = f"{sec // 60}m {sec % 60}s"
-                if mw:
-                    info["weight_g"] = float(mw.group(1))
+                plate_gcodes = sorted(n for n in names if re.match(r"^Metadata/plate_\d+\.gcode$", n))
+                if plate_gcodes:
+                    with z.open(plate_gcodes[0]) as gf:
+                        gcode_hdr = gf.read(3000).decode("utf-8", errors="ignore")
+                elif "Metadata/slice_info.config" in names:
+                    si = z.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
+                    mp = re.search(r'key="prediction" value="(\d+)"', si)
+                    mw = re.search(r'key="weight" value="([0-9.]+)"', si)
+                    if mp:
+                        sec = int(mp.group(1))
+                        info["total_time"] = f"{sec // 60}m {sec % 60}s"
+                    if mw:
+                        info["weight_g"] = float(mw.group(1))
+        except (zipfile.BadZipFile, json.JSONDecodeError, OSError) as exc:
+            return {"ok": False, "error": f"Nieprawidłowy lub uszkodzony plik .3mf: {exc}"}
     else:
-        txt = p.read_text(encoding="utf-8", errors="ignore")
+        try:
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            return {"ok": False, "error": f"Nie udało się odczytać pliku: {exc}"}
         gcode_hdr = txt[:4000]
-        ms_end = txt.find("; MACHINE_START_GCODE_END")
-        start_g = txt[:ms_end] if ms_end != -1 else txt[:12000]
-        end_g = txt[-4000:]
-        tl_g = txt
+        cfg_pos = txt.find("; CONFIG_BLOCK_START")
+        exec_txt = txt[:cfg_pos] if cfg_pos != -1 else txt
+        ms_end = exec_txt.find("; MACHINE_START_GCODE_END")
+        if ms_end == -1:
+            ms_end = exec_txt.find("MACHINE_START_GCODE_END")
+        start_g = exec_txt[:ms_end] if ms_end != -1 else exec_txt[:12000]
+        me_start = exec_txt.rfind("MACHINE_END_GCODE_START")
+        end_g = exec_txt[me_start:] if me_start != -1 else exec_txt[-4000:]
+        tl_g = exec_txt
         mv = re.search(r"^; filament_max_volumetric_speed = ([0-9.]+)", txt, flags=re.M)
         if mv:
-            info["max_vol_flow"] = float(mv.group(1))
+            try:
+                info["max_vol_flow"] = float(mv.group(1))
+            except ValueError:
+                pass
         lh = re.search(r"^; layer_height = ([0-9.]+)", txt, flags=re.M)
         if lh:
             info["layer_height"] = f"{lh.group(1)} mm"
@@ -4415,7 +4610,12 @@ def compare_3mf_files(path_a: str, path_b: str) -> List[Tuple[str, str, str]]:
     """Returns list of (key, val_a, val_b) differences between two .3mf project configs."""
     def _load(path: str) -> Dict[str, Any]:
         with zipfile.ZipFile(path, "r") as z:
-            return json.loads(z.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+            if "Metadata/project_settings.config" not in z.namelist():
+                raise ValueError(f"Plik '{Path(path).name}' nie zawiera Metadata/project_settings.config (nie jest projektem Bambu Studio).")
+            parsed = json.loads(z.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Plik '{Path(path).name}' ma uszkodzony Metadata/project_settings.config.")
+            return parsed
 
     ca, cb = _load(path_a), _load(path_b)
     diffs: List[Tuple[str, str, str]] = []
@@ -4426,10 +4626,11 @@ def compare_3mf_files(path_a: str, path_b: str) -> List[Tuple[str, str, str]]:
         va, vb = ca.get(k), cb.get(k)
         if va != vb:
             if "gcode" in k:
-                sa = f"<G-code {len(str(va))} znaków>"
-                sb = f"<G-code {len(str(vb))} znaków>"
+                sa = "<brak>" if va is None else f"<G-code {len(str(va))} znaków>"
+                sb = "<brak>" if vb is None else f"<G-code {len(str(vb))} znaków>"
             else:
-                sa, sb = str(va)[:60], str(vb)[:60]
+                sa = "<brak>" if va is None else str(va)[:60]
+                sb = "<brak>" if vb is None else str(vb)[:60]
             diffs.append((k, sa, sb))
     return diffs
 
@@ -4448,6 +4649,10 @@ def inject_temp_tower(
     base_height_mm: float = 1.0,
 ) -> List[str]:
     """Injects automatic Z-height temperature stepping (M104 S...) into a .3mf or .gcode."""
+    if not isinstance(step_mm, (int, float)) or step_mm <= 0:
+        raise ValueError("Wysokość segmentu (step_mm) musi być większa od 0.")
+    if not isinstance(base_height_mm, (int, float)) or base_height_mm < 0:
+        raise ValueError("Wysokość podstawy (base_height_mm) nie może być ujemna.")
     step_temp = abs(step_temp) or 5
     direction = -1 if end_temp < start_temp else 1
     temps = list(range(start_temp, end_temp + direction, direction * step_temp))
@@ -4466,19 +4671,78 @@ def inject_temp_tower(
     snippet = "\n".join(lines)
 
     ext = Path(input_path).suffix.lower()
+    out_p = Path(output_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
     if ext == ".3mf":
-        with zipfile.ZipFile(input_path, "r") as zin, zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                data = zin.read(item.filename)
-                if item.filename == "Metadata/project_settings.config":
-                    cfg = json.loads(data.decode("utf-8"))
-                    prev = cfg.get("before_layer_change_gcode", "")
-                    cfg["before_layer_change_gcode"] = (prev.rstrip() + "\n" if prev.strip() else "") + snippet
-                    nt = cfg.get("nozzle_temperature", [str(start_temp)])
-                    cfg["nozzle_temperature"] = [str(start_temp)] * max(1, len(nt))
-                    cfg["nozzle_temperature_initial_layer"] = [str(start_temp)] * max(1, len(nt))
-                    data = json.dumps(cfg, indent=4).encode("utf-8")
-                zout.writestr(item, data)
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_tt_", suffix=".3mf", dir=str(out_p.parent))
+        os.close(tmp_fd)
+        try:
+            with zipfile.ZipFile(input_path, "r") as zin:
+                if "Metadata/project_settings.config" not in zin.namelist():
+                    raise ValueError("Plik .3mf nie zawiera Metadata/project_settings.config (nie jest projektem Bambu Studio).")
+                new_before_layer: Optional[str] = None
+                with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zout:
+                    for item in zin.infolist():
+                        # Strip stale pre-sliced G-code so Bambu Studio re-slices with the injected Temp Tower
+                        if re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
+                            continue
+                        data = zin.read(item.filename)
+                        if item.filename == "Metadata/project_settings.config":
+                            cfg = json.loads(data.decode("utf-8"))
+                            prev = str(cfg.get("before_layer_change_gcode") or "")
+                            # Strip any previously injected TempTower block before re-injecting
+                            prev = re.sub(
+                                r"\n?;\s*\(TempTower\)[^\n]*\n.*?\{endif\}\s*\n?",
+                                "\n",
+                                prev,
+                                flags=re.S,
+                            )
+                            new_before_layer = (prev.rstrip() + "\n" if prev.strip() else "") + snippet
+                            cfg["before_layer_change_gcode"] = new_before_layer
+                            nt = cfg.get("nozzle_temperature", [str(start_temp)])
+                            n_fil = max(1, len(nt) if isinstance(nt, list) else 1)
+                            cfg["nozzle_temperature"] = [str(start_temp)] * n_fil
+                            cfg["nozzle_temperature_initial_layer"] = [str(start_temp)] * n_fil
+                            diffs = cfg.get("different_settings_to_system", [])
+                            if isinstance(diffs, list) and len(diffs) >= 3:
+                                for idx in range(1, len(diffs) - 1):
+                                    diffs[idx] = _merge_diff_list(diffs[idx], ["nozzle_temperature", "nozzle_temperature_initial_layer"])
+                                diffs[-1] = _merge_diff_list(diffs[-1], ["before_layer_change_gcode"])
+                                cfg["different_settings_to_system"] = diffs
+                            data = json.dumps(cfg, indent=4).encode("utf-8")
+                        elif re.match(r"Metadata/filament_settings_\d+\.config$", item.filename):
+                            try:
+                                fcfg = json.loads(data.decode("utf-8"))
+                                fcfg["nozzle_temperature"] = [str(start_temp)]
+                                fcfg["nozzle_temperature_initial_layer"] = [str(start_temp)]
+                                data = json.dumps(fcfg, indent=4).encode("utf-8")
+                            except Exception:
+                                pass
+                        elif re.match(r"Metadata/machine_settings_\d+\.config$", item.filename):
+                            try:
+                                mcfg = json.loads(data.decode("utf-8"))
+                                prev_m = str(mcfg.get("before_layer_change_gcode") or "")
+                                prev_m = re.sub(
+                                    r"\n?;\s*\(TempTower\)[^\n]*\n.*?\{endif\}\s*\n?",
+                                    "\n",
+                                    prev_m,
+                                    flags=re.S,
+                                )
+                                mcfg["before_layer_change_gcode"] = (
+                                    new_before_layer if new_before_layer is not None else ((prev_m.rstrip() + "\n" if prev_m.strip() else "") + snippet)
+                                )
+                                data = json.dumps(mcfg, indent=4).encode("utf-8")
+                            except Exception:
+                                pass
+                        zout.writestr(item, data)
+            os.replace(tmp_name, str(out_p))
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
         return [
             f"Wstrzyknięto Wieżę Temperatur ({len(temps)} progów): {' → '.join(str(t) + '°C' for t in temps)}",
             f"Zmiana co {step_mm:.1f} mm od wysokości Z={base_height_mm:.1f} mm",
@@ -4490,6 +4754,8 @@ def inject_temp_tower(
         out_lines = []
         injected = 0
         for line in txt.splitlines(keepends=True):
+            if "; (TempTower)" in line:
+                continue
             out_lines.append(line)
             m = re.match(r"^;\s*Z_HEIGHT:\s*([0-9.]+)", line)
             if m:
@@ -4501,7 +4767,17 @@ def inject_temp_tower(
                         cur_temp = target_t
                         out_lines.append(f"M104 S{target_t} ; (TempTower) Z={z:.2f} -> {target_t}C\n")
                         injected += 1
-        Path(output_path).write_text("".join(out_lines), encoding="utf-8")
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_tt_", suffix=".gcode", dir=str(out_p.parent))
+        try:
+            with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+                fh.write("".join(out_lines))
+            os.replace(tmp_name, str(out_p))
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
         return [
             f"Wstrzyknięto {injected} zmian temperatury bezpośrednio w G-code ({start_temp}°C → {end_temp}°C co {step_mm} mm)"
         ]
@@ -4511,8 +4787,11 @@ def inject_temp_tower(
 # Bambu Studio User Profile Manager & BambuSpool Duplicate Cleaner
 # ---------------------------------------------------------------------------
 
-def _get_active_bambu_user_dir() -> Path:
-    root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
+def _get_active_bambu_user_dir() -> Optional[Path]:
+    bs_root = _get_bambu_studio_root()
+    if bs_root is None:
+        return None
+    root = bs_root / "user"
     if root.exists():
         numeric = [d for d in root.iterdir() if d.is_dir() and d.name.isdigit()]
         if numeric:
@@ -4522,12 +4801,22 @@ def _get_active_bambu_user_dir() -> Path:
 
 
 def _get_all_bambu_user_dirs() -> List[Tuple[Path, str]]:
-    root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
-    targets: List[Tuple[Path, str]] = []
+    bs_root = _get_bambu_studio_root()
+    if bs_root is None:
+        return []
+    root = bs_root / "user"
+    numeric: List[Tuple[Path, str]] = []
+    default_entry: List[Tuple[Path, str]] = []
     if root.exists():
         for d in root.iterdir():
-            if d.is_dir() and (d.name == "default" or d.name.isdigit()):
-                targets.append((d, "" if d.name == "default" else d.name))
+            if not d.is_dir():
+                continue
+            if d.name.isdigit():
+                numeric.append((d, d.name))
+            elif d.name == "default":
+                default_entry.append((d, ""))
+        numeric.sort(key=lambda pair: pair[0].stat().st_mtime, reverse=True)
+    targets = numeric + default_entry
     return targets or [(root / "default", "")]
 
 
@@ -4551,8 +4840,10 @@ def _first_val(d: Dict[str, Any], key: str, default: str = "") -> str:
 
 def list_user_bambu_profiles() -> Dict[str, List[Dict[str, Any]]]:
     """Lists user-created machine, filament, and process profiles in Bambu Studio with rich metadata."""
-    udir = _get_active_bambu_user_dir()
     result: Dict[str, List[Dict[str, Any]]] = {"machine": [], "filament": [], "process": []}
+    udir = _get_active_bambu_user_dir()
+    if udir is None:
+        return result
     for kind in ("machine", "filament", "process"):
         kdir = udir / kind
         if not kdir.exists():
@@ -4560,6 +4851,8 @@ def list_user_bambu_profiles() -> Dict[str, List[Dict[str, Any]]]:
         for p in sorted(kdir.glob("*.json")):
             try:
                 d = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+                if not isinstance(d, dict):
+                    continue
                 info = _parse_info_file(p.with_suffix(".info"))
                 name = d.get("name", p.stem)
                 inherits = d.get("inherits", "?")
@@ -4574,7 +4867,7 @@ def list_user_bambu_profiles() -> Dict[str, List[Dict[str, Any]]]:
                     sync_label = "☁️ Zsynchronizowany"
                 else:
                     sync_label = "💾 Lokalny"
-                is_spool = name.startswith("BambuSpool #")
+                is_spool = name.startswith(("BambuSpool #", "SpoolPilot #"))
 
                 summary = ""
                 risk = "normal"
@@ -4662,34 +4955,44 @@ def list_user_bambu_profiles() -> Dict[str, List[Dict[str, Any]]]:
 
 
 def is_bambu_studio_running() -> bool:
-    """Returns True if bambu-studio.exe is currently running on Windows."""
+    """Returns True if Bambu Studio is currently running."""
     try:
-        r = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq bambu-studio.exe", "/NH"],
-            capture_output=True, text=True, timeout=4, creationflags=0x08000000,
-        )
-        return "bambu-studio.exe" in (r.stdout or "").lower()
+        if os.name == "nt":
+            r = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq bambu-studio.exe", "/NH"],
+                capture_output=True, text=True, timeout=4, creationflags=0x08000000,
+            )
+            return "bambu-studio.exe" in (r.stdout or "").lower()
+        r = subprocess.run(["pgrep", "-fi", "bambu-studio"], capture_output=True, text=True, timeout=4)
+        return r.returncode == 0
     except Exception:
         return False
 
 
 def close_bambu_studio() -> bool:
     """Gracefully closes running Bambu Studio instances so config/profile edits are not overwritten."""
+    import time as _t
     try:
-        subprocess.run(
-            ["taskkill", "/IM", "bambu-studio.exe", "/T"],
-            capture_output=True, text=True, timeout=6, creationflags=0x08000000,
-        )
-        import time as _t
-        for _ in range(15):
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/IM", "bambu-studio.exe", "/T"],
+                capture_output=True, text=True, timeout=6, creationflags=0x08000000,
+            )
+            for _ in range(15):
+                if not is_bambu_studio_running():
+                    return True
+                _t.sleep(0.3)
+            subprocess.run(
+                ["taskkill", "/F", "/IM", "bambu-studio.exe", "/T"],
+                capture_output=True, text=True, timeout=6, creationflags=0x08000000,
+            )
+            _t.sleep(0.5)
+            return not is_bambu_studio_running()
+        subprocess.run(["pkill", "-fi", "bambu-studio"], capture_output=True, text=True, timeout=6)
+        for _ in range(10):
             if not is_bambu_studio_running():
                 return True
             _t.sleep(0.3)
-        subprocess.run(
-            ["taskkill", "/F", "/IM", "bambu-studio.exe", "/T"],
-            capture_output=True, text=True, timeout=6, creationflags=0x08000000,
-        )
-        _t.sleep(0.5)
         return not is_bambu_studio_running()
     except Exception:
         return False
@@ -4706,53 +5009,75 @@ BAMBU_BED_NAME_TO_ID: Dict[str, str] = {
 }
 
 
-def _bambu_conf_path() -> Path:
-    return Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "BambuStudio.conf"
+def _bambu_conf_path() -> Optional[Path]:
+    root = _get_bambu_studio_root()
+    return (root / "BambuStudio.conf") if root is not None else None
 
 
 def _read_bambu_conf() -> Optional[Dict[str, Any]]:
     """Parses BambuStudio.conf JSON (stripping trailing '# MD5 checksum ...' footer)."""
     conf = _bambu_conf_path()
-    if not conf.is_file():
+    if conf is None or not conf.is_file():
         return None
-    txt = conf.read_text(encoding="utf-8", errors="ignore")
+    try:
+        txt = conf.read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError:
+        return None
     body = re.sub(r"\r?\n# MD5 checksum [0-9A-Fa-f]+\s*$", "", txt)
     try:
-        return json.loads(body)
+        parsed = json.loads(body)
+        return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
 
 
 def _write_bambu_conf(data: Dict[str, Any]) -> Tuple[bool, str]:
     """
-    Writes BambuStudio.conf with Bambu Studio's exact '# MD5 checksum <UPPER_MD5>' footer
+    Writes BambuStudio.conf atomically with Bambu Studio's exact '# MD5 checksum <UPPER_MD5>' footer
     (computed over LF-normalized JSON without trailing newline).
     """
     conf = _bambu_conf_path()
-    if not conf.is_file():
+    if conf is None or not conf.is_file():
         return False, "Nie znaleziono pliku BambuStudio.conf"
-    bak = conf.with_suffix(".conf.bak")
-    if not bak.exists():
-        shutil.copy2(conf, bak)
-    body = json.dumps(data, indent=4, ensure_ascii=False).replace("\r\n", "\n")
-    md5_hex = hashlib.md5(body.encode("utf-8")).hexdigest().upper()
-    out = f"{body}\n# MD5 checksum {md5_hex}\n"
-    with open(conf, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(out)
-    return True, "Zapisano BambuStudio.conf (MD5 OK)"
+    try:
+        bak = conf.with_suffix(".conf.bak")
+        if not bak.exists():
+            shutil.copy2(conf, bak)
+        body = json.dumps(data, indent=4, ensure_ascii=False).replace("\r\n", "\n")
+        md5_hex = hashlib.md5(body.encode("utf-8")).hexdigest().upper()
+        out = f"{body}\n# MD5 checksum {md5_hex}\n"
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_bconf_", suffix=".conf", dir=str(conf.parent))
+        try:
+            with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(out)
+            os.replace(tmp_name, str(conf))
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        return True, "Zapisano BambuStudio.conf (MD5 OK)"
+    except OSError as exc:
+        return False, f"Błąd zapisu BambuStudio.conf: {exc}"
 
 
 def get_bambu_cloud_sync_enabled() -> Optional[bool]:
     """Reads 'sync_user_preset' from BambuStudio.conf (True/False, or None if not found)."""
     data = _read_bambu_conf()
-    if data is not None:
-        val = data.get("app", {}).get("sync_user_preset")
-        if isinstance(val, bool):
-            return val
+    if isinstance(data, dict):
+        app_sec = data.get("app")
+        if isinstance(app_sec, dict):
+            val = app_sec.get("sync_user_preset")
+            if isinstance(val, bool):
+                return val
     conf = _bambu_conf_path()
-    if not conf.is_file():
+    if conf is None or not conf.is_file():
         return None
-    txt = conf.read_text(encoding="utf-8", errors="ignore")
+    try:
+        txt = conf.read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError:
+        return None
     m = re.search(r'"sync_user_preset"\s*:\s*(true|false)', txt, flags=re.I)
     if not m:
         return None
@@ -4765,14 +5090,16 @@ def set_bambu_cloud_sync_enabled(enabled: bool) -> Tuple[bool, str]:
     Bambu Studio must be closed first, otherwise it overwrites BambuStudio.conf on exit!
     """
     conf = _bambu_conf_path()
-    if not conf.is_file():
+    if conf is None or not conf.is_file():
         return False, "Nie znaleziono pliku BambuStudio.conf"
     if is_bambu_studio_running():
         return False, "Bambu Studio jest obecnie otwarte! Zamknij Bambu Studio przed zmianą Auto-Sync (inaczej nadpisze ustawienie przy zamykaniu)."
     data = _read_bambu_conf()
     if data is None:
         return False, "Nie udało się odczytać struktury JSON z BambuStudio.conf"
-    data.setdefault("app", {})["sync_user_preset"] = bool(enabled)
+    if not isinstance(data.get("app"), dict):
+        data["app"] = {}
+    data["app"]["sync_user_preset"] = bool(enabled)
     ok, msg = _write_bambu_conf(data)
     if not ok:
         return False, msg
@@ -4807,12 +5134,17 @@ def set_bambu_profile_bed_type(
     data = _read_bambu_conf()
     if data is None:
         return False, "Nie znaleziono lub nie udało się odczytać BambuStudio.conf"
-    app_sec = data.setdefault("app", {})
+    if not isinstance(data.get("app"), dict):
+        data["app"] = {}
+    app_sec = data["app"]
     app_sec["user_bed_type"] = True
-    bed_map = data.setdefault("user_bed_type_list", {})
+    if not isinstance(data.get("user_bed_type_list"), dict):
+        data["user_bed_type_list"] = {}
+    bed_map = data["user_bed_type_list"]
     bed_map[profile_name] = bambu_bed_name
     if also_set_global_if_active:
-        active_machine = data.get("presets", {}).get("machine", "")
+        presets_sec = data.get("presets")
+        active_machine = presets_sec.get("machine", "") if isinstance(presets_sec, dict) else ""
         if not active_machine or active_machine == profile_name:
             app_sec["curr_bed_type"] = BAMBU_BED_NAME_TO_ID.get(bambu_bed_name, "4")
     ok, msg = _write_bambu_conf(data)
@@ -4834,10 +5166,32 @@ def remove_bambu_profile_bed_type(profile_name: str) -> None:
         _write_bambu_conf(data)
 
 
+def _write_cloud_delete_tombstone(ip: Path, uid: str, now: int) -> bool:
+    """Marks a cloud-synced .info file as sync_info=delete if it has a cloud setting_id. Returns True if tombstoned."""
+    if not ip.exists():
+        return False
+    ci = _parse_info_file(ip)
+    sid = ci.get("setting_id", "").strip()
+    if not sid:
+        return False
+    bid = ci.get("base_id", "")
+    try:
+        prev_t = int(ci.get("updated_time", "0") or "0")
+    except ValueError:
+        prev_t = 0
+    ts = max(now, prev_t + 10)
+    eff_uid = uid or ci.get("user_id", "").strip()
+    ip.write_text(
+        f"sync_info = delete\nuser_id = {eff_uid}\nsetting_id = {sid}\nbase_id = {bid}\nupdated_time = {ts}\n",
+        encoding="utf-8",
+    )
+    return True
+
+
 def delete_user_bambu_profile(json_path: str) -> str:
     """
-    Deletes a user Bambu Studio profile safely:
-    - If Bambu Cloud Sync ('sync_user_preset') is ON and the profile has a cloud setting_id,
+    Deletes a user Bambu Studio profile safely across all user folders:
+    - If Bambu Cloud Sync ('sync_user_preset') is ON and a folder copy has a cloud setting_id,
       marks sync_info = delete in .info (instead of unlinking, which causes Bambu Cloud to re-download it!).
     - Otherwise (local-only or Cloud Sync OFF), deletes .json and .info immediately from disk.
     Returns 'queued_cloud_delete' or 'deleted_local'.
@@ -4847,57 +5201,76 @@ def delete_user_bambu_profile(json_path: str) -> str:
     p = Path(json_path)
     kind = p.parent.name
     stem = p.stem
+    profile_name = stem
+    if p.is_file():
+        try:
+            d = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(d, dict) and isinstance(d.get("name"), str) and d["name"].strip():
+                profile_name = d["name"].strip()
+        except Exception:
+            pass
+
     cloud_on = get_bambu_cloud_sync_enabled() is True
-    cur_info = _parse_info_file(p.with_suffix(".info")) if p.with_suffix(".info").exists() else {}
-    has_cloud_id = bool(cur_info.get("setting_id", "").strip())
+    now = int(_t.time())
+    any_cloud_queued = False
+    handled_dirs: set[Path] = set()
 
-    if cloud_on and has_cloud_id:
-        now = int(_t.time())
-        for udir, uid in _get_all_bambu_user_dirs():
-            ip = udir / kind / f"{stem}.info"
-            if ip.exists():
-                ci = _parse_info_file(ip)
-                sid = ci.get("setting_id", "").strip()
-                bid = ci.get("base_id", "")
-                try:
-                    prev_t = int(ci.get("updated_time", "0") or "0")
-                except ValueError:
-                    prev_t = 0
-                ts = max(now, prev_t + 10)
-                if sid:
-                    ip.write_text(
-                        f"sync_info = delete\nuser_id = {uid}\nsetting_id = {sid}\nbase_id = {bid}\nupdated_time = {ts}\n",
-                        encoding="utf-8",
-                    )
-                else:
-                    ip.unlink(missing_ok=True)
-                    (udir / kind / f"{stem}.json").unlink(missing_ok=True)
-        return "queued_cloud_delete"
+    for udir, uid in _get_all_bambu_user_dirs():
+        kdir = udir / kind
+        try:
+            handled_dirs.add(kdir.resolve())
+        except OSError:
+            pass
+        jp = kdir / f"{stem}.json"
+        ip = kdir / f"{stem}.info"
+        if not jp.exists() and not ip.exists():
+            continue
+        if cloud_on and _write_cloud_delete_tombstone(ip, uid, now):
+            any_cloud_queued = True
+        else:
+            jp.unlink(missing_ok=True)
+            ip.unlink(missing_ok=True)
 
-    for udir, _ in _get_all_bambu_user_dirs():
-        for ext in (".json", ".info"):
-            cand = udir / kind / f"{stem}{ext}"
-            if cand.exists():
-                cand.unlink()
-    if p.exists():
-        p.unlink()
-    info = p.with_suffix(".info")
-    if info.exists():
-        info.unlink()
+    # Also handle the explicitly passed path if it lived outside _get_all_bambu_user_dirs()
+    try:
+        src_dir_resolved = p.parent.resolve()
+    except OSError:
+        src_dir_resolved = p.parent
+    if src_dir_resolved not in handled_dirs:
+        ip = p.with_suffix(".info")
+        if cloud_on and _write_cloud_delete_tombstone(ip, "", now):
+            any_cloud_queued = True
+        else:
+            p.unlink(missing_ok=True)
+            ip.unlink(missing_ok=True)
+
     if kind == "machine":
-        remove_bambu_profile_bed_type(stem)
-    return "deleted_local"
+        remove_bambu_profile_bed_type(profile_name)
+        if profile_name != stem:
+            remove_bambu_profile_bed_type(stem)
+
+    return "queued_cloud_delete" if any_cloud_queued else "deleted_local"
+
+
+_WIN_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 
 def _sanitize_profile_filename(name: str) -> str:
-    cleaned = re.sub(r'[<>:"/\\|?*]+', "_", name).strip()
-    if not cleaned:
+    cleaned = re.sub(r"[\x00-\x1f]+", "", str(name or ""))
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "_", cleaned).strip(" .")
+    if not cleaned or cleaned in (".", ".."):
         raise ValueError("Nazwa profilu nie może być pusta.")
-    return cleaned
+    if cleaned.upper() in _WIN_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned[:120].rstrip(" .")
 
 
 def rename_user_bambu_profile(json_path: str, new_name: str) -> str:
-    """Renames a Bambu Studio user profile (.json + .info) and marks sync_info=create."""
+    """Renames a Bambu Studio user profile (.json + .info) safely with collision checks and Cloud Sync tombstone support."""
     import time
 
     new_name = _sanitize_profile_filename(new_name)
@@ -4908,8 +5281,16 @@ def rename_user_bambu_profile(json_path: str, new_name: str) -> str:
     kind = src.parent.name
     old_stem = src.stem
     data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    if not isinstance(data, dict):
+        raise ValueError("Plik profilu ma nieprawidłową strukturę JSON.")
+    old_profile_name = str(data.get("name") or old_stem)
     info = _parse_info_file(src.with_suffix(".info"))
     base_id = info.get("base_id", "")
+
+    same_file = (new_name.lower() == old_stem.lower()) if os.name == "nt" else (new_name == old_stem)
+    target_primary = src.parent / f"{new_name}.json"
+    if not same_file and target_primary.exists():
+        raise ValueError(f"Profil o nazwie '{new_name}' już istnieje.")
 
     data["name"] = new_name
     if kind == "filament":
@@ -4920,25 +5301,55 @@ def rename_user_bambu_profile(json_path: str, new_name: str) -> str:
         data["print_settings_id"] = new_name
 
     now = int(time.time())
-    new_primary = str(src.parent / f"{new_name}.json")
+    cloud_on = get_bambu_cloud_sync_enabled() is True
+    old_bed_type = get_bambu_profile_bed_type(old_profile_name) if kind == "machine" else None
 
+    target_dirs: List[Tuple[Path, str]] = []
+    seen_dirs: set[Path] = set()
     for udir, uid in _get_all_bambu_user_dirs():
         kdir = udir / kind
+        if (kdir / f"{old_stem}.json").exists() or kdir.resolve() == src.parent.resolve():
+            target_dirs.append((kdir, uid))
+            seen_dirs.add(kdir.resolve())
+    if src.parent.resolve() not in seen_dirs:
+        target_dirs.append((src.parent, info.get("user_id", "")))
+
+    for kdir, uid in target_dirs:
         kdir.mkdir(parents=True, exist_ok=True)
-        for ext in (".json", ".info"):
-            old_f = kdir / f"{old_stem}{ext}"
-            if old_f.exists():
-                old_f.unlink()
-        (kdir / f"{new_name}.json").write_text(json.dumps(data, indent=4), encoding="utf-8")
-        (kdir / f"{new_name}.info").write_text(
-            f"sync_info = create\nuser_id = {uid}\nsetting_id = \nbase_id = {base_id}\nupdated_time = {now}\n",
-            encoding="utf-8",
-        )
-    return new_primary
+        old_j = kdir / f"{old_stem}.json"
+        old_i = kdir / f"{old_stem}.info"
+        new_j = kdir / f"{new_name}.json"
+        new_i = kdir / f"{new_name}.info"
+        if same_file:
+            if old_j.exists() and old_j != new_j:
+                old_j.rename(new_j)
+            if old_i.exists() and old_i != new_i:
+                old_i.rename(new_i)
+            new_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+            _write_updated_info_preserve_cloud(new_i, uid, base_id, now)
+        else:
+            if cloud_on and _write_cloud_delete_tombstone(old_i, uid, now):
+                # Keep old .json+.info tombstone so Bambu Cloud deletes the old profile instead of resurrecting it
+                pass
+            else:
+                old_j.unlink(missing_ok=True)
+                old_i.unlink(missing_ok=True)
+            new_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+            new_i.write_text(
+                f"sync_info = create\nuser_id = {uid}\nsetting_id = \nbase_id = {base_id}\nupdated_time = {now}\n",
+                encoding="utf-8",
+            )
+
+    if kind == "machine" and old_profile_name != new_name:
+        if old_bed_type:
+            set_bambu_profile_bed_type(new_name, old_bed_type, also_set_global_if_active=False)
+        remove_bambu_profile_bed_type(old_profile_name)
+
+    return str(target_primary)
 
 
 def duplicate_user_bambu_profile(json_path: str, new_name: str) -> str:
-    """Clones an existing Bambu Studio user profile under a new name with sync_info=create."""
+    """Clones an existing Bambu Studio user profile under a new name with collision check & sync_info=create."""
     import time
 
     new_name = _sanitize_profile_filename(new_name)
@@ -4946,8 +5357,16 @@ def duplicate_user_bambu_profile(json_path: str, new_name: str) -> str:
     if not src.exists():
         raise FileNotFoundError(f"Nie znaleziono pliku profilu: {json_path}")
 
+    target_primary = src.parent / f"{new_name}.json"
+    if target_primary.exists():
+        raise ValueError(f"Profil o nazwie '{new_name}' już istnieje.")
+
     kind = src.parent.name
+    old_stem = src.stem
     data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    if not isinstance(data, dict):
+        raise ValueError("Plik profilu ma nieprawidłową strukturę JSON.")
+    old_profile_name = str(data.get("name") or old_stem)
     info = _parse_info_file(src.with_suffix(".info"))
     base_id = info.get("base_id", "")
 
@@ -4960,38 +5379,61 @@ def duplicate_user_bambu_profile(json_path: str, new_name: str) -> str:
         data["print_settings_id"] = new_name
 
     now = int(time.time())
-    new_primary = str(src.parent / f"{new_name}.json")
+    target_dirs: List[Tuple[Path, str]] = []
+    seen_dirs: set[Path] = set()
     for udir, uid in _get_all_bambu_user_dirs():
         kdir = udir / kind
+        if (kdir / f"{old_stem}.json").exists() or kdir.resolve() == src.parent.resolve():
+            target_dirs.append((kdir, uid))
+            seen_dirs.add(kdir.resolve())
+    if src.parent.resolve() not in seen_dirs:
+        target_dirs.append((src.parent, info.get("user_id", "")))
+
+    for kdir, uid in target_dirs:
         kdir.mkdir(parents=True, exist_ok=True)
-        (kdir / f"{new_name}.json").write_text(json.dumps(data, indent=4), encoding="utf-8")
+        (kdir / f"{new_name}.json").write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
         (kdir / f"{new_name}.info").write_text(
             f"sync_info = create\nuser_id = {uid}\nsetting_id = \nbase_id = {base_id}\nupdated_time = {now}\n",
             encoding="utf-8",
         )
-    return new_primary
+
+    if kind == "machine":
+        old_bed_type = get_bambu_profile_bed_type(old_profile_name)
+        if old_bed_type:
+            set_bambu_profile_bed_type(new_name, old_bed_type, also_set_global_if_active=False)
+
+    return str(target_primary)
 
 
 def _write_updated_info_preserve_cloud(info_p: Path, uid: str, fallback_base_id: str, now: int) -> None:
-    """Update a user profile's .info in-place without wiping an existing Bambu Cloud setting_id."""
+    """Update a user profile's .info in-place without wiping an existing Bambu Cloud setting_id (and always reviving from delete)."""
     cur_info = _parse_info_file(info_p)
     existing_sid = (cur_info.get("setting_id") or "").strip()
-    raw_sync = (cur_info.get("sync_info") or "").strip()
     base_id = (cur_info.get("base_id") or fallback_base_id or "").strip()
+    try:
+        prev_time = int(cur_info.get("updated_time", "0") or "0")
+    except ValueError:
+        prev_time = 0
+    ts = max(now, prev_time + 5)
     if existing_sid:
-        sync_state = raw_sync if raw_sync in ("update", "delete") else "update"
+        sync_state = "update"
         sid = existing_sid
     else:
-        sync_state = raw_sync or "create"
+        sync_state = "create"
         sid = ""
     info_p.write_text(
-        f"sync_info = {sync_state}\nuser_id = {uid}\nsetting_id = {sid}\nbase_id = {base_id}\nupdated_time = {now}\n",
+        f"sync_info = {sync_state}\nuser_id = {uid}\nsetting_id = {sid}\nbase_id = {base_id}\nupdated_time = {ts}\n",
         encoding="utf-8",
     )
 
 
+_PROTECTED_PARAM_KEYS = {
+    "name", "from", "type", "filament_settings_id", "printer_settings_id", "print_settings_id",
+}
+
+
 def update_filament_profile_params(json_path: str, updates: Dict[str, str]) -> Dict[str, Any]:
-    """Quick-edits numeric parameters on a user filament .json profile in-place and preserves cloud setting_id."""
+    """Quick-edits numeric parameters on a user filament .json profile in-place without cloning into other user dirs."""
     import time
 
     src = Path(json_path)
@@ -4999,8 +5441,12 @@ def update_filament_profile_params(json_path: str, updates: Dict[str, str]) -> D
         raise FileNotFoundError(f"Nie znaleziono profilu: {json_path}")
 
     data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    if not isinstance(data, dict):
+        raise ValueError("Plik profilu ma nieprawidłową strukturę JSON.")
     info = _parse_info_file(src.with_suffix(".info"))
     for key, val in updates.items():
+        if key in _PROTECTED_PARAM_KEYS:
+            continue
         v = str(val).strip()
         if not v:
             continue
@@ -5011,15 +5457,15 @@ def update_filament_profile_params(json_path: str, updates: Dict[str, str]) -> D
     kind = src.parent.name
     base_id = info.get("base_id", "")
     written_primary = False
+    src_resolved = src.resolve()
     for udir, uid in _get_all_bambu_user_dirs():
-        kdir = udir / kind
-        if not kdir.exists() and udir != src.parent.parent:
+        out_j = udir / kind / f"{stem}.json"
+        if not out_j.exists() and out_j.resolve() != src_resolved:
             continue
-        kdir.mkdir(parents=True, exist_ok=True)
-        out_j = kdir / f"{stem}.json"
+        out_j.parent.mkdir(parents=True, exist_ok=True)
         out_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
-        _write_updated_info_preserve_cloud(kdir / f"{stem}.info", uid, base_id, now)
-        if out_j.resolve() == src.resolve():
+        _write_updated_info_preserve_cloud(out_j.with_suffix(".info"), uid, base_id, now)
+        if out_j.resolve() == src_resolved:
             written_primary = True
     if not written_primary:
         src.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
@@ -5028,7 +5474,7 @@ def update_filament_profile_params(json_path: str, updates: Dict[str, str]) -> D
 
 
 def update_raw_user_profile_json(json_path: str, raw_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Updates any user Bambu Studio profile (.json) in-place with validated JSON dict while preserving identity & cloud setting_id."""
+    """Updates any user Bambu Studio profile (.json) in-place with validated JSON dict without cloning into other user dirs."""
     import time
 
     src = Path(json_path)
@@ -5038,10 +5484,13 @@ def update_raw_user_profile_json(json_path: str, raw_data: Dict[str, Any]) -> Di
         raise ValueError("Profil JSON musi być obiektem JSON.")
 
     old_data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    if not isinstance(old_data, dict):
+        old_data = {}
     merged = dict(raw_data)
-    # Keep profile name & type aligned with the existing file so we edit in-place without creating an orphan.
-    if old_data.get("name"):
-        merged["name"] = old_data["name"]
+    # Keep profile identity aligned with the existing file so we edit in-place without creating an orphan.
+    for id_key in ("name", "from", "filament_settings_id", "printer_settings_id", "print_settings_id"):
+        if old_data.get(id_key) is not None:
+            merged[id_key] = old_data[id_key]
     if old_data.get("type") and not merged.get("type"):
         merged["type"] = old_data["type"]
 
@@ -5051,15 +5500,15 @@ def update_raw_user_profile_json(json_path: str, raw_data: Dict[str, Any]) -> Di
     kind = src.parent.name
     base_id = info.get("base_id", "")
     written_primary = False
+    src_resolved = src.resolve()
     for udir, uid in _get_all_bambu_user_dirs():
-        kdir = udir / kind
-        if not kdir.exists() and udir != src.parent.parent:
+        out_j = udir / kind / f"{stem}.json"
+        if not out_j.exists() and out_j.resolve() != src_resolved:
             continue
-        kdir.mkdir(parents=True, exist_ok=True)
-        out_j = kdir / f"{stem}.json"
+        out_j.parent.mkdir(parents=True, exist_ok=True)
         out_j.write_text(json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8")
-        _write_updated_info_preserve_cloud(kdir / f"{stem}.info", uid, base_id, now)
-        if out_j.resolve() == src.resolve():
+        _write_updated_info_preserve_cloud(out_j.with_suffix(".info"), uid, base_id, now)
+        if out_j.resolve() == src_resolved:
             written_primary = True
     if not written_primary:
         src.write_text(json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8")
@@ -5085,87 +5534,143 @@ def export_user_profiles_zip(json_paths: List[str], zip_path: str) -> int:
 
 
 def import_user_profiles_zip(zip_path: str) -> List[str]:
-    """Imports Bambu Studio user profiles from a backup .zip with safe sync_info=create."""
+    """Imports Bambu Studio user profiles from a backup .zip with Zip-Slip/bomb guards and cloud-safe .info writes."""
     import time
 
     now = int(time.time())
     imported: List[str] = []
+    targets = _get_all_bambu_user_dirs()
+    if not targets:
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
+
     with zipfile.ZipFile(zip_path, "r") as zin:
-        names = zin.namelist()
-        for member in names:
-            if not member.endswith(".json"):
+        info_by_norm: Dict[str, zipfile.ZipInfo] = {}
+        for zinfo in zin.infolist():
+            norm = zinfo.filename.replace("\\", "/").lstrip("/")
+            info_by_norm[norm] = zinfo
+
+        for norm, zinfo in info_by_norm.items():
+            if zinfo.is_dir() or not norm.endswith(".json"):
                 continue
-            parts = member.split("/")
-            if len(parts) < 2 or parts[0] not in ("machine", "filament", "process"):
+            if zinfo.file_size > 5_000_000:
                 continue
-            kind, fname = parts[0], parts[-1]
-            stem = Path(fname).stem
-            raw_json = zin.read(member).decode("utf-8", errors="ignore")
-            data = json.loads(raw_json)
-            info_member = f"{kind}/{stem}.info"
+            parts = norm.split("/")
+            if len(parts) != 2 or parts[0] not in ("machine", "filament", "process"):
+                continue
+            if ".." in parts or parts[1].startswith("."):
+                continue
+            kind, fname = parts[0], parts[1]
+            try:
+                safe_stem = _sanitize_profile_filename(Path(fname).stem)
+            except ValueError:
+                continue
+
+            try:
+                raw_json = zin.read(zinfo).decode("utf-8-sig", errors="ignore")
+                data = json.loads(raw_json)
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+
+            info_norm = f"{kind}/{Path(fname).stem}.info"
             base_id = ""
-            if info_member in names:
-                for line in zin.read(info_member).decode("utf-8", errors="ignore").splitlines():
-                    if line.startswith("base_id"):
+            if info_norm in info_by_norm and info_by_norm[info_norm].file_size <= 64_000:
+                for line in zin.read(info_by_norm[info_norm]).decode("utf-8", errors="ignore").splitlines():
+                    if line.strip().startswith("base_id") and "=" in line:
                         base_id = line.split("=", 1)[1].strip()
-            for udir, uid in _get_all_bambu_user_dirs():
+
+            for udir, uid in targets:
                 kdir = udir / kind
                 kdir.mkdir(parents=True, exist_ok=True)
-                (kdir / fname).write_text(json.dumps(data, indent=4), encoding="utf-8")
-                (kdir / f"{stem}.info").write_text(
-                    f"sync_info = create\nuser_id = {uid}\nsetting_id = \nbase_id = {base_id}\nupdated_time = {now}\n",
-                    encoding="utf-8",
-                )
-            imported.append(data.get("name", stem))
+                out_j = (kdir / f"{safe_stem}.json").resolve()
+                if out_j.parent != kdir.resolve():
+                    continue
+                out_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+                _write_bambu_info_file(out_j.with_suffix(".info"), uid, base_id, now)
+            imported.append(str(data.get("name") or safe_stem))
     return imported
+
+
+_WEIGHT_SUFFIX_SPOOL_RE = re.compile(r"^(?:BambuSpool|SpoolPilot) #(\d+)\b.*?(?:\[\d+g\]|\(\d+g\))\.json$", re.I)
+_CANONICAL_SPOOL_RE = re.compile(r"^(?:BambuSpool|SpoolPilot) #(\d+)\b.*\.json$", re.I)
 
 
 def find_duplicate_bambuspools() -> Tuple[List[Path], List[Path]]:
     """
-    Scans user filament directory for duplicate 'BambuSpool #N ... [XXXg].json' files.
-    Returns (keep_files, old_duplicates).
+    Scans Bambu Studio user filament directories for legacy weight-suffixed ('[XXXg]' / '(XXXg)')
+    and duplicate BambuSpool/SpoolPilot preset files. Returns (keep_files, old_duplicates).
     """
-    fdir = _get_active_bambu_user_dir() / "filament"
-    if not fdir.exists():
-        return [], []
-
-    groups: Dict[str, List[Path]] = {}
-    for p in fdir.glob("BambuSpool #*.json"):
-        m = re.match(r"^(BambuSpool #\d+.*?)\s*\[\d+g\]\.json$", p.name)
-        if m:
-            key = m.group(1).strip()
-            groups.setdefault(key, []).append(p)
-
     keep: List[Path] = []
     old: List[Path] = []
-    for key, files in groups.items():
-        # Keep the one with lowest remaining grams OR most recently modified (latest mtime wins)
-        files.sort(key=lambda x: x.stat().st_mtime, reverse=True)
-        keep.append(files[0])
-        old.extend(files[1:])
+    seen_dirs: set[Path] = set()
+
+    for udir, _ in _get_all_bambu_user_dirs():
+        fdir = udir / "filament"
+        if not fdir.exists():
+            continue
+        try:
+            rdir = fdir.resolve()
+        except OSError:
+            rdir = fdir
+        if rdir in seen_dirs:
+            continue
+        seen_dirs.add(rdir)
+
+        groups: Dict[str, List[Path]] = {}
+        for pattern in ("BambuSpool #*.json", "SpoolPilot #*.json"):
+            for p in fdir.glob(pattern):
+                m = _CANONICAL_SPOOL_RE.match(p.name)
+                if m:
+                    groups.setdefault(m.group(1), []).append(p)
+
+        for spool_id, files in groups.items():
+            canonical = [f for f in files if not _WEIGHT_SUFFIX_SPOOL_RE.match(f.name)]
+            legacy = [f for f in files if _WEIGHT_SUFFIX_SPOOL_RE.match(f.name)]
+            if canonical:
+                canonical.sort(key=lambda x: (x.name.startswith("SpoolPilot #"), x.stat().st_mtime), reverse=True)
+                keep.append(canonical[0])
+                old.extend(canonical[1:])
+                old.extend(legacy)
+            elif len(legacy) > 1:
+                legacy.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+                keep.append(legacy[0])
+                old.extend(legacy[1:])
     return keep, old
 
 
 def cleanup_duplicate_bambuspools() -> Tuple[int, str]:
-    """Moves old BambuSpool duplicates into a safe backup folder instead of deleting."""
-    import shutil
+    """Backs up old BambuSpool/SpoolPilot duplicates and safely tombstones cloud-synced copies."""
+    import time as _t
     _, old = find_duplicate_bambuspools()
     if not old:
         return 0, ""
-    backup_dir = _get_active_bambu_user_dir() / "_backup_old_spools"
+    udir = _get_active_bambu_user_dir()
+    if udir is None:
+        return 0, ""
+    backup_dir = udir / "_backup_old_spools"
     backup_dir.mkdir(parents=True, exist_ok=True)
+    cloud_on = get_bambu_cloud_sync_enabled() is True
+    now = int(_t.time())
     moved = 0
     for p in old:
-        shutil.move(str(p), str(backup_dir / p.name))
         info = p.with_suffix(".info")
-        if info.exists():
-            shutil.move(str(info), str(backup_dir / info.name))
+        ci = _parse_info_file(info) if info.exists() else {}
+        has_sid = bool(ci.get("setting_id", "").strip())
+        if cloud_on and has_sid:
+            shutil.copy2(str(p), str(backup_dir / p.name))
+            shutil.copy2(str(info), str(backup_dir / info.name))
+            _write_cloud_delete_tombstone(info, ci.get("user_id", ""), now)
+        else:
+            shutil.move(str(p), str(backup_dir / p.name))
+            if info.exists():
+                shutil.move(str(info), str(backup_dir / info.name))
         moved += 1
     return moved, str(backup_dir)
 
 
 def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
-    """Writes selected FILAMENT_PRESET_SPECS into Bambu Studio user filament directories with sync_info=create."""
+    """Writes selected FILAMENT_PRESET_SPECS into Bambu Studio user filament directories safely preserving cloud setting_id."""
     import time
 
     compat_a1 = [
@@ -5177,16 +5682,20 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
         "Bambu Lab A1 0.8 nozzle",
     ]
 
-    user_root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
-    targets = []
-    if user_root.exists():
-        for d in user_root.iterdir():
-            if d.is_dir() and (d.name == "default" or d.name.isdigit()):
-                targets.append((d / "filament", "" if d.name == "default" else d.name))
+    targets = [(udir / "filament", uid) for udir, uid in _get_all_bambu_user_dirs()]
     if not targets:
-        targets.append((user_root / "default" / "filament", ""))
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
 
-    sys_dir = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "filament"
+    bs_root = _get_bambu_studio_root()
+    sys_fdirs: List[Path] = []
+    if bs_root is not None:
+        sys_fdirs.append(bs_root / "system" / "BBL" / "filament")
+    exe = _get_bambu_exe()
+    if exe is not None:
+        sys_fdirs.append(exe.parent / "resources" / "profiles" / "BBL" / "filament")
+    sys_fdirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\filament"))
+
+    preset_ver = _detect_bambu_preset_version()
     now = int(time.time())
     installed: List[str] = []
 
@@ -5201,28 +5710,28 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
             fallback_bid = spec["fallback_bid"]
             ov = spec["filament_ov"]
             bid = fallback_bid
-            pfile = sys_dir / f"{parent_name}.json"
-            if pfile.exists():
-                try:
-                    bid = json.loads(pfile.read_text(encoding="utf-8")).get("setting_id", fallback_bid)
-                except Exception:
-                    pass
+            for sfdir in sys_fdirs:
+                pfile = sfdir / f"{parent_name}.json"
+                if pfile.exists():
+                    try:
+                        bid = json.loads(pfile.read_text(encoding="utf-8")).get("setting_id", fallback_bid)
+                        break
+                    except Exception:
+                        pass
             data: Dict[str, Any] = {
                 "compatible_printers": compat_a1,
                 "filament_settings_id": [name],
                 "from": "User",
                 "inherits": parent_name,
                 "name": name,
-                "version": "2.9.2.62",
+                "version": preset_ver,
             }
             data.update(ov)
-            jpath = fdir / f"{name}.json"
-            ipath = fdir / f"{name}.info"
-            jpath.write_text(json.dumps(data, indent=4), encoding="utf-8")
-            ipath.write_text(
-                f"sync_info = create\nuser_id = {uid}\nsetting_id = \nbase_id = {bid}\nupdated_time = {now}\n",
-                encoding="utf-8",
-            )
+            safe_fname = _sanitize_profile_filename(name)
+            jpath = fdir / f"{safe_fname}.json"
+            ipath = fdir / f"{safe_fname}.info"
+            jpath.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+            _write_bambu_info_file(ipath, uid, bid, now)
             if uid and name not in installed:
                 installed.append(name)
 
@@ -5253,7 +5762,7 @@ def install_custom_process_profiles_to_bambu(
     preset_ids: Optional[List[str]] = None,
     nozzle: Optional[str] = None,
 ) -> List[str]:
-    """Installs verified custom A1 mini / A1 print (process) profiles (0.2/0.4/0.6/0.8 mm nozzles) into Bambu Studio with sync_info=create."""
+    """Installs verified custom A1 mini / A1 print (process) profiles (0.2/0.4/0.6/0.8 mm nozzles) into Bambu Studio safely."""
     import time
 
     if preset_ids is not None:
@@ -5263,14 +5772,24 @@ def install_custom_process_profiles_to_bambu(
     else:
         ids = list(PROCESS_PRESET_SPECS.keys())
 
-    sys_pdirs = [
-        Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "process",
-        Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\process"),
-    ]
+    bs_root = _get_bambu_studio_root()
+    sys_pdirs: List[Path] = []
+    if bs_root is not None:
+        sys_pdirs.append(bs_root / "system" / "BBL" / "process")
+    exe = _get_bambu_exe()
+    if exe is not None:
+        sys_pdirs.append(exe.parent / "resources" / "profiles" / "BBL" / "process")
+    sys_pdirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\process"))
+
+    targets = _get_all_bambu_user_dirs()
+    if not targets:
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
+
+    preset_ver = _detect_bambu_preset_version()
     now = int(time.time())
     installed: List[str] = []
 
-    for udir, uid in _get_all_bambu_user_dirs():
+    for udir, uid in targets:
         pdir = udir / "process"
         pdir.mkdir(parents=True, exist_ok=True)
         for pid in ids:
@@ -5300,11 +5819,11 @@ def install_custom_process_profiles_to_bambu(
                 "is_custom_defined": "0",
                 "name": name,
                 "print_settings_id": name,
-                "version": "2.9.2.62",
+                "version": preset_ver,
             }
             data.update(spec["process_ov"])
             safe_fname = _sanitize_profile_filename(name)
-            (pdir / f"{safe_fname}.json").write_text(json.dumps(data, indent=4), encoding="utf-8")
+            (pdir / f"{safe_fname}.json").write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
             _write_bambu_info_file(pdir / f"{safe_fname}.info", uid, bid, now)
             if uid and name not in installed:
                 installed.append(name)
@@ -5315,42 +5834,48 @@ def install_custom_process_profiles_to_bambu(
 
 
 def update_process_profile_params(json_path: str, updates: Dict[str, str]) -> Dict[str, Any]:
-    """Quick-edits key parameters on a user process .json profile (respecting Bambu str vs list schema)."""
+    """Quick-edits key parameters on a user process .json profile without cloning into other user dirs."""
     import time
 
     list_keys = {
         "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
         "top_surface_speed", "bridge_speed", "initial_layer_speed", "default_acceleration",
         "outer_wall_acceleration", "travel_short_distance_acceleration",
+        "enable_overhang_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed",
     }
     src = Path(json_path)
     if not src.exists():
         raise FileNotFoundError(f"Nie znaleziono profilu procesu: {json_path}")
 
     data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    if not isinstance(data, dict):
+        raise ValueError("Plik profilu procesu ma nieprawidłową strukturę JSON.")
     info = _parse_info_file(src.with_suffix(".info"))
     for key, val in updates.items():
+        if key in _PROTECTED_PARAM_KEYS:
+            continue
         v = str(val).strip()
         if not v:
             continue
         if key == "sparse_infill_density" and not v.endswith("%"):
             v += "%"
-        data[key] = [v] if key in list_keys else v
+        is_list_field = key in list_keys or isinstance(data.get(key), list)
+        data[key] = [v] if is_list_field else v
 
     now = int(time.time())
     stem = src.stem
     kind = src.parent.name
     base_id = info.get("base_id", "")
     written_primary = False
+    src_resolved = src.resolve()
     for udir, uid in _get_all_bambu_user_dirs():
-        kdir = udir / kind
-        if not kdir.exists() and udir != src.parent.parent:
+        out_j = udir / kind / f"{stem}.json"
+        if not out_j.exists() and out_j.resolve() != src_resolved:
             continue
-        kdir.mkdir(parents=True, exist_ok=True)
-        out_j = kdir / f"{stem}.json"
+        out_j.parent.mkdir(parents=True, exist_ok=True)
         out_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
-        _write_updated_info_preserve_cloud(kdir / f"{stem}.info", uid, base_id, now)
-        if out_j.resolve() == src.resolve():
+        _write_updated_info_preserve_cloud(out_j.with_suffix(".info"), uid, base_id, now)
+        if out_j.resolve() == src_resolved:
             written_primary = True
     if not written_primary:
         src.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")

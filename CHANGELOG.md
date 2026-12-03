@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.49] - 2026-12-03
+
+### Fixed & Hardened
+- **Deep Bug Hunt Across G-code Studio, Bambu Cloud Sync, Wizard, Slicer Bridge & PC/Android UI (`backend/gcode_studio/`, `backend/bambu_studio.py`, `backend/slicer_bridge.py`, `frontend/gcode_studio.js`, `frontend/styles.css`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/index.html`):**
+  - **Security & API Hardening:** Replaced CWD fallback with dynamic `_get_bambu_studio_root()`/`_get_bambu_exe()`, enforced strict `<uid|default>/<kind>/<file>.json` depth & `allowed_kinds` in `_validate_user_profile_path`, added Zip-Slip & 5 MB zip-bomb defense, blocked `base_printer`/`include` path traversal in `load_printer_templates`, hardened `_sanitize_profile_filename` (Windows reserved names, control chars, `.`/`..`), fixed boolean parsing (`"false"`/`"0"`) in `_dict_to_wizard_config`, moved blocking OS checks to `asyncio.to_thread`, and capped `_DOWNLOAD_STORE` with disk TTL sweep + temp-file cleanup on errors.
+  - **Bambu Cloud Sync & Slicer Bridge:** Wrote proper `sync_info = delete` tombstones (with bumped `updated_time`) for cloud-synced deletes/renames/orphan sweeps so Bambu Cloud cannot resurrect deleted presets; stopped in-place profile edits from cloning into other user folders; fixed `BambuStudio.conf` MD5 footer parsing & atomic writes; expanded duplicate cleanup to `BambuSpool #` & `SpoolPilot #` (`[XXXg]` & `(XXXg)`); fixed OrcaSlicer `sync_info != delete` guard, Creality Print UID scanning, and `_safe_num`/`OSError` guards.
+  - **G-code Engine, Wizard & Melodies:** Fixed raw `.gcode` patching (`is_raw_gcode=True`, zero unresolved `{...}` templates), anchored `M18` regex, fixed `disable_timelapse` lookahead, made `.3mf`/`.gcode`/Temp Tower writes atomic, fixed 1–2 filament diff sync & `supertack`/`eng` initial-layer temps & Temp Tower re-injection, fixed Wizard start-melody mute & `post_fan_cool_90s` conflict & heuristic reload markers, added cross-platform process checks, and preserved `;` comments in `scale_m1006_volume` + atomic WAV cache.
+  - **PC & Android UI:** Fixed live PL↔EN switching + EN catalog translations (`trLabel`), Android `isPl()`/`mobToast()`/`presetParams`/offline→online auto-load, non-destructive file-picker dock, in-place Android Profile Manager search focus retention, Wizard `base_printer` & live volume `%` labels, stale async guards (`wizSeq`/`melSeq`), Profile Manager draft persistence, Engineering Plate detection, async clipboard fallback, and 0px horizontal overflow on Android `412×915`.
+
 ## [8.3.48] - 2026-12-03
 
 ### Added & Fixed

@@ -13,6 +13,7 @@
     cat: "Wszystkie",
     search: "",
     selected: new Set(),
+    presetParams: {},
     expandedId: null,
     nozzle: "0.4",
     height: "Wszystkie",
@@ -22,6 +23,7 @@
     lastApply: null,
     wizCfg: null,
     wizPreview: null,
+    wizSeq: 0,
     wizCodeTab: "machine_start_gcode",
     wizEditingPath: null,
     wizEditingName: "",
@@ -32,6 +34,8 @@
     mgrSearch: "",
     mgrHideBambuSpool: true,
     mgrEditing: null,
+    ttStart: "230",
+    ttEnd: "195",
     tempTowerRes: null,
   };
 
@@ -84,20 +88,40 @@
 
   function isPl() {
     try {
+      if (typeof isMobPl === "function") return Boolean(isMobPl());
       if (typeof currentLang !== "undefined") return currentLang === "pl";
       const sel = document.getElementById("mob-lang");
       if (sel && sel.value) return sel.value === "pl";
     } catch (_) {}
-    return true;
+    return false;
   }
   function tr(pl, en) { return isPl() ? pl : en; }
+  const EN_LABELS = {
+    "Wszystkie": "All",
+    "Start & Przygotowanie": "Start & Preparation",
+    "Wyłączanie funkcji": "Disable Features",
+    "Szybkość & Sport": "Speed & Sport",
+    "Jakość & Cisza": "Quality & Silence",
+    "Filamenty (Tuned)": "Filaments (Tuned)",
+    "Koniec & Automatyzacja": "End & Automation",
+    "Inne": "Other",
+    "Textured PEI Plate (Teksturowana)": "Textured PEI Plate",
+    "Smooth PEI / High Temp Plate (Gładka)": "Smooth PEI / High Temp Plate",
+    "Zamiennik PEO / PEY / Holo (Bez QR)": "3rd-Party PEO / PEY / Holo (No QR)",
+  };
+  function trLabel(raw) {
+    const s = String(raw == null ? "" : raw);
+    if (isPl()) return s;
+    return EN_LABELS[s] || s;
+  }
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function mobToast(msg, isErr) {
-    if (typeof showToast === "function") showToast(msg, isErr ? "err" : "ok");
+    if (typeof showMobToast === "function") showMobToast(msg, isErr ? "err" : "ok");
+    else if (typeof showToast === "function") showToast(msg, isErr ? "err" : "ok");
     else if (typeof toast === "function") toast(msg, isErr ? "error" : "");
   }
 
@@ -198,6 +222,8 @@
         ms.online = true;
         if (!ms.wizCfg && liveCat.wizard_default) ms.wizCfg = Object.assign({}, liveCat.wizard_default);
         renderMobGcodeStudio();
+        if (ms.subView === "wizard" && !ms.wizPreview) mobGsRefreshWizard();
+        if (ms.subView === "tools" && !ms.mgrData) mobGsLoadProfiles();
       } catch (_) {
         ms.online = false;
         renderMobGcodeStudio();
@@ -218,7 +244,7 @@
   function badgeCls(b) {
     const s = String(b || "").toLowerCase();
     if (s.includes("bezpieczny") || s.includes("ams safe")) return "ok";
-    if (s.includes("ryzyko") || s.includes("uwaga")) return "err";
+    if (s.includes("ryzyko") || s.includes("uwaga")) return "off";
     if (s.includes("ostrożnie") || s.includes("mniej") || s.includes("speed")) return "warn";
     return "info";
   }
@@ -273,8 +299,45 @@
     else if (ms.subView === "wizard") renderMobWizard(body);
     else if (ms.subView === "tools") renderMobTools(body);
   }
+  window.renderMobGcodeStudio = renderMobGcodeStudio;
 
   // --- SUBVIEW 1: PRESETS ---
+  function buildMobSelBarHtml() {
+    const c = ms.catalog || { presets: [] };
+    const selObjs = Array.from(ms.selected)
+      .map((id) => (c.presets || []).find((p) => p.id === id))
+      .filter(Boolean);
+    const paramPresets = selObjs.filter((p) => p.requires_param);
+    return `
+      <div class="row" style="margin-bottom:6px">
+        <strong style="font-size:0.84rem">⚡ ${esc(tr("Zastosuj do pliku na PC", "Apply to File via PC"))} (${selObjs.length})</strong>
+        ${selObjs.length ? `<button type="button" class="btn btn-sm" onclick="mobGsClearSel()">${esc(tr("Wyczyść", "Clear"))}</button>` : ""}
+      </div>
+      ${
+        paramPresets.length
+          ? `<div style="margin-bottom:6px">
+              ${paramPresets
+                .map((p) => {
+                  const val = ms.presetParams[p.requires_param] != null ? ms.presetParams[p.requires_param] : p.default_param;
+                  return `<label style="display:block;font-size:0.74rem;margin-bottom:4px">
+                    <span class="muted">${esc(p.name)} (${esc(p.requires_param)})</span>
+                    <input type="text" class="inp" value="${esc(val)}" oninput="mobGsSetParam('${esc(p.requires_param)}', this.value)" style="margin-top:2px" />
+                  </label>`;
+                })
+                .join("")}
+            </div>`
+          : ""
+      }
+    `;
+  }
+
+  function updateMobSelBarInPlace() {
+    const bar = document.getElementById("mob-gs-sel-bar");
+    if (bar) bar.innerHTML = buildMobSelBarHtml();
+    const btn = document.getElementById("mob-gs-apply-btn");
+    if (btn) btn.disabled = ms.selected.size === 0;
+  }
+
   function buildMobPresetCardsHtml() {
     const c = ms.catalog;
     const q = ms.search.trim().toLowerCase();
@@ -318,24 +381,21 @@
 
     const applyCard = ms.online
       ? `<div class="card" style="border-color:rgba(0,174,66,0.4)">
-          <div class="row" style="margin-bottom:6px">
-            <strong style="font-size:0.84rem">⚡ ${esc(tr("Zastosuj do pliku na PC", "Apply to File via PC"))} (${ms.selected.size})</strong>
-            ${ms.selected.size ? `<button type="button" class="btn btn-sm" onclick="mobGsClearSel()">${esc(tr("Wyczyść", "Clear"))}</button>` : ""}
-          </div>
+          <div id="mob-gs-sel-bar">${buildMobSelBarHtml()}</div>
           <input type="file" id="mob-gs-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
           <select id="mob-gs-lib" class="inp" style="margin-bottom:8px">
             <option value="">— ${esc(tr("lub wybierz z Biblioteki PC", "or pick from PC Library"))} —</option>
             ${libOpts}
           </select>
-          <button type="button" class="btn btn-p btn-lg" style="width:100%" onclick="mobGsApply()" ${ms.selected.size ? "" : "disabled"}>
+          <button type="button" id="mob-gs-apply-btn" class="btn btn-p btn-lg" style="width:100%" onclick="mobGsApply()" ${ms.selected.size ? "" : "disabled"}>
             ⚡ ${esc(tr("Modyfikuj plik (.3mf / .gcode)", "Modify File (.3mf / .gcode)"))}
           </button>
           ${
             ms.lastApply
               ? `<div style="margin-top:8px;padding:8px;border-radius:8px;background:rgba(0,174,66,0.1);border:1px solid rgba(0,174,66,0.35);font-size:0.78rem">
-                  <div class="row" style="margin-bottom:4px">
-                    <strong>✅ ${esc(ms.lastApply.output_filename)}</strong>
-                    <a class="btn btn-p btn-sm" href="${esc(ms.pcBase + ms.lastApply.download_url)}" target="_blank">⬇️ ${esc(tr("Pobierz", "Download"))}</a>
+                  <div class="row" style="margin-bottom:4px;gap:6px;align-items:center">
+                    <strong style="min-width:0;flex:1;word-break:break-all">✅ ${esc(ms.lastApply.output_filename)}</strong>
+                    <a class="btn btn-p btn-sm" style="flex-shrink:0" href="${esc(ms.pcBase + ms.lastApply.download_url)}" target="_blank">⬇️ ${esc(tr("Pobierz", "Download"))}</a>
                   </div>
                   <div class="muted">${(ms.lastApply.changes || []).slice(0, 6).map(esc).join(" • ")}</div>
                 </div>`
@@ -353,7 +413,7 @@
         <div class="mob-gs-chips" style="margin-top:8px">
           ${(c.categories || [])
             .filter((x) => x !== "⭐ Moje Zestawy")
-            .map((cat) => `<button type="button" class="mob-gs-chip ${ms.cat === cat ? "act" : ""}" onclick="mobGsSetCat(${esc(JSON.stringify(cat))})">${esc(cat)}</button>`)
+            .map((cat) => `<button type="button" class="mob-gs-chip ${ms.cat === cat ? "act" : ""}" onclick="mobGsSetCat(${esc(JSON.stringify(cat))})">${esc(trLabel(cat))}</button>`)
             .join("")}
         </div>
       </div>
@@ -367,19 +427,31 @@
     if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
   };
   window.mobGsSetCat = function (c) { ms.cat = c; renderMobGcodeStudio(); };
+  window.mobGsSetParam = function (k, v) { ms.presetParams[k] = v; };
   window.mobGsToggleSel = function (id) {
     if (ms.selected.has(id)) ms.selected.delete(id); else ms.selected.add(id);
-    renderMobGcodeStudio();
+    const wrap = document.getElementById("mob-gs-cards-wrap");
+    if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
+    updateMobSelBarInPlace();
   };
-  window.mobGsClearSel = function () { ms.selected.clear(); renderMobGcodeStudio(); };
-  window.mobGsToggleExp = function (id) { ms.expandedId = ms.expandedId === id ? null : id; renderMobGcodeStudio(); };
+  window.mobGsClearSel = function () {
+    ms.selected.clear();
+    const wrap = document.getElementById("mob-gs-cards-wrap");
+    if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
+    updateMobSelBarInPlace();
+  };
+  window.mobGsToggleExp = function (id) {
+    ms.expandedId = ms.expandedId === id ? null : id;
+    const wrap = document.getElementById("mob-gs-cards-wrap");
+    if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
+  };
   window.mobGsApply = async function () {
     const file = document.getElementById("mob-gs-file")?.files?.[0];
     const libId = document.getElementById("mob-gs-lib")?.value || "";
     if (!file && !libId) return mobToast(tr("Wybierz plik lub model z biblioteki.", "Choose a file or library model."), true);
     const fd = new FormData();
     fd.append("preset_ids_json", JSON.stringify(Array.from(ms.selected)));
-    fd.append("params_json", "{}");
+    fd.append("params_json", JSON.stringify(ms.presetParams || {}));
     if (file) fd.append("file", file); else fd.append("library_model_id", libId);
     try {
       mobToast(tr("Modyfikuję plik na PC…", "Patching file on PC…"));
@@ -453,7 +525,7 @@
           ${nTabs.map((t) => `<button type="button" class="mob-gs-chip ${ms.nozzle === t.id ? "act" : ""}" onclick="mobGsSetNozzle('${t.id}')">${esc(t.l)}</button>`).join("")}
         </div>
         <input type="search" id="mob-gs-psearch" class="inp" value="${esc(ms.profSearch)}" placeholder="${esc(tr("Szukaj profilu dyszy…", "Search nozzle profile…"))}" oninput="mobGsSetProfSearch(this.value)" />
-        ${heights.length ? `<div class="mob-gs-chips" style="margin-top:8px">${heights.map((h) => `<button type="button" class="mob-gs-chip ${ms.height === h ? "act" : ""}" onclick="mobGsSetHeight(${esc(JSON.stringify(h))})">${esc(h)}</button>`).join("")}</div>` : ""}
+        ${heights.length ? `<div class="mob-gs-chips" style="margin-top:8px">${heights.map((h) => `<button type="button" class="mob-gs-chip ${ms.height === h ? "act" : ""}" onclick="mobGsSetHeight(${esc(JSON.stringify(h))})">${esc(trLabel(h))}</button>`).join("")}</div>` : ""}
         ${ms.online && !isFil ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:8px;width:100%" onclick="mobGsInstallNozzleAll('${esc(ms.nozzle)}')">📥 ${esc(tr(`Zainstaluj wszystkie 30 profili (${ms.nozzle} mm) na PC`, `Install all 30 (${ms.nozzle} mm) on PC`))}</button>` : ""}
       </div>
       <div id="mob-gs-profs-wrap">${buildMobNozzleListHtml()}</div>
@@ -520,11 +592,29 @@
     const ta = document.getElementById("mob-gs-mel-ta");
     if (cur && ta) ta.value = buildM1006Offline(cur.notes, v);
   };
-  window.mobGsCopyMel = function () {
+  window.mobGsCopyMel = async function () {
     const ta = document.getElementById("mob-gs-mel-ta");
     if (!ta) return;
-    navigator.clipboard?.writeText(ta.value);
-    mobToast(tr("Skopiowano G-code M1006!", "Copied M1006 G-code!"));
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(ta.value);
+        copied = true;
+      } catch (_) {}
+    }
+    if (!copied) {
+      try {
+        ta.focus();
+        ta.select();
+        copied = document.execCommand("copy");
+      } catch (_) {}
+    }
+    mobToast(
+      copied
+        ? tr("Skopiowano G-code M1006!", "Copied M1006 G-code!")
+        : tr("Nie udało się skopiować — zaznacz tekst ręcznie.", "Copy failed — select text manually."),
+      !copied
+    );
   };
 
   // --- SUBVIEW 4: REMOTE G-CODE WIZARD (WITH IN-PLACE EXISTING PROFILE EDITING) ---
@@ -539,12 +629,18 @@
 
   async function mobGsRefreshWizard() {
     if (!ms.online || !ms.wizCfg) return;
+    const seq = ++ms.wizSeq;
     try {
-      ms.wizPreview = await apiPc("/api/gcode-studio/wizard/preview", {
+      const res = await apiPc("/api/gcode-studio/wizard/preview", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ config: ms.wizCfg }),
       });
-      renderMobGcodeStudio();
-    } catch (err) { mobToast(err.message, true); }
+      if (seq !== ms.wizSeq) return;
+      ms.wizPreview = res;
+      if (ms.subView === "wizard") renderMobGcodeStudio();
+    } catch (err) {
+      if (seq !== ms.wizSeq) return;
+      mobToast(err.message, true);
+    }
   }
 
   function renderMobWizard(body) {
@@ -599,23 +695,23 @@
         </div>
         <input type="text" class="inp" value="${esc(cfg.profile_name)}" oninput="mobGsWizSet('profile_name', this.value)" style="margin-bottom:6px" placeholder="${esc(tr("Nazwa profilu", "Profile name"))}" />
         <select class="inp" style="margin-bottom:6px" onchange="mobGsWizSet('build_plate', this.value)">
-          ${plates.map((pl) => `<option value="${esc(pl)}" ${cfg.build_plate === pl ? "selected" : ""}>📋 ${esc(pl)}</option>`).join("")}
+          ${plates.map((pl) => `<option value="${esc(pl)}" ${cfg.build_plate === pl ? "selected" : ""}>📋 ${esc(trLabel(pl))}</option>`).join("")}
         </select>
         <div class="grid2" style="gap:6px;margin-bottom:8px;font-size:0.78rem">
-          <label><input type="checkbox" ${cfg.ams_load ? "checked" : ""} onchange="mobGsWizSet('ams_load', this.checked)" /> AMS Load</label>
-          <label><input type="checkbox" ${cfg.parallel_preheat ? "checked" : ""} onchange="mobGsWizSet('parallel_preheat', this.checked)" /> Parallel Preheat</label>
-          <label><input type="checkbox" ${cfg.vibration_sweep ? "checked" : ""} onchange="mobGsWizSet('vibration_sweep', this.checked)" /> Vibration Test</label>
-          <label><input type="checkbox" ${cfg.nozzle_wipe ? "checked" : ""} onchange="mobGsWizSet('nozzle_wipe', this.checked)" /> Nozzle Wipe</label>
-          <label><input type="checkbox" ${cfg.anti_ooze_tip ? "checked" : ""} onchange="mobGsWizSet('anti_ooze_tip', this.checked)" /> Anti-Ooze</label>
-          <label><input type="checkbox" ${cfg.present_print ? "checked" : ""} onchange="mobGsWizSet('present_print', this.checked)" /> Present Print</label>
-          <label><input type="checkbox" ${cfg.wait_bed_cool ? "checked" : ""} onchange="mobGsWizSet('wait_bed_cool', this.checked)" /> Bed Cooldown</label>
-          <label><input type="checkbox" ${cfg.auto_eject ? "checked" : ""} onchange="mobGsWizSet('auto_eject', this.checked)" /> Auto-Eject</label>
+          <label><input type="checkbox" ${cfg.ams_load ? "checked" : ""} onchange="mobGsWizSet('ams_load', this.checked)" /> ${esc(tr("Ładowanie AMS", "AMS Load"))}</label>
+          <label><input type="checkbox" ${cfg.parallel_preheat ? "checked" : ""} onchange="mobGsWizSet('parallel_preheat', this.checked)" /> ${esc(tr("Grzanie równoległe", "Parallel Preheat"))}</label>
+          <label><input type="checkbox" ${cfg.vibration_sweep ? "checked" : ""} onchange="mobGsWizSet('vibration_sweep', this.checked)" /> ${esc(tr("Test wibracji", "Vibration Test"))}</label>
+          <label><input type="checkbox" ${cfg.nozzle_wipe ? "checked" : ""} onchange="mobGsWizSet('nozzle_wipe', this.checked)" /> ${esc(tr("Szorowanie dyszy", "Nozzle Wipe"))}</label>
+          <label><input type="checkbox" ${cfg.anti_ooze_tip ? "checked" : ""} onchange="mobGsWizSet('anti_ooze_tip', this.checked)" /> ${esc(tr("Anty-nitka (Anti-Ooze)", "Anti-Ooze"))}</label>
+          <label><input type="checkbox" ${cfg.present_print ? "checked" : ""} onchange="mobGsWizSet('present_print', this.checked)" /> ${esc(tr("Wysuń stół", "Present Print"))}</label>
+          <label><input type="checkbox" ${cfg.wait_bed_cool ? "checked" : ""} onchange="mobGsWizSet('wait_bed_cool', this.checked)" /> ${esc(tr("Chłodzenie stołu", "Bed Cooldown"))}</label>
+          <label><input type="checkbox" ${cfg.auto_eject ? "checked" : ""} onchange="mobGsWizSet('auto_eject', this.checked)" /> ${esc(tr("Auto-Eject", "Auto-Eject"))}</label>
         </div>
         <div class="grid2" style="gap:6px;margin-bottom:8px">
           <select class="inp" onchange="mobGsWizSet('wait_bed_cool_temp', this.value)">
             ${["35", "39", "42", "45"].map((t) => `<option value="${t}" ${String(cfg.wait_bed_cool_temp || "39") === t ? "selected" : ""}>❄️ ~${t}°C</option>`).join("")}
           </select>
-          <input type="number" class="inp" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="Cool sec (0=auto)" />
+          <input type="number" class="inp" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("Czas chłodz. (0=auto)", "Cool sec (0=auto)"))}" />
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm" style="flex:1" onclick="mobGsWizPreviewBtn()">👁️ ${esc(tr("Podgląd", "Preview"))}</button>
@@ -649,9 +745,12 @@
 
   window.mobGsWizTpl = function (t) {
     const keepName = ms.wizEditingPath ? ms.wizCfg?.profile_name : null;
+    const keepPrinter = ms.wizCfg?.base_printer || null;
     ms.wizCfg = Object.assign({}, ms.catalog.wizard_templates[t]);
     if (keepName) ms.wizCfg.profile_name = keepName;
+    if (keepPrinter) ms.wizCfg.base_printer = keepPrinter;
     ms.wizOverrides = {};
+    ms.wizPreview = null;
     mobGsRefreshWizard();
   };
   window.mobGsWizSet = function (k, v) { ms.wizCfg[k] = v; };
@@ -663,6 +762,7 @@
     ms.wizEditingName = "";
     ms.wizManualEdit = false;
     ms.wizOverrides = {};
+    ms.wizPreview = null;
     ms.wizCfg = Object.assign({}, ms.catalog.wizard_default || {});
     renderMobGcodeStudio();
     mobGsRefreshWizard();
@@ -682,6 +782,7 @@
       ms.wizEditingName = res.config?.profile_name || "";
       ms.wizManualEdit = false;
       ms.wizOverrides = {};
+      ms.wizPreview = null;
       ms.subView = "wizard";
       renderMobGcodeStudio();
       mobGsRefreshWizard();
@@ -717,7 +818,7 @@
       if (ms.catalog && ms.mgrData && ms.mgrData.profiles) {
         ms.catalog.user_printer_profiles = (ms.mgrData.profiles.machine || []).map((p) => ({ name: p.name, path: p.path }));
       }
-      renderMobGcodeStudio();
+      if (ms.subView === "tools" || ms.subView === "wizard") renderMobGcodeStudio();
     } catch (err) { mobToast(err.message, true); }
   }
 
@@ -731,6 +832,7 @@
     const ed = ms.mgrEditing;
     if (!ed) return "";
     const d = ed.data || {};
+    const draft = ed.draftParams || {};
     const fields =
       ed.kind === "filament"
         ? [
@@ -760,11 +862,12 @@
         </div>
         <div class="grid2" id="mob-gs-edit-grid" style="gap:6px;margin-bottom:8px">
           ${fields
-            .map(
-              (f) => `<label style="font-size:0.73rem"><span class="muted">${esc(f.lbl)}</span>
-                <input type="text" class="inp" data-pk="${esc(f.k)}" value="${esc(mobFirstVal(d, f.k))}" placeholder="${esc(f.ph)}" style="margin-top:2px" />
-              </label>`
-            )
+            .map((f) => {
+              const curV = Object.prototype.hasOwnProperty.call(draft, f.k) ? draft[f.k] : mobFirstVal(d, f.k);
+              return `<label style="font-size:0.73rem"><span class="muted">${esc(f.lbl)}</span>
+                <input type="text" class="inp" data-pk="${esc(f.k)}" value="${esc(curV)}" oninput="mobGsDraftParam('${esc(f.k)}', this.value)" placeholder="${esc(f.ph)}" style="margin-top:2px" />
+              </label>`;
+            })
             .join("")}
         </div>
         <div class="row" style="gap:6px">
@@ -775,11 +878,7 @@
     `;
   }
 
-  function renderMobTools(body) {
-    if (!ms.online) {
-      body.innerHTML = `<div class="card"><div class="muted" style="font-size:0.8rem">📴 ${esc(tr("Menedżer profili Bambu Studio oraz Generator Wieży Temperatur wymagają połączenia z PC.", "Profile Manager & Temperature Tower Generator require PC connection."))}</div></div>`;
-      return;
-    }
+  function buildMobMgrListHtml() {
     const d = ms.mgrData || {};
     const profs = d.profiles || { machine: [], filament: [], process: [] };
     const q = (ms.mgrSearch || "").trim().toLowerCase();
@@ -789,6 +888,39 @@
       if (!q) return true;
       return `${p.name || ""} ${p.summary || ""} ${p.inherits || ""}`.toLowerCase().includes(q);
     });
+    return (
+      list
+        .slice(0, 50)
+        .map(
+          (p) => `<div style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+            <div style="font-size:0.8rem;font-weight:700;word-break:break-word">${esc(p.name)}</div>
+            ${p.summary ? `<div class="muted" style="font-size:0.71rem;margin-top:2px">${esc(p.summary)}</div>` : ""}
+            <div class="row" style="gap:5px;margin-top:6px;flex-wrap:wrap">
+              ${p.sync_status ? `<span class="badge" style="font-size:0.65rem">${esc(p.sync_status)}</span>` : ""}
+              <div style="margin-left:auto;display:flex;gap:4px">
+                ${
+                  ms.mgrTab === "machine"
+                    ? `<button type="button" class="btn btn-p btn-sm" onclick="mobGsOpenInWiz(${esc(JSON.stringify(p.path))})">✏️ ${esc(tr("Edytuj", "Edit"))}</button>`
+                    : `<button type="button" class="btn btn-p btn-sm" onclick="mobGsOpenEdit(${esc(JSON.stringify(p.path))})">⚙️ ${esc(tr("Edytuj", "Edit"))}</button>`
+                }
+                <button type="button" class="btn btn-sm" onclick="mobGsRenameProf(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">Aa</button>
+                <button type="button" class="btn btn-sm" onclick="mobGsDupProf(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
+                <button type="button" class="btn btn-sm" onclick="mobGsDelProf(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
+              </div>
+            </div>
+          </div>`
+        )
+        .join("") || `<div class="muted">${esc(tr("Brak profili.", "No profiles."))}</div>`
+    );
+  }
+
+  function renderMobTools(body) {
+    if (!ms.online) {
+      body.innerHTML = `<div class="card"><div class="muted" style="font-size:0.8rem">📴 ${esc(tr("Menedżer profili Bambu Studio oraz Generator Wieży Temperatur wymagają połączenia z PC.", "Profile Manager & Temperature Tower Generator require PC connection."))}</div></div>`;
+      return;
+    }
+    const d = ms.mgrData || {};
+    const profs = d.profiles || { machine: [], filament: [], process: [] };
     const lib3mf = (ms.catalog.library_files || [])
       .filter((f) => String(f.file_ext || "").toLowerCase().includes("3mf"))
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
@@ -812,7 +944,7 @@
           <button type="button" class="mob-gs-chip ${ms.mgrTab === "filament" ? "act" : ""}" onclick="mobGsMgrTab('filament')">🧵 ${esc(tr("Filamenty", "Filaments"))} (${(profs.filament || []).length})</button>
           <button type="button" class="mob-gs-chip ${ms.mgrTab === "process" ? "act" : ""}" onclick="mobGsMgrTab('process')">⚙️ ${esc(tr("Procesy", "Processes"))} (${(profs.process || []).length})</button>
         </div>
-        <input type="search" class="inp" value="${esc(ms.mgrSearch)}" oninput="mobGsMgrSearch(this.value)" placeholder="${esc(tr("Szukaj profilu…", "Search profiles…"))}" style="margin-bottom:6px" />
+        <input type="search" id="mob-gs-mgr-search" class="inp" value="${esc(ms.mgrSearch)}" oninput="mobGsMgrSearch(this.value)" placeholder="${esc(tr("Szukaj profilu…", "Search profiles…"))}" style="margin-bottom:6px" />
         ${
           ms.mgrTab === "filament"
             ? `<label style="display:flex;align-items:center;gap:6px;font-size:0.74rem;margin-bottom:8px">
@@ -821,53 +953,41 @@
               </label>`
             : ""
         }
-        ${list
-          .slice(0, 50)
-          .map(
-            (p) => `<div style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
-              <div style="font-size:0.8rem;font-weight:700;word-break:break-word">${esc(p.name)}</div>
-              ${p.summary ? `<div class="muted" style="font-size:0.71rem;margin-top:2px">${esc(p.summary)}</div>` : ""}
-              <div class="row" style="gap:5px;margin-top:6px;flex-wrap:wrap">
-                ${p.sync_status ? `<span class="badge" style="font-size:0.65rem">${esc(p.sync_status)}</span>` : ""}
-                <div style="margin-left:auto;display:flex;gap:4px">
-                  ${
-                    ms.mgrTab === "machine"
-                      ? `<button type="button" class="btn btn-p btn-sm" onclick="mobGsOpenInWiz(${esc(JSON.stringify(p.path))})">✏️ ${esc(tr("Edytuj", "Edit"))}</button>`
-                      : `<button type="button" class="btn btn-p btn-sm" onclick="mobGsOpenEdit(${esc(JSON.stringify(p.path))})">⚙️ ${esc(tr("Edytuj", "Edit"))}</button>`
-                  }
-                  <button type="button" class="btn btn-sm" onclick="mobGsRenameProf(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">Aa</button>
-                  <button type="button" class="btn btn-sm" onclick="mobGsDupProf(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
-                  <button type="button" class="btn btn-sm" onclick="mobGsDelProf(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
-                </div>
-              </div>
-            </div>`
-          )
-          .join("") || `<div class="muted">${esc(tr("Brak profili.", "No profiles."))}</div>`}
+        <div id="mob-gs-mgr-list">${buildMobMgrListHtml()}</div>
       </div>
 
       <div class="card">
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf)", "Temperature Tower Generator"))}</strong>
         <div class="grid2" style="gap:6px;margin-bottom:6px">
-          <input type="number" id="mob-tt-start" class="inp" value="230" placeholder="Start °C" />
-          <input type="number" id="mob-tt-end" class="inp" value="195" placeholder="End °C" />
+          <input type="number" id="mob-tt-start" class="inp" value="${esc(ms.ttStart)}" oninput="ms.ttStart=this.value" placeholder="Start °C" />
+          <input type="number" id="mob-tt-end" class="inp" value="${esc(ms.ttEnd)}" oninput="ms.ttEnd=this.value" placeholder="End °C" />
         </div>
         <select id="mob-tt-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf z biblioteki PC", "Pick .3mf from PC Library"))} —</option>${lib3mf}</select>
-        <input type="file" id="mob-tt-file" accept=".3mf" class="inp" style="margin-bottom:6px" />
+        <input type="file" id="mob-tt-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn btn-p btn-sm" style="width:100%" onclick="mobGsTempTower()">🌡️ ${esc(tr("Wygeneruj wieżę", "Generate Tower"))}</button>
-        ${ms.tempTowerRes ? `<div style="margin-top:6px"><a class="btn btn-c btn-sm" href="${esc(ms.pcBase + ms.tempTowerRes.download_url)}" target="_blank">⬇️ ${esc(ms.tempTowerRes.output_filename)}</a></div>` : ""}
+        ${ms.tempTowerRes ? `<div style="margin-top:6px"><a class="btn btn-c btn-sm" style="max-width:100%;overflow:hidden;text-overflow:ellipsis;display:inline-block" href="${esc(ms.pcBase + ms.tempTowerRes.download_url)}" target="_blank">⬇️ ${esc(ms.tempTowerRes.output_filename)}</a></div>` : ""}
       </div>
     `;
   }
 
   window.mobGsReloadProfs = mobGsLoadProfiles;
   window.mobGsMgrTab = function (t) { ms.mgrTab = t; ms.mgrEditing = null; renderMobGcodeStudio(); };
-  window.mobGsMgrSearch = function (v) { ms.mgrSearch = v; renderMobGcodeStudio(); };
+  window.mobGsMgrSearch = function (v) {
+    ms.mgrSearch = v;
+    const listWrap = document.getElementById("mob-gs-mgr-list");
+    if (listWrap) listWrap.innerHTML = buildMobMgrListHtml();
+  };
   window.mobGsToggleHideSpools = function (v) { ms.mgrHideBambuSpool = !!v; renderMobGcodeStudio(); };
+  window.mobGsDraftParam = function (k, v) {
+    if (!ms.mgrEditing) return;
+    if (!ms.mgrEditing.draftParams) ms.mgrEditing.draftParams = {};
+    ms.mgrEditing.draftParams[k] = v;
+  };
   window.mobGsOpenEdit = function (path) {
     const profs = ms.mgrData?.profiles || {};
     const found = (profs[ms.mgrTab] || []).find((p) => p.path === path);
     if (!found) return;
-    ms.mgrEditing = { path: found.path, kind: found.kind || ms.mgrTab, name: found.name, data: found.data || {} };
+    ms.mgrEditing = { path: found.path, kind: found.kind || ms.mgrTab, name: found.name, data: found.data || {}, draftParams: {} };
     renderMobGcodeStudio();
   };
   window.mobGsCloseEdit = function () { ms.mgrEditing = null; renderMobGcodeStudio(); };
@@ -897,9 +1017,15 @@
     const nn = window.prompt(tr("Nowa nazwa profilu:", "New profile name:"), oldName);
     if (!nn || !nn.trim() || nn.trim() === oldName) return;
     try {
-      await apiPc("/api/gcode-studio/profiles/rename", {
+      const res = await apiPc("/api/gcode-studio/profiles/rename", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ json_path: path, new_name: nn.trim() }),
       });
+      if (ms.mgrEditing && ms.mgrEditing.path === path) ms.mgrEditing = null;
+      if (ms.wizEditingPath === path) {
+        ms.wizEditingPath = res.new_path || null;
+        ms.wizEditingName = nn.trim();
+        if (ms.wizCfg) ms.wizCfg.profile_name = nn.trim();
+      }
       mobToast(tr("Zmieniono nazwę profilu.", "Profile renamed."));
       mobGsLoadProfiles();
     } catch (err) { mobToast(err.message, true); }
@@ -930,6 +1056,11 @@
       const res = await apiPc("/api/gcode-studio/profiles/delete", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ json_path: path }),
       });
+      if (ms.mgrEditing && ms.mgrEditing.path === path) ms.mgrEditing = null;
+      if (ms.wizEditingPath === path) {
+        ms.wizEditingPath = null;
+        ms.wizEditingName = "";
+      }
       mobToast(
         res.deleted === "queued_cloud_delete"
           ? tr("Oznaczono do usunięcia w Bambu Cloud — zrestartuj Bambu Studio.", "Queued for Cloud delete — restart Bambu Studio.")

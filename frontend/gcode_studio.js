@@ -31,6 +31,7 @@
     wizPreview: null,
     wizCodeTab: "machine_start_gcode",
     wizTimer: null,
+    wizSeq: 0,
     wizEditingPath: null,
     wizEditingName: "",
     wizLoadNotes: [],
@@ -42,12 +43,18 @@
     mgrSearch: "",
     mgrHideBambuSpool: true,
     mgrSelectedPaths: new Set(),
-    mgrEditing: null, // { path, kind, name, data, tab: 'params'|'raw', rawText, bedType }
+    mgrEditing: null, // { path, kind, name, data, tab: 'params'|'raw', rawText, draftParams, bedType }
     // Melodies
     melodyKey: "mario",
     melodyVol: 100,
     melodyGcode: "",
-    // Tools results
+    melSeq: 0,
+    melTimer: null,
+    // Tools results & persisted inputs
+    ttStart: "230",
+    ttEnd: "195",
+    ttStep: "5",
+    ttMm: "5.0",
     analyzeRes: null,
     diffRes: null,
     tempTowerRes: null,
@@ -62,6 +69,33 @@
 
   function tr(pl, en) {
     return isPl() ? pl : en;
+  }
+
+  const EN_LABELS = {
+    "Wszystkie": "All",
+    "Start & Przygotowanie": "Start & Preparation",
+    "Wyłączanie funkcji": "Disable Features",
+    "Szybkość & Sport": "Speed & Sport",
+    "Jakość & Cisza": "Quality & Silence",
+    "Filamenty (Tuned)": "Filaments (Tuned)",
+    "Koniec & Automatyzacja": "End & Automation",
+    "⭐ Moje Zestawy": "⭐ My Combos",
+    "Inne": "Other",
+    "Textured PEI Plate (Teksturowana)": "Textured PEI Plate",
+    "Smooth PEI / High Temp Plate (Gładka)": "Smooth PEI / High Temp Plate",
+    "Zamiennik PEO / PEY / Holo (Bez QR)": "3rd-Party PEO / PEY / Holo (No QR)",
+    "100 mm (fabryczny)": "100 mm (factory)",
+    "50 mm (połowa)": "50 mm (half)",
+    "25 mm (Poop Saver)": "25 mm (Poop Saver)",
+    "10 mm (minimum)": "10 mm (minimum)",
+    "Fabryczna Bambu": "Bambu Factory",
+    "Cisza (Mute)": "Silent (Mute)",
+  };
+
+  function trLabel(raw) {
+    const s = String(raw == null ? "" : raw);
+    if (isPl()) return s;
+    return EN_LABELS[s] || s;
   }
 
   function esc(s) {
@@ -209,15 +243,24 @@
     loadCatalog(!!force);
   };
 
-  // Re-render immediately when user changes interface language (#sel-lang)
-  document.addEventListener("DOMContentLoaded", function () {
+  // Re-render immediately when user changes interface language (#sel-lang or custom bs-lang-changed event)
+  function _bindLangListener() {
     const langSel = document.getElementById("sel-lang");
-    if (langSel) {
+    if (langSel && !langSel.dataset.gsLangBound) {
+      langSel.dataset.gsLangBound = "1";
       langSel.addEventListener("change", function () {
         if (gs.loaded) renderGcodeStudio();
       });
     }
+  }
+  window.addEventListener("bs-lang-changed", function () {
+    if (gs.loaded) renderGcodeStudio();
   });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", _bindLangListener);
+  } else {
+    _bindLangListener();
+  }
 
   window.gsSetSubView = function (view) {
     gs.subView = view;
@@ -283,86 +326,59 @@
   // =========================================================================
   // VIEW 1: PRESETS & .3MF / .GCODE MODIFIER
   // =========================================================================
-  function renderPresetsView(container) {
+  function buildDockSelectionHtml() {
     const c = gs.catalog;
-    const isCombos = gs.cat === "⭐ Moje Zestawy";
-    const isFilCat = gs.cat === "Filamenty (Tuned)";
-    const q = gs.search.trim().toLowerCase();
-
-    const filtered = c.presets.filter((p) => {
-      if (!isCombos && gs.cat !== "Wszystkie" && p.category !== gs.cat) return false;
-      if (isFilCat && gs.filSub !== "Wszystkie" && p.sub_group !== gs.filSub) return false;
-      if (q) {
-        const hay = `${p.name} ${p.short_desc} ${p.details} ${p.watch_out} ${p.badge} ${p.id}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
     const selectedObjs = Array.from(gs.selectedPresets)
       .map((id) => c.presets.find((p) => p.id === id))
       .filter(Boolean);
-
     const paramPresets = selectedObjs.filter((p) => p.requires_param);
-
-    let mainCardsHtml = "";
-    if (isCombos) {
-      const entries = Object.entries(c.combos || {});
-      mainCardsHtml = entries.length
-        ? `<div class="gs-cards-grid">${entries
-            .map(([cname, pids]) => {
-              const names = (pids || [])
-                .map((id) => {
-                  const pr = c.presets.find((x) => x.id === id);
-                  return pr ? `${pr.icon} ${pr.name}` : id;
+    return `
+      <div class="card-header" style="margin-bottom:10px">
+        <h3>⚡ ${esc(tr("Akcja na pliku", "Apply to File"))}</h3>
+        ${selectedObjs.length ? `<button type="button" class="btn btn-ghost btn-xs" onclick="gsClearSelected()">${esc(tr("Wyczyść", "Clear"))} (${selectedObjs.length})</button>` : ""}
+      </div>
+      <div class="gs-selected-chips">
+        ${
+          selectedObjs.length
+            ? selectedObjs
+                .map(
+                  (p) => `<span class="gs-chip">${esc(p.icon)} ${esc(p.name)} <button type="button" onclick="gsTogglePreset('${esc(p.id)}')">×</button></span>`
+                )
+                .join("")
+            : `<span class="muted-line">${esc(tr("Kliknij karty po lewej, aby wybrać presety.", "Select preset cards on the left."))}</span>`
+        }
+      </div>
+      ${
+        paramPresets.length
+          ? `<div class="gs-params-box">
+              ${paramPresets
+                .map((p) => {
+                  const val = gs.presetParams[p.requires_param] != null ? gs.presetParams[p.requires_param] : p.default_param;
+                  return `<label class="gs-field">
+                    <span>${esc(p.name)} (${esc(p.requires_param)})</span>
+                    <input type="text" class="input select-sm" value="${esc(val)}" oninput="gsSetParam('${esc(p.requires_param)}', this.value)" />
+                  </label>`;
                 })
-                .join(" · ");
-              return `<div class="gs-card">
-                <div class="gs-card-head">
-                  <strong>${esc(cname)}</strong>
-                  <span class="gs-badge gs-badge-safe">${(pids || []).length} ${esc(tr("presetów", "presets"))}</span>
-                </div>
-                <div class="gs-card-desc">${esc(names)}</div>
-                <div class="gs-card-actions">
-                  <button type="button" class="btn btn-primary btn-sm" onclick="gsLoadCombo(${esc(JSON.stringify(cname))})">✅ ${esc(tr("Wybierz zestaw", "Load Combo"))}</button>
-                  <button type="button" class="btn btn-ghost btn-sm" onclick="gsDeleteCombo(${esc(JSON.stringify(cname))})">🗑️</button>
-                </div>
-              </div>`;
-            })
-            .join("")}</div>`
-        : `<div class="muted-line">${esc(tr("Brak zapisanych zestawów. Zaznacz presety i kliknij „Zapisz zestaw”.", "No saved combos yet."))}</div>`;
-    } else {
-      mainCardsHtml = filtered.length
-        ? `<div class="gs-cards-grid">${filtered
-            .map((p) => {
-              const sel = gs.selectedPresets.has(p.id);
-              const exp = gs.expandedPresetId === p.id;
-              return `<div class="gs-card ${sel ? "selected" : ""}" onclick="gsTogglePreset('${esc(p.id)}')">
-                <div class="gs-card-head">
-                  <div class="gs-card-title">
-                    <span class="gs-check">${sel ? "✓" : ""}</span>
-                    <span>${esc(p.icon)}</span>
-                    <strong>${esc(p.name)}</strong>
-                  </div>
-                  <span class="gs-badge ${badgeClass(p.badge)}">${esc(p.badge)}</span>
-                </div>
-                <div class="gs-card-desc">${esc(p.short_desc)}</div>
-                ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
-                <div class="gs-card-footer" onclick="event.stopPropagation()">
-                  <button type="button" class="btn btn-ghost btn-xs" onclick="gsToggleDetails('${esc(p.id)}')">
-                    ${exp ? "▾ " + esc(tr("Ukryj opis", "Hide details")) : "▸ " + esc(tr("Co robi?", "Details"))}
-                  </button>
-                  <div class="btn-row" style="gap:4px">
-                    ${p.melody_key ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsPlayMelodyKey('${esc(p.melody_key)}')">▶ ${esc(tr("Odsłuch", "Play"))}</button>` : ""}
-                    ${p.is_filament_tuned ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleFilament('${esc(p.id)}')">📥 ${esc(tr("Do Bambu", "Install"))}</button>` : ""}
-                  </div>
-                </div>
-                ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(p.details)}</div>` : ""}
-              </div>`;
-            })
-            .join("")}</div>`
-        : `<div class="muted-line">${esc(tr("Brak presetów pasujących do filtra.", "No presets match your search."))}</div>`;
-    }
+                .join("")}
+            </div>`
+          : ""
+      }
+    `;
+  }
+
+  function updateDockSelectionInPlace() {
+    const selWrap = document.getElementById("gs-dock-selection");
+    if (selWrap) selWrap.innerHTML = buildDockSelectionHtml();
+    const hasSel = gs.selectedPresets.size > 0;
+    document.querySelectorAll("#gs-dock-btns-wrap button").forEach((b) => {
+      b.disabled = !hasSel;
+    });
+  }
+
+  function renderPresetsView(container) {
+    const c = gs.catalog;
+    const isFilCat = gs.cat === "Filamenty (Tuned)";
+    const hasSel = gs.selectedPresets.size > 0;
 
     const libOpts = (c.library_files || [])
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)} (${esc(f.file_ext)})</option>`)
@@ -395,7 +411,7 @@
             <div class="gs-cat-pills">
               ${c.categories
                 .map(
-                  (cat) => `<button type="button" class="gs-pill ${gs.cat === cat ? "active" : ""}" onclick="gsSetCat(${esc(JSON.stringify(cat))})">${esc(cat)}</button>`
+                  (cat) => `<button type="button" class="gs-pill ${gs.cat === cat ? "active" : ""}" onclick="gsSetCat(${esc(JSON.stringify(cat))})">${esc(trLabel(cat))}</button>`
                 )
                 .join("")}
             </div>
@@ -404,50 +420,19 @@
                 ? `<div class="gs-cat-pills sub">
                     ${c.filament_subgroups
                       .map(
-                        (sg) => `<button type="button" class="gs-pill ${gs.filSub === sg ? "active" : ""}" onclick="gsSetFilSub(${esc(JSON.stringify(sg))})">${esc(sg)}</button>`
+                        (sg) => `<button type="button" class="gs-pill ${gs.filSub === sg ? "active" : ""}" onclick="gsSetFilSub(${esc(JSON.stringify(sg))})">${esc(trLabel(sg))}</button>`
                       )
                       .join("")}
                   </div>`
                 : ""
             }
           </div>
-          <div id="gs-presets-cards-wrap">${mainCardsHtml}</div>
+          <div id="gs-presets-cards-wrap"></div>
         </div>
 
         <aside class="gs-dock-col">
           <div class="card gs-sticky-dock">
-            <div class="card-header" style="margin-bottom:10px">
-              <h3>⚡ ${esc(tr("Akcja na pliku", "Apply to File"))}</h3>
-              ${selectedObjs.length ? `<button type="button" class="btn btn-ghost btn-xs" onclick="gsClearSelected()">${esc(tr("Wyczyść", "Clear"))} (${selectedObjs.length})</button>` : ""}
-            </div>
-
-            <div class="gs-selected-chips">
-              ${
-                selectedObjs.length
-                  ? selectedObjs
-                      .map(
-                        (p) => `<span class="gs-chip">${esc(p.icon)} ${esc(p.name)} <button type="button" onclick="gsTogglePreset('${esc(p.id)}')">×</button></span>`
-                      )
-                      .join("")
-                  : `<span class="muted-line">${esc(tr("Kliknij karty po lewej, aby wybrać presety.", "Select preset cards on the left."))}</span>`
-              }
-            </div>
-
-            ${
-              paramPresets.length
-                ? `<div class="gs-params-box">
-                    ${paramPresets
-                      .map((p) => {
-                        const val = gs.presetParams[p.requires_param] != null ? gs.presetParams[p.requires_param] : p.default_param;
-                        return `<label class="gs-field">
-                          <span>${esc(p.name)} (${esc(p.requires_param)})</span>
-                          <input type="text" class="input select-sm" value="${esc(val)}" oninput="gsSetParam('${esc(p.requires_param)}', this.value)" />
-                        </label>`;
-                      })
-                      .join("")}
-                  </div>`
-                : ""
-            }
+            <div id="gs-dock-selection">${buildDockSelectionHtml()}</div>
 
             <div class="gs-field">
               <span>1. ${esc(tr("Wgraj plik .3mf lub .gcode", "Upload .3mf or .gcode file"))}</span>
@@ -471,23 +456,24 @@
                 : ""
             }
 
-            <div class="gs-dock-btns">
-              <button type="button" class="btn btn-primary" onclick="gsApplySelected()" ${selectedObjs.length ? "" : "disabled"}>
+            <div id="gs-dock-btns-wrap" class="gs-dock-btns">
+              <button type="button" class="btn btn-primary" onclick="gsApplySelected()" ${hasSel ? "" : "disabled"}>
                 ⚡ ${esc(tr("Zastosuj presety do pliku", "Apply Presets to File"))}
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="gsSaveAsPrinterProfile()" ${selectedObjs.length ? "" : "disabled"}>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="gsSaveAsPrinterProfile()" ${hasSel ? "" : "disabled"}>
                 💾 ${esc(tr("Zapisz jako stały profil drukarki", "Save as Permanent Printer Profile"))}
               </button>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="gsSaveCurrentCombo()" ${selectedObjs.length ? "" : "disabled"}>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="gsSaveCurrentCombo()" ${hasSel ? "" : "disabled"}>
                 ⭐ ${esc(tr("Zapisz jako Mój Zestaw", "Save as Custom Combo"))}
               </button>
             </div>
 
-            ${applyBox}
+            <div id="gs-apply-result-wrap">${applyBox}</div>
           </div>
         </aside>
       </div>
     `;
+    renderPresetsCardsOnly();
   }
 
   function renderPresetsCardsOnly() {
@@ -581,15 +567,17 @@
   window.gsTogglePreset = function (id) {
     if (gs.selectedPresets.has(id)) gs.selectedPresets.delete(id);
     else gs.selectedPresets.add(id);
-    renderGcodeStudio();
+    renderPresetsCardsOnly();
+    updateDockSelectionInPlace();
   };
   window.gsClearSelected = function () {
     gs.selectedPresets.clear();
-    renderGcodeStudio();
+    renderPresetsCardsOnly();
+    updateDockSelectionInPlace();
   };
   window.gsToggleDetails = function (id) {
     gs.expandedPresetId = gs.expandedPresetId === id ? null : id;
-    renderGcodeStudio();
+    renderPresetsCardsOnly();
   };
   window.gsSetParam = function (k, v) {
     gs.presetParams[k] = v;
@@ -811,7 +799,7 @@
               ? `<div class="gs-cat-pills sub">
                   ${heights
                     .map(
-                      (h) => `<button type="button" class="gs-pill ${gs.heightFilter === h ? "active" : ""}" onclick="gsSetHeightFilter(${esc(JSON.stringify(h))})">${esc(h)}</button>`
+                      (h) => `<button type="button" class="gs-pill ${gs.heightFilter === h ? "active" : ""}" onclick="gsSetHeightFilter(${esc(JSON.stringify(h))})">${esc(trLabel(h))}</button>`
                     )
                     .join("")}
                 </div>`
@@ -950,14 +938,18 @@
   // =========================================================================
   async function refreshWizardPreview() {
     if (!gs.wizConfig) return;
+    const seq = ++gs.wizSeq;
     try {
-      gs.wizPreview = await gsFetch("/api/gcode-studio/wizard/preview", {
+      const res = await gsFetch("/api/gcode-studio/wizard/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ config: gs.wizConfig }),
       });
+      if (seq !== gs.wizSeq) return;
+      gs.wizPreview = res;
       if (gs.subView === "wizard") updateWizardPreviewPane();
     } catch (err) {
+      if (seq !== gs.wizSeq) return;
       gs.wizPreview = { error: err.message };
       if (gs.subView === "wizard") updateWizardPreviewPane();
     }
@@ -994,6 +986,9 @@
   function updateWizardPreviewPane() {
     const box = document.getElementById("gs-wiz-preview-pane");
     if (!box) return;
+    // Never clobber textarea while user is actively typing in manual edit mode
+    const activeTa = document.getElementById("gs-wiz-gcode-text");
+    if (gs.wizManualEdit && activeTa && document.activeElement === activeTa) return;
     const pv = gs.wizPreview;
     if (!pv) {
       box.innerHTML = `<div class="muted-line">${esc(tr("Generowanie podglądu G-code…", "Generating G-code preview…"))}</div>`;
@@ -1051,7 +1046,8 @@
   function renderWizardView(container) {
     const c = gs.catalog;
     const cfg = gs.wizConfig || c.wizard_default;
-    const printers = c.available_printers && c.available_printers.length ? c.available_printers : [cfg.base_printer];
+    const printers = c.available_printers && c.available_printers.length ? c.available_printers.slice() : [cfg.base_printer];
+    if (cfg.base_printer && !printers.includes(cfg.base_printer)) printers.unshift(cfg.base_printer);
     const plates = [
       "Textured PEI Plate (Teksturowana)",
       "Smooth PEI / High Temp Plate (Gładka)",
@@ -1067,7 +1063,7 @@
       : (c.user_printer_profiles || []);
 
     const optList = (arr, cur) =>
-      arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
+      arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(trLabel(v))}</option>`).join("");
     const chk = (key, label) =>
       `<label class="checkbox-row"><input type="checkbox" ${cfg[key] ? "checked" : ""} onchange="gsWizSet('${key}', this.checked)" /><span>${esc(label)}</span></label>`;
 
@@ -1187,7 +1183,7 @@
                 <select class="input select-sm" onchange="gsWizSet('start_melody', this.value)">${optList(melOpts, cfg.start_melody)}</select>
               </label>
               <label class="gs-field">
-                <span>${esc(tr("Głośność startu", "Start Volume"))}: ${cfg.start_melody_volume}%</span>
+                <span>${esc(tr("Głośność startu", "Start Volume"))}: <b id="gs-wiz-svol-lbl">${cfg.start_melody_volume}%</b></span>
                 <input type="range" min="10" max="100" step="5" value="${cfg.start_melody_volume}" oninput="gsWizSet('start_melody_volume', Number(this.value))" />
               </label>
               <label class="gs-field">
@@ -1195,7 +1191,7 @@
                 <select class="input select-sm" onchange="gsWizSet('end_melody', this.value)">${optList(melOpts, cfg.end_melody)}</select>
               </label>
               <label class="gs-field">
-                <span>${esc(tr("Głośność końca", "End Volume"))}: ${cfg.end_melody_volume}%</span>
+                <span>${esc(tr("Głośność końca", "End Volume"))}: <b id="gs-wiz-evol-lbl">${cfg.end_melody_volume}%</b></span>
                 <input type="range" min="10" max="100" step="5" value="${cfg.end_melody_volume}" oninput="gsWizSet('end_melody_volume', Number(this.value))" />
               </label>
               <label class="gs-field">
@@ -1271,6 +1267,14 @@
     gs.wizConfig[key] = val;
     if (key === "start_melody") gs.wizConfig.start_sound = val !== "Cisza (Mute)";
     if (key === "end_melody") gs.wizConfig.end_sound = val !== "Cisza (Mute)";
+    if (key === "start_melody_volume") {
+      const el = document.getElementById("gs-wiz-svol-lbl");
+      if (el) el.textContent = `${val}%`;
+    }
+    if (key === "end_melody_volume") {
+      const el = document.getElementById("gs-wiz-evol-lbl");
+      if (el) el.textContent = `${val}%`;
+    }
     scheduleWizardPreview();
   };
   window.gsWizToggleManual = function (en) {
@@ -1291,9 +1295,12 @@
     const tpl = (gs.catalog.wizard_templates || {})[tname];
     if (!tpl) return;
     const keepName = gs.wizEditingPath ? gs.wizConfig?.profile_name : null;
+    const keepPrinter = gs.wizConfig?.base_printer || null;
     gs.wizConfig = Object.assign({}, tpl);
     if (keepName) gs.wizConfig.profile_name = keepName;
+    if (keepPrinter) gs.wizConfig.base_printer = keepPrinter;
     gs.wizOverrides = {};
+    gs.wizPreview = null;
     renderGcodeStudio();
     refreshWizardPreview();
   };
@@ -1303,6 +1310,7 @@
     gs.wizLoadNotes = [];
     gs.wizManualEdit = false;
     gs.wizOverrides = {};
+    gs.wizPreview = null;
     gs.wizConfig = Object.assign({}, gs.catalog?.wizard_default || {});
     renderGcodeStudio();
     refreshWizardPreview();
@@ -1399,11 +1407,20 @@
   async function loadProfileManager() {
     try {
       gs.mgrData = await gsFetch("/api/gcode-studio/profiles");
-      if (gs.catalog && gs.mgrData && gs.mgrData.profiles) {
-        gs.catalog.user_printer_profiles = (gs.mgrData.profiles.machine || []).map((p) => ({
-          name: p.name,
-          path: p.path,
-        }));
+      if (gs.mgrData && gs.mgrData.profiles) {
+        const allValidPaths = new Set();
+        ["machine", "filament", "process"].forEach((k) => {
+          (gs.mgrData.profiles[k] || []).forEach((p) => allValidPaths.add(p.path));
+        });
+        gs.mgrSelectedPaths.forEach((p) => {
+          if (!allValidPaths.has(p)) gs.mgrSelectedPaths.delete(p);
+        });
+        if (gs.catalog) {
+          gs.catalog.user_printer_profiles = (gs.mgrData.profiles.machine || []).map((p) => ({
+            name: p.name,
+            path: p.path,
+          }));
+        }
       }
       if (gs.subView === "manager") renderGcodeStudio();
     } catch (err) {
@@ -1438,6 +1455,7 @@
     const ed = gs.mgrEditing;
     if (!ed) return "";
     const d = ed.data || {};
+    const draft = ed.draftParams || {};
     const isRaw = ed.tab === "raw" || ed.kind === "machine";
 
     const filFields = [
@@ -1512,12 +1530,13 @@
           !isRaw
             ? `<div class="gs-form-grid" id="gs-mgr-edit-grid">
                 ${fields
-                  .map(
-                    (f) => `<label class="gs-field">
+                  .map((f) => {
+                    const curV = Object.prototype.hasOwnProperty.call(draft, f.k) ? draft[f.k] : firstVal(d, f.k);
+                    return `<label class="gs-field">
                       <span>${esc(f.lbl)}</span>
-                      <input type="text" class="input select-sm" data-param-key="${esc(f.k)}" value="${esc(firstVal(d, f.k))}" placeholder="${esc(tr("Dziedziczy", "Inherited"))} (${esc(f.ph)})" />
-                    </label>`
-                  )
+                      <input type="text" class="input select-sm" data-param-key="${esc(f.k)}" value="${esc(curV)}" oninput="gsMgrDraftParam('${esc(f.k)}', this.value)" placeholder="${esc(tr("Dziedziczy", "Inherited"))} (${esc(f.ph)})" />
+                    </label>`;
+                  })
                   .join("")}
               </div>
               <div class="btn-row" style="margin-top:12px;justify-content:flex-end;gap:8px">
@@ -1525,7 +1544,7 @@
                 <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCloseEdit()">${esc(tr("Anuluj", "Cancel"))}</button>
                 <button type="button" class="btn btn-primary btn-sm" onclick="gsMgrSaveEditParams()">💾 ${esc(tr("Zapisz zmiany w profilu", "Save Changes to Profile"))}</button>
               </div>`
-            : `<textarea id="gs-mgr-raw-json" class="gs-code-area editable">${esc(ed.rawText || JSON.stringify(d, null, 2))}</textarea>
+            : `<textarea id="gs-mgr-raw-json" class="gs-code-area editable" oninput="gsMgrDraftRaw(this.value)">${esc(ed.rawText != null ? ed.rawText : JSON.stringify(d, null, 2))}</textarea>
                <div class="btn-row" style="margin-top:10px;justify-content:flex-end;gap:8px">
                  <span class="muted-line" style="font-size:0.76rem;margin-right:auto">${esc(tr("Bezpośrednia edycja JSON w miejscu (nazwa pliku i ID chmury zostają zachowane).", "Direct in-place JSON edit (filename and cloud ID preserved)."))}</span>
                  <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCloseEdit()">${esc(tr("Anuluj", "Cancel"))}</button>
@@ -1664,7 +1683,17 @@
   window.gsMgrSetTab = function (t) {
     gs.mgrTab = t;
     gs.mgrEditing = null;
+    gs.mgrSelectedPaths.clear();
     renderGcodeStudio();
+  };
+  window.gsMgrDraftParam = function (k, v) {
+    if (!gs.mgrEditing) return;
+    if (!gs.mgrEditing.draftParams) gs.mgrEditing.draftParams = {};
+    gs.mgrEditing.draftParams[k] = v;
+  };
+  window.gsMgrDraftRaw = function (v) {
+    if (!gs.mgrEditing) return;
+    gs.mgrEditing.rawText = v;
   };
   window.gsMgrToggleHideSpools = function (v) {
     gs.mgrHideBambuSpool = !!v;
@@ -1699,6 +1728,7 @@
     if (sum.includes("Smooth/High Temp")) bedType = "High Temp Plate";
     else if (sum.includes("SuperTack")) bedType = "Supertack Plate";
     else if (sum.includes("Cool Plate")) bedType = "Cool Plate";
+    else if (sum.includes("Engineering Plate")) bedType = "Engineering Plate";
     gs.mgrEditing = {
       path: found.path,
       kind: found.kind || gs.mgrTab,
@@ -1706,6 +1736,7 @@
       data: found.data || {},
       tab: tab || (gs.mgrTab === "machine" ? "raw" : "params"),
       rawText: JSON.stringify(found.data || {}, null, 2),
+      draftParams: {},
       bedType,
     };
     renderGcodeStudio();
@@ -1783,6 +1814,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ json_path: gs.mgrEditing.path, bed_type: sel.value }),
       });
+      if (res.ok && gs.mgrEditing) gs.mgrEditing.bedType = sel.value;
       showToast(res.message || tr("Zapisano płytę roboczą.", "Build plate saved."), res.ok ? undefined : "error");
       await loadProfileManager();
     } catch (err) {
@@ -1802,6 +1834,7 @@
       gs.wizLoadNotes = Array.isArray(res.notes) ? res.notes : [];
       gs.wizManualEdit = false;
       gs.wizOverrides = {};
+      gs.wizPreview = null;
       gs.subView = "wizard";
       renderGcodeStudio();
       refreshWizardPreview();
@@ -1814,12 +1847,18 @@
     const newName = window.prompt(tr("Nowa nazwa profilu:", "New profile name:"), oldName);
     if (!newName || !newName.trim() || newName.trim() === oldName) return;
     try {
-      await gsFetch("/api/gcode-studio/profiles/rename", {
+      const res = await gsFetch("/api/gcode-studio/profiles/rename", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ json_path: path, new_name: newName.trim() }),
       });
+      gs.mgrSelectedPaths.delete(path);
       if (gs.mgrEditing && gs.mgrEditing.path === path) gs.mgrEditing = null;
+      if (gs.wizEditingPath === path) {
+        gs.wizEditingPath = res.new_path || null;
+        gs.wizEditingName = newName.trim();
+        if (gs.wizConfig) gs.wizConfig.profile_name = newName.trim();
+      }
       showToast(tr("Zmieniono nazwę profilu.", "Profile renamed."));
       loadProfileManager();
     } catch (err) {
@@ -1875,6 +1914,10 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ json_paths: paths }),
       });
+      if (gs.wizEditingPath && paths.includes(gs.wizEditingPath)) {
+        gs.wizEditingPath = null;
+        gs.wizEditingName = "";
+      }
       gs.mgrSelectedPaths.clear();
       gs.mgrEditing = null;
       const cloudNote = res.queued_cloud_delete > 0
@@ -1990,14 +2033,14 @@
             <h3>🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf)", "Temperature Tower Generator (.3mf)"))}</h3>
           </div>
           <div class="gs-form-grid">
-            <label class="gs-field"><span>${esc(tr("Start °C (dół)", "Start °C"))}</span><input type="number" id="gs-tt-start" class="input select-sm" value="230" min="160" max="320" /></label>
-            <label class="gs-field"><span>${esc(tr("Koniec °C (góra)", "End °C"))}</span><input type="number" id="gs-tt-end" class="input select-sm" value="195" min="160" max="320" /></label>
-            <label class="gs-field"><span>${esc(tr("Krok °C", "Step °C"))}</span><input type="number" id="gs-tt-step" class="input select-sm" value="5" min="1" max="25" /></label>
-            <label class="gs-field"><span>${esc(tr("Wysokość sekcji (mm)", "Section mm"))}</span><input type="number" id="gs-tt-mm" class="input select-sm" value="5.0" step="0.5" /></label>
+            <label class="gs-field"><span>${esc(tr("Start °C (dół)", "Start °C"))}</span><input type="number" id="gs-tt-start" class="input select-sm" value="${esc(gs.ttStart)}" oninput="gs.ttStart=this.value" min="160" max="320" /></label>
+            <label class="gs-field"><span>${esc(tr("Koniec °C (góra)", "End °C"))}</span><input type="number" id="gs-tt-end" class="input select-sm" value="${esc(gs.ttEnd)}" oninput="gs.ttEnd=this.value" min="160" max="320" /></label>
+            <label class="gs-field"><span>${esc(tr("Krok °C", "Step °C"))}</span><input type="number" id="gs-tt-step" class="input select-sm" value="${esc(gs.ttStep)}" oninput="gs.ttStep=this.value" min="1" max="25" /></label>
+            <label class="gs-field"><span>${esc(tr("Wysokość sekcji (mm)", "Section mm"))}</span><input type="number" id="gs-tt-mm" class="input select-sm" value="${esc(gs.ttMm)}" oninput="gs.ttMm=this.value" step="0.5" /></label>
           </div>
           <div class="gs-field">
             <span>${esc(tr("Plik .3mf wieży (upload lub z biblioteki)", "Tower .3mf (upload or library)"))}</span>
-            <input type="file" id="gs-tt-file" accept=".3mf" class="input select-sm" />
+            <input type="file" id="gs-tt-file" accept=".3mf,.gcode" class="input select-sm" />
             <select id="gs-tt-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${lib3mf}</select>
           </div>
           <button type="button" class="btn btn-primary btn-sm" onclick="gsRunTempTower()">🌡️ ${esc(tr("Wstrzyknij wieżę temperatur", "Generate Temp Tower"))}</button>
@@ -2068,36 +2111,65 @@
 
   window.gsSelectMelody = async function (key) {
     gs.melodyKey = key;
+    gs.melodyGcode = "";
+    const seq = ++gs.melSeq;
     try {
       const res = await gsFetch("/api/gcode-studio/melodies/gcode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ melody_key: key, volume_pct: gs.melodyVol }),
       });
+      if (seq !== gs.melSeq) return;
       gs.melodyGcode = res.gcode;
-    } catch (_) {}
-    renderGcodeStudio();
+    } catch (_) {
+      if (seq !== gs.melSeq) return;
+      gs.melodyGcode = "";
+    }
+    if (gs.subView === "tools") renderGcodeStudio();
   };
-  window.gsSetMelodyVol = async function (vol) {
+  window.gsSetMelodyVol = function (vol) {
     gs.melodyVol = vol;
     const lbl = document.getElementById("gs-mel-vol-lbl");
     if (lbl) lbl.textContent = `${vol}%`;
-    try {
-      const res = await gsFetch("/api/gcode-studio/melodies/gcode", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ melody_key: gs.melodyKey, volume_pct: vol }),
-      });
-      gs.melodyGcode = res.gcode;
-      const ta = document.getElementById("gs-mel-gcode");
-      if (ta) ta.value = res.gcode;
-    } catch (_) {}
+    clearTimeout(gs.melTimer);
+    gs.melTimer = setTimeout(async () => {
+      const seq = ++gs.melSeq;
+      try {
+        const res = await gsFetch("/api/gcode-studio/melodies/gcode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ melody_key: gs.melodyKey, volume_pct: vol }),
+        });
+        if (seq !== gs.melSeq) return;
+        gs.melodyGcode = res.gcode;
+        const ta = document.getElementById("gs-mel-gcode");
+        if (ta) ta.value = res.gcode;
+      } catch (_) {}
+    }, 120);
   };
-  window.gsCopyMelodyGcode = function () {
+  window.gsCopyMelodyGcode = async function () {
     const ta = document.getElementById("gs-mel-gcode");
     if (!ta) return;
-    navigator.clipboard?.writeText(ta.value);
-    showToast(tr("Skopiowano blok M1006 do schowka!", "Copied M1006 G-code!"));
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(ta.value);
+        copied = true;
+      } catch (_) {}
+    }
+    if (!copied) {
+      try {
+        ta.focus();
+        ta.select();
+        copied = document.execCommand("copy");
+      } catch (_) {}
+    }
+    showToast(
+      copied
+        ? tr("Skopiowano blok M1006 do schowka!", "Copied M1006 G-code!")
+        : tr("Nie udało się skopiować — zaznacz tekst ręcznie.", "Copy failed — please select text manually."),
+      copied ? undefined : "error"
+    );
   };
   window.gsRunTempTower = async function () {
     const file = document.getElementById("gs-tt-file")?.files?.[0];
