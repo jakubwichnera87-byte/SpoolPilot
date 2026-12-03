@@ -2784,36 +2784,270 @@ window.shopCopy = async () => {
     prompt(pl ? "Skopiuj listę:" : "Copy the list:", txt);
   }
 };
+const PC_CATALOG_CATEGORIES = [
+  { id: "all", pl: "Wszystkie", en: "All", icon: "🎨" },
+  { id: "pla_matte", pl: "PLA Matte", en: "PLA Matte", icon: "✨" },
+  { id: "pla_basic", pl: "PLA / PLA+", en: "PLA / PLA+", icon: "🟢" },
+  { id: "pla_silk", pl: "PLA Silk", en: "PLA Silk", icon: "🪩" },
+  { id: "pla_special", pl: "PLA Specjalny", en: "PLA Special", icon: "🪨" },
+  { id: "petg", pl: "PETG", en: "PETG", icon: "💧" },
+  { id: "abs_asa", pl: "ABS / ASA", en: "ABS / ASA", icon: "🔥" },
+  { id: "tpu", pl: "TPU", en: "TPU", icon: "🛞" },
+  { id: "engineering", pl: "Techniczne", en: "Engineering", icon: "⚙️" },
+];
+
+const PC_CATALOG_HUES = [
+  { id: "all", pl: "Wszystkie", en: "All", dot: "" },
+  { id: "neutral", pl: "Czerń/Biel/Szary", en: "Neutrals", dot: "linear-gradient(135deg,#111 50%,#f8fafc 50%)" },
+  { id: "red", pl: "Czerwień/Róż", en: "Red / Pink", dot: "#dc2626" },
+  { id: "orange", pl: "Pomarańcz/Żółty", en: "Orange / Yellow", dot: "#f59e0b" },
+  { id: "green", pl: "Zieleń", en: "Green", dot: "#16a34a" },
+  { id: "blue", pl: "Niebieski/Turkus", en: "Blue / Cyan", dot: "#2563eb" },
+  { id: "purple", pl: "Fiolet", en: "Purple", dot: "#7c3aed" },
+  { id: "earth", pl: "Brąz/Ziemia", en: "Earth / Wood", dot: "#92400e" },
+];
+
+function classifyCatalogMaterial(matName) {
+  const s = String(matName || "").toLowerCase();
+  if (/(matte|\bmatt\b|polyterra)/.test(s)) return "pla_matte";
+  if (/(silk|magicpla)/.test(s)) return "pla_silk";
+  if (/(petg|pet-g)/.test(s)) return "petg";
+  if (/(tpu|flex)/.test(s)) return "tpu";
+  if (/(\babs\b|\babs\+|\basa\b)/.test(s)) return "abs_asa";
+  if (/(paht|pa6|\bpa-cf|\bpc\b|pc blend|support|pva|bvoh|hips|pctg)/.test(s)) return "engineering";
+  if (/(metal|marble|sparkle|galaxy|glow|wood|pla-cf|aero|tough)/.test(s)) return "pla_special";
+  return "pla_basic";
+}
+
+function parseCatalogMaterialLine(matName) {
+  const raw = String(matName || "").trim();
+  if (!raw) return { material: "PLA", subtype: "" };
+  const rules = [
+    [/\bPLA-CF\b/i, "PLA-CF"],
+    [/\bPETG-CF\b/i, "PETG-CF"],
+    [/\bPAHT-CF\b/i, "PAHT-CF"],
+    [/\bPA6-CF\b/i, "PA6-CF"],
+    [/\bPA-CF\b/i, "PA-CF"],
+    [/\bPLA\+/i, "PLA+"],
+    [/\bABS\+/i, "ABS+"],
+    [/\bPET-?G\b/i, "PETG"],
+    [/\bTPU(?:\s*\d+A)?/i, "TPU"],
+    [/\bASA\b/i, "ASA"],
+    [/\bABS\b/i, "ABS"],
+    [/\bPC\b/i, "PC"],
+    [/\bSupport\b/i, "Support"],
+    [/ePLA|ecoPLA|magicPLA|\bPLA\b/i, "PLA"],
+  ];
+  for (const [rx, base] of rules) {
+    const m = raw.match(rx);
+    if (m) {
+      let rest = raw.replace(m[0], " ").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+      if (base === "TPU" && /\d+A/i.test(m[0])) {
+        const shore = m[0].match(/\d+A/i)[0].toUpperCase();
+        rest = `${shore}${rest ? " " + rest : ""}`;
+      }
+      if (base === "PLA" && /ePLA|ecoPLA|magicPLA/i.test(m[0])) {
+        const prefix = m[0].replace(/PLA/i, "").trim();
+        if (prefix) rest = `${prefix}${rest ? " " + rest : ""}`;
+      }
+      if (base === "Support") rest = rest.replace(/^for\s+/i, "").trim();
+      return { material: base, subtype: rest };
+    }
+  }
+  const [first, ...sub] = raw.split(/\s+/);
+  return { material: first || "PLA", subtype: sub.join(" ") };
+}
+
+function classifyHexHueFamily(hexStr) {
+  const clean = String(hexStr || "").replace(/^#/, "").trim();
+  if (clean.length < 6) return "neutral";
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  if ([r, g, b].some((v) => Number.isNaN(v))) return "neutral";
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (l < 0.13 || l > 0.92 || s < 0.13) return "neutral";
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h = Math.round(h * 60);
+    if (h < 0) h += 360;
+  }
+  if (h >= 12 && h <= 46 && (l < 0.48 || (s < 0.56 && l < 0.78))) return "earth";
+  if (h >= 330 || h < 15) return "red";
+  if (h >= 15 && h < 64) return "orange";
+  if (h >= 64 && h < 168) return "green";
+  if (h >= 168 && h < 252) return "blue";
+  return "purple";
+}
+
+function getPcCatalogState() {
+  if (!state._shopCat) {
+    state._shopCat = {
+      category: "all",
+      brand: "Bambu Lab",
+      material: "PLA Basic",
+      hue: "all",
+      query: "",
+      selected: null,
+      weightG: 1000,
+      note: "",
+      customOpen: false,
+    };
+  }
+  return state._shopCat;
+}
+
+function _buildPcShopCatalogStatusMaps() {
+  const stockByExact = new Map();
+  const stockByLoose = new Map();
+  const spools = (state._lastSpools || state.dashboard?.spools || []).filter((s) => !s.archived);
+  spools.forEach((sp) => {
+    const rem = Math.max(0, Number(sp.remaining_g ?? Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)));
+    const exactK = [sp.brand, sp.material, sp.subtype, sp.color_name].map((v) => String(v || "").trim().toLowerCase()).join("|");
+    const looseK = [sp.brand, sp.material, sp.color_name].map((v) => String(v || "").trim().toLowerCase()).join("|");
+    stockByExact.set(exactK, (stockByExact.get(exactK) || 0) + rem);
+    stockByLoose.set(looseK, (stockByLoose.get(looseK) || 0) + rem);
+  });
+  const cartByExact = new Map();
+  const cartByLoose = new Map();
+  (state.shopping?.items || [])
+    .filter((x) => !x.bought)
+    .forEach((it) => {
+      const sp = shopSplitOf(it);
+      const exactK = [it.brand, it.material, it.subtype, it.color_name].map((v) => String(v || "").trim().toLowerCase()).join("|");
+      const looseK = [it.brand, it.material, it.color_name].map((v) => String(v || "").trim().toLowerCase()).join("|");
+      cartByExact.set(exactK, (cartByExact.get(exactK) || 0) + sp.qty);
+      cartByLoose.set(looseK, (cartByLoose.get(looseK) || 0) + sp.qty);
+    });
+  return { stockByExact, stockByLoose, cartByExact, cartByLoose };
+}
+
+function _lookupPcCatalogItemStatus(c, maps) {
+  const parsed = parseCatalogMaterialLine(c.material);
+  const exactK = [c.manufacturer, parsed.material, parsed.subtype, c.color_name].map((v) => String(v || "").trim().toLowerCase()).join("|");
+  const looseK = [c.manufacturer, parsed.material, c.color_name].map((v) => String(v || "").trim().toLowerCase()).join("|");
+  const stockG = maps.stockByExact.has(exactK) ? maps.stockByExact.get(exactK) : maps.stockByLoose.get(looseK);
+  const cartQty = maps.cartByExact.has(exactK) ? maps.cartByExact.get(exactK) : maps.cartByLoose.get(looseK);
+  return { stockG: stockG !== undefined ? Math.round(stockG) : null, cartQty: cartQty || 0 };
+}
+
+function _sortPcMaterialLines(mats) {
+  const prio = [
+    "PLA Basic",
+    "PLA Matte",
+    "PolyTerra PLA Matte",
+    "ePLA-Matte",
+    "Matte PLA",
+    "PLA Matt",
+    "CR-PLA Matte",
+    "ecoPLA Matt",
+    "PLA+",
+    "Rapid PLA+",
+    "Hyper PLA",
+    "PLA Starter",
+    "PLA Premium",
+    "Easy PLA",
+    "PLA Silk",
+    "PETG HF",
+    "PETG Basic",
+    "PETG",
+    "ABS",
+    "ASA",
+    "TPU 95A HF",
+  ];
+  return [...new Set(mats)].sort((a, b) => {
+    const ia = prio.indexOf(a);
+    const ib = prio.indexOf(b);
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    return a.localeCompare(b);
+  });
+}
+
+window.shopSetCatalogCategory = (catId) => {
+  const cs = getPcCatalogState();
+  cs.category = catId || "all";
+  cs.hue = "all";
+  shopRefreshCatalogBrowser("category");
+};
+
+window.shopSetCatalogBrand = (brandVal) => {
+  const cs = getPcCatalogState();
+  cs.brand = brandVal || "__ALL__";
+  cs.hue = "all";
+  shopRefreshCatalogBrowser("brand");
+};
+
+window.shopSetCatalogMaterial = (matVal) => {
+  const cs = getPcCatalogState();
+  cs.material = matVal || "__ALL__";
+  cs.hue = "all";
+  shopRefreshCatalogBrowser("material");
+};
+
+window.shopSetCatalogHue = (hueId) => {
+  const cs = getPcCatalogState();
+  cs.hue = hueId || "all";
+  shopRenderColorGrid();
+};
+
+window.shopStepAddQty = (which, delta) => {
+  const id = which === "refill" ? "#shop-add-refill-qty" : "#shop-add-spool-qty";
+  const inp = $(id);
+  if (!inp) return;
+  const cur = Math.max(0, Math.min(99, Math.floor(Number(inp.value) || 0)));
+  inp.value = String(Math.max(0, Math.min(99, cur + Number(delta || 0))));
+  shopUpdateAddTotal();
+};
+
 window.shopAddFromCatalog = async () => {
   if (state._shopBusy) return;
   const pl = isPlLang();
-  const brand = $("#shop-add-brand").value;
-  const mat = $("#shop-add-material").value;
+  const cs = getPcCatalogState();
+  const selItem = cs.selected;
   const colorSel = $("#shop-add-color");
   const opt = colorSel?.selectedOptions?.[0];
-  if (!mat || !opt || !opt.value) return toast(pl ? "Wybierz materiał i kolor" : "Pick a material and colour");
+  const brand = selItem?.manufacturer || $("#shop-add-brand")?.value;
+  const mat = selItem?.material || $("#shop-add-material")?.value;
+  const colorName = selItem?.color_name || opt?.value || "";
+  const colorHex = selItem?.hex_color || opt?.dataset?.hex || "#FFFFFF";
+  if (!brand || brand === "__ALL__" || !mat || mat === "__ALL__" || !colorName) {
+    return toast(pl ? "Wybierz producenta, materiał i kolor" : "Pick a manufacturer, material and colour");
+  }
   const refillQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-refill-qty")?.value) || 0)));
   const spoolQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-spool-qty")?.value) || 0)));
   const totalQty = refillQty + spoolQty;
   if (totalQty <= 0) return toast(pl ? "Podaj ilość (ze szpulą lub refill)" : "Enter a quantity (with spool or refill)");
   if (totalQty > 99) return toast(pl ? "Maksymalnie 99 sztuk na pozycję" : "Maximum 99 rolls per item");
-  const [baseMat, ...sub] = mat.split(" ");
+  const weightG = Math.max(50, Math.min(10000, Number($("#shop-add-weight")?.value) || 1000));
+  const note = String($("#shop-add-note")?.value || "").trim();
+  const parsed = parseCatalogMaterialLine(mat);
   state._shopBusy = true;
   try {
     await api("/api/shopping-list", {
       method: "POST",
       body: JSON.stringify({
         brand,
-        material: baseMat,
-        subtype: sub.join(" "),
-        color_name: opt.value,
-        color_hex: opt.dataset.hex || "#FFFFFF",
+        material: parsed.material,
+        subtype: parsed.subtype,
+        color_name: colorName,
+        color_hex: colorHex,
         is_refill: refillQty > 0 && spoolQty === 0,
         qty: totalQty,
         refill_qty: refillQty,
         spool_qty: spoolQty,
+        label_weight: weightG,
+        note,
       }),
     });
+    if ($("#shop-add-note")) $("#shop-add-note").value = "";
+    toast(pl ? `🛒 Dodano: ${brand} ${mat} — ${colorName}` : `🛒 Added: ${brand} ${mat} — ${colorName}`);
     loadShoppingList();
   } catch (err) {
     toast(`⚠️ ${err?.message || "Failed to add item"}`, "error");
@@ -2821,66 +3055,346 @@ window.shopAddFromCatalog = async () => {
     state._shopBusy = false;
   }
 };
+
+window.shopAddCustomCatalogColor = async () => {
+  if (state._shopBusy) return;
+  const pl = isPlLang();
+  const brand = String($("#shop-custom-brand")?.value || "").trim();
+  const mat = String($("#shop-custom-mat")?.value || "").trim();
+  const colorName = String($("#shop-custom-name")?.value || "").trim();
+  const colorHex = String($("#shop-custom-hex")?.value || "#00AE42").trim().toUpperCase();
+  const saveToCat = Boolean($("#shop-custom-save")?.checked);
+  if (!brand || !mat || !colorName) {
+    return toast(pl ? "Podaj producenta, rodzaj materiału i nazwę koloru" : "Enter manufacturer, material line and color name", "error");
+  }
+  const refillQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-refill-qty")?.value) || 0)));
+  const spoolQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-spool-qty")?.value) || 0)));
+  const totalQty = Math.max(1, refillQty + spoolQty);
+  const weightG = Math.max(50, Math.min(10000, Number($("#shop-add-weight")?.value) || 1000));
+  const parsed = parseCatalogMaterialLine(mat);
+  state._shopBusy = true;
+  try {
+    if (saveToCat) {
+      const res = await api("/api/catalogs/colors", {
+        method: "POST",
+        body: JSON.stringify({ manufacturer: brand, material: mat, color_name: colorName, hex_color: colorHex }),
+      });
+      if (res?.color && state.catalogs?.colors) {
+        const key = `${brand.toLowerCase()}|${mat.toLowerCase()}|${colorName.toLowerCase()}`;
+        const idx = state.catalogs.colors.findIndex((c) => `${c.manufacturer.toLowerCase()}|${c.material.toLowerCase()}|${c.color_name.toLowerCase()}` === key);
+        if (idx >= 0) state.catalogs.colors[idx] = res.color;
+        else state.catalogs.colors.push(res.color);
+      }
+    }
+    await api("/api/shopping-list", {
+      method: "POST",
+      body: JSON.stringify({
+        brand,
+        material: parsed.material,
+        subtype: parsed.subtype,
+        color_name: colorName,
+        color_hex: colorHex,
+        is_refill: refillQty > 0 && spoolQty === 0,
+        qty: totalQty,
+        refill_qty: refillQty > 0 ? refillQty : 0,
+        spool_qty: refillQty > 0 || spoolQty > 0 ? spoolQty : 1,
+        label_weight: weightG,
+      }),
+    });
+    if ($("#shop-custom-name")) $("#shop-custom-name").value = "";
+    toast(pl ? `🎨 Dodano własny filament: ${brand} ${mat} — ${colorName}` : `🎨 Added custom filament: ${brand} ${mat} — ${colorName}`);
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Failed to add custom filament"}`, "error");
+  } finally {
+    state._shopBusy = false;
+  }
+};
+
+window.shopRefreshCatalogBrowser = (trigger = "init") => {
+  const allColors = state.catalogs?.colors || [];
+  if (!allColors.length) return;
+  const pl = isPlLang();
+  const cs = getPcCatalogState();
+
+  // 1. Category pills with live counts
+  const catBar = $("#shop-cat-pills");
+  if (catBar) {
+    const catCounts = { all: allColors.length };
+    allColors.forEach((c) => {
+      const cat = classifyCatalogMaterial(c.material);
+      catCounts[cat] = (catCounts[cat] || 0) + 1;
+    });
+    catBar.innerHTML = PC_CATALOG_CATEGORIES.filter((cat) => (catCounts[cat.id] || 0) > 0)
+      .map(
+        (cat) => `<button type="button" class="cat-pill${cs.category === cat.id ? " active" : ""}" onclick="shopSetCatalogCategory('${cat.id}')">${cat.icon} ${esc(pl ? cat.pl : cat.en)} <span class="cat-pill-cnt">${catCounts[cat.id] || 0}</span></button>`,
+      )
+      .join("");
+  }
+
+  // 2. Colors matching active category
+  const inCategory = cs.category === "all" ? allColors : allColors.filter((c) => classifyCatalogMaterial(c.material) === cs.category);
+
+  // 3. Brand selector (sorted with Bambu Lab first, filtered to brands having active category)
+  const brandCounts = new Map();
+  inCategory.forEach((c) => brandCounts.set(c.manufacturer, (brandCounts.get(c.manufacturer) || 0) + 1));
+  const brands = [...brandCounts.keys()].sort((a, b) => (a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b)));
+  if (cs.brand !== "__ALL__" && !brandCounts.has(cs.brand)) {
+    cs.brand = brands[0] || "__ALL__";
+  }
+  const brandSel = $("#shop-add-brand");
+  if (brandSel) {
+    const allLbl = pl ? `🌐 Wszyscy producenci (${inCategory.length})` : `🌐 All manufacturers (${inCategory.length})`;
+    brandSel.innerHTML =
+      `<option value="__ALL__"${cs.brand === "__ALL__" ? " selected" : ""}>${esc(allLbl)}</option>` +
+      brands.map((b) => `<option value="${esc(b)}"${b === cs.brand ? " selected" : ""}>${esc(b)} (${brandCounts.get(b)})</option>`).join("");
+  }
+
+  // 4. Material line chips & synced hidden/compact <select> for selected brand + category
+  const inBrand = cs.brand === "__ALL__" ? inCategory : inCategory.filter((c) => c.manufacturer === cs.brand);
+  const matCounts = new Map();
+  inBrand.forEach((c) => matCounts.set(c.material, (matCounts.get(c.material) || 0) + 1));
+  const mats = _sortPcMaterialLines([...matCounts.keys()]);
+  if (cs.brand === "__ALL__") {
+    if (cs.material !== "__ALL__" && !matCounts.has(cs.material)) cs.material = "__ALL__";
+  } else if (!matCounts.has(cs.material)) {
+    cs.material = mats[0] || "__ALL__";
+  }
+  const matSel = $("#shop-add-material");
+  if (matSel) {
+    const allMatOpt = cs.brand === "__ALL__" ? `<option value="__ALL__"${cs.material === "__ALL__" ? " selected" : ""}>${pl ? "Wszystkie rodzaje" : "All material lines"} (${inBrand.length})</option>` : "";
+    matSel.innerHTML = allMatOpt + mats.map((m) => `<option value="${esc(m)}"${m === cs.material ? " selected" : ""}>${esc(m)} (${matCounts.get(m)})</option>`).join("");
+  }
+  const matPills = $("#shop-mat-pills");
+  if (matPills) {
+    const allPill =
+      cs.brand === "__ALL__"
+        ? `<button type="button" class="cat-pill${cs.material === "__ALL__" ? " active" : ""}" onclick="shopSetCatalogMaterial('__ALL__')">${pl ? "Wszystkie" : "All"} <span class="cat-pill-cnt">${inBrand.length}</span></button>`
+        : "";
+    matPills.innerHTML =
+      allPill +
+      mats
+        .map(
+          (m) => `<button type="button" class="cat-pill${cs.material === m ? " active" : ""}" data-mat="${esc(m)}" onclick="shopSetCatalogMaterial(this.dataset.mat)">${esc(m)} <span class="cat-pill-cnt">${matCounts.get(m)}</span></button>`,
+        )
+        .join("");
+  }
+
+  // 5. Material info & refill compatibility strip
+  const infoStrip = $("#shop-cat-info-strip");
+  if (infoStrip) {
+    const sampleMat = cs.material !== "__ALL__" ? cs.material : mats[0] || "";
+    const catKey = cs.category !== "all" ? cs.category : classifyCatalogMaterial(sampleMat);
+    const meta = (state.catalogs?.material_meta || {})[catKey] || {};
+    const bMeta = cs.brand !== "__ALL__" ? (state.catalogs?.brand_meta || {})[cs.brand.toLowerCase()] : null;
+    const archReusable = Number(state.shopping?.summary?.archived_reusable_spools || 0);
+    const hasRefill = bMeta
+      ? Boolean(bMeta.has_refill && (!bMeta.refill_lines?.length || cs.material === "__ALL__" || bMeta.refill_lines.some((rl) => rl.toLowerCase() === String(cs.material).toLowerCase())))
+      : cs.brand === "__ALL__";
+    const tags = [];
+    if (meta.nozzle_c) tags.push(`<span class="cat-info-tag">🌡️ ${esc(meta.nozzle_c)} / ${pl ? "Stół" : "Bed"} ${esc(meta.bed_c || "")}</span>`);
+    if (meta.ams_ok === false) tags.push(`<span class="cat-info-tag warn">⚠️ ${pl ? "Zewn. szpula (bez AMS)" : "External spool (no AMS)"}</span>`);
+    else if (meta.ams_ok === true) tags.push(`<span class="cat-info-tag ok">✅ AMS / AMS Lite</span>`);
+    if (cs.brand !== "__ALL__") {
+      if (hasRefill) {
+        tags.push(`<span class="cat-info-tag ok">♻️ ${pl ? "Dostępny jako Refill" : "Refill available"}</span>`);
+      } else {
+        tags.push(`<span class="cat-info-tag">🧵 ${pl ? "Zwykle ze szpulą" : "Usually with spool"}</span>`);
+      }
+      if (bMeta?.default_tare_g) {
+        tags.push(`<span class="cat-info-tag">⚖️ ${pl ? "Tara" : "Tare"} ~${Math.round(bMeta.default_tare_g)}g</span>`);
+      }
+    }
+    if (archReusable > 0 && hasRefill) {
+      tags.push(`<span class="cat-info-tag ok">📦 ${pl ? `Masz ${archReusable} wolnych pustych szpul z archiwum!` : `${archReusable} free archived spool(s) ready for Refill!`}</span>`);
+    }
+    infoStrip.innerHTML = tags.join("");
+    infoStrip.classList.toggle("hidden", !tags.length);
+  }
+
+  // 6. Populate hidden color select for legacy compatibility + render hue filter & swatch grid
+  const activePool = cs.material === "__ALL__" ? inBrand : inBrand.filter((c) => c.material === cs.material);
+  state._shopCatActivePool = activePool;
+  const colSel = $("#shop-add-color");
+  if (colSel) {
+    colSel.innerHTML = activePool
+      .map(
+        (c, idx) => `<option value="${esc(c.color_name)}" data-idx="${idx}" data-hex="${esc(c.hex_color)}" data-brand="${esc(c.manufacturer)}" data-mat="${esc(c.material)}">${esc(c.color_name)}</option>`,
+      )
+      .join("");
+  }
+  if (trigger === "brand" || trigger === "material" || trigger === "category") {
+    if ($("#shop-color-filter") && trigger !== "search") $("#shop-color-filter").value = "";
+  }
+  // Keep current selection if still in pool, otherwise select first color in palette
+  const stillInPool =
+    cs.selected &&
+    activePool.find(
+      (c) =>
+        c.manufacturer === cs.selected.manufacturer &&
+        c.material === cs.selected.material &&
+        c.color_name === cs.selected.color_name,
+    );
+  cs.selected = stillInPool || activePool[0] || null;
+  if (colSel && cs.selected) {
+    const idx = activePool.indexOf(cs.selected);
+    if (idx >= 0) colSel.selectedIndex = idx;
+  }
+  shopColorSwatch();
+  shopRenderColorGrid();
+};
+
 window.shopRenderColorGrid = () => {
   const grid = $("#shop-color-swatch-grid");
-  const sel = $("#shop-add-color");
-  if (!grid || !sel) return;
+  if (!grid) return;
+  const pl = isPlLang();
+  const cs = getPcCatalogState();
   const q = String($("#shop-color-filter")?.value || "").trim().toLowerCase();
-  const activeVal = sel.value;
-  const opts = [...sel.options].filter((o) => !q || o.value.toLowerCase().includes(q) || String(o.dataset.hex || "").toLowerCase().includes(q));
-  if (!opts.length) {
-    grid.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:6px">${isPlLang() ? "Brak pasujących kolorów" : "No matching colors"}</div>`;
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  const allColors = state.catalogs?.colors || [];
+
+  // When searching across "All manufacturers", or if query doesn't match current brand/mat, smoothly expand search
+  let pool = state._shopCatActivePool || [];
+  let expandedGlobal = false;
+  if (tokens.length) {
+    const localHits = pool.filter((c) => {
+      const hay = `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+    if (localHits.length) {
+      pool = localHits;
+    } else {
+      pool = allColors.filter((c) => {
+        const hay = `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      });
+      expandedGlobal = true;
+    }
+  }
+
+  // Render hue family quick filter pills based on available colors in current pool
+  const hueBar = $("#shop-cat-hue-bar");
+  if (hueBar) {
+    const hueCounts = { all: pool.length };
+    pool.forEach((c) => {
+      const hf = classifyHexHueFamily(c.hex_color);
+      hueCounts[hf] = (hueCounts[hf] || 0) + 1;
+    });
+    if (cs.hue !== "all" && !hueCounts[cs.hue]) cs.hue = "all";
+    hueBar.innerHTML = PC_CATALOG_HUES.filter((h) => h.id === "all" || (hueCounts[h.id] || 0) > 0)
+      .map(
+        (h) => `<button type="button" class="cat-hue-pill${cs.hue === h.id ? " active" : ""}" onclick="shopSetCatalogHue('${h.id}')">${h.dot ? `<span class="cat-hue-dot" style="background:${h.dot}"></span>` : ""}${esc(pl ? h.pl : h.en)} <span class="cat-pill-cnt">${hueCounts[h.id] || 0}</span></button>`,
+      )
+      .join("");
+  }
+
+  const visible = cs.hue === "all" ? pool : pool.filter((c) => classifyHexHueFamily(c.hex_color) === cs.hue);
+  state._shopCatVisible = visible;
+  if (!visible.length) {
+    grid.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:8px">${pl ? "Brak pasujących kolorów — możesz dodać własny kolor poniżej." : "No matching colors — you can add a custom color below."}</div>`;
     return;
   }
-  grid.innerHTML = opts
-    .map((o) => {
-      const hex = o.dataset.hex || "#888888";
-      const isSel = o.value === activeVal;
-      return `<button type="button" class="color-swatch-chip${isSel ? " selected" : ""}" data-color="${esc(o.value)}" onclick="shopPickColor(this.dataset.color)" title="${esc(o.value)} (${esc(hex)})">
-        <span class="color-swatch-dot${colorDotRingClass(hex)}" style="background:${esc(hex)}"></span>
-        <span class="color-swatch-chip-name">${esc(o.value)}</span>
-      </button>`;
-    })
-    .join("");
+
+  const maps = _buildPcShopCatalogStatusMaps();
+  const showMetaSub = expandedGlobal || cs.brand === "__ALL__" || cs.material === "__ALL__";
+  const lowThr = Math.max(100, Number(state.dashboard?.settings?.low_spool_threshold_g || 150));
+
+  grid.innerHTML =
+    (expandedGlobal
+      ? `<div class="muted-line" style="grid-column:1/-1;font-size:0.72rem;padding:2px 4px">🌐 ${pl ? `Wyniki ze wszystkich producentów (${visible.length}):` : `Matches across all manufacturers (${visible.length}):`}</div>`
+      : "") +
+    visible
+      .slice(0, 120)
+      .map((c, idx) => {
+        const hex = String(c.hex_color || "#888888").toUpperCase();
+        const isSel =
+          cs.selected &&
+          cs.selected.manufacturer === c.manufacturer &&
+          cs.selected.material === c.material &&
+          cs.selected.color_name === c.color_name;
+        const cat = classifyCatalogMaterial(c.material);
+        const finishCls = cat === "pla_silk" ? " finish-silk" : cat === "pla_special" ? " finish-special" : "";
+        const st = _lookupPcCatalogItemStatus(c, maps);
+        const badges = [];
+        if (st.stockG !== null) {
+          const isLow = st.stockG <= lowThr;
+          badges.push(`<span class="swatch-mini-badge ${isLow ? "low" : "stock"}" title="${pl ? "Zapas w Twoim magazynie" : "In your warehouse"}">${isLow ? "⚠️" : "📦"}${st.stockG}g</span>`);
+        }
+        if (st.cartQty > 0) {
+          badges.push(`<span class="swatch-mini-badge cart" title="${pl ? "Już na liście zakupów" : "Already on shopping list"}">🛒${st.cartQty}×</span>`);
+        }
+        return `<button type="button" class="color-swatch-chip${isSel ? " selected" : ""}" onclick="shopPickCatalogIndex(${idx})" title="${esc(`${c.manufacturer} · ${c.material} — ${c.color_name} (${hex})`)}">
+          <span class="color-swatch-dot${colorDotRingClass(hex)}${finishCls}" style="background:${esc(hex)}"></span>
+          <span class="color-swatch-chip-body">
+            <span class="color-swatch-chip-name">${esc(c.color_name)}</span>
+            ${showMetaSub ? `<span class="color-swatch-chip-sub">${esc(c.manufacturer)} · ${esc(c.material)}</span>` : ""}
+          </span>
+          ${badges.length ? `<span class="color-swatch-badges">${badges.join("")}</span>` : ""}
+        </button>`;
+      })
+      .join("");
 };
-window.shopPickColor = (colorName) => {
-  const sel = $("#shop-add-color");
-  if (!sel) return;
-  sel.value = colorName;
-  shopColorSwatch();
-  shopRenderColorGrid();
-};
-window.shopCatalogChanged = (level) => {
-  const colors = state.catalogs?.colors || [];
-  const brand = $("#shop-add-brand").value;
-  if (level === "brand") {
-    const prio = ["PLA Basic", "PLA Matte", "PETG Basic", "PETG HF", "PLA Silk", "PLA"];
-    const mats = [...new Set(colors.filter((c) => c.manufacturer === brand).map((c) => c.material))].sort((a, b) => {
-      const ia = prio.indexOf(a);
-      const ib = prio.indexOf(b);
-      if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-      return a.localeCompare(b);
-    });
-    $("#shop-add-material").innerHTML = mats.map((m) => `<option>${esc(m)}</option>`).join("");
+
+window.shopPickCatalogIndex = (idx) => {
+  const c = (state._shopCatVisible || [])[Number(idx)];
+  if (!c) return;
+  const cs = getPcCatalogState();
+  cs.selected = c;
+  const colSel = $("#shop-add-color");
+  if (colSel) {
+    const matchOpt = [...colSel.options].find((o) => o.value === c.color_name && o.dataset.brand === c.manufacturer && o.dataset.mat === c.material);
+    if (matchOpt) colSel.value = matchOpt.value;
   }
-  const mat = $("#shop-add-material").value;
-  const cols = colors.filter((c) => c.manufacturer === brand && c.material === mat);
-  $("#shop-add-color").innerHTML = cols.map((c) => `<option value="${esc(c.color_name)}" data-hex="${esc(c.hex_color)}">${esc(c.color_name)}</option>`).join("");
-  if ($("#shop-color-filter")) $("#shop-color-filter").value = "";
   shopColorSwatch();
   shopRenderColorGrid();
 };
+
+window.shopPickColor = (colorName) => {
+  const pool = state._shopCatVisible || state._shopCatActivePool || [];
+  const idx = pool.findIndex((c) => c.color_name === colorName);
+  if (idx >= 0) shopPickCatalogIndex(idx);
+};
+
+window.shopCatalogChanged = (level) => {
+  const cs = getPcCatalogState();
+  if (level === "brand") {
+    cs.brand = $("#shop-add-brand")?.value || "Bambu Lab";
+    shopRefreshCatalogBrowser("brand");
+  } else {
+    cs.material = $("#shop-add-material")?.value || "__ALL__";
+    shopRefreshCatalogBrowser("material");
+  }
+};
+
 window.shopColorSwatch = () => {
-  const o = $("#shop-add-color")?.selectedOptions?.[0];
-  const hex = (o?.dataset?.hex || "#888888").toUpperCase();
-  const name = o?.value || "—";
+  const pl = isPlLang();
+  const cs = getPcCatalogState();
+  const sel = cs.selected;
+  const hex = String(sel?.hex_color || "#888888").toUpperCase();
+  const name = sel ? `${sel.manufacturer} · ${sel.material} — ${sel.color_name}` : "—";
   const sw = $("#shop-add-swatch");
   if (sw) {
+    const cat = sel ? classifyCatalogMaterial(sel.material) : "";
+    const finishCls = cat === "pla_silk" ? " finish-silk" : cat === "pla_special" ? " finish-special" : "";
     sw.style.background = hex;
-    sw.className = `color-swatch-dot lg${colorDotRingClass(hex)}`;
+    sw.className = `color-swatch-dot lg${colorDotRingClass(hex)}${finishCls}`;
   }
   if ($("#shop-add-color-label")) $("#shop-add-color-label").textContent = name;
   if ($("#shop-add-color-hex-lbl")) $("#shop-add-color-hex-lbl").textContent = hex;
+  const stockEl = $("#shop-add-stock-pill");
+  if (stockEl && sel) {
+    const maps = _buildPcShopCatalogStatusMaps();
+    const st = _lookupPcCatalogItemStatus(sel, maps);
+    if (st.stockG !== null) {
+      stockEl.textContent = pl ? `📦 W magazynie: ${st.stockG} g` : `📦 In stock: ${st.stockG} g`;
+      stockEl.className = "swatch-mini-badge " + (st.stockG <= 150 ? "low" : "stock");
+      stockEl.classList.remove("hidden");
+    } else {
+      stockEl.textContent = pl ? "Brak w magazynie" : "Not in stock";
+      stockEl.className = "slot-tag";
+      stockEl.classList.remove("hidden");
+    }
+  }
 };
 window.renderPcShopWarehouseRows = () => {
   const box = document.getElementById("pc-shop-warehouse-list");
@@ -2976,12 +3490,13 @@ async function renderMyShoppingList() {
     const { qty, refillQty, spoolQty } = shopSplitOf(it);
     const allSpool = spoolQty === qty && refillQty === 0;
     const allRefill = refillQty === qty && spoolQty === 0;
+    const wtLbl = Number(it.label_weight) && Number(it.label_weight) !== 1000 ? ` • ${Math.round(Number(it.label_weight))}g` : "";
     return `
     <div class="shopping-item-row" style="align-items:center;flex-wrap:wrap;gap:8px${it.bought ? ";opacity:.5" : ""}">
       <div style="display:flex;align-items:center;gap:8px;min-width:190px;flex:1">${dot(it.hex)}
         <div style="min-width:0">
           <strong style="font-size:0.84rem">${esc(`${it.brand} ${it.material} ${it.subtype} — ${it.color_name}`.replace(/\s+/g, " "))}</strong>
-          <div class="muted-line" style="font-size:0.74rem">${qty}× (${esc(shopSplitText(it, pl))})${it.note ? ` • ${esc(it.note)}` : ""}</div>
+          <div class="muted-line" style="font-size:0.74rem">${qty}× (${esc(shopSplitText(it, pl))})${wtLbl}${it.note ? ` • ${esc(it.note)}` : ""}</div>
         </div>
       </div>
       ${it.bought ? `<span class="slot-tag">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>` : `
@@ -3010,14 +3525,14 @@ async function renderMyShoppingList() {
     .map((sg) => `<button class="btn btn-ghost btn-sm" onclick="addSpoolToShopping(${Number(sg.source_spool_id)})">${dot(sg.hex)} ➕ ${esc(`${sg.material} ${sg.subtype} ${sg.color_name}`.replace(/\s+/g, " "))} <span class="muted-line" style="display:inline">(${Math.round(sg.remaining_g)} g)</span></button>`)
     .join("");
   await ensureCatalogsLoaded();
-  const brands = [...new Set((state.catalogs?.colors || []).map((c) => c.manufacturer))].sort((a, b) => (a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b)));
-  const keepBrand = $("#shop-add-brand")?.value || "Bambu Lab";
+  const totalCatColors = (state.catalogs?.colors || []).length;
+  const totalCatBrands = new Set((state.catalogs?.colors || []).map((c) => c.manufacturer)).size;
   const keep = {
-    mat: $("#shop-add-material")?.value,
-    color: $("#shop-add-color")?.value,
     filter: $("#shop-color-filter")?.value || "",
     refillQty: $("#shop-add-refill-qty")?.value,
     spoolQty: $("#shop-add-spool-qty")?.value,
+    weight: $("#shop-add-weight")?.value,
+    note: $("#shop-add-note")?.value || "",
     open: card.querySelector("details.shop-add")?.open,
     whOpen: card.querySelector("details.shop-wh")?.open,
     whQuery: $("#pc-shop-wh-search")?.value || "",
@@ -3033,8 +3548,8 @@ async function renderMyShoppingList() {
           open.length
             ? `${rolls}× ${pl ? "do kupienia" : "to buy"} — 🧵 ${totalWithSpool} ${pl ? "ze szpulą" : "with spool"} • ♻️ ${totalRefills} refill`
             : pl
-            ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z magazynu poniżej albo z katalogu kolorów."
-            : "Empty — add from a spool (🛒 To list), your warehouse below or the colour catalog."
+            ? "Pusta — dodaj filament ze szpuli (🛒 Do listy), z magazynu poniżej albo z zaawansowanego katalogu."
+            : "Empty — add from a spool (🛒 To list), your warehouse below or the advanced filament catalog."
         }</div>
         <div class="muted-line" style="font-size:0.74rem;margin-top:2px">${stockMeta}</div>
       </div>
@@ -3052,45 +3567,76 @@ async function renderMyShoppingList() {
         <div id="pc-shop-warehouse-list" class="shopping-list-grid" style="max-height:280px;overflow-y:auto"></div>
       </div>
     </details>
-    <details class="shop-add" style="margin-top:8px"${keep.open ? " open" : ""}><summary class="muted-line" style="cursor:pointer">➕ ${pl ? "Dodaj z katalogu kolorów (wybierz ile ze szpulą i ile refill)" : "Add from the colour catalog (choose how many with spool & refill)"}</summary>
-      <div class="btn-row wrap" style="gap:6px;margin-top:8px;align-items:center">
-        <select id="shop-add-brand" class="input" style="width:auto" onchange="shopCatalogChanged('brand')">${brands.map((b) => `<option${b === keepBrand ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
-        <select id="shop-add-material" class="input" style="width:auto" onchange="shopCatalogChanged('material')"></select>
-        <input id="shop-color-filter" type="search" class="input" style="width:160px" placeholder="${pl ? "Filtruj kolor…" : "Filter color…"}" oninput="shopRenderColorGrid()" />
-        <select id="shop-add-color" class="hidden" onchange="shopColorSwatch();shopRenderColorGrid()"></select>
-        <label style="display:inline-flex;gap:5px;align-items:center;font-size:0.8rem">🧵 ${pl ? "Ze szpulą:" : "With spool:"} <input id="shop-add-spool-qty" type="number" min="0" max="99" value="1" class="input" style="width:58px" oninput="shopUpdateAddTotal()"></label>
-        <label style="display:inline-flex;gap:5px;align-items:center;font-size:0.8rem">♻️ Refill: <input id="shop-add-refill-qty" type="number" min="0" max="99" value="0" class="input" style="width:58px" oninput="shopUpdateAddTotal()"></label>
-        <span id="shop-add-total-lbl" class="slot-tag">${pl ? "Razem: 1×" : "Total: 1×"}</span>
-        <button class="btn btn-primary btn-sm" onclick="shopAddFromCatalog()">${pl ? "Dodaj" : "Add"}</button>
+    <details class="shop-add" style="margin-top:8px"${keep.open !== false ? " open" : ""}>
+      <summary class="muted-line" style="cursor:pointer;font-weight:600">🎨 ${pl ? `Katalog filamentów i palety kolorów (${totalCatColors} kolorów · ${totalCatBrands} producentów — PLA Matte, Silk, PETG, ASA, TPU…)` : `Filament Catalog & Color Palettes (${totalCatColors} colors · ${totalCatBrands} brands — PLA Matte, Silk, PETG, ASA, TPU…)`}</summary>
+      <div class="cat-browser-box">
+        <div id="shop-cat-pills" class="cat-pill-bar"></div>
+        <div class="btn-row wrap" style="gap:6px;align-items:center">
+          <select id="shop-add-brand" class="input" style="width:auto;min-width:200px" onchange="shopCatalogChanged('brand')"></select>
+          <select id="shop-add-material" class="hidden" onchange="shopCatalogChanged('material')"></select>
+          <input id="shop-color-filter" type="search" class="input" style="flex:1;min-width:190px" placeholder="${pl ? "Szukaj koloru, materiału lub producenta (np. matte green, terracotta, ivory)…" : "Search color, material or brand (e.g. matte green, terracotta, ivory)…"}" oninput="shopRenderColorGrid()" />
+          <select id="shop-add-color" class="hidden" onchange="shopColorSwatch();shopRenderColorGrid()"></select>
+        </div>
+        <div id="shop-mat-pills" class="cat-pill-bar"></div>
+        <div id="shop-cat-info-strip" class="cat-info-strip hidden"></div>
+        <div id="shop-cat-hue-bar" class="cat-hue-bar"></div>
+        <div id="shop-color-swatch-grid" class="color-swatch-grid" style="max-height:250px"></div>
+        <div class="color-picker-preview-bar">
+          <span id="shop-add-swatch" class="color-swatch-dot lg"></span>
+          <strong id="shop-add-color-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</strong>
+          <span id="shop-add-stock-pill" class="slot-tag hidden"></span>
+          <span id="shop-add-color-hex-lbl" class="muted-line" style="font-family:monospace;margin-left:auto">#000000</span>
+        </div>
+        <div class="cat-qty-bar">
+          <div class="cat-stepper">
+            <span>🧵 ${pl ? "Ze szpulą" : "With spool"}</span>
+            <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopStepAddQty('spool',-1)">−</button>
+            <input id="shop-add-spool-qty" type="number" min="0" max="99" value="1" class="input" oninput="shopUpdateAddTotal()" />
+            <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopStepAddQty('spool',1)">+</button>
+          </div>
+          <div class="cat-stepper">
+            <span>♻️ Refill</span>
+            <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopStepAddQty('refill',-1)">−</button>
+            <input id="shop-add-refill-qty" type="number" min="0" max="99" value="0" class="input" oninput="shopUpdateAddTotal()" />
+            <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopStepAddQty('refill',1)">+</button>
+          </div>
+          <select id="shop-add-weight" class="input" style="width:auto" title="${pl ? "Waga rolki" : "Roll weight"}">
+            <option value="1000" selected>1000 g (1 kg)</option>
+            <option value="500">500 g</option>
+            <option value="250">250 g</option>
+            <option value="2000">2000 g (2 kg)</option>
+          </select>
+          <input id="shop-add-note" type="text" class="input" style="flex:1;min-width:130px" placeholder="${pl ? "Notatka (opcjonalnie)…" : "Note (optional)…"}" />
+          <span id="shop-add-total-lbl" class="slot-tag">${pl ? "Razem: 1×" : "Total: 1×"}</span>
+          <button type="button" class="btn btn-primary btn-sm" onclick="shopAddFromCatalog()">➕ ${pl ? "Dodaj do zakupów" : "Add to list"}</button>
+        </div>
+        <details style="margin-top:2px">
+          <summary class="muted-line" style="cursor:pointer;font-size:0.76rem">🛠️ ${pl ? "Brak konkretnego koloru lub producenta? Dodaj własny filament" : "Missing a specific color or brand? Add a custom filament"}</summary>
+          <div class="btn-row wrap" style="gap:6px;margin-top:6px;align-items:center">
+            <input id="shop-custom-brand" type="text" class="input" style="width:140px" placeholder="${pl ? "Producent (np. Bambu Lab)" : "Brand (e.g. Bambu Lab)"}" />
+            <input id="shop-custom-mat" type="text" class="input" style="width:140px" placeholder="${pl ? "Rodzaj (np. PLA Matte)" : "Type (e.g. PLA Matte)"}" />
+            <input id="shop-custom-name" type="text" class="input" style="flex:1;min-width:130px" placeholder="${pl ? "Nazwa koloru…" : "Color name…"}" />
+            <input id="shop-custom-hex" type="color" class="input color-input" value="#00ae42" style="width:44px;min-width:44px;padding:2px" />
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.74rem"><input id="shop-custom-save" type="checkbox" checked /> ${pl ? "Zapisz w katalogu" : "Save to catalog"}</label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="shopAddCustomCatalogColor()">➕ ${pl ? "Dodaj własny" : "Add custom"}</button>
+          </div>
+        </details>
       </div>
-      <div class="color-picker-preview-bar" style="margin-top:6px">
-        <span id="shop-add-swatch" class="color-swatch-dot lg"></span>
-        <strong id="shop-add-color-label">—</strong>
-        <span id="shop-add-color-hex-lbl" class="muted-line" style="font-family:monospace;margin-left:auto">#000000</span>
-      </div>
-      <div id="shop-color-swatch-grid" class="color-swatch-grid"></div>
     </details>
     ${done.length ? `<details style="margin-top:6px"><summary class="muted-line" style="cursor:pointer">✅ ${pl ? "Kupione" : "Bought"} (${done.length})</summary><div class="shopping-list-grid">${done.map(row).join("")}</div></details>` : ""}`;
   card.classList.remove("hidden");
   if (typeof updatePcShoppingSubBadge === "function") updatePcShoppingSubBadge();
   if (keep.whQuery && $("#pc-shop-wh-search")) $("#pc-shop-wh-search").value = keep.whQuery;
   renderPcShopWarehouseRows();
-  shopCatalogChanged("brand");
-  if (keep.mat && [...$("#shop-add-material").options].some((o) => o.value === keep.mat)) {
-    $("#shop-add-material").value = keep.mat;
-    shopCatalogChanged("material");
-  }
+  shopRefreshCatalogBrowser("render");
   if (keep.filter && $("#shop-color-filter")) {
     $("#shop-color-filter").value = keep.filter;
     shopRenderColorGrid();
   }
-  if (keep.color && [...$("#shop-add-color").options].some((o) => o.value === keep.color)) {
-    $("#shop-add-color").value = keep.color;
-    shopColorSwatch();
-    shopRenderColorGrid();
-  }
-  if (keep.spoolQty !== undefined) $("#shop-add-spool-qty").value = keep.spoolQty;
-  if (keep.refillQty !== undefined) $("#shop-add-refill-qty").value = keep.refillQty;
+  if (keep.spoolQty !== undefined && $("#shop-add-spool-qty")) $("#shop-add-spool-qty").value = keep.spoolQty;
+  if (keep.refillQty !== undefined && $("#shop-add-refill-qty")) $("#shop-add-refill-qty").value = keep.refillQty;
+  if (keep.weight && $("#shop-add-weight")) $("#shop-add-weight").value = keep.weight;
+  if (keep.note && $("#shop-add-note")) $("#shop-add-note").value = keep.note;
   shopUpdateAddTotal();
 }
 
@@ -8626,38 +9172,71 @@ window.pickPcSpoolQuickSwatch = (idx) => {
   syncPcSpoolHexInputs(sw.hex);
 };
 
+window.setPcSpoolCatFilter = (kind, val) => {
+  if (!state._pcSpoolCatFilter) state._pcSpoolCatFilter = { cat: "all", brand: "Bambu Lab" };
+  state._pcSpoolCatFilter[kind] = val;
+  renderSpoolCatalogVisualPicker($("#spool-catalog-color-search")?.value || "");
+};
+
 window.renderSpoolCatalogVisualPicker = (query = "") => {
   const box = $("#spool-catalog-visual-picker");
   if (!box) return;
+  const pl = isPlLang();
   const all = state.catalogs?.colors || [];
+  if (!state._pcSpoolCatFilter) state._pcSpoolCatFilter = { cat: "all", brand: "Bambu Lab" };
+  const flt = state._pcSpoolCatFilter;
   const tokens = String(query || "").trim().toLowerCase().split(/[\s|()]+/).filter(Boolean);
+
+  const inCat = flt.cat === "all" ? all : all.filter((c) => classifyCatalogMaterial(c.material) === flt.cat);
+  const brandSet = [...new Set(inCat.map((c) => c.manufacturer))].sort((a, b) => (a === "Bambu Lab" ? -1 : b === "Bambu Lab" ? 1 : a.localeCompare(b)));
+  if (flt.brand !== "__ALL__" && !brandSet.includes(flt.brand)) flt.brand = brandSet[0] || "__ALL__";
+
   let matches;
   if (tokens.length) {
-    matches = all.filter((c) => {
-      const hay = `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase();
-      return tokens.every((tok) => hay.includes(tok));
-    }).slice(0, 60);
+    matches = all
+      .filter((c) => {
+        const hay = `${c.manufacturer} ${c.material} ${c.color_name} ${c.hex_color}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      })
+      .slice(0, 80);
   } else {
-    const bambu = all.filter((c) => c.manufacturer === "Bambu Lab").slice(0, 60);
-    matches = bambu.length ? bambu : all.slice(0, 60);
+    const base = flt.brand === "__ALL__" ? inCat : inCat.filter((c) => c.manufacturer === flt.brand);
+    matches = base.slice(0, 80);
   }
   state._pcCatalogVisualMatches = matches;
+
+  const catPills = PC_CATALOG_CATEGORIES.map(
+    (cat) => `<button type="button" class="cat-pill${flt.cat === cat.id ? " active" : ""}" style="padding:2px 7px;font-size:0.69rem" onclick="setPcSpoolCatFilter('cat','${cat.id}')">${cat.icon} ${esc(pl ? cat.pl : cat.en)}</button>`,
+  ).join("");
+  const brandOpts =
+    `<option value="__ALL__"${flt.brand === "__ALL__" ? " selected" : ""}>🌐 ${pl ? "Wszyscy" : "All brands"}</option>` +
+    brandSet.map((b) => `<option value="${esc(b)}"${b === flt.brand ? " selected" : ""}>${esc(b)}</option>`).join("");
+  const headerBar = `<div style="grid-column:1/-1;display:flex;flex-direction:column;gap:5px;padding-bottom:5px;border-bottom:1px solid var(--border);margin-bottom:2px">
+    <div class="cat-pill-bar">${catPills}</div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <select class="input" style="width:auto;padding:3px 7px;font-size:0.74rem" onchange="setPcSpoolCatFilter('brand',this.value)">${brandOpts}</select>
+      <span class="muted-line" style="font-size:0.7rem">${matches.length} ${pl ? "kolorów" : "colors"}</span>
+    </div>
+  </div>`;
+
   if (!matches.length) {
-    box.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:6px">${isPlLang() ? "Brak pasujących kolorów w katalogu" : "No matching catalog colors"}</div>`;
+    box.innerHTML = `${headerBar}<div class="muted-line" style="grid-column:1/-1;padding:6px">${pl ? "Brak pasujących kolorów w katalogu" : "No matching catalog colors"}</div>`;
     return;
   }
-  box.innerHTML = matches
-    .map((c, idx) => {
-      const hex = c.hex_color || "#888888";
-      return `<button type="button" class="catalog-visual-item" onclick="pickSpoolCatalogVisualColor(${idx})" title="${esc(c.manufacturer)} ${esc(c.material)} — ${esc(c.color_name)} (${esc(hex)})">
+  box.innerHTML =
+    headerBar +
+    matches
+      .map((c, idx) => {
+        const hex = c.hex_color || "#888888";
+        return `<button type="button" class="catalog-visual-item" onclick="pickSpoolCatalogVisualColor(${idx})" title="${esc(c.manufacturer)} ${esc(c.material)} — ${esc(c.color_name)} (${esc(hex)})">
         <span class="color-swatch-dot${colorDotRingClass(hex)}" style="background:${esc(hex)}"></span>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.color_name)}</div>
           <div class="catalog-visual-meta">${esc(c.manufacturer)} · ${esc(c.material)} · ${esc(hex.toUpperCase())}</div>
         </div>
       </button>`;
-    })
-    .join("");
+      })
+      .join("");
 };
 
 window.toggleSpoolCatalogVisualPicker = (forceOpen) => {
@@ -8672,7 +9251,8 @@ window.pickSpoolCatalogVisualColor = (idx) => {
   const c = (state._pcCatalogVisualMatches || [])[idx];
   if (!c) return;
   if ($("#spool-brand")) $("#spool-brand").value = c.manufacturer || "Bambu Lab";
-  setSpoolMaterialSafe(c.material || "PLA");
+  const parsed = parseCatalogMaterialLine(c.material || "PLA");
+  setSpoolMaterialSafe(parsed.material, parsed.subtype);
   if ($("#spool-color-name")) $("#spool-color-name").value = c.color_name || "";
   syncPcSpoolHexInputs(c.hex_color || "#00ae42");
   if ($("#spool-catalog-color-search")) $("#spool-catalog-color-search").value = `${c.manufacturer} | ${c.material} | ${c.color_name} (${c.hex_color})`;
@@ -11597,7 +12177,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.39";
+    const curVer = info?.current_version || "8.3.40";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

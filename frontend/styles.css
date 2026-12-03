@@ -3675,6 +3675,188 @@ body.gamification-off [data-lane-id="xp_quests"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cat-browser-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cat-pill-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.cat-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.cat-pill.active {
+  border-color: var(--accent);
+  background: rgba(0, 174, 66, 0.2);
+  color: #bbf7d0;
+}
+.cat-pill-cnt {
+  font-size: 0.67rem;
+  opacity: 0.8;
+  font-weight: 700;
+}
+.cat-info-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: rgba(56, 189, 248, 0.08);
+  font-size: 0.74rem;
+  color: var(--text);
+}
+.cat-info-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid var(--border);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+.cat-info-tag.ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+.cat-info-tag.warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.cat-hue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.cat-hue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cat-hue-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.cat-hue-pill.active {
+  border-color: var(--accent);
+  background: rgba(0, 174, 66, 0.2);
+  color: #bbf7d0;
+}
+.cat-hue-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  flex-shrink: 0;
+}
+.color-swatch-dot.finish-silk {
+  box-shadow: inset -3px -3px 5px rgba(0, 0, 0, 0.32), inset 3px 3px 5px rgba(255, 255, 255, 0.55);
+}
+.color-swatch-dot.finish-special {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35), 0 0 4px rgba(250, 204, 21, 0.28);
+}
+.color-swatch-chip-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.color-swatch-chip-sub {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.color-swatch-badges {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+  align-items: center;
+}
+.swatch-mini-badge {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.swatch-mini-badge.stock {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.swatch-mini-badge.low {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.swatch-mini-badge.cart {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.cat-qty-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.cat-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 0.78rem;
+}
+.cat-stepper input[type="number"] {
+  width: 46px;
+  text-align: center;
+  padding: 2px 4px;
+  font-weight: 700;
+}
 
 /* Bambu Studio / OrcaSlicer Cheat Sheets */
 .cs-pills {

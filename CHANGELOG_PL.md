@@ -4,6 +4,19 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.40] - 2026-12-02
+
+### Dodano
+- **Zaawansowany Katalog Filamentów z paletami pod rodzaj i producenta (580+ kolorów · 15 marek · 100% lokalnie offline na PC i Android)** (`backend/filament_catalog.py`, `backend/db.py`, `backend/main.py`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`):
+  - Rozbudowano wbudowany katalog ze 130 do **580 oficjalnych kolorów od 15 producentów** (Bambu Lab, Polymaker, Sunlu, eSUN, Elegoo, Rosa3D, Spectrum Filaments, Prusament, Overture, Fiberlogy, Devil Design, Creality, Eryone, Anycubic, 3DJake) i **86 linii materiałowych** — w tym dedykowane palety **PLA Matte / Matt / PolyTerra PLA Matte / ePLA-Matte** dla każdego producenta oraz pełne 20 linii Bambu Lab (`PLA Matte`, `PLA Basic`, `PLA Silk`, `PLA Metal`, `PLA Marble`, `PLA Sparkle`, `PLA Galaxy`, `PLA Glow`, `PLA Wood`, `PLA-CF`, `PETG HF`, `PETG Basic`, `PETG Translucent`, `PETG-CF`, `ABS`, `ASA`, `TPU 95A HF`, `PAHT-CF`, `PC`, `Support for PLA`).
+  - Przebudowano przeglądarkę katalogu zakupów na PC i Androidzie: **pigułki kategorii materiału** (`Wszystkie`, `✨ PLA Matte`, `PLA / PLA+`, `PLA Silk`, `PLA Specjalny`, `PETG`, `ABS / ASA`, `TPU`, `Techniczne`), wybór **Wszyscy producenci / konkretna marka**, klikalne **chipy linii materiałowych**, **filtr rodzin odcieni** (Czerń/Biel, Czerwień, Pomarańcz/Żółty, Zieleń, Niebieski, Fiolet, Ziemia), **żywe plakietki stanu magazynu (`📦` / `⚠️`) i koszyka (`🛒`)** na każdym kolorze, **pasek parametrów materiału i dostępności Refill** (temperatury, AMS, tara, wolne puste szpule z archiwum), wybór wagi rolki (`250g/500g/1000g/2000g`), przyciski `−`/`+` oraz **kreator własnych kolorów** (`POST /api/catalogs/colors` + zapis lokalny na telefonie).
+  - Ulepszono katalog kolorów w Edytorze Szpul na PC i Androidzie (filtry kategorii/marki + poprawne dzielenie nazw linii na materiał i wariant).
+
+### Poprawiono
+- **Aktualizacja katalogu w istniejących bazach danych i parser linii materiałowych** (`backend/db.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - `init_db()` dogrywa teraz brakujące wbudowane kolory także do starszych, niepustych baz PC jednym szybkim przebiegiem (bez duplikatów i bez ruszania własnych wpisów użytkownika — rozwiązuje problem brakującego `PLA Matte` po aktualizacji).
+  - Zastąpiono naiwne dzielenie nazwy po spacji parserem `parseCatalogMaterialLine()` / `mobParseCatalogMaterialLine()`, dzięki czemu np. `PolyTerra PLA Matte` czy `Easy PET-G` zapisują poprawny materiał bazowy (`PLA` / `PETG`) i czysty wariant.
+
 ## [8.3.39] - 2026-12-02
 
 ### Dodano

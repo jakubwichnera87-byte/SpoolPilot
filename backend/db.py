@@ -620,55 +620,11 @@ DEFAULT_SETTINGS: dict[str, str] = {
 }
 
 
-DEFAULT_COLOR_CATALOG: list[tuple[str, str, str, str]] = [
-    ("Bambu Lab", "PLA Basic", "Bambu Green", "#00AE42"),
-    ("Bambu Lab", "PLA Basic", "Black", "#000000"),
-    ("Bambu Lab", "PLA Basic", "Jade White", "#FFFFFF"),
-    ("Bambu Lab", "PLA Basic", "Gold", "#E4BD68"),
-    ("Bambu Lab", "PLA Basic", "Silver", "#A6A9AA"),
-    ("Bambu Lab", "PLA Basic", "Orange", "#FF6A13"),
-    ("Bambu Lab", "PLA Basic", "Sunflower Yellow", "#FEC600"),
-    ("Bambu Lab", "PLA Basic", "Cobalt Blue", "#0056B8"),
-    ("Bambu Lab", "PLA Basic", "Cyan", "#0086D6"),
-    ("Bambu Lab", "PLA Basic", "Magenta", "#EC008C"),
-    ("Bambu Lab", "PLA Matte", "Charcoal", "#1E293B"),
-    ("Bambu Lab", "PLA Matte", "Ivory White", "#F8FAFC"),
-    ("Bambu Lab", "PLA Matte", "Ash Gray", "#9B9EA0"),
-    ("Bambu Lab", "PLA Matte", "Scarlet Red", "#DE4343"),
-    ("Bambu Lab", "PLA Matte", "Ice Blue", "#A3D8E1"),
-    ("Bambu Lab", "PLA Matte", "Sakura Pink", "#E8AFCF"),
-    ("Bambu Lab", "PLA Matte", "Latte Brown", "#AE835B"),
-    ("Bambu Lab", "PLA Matte", "Lemon Yellow", "#F7D959"),
-    ("Bambu Lab", "PLA Matte", "Marine Blue", "#0078BF"),
-    ("Bambu Lab", "PLA Matte", "Dark Green", "#2D5A27"),
-    ("Bambu Lab", "PLA Silk", "Gold", "#D97706"),
-    ("Bambu Lab", "PLA Silk", "Copper", "#B45309"),
-    ("Bambu Lab", "PLA Silk", "Silver", "#CBD5E1"),
-    ("Bambu Lab", "PETG HF", "Black", "#111827"),
-    ("Bambu Lab", "PETG HF", "White", "#F1F5F9"),
-    ("Bambu Lab", "PETG HF", "Gray", "#64748B"),
-    ("Bambu Lab", "PETG HF", "Blue", "#0056B8"),
-    ("Bambu Lab", "PETG HF", "Red", "#DC2626"),
-    ("Bambu Lab", "PETG HF", "Green", "#00AE42"),
-    ("Bambu Lab", "ASA", "Black", "#18181B"),
-    ("Bambu Lab", "ASA", "Gray", "#71717A"),
-    ("Bambu Lab", "TPU 95A HF", "Black", "#0F172A"),
-    ("Bambu Lab", "TPU 95A HF", "Yellow", "#EAB308"),
-    ("Polymaker", "PolyTerra PLA", "Charcoal Black", "#1F2937"),
-    ("Polymaker", "PolyTerra PLA", "Cotton White", "#F9FAFB"),
-    ("Polymaker", "PolyLite PETG", "Teal", "#14B8A6"),
-    ("Polymaker", "PolyLite ASA", "Galaxy Gray", "#6B7280"),
-    ("Fiberlogy", "Easy PLA", "Graphite", "#334155"),
-    ("Fiberlogy", "Easy PET-G", "Orange", "#F97316"),
-    ("Devil Design", "PLA", "Bright Green", "#22C55E"),
-    ("Devil Design", "PETG", "Ruby Red", "#B91C1C"),
-    ("Prusament", "PLA", "Prusa Orange", "#FA6831"),
-    ("Prusament", "PETG", "Galaxy Black", "#1E1E24"),
-    ("Sunlu", "PLA+", "Black", "#090D16"),
-    ("Sunlu", "PETG", "Pure White", "#FFFFFF"),
-    ("eSUN", "PLA+", "Cold White", "#F8FAFC"),
-    ("eSUN", "ABS+", "Fire Engine Red", "#EF4444"),
-]
+from backend.filament_catalog import (  # noqa: E402
+    CATALOG_ADDITIONS,
+    DEFAULT_COLOR_CATALOG,
+    get_full_builtin_color_catalog,
+)
 
 DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
     ("Bambu Lab — Reusable ABS Spool (High-Temp / Standard)", 250.0),
@@ -683,103 +639,8 @@ DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
     ("Eryone / Elegoo — Cardboard Spool 1 kg", 150.0),
     ("Creality Hyper PLA — Plastic Spool 1 kg", 185.0),
     ("Overture — Cardboard Spool 1 kg", 145.0),
-]
-
-
-# Official Bambu Lab filament lines & colors added after the initial seed; init_db() inserts any missing rows
-# cleanly into existing databases without duplicating user entries.
-CATALOG_ADDITIONS: list[tuple[str, str, str, str]] = [
-    # Bambu Lab PLA Basic (full core palette)
-    ("Bambu Lab", "PLA Basic", "Red", "#C12E1F"),
-    ("Bambu Lab", "PLA Basic", "Light Gray", "#D1D3D5"),
-    ("Bambu Lab", "PLA Basic", "Gray", "#8E9089"),
-    ("Bambu Lab", "PLA Basic", "Dark Gray", "#545454"),
-    ("Bambu Lab", "PLA Basic", "Blue", "#0A2CA5"),
-    ("Bambu Lab", "PLA Basic", "Blue Gray", "#5B6579"),
-    ("Bambu Lab", "PLA Basic", "Indigo Purple", "#482960"),
-    ("Bambu Lab", "PLA Basic", "Purple", "#5E43B7"),
-    ("Bambu Lab", "PLA Basic", "Pink", "#F55A74"),
-    ("Bambu Lab", "PLA Basic", "Hot Pink", "#F5547C"),
-    ("Bambu Lab", "PLA Basic", "Beige", "#F7E6DE"),
-    ("Bambu Lab", "PLA Basic", "Brown", "#9D432C"),
-    ("Bambu Lab", "PLA Basic", "Cocoa Brown", "#6F5034"),
-    ("Bambu Lab", "PLA Basic", "Bronze", "#847D48"),
-    ("Bambu Lab", "PLA Basic", "Maroon Red", "#9D2235"),
-    ("Bambu Lab", "PLA Basic", "Mistletoe Green", "#3F8E43"),
-    ("Bambu Lab", "PLA Basic", "Bright Green", "#BECF00"),
-    ("Bambu Lab", "PLA Basic", "Turquoise", "#00B1B7"),
-    ("Bambu Lab", "PLA Basic", "Yellow", "#F4EE2A"),
-    ("Bambu Lab", "PLA Basic", "Pumpkin Orange", "#FF9016"),
-    # Bambu Lab PLA Matte (full core palette)
-    ("Bambu Lab", "PLA Matte", "Nardo Gray", "#757575"),
-    ("Bambu Lab", "PLA Matte", "Bone White", "#CBC6B8"),
-    ("Bambu Lab", "PLA Matte", "Desert Tan", "#E8DBB7"),
-    ("Bambu Lab", "PLA Matte", "Lilac Purple", "#AE96D4"),
-    ("Bambu Lab", "PLA Matte", "Terracotta", "#B15533"),
-    ("Bambu Lab", "PLA Matte", "Grass Green", "#61C680"),
-    ("Bambu Lab", "PLA Matte", "Plum", "#950051"),
-    ("Bambu Lab", "PLA Matte", "Mandarin Orange", "#F99963"),
-    ("Bambu Lab", "PLA Matte", "Dark Blue", "#042F56"),
-    ("Bambu Lab", "PLA Matte", "Dark Red", "#BB3D43"),
-    ("Bambu Lab", "PLA Matte", "Dark Brown", "#7D6556"),
-    ("Bambu Lab", "PLA Matte", "Caramel", "#AE835B"),
-    # Bambu Lab PLA Silk
-    ("Bambu Lab", "PLA Silk", "White", "#F4F5F6"),
-    ("Bambu Lab", "PLA Silk", "Blue", "#008BDA"),
-    ("Bambu Lab", "PLA Silk", "Candy Red", "#D02727"),
-    ("Bambu Lab", "PLA Silk", "Candy Green", "#018814"),
-    ("Bambu Lab", "PLA Silk", "Purple", "#8671CB"),
-    ("Bambu Lab", "PLA Silk", "Pink", "#F3A1B8"),
-    ("Bambu Lab", "PLA Silk", "Rose Gold", "#BA9594"),
-    # Bambu Lab PETG HF
-    ("Bambu Lab", "PETG HF", "Yellow", "#FFD00B"),
-    ("Bambu Lab", "PETG HF", "Orange", "#F75403"),
-    ("Bambu Lab", "PETG HF", "Lake Blue", "#1F79E5"),
-    ("Bambu Lab", "PETG HF", "Cream", "#F9DFB9"),
-    ("Bambu Lab", "PETG HF", "Dark Gray", "#515151"),
-    ("Bambu Lab", "PETG HF", "Forest Green", "#39541A"),
-    ("Bambu Lab", "PETG HF", "Lime Green", "#6EE53C"),
-    ("Bambu Lab", "PETG HF", "Peanut Brown", "#875718"),
-    # Bambu Lab PETG Basic
-    ("Bambu Lab", "PETG Basic", "Black", "#000000"),
-    ("Bambu Lab", "PETG Basic", "White", "#FFFFFF"),
-    ("Bambu Lab", "PETG Basic", "Gray", "#8E9089"),
-    ("Bambu Lab", "PETG Basic", "Red", "#C12E1F"),
-    ("Bambu Lab", "PETG Basic", "Orange", "#F75403"),
-    ("Bambu Lab", "PETG Basic", "Yellow", "#F4D53F"),
-    ("Bambu Lab", "PETG Basic", "Green", "#00AE42"),
-    ("Bambu Lab", "PETG Basic", "Blue", "#0A2CA5"),
-    ("Bambu Lab", "PETG Basic", "Reflex Blue", "#1F2A8C"),
-    ("Bambu Lab", "PETG Basic", "Navy Blue", "#0C2340"),
-    ("Bambu Lab", "PETG Basic", "Misty Blue", "#8AA8C8"),
-    ("Bambu Lab", "PETG Basic", "Dark Brown", "#4D3324"),
-    # Bambu Lab PETG Translucent
-    ("Bambu Lab", "PETG Translucent", "Clear", "#F2F4F7"),
-    ("Bambu Lab", "PETG Translucent", "Gray", "#8E8E8E"),
-    ("Bambu Lab", "PETG Translucent", "Teal", "#77EDD7"),
-    ("Bambu Lab", "PETG Translucent", "Light Blue", "#61B0FF"),
-    ("Bambu Lab", "PETG Translucent", "Orange", "#FF911A"),
-    ("Bambu Lab", "PETG Translucent", "Olive", "#748C45"),
-    ("Bambu Lab", "PETG Translucent", "Brown", "#C9A381"),
-    ("Bambu Lab", "PETG Translucent", "Purple", "#D6ABFF"),
-    # Bambu Lab ABS & ASA
-    ("Bambu Lab", "ABS", "Black", "#000000"),
-    ("Bambu Lab", "ABS", "White", "#FFFFFF"),
-    ("Bambu Lab", "ABS", "Silver", "#87909A"),
-    ("Bambu Lab", "ABS", "Red", "#D32941"),
-    ("Bambu Lab", "ABS", "Blue", "#0A2CA5"),
-    ("Bambu Lab", "ABS", "Orange", "#FF6A13"),
-    ("Bambu Lab", "ABS", "Bambu Green", "#00AE42"),
-    ("Bambu Lab", "ABS", "Tangerine Yellow", "#FFC72C"),
-    ("Bambu Lab", "ASA", "White", "#FFFFFF"),
-    ("Bambu Lab", "ASA", "Blue", "#2140B4"),
-    ("Bambu Lab", "ASA", "Red", "#E02928"),
-    ("Bambu Lab", "ASA", "Green", "#00A6A0"),
-    # Bambu Lab TPU 95A HF
-    ("Bambu Lab", "TPU 95A HF", "White", "#FFFFFF"),
-    ("Bambu Lab", "TPU 95A HF", "Gray", "#939393"),
-    ("Bambu Lab", "TPU 95A HF", "Red", "#EC0000"),
-    ("Bambu Lab", "TPU 95A HF", "Blue", "#5EA9FD"),
+    ("Anycubic — Plastic Spool 1 kg", 170.0),
+    ("3DJake — Plastic Spool 1 kg", 190.0),
 ]
 
 
@@ -822,24 +683,26 @@ async def init_db() -> None:
                 (k, v),
             )
 
-        # Seed built-in color & tare catalogs for clean GitHub installs (zero external DB needed)
-        cur_cc = await conn.execute("SELECT COUNT(*) AS cnt FROM color_catalog")
-        if int((await cur_cc.fetchone())["cnt"] or 0) == 0:
+        # Seed & upgrade built-in multi-brand color catalog cleanly in a single pass (zero duplicates, preserves user colors)
+        cur_cc = await conn.execute("SELECT manufacturer, material, color_name FROM color_catalog")
+        existing_cc = {
+            (
+                str(r["manufacturer"] or "").strip().lower(),
+                str(r["material"] or "").strip().lower(),
+                str(r["color_name"] or "").strip().lower(),
+            )
+            for r in await cur_cc.fetchall()
+        }
+        missing_cc = [
+            row
+            for row in get_full_builtin_color_catalog()
+            if (row[0].strip().lower(), row[1].strip().lower(), row[2].strip().lower()) not in existing_cc
+        ]
+        if missing_cc:
             await conn.executemany(
                 "INSERT INTO color_catalog (manufacturer, material, color_name, hex_color) VALUES (?, ?, ?, ?)",
-                DEFAULT_COLOR_CATALOG,
+                missing_cc,
             )
-
-        # Lines added after the first release of the catalog: insert only what an existing install is missing
-        for mfr, mat, cname, hx in CATALOG_ADDITIONS:
-            cur_ex = await conn.execute(
-                "SELECT 1 FROM color_catalog WHERE manufacturer = ? AND material = ? AND color_name = ?", (mfr, mat, cname)
-            )
-            if await cur_ex.fetchone() is None:
-                await conn.execute(
-                    "INSERT INTO color_catalog (manufacturer, material, color_name, hex_color) VALUES (?, ?, ?, ?)",
-                    (mfr, mat, cname, hx),
-                )
 
         cur_sc = await conn.execute("SELECT COUNT(*) AS cnt FROM spool_catalog")
         if int((await cur_sc.fetchone())["cnt"] or 0) == 0:
