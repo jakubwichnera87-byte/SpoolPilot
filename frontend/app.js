@@ -4398,6 +4398,7 @@ function renderSpoolsInventory(allSpools) {
           <div class="btn-row spool-card-footer">
             <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
+            <button class="btn btn-secondary btn-sm" onclick="openSpoolLogsModal(${sp.id})" title="${pl ? "Historia użycia tego filamentu" : "Usage history for this filament"}">📊 ${pl ? "Historia" : "History"}</button>
             <details class="ui-menu-pop card-more-menu" style="margin-left:auto">
               <summary class="btn btn-ghost btn-sm" title="${pl ? "Więcej akcji" : "More actions"}">⋯</summary>
               <div class="ui-menu-panel">
@@ -10411,12 +10412,231 @@ window.openEditSpoolModal = async (spoolId) => {
   openModal("modal-spool");
 };
 
+window.setSpoolLogsFilter = (flt) => {
+  state._spoolLogsFilter = flt || "all";
+  renderSpoolLogsModalView();
+};
+
+window.jumpToPrintFromSpoolLog = (title) => {
+  closeModal("modal-logs");
+  if (typeof switchTab === "function") switchTab("prints");
+  const inp = $("#prints-search");
+  if (inp) {
+    inp.value = String(title || "");
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+};
+
+window.exportSpoolLogsCsv = () => {
+  const ctx = state._spoolLogsCtx;
+  if (!ctx || !Array.isArray(ctx.logs)) return;
+  const delim = String(state.dashboard?.settings?.csv_delimiter || ";");
+  const escCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const headers = ["Date", "Print Title", "Status", "Grams Used", "Cost", "Duration (s)", "Printer", "Source"];
+  const rows = ctx.logs.map((l) => [
+    l.event_time || l.created_at || "",
+    l.print_title || "",
+    l.print_status || l.status || "completed",
+    Number(l.grams_used || 0).toFixed(2),
+    Number(l.cost_pln || 0).toFixed(2),
+    l.duration_seconds != null ? Math.round(Number(l.duration_seconds)) : "",
+    l.printer_name || "",
+    l.source || "lan",
+  ]);
+  const csv = "\uFEFF" + [headers, ...rows].map((r) => r.map(escCsv).join(delim)).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `spool_${ctx.spoolId}_usage_history.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+};
+
+function renderSpoolLogsModalView() {
+  const body = $("#logs-modal-body");
+  const ctx = state._spoolLogsCtx;
+  if (!body || !ctx) return;
+  const pl = isPlLang();
+  const sp = ctx.spool;
+  const logs = Array.isArray(ctx.logs) ? ctx.logs : [];
+  const flt = state._spoolLogsFilter || "all";
+  const prevQ = $("#spool-logs-search")?.value ?? state._spoolLogsSearch ?? "";
+  state._spoolLogsSearch = prevQ;
+  const q = String(prevQ).trim().toLowerCase();
+
+  const normStatus = (l) => String(l.print_status || l.status || "completed").toLowerCase();
+  const isFail = (st) => st === "failed" || st === "cancelled" || st === "canceled" || st === "error";
+  const isManualSrc = (l) => {
+    const s = String(l.source || "").toLowerCase();
+    return s === "correction" || s === "quick_deduct" || s === "manual" || s === "weigh";
+  };
+
+  let totalG = 0;
+  let totalCost = 0;
+  let totalSec = 0;
+  let okCnt = 0;
+  let failCnt = 0;
+  logs.forEach((l) => {
+    totalG += Number(l.grams_used || 0);
+    totalCost += Number(l.cost_pln || 0);
+    totalSec += Math.max(0, Number(l.duration_seconds || 0));
+    if (isFail(normStatus(l))) failCnt++;
+    else okCnt++;
+  });
+  const avgG = logs.length ? totalG / logs.length : 0;
+  const labelW = Math.max(1, Number(sp?.label_weight || 1000));
+  const remG = sp ? Math.max(0, Number(sp.remaining_g ?? (labelW - Number(sp.weight_used || 0)))) : null;
+  const pctUsed = Math.min(100, (totalG / labelW) * 100);
+  const fmtDurShort = (sec) => {
+    const s = Math.max(0, Math.round(Number(sec || 0)));
+    if (!s) return "";
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${Math.max(1, m)}m`;
+  };
+  const srcLabel = (src) => {
+    const s = String(src || "lan").toLowerCase();
+    if (s === "cloud") return "☁️ Cloud";
+    if (s === "correction") return pl ? "✏️ Korekta" : "✏️ Correction";
+    if (s === "quick_deduct") return pl ? "⚡ Szybkie odliczenie" : "⚡ Quick deduct";
+    if (s === "import") return "📥 Import";
+    if (s === "legacy") return pl ? "📜 Archiwum" : "📜 Legacy";
+    return "📡 LAN";
+  };
+
+  const filtered = logs.filter((l) => {
+    const st = normStatus(l);
+    if (flt === "ok" && isFail(st)) return false;
+    if (flt === "fail" && !isFail(st)) return false;
+    if (flt === "manual" && !isManualSrc(l)) return false;
+    if (q) {
+      const hay = `${l.print_title || ""} ${l.printer_name || ""} ${l.source || ""} ${st}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const spHeadHtml = sp
+    ? `<div class="spool-usage-head">
+        <div class="spool-swatch-lg${isDarkHexColor(sp.hex) ? " dark-spool-ring" : ""}" style="background:${esc(sp.hex || "#00ae42")}"></div>
+        <div style="flex:1;min-width:0">
+          <strong style="font-size:0.95rem">#${Number(sp.id)} ${esc(sp.brand || "")} • ${esc(sp.material || "")} ${esc(sp.subtype || "")}</strong>
+          <div class="muted-line" style="font-size:0.78rem">${esc(sp.color_name || sp.hex || "")} • ${pl ? "Pozostało" : "Remaining"}: <strong>${remG.toFixed(1)} g</strong> / ${labelW.toFixed(0)} g</div>
+        </div>
+        ${logs.length ? `<button type="button" class="btn btn-secondary btn-sm" onclick="exportSpoolLogsCsv()">⬇️ CSV</button>` : ""}
+      </div>`
+    : "";
+
+  const kpisHtml = `
+    <div class="spool-usage-kpis">
+      <div class="spool-usage-kpi">
+        <div class="spool-usage-kpi-lbl">${pl ? "Zarejestrowane zużycie" : "Logged usage"}</div>
+        <div class="spool-usage-kpi-val">${totalG.toFixed(1)} g</div>
+        <div class="spool-usage-kpi-sub">${pctUsed.toFixed(0)}% ${pl ? "rolki" : "of roll"}</div>
+      </div>
+      <div class="spool-usage-kpi">
+        <div class="spool-usage-kpi-lbl">${pl ? "Wydruki / wpisy" : "Prints / entries"}</div>
+        <div class="spool-usage-kpi-val">${logs.length}</div>
+        <div class="spool-usage-kpi-sub">✅ ${okCnt}${failCnt ? ` · ❌ ${failCnt}` : ""}</div>
+      </div>
+      <div class="spool-usage-kpi">
+        <div class="spool-usage-kpi-lbl">${pl ? "Koszt zużycia" : "Usage cost"}</div>
+        <div class="spool-usage-kpi-val">${fmtPln(totalCost)}</div>
+        <div class="spool-usage-kpi-sub">${pl ? "Łącznie" : "Total"}</div>
+      </div>
+      <div class="spool-usage-kpi">
+        <div class="spool-usage-kpi-lbl">${pl ? "Średnio / czas druku" : "Avg / print time"}</div>
+        <div class="spool-usage-kpi-val">${avgG.toFixed(1)} g</div>
+        <div class="spool-usage-kpi-sub">${totalSec > 0 ? `⏱ ${fmtDurShort(totalSec)}` : (pl ? "na wpis" : "per entry")}</div>
+      </div>
+    </div>`;
+
+  const toolbarHtml = logs.length
+    ? `<div class="spool-usage-toolbar">
+        <div class="btn-row wrap" style="gap:5px">
+          <button type="button" class="cat-pill${flt === "all" ? " active" : ""}" onclick="setSpoolLogsFilter('all')">${pl ? "Wszystkie" : "All"} <span class="cat-pill-cnt">${logs.length}</span></button>
+          <button type="button" class="cat-pill${flt === "ok" ? " active" : ""}" onclick="setSpoolLogsFilter('ok')">✅ ${pl ? "Udane" : "Completed"} <span class="cat-pill-cnt">${okCnt}</span></button>
+          ${failCnt > 0 ? `<button type="button" class="cat-pill${flt === "fail" ? " active" : ""}" onclick="setSpoolLogsFilter('fail')">❌ ${pl ? "Nieudane" : "Failed"} <span class="cat-pill-cnt">${failCnt}</span></button>` : ""}
+          <button type="button" class="cat-pill${flt === "manual" ? " active" : ""}" onclick="setSpoolLogsFilter('manual')">✏️ ${pl ? "Korekty" : "Manual"}</button>
+        </div>
+        <input id="spool-logs-search" type="search" class="input" style="max-width:230px;min-width:150px" value="${esc(prevQ)}" placeholder="${pl ? "Szukaj wydruku lub drukarki…" : "Search print or printer…"}" oninput="state._spoolLogsSearch=this.value;renderSpoolLogsModalView()" />
+      </div>`
+    : "";
+
+  const rowsHtml = filtered.length
+    ? `<div class="spool-usage-list">${filtered
+        .map((l) => {
+          const st = normStatus(l);
+          const failed = isFail(st);
+          const ico = failed ? "❌" : "✅";
+          const gVal = Number(l.grams_used || 0);
+          const gSign = gVal >= 0 ? `-${gVal.toFixed(1)} g` : `+${Math.abs(gVal).toFixed(1)} g`;
+          const durTxt = fmtDurShort(l.duration_seconds);
+          const thumbHtml = l.thumbnail_url
+            ? `<img src="${esc(l.thumbnail_url)}" class="spool-usage-thumb" alt="" onerror="this.style.display='none'" />`
+            : `<div class="spool-usage-ico">${ico}</div>`;
+          const jumpBtn = l.print_id
+            ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${pl ? "Pokaż w zakładce Wydruki" : "Find in Prints tab"}" onclick="jumpToPrintFromSpoolLog(${JSON.stringify(String(l.print_title || "")).replace(/"/g, "&quot;")})">🔎</button>`
+            : "";
+          return `<div class="spool-usage-row">
+            ${thumbHtml}
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:6px">
+                <strong style="font-size:0.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.print_title || (pl ? "Wydruk 3D" : "3D Print"))}</strong>
+                ${jumpBtn}
+              </div>
+              <div class="spool-usage-meta">
+                <span>${ico} ${fmtDate(l.event_time || l.created_at)}</span>
+                ${durTxt ? `<span>• ⏱ ${esc(durTxt)}</span>` : ""}
+                ${l.printer_name ? `<span>• 🖨️ ${esc(l.printer_name)}</span>` : ""}
+                <span class="slot-tag" style="font-size:0.66rem;padding:1px 6px">${esc(srcLabel(l.source))}</span>
+              </div>
+            </div>
+            <div class="spool-usage-amt">
+              <strong style="font-size:0.9rem;color:${failed ? "#fca5a5" : "#4ade80"}">${esc(gSign)}</strong>
+              ${Number(l.cost_pln || 0) > 0 ? `<div class="muted-line" style="font-size:0.72rem">${fmtPln(l.cost_pln)}</div>` : ""}
+            </div>
+          </div>`;
+        })
+        .join("")}</div>`
+    : `<p class="muted-line" style="padding:14px 4px">${
+        logs.length
+          ? pl ? "Brak wpisów pasujących do filtra." : "No usage entries match your filter."
+          : pl ? "Brak jeszcze zarejestrowanych wydruków z użyciem tej szpuli. Historia uzupełnia się automatycznie po każdym wydruku." : "No usage entries recorded for this spool yet. History fills automatically after every print."
+      }</p>`;
+
+  const focusWasSearch = document.activeElement && document.activeElement.id === "spool-logs-search";
+  const caretPos = focusWasSearch ? document.activeElement.selectionStart : null;
+  body.innerHTML = spHeadHtml + kpisHtml + toolbarHtml + rowsHtml;
+  if (focusWasSearch && $("#spool-logs-search")) {
+    const inp = $("#spool-logs-search");
+    inp.focus();
+    if (caretPos !== null) inp.setSelectionRange(caretPos, caretPos);
+  }
+}
+
 window.openSpoolLogsModal = async (spoolId) => {
+  const pl = isPlLang();
+  const sp =
+    (state._lastSpools || []).find((s) => Number(s.id) === Number(spoolId)) ||
+    (state.dashboard?.spools || []).find((s) => Number(s.id) === Number(spoolId)) ||
+    (state._archivedCache || []).find((s) => Number(s.id) === Number(spoolId)) ||
+    null;
+  const titleEl = $("#logs-modal-title");
+  if (titleEl) {
+    titleEl.textContent = pl ? "📊 Historia użycia filamentu" : "📊 Filament Usage History";
+  }
+  state._spoolLogsFilter = "all";
+  state._spoolLogsSearch = "";
   openModal("modal-logs");
-  const logs = await api(`/api/spools/${spoolId}/logs`);
-  $("#logs-modal-body").innerHTML = logs.length
-    ? logs.map((l) => `<div class="log-item"><div><strong>${esc(l.print_title)}</strong><div class="muted-line">${fmtDate(l.created_at)}</div></div><strong>-${Number(l.grams_used).toFixed(2)} g</strong></div>`).join("")
-    : `<p class="muted-line">${isPlLang() ? "Brak wpisów." : "No usage entries yet."}</p>`;
+  $("#logs-modal-body").innerHTML = `<p class="muted-line" style="padding:12px 4px">${pl ? "Ładowanie historii użycia…" : "Loading usage history…"}</p>`;
+  try {
+    const logs = await api(`/api/spools/${Number(spoolId)}/logs`);
+    state._spoolLogsCtx = { spoolId: Number(spoolId), spool: sp, logs: Array.isArray(logs) ? logs : [] };
+    renderSpoolLogsModalView();
+  } catch (err) {
+    $("#logs-modal-body").innerHTML = `<p class="muted-line" style="color:#fca5a5">⚠️ ${esc(err?.message || "Failed to load usage history")}</p>`;
+  }
 };
 
 window.archiveSpool = async (spoolId) => {
@@ -11107,6 +11327,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (dryAllOpt) dryAllOpt.textContent = plNow ? "Wszystkie szpule" : "All spools";
     if (state.shopping) {
       renderMyShoppingList();
+    }
+    const logsModalEl = $("#modal-logs");
+    if (logsModalEl && !logsModalEl.classList.contains("hidden") && state._spoolLogsCtx) {
+      if ($("#logs-modal-title")) $("#logs-modal-title").textContent = plNow ? "📊 Historia użycia filamentu" : "📊 Filament Usage History";
+      renderSpoolLogsModalView();
+    } else if ($("#logs-modal-body")) {
+      $("#logs-modal-body").innerHTML = "";
     }
     [
       "#maint-total-hours-badge",
@@ -12776,7 +13003,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.44";
+    const curVer = info?.current_version || "8.3.45";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

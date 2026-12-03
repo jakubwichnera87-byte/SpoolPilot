@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.45] - 2026-12-03
+
+### Dodano
+- **Historia użycia dla każdego filamentu na Windows (PC) i Androidzie — online oraz 100% offline/4G (`backend/main.py`, `frontend/app.js`, `frontend/index.html`, `frontend/styles.css`, `android/assets/www/index.html`):**
+  - Wzbogacono `GET /api/spools/{spool_id}/logs` o status wydruku, czas trwania, miniaturkę, nazwę drukarki oraz fallback dla starszych wydruków powiązanych przez `prints.spool_id`, a także dodano eksport `spool_usage_logs` do `/api/mobile/bundle` dla trybu offline na telefonie.
+  - Na Windows (PC) dodano bezpośredni przycisk **`📊 Historia`** na każdej karcie szpuli oraz rozbudowano okno historii o 4 kafelki KPI (zużyte gramy i %, liczba wydruków z podziałem ✅/❌, łączny koszt, średnia g/wydruk i łączny czas), wyszukiwarkę, filtry statusu/korekt, eksport **CSV (`⬇️ CSV`)**, miniaturki wydruków oraz szybki skok do zakładki Wydruki (`🔎`).
+  - Na Androidzie dodano przycisk **`📊`** na kartach aktywnych i zarchiwizowanych szpul oraz sekcję **📊 Historia użycia filamentu** wewnątrz arkusza szpuli (`#spool-modal`) z kafelkami KPI, filtrami (`Wszystkie`/`✅`/`❌`), czasem lokalnym telefonu, fallbackiem offline z `store.prints` i automatycznym odświeżaniem z domowego PC.
+
 ## [8.3.44] - 2026-12-03
 
 ### Naprawiono i Ulepszono

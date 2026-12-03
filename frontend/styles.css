@@ -4949,6 +4949,128 @@ details[open].shop-add > summary::before {
   padding: 7px 9px;
 }
 
+/* ============================================================================
+   v8.3.45 Rich Filament Usage History Modal (PC)
+   ============================================================================ */
+.spool-usage-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.spool-usage-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.spool-usage-kpi {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #141c27;
+  border: 1px solid var(--border);
+}
+
+.spool-usage-kpi-lbl {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.spool-usage-kpi-val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.spool-usage-kpi-sub {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.spool-usage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.spool-usage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 430px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.spool-usage-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #141c27;
+  border: 1px solid var(--border);
+}
+
+.spool-usage-row:hover {
+  border-color: var(--border-hover);
+}
+
+.spool-usage-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: #0c1118;
+}
+
+.spool-usage-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 1.15rem;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.spool-usage-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.spool-usage-amt {
+  text-align: right;
+  flex-shrink: 0;
+  min-width: 84px;
+}
+
+@media (max-width: 720px) {
+  .spool-usage-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 
 
 

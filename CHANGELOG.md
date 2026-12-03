@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.45] - 2026-12-03
+
+### Added
+- **Per-Filament Usage History on Windows (PC) & Android — Online + 100% Offline/4G (`backend/main.py`, `frontend/app.js`, `frontend/index.html`, `frontend/styles.css`, `android/assets/www/index.html`):**
+  - Enriched `GET /api/spools/{spool_id}/logs` with joined print status, duration, thumbnail URL, printer name, and deduplicated legacy `prints.spool_id` fallback, and included `spool_usage_logs` inside `/api/mobile/bundle` for standalone offline Android viewing.
+  - Added a direct 1-click **`📊 History`** button to every PC spool card and upgraded `#modal-logs` with 4 summary KPIs (total grams/%, prints count with ✅/❌ breakdown, total cost, avg grams & total print time), live search, status/correction filters, CSV export (`⬇️ CSV`), print thumbnails, and 1-click jump to Prints.
+  - Added 1-tap **`📊`** history buttons on Android active & archived spool cards plus a built-in **📊 Filament Usage History** card inside `#spool-modal` with KPIs, `All`/`✅`/`❌` filters, local phone timestamps, offline `store.prints` fallback, and automatic live PC refresh.
+
 ## [8.3.44] - 2026-12-03
 
 ### Fixed & Improved
