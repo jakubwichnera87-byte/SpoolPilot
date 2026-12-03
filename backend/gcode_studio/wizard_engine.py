@@ -608,8 +608,9 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         changes.append("Prezentacja wydruku (X-13 Y180)")
 
     if cfg.auto_eject:
-        end_g, _ = _apply_auto_eject(end_g, is_raw_gcode=False)
-        changes.append("Auto-Eject po ostygnięciu (6 min nadmuch, bez M190 R)")
+        has_cool = bool(cfg.wait_bed_cool or cfg.slow_anneal_cooldown or cfg.post_fan_cool_90s)
+        end_g, _ = _apply_auto_eject(end_g, is_raw_gcode=False, base_printer=cfg.base_printer, skip_cooldown=has_cool)
+        changes.append("Miękki Auto-Eject (bezpiecznik M17 Y0.3 + blokada tyłu + G28 Y)")
 
     # --- LIVE SAFETY CHECK ---
     safety_warnings: List[str] = []

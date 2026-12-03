@@ -1266,7 +1266,7 @@
               ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
               ${chk("end_lamp_blink", tr("Mignij lampką na koniec", "Blink LED on Finish"), tr("Ciche powiadomienie wizualne — 5× mrugnięcie lampką po zakończeniu.", "Silent visual alert — flashes toolhead light 5 times when done."))}
               ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
-              ${chk("auto_eject", tr("Auto-Eject (⚠️ eksperymentalne)", "Auto-Eject (⚠️ experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk PLA głowicą — tylko druk seryjny!", "After 7 min cooldown pushes short PLA print off bed — batch runs only!"))}
+              ${chk("auto_eject", tr("Auto-Eject — miękki zrzut M17 Y0.3 (⚠️ eksperymentalne)", "Auto-Eject — Soft-Torque M17 Y0.3 (⚠️ experimental)"), tr("Po schłodzeniu obniża moc silnika Y do 30% (odpuści przy oporze!), zsuwa mały model PLA, podnosi Z i bazuje Y (G28 Y). Blokuje tył płyty!", "After cooldown drops Y-motor to 30% torque (stalls gently if stuck!), pushes small PLA part off, lifts Z & re-homes Y (G28 Y). Back-clearance guarded!"))}
             </div>
           </details>
         </div>
