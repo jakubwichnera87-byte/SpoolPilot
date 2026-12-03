@@ -547,8 +547,8 @@ def test_universal_slicer_preset_export_and_ai_guard_non_regression():
     from backend.ai_guard import GEMINI_VISION_MODELS
     from backend.slicer_bridge import export_spools_to_all_slicers
 
-    assert GEMINI_VISION_MODELS[0] == "gemini-3.5-flash-lite"
-    assert "gemini-3.8-flash" in GEMINI_VISION_MODELS
+    assert GEMINI_VISION_MODELS[0] == "gemini-3.8-flash"
+    assert "gemini-3.5-flash-lite" in GEMINI_VISION_MODELS
     assert "gemini-3.1-flash-lite" in GEMINI_VISION_MODELS
     assert "gemini-2.5-flash" not in GEMINI_VISION_MODELS
 

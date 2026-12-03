@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.44] - 2026-12-03
+
+### Naprawiono i Ulepszono
+- **AI Spaghetti Guard — znacznie skuteczniejsze wykrywanie odklejenia, przechylenia wydruku i analiza 2 klatek (`backend/ai_guard.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Zmieniono główny model wizyjny AI Guard z lekkiego `gemini-3.5-flash-lite` na pełny multimodalny **`gemini-3.8-flash`** (z `gemini-3.6-flash` i `gemini-3.5-flash-lite` jako fallback), znacznie poprawiając ocenę przestrzeni 3D i styku ze stołem.
+  - Dodano osobny wskaźnik **`detachment_score`** oraz rygorystyczny, sceptyczny prompt 4-punktowy sprawdzający w pierwszej kolejności czy spód modelu siedzi płasko i pionowo na płycie PEI (wykrywa przechylone, przewrócone, przesunięte i zaklinowane pod głowicą wydruki zamiast zwracać fałszywe `0% Clean`).
+  - Dodano automatyczne rozjaśnianie cieni z ciemnych kamer drukarek (`_enhance_frame_for_vision`, np. Bambu A1 / A1 Mini), porównywanie 2 klatek w czasie (`[poprzednia, bieżąca]` z tego samego wydruku), pełny kontekst zadania (`stan`, `nazwa`, `postęp %`, `warstwa`) oraz wymuszenie świeżej klatki (`force_refresh=True`) przy ręcznym kliknięciu **Inspect AI Frame**.
+  - Naprawiono strefę czasową w `Recent AI Inspections` na Androidzie (czas lokalny zamiast UTC), dodano etykietę użytego modelu (`gemini-3.8-flash` / `CV v2`) w historii inspekcji na PC i Androidzie oraz naprawiono łamanie odznaki `#mob-ai-pill` (`✅ Clean`) do dwóch linii.
+
 ## [8.3.43] - 2026-12-03
 
 ### Naprawiono i Ulepszono
