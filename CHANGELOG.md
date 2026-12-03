@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.46] - 2026-12-03
+
+### Fixed & Removed
+- **Permanently Eliminated Duplicate Slicer `.json` Presets on Spool Weight Changes (`backend/bambu_studio.py`, `backend/slicer_bridge.py`, `backend/db.py`, `backend/main.py`, `frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`):**
+  - Permanently removed volatile gram suffixes (`[XXXg]` / `(XXXg)`) from filament preset names and filenames across Bambu Studio, OrcaSlicer, Creality Print, and PrusaSlicer so each active spool maps to **exactly 1 stable preset file** forever.
+  - Added skip-if-unchanged file writes and in-place `sync_info = update` metadata updates so weight changes trigger 0 disk writes and 0 Bambu Studio Cloud Sync preset churn (while live remaining grams continue updating in Bambu Cloud Filament Manager & SpoolPilot PC/Android).
+  - Added automatic startup & sync cleanup (`cleanup_duplicate_bambu_studio_presets`, `cleanup_duplicate_slicer_presets`, and `POST /api/studio/cleanup-duplicates`) that sweeps legacy weight-suffixed `BambuSpool #*` / `SpoolPilot #*` duplicates without touching custom user presets.
+  - Removed the `Include remaining [g] in preset name` toggle from both the Studio and Settings UIs and added a SQLite migration resetting existing databases to `'false'`.
+
 ## [8.3.45] - 2026-12-03
 
 ### Added

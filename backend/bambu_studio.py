@@ -808,16 +808,94 @@ def _resolve_parent_filament_preset(
     return chosen_name, chosen_fil_id, chosen_base_id, compat
 
 
+_MANAGED_PRESET_GLOBS = (
+    "BambuSpool #*.json",
+    "BambuSpool #*.info",
+    "SpoolPilot #*.json",
+    "SpoolPilot #*.info",
+)
+_WEIGHT_SUFFIX_STEM_RE = re.compile(
+    r"^(?:BambuSpool|SpoolPilot)\s+#\d+\b.*?(?:\[\d+\s*g\]|\(\d+\s*g\))\s*$",
+    re.IGNORECASE,
+)
+_SPOOL_ID_STEM_RE = re.compile(r"^(?:BambuSpool|SpoolPilot)\s+#(\d+)\b", re.IGNORECASE)
+
+
+def cleanup_duplicate_bambu_studio_presets(
+    bambu_uid: str | None = None,
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    """Remove legacy weight-suffixed (`[850g]` / `(850g)`) and duplicate BambuSpool/SpoolPilot `.json` + `.info` files."""
+    targets = detect_bambu_studio_user_targets(bambu_uid=bambu_uid, appdata_override=appdata_override)
+    removed_files = 0
+    scanned_folders: list[str] = []
+
+    for _uid_str, f_dir, _acc_dir in targets:
+        clean_dirs: list[Path] = []
+        if f_dir.is_dir():
+            clean_dirs.append(f_dir)
+        if (f_dir / "base").is_dir():
+            clean_dirs.append(f_dir / "base")
+        for cdir in clean_dirs:
+            scanned_folders.append(str(cdir))
+            # 1. Always remove any weight-suffixed legacy preset files (`[123g]` or `(123g)`).
+            for pattern in _MANAGED_PRESET_GLOBS:
+                for p in list(cdir.glob(pattern)):
+                    if _WEIGHT_SUFFIX_STEM_RE.match(p.stem):
+                        try:
+                            p.unlink(missing_ok=True)
+                            removed_files += 1
+                        except Exception:
+                            pass
+            # 2. If multiple managed `.json` files still exist for the same spool ID, keep only the newest one.
+            by_sid: dict[int, list[Path]] = {}
+            for pattern in ("BambuSpool #*.json", "SpoolPilot #*.json"):
+                for p in cdir.glob(pattern):
+                    m = _SPOOL_ID_STEM_RE.match(p.stem)
+                    if m:
+                        by_sid.setdefault(int(m.group(1)), []).append(p)
+            for _sid, paths in by_sid.items():
+                if len(paths) <= 1:
+                    continue
+                def _mtime_key(fp: Path) -> tuple[float, str]:
+                    try:
+                        return (fp.stat().st_mtime, fp.name)
+                    except OSError:
+                        return (0.0, fp.name)
+                paths.sort(key=_mtime_key, reverse=True)
+                for stale in paths[1:]:
+                    try:
+                        stale.unlink(missing_ok=True)
+                        removed_files += 1
+                    except Exception:
+                        pass
+                    stale_info = stale.with_suffix(".info")
+                    if stale_info.is_file():
+                        try:
+                            stale_info.unlink(missing_ok=True)
+                            removed_files += 1
+                        except Exception:
+                            pass
+
+    return {
+        "ok": True,
+        "removed_files": removed_files,
+        "target_folders": scanned_folders,
+    }
+
+
 def export_spools_to_bambu_studio_presets(
     spools: list[dict[str, Any]],
     bambu_uid: str | None = None,
     printer_spec: dict[str, Any] | None = None,
-    include_grams_in_name: bool = True,
+    include_grams_in_name: bool = False,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
-    """Exports all active BambuSpool spools into Bambu Studio 2.07–2.09 User Filament Presets
-    with full C++ `BambuStudio.dll` `.json` + `.info` pairs, orphan cleanup, and `bambuspool_inventory.json`!
+    """Exports all active spools into Bambu Studio 2.07–2.09 User Filament Presets
+    with stable weight-free filenames (zero duplicate `.json` churn on weight changes),
+    in-place skip-if-unchanged updates, and automatic orphan/duplicate cleanup.
     """
+    _ = include_grams_in_name  # Permanently disabled so spool weight changes never spawn duplicate .json files.
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     targets = detect_bambu_studio_user_targets(bambu_uid=bambu_uid, appdata_override=appdata_override)
     preset_version = detect_bambu_studio_preset_version(appdata_override=appdata_override)
@@ -827,6 +905,9 @@ def export_spools_to_bambu_studio_presets(
             "preset_version": preset_version,
             "exported_count": 0,
             "removed_orphans": 0,
+            "removed_duplicates": 0,
+            "files_written": 0,
+            "unchanged_count": 0,
             "synced_at": now_iso,
             "target_folders": [],
             "inventory_files": [],
@@ -867,28 +948,16 @@ def export_spools_to_bambu_studio_presets(
         if common_pr not in default_compat_printers:
             default_compat_printers.append(common_pr)
 
-    # 1. Clean old orphaned BambuSpool #*.json and BambuSpool #*.info files before writing fresh presets
-    removed_orphans = 0
-    for _uid_str, f_dir, _acc_dir in targets:
-        f_dir.mkdir(parents=True, exist_ok=True)
-        clean_dirs = [f_dir]
-        if (f_dir / "base").is_dir():
-            clean_dirs.append(f_dir / "base")
-        for cdir in clean_dirs:
-            for pattern in ("BambuSpool #*.json", "BambuSpool #*.info"):
-                for old_f in cdir.glob(pattern):
-                    try:
-                        old_f.unlink(missing_ok=True)
-                        removed_orphans += 1
-                    except Exception:
-                        pass
-
     exported = 0
+    files_written = 0
+    unchanged_count = 0
     written_names: list[str] = []
     inventory_records: list[dict[str, Any]] = []
     now_epoch = int(time.time())
 
     active_spools = [sp for sp in spools if not sp.get("archived")]
+    prepared_presets: list[tuple[str, str, str, str, str]] = []
+    canonical_stems: set[str] = set()
 
     for sp in active_spools:
         sid = int(sp["id"])
@@ -899,11 +968,9 @@ def export_spools_to_bambu_studio_presets(
         is_bambu = "bambu" in brand.lower()
         raw_col_name = re.sub(r"[\x00-\x1f]+", " ", str(sp.get("color_name") or "Kolor")).strip() or "Kolor"
         col_name = raw_col_name[:40].strip() or "Kolor"
-        rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
 
-        grams_tag = f" [{rem_g}g]" if include_grams_in_name else ""
-        base_label = f"BambuSpool #{sid} {brand} {mat} {col_name}"[:96].rstrip()
-        profile_name = f"{base_label}{grams_tag}".strip()
+        # Permanent weight-free preset name & filename: 1 spool == 1 stable .json file forever!
+        profile_name = f"BambuSpool #{sid} {brand} {mat} {col_name}"[:104].rstrip()
         safe_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", profile_name)[:110].rstrip(". ") or f"BambuSpool #{sid}"
 
         inherits_name, setting_base_code, parent_base_id, compat_printers = _resolve_parent_filament_preset(
@@ -925,7 +992,7 @@ def export_spools_to_bambu_studio_presets(
             None,
         )
 
-        # Stable setting_id per spool ID so saved .3mf files never lose their filament preset when weight changes!
+        # Stable setting_id per spool ID so saved .3mf files never lose their filament preset!
         det_10 = hashlib.md5(f"bambuspool_v65_spool_{sid}".encode("utf-8")).hexdigest()[:10].upper()
         user_setting_id = f"GFUS{det_10}"
 
@@ -996,19 +1063,8 @@ def export_spools_to_bambu_studio_presets(
                 pass
 
         raw_json = json.dumps(preset_data, indent=4, ensure_ascii=False)
-
-        for uid_str, f_dir, _acc_dir in targets:
-            # `user\default\filament\*.info` requires empty `user_id = `, while numeric account folders get `uid_str`
-            eff_uid = uid_str if uid_str.isdigit() else ""
-            info_text = (
-                "sync_info = create\n"
-                f"user_id = {eff_uid}\n"
-                f"setting_id = {user_setting_id}\n"
-                f"base_id = {parent_base_id}\n"
-                f"updated_time = {now_epoch}\n"
-            )
-            (f_dir / f"{safe_stem}.json").write_text(raw_json, encoding="utf-8")
-            (f_dir / f"{safe_stem}.info").write_text(info_text, encoding="utf-8")
+        canonical_stems.add(safe_stem)
+        prepared_presets.append((safe_stem, profile_name, raw_json, user_setting_id, parent_base_id))
 
         exported += 1
         written_names.append(profile_name)
@@ -1033,7 +1089,56 @@ def export_spools_to_bambu_studio_presets(
             }
         )
 
-    # 2. Remove legacy dead `filament_inventory/bambuspool_inventory.json` and save diagnostic snapshot in BambuSpool data/
+    # 1. Sweep any orphaned, archived, renamed, or legacy weight-suffixed BambuSpool/SpoolPilot .json/.info files
+    #    without deleting unchanged canonical files (prevents Bambu Cloud preset duplication!).
+    removed_orphans = 0
+    removed_duplicates = 0
+    for _uid_str, f_dir, _acc_dir in targets:
+        f_dir.mkdir(parents=True, exist_ok=True)
+        clean_dirs = [f_dir]
+        if (f_dir / "base").is_dir():
+            clean_dirs.append(f_dir / "base")
+        for cdir in clean_dirs:
+            for pattern in _MANAGED_PRESET_GLOBS:
+                for old_f in cdir.glob(pattern):
+                    if cdir == f_dir and old_f.stem in canonical_stems:
+                        continue
+                    is_dup = bool(_WEIGHT_SUFFIX_STEM_RE.match(old_f.stem))
+                    try:
+                        old_f.unlink(missing_ok=True)
+                        removed_orphans += 1
+                        if is_dup:
+                            removed_duplicates += 1
+                    except Exception:
+                        pass
+
+    # 2. Write only new or actually modified canonical presets (skip identical files so weight updates cause 0 churn)
+    for safe_stem, _profile_name, raw_json, user_setting_id, parent_base_id in prepared_presets:
+        for uid_str, f_dir, _acc_dir in targets:
+            json_path = f_dir / f"{safe_stem}.json"
+            info_path = f_dir / f"{safe_stem}.info"
+            if json_path.is_file() and info_path.is_file():
+                try:
+                    if json_path.read_text(encoding="utf-8", errors="ignore") == raw_json:
+                        unchanged_count += 1
+                        continue
+                except OSError:
+                    pass
+            # `user\default\filament\*.info` requires empty `user_id = `, while numeric account folders get `uid_str`
+            eff_uid = uid_str if uid_str.isdigit() else ""
+            sync_mode = "update" if (json_path.is_file() or info_path.is_file()) else "create"
+            info_text = (
+                f"sync_info = {sync_mode}\n"
+                f"user_id = {eff_uid}\n"
+                f"setting_id = {user_setting_id}\n"
+                f"base_id = {parent_base_id}\n"
+                f"updated_time = {now_epoch}\n"
+            )
+            json_path.write_text(raw_json, encoding="utf-8")
+            info_path.write_text(info_text, encoding="utf-8")
+            files_written += 1
+
+    # 3. Remove legacy dead `filament_inventory/bambuspool_inventory.json` and save diagnostic snapshot in SpoolPilot data/
     for _uid_str, _f_dir, acc_dir in targets:
         dead_inv = acc_dir / "filament_inventory" / "bambuspool_inventory.json"
         if dead_inv.is_file():
@@ -1050,8 +1155,8 @@ def export_spools_to_bambu_studio_presets(
             ensure_dirs()
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
-            "app": "BambuSpool Ultimate",
-            "version": "7.0.0",
+            "app": "SpoolPilot",
+            "version": "8.3.46",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),
@@ -1067,6 +1172,9 @@ def export_spools_to_bambu_studio_presets(
         "preset_version": preset_version,
         "exported_count": exported,
         "removed_orphans": removed_orphans,
+        "removed_duplicates": removed_duplicates,
+        "files_written": files_written,
+        "unchanged_count": unchanged_count,
         "synced_at": now_iso,
         "target_folders": [str(f_dir) for _, f_dir, _ in targets],
         "inventory_files": inventory_paths,

@@ -547,7 +547,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "studio_inject_ams_spools": "true",
     "studio_auto_sync_spools": "true",
     "studio_sync_interval_min": "15",
-    "studio_weight_in_preset_name": "true",
+    "studio_weight_in_preset_name": "false",
     "last_studio_sync_at": "",
     "last_studio_filament_sync_at": "",
     "last_studio_sync_count": "0",
@@ -731,6 +731,15 @@ async def init_db() -> None:
             SET value = ''
             WHERE key = 'backup_local_dir'
               AND lower(trim(COALESCE(value, ''))) IN ('true', 'false', '1', '0')
+            """
+        )
+        # v8.3.46 permanent fix: disable volatile weight-in-preset-name to prevent duplicate slicer .json files
+        await conn.execute(
+            """
+            UPDATE settings
+            SET value = 'false'
+            WHERE key = 'studio_weight_in_preset_name'
+              AND lower(trim(COALESCE(value, ''))) != 'false'
             """
         )
         await conn.commit()

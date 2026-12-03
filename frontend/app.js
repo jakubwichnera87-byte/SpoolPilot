@@ -7276,7 +7276,6 @@ function syncStudioAutoSyncUI(sOverride = null, studioRes = null) {
   const s = sOverride || state.dashboard?.settings || {};
   const autoOn = Boolean(s.studio_auto_sync_spools);
   const intervalMin = Number(s.studio_sync_interval_min || 15);
-  const weightInName = Boolean(s.studio_weight_in_preset_name ?? true);
   const lastSync =
     studioRes?.last_studio_sync_at ||
     studioRes?.last_studio_filament_sync_at ||
@@ -7295,11 +7294,9 @@ function syncStudioAutoSyncUI(sOverride = null, studioRes = null) {
 
   if ($("#chk-studio-autosync-tab")) $("#chk-studio-autosync-tab").checked = autoOn;
   if ($("#inp-studio-sync-interval-tab")) $("#inp-studio-sync-interval-tab").value = String(intervalMin);
-  if ($("#chk-studio-weight-name-tab")) $("#chk-studio-weight-name-tab").checked = weightInName;
 
   if ($("#chk-studio-autosync-set")) $("#chk-studio-autosync-set").checked = autoOn;
   if ($("#inp-studio-sync-interval-set")) $("#inp-studio-sync-interval-set").value = String(intervalMin);
-  if ($("#chk-studio-weight-name-set")) $("#chk-studio-weight-name-set").checked = weightInName;
 
   const pl = isPlLang();
   const statusTxt = pl
@@ -7319,15 +7316,12 @@ async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
     1,
     Number((fromTab === "tab" ? $("#inp-studio-sync-interval-tab")?.value : $("#inp-studio-sync-interval-set")?.value) || 15)
   );
-  const weightInName =
-    fromTab === "tab" ? Boolean($("#chk-studio-weight-name-tab")?.checked) : Boolean($("#chk-studio-weight-name-set")?.checked);
 
   await api("/api/settings", {
     method: "PATCH",
     body: JSON.stringify({
       studio_auto_sync_spools: autoOn,
       studio_sync_interval_min: intervalMin,
-      studio_weight_in_preset_name: weightInName,
     }),
   });
 
@@ -7335,16 +7329,17 @@ async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
     toast(isPlLang() ? "🎨 Zapisywanie szpul, kolorów i cen do Bambu Studio…" : "🎨 Saving spools, colors & costs to Bambu Studio Filament Manager…");
     const res = await api("/api/studio/export-spools", {
       method: "POST",
-      body: JSON.stringify({
-        include_weight_in_name: weightInName,
-        studio_weight_in_preset_name: weightInName,
-      }),
+      body: JSON.stringify({}),
     });
     const cfm = res.cloud_filament_manager || {};
+    const dupCnt = Number(res.removed_duplicates || 0);
+    const dupNote = dupCnt > 0
+      ? (isPlLang() ? ` (🧹 usunięto ${dupCnt} starych duplikatów)` : ` (🧹 removed ${dupCnt} old duplicates)`)
+      : "";
     if (cfm.ok) {
-      toast(isPlLang() ? `✅ Zsynchronizowano ${res.exported_count ?? 0} profili lokalnych + ${cfm.synced_total ?? 0} szpul w Chmurze Filament Managera Bambu!` : `✅ Synced ${res.exported_count ?? 0} local presets + ${cfm.synced_total ?? 0} spools in Bambu Cloud Filament Manager!`);
+      toast(isPlLang() ? `✅ Zsynchronizowano ${res.exported_count ?? 0} profili lokalnych + ${cfm.synced_total ?? 0} szpul w Chmurze Filament Managera Bambu!${dupNote}` : `✅ Synced ${res.exported_count ?? 0} local presets + ${cfm.synced_total ?? 0} spools in Bambu Cloud Filament Manager!${dupNote}`);
     } else {
-      toast(isPlLang() ? `✅ Wyeksportowano ${res.exported_count ?? 0} profili szpul do Bambu Studio!` : `✅ Exported ${res.exported_count ?? 0} spool presets to Bambu Studio!`);
+      toast(isPlLang() ? `✅ Wyeksportowano ${res.exported_count ?? 0} profili szpul do Bambu Studio!${dupNote}` : `✅ Exported ${res.exported_count ?? 0} spool presets to Bambu Studio!${dupNote}`);
     }
   } else {
     toast(isPlLang() ? "💾 Zapisano ustawienia automatycznej synchronizacji!" : "💾 Saved automatic slicer sync settings!");
@@ -13003,7 +12998,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.45";
+    const curVer = info?.current_version || "8.3.46";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
