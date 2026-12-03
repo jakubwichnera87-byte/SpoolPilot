@@ -31,12 +31,18 @@
     wizPreview: null,
     wizCodeTab: "machine_start_gcode",
     wizTimer: null,
+    wizEditingPath: null,
+    wizEditingName: "",
+    wizLoadNotes: [],
+    wizManualEdit: false,
+    wizOverrides: {},
     // Profile manager view
     mgrData: null,
-    mgrTab: "process", // machine | filament | process
+    mgrTab: "machine", // machine | filament | process
     mgrSearch: "",
+    mgrHideBambuSpool: true,
     mgrSelectedPaths: new Set(),
-    mgrEditing: null, // { path, kind, name, params }
+    mgrEditing: null, // { path, kind, name, data, tab: 'params'|'raw', rawText, bedType }
     // Melodies
     melodyKey: "mario",
     melodyVol: 100,
@@ -366,7 +372,14 @@
       ? `<div class="gs-result-box">
           <div class="gs-result-head">
             <strong>✅ ${esc(gs.lastApplyResult.output_filename)}</strong>
-            <a class="btn btn-primary btn-xs" href="${esc(gs.lastApplyResult.download_url)}" download>⬇️ ${esc(tr("Pobierz plik", "Download"))}</a>
+            <div class="btn-row" style="gap:5px">
+              ${
+                c.bambu_studio_installed && gs.lastApplyResult.download_token
+                  ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsOpenDownloadInStudio(${esc(JSON.stringify(gs.lastApplyResult.download_token))})">🚀 ${esc(tr("Otwórz w Studio", "Open in Studio"))}</button>`
+                  : ""
+              }
+              <a class="btn btn-primary btn-xs" href="${esc(gs.lastApplyResult.download_url)}" download>⬇️ ${esc(tr("Pobierz plik", "Download"))}</a>
+            </div>
           </div>
           <ul class="gs-changes-list">${(gs.lastApplyResult.changes || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
         </div>`
@@ -955,6 +968,29 @@
     gs.wizTimer = setTimeout(refreshWizardPreview, 240);
   }
 
+  window.gsOpenDownloadInStudio = async function (token) {
+    if (!token) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/tools/open-in-studio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ download_token: token }),
+      });
+      showToast(tr(`Otwarto ${res.opened || "plik"} w Bambu Studio!`, `Opened ${res.opened || "file"} in Bambu Studio!`));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  function getActiveWizardOverrides() {
+    if (!gs.wizManualEdit || !gs.wizOverrides) return null;
+    const out = {};
+    Object.keys(gs.wizOverrides).forEach((k) => {
+      if (typeof gs.wizOverrides[k] === "string") out[k] = gs.wizOverrides[k];
+    });
+    return Object.keys(out).length ? out : null;
+  }
+
   function updateWizardPreviewPane() {
     const box = document.getElementById("gs-wiz-preview-pane");
     if (!box) return;
@@ -973,10 +1009,11 @@
       { k: "machine_start_gcode", l: "Start G-code" },
       { k: "machine_end_gcode", l: "End G-code" },
       { k: "before_layer_change_gcode", l: "Before Layer" },
-      { k: "timelapse_gcode", l: "Timelapse" },
+      { k: "time_lapse_gcode", l: "Timelapse" },
     ];
     const gcodes = pv.gcodes || pv;
-    const activeCode = gcodes[gs.wizCodeTab] || "";
+    const hasManualTab = gs.wizManualEdit && typeof gs.wizOverrides[gs.wizCodeTab] === "string";
+    const activeCode = hasManualTab ? gs.wizOverrides[gs.wizCodeTab] : (gcodes[gs.wizCodeTab] || "");
 
     box.innerHTML = `
       <div class="gs-safety-strip ${warns.length ? "warn" : "ok"}">
@@ -987,14 +1024,27 @@
         }
       </div>
       ${logs.length ? `<div class="gs-wiz-logs">${logs.map((x) => `<span class="gs-kv">✓ ${esc(x)}</span>`).join("")}</div>` : ""}
-      <div class="gs-cat-pills sub" style="margin:10px 0 8px">
-        ${codeTabs
-          .map(
-            (t) => `<button type="button" class="gs-pill ${gs.wizCodeTab === t.k ? "active" : ""}" onclick="gsSetWizCodeTab('${t.k}')">${esc(t.l)}</button>`
-          )
-          .join("")}
+      <div class="row wrap" style="justify-content:space-between;align-items:center;gap:8px;margin:10px 0 8px">
+        <div class="gs-cat-pills sub" style="margin:0">
+          ${codeTabs
+            .map(
+              (t) => `<button type="button" class="gs-pill ${gs.wizCodeTab === t.k ? "active" : ""}" onclick="gsSetWizCodeTab('${t.k}')">${esc(t.l)}${gs.wizManualEdit && typeof gs.wizOverrides[t.k] === "string" ? " *" : ""}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="btn-row" style="gap:6px">
+          <label class="checkbox-row" style="font-size:0.78rem;margin:0">
+            <input type="checkbox" ${gs.wizManualEdit ? "checked" : ""} onchange="gsWizToggleManual(this.checked)" />
+            <span>✏️ ${esc(tr("Edytuj G-code ręcznie", "Edit G-code manually"))}</span>
+          </label>
+          ${
+            gs.wizManualEdit && Object.keys(gs.wizOverrides || {}).length
+              ? `<button type="button" class="btn btn-ghost btn-xs" onclick="gsWizResetManual()">↺ ${esc(tr("Przywróć", "Reset"))}</button>`
+              : ""
+          }
+        </div>
       </div>
-      <textarea id="gs-wiz-gcode-text" class="gs-code-area" readonly>${esc(activeCode)}</textarea>
+      <textarea id="gs-wiz-gcode-text" class="gs-code-area ${gs.wizManualEdit ? "editable" : ""}" ${gs.wizManualEdit ? "" : "readonly"} oninput="gsWizManualInput(this.value)">${esc(activeCode)}</textarea>
     `;
   }
 
@@ -1004,11 +1054,17 @@
     const printers = c.available_printers && c.available_printers.length ? c.available_printers : [cfg.base_printer];
     const plates = [
       "Textured PEI Plate (Teksturowana)",
-      "Smooth PEI Plate / High Temp Plate (Gładka)",
-      "Cool Plate SuperTack",
-      "Engineering Plate",
+      "Smooth PEI / High Temp Plate (Gładka)",
+      "Bambu Cool Plate SuperTack",
+      "Bambu Cool Plate",
+      "Zamiennik PEO / PEY / Holo (Bez QR)",
     ];
+    if (cfg.build_plate && !plates.includes(cfg.build_plate)) plates.unshift(cfg.build_plate);
     const melOpts = c.wizard_melody_options || ["Fabryczna Bambu", "Cisza (Mute)"];
+
+    const userPrinters = (gs.mgrData && gs.mgrData.profiles && gs.mgrData.profiles.machine)
+      ? gs.mgrData.profiles.machine.map((p) => ({ name: p.name, path: p.path }))
+      : (c.user_printer_profiles || []);
 
     const optList = (arr, cur) =>
       arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
@@ -1026,7 +1082,42 @@
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
       .join("");
 
+    const editingBanner = gs.wizEditingPath
+      ? `<div class="gs-edit-banner">
+          <div style="min-width:0;flex:1">
+            <strong>✏️ ${esc(tr("Edytujesz istniejący profil drukarki", "Editing existing printer profile"))}: ${esc(gs.wizEditingName || cfg.profile_name)}</strong>
+            <div class="muted-line" style="font-size:0.76rem;margin-top:2px">${esc(tr("Kliknięcie „Nadpisz profil” zaktualizuje ten sam plik w Bambu Studio bez tworzenia duplikatu (także po zmianie nazwy).", "Clicking “Overwrite Profile” updates this exact Bambu Studio profile in-place without creating duplicates (even if renamed)."))}</div>
+            ${
+              gs.wizLoadNotes && gs.wizLoadNotes.length
+                ? `<div class="gs-wiz-logs" style="margin-top:6px;margin-bottom:0">${gs.wizLoadNotes.map((n) => `<span class="gs-kv">${esc(n)}</span>`).join("")}</div>`
+                : ""
+            }
+          </div>
+          <div class="btn-row" style="gap:6px;flex-shrink:0">
+            <button type="button" class="btn btn-danger-ghost btn-xs" onclick="gsWizDeleteCurrent()">🗑️ ${esc(tr("Usuń profil", "Delete Profile"))}</button>
+            <button type="button" class="btn btn-ghost btn-xs" onclick="gsWizNewMode()">🆕 ${esc(tr("Nowy profil", "New Profile"))}</button>
+          </div>
+        </div>`
+      : "";
+
     container.innerHTML = `
+      <div class="card gs-wiz-loader-bar" style="margin-bottom:12px">
+        <div class="row wrap" style="gap:8px;align-items:center;justify-content:space-between">
+          <div class="btn-row wrap" style="gap:8px;flex:1;min-width:260px">
+            <span style="font-weight:600;font-size:0.84rem">📂 ${esc(tr("Wczytaj istniejący profil drukarki z Bambu Studio:", "Load existing Bambu Studio printer profile:"))}</span>
+            <select id="gs-wiz-load-sel" class="input select-sm" style="flex:1;min-width:220px;max-width:440px">
+              <option value="">— ${esc(tr(userPrinters.length ? `Wybierz profil (${userPrinters.length})` : "Brak zapisanych profili drukarek", userPrinters.length ? `Select profile (${userPrinters.length})` : "No saved printer profiles"))} —</option>
+              ${userPrinters
+                .map((up) => `<option value="${esc(up.path)}" ${gs.wizEditingPath === up.path ? "selected" : ""}>${esc(up.name)}</option>`)
+                .join("")}
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizLoadSelected()">📂 ${esc(tr("Wczytaj do edycji", "Load for Editing"))}</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="gsSetSubView('manager');gsMgrSetTab('machine')">🗂️ ${esc(tr("Otwórz Menedżer Profili", "Open Profile Manager"))}</button>
+        </div>
+        ${editingBanner}
+      </div>
+
       <div class="gs-split-layout wiz">
         <div class="card gs-wiz-form">
           <div class="card-header" style="margin-bottom:10px">
@@ -1141,9 +1232,14 @@
         <div class="card gs-wiz-preview-col">
           <div class="card-header" style="margin-bottom:10px">
             <h3>👁️ ${esc(tr("Podgląd na żywo & Zapis", "Live Preview & Save"))}</h3>
-            <div class="btn-row">
+            <div class="btn-row wrap">
               <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizRefresh()">🔄 ${esc(tr("Odśwież", "Refresh"))}</button>
-              <button type="button" class="btn btn-primary btn-sm" onclick="gsWizSave()">💾 ${esc(tr("Zapisz w Bambu Studio", "Save to Bambu Studio"))}</button>
+              ${
+                gs.wizEditingPath
+                  ? `<button type="button" class="btn btn-primary btn-sm" onclick="gsWizSave(true)">💾 ${esc(tr("Nadpisz profil", "Overwrite Profile"))}</button>
+                     <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizSave(false)">📋 ${esc(tr("Zapisz jako kopię", "Save as Copy"))}</button>`
+                  : `<button type="button" class="btn btn-primary btn-sm" onclick="gsWizSave(false)">💾 ${esc(tr("Zapisz w Bambu Studio", "Save to Bambu Studio"))}</button>`
+              }
             </div>
           </div>
           <div id="gs-wiz-preview-pane"></div>
@@ -1177,30 +1273,104 @@
     if (key === "end_melody") gs.wizConfig.end_sound = val !== "Cisza (Mute)";
     scheduleWizardPreview();
   };
+  window.gsWizToggleManual = function (en) {
+    gs.wizManualEdit = !!en;
+    if (!en) gs.wizOverrides = {};
+    updateWizardPreviewPane();
+  };
+  window.gsWizResetManual = function () {
+    gs.wizOverrides = {};
+    updateWizardPreviewPane();
+    showToast(tr("Przywrócono G-code z opcji kreatora.", "Restored G-code from wizard options."));
+  };
+  window.gsWizManualInput = function (val) {
+    if (!gs.wizManualEdit) return;
+    gs.wizOverrides[gs.wizCodeTab] = val;
+  };
   window.gsWizApplyTemplate = function (tname) {
     const tpl = (gs.catalog.wizard_templates || {})[tname];
     if (!tpl) return;
+    const keepName = gs.wizEditingPath ? gs.wizConfig?.profile_name : null;
     gs.wizConfig = Object.assign({}, tpl);
+    if (keepName) gs.wizConfig.profile_name = keepName;
+    gs.wizOverrides = {};
     renderGcodeStudio();
     refreshWizardPreview();
+  };
+  window.gsWizNewMode = function () {
+    gs.wizEditingPath = null;
+    gs.wizEditingName = "";
+    gs.wizLoadNotes = [];
+    gs.wizManualEdit = false;
+    gs.wizOverrides = {};
+    gs.wizConfig = Object.assign({}, gs.catalog?.wizard_default || {});
+    renderGcodeStudio();
+    refreshWizardPreview();
+  };
+  window.gsWizLoadSelected = function () {
+    const sel = document.getElementById("gs-wiz-load-sel");
+    if (!sel || !sel.value) {
+      return showToast(tr("Wybierz istniejący profil z listy.", "Select an existing profile from the list."), "error");
+    }
+    window.gsMgrOpenInWizard(sel.value);
+  };
+  window.gsWizDeleteCurrent = async function () {
+    if (!gs.wizEditingPath) return;
+    const nm = gs.wizEditingName || gs.wizConfig?.profile_name || "profile";
+    if (!window.confirm(`${tr("Usunąć profil drukarki z Bambu Studio", "Delete printer profile from Bambu Studio")} "${nm}"?`)) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: gs.wizEditingPath }),
+      });
+      const msg =
+        res.deleted === "queued_cloud_delete"
+          ? tr("Oznaczono profil do usunięcia w Bambu Cloud Sync — zniknie po restarcie Bambu Studio.", "Marked for Bambu Cloud Sync deletion — will disappear after restarting Bambu Studio.")
+          : tr("Usunięto profil drukarki.", "Printer profile deleted.");
+      showToast(msg);
+      gs.wizEditingPath = null;
+      gs.wizEditingName = "";
+      gs.wizLoadNotes = [];
+      await loadProfileManager();
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   };
   window.gsSetWizCodeTab = function (tab) {
     gs.wizCodeTab = tab;
     updateWizardPreviewPane();
   };
   window.gsWizRefresh = refreshWizardPreview;
-  window.gsWizSave = async function () {
+  window.gsWizSave = async function (overwriteExisting) {
     if (!gs.wizConfig) return;
+    const payload = {
+      config: gs.wizConfig,
+      override_gcodes: getActiveWizardOverrides(),
+    };
+    if (overwriteExisting && gs.wizEditingPath) {
+      payload.editing_path = gs.wizEditingPath;
+    }
     try {
       const res = await gsFetch("/api/gcode-studio/wizard/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: gs.wizConfig }),
+        body: JSON.stringify(payload),
       });
+      if (res.primary_path) {
+        gs.wizEditingPath = res.primary_path;
+        gs.wizEditingName = gs.wizConfig.profile_name;
+      }
+      const actionLbl = res.overwrote_existing
+        ? tr("Zaktualizowano istniejący profil", "Updated existing profile")
+        : tr("Zapisano nowy profil kreatora", "Saved new wizard profile");
       showToast(
-        tr(`Zapisano profil kreatora (${res.saved_paths.length} plik(i))!`, `Saved wizard profile (${res.saved_paths.length} file(s))!`) +
+        `${actionLbl} (${res.saved_paths.length} ${tr("plik(i)", "file(s)")})!` +
           (res.bambu_running ? tr(" Uruchom ponownie Bambu Studio.", " Restart Bambu Studio.") : "")
       );
+      await loadProfileManager();
+      if (gs.subView === "wizard") renderGcodeStudio();
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -1212,6 +1382,8 @@
     if (out) out.textContent = tr("Uruchamianie testu w bambu-studio.exe CLI…", "Running Bambu CLI test…");
     const fd = new FormData();
     fd.append("config_json", JSON.stringify(gs.wizConfig));
+    const overrides = getActiveWizardOverrides();
+    if (overrides) fd.append("override_gcodes_json", JSON.stringify(overrides));
     fd.append("library_model_id", libId);
     try {
       const res = await gsFetch("/api/gcode-studio/wizard/test-cli", { method: "POST", body: fd });
@@ -1222,15 +1394,185 @@
   };
 
   // =========================================================================
-  // VIEW 4: BAMBU STUDIO PROFILE MANAGER
+  // VIEW 4: BAMBU STUDIO PROFILE MANAGER (FULL IN-PLACE EDITING)
   // =========================================================================
   async function loadProfileManager() {
     try {
       gs.mgrData = await gsFetch("/api/gcode-studio/profiles");
+      if (gs.catalog && gs.mgrData && gs.mgrData.profiles) {
+        gs.catalog.user_printer_profiles = (gs.mgrData.profiles.machine || []).map((p) => ({
+          name: p.name,
+          path: p.path,
+        }));
+      }
       if (gs.subView === "manager") renderGcodeStudio();
     } catch (err) {
       showToast(err.message, "error");
     }
+  }
+
+  function firstVal(data, key) {
+    if (!data || data[key] == null) return "";
+    const v = data[key];
+    return Array.isArray(v) ? String(v[0] != null ? v[0] : "") : String(v);
+  }
+
+  function getFilteredMgrList() {
+    if (!gs.mgrData) return [];
+    const profs = gs.mgrData.profiles || { machine: [], filament: [], process: [] };
+    const q = gs.mgrSearch.trim().toLowerCase();
+    return (profs[gs.mgrTab] || []).filter((p) => {
+      if (gs.mgrTab === "filament" && gs.mgrHideBambuSpool && p.is_bambuspool) return false;
+      if (!q) return true;
+      return `${p.name || ""} ${p.inherits || ""} ${p.summary || ""} ${p.path || ""}`.toLowerCase().includes(q);
+    });
+  }
+
+  function riskBadgeHtml(risk) {
+    if (risk === "danger") return `<span class="gs-badge gs-badge-danger">🔴 ${esc(tr("Uwaga / Błąd", "Alert"))}</span>`;
+    if (risk === "warn") return `<span class="gs-badge gs-badge-warn">🟡 ${esc(tr("Ostrożnie", "Caution"))}</span>`;
+    return "";
+  }
+
+  function renderMgrEditorPanel() {
+    const ed = gs.mgrEditing;
+    if (!ed) return "";
+    const d = ed.data || {};
+    const isRaw = ed.tab === "raw" || ed.kind === "machine";
+
+    const filFields = [
+      { k: "nozzle_temperature", lbl: tr("Temp. dyszy (°C)", "Nozzle Temp (°C)"), ph: "220" },
+      { k: "nozzle_temperature_initial_layer", lbl: tr("Dysza 1. warstwa (°C)", "Nozzle 1st Layer (°C)"), ph: "220" },
+      { k: "textured_plate_temp", lbl: tr("Stół Textured PEI (°C)", "Textured PEI Bed (°C)"), ph: "65" },
+      { k: "textured_plate_temp_initial_layer", lbl: tr("Stół 1. warstwa (°C)", "Bed 1st Layer (°C)"), ph: "65" },
+      { k: "hot_plate_temp", lbl: tr("Stół Gładki / High Temp (°C)", "Smooth/High Temp Bed (°C)"), ph: "60" },
+      { k: "filament_flow_ratio", lbl: tr("Flow Ratio", "Flow Ratio"), ph: "0.98" },
+      { k: "filament_max_volumetric_speed", lbl: tr("Max przepływ (mm³/s)", "Max Volumetric (mm³/s)"), ph: "21" },
+      { k: "pressure_advance", lbl: tr("Pressure Advance (K)", "Pressure Advance (K)"), ph: "0.02" },
+      { k: "filament_cost", lbl: tr("Cena (PLN/kg)", "Cost (/kg)"), ph: "65" },
+      { k: "fan_min_speed", lbl: tr("Wentylator min (%)", "Fan Min (%)"), ph: "70" },
+      { k: "fan_max_speed", lbl: tr("Wentylator max (%)", "Fan Max (%)"), ph: "100" },
+      { k: "slow_down_layer_time", lbl: tr("Min. czas warstwy (s)", "Min Layer Time (s)"), ph: "6" },
+    ];
+
+    const procFields = [
+      { k: "layer_height", lbl: tr("Wysokość warstwy (mm)", "Layer Height (mm)"), ph: "0.20" },
+      { k: "initial_layer_print_height", lbl: tr("1. warstwa (mm)", "First Layer (mm)"), ph: "0.20" },
+      { k: "wall_loops", lbl: tr("Liczba ścian (Wall Loops)", "Wall Loops"), ph: "3" },
+      { k: "top_shell_layers", lbl: tr("Warstwy górne (Top)", "Top Shell Layers"), ph: "5" },
+      { k: "bottom_shell_layers", lbl: tr("Warstwy dolne (Bottom)", "Bottom Shell Layers"), ph: "4" },
+      { k: "sparse_infill_density", lbl: tr("Wypełnienie (%)", "Infill Density (%)"), ph: "15%" },
+      { k: "sparse_infill_pattern", lbl: tr("Wzór wypełnienia", "Infill Pattern"), ph: "gyroid" },
+      { k: "outer_wall_speed", lbl: tr("Prędkość ściany zewn. (mm/s)", "Outer Wall Speed (mm/s)"), ph: "160" },
+      { k: "inner_wall_speed", lbl: tr("Prędkość ściany wewn. (mm/s)", "Inner Wall Speed (mm/s)"), ph: "250" },
+      { k: "sparse_infill_speed", lbl: tr("Prędkość wypełnienia (mm/s)", "Infill Speed (mm/s)"), ph: "270" },
+      { k: "top_surface_speed", lbl: tr("Prędkość góry (mm/s)", "Top Surface Speed (mm/s)"), ph: "150" },
+      { k: "initial_layer_speed", lbl: tr("Prędkość 1. warstwy (mm/s)", "Initial Layer Speed (mm/s)"), ph: "50" },
+      { k: "default_acceleration", lbl: tr("Przyspieszenie domyślne", "Default Acceleration"), ph: "8000" },
+      { k: "outer_wall_acceleration", lbl: tr("Przyspieszenie ściany zewn.", "Outer Wall Accel"), ph: "4000" },
+      { k: "enable_support", lbl: tr("Podpory (0 = wył., 1 = wł.)", "Enable Support (0/1)"), ph: "0" },
+      { k: "support_type", lbl: tr("Typ podpór", "Support Type"), ph: "tree(auto)" },
+    ];
+
+    const fields = ed.kind === "filament" ? filFields : procFields;
+
+    const machinePlateBar =
+      ed.kind === "machine"
+        ? `<div class="row wrap" style="gap:8px;align-items:center;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(0,174,66,0.08);border:1px solid rgba(0,174,66,0.28)">
+            <span style="font-size:0.8rem;font-weight:600">📋 ${esc(tr("Domyślna płyta robocza w BambuStudio.conf:", "Default build plate in BambuStudio.conf:"))}</span>
+            <select id="gs-mgr-bed-sel" class="input select-sm" style="max-width:260px">
+              ${["Textured PEI Plate", "High Temp Plate", "Supertack Plate", "Cool Plate", "Engineering Plate"]
+                .map((b) => `<option value="${esc(b)}" ${ed.bedType === b ? "selected" : ""}>${esc(b)}</option>`)
+                .join("")}
+            </select>
+            <button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrSaveBedType()">💾 ${esc(tr("Zapisz płytę", "Save Plate"))}</button>
+            <button type="button" class="btn btn-primary btn-xs" onclick="gsMgrOpenInWizard(${esc(JSON.stringify(ed.path))})">🧙 ${esc(tr("Edytuj G-code w Kreatorze", "Edit G-code in Wizard"))}</button>
+          </div>`
+        : "";
+
+    return `
+      <div class="card gs-mgr-editor" style="margin-bottom:14px">
+        <div class="card-header" style="margin-bottom:10px">
+          <div>
+            <h3>⚙️ ${esc(tr("Edycja w miejscu (bez tworzenia nowego pliku)", "In-Place Profile Editor (No Duplicate Created)"))}</h3>
+            <div class="muted-line" style="font-size:0.78rem">${esc(ed.name)} · <code>${esc(ed.kind)}</code></div>
+          </div>
+          <div class="btn-row" style="gap:6px">
+            ${
+              ed.kind !== "machine"
+                ? `<button type="button" class="gs-pill ${ed.tab === "params" ? "active" : ""}" onclick="gsMgrEditSetTab('params')">🎛️ ${esc(tr("Parametry", "Parameters"))}</button>
+                   <button type="button" class="gs-pill ${ed.tab === "raw" ? "active" : ""}" onclick="gsMgrEditSetTab('raw')">{ } Raw JSON</button>`
+                : ""
+            }
+            <button type="button" class="btn btn-ghost btn-sm" onclick="gsMgrCloseEdit()">✖ ${esc(tr("Zamknij", "Close"))}</button>
+          </div>
+        </div>
+        ${machinePlateBar}
+        ${
+          !isRaw
+            ? `<div class="gs-form-grid" id="gs-mgr-edit-grid">
+                ${fields
+                  .map(
+                    (f) => `<label class="gs-field">
+                      <span>${esc(f.lbl)}</span>
+                      <input type="text" class="input select-sm" data-param-key="${esc(f.k)}" value="${esc(firstVal(d, f.k))}" placeholder="${esc(tr("Dziedziczy", "Inherited"))} (${esc(f.ph)})" />
+                    </label>`
+                  )
+                  .join("")}
+              </div>
+              <div class="btn-row" style="margin-top:12px;justify-content:flex-end;gap:8px">
+                <span class="muted-line" style="font-size:0.76rem;margin-right:auto">${esc(tr("Puste pola pozostają bez zmian (dziedziczone). Zapis nadpisuje ten sam plik .json i zachowuje ID chmury Bambu.", "Blank fields stay untouched (inherited). Saving updates the exact same .json file and preserves Bambu Cloud ID."))}</span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCloseEdit()">${esc(tr("Anuluj", "Cancel"))}</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="gsMgrSaveEditParams()">💾 ${esc(tr("Zapisz zmiany w profilu", "Save Changes to Profile"))}</button>
+              </div>`
+            : `<textarea id="gs-mgr-raw-json" class="gs-code-area editable">${esc(ed.rawText || JSON.stringify(d, null, 2))}</textarea>
+               <div class="btn-row" style="margin-top:10px;justify-content:flex-end;gap:8px">
+                 <span class="muted-line" style="font-size:0.76rem;margin-right:auto">${esc(tr("Bezpośrednia edycja JSON w miejscu (nazwa pliku i ID chmury zostają zachowane).", "Direct in-place JSON edit (filename and cloud ID preserved)."))}</span>
+                 <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCloseEdit()">${esc(tr("Anuluj", "Cancel"))}</button>
+                 <button type="button" class="btn btn-primary btn-sm" onclick="gsMgrSaveRawJson()">💾 ${esc(tr("Zapisz JSON w miejscu", "Save JSON In-Place"))}</button>
+               </div>`
+        }
+      </div>
+    `;
+  }
+
+  function buildMgrRowsHtml() {
+    if (!gs.mgrData) return "";
+    const list = getFilteredMgrList();
+    if (!list.length) {
+      return `<div class="muted-line">${esc(tr("Brak profili użytkownika w tej kategorii.", "No user profiles in this category."))}</div>`;
+    }
+    return list
+      .map((p) => {
+        const checked = gs.mgrSelectedPaths.has(p.path);
+        const isEditingThis = gs.mgrEditing && gs.mgrEditing.path === p.path;
+        return `<div class="gs-mgr-row ${isEditingThis ? "editing" : ""}">
+          <label class="gs-mgr-name">
+            <input type="checkbox" ${checked ? "checked" : ""} onchange="gsMgrToggleSelect(${esc(JSON.stringify(p.path))})" />
+            <div style="min-width:0;flex:1">
+              <div class="gs-mgr-title-line">
+                <strong>${esc(p.name)}</strong>
+                ${p.sync_status ? `<span class="gs-badge gs-badge-neutral">${esc(p.sync_status)}</span>` : ""}
+                ${riskBadgeHtml(p.risk)}
+              </div>
+              ${p.summary ? `<div class="gs-mgr-summary">${esc(p.summary)}</div>` : ""}
+              <div class="muted-line" style="font-size:0.74rem">${esc(p.inherits ? `↳ ${p.inherits}` : "")}</div>
+            </div>
+          </label>
+          <div class="btn-row wrap" style="gap:4px;flex-shrink:0">
+            ${
+              gs.mgrTab === "machine"
+                ? `<button type="button" class="btn btn-primary btn-xs" onclick="gsMgrOpenInWizard(${esc(JSON.stringify(p.path))})">✏️ ${esc(tr("Edytuj (Kreator)", "Edit (Wizard)"))}</button>
+                   <button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrOpenEdit(${esc(JSON.stringify(p.path))}, 'raw')" title="${esc(tr("Edytuj JSON i płytę", "Edit JSON & plate"))}">{ } JSON</button>`
+                : `<button type="button" class="btn btn-primary btn-xs" onclick="gsMgrOpenEdit(${esc(JSON.stringify(p.path))}, 'params')">⚙️ ${esc(tr("Edytuj", "Edit"))}</button>`
+            }
+            <button type="button" class="btn btn-ghost btn-xs" title="${esc(tr("Zmień nazwę", "Rename"))}" onclick="gsMgrRename(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">Aa</button>
+            <button type="button" class="btn btn-ghost btn-xs" title="${esc(tr("Duplikuj", "Duplicate"))}" onclick="gsMgrDuplicate(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
+            <button type="button" class="btn btn-danger-ghost btn-xs" title="${esc(tr("Usuń profil", "Delete profile"))}" onclick="gsMgrDelete(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
+          </div>
+        </div>`;
+      })
+      .join("");
   }
 
   function renderManagerView(container) {
@@ -1241,18 +1583,17 @@
     }
     const d = gs.mgrData;
     const profs = d.profiles || { machine: [], filament: [], process: [] };
-    const list = (profs[gs.mgrTab] || []).filter((p) => {
-      if (!gs.mgrSearch.trim()) return true;
-      return `${p.name || ""} ${p.path || ""}`.toLowerCase().includes(gs.mgrSearch.trim().toLowerCase());
-    });
+    const filNonSpoolCnt = (profs.filament || []).filter((p) => !p.is_bambuspool).length;
+    const filSpoolCnt = (profs.filament || []).length - filNonSpoolCnt;
 
     const tabBtns = [
-      { id: "machine", lbl: `${tr("Drukarki", "Printers")} (${(profs.machine || []).length})` },
-      { id: "filament", lbl: `${tr("Filamenty", "Filaments")} (${(profs.filament || []).length})` },
-      { id: "process", lbl: `${tr("Procesy", "Processes")} (${(profs.process || []).length})` },
+      { id: "machine", lbl: `🖨️ ${tr("Drukarki", "Printers")} (${(profs.machine || []).length})` },
+      { id: "filament", lbl: `🧵 ${tr("Filamenty", "Filaments")} (${(profs.filament || []).length})` },
+      { id: "process", lbl: `⚙️ ${tr("Procesy", "Processes")} (${(profs.process || []).length})` },
     ];
 
     container.innerHTML = `
+      ${renderMgrEditorPanel()}
       <div class="card">
         <div class="card-header" style="margin-bottom:12px">
           <div class="gs-cat-pills">
@@ -1265,7 +1606,7 @@
           <div class="btn-row wrap">
             ${
               d.duplicate_bambuspools_count > 0
-                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCleanupDups()">🧹 ${esc(tr(`Wyczyść duplikaty (${d.duplicate_bambuspools_count})`, `Clean Duplicates (${d.duplicate_bambuspools_count})`))}</button>`
+                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCleanupDups()">🧹 ${esc(tr(`Wyczyść stare duplikaty (${d.duplicate_bambuspools_count})`, `Clean Old Duplicates (${d.duplicate_bambuspools_count})`))}</button>`
                 : ""
             }
             ${
@@ -1287,39 +1628,33 @@
             <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrExportZip()" ${gs.mgrSelectedPaths.size ? "" : "disabled"}>
               📤 ${esc(tr("Eksport ZIP", "Export ZIP"))} (${gs.mgrSelectedPaths.size})
             </button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" onclick="gsMgrBatchDelete()" ${gs.mgrSelectedPaths.size ? "" : "disabled"}>
+              🗑️ ${esc(tr("Usuń zaznaczone", "Delete Selected"))} (${gs.mgrSelectedPaths.size})
+            </button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="gsMgrRefresh()">🔄</button>
           </div>
         </div>
 
-        <input type="search" id="gs-mgr-search" class="input select-sm gs-search-inp" style="margin-bottom:12px" value="${esc(gs.mgrSearch)}"
-          placeholder="${esc(tr("Filtruj profile po nazwie…", "Filter profiles by name…"))}"
-          oninput="gsMgrSetSearch(this.value)" />
+        <div class="row wrap" style="gap:10px;align-items:center;margin-bottom:12px">
+          <input type="search" id="gs-mgr-search" class="input select-sm gs-search-inp" value="${esc(gs.mgrSearch)}"
+            placeholder="${esc(tr("Filtruj profile po nazwie, bazie lub parametrach…", "Filter profiles by name, parent, or settings…"))}"
+            oninput="gsMgrSetSearch(this.value)" />
+          ${
+            gs.mgrTab === "filament" && filSpoolCnt > 0
+              ? `<label class="checkbox-row" style="font-size:0.8rem;margin:0">
+                  <input type="checkbox" ${gs.mgrHideBambuSpool ? "checked" : ""} onchange="gsMgrToggleHideSpools(this.checked)" />
+                  <span>${esc(tr(`Ukryj auto-szpule BambuSpool # (${filSpoolCnt})`, `Hide auto BambuSpool # spools (${filSpoolCnt})`))}</span>
+                </label>`
+              : ""
+          }
+          <div class="btn-row" style="gap:5px;margin-left:auto">
+            <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrSelectVisible(true)">☑️ ${esc(tr("Zaznacz widoczne", "Select Visible"))}</button>
+            ${gs.mgrSelectedPaths.size ? `<button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrSelectVisible(false)">✖ ${esc(tr("Odznacz", "Clear"))}</button>` : ""}
+          </div>
+        </div>
 
         <div id="gs-mgr-list-wrap" class="gs-mgr-list">
-          ${
-            list.length
-              ? list
-                  .map((p) => {
-                    const checked = gs.mgrSelectedPaths.has(p.path);
-                    return `<div class="gs-mgr-row">
-                      <label class="gs-mgr-name">
-                        <input type="checkbox" ${checked ? "checked" : ""} onchange="gsMgrToggleSelect(${esc(JSON.stringify(p.path))})" />
-                        <div>
-                          <strong>${esc(p.name)}</strong>
-                          <div class="muted-line" style="font-size:0.76rem">${esc(p.inherits ? `↳ ${p.inherits}` : "")} ${p.source ? `· ${esc(p.source)}` : ""}</div>
-                        </div>
-                      </label>
-                      <div class="btn-row" style="gap:4px">
-                        ${gs.mgrTab === "machine" ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrOpenInWizard(${esc(JSON.stringify(p.path))})">🧙 ${esc(tr("Kreator", "Wizard"))}</button>` : ""}
-                        <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrRename(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">✏️</button>
-                        <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrDuplicate(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
-                        <button type="button" class="btn btn-danger-ghost btn-xs" onclick="gsMgrDelete(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
-                      </div>
-                    </div>`;
-                  })
-                  .join("")
-              : `<div class="muted-line">${esc(tr("Brak profili użytkownika w tej kategorii.", "No user profiles in this category."))}</div>`
-          }
+          ${buildMgrRowsHtml()}
         </div>
       </div>
     `;
@@ -1328,40 +1663,21 @@
   window.gsMgrRefresh = loadProfileManager;
   window.gsMgrSetTab = function (t) {
     gs.mgrTab = t;
+    gs.mgrEditing = null;
     renderGcodeStudio();
   };
-  function buildMgrRowsHtml() {
-    if (!gs.mgrData) return "";
-    const profs = gs.mgrData.profiles || { machine: [], filament: [], process: [] };
-    const list = (profs[gs.mgrTab] || []).filter((p) => {
-      if (!gs.mgrSearch.trim()) return true;
-      return `${p.name || ""} ${p.path || ""}`.toLowerCase().includes(gs.mgrSearch.trim().toLowerCase());
-    });
-    if (!list.length) {
-      return `<div class="muted-line">${esc(tr("Brak profili użytkownika w tej kategorii.", "No user profiles in this category."))}</div>`;
+  window.gsMgrToggleHideSpools = function (v) {
+    gs.mgrHideBambuSpool = !!v;
+    renderGcodeStudio();
+  };
+  window.gsMgrSelectVisible = function (selectAll) {
+    if (!selectAll) {
+      gs.mgrSelectedPaths.clear();
+    } else {
+      getFilteredMgrList().forEach((p) => gs.mgrSelectedPaths.add(p.path));
     }
-    return list
-      .map((p) => {
-        const checked = gs.mgrSelectedPaths.has(p.path);
-        return `<div class="gs-mgr-row">
-          <label class="gs-mgr-name">
-            <input type="checkbox" ${checked ? "checked" : ""} onchange="gsMgrToggleSelect(${esc(JSON.stringify(p.path))})" />
-            <div>
-              <strong>${esc(p.name)}</strong>
-              <div class="muted-line" style="font-size:0.76rem">${esc(p.inherits ? `↳ ${p.inherits}` : "")} ${p.source ? `· ${esc(p.source)}` : ""}</div>
-            </div>
-          </label>
-          <div class="btn-row" style="gap:4px">
-            ${gs.mgrTab === "machine" ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrOpenInWizard(${esc(JSON.stringify(p.path))})">🧙 ${esc(tr("Kreator", "Wizard"))}</button>` : ""}
-            <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrRename(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">✏️</button>
-            <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrDuplicate(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
-            <button type="button" class="btn btn-danger-ghost btn-xs" onclick="gsMgrDelete(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
-          </div>
-        </div>`;
-      })
-      .join("");
-  }
-
+    renderGcodeStudio();
+  };
   window.gsMgrSetSearch = function (v) {
     gs.mgrSearch = v;
     const wrap = document.getElementById("gs-mgr-list-wrap");
@@ -1372,6 +1688,107 @@
     else gs.mgrSelectedPaths.add(path);
     renderGcodeStudio();
   };
+  window.gsMgrOpenEdit = function (path, tab) {
+    if (!gs.mgrData) return;
+    const profs = gs.mgrData.profiles || {};
+    const list = profs[gs.mgrTab] || [];
+    const found = list.find((p) => p.path === path);
+    if (!found) return;
+    let bedType = "Textured PEI Plate";
+    const sum = String(found.summary || "");
+    if (sum.includes("Smooth/High Temp")) bedType = "High Temp Plate";
+    else if (sum.includes("SuperTack")) bedType = "Supertack Plate";
+    else if (sum.includes("Cool Plate")) bedType = "Cool Plate";
+    gs.mgrEditing = {
+      path: found.path,
+      kind: found.kind || gs.mgrTab,
+      name: found.name,
+      data: found.data || {},
+      tab: tab || (gs.mgrTab === "machine" ? "raw" : "params"),
+      rawText: JSON.stringify(found.data || {}, null, 2),
+      bedType,
+    };
+    renderGcodeStudio();
+    document.querySelector(".gs-mgr-editor")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  window.gsMgrEditSetTab = function (tab) {
+    if (!gs.mgrEditing) return;
+    gs.mgrEditing.tab = tab;
+    renderGcodeStudio();
+  };
+  window.gsMgrCloseEdit = function () {
+    gs.mgrEditing = null;
+    renderGcodeStudio();
+  };
+  window.gsMgrSaveEditParams = async function () {
+    if (!gs.mgrEditing) return;
+    const grid = document.getElementById("gs-mgr-edit-grid");
+    if (!grid) return;
+    const updates = {};
+    grid.querySelectorAll("input[data-param-key]").forEach((inp) => {
+      const k = inp.getAttribute("data-param-key");
+      const v = String(inp.value || "").trim();
+      if (k && v) updates[k] = v;
+    });
+    if (!Object.keys(updates).length) {
+      return showToast(tr("Wpisz co najmniej jeden parametr do zapisania.", "Enter at least one parameter to save."), "error");
+    }
+    try {
+      await gsFetch("/api/gcode-studio/profiles/update-params", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          json_path: gs.mgrEditing.path,
+          kind: gs.mgrEditing.kind,
+          updates,
+        }),
+      });
+      showToast(tr("Zaktualizowano profil w miejscu (bez tworzenia duplikatu)!", "Profile updated in-place (no duplicate created)!"));
+      gs.mgrEditing = null;
+      await loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrSaveRawJson = async function () {
+    if (!gs.mgrEditing) return;
+    const ta = document.getElementById("gs-mgr-raw-json");
+    if (!ta) return;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(ta.value);
+    } catch (e) {
+      return showToast(`${tr("Niepoprawny JSON", "Invalid JSON")}: ${e.message}`, "error");
+    }
+    try {
+      await gsFetch("/api/gcode-studio/profiles/raw-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: gs.mgrEditing.path, raw_json: parsed }),
+      });
+      showToast(tr("Zapisano JSON profilu w miejscu!", "Saved profile JSON in-place!"));
+      gs.mgrEditing = null;
+      await loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrSaveBedType = async function () {
+    if (!gs.mgrEditing) return;
+    const sel = document.getElementById("gs-mgr-bed-sel");
+    if (!sel) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/set-bed-type", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: gs.mgrEditing.path, bed_type: sel.value }),
+      });
+      showToast(res.message || tr("Zapisano płytę roboczą.", "Build plate saved."), res.ok ? undefined : "error");
+      await loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
   window.gsMgrOpenInWizard = async function (path) {
     try {
       const res = await gsFetch("/api/gcode-studio/wizard/load-profile", {
@@ -1380,10 +1797,15 @@
         body: JSON.stringify({ json_path: path }),
       });
       gs.wizConfig = res.config;
+      gs.wizEditingPath = path;
+      gs.wizEditingName = res.config?.profile_name || "";
+      gs.wizLoadNotes = Array.isArray(res.notes) ? res.notes : [];
+      gs.wizManualEdit = false;
+      gs.wizOverrides = {};
       gs.subView = "wizard";
       renderGcodeStudio();
       refreshWizardPreview();
-      showToast(tr("Wczytano profil do Kreatora G-code!", "Loaded profile into G-code Wizard!"));
+      showToast(tr("Wczytano istniejący profil do edycji w Kreatorze!", "Loaded existing profile into Wizard for in-place editing!"));
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -1397,6 +1819,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ json_path: path, new_name: newName.trim() }),
       });
+      if (gs.mgrEditing && gs.mgrEditing.path === path) gs.mgrEditing = null;
       showToast(tr("Zmieniono nazwę profilu.", "Profile renamed."));
       loadProfileManager();
     } catch (err) {
@@ -1421,13 +1844,43 @@
   window.gsMgrDelete = async function (path, name) {
     if (!window.confirm(`${tr("Usunąć profil", "Delete profile")} "${name}"?`)) return;
     try {
-      await gsFetch("/api/gcode-studio/profiles/delete", {
+      const res = await gsFetch("/api/gcode-studio/profiles/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ json_path: path }),
       });
       gs.mgrSelectedPaths.delete(path);
-      showToast(tr("Usunięto profil.", "Profile deleted."));
+      if (gs.mgrEditing && gs.mgrEditing.path === path) gs.mgrEditing = null;
+      if (gs.wizEditingPath === path) {
+        gs.wizEditingPath = null;
+        gs.wizEditingName = "";
+      }
+      const msg =
+        res.deleted === "queued_cloud_delete"
+          ? tr("Oznaczono do usunięcia w Bambu Cloud Sync — zniknie po restarcie Bambu Studio.", "Queued for Bambu Cloud Sync delete — disappears after restarting Bambu Studio.")
+          : tr("Usunięto profil.", "Profile deleted.");
+      showToast(msg);
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrBatchDelete = async function () {
+    const paths = Array.from(gs.mgrSelectedPaths);
+    if (!paths.length) return;
+    if (!window.confirm(tr(`Usunąć ${paths.length} zaznaczonych profili z Bambu Studio?`, `Delete ${paths.length} selected Bambu Studio profiles?`))) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/batch-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_paths: paths }),
+      });
+      gs.mgrSelectedPaths.clear();
+      gs.mgrEditing = null;
+      const cloudNote = res.queued_cloud_delete > 0
+        ? tr(` (${res.queued_cloud_delete} w kolejce Cloud Sync — zrestartuj Bambu Studio)`, ` (${res.queued_cloud_delete} queued for Cloud Sync — restart Bambu Studio)`)
+        : "";
+      showToast(tr(`Usunięto ${res.total_deleted} profili${cloudNote}.`, `Deleted ${res.total_deleted} profiles${cloudNote}.`));
       loadProfileManager();
     } catch (err) {
       showToast(err.message, "error");
@@ -1476,7 +1929,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !!en }),
       });
-      showToast(res.message || "OK");
+      showToast(res.message || "OK", res.ok ? undefined : "error");
       loadProfileManager();
     } catch (err) {
       showToast(err.message, "error");

@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.48] - 2026-12-03
+
+### Added & Fixed
+- **Full In-Place Bambu Studio Profile Manager & G-code Studio Parity on PC & Android (`backend/gcode_studio/`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `scripts/export_gcode_studio_offline.py`):**
+  - Added true **in-place editing without creating duplicate profiles** for Printer (`machine`), Filament (`filament`), and Process (`process`) Bambu Studio presets — including a full parameter editor, `{ } Raw JSON` editor (`POST /api/gcode-studio/profiles/raw-update`), direct build-plate sync (`POST /api/gcode-studio/profiles/set-bed-type`), bulk delete (`POST /api/gcode-studio/profiles/batch-delete`), rich `summary`/`sync_status`/`risk` badges, and a "Hide auto `BambuSpool #` spools" toggle on both PC and Android.
+  - Added **"📂 Load Existing Printer Profile"** bar inside the Permanent G-code Wizard (PC & Android) with `💾 Overwrite Profile` (cleanly handles in-place renames via `editing_path`), `📋 Save as Copy`, `🗑️ Delete Profile`, and manual G-code override editing (`✏️ Edit G-code manually`).
+  - Fixed Bambu Cloud Sync duplicate bug on in-place edits (`_write_updated_info_preserve_cloud` now preserves existing cloud `setting_id` and writes `sync_info = update` instead of resetting to `create`), fixed Timelapse preview key (`time_lapse_gcode`), fixed `build_plate` selector parity, switched Wizard version to dynamic `detect_bambu_studio_preset_version()`, added 1-click "Open in Studio" for patched files, and added `scripts/export_gcode_studio_offline.py`.
+
 ## [8.3.47] - 2026-12-03
 
 ### Added
