@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.46] - 2026-12-03
+
+### Naprawiono i Usunięto
+- **Trwałe usunięcie duplikowania plików `.json` w Bambu Studio / OrcaSlicer przy każdej zmianie wagi szpuli (`backend/bambu_studio.py`, `backend/slicer_bridge.py`, `backend/db.py`, `backend/main.py`, `frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`):**
+  - Trwale usunięto dopisywanie zmiennej wagi (`[XXXg]` / `(XXXg)`) do nazw i plików profili filamentów w Bambu Studio, OrcaSlicer, Creality Print i PrusaSlicer — każda aktywna szpula ma teraz **dokładnie 1 stały plik profilu**, który nigdy nie mnoży się po wydruku ani ważeniu.
+  - Dodano pomijanie zapisu niezmienionych plików oraz aktualizację w miejscu (`sync_info = update`), dzięki czemu zmiana samej wagi powoduje **0 zapisów `.json`** i **0 duplikatów w Bambu Cloud Sync** (bieżąca waga nadal aktualizuje się automatycznie w Bambu Cloud Filament Manager oraz w SpoolPilot na PC i Androidzie).
+  - Dodano automatyczne sprzątanie starych duplikatów z wagą w nazwie (`cleanup_duplicate_bambu_studio_presets`, `cleanup_duplicate_slicer_presets` oraz `POST /api/studio/cleanup-duplicates`) uruchamiane przy starcie aplikacji i każdej synchronizacji (bez naruszania własnych profili użytkownika).
+  - Usunięto opcję dopisywania wagi w nazwie profilu z zakładki Bambu Studio i Ustawień oraz dodano migrację SQLite wyłączającą ją na stałe u wszystkich aktualizujących użytkowników.
+
 ## [8.3.45] - 2026-12-03
 
 ### Dodano

@@ -505,7 +505,7 @@ def test_slicer_bridge_engineering_materials_zero_cost_and_negative_grams(tmp_pa
     data = json.loads(json_files[0].read_text(encoding="utf-8"))
     assert data["filament_type"] == ["PA-CF"]
     assert data["filament_cost"] == ["0.00"]
-    assert "(0g)" in data["name"]
+    assert "g)" not in data["name"] and "g]" not in data["name"]
 
     res_p = export_spools_to_prusaslicer(spools, appdata_override=tmp_path)
     assert res_p["ok"] is True
@@ -514,7 +514,8 @@ def test_slicer_bridge_engineering_materials_zero_cost_and_negative_grams(tmp_pa
     ini_txt = ini_files[0].read_text(encoding="utf-8")
     assert "filament_type = PA-CF" in ini_txt
     assert "filament_cost = 0.00" in ini_txt
-    assert "(0g)" in ini_files[0].name
+    assert "(0g remaining)" in ini_txt
+    assert "g)" not in ini_files[0].name and "g]" not in ini_files[0].name
 
 
 def test_parsers_gcode_3mf_mesh_filament_math_qr_and_drivers(tmp_path: Path, monkeypatch):

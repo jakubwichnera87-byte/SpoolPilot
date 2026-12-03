@@ -27,6 +27,9 @@ from typing import Any
 from .bambu_cloud import hex6
 from .bambu_studio import (
     STUDIO_OPEN_EXTS,
+    _SPOOL_ID_STEM_RE,
+    _WEIGHT_SUFFIX_STEM_RE,
+    cleanup_duplicate_bambu_studio_presets,
     export_spools_to_bambu_studio_presets,
     find_bambu_studio_exe,
     launch_bambu_studio,
@@ -298,16 +301,16 @@ def _build_json_filament_preset(
     sp: dict[str, Any],
     app_prefix: str = "SpoolPilot",
     version_str: str = "2.2.0.0",
-    include_remaining_in_name: bool = True,
+    include_remaining_in_name: bool = False,
     user_id: str = "default",
+    sync_mode: str = "create",
 ) -> tuple[str, dict[str, Any], str]:
+    _ = include_remaining_in_name  # Permanently disabled so spool weight changes never spawn duplicate .json files.
     mat, m_def, eff_filament_type = _resolve_slicer_material_defaults(sp.get("material"))
 
     brand = _safe_filename_part(str(sp.get("brand") or "Generic"))
     color_name = _safe_filename_part(str(sp.get("color_name") or "Color"))
-    rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
-    weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
-    preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}")[:110].rstrip(" ._-")
+    preset_name = _safe_filename_part(f"{app_prefix} #{sp.get('id')} {brand} {mat} {color_name}")[:110].rstrip(" ._-")
     preset_id = f"SP_FIL_{int(sp.get('id') or 0):04d}"
 
     color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
@@ -382,8 +385,9 @@ def _build_json_filament_preset(
             pass
     now_ts = int(time.time())
     eff_uid = str(user_id or "default").strip() or "default"
+    eff_sync = "update" if sync_mode == "update" else "create"
     info_text = (
-        "sync_info = create\n"
+        f"sync_info = {eff_sync}\n"
         f"user_id = {eff_uid}\n"
         f"setting_id = {preset_id}\n"
         "base_id = GFSA04\n"
@@ -403,11 +407,111 @@ def _resolve_slicer_appdata(appdata_override: Path | None = None) -> Path | None
     return Path(xdg) if xdg else (Path.home() / ".config")
 
 
-def export_spools_to_orcaslicer(
-    spools: list[dict[str, Any]],
-    include_remaining_in_name: bool = True,
+def _cleanup_duplicate_files_in_dir(f_dir: Path, extensions: tuple[str, ...]) -> int:
+    """Remove legacy weight-suffixed and duplicate BambuSpool/SpoolPilot preset files in `f_dir`."""
+    if not f_dir.is_dir():
+        return 0
+    removed = 0
+    primary_ext = extensions[0]
+    for prefix in ("SpoolPilot #*", "BambuSpool #*"):
+        for ext in extensions:
+            for p in list(f_dir.glob(f"{prefix}{ext}")):
+                if _WEIGHT_SUFFIX_STEM_RE.match(p.stem):
+                    try:
+                        p.unlink(missing_ok=True)
+                        removed += 1
+                    except Exception:
+                        pass
+    by_sid: dict[int, list[Path]] = {}
+    for prefix in ("SpoolPilot #*", "BambuSpool #*"):
+        for p in f_dir.glob(f"{prefix}{primary_ext}"):
+            m = _SPOOL_ID_STEM_RE.match(p.stem)
+            if m:
+                by_sid.setdefault(int(m.group(1)), []).append(p)
+    for _sid, paths in by_sid.items():
+        if len(paths) <= 1:
+            continue
+        def _mtime_key(fp: Path) -> tuple[float, str]:
+            try:
+                return (fp.stat().st_mtime, fp.name)
+            except OSError:
+                return (0.0, fp.name)
+        paths.sort(key=_mtime_key, reverse=True)
+        for stale in paths[1:]:
+            try:
+                stale.unlink(missing_ok=True)
+                removed += 1
+            except Exception:
+                pass
+            for side_ext in extensions[1:]:
+                side_p = stale.with_suffix(side_ext)
+                if side_p.is_file():
+                    try:
+                        side_p.unlink(missing_ok=True)
+                        removed += 1
+                    except Exception:
+                        pass
+    return removed
+
+
+def cleanup_duplicate_slicer_presets(
+    bambu_uid: str | None = None,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
+    """Sweep legacy weight-suffixed (`[850g]` / `(850g)`) and duplicate preset files across all installed slicers."""
+    removed_by_slicer: dict[str, int] = {
+        "bambu_studio": 0,
+        "orcaslicer": 0,
+        "creality_print": 0,
+        "prusaslicer": 0,
+    }
+    bs_override = (appdata_override / "BambuStudio") if appdata_override is not None else None
+    try:
+        bs_clean = cleanup_duplicate_bambu_studio_presets(bambu_uid=bambu_uid, appdata_override=bs_override)
+        removed_by_slicer["bambu_studio"] = int(bs_clean.get("removed_files") or 0)
+    except Exception:
+        pass
+
+    base_appdata = _resolve_slicer_appdata(appdata_override)
+    if base_appdata is not None:
+        orca_user = base_appdata / "OrcaSlicer" / "user"
+        if orca_user.is_dir():
+            for child in orca_user.iterdir():
+                if child.is_dir():
+                    removed_by_slicer["orcaslicer"] += _cleanup_duplicate_files_in_dir(
+                        child / "filament", (".json", ".info")
+                    )
+                    removed_by_slicer["orcaslicer"] += _cleanup_duplicate_files_in_dir(
+                        child / "filament" / "base", (".json", ".info")
+                    )
+        creality_root = base_appdata / "Creality" / "Creality Print"
+        if creality_root.is_dir():
+            for ver_d in creality_root.iterdir():
+                u_root = ver_d / "user"
+                if u_root.is_dir():
+                    for child in u_root.iterdir():
+                        if child.is_dir():
+                            removed_by_slicer["creality_print"] += _cleanup_duplicate_files_in_dir(
+                                child / "filament", (".json", ".info")
+                            )
+        prusa_fil = base_appdata / "PrusaSlicer" / "filament"
+        if prusa_fil.is_dir():
+            removed_by_slicer["prusaslicer"] += _cleanup_duplicate_files_in_dir(prusa_fil, (".ini",))
+
+    total_removed = sum(removed_by_slicer.values())
+    return {
+        "ok": True,
+        "removed_files": total_removed,
+        "removed_by_slicer": removed_by_slicer,
+    }
+
+
+def export_spools_to_orcaslicer(
+    spools: list[dict[str, Any]],
+    include_remaining_in_name: bool = False,
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    _ = include_remaining_in_name  # Permanently disabled to prevent duplicate .json files on weight changes.
     base_appdata = _resolve_slicer_appdata(appdata_override)
     if base_appdata is None:
         return {"ok": False, "slicer": "orcaslicer", "written": 0, "error": "APPDATA not set"}
@@ -438,26 +542,67 @@ def export_spools_to_orcaslicer(
 
     active_spools = [s for s in spools if not s.get("archived")]
     written = 0
+    files_written = 0
+    unchanged_count = 0
+    removed_orphans = 0
     for f_dir, eff_uid in target_entries:
         f_dir.mkdir(parents=True, exist_ok=True)
-        for old in list(f_dir.glob("SpoolPilot #*.json")) + list(f_dir.glob("SpoolPilot #*.info")):
-            old.unlink(missing_ok=True)
+        prepared: list[tuple[str, str, dict[str, Any]]] = []
+        canonical_stems: set[str] = set()
         for sp in active_spools:
-            p_name, data, info_txt = _build_json_filament_preset(
+            p_name, data, _ = _build_json_filament_preset(
                 sp,
                 app_prefix="SpoolPilot",
                 version_str=version_str,
-                include_remaining_in_name=include_remaining_in_name,
+                include_remaining_in_name=False,
                 user_id=eff_uid,
             )
-            (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-            (f_dir / f"{p_name}.info").write_text(info_txt, encoding="utf-8")
+            raw_json = json.dumps(data, indent=2, ensure_ascii=False)
+            canonical_stems.add(p_name)
+            prepared.append((p_name, raw_json, sp))
+
+        clean_dirs = [f_dir]
+        if (f_dir / "base").is_dir():
+            clean_dirs.append(f_dir / "base")
+        for cdir in clean_dirs:
+            for pattern in ("SpoolPilot #*.json", "SpoolPilot #*.info", "BambuSpool #*.json", "BambuSpool #*.info"):
+                for old in cdir.glob(pattern):
+                    if cdir == f_dir and old.stem in canonical_stems:
+                        continue
+                    old.unlink(missing_ok=True)
+                    removed_orphans += 1
+
+        for p_name, raw_json, sp in prepared:
+            json_path = f_dir / f"{p_name}.json"
+            info_path = f_dir / f"{p_name}.info"
             written += 1
+            if json_path.is_file() and info_path.is_file():
+                try:
+                    if json_path.read_text(encoding="utf-8", errors="ignore") == raw_json:
+                        unchanged_count += 1
+                        continue
+                except OSError:
+                    pass
+            sync_mode = "update" if (json_path.is_file() or info_path.is_file()) else "create"
+            _, _, info_txt = _build_json_filament_preset(
+                sp,
+                app_prefix="SpoolPilot",
+                version_str=version_str,
+                include_remaining_in_name=False,
+                user_id=eff_uid,
+                sync_mode=sync_mode,
+            )
+            json_path.write_text(raw_json, encoding="utf-8")
+            info_path.write_text(info_txt, encoding="utf-8")
+            files_written += 1
 
     return {
         "ok": True,
         "slicer": "orcaslicer",
         "written": written,
+        "files_written": files_written,
+        "unchanged_count": unchanged_count,
+        "removed_orphans": removed_orphans,
         "spools_count": len(active_spools),
         "target_folders": [str(d) for d, _ in target_entries],
     }
@@ -465,9 +610,10 @@ def export_spools_to_orcaslicer(
 
 def export_spools_to_creality_print(
     spools: list[dict[str, Any]],
-    include_remaining_in_name: bool = True,
+    include_remaining_in_name: bool = False,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
+    _ = include_remaining_in_name  # Permanently disabled to prevent duplicate .json files on weight changes.
     base_appdata = _resolve_slicer_appdata(appdata_override)
     if base_appdata is None:
         return {"ok": False, "slicer": "creality_print", "written": 0, "error": "APPDATA not set"}
@@ -490,21 +636,48 @@ def export_spools_to_creality_print(
 
     active_spools = [s for s in spools if not s.get("archived")]
     written = 0
+    files_written = 0
+    unchanged_count = 0
+    removed_orphans = 0
     for f_dir, ver_str in target_entries:
         f_dir.mkdir(parents=True, exist_ok=True)
-        for old in f_dir.glob("SpoolPilot #*.json"):
-            old.unlink(missing_ok=True)
+        prepared: list[tuple[str, str]] = []
+        canonical_stems: set[str] = set()
         for sp in active_spools:
             p_name, data, _ = _build_json_filament_preset(
-                sp, app_prefix="SpoolPilot", version_str=ver_str, include_remaining_in_name=include_remaining_in_name
+                sp, app_prefix="SpoolPilot", version_str=ver_str, include_remaining_in_name=False
             )
-            (f_dir / f"{p_name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            raw_json = json.dumps(data, indent=2, ensure_ascii=False)
+            canonical_stems.add(p_name)
+            prepared.append((p_name, raw_json))
+
+        for pattern in ("SpoolPilot #*.json", "SpoolPilot #*.info", "BambuSpool #*.json", "BambuSpool #*.info"):
+            for old in f_dir.glob(pattern):
+                if old.stem in canonical_stems and old.suffix == ".json":
+                    continue
+                old.unlink(missing_ok=True)
+                removed_orphans += 1
+
+        for p_name, raw_json in prepared:
+            json_path = f_dir / f"{p_name}.json"
             written += 1
+            if json_path.is_file():
+                try:
+                    if json_path.read_text(encoding="utf-8", errors="ignore") == raw_json:
+                        unchanged_count += 1
+                        continue
+                except OSError:
+                    pass
+            json_path.write_text(raw_json, encoding="utf-8")
+            files_written += 1
 
     return {
         "ok": True,
         "slicer": "creality_print",
         "written": written,
+        "files_written": files_written,
+        "unchanged_count": unchanged_count,
+        "removed_orphans": removed_orphans,
         "spools_count": len(active_spools),
         "target_folders": [str(d) for d, _ in target_entries],
     }
@@ -512,9 +685,10 @@ def export_spools_to_creality_print(
 
 def export_spools_to_prusaslicer(
     spools: list[dict[str, Any]],
-    include_remaining_in_name: bool = True,
+    include_remaining_in_name: bool = False,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
+    _ = include_remaining_in_name  # Permanently disabled so spool weight changes never spawn duplicate .ini files.
     base_appdata = _resolve_slicer_appdata(appdata_override)
     if base_appdata is None:
         return {"ok": False, "slicer": "prusaslicer", "written": 0, "error": "APPDATA not set"}
@@ -523,11 +697,11 @@ def export_spools_to_prusaslicer(
     fil_dir = cfg_dir / "filament"
     fil_dir.mkdir(parents=True, exist_ok=True)
     (fil_dir / "SpoolPilot_Config_Bundle.ini").unlink(missing_ok=True)
-    for old in fil_dir.glob("SpoolPilot #*.ini"):
-        old.unlink(missing_ok=True)
 
     active_spools = [s for s in spools if not s.get("archived")]
-    bundle_lines: list[str] = ["# generated by SpoolPilot v8.0.0 — PrusaSlicer Filament Config Bundle", ""]
+    bundle_lines: list[str] = ["# generated by SpoolPilot v8.3.46 — PrusaSlicer Filament Config Bundle", ""]
+    prepared: list[tuple[str, str]] = []
+    canonical_stems: set[str] = set()
     written = 0
 
     for sp in active_spools:
@@ -536,8 +710,7 @@ def export_spools_to_prusaslicer(
         brand = _safe_ini_part(_safe_filename_part(str(sp.get("brand") or "Generic")))
         color_name = _safe_ini_part(_safe_filename_part(str(sp.get("color_name") or "Color")))
         rem_g = int(round(max(0.0, float(sp.get("remaining_g") or 0.0))))
-        weight_tag = f" ({rem_g}g)" if include_remaining_in_name else ""
-        preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}{weight_tag}"))[:110].rstrip(" ._-")
+        preset_name = _safe_ini_part(_safe_filename_part(f"SpoolPilot #{sp.get('id')} {brand} {mat} {color_name}"))[:110].rstrip(" ._-")
 
         color_hex = hex6(sp.get("rgba") or sp.get("hex") or sp.get("color_hex") or "#CCCCCC")
         raw_cost = sp.get("effective_cost_per_kg")
@@ -608,13 +781,32 @@ def export_spools_to_prusaslicer(
                     kv_lines.append(f'start_filament_gcode = "M900 K{pa_val:.4f} ; SpoolPilot PA K-factor"')
             except (ValueError, TypeError):
                 pass
-        ini_text = "# generated by SpoolPilot v8.0.0\n" + "\n".join(kv_lines) + "\n"
-        (fil_dir / f"{preset_name}.ini").write_text(ini_text, encoding="utf-8")
+        ini_text = "# generated by SpoolPilot v8.3.46\n" + "\n".join(kv_lines) + "\n"
+        canonical_stems.add(preset_name)
+        prepared.append((preset_name, ini_text))
 
         bundle_lines.append(f"[filament:{preset_name}]")
         bundle_lines.extend(kv_lines)
         bundle_lines.append("")
         written += 1
+
+    removed_orphans = 0
+    for pattern in ("SpoolPilot #*.ini", "BambuSpool #*.ini"):
+        for old in fil_dir.glob(pattern):
+            if old.stem in canonical_stems:
+                continue
+            old.unlink(missing_ok=True)
+            removed_orphans += 1
+
+    for preset_name, ini_text in prepared:
+        ini_path = fil_dir / f"{preset_name}.ini"
+        if ini_path.is_file():
+            try:
+                if ini_path.read_text(encoding="utf-8", errors="ignore") == ini_text:
+                    continue
+            except OSError:
+                pass
+        ini_path.write_text(ini_text, encoding="utf-8")
 
     bundle_path = cfg_dir / "SpoolPilot_Config_Bundle.ini"
     bundle_path.write_text("\n".join(bundle_lines), encoding="utf-8")
@@ -623,6 +815,7 @@ def export_spools_to_prusaslicer(
         "ok": True,
         "slicer": "prusaslicer",
         "written": written,
+        "removed_orphans": removed_orphans,
         "spools_count": len(active_spools),
         "bundle_path": str(bundle_path),
         "target_folders": [str(fil_dir)],
@@ -632,12 +825,13 @@ def export_spools_to_prusaslicer(
 def export_spools_to_all_slicers(
     spools: list[dict[str, Any]],
     bambu_uid: str | None = None,
-    include_remaining_in_name: bool = True,
+    include_remaining_in_name: bool = False,
     target_slicers: list[str] | None = None,
     appdata_override: Path | None = None,
     printer_spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Export spools across Bambu Studio, OrcaSlicer, PrusaSlicer, and Creality Print."""
+    _ = include_remaining_in_name  # Permanently disabled so spool weight changes never create duplicate presets.
     targets = [s.lower() for s in target_slicers] if target_slicers else ["bambu_studio", "orcaslicer", "prusaslicer", "creality_print"]
     results: dict[str, Any] = {}
     counts_by_slicer: dict[str, int] = {}
@@ -647,7 +841,7 @@ def export_spools_to_all_slicers(
         bs_res = export_spools_to_bambu_studio_presets(
             spools,
             bambu_uid=bambu_uid,
-            include_grams_in_name=include_remaining_in_name,
+            include_grams_in_name=False,
             appdata_override=(appdata_override / "BambuStudio") if appdata_override is not None else None,
             printer_spec=printer_spec,
         )
@@ -661,21 +855,21 @@ def export_spools_to_all_slicers(
         total_written += bs_written
 
     if "orcaslicer" in targets:
-        orca_res = export_spools_to_orcaslicer(spools, include_remaining_in_name, appdata_override=appdata_override)
+        orca_res = export_spools_to_orcaslicer(spools, False, appdata_override=appdata_override)
         results["orcaslicer"] = orca_res
         orca_written = int(orca_res.get("written") or 0)
         counts_by_slicer["orcaslicer"] = orca_written
         total_written += orca_written
 
     if "prusaslicer" in targets:
-        prusa_res = export_spools_to_prusaslicer(spools, include_remaining_in_name, appdata_override=appdata_override)
+        prusa_res = export_spools_to_prusaslicer(spools, False, appdata_override=appdata_override)
         results["prusaslicer"] = prusa_res
         prusa_written = int(prusa_res.get("written") or 0)
         counts_by_slicer["prusaslicer"] = prusa_written
         total_written += prusa_written
 
     if "creality_print" in targets:
-        cr_res = export_spools_to_creality_print(spools, include_remaining_in_name, appdata_override=appdata_override)
+        cr_res = export_spools_to_creality_print(spools, False, appdata_override=appdata_override)
         results["creality_print"] = cr_res
         cr_written = int(cr_res.get("written") or 0)
         counts_by_slicer["creality_print"] = cr_written
