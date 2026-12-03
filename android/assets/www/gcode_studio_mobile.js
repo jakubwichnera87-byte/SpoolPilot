@@ -255,10 +255,11 @@
         warm_70: tr("Utrzymuj 70°C (PETG — bez stygnięcia stołu)", "Hold 70°C (PETG — stays preheated)"),
       },
       wait_bed_cool_temp: {
-        "35": tr("❄️ ~35°C (chłodny stół — łatwe odklejanie)", "❄️ ~35°C (cool bed — easiest release)"),
-        "39": tr("❄️ ~39°C (optymalne dla PLA / PETG)", "❄️ ~39°C (optimal for PLA / PETG)"),
-        "42": tr("❄️ ~42°C (szybsze zakończenie)", "❄️ ~42°C (faster finish)"),
-        "45": tr("❄️ ~45°C (minimalne czekanie)", "❄️ ~45°C (minimal wait)"),
+        "90s": tr("💨 90 s — Szybkie chłodzenie modelu (1.5 min, utwardzenie)", "💨 90s — Quick Part Cooldown (1.5 min, fast part set)"),
+        "45": tr("❄️ ~45°C — Lekkie chłodzenie stołu (2 min 45 s / 165 s)", "❄️ ~45°C — Light Bed Cooldown (2m 45s / 165s)"),
+        "42": tr("❄️ ~42°C — Średnie chłodzenie stołu (3 min 40 s / 220 s)", "❄️ ~42°C — Medium Bed Cooldown (3m 40s / 220s)"),
+        "39": tr("❄️ ~39°C — Optymalne PLA / PETG (5 min / 300 s)", "❄️ ~39°C — Optimal PLA / PETG (5 min / 300s)"),
+        "35": tr("❄️ ~35°C — Zimny stół, łatwe odklejanie (7 min / 420 s)", "❄️ ~35°C — Cool Bed, easiest release (7 min / 420s)"),
       },
     };
     return (map[field] && map[field][v]) || trLabel(v);
@@ -1096,21 +1097,46 @@
     else if (c.prime_line === "none") startLines.push("; Skipped prime line");
     startLines.push(`; Note: Full factory Bambu Studio template merge runs on PC.`);
 
+    const isA1Full = /a1\b/i.test(String(c.base_printer || "")) && !/mini/i.test(String(c.base_printer || ""));
+    const maxZ = isA1Full ? 256 : 180;
+    const safeCeil = maxZ - 25;
+    const parkX = isA1Full ? -48 : -13;
+    const coolMode = String(c.wait_bed_cool_temp || "39");
+    const defaultSecMap = { "90s": 90, "45": 165, "42": 220, "39": 300, "35": 420 };
+    const coolSec = c.wait_bed_cool
+      ? (Number(c.wait_bed_cool_sec || 0) > 0 ? Number(c.wait_bed_cool_sec) : (defaultSecMap[coolMode] || 300))
+      : (c.slow_anneal_cooldown ? 180 : 0);
+    const anyCool = !!(c.wait_bed_cool || c.slow_anneal_cooldown);
+
     const endLines = [
-      `; ===== SpoolPilot Offline End Preview =====`,
+      `; ===== SpoolPilot Offline End Preview (${isA1Full ? "A1 256mm" : "A1 mini 180mm"}) =====`,
       `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.5mm + <150C snap)" : "OFF"}`,
-      `; AMS Unload: ${c.ams_unload_end !== false ? "ON" : "OFF"} | End Bed: ${c.end_bed_mode || "off"}`,
-      `; Present Print: ${c.present_print ? "ON (X-13 clearance)" : "OFF"} | Wait Bed Cool: ${c.wait_bed_cool ? `${c.wait_bed_cool_temp || 39}C (${c.wait_bed_cool_sec || 0}s)` : "OFF"}`,
+      `; AMS Unload: ${c.ams_unload_end !== false ? "ON" : "OFF"} | End Bed: ${anyCool ? "off (overridden by cooling)" : (c.end_bed_mode || "off")}`,
+      `; Active Cooling: ${c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +20mm, guard <=${safeCeil}mm)` : "OFF"} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
       `; Auto-Eject: ${c.auto_eject ? "ON (height/by-object guarded)" : "OFF"}`,
       "",
     ];
     if (c.anti_ooze_tip) endLines.push("G92 E0\nG1 E-4.5 F1800 ; Pre-cut anti-ooze retract");
-    if (c.end_bed_mode === "warm_55") endLines.push("M140 S55 ; Keep bed warm 55C");
-    else if (c.end_bed_mode === "warm_70") endLines.push("M140 S70 ; Keep bed warm 70C");
+    if (!anyCool && c.end_bed_mode === "warm_55") endLines.push("M140 S55 ; Keep bed warm 55C");
+    else if (!anyCool && c.end_bed_mode === "warm_70") endLines.push("M140 S70 ; Keep bed warm 70C");
     else endLines.push("M140 S0 ; Bed heater off");
     endLines.push("M104 S0 ; Nozzle heater off");
-    if (c.present_print) endLines.push("G1 X-13 F9000 ; Safe off-bed clearance\nG1 Y175 F6000 ; Present print");
-    if (c.wait_bed_cool) endLines.push(`M106 P1 S255 ; Cool bed to ~${c.wait_bed_cool_temp || 39}C`);
+    if (c.slow_anneal_cooldown) {
+      endLines.push("M106 P1 S0 ; Fan off during 55C anti-warp hold\nM140 S55\nG4 S120 ; 2 min stress relief\nM140 S0");
+    }
+    if (coolSec > 0) {
+      endLines.push(
+        `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
+        `G90\nG1 Z{min(max_layer_z + 25.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+25mm)`,
+        `G1 Z{min(max_layer_z + 20.0, ${maxZ}.0)} F1200 ; Hover +20mm (2cm) above print`,
+        `M106 P1 S255 ; 5-point sweep fan 100% (${coolSec}s, zero M190 R)\nG4 S${coolSec}\nM106 P1 S0`,
+        `G1 Z{min(max_layer_z + 80.0, ${maxZ}.0)} F1200 ; Lift Z FIRST before parking\nG1 X${parkX} Y180 F6000`,
+        `{else}`,
+        `G90\nG1 Z${maxZ} F1200 ; Tall/by-object: lift Z FIRST to full ceiling!\nG1 X${parkX} F6000\nM106 P1 S255\nG4 S${coolSec}\nM106 P1 S0\nG1 X${parkX} Y180 F6000`,
+        `{endif}`
+      );
+    }
+    if (c.present_print) endLines.push(`G1 X${parkX} F6000 ; Safe off-bed clearance\nG1 X${parkX} Y180 F6000 ; Present print`);
     if (c.end_melody === "Cisza (Mute)") {
       endLines.push("; End melody muted");
     } else if (endMel) {
@@ -1295,8 +1321,9 @@
           ${mobChk("vibration_sweep", tr("Test rezonansu silników (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test wibracji przed drukiem — można wyłączyć, gdy drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
           ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
           ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -4.5 mm przed cięciem i strzepuje nitkę na chłodnej dyszy (<150°C).", "Retracts -4.5 mm before cut & snaps tip cool (<150°C) to stop oozing."))}
-          ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą (X-13) i wysuwa stół do przodu do łatwego odbioru.", "Clears toolhead off-bed (X-13) and slides plate forward for easy removal."))}
-          ${mobChk("wait_bed_cool", tr("Czekaj na schłodzenie stołu", "Wait for Bed Cooldown"), tr("Chłodzi stół wentylatorem do wybranej temperatury °C zanim zakończy druk.", "Cools bed with fan down to target °C before finishing the job."))}
+          ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
+          ${mobChk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +20 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz poniżej.", "Lifts +20 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode below."))}
+          ${mobChk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
           ${mobChk("auto_eject", tr("Auto-Eject (zsuwanie wydruku)", "Auto-Eject (Experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk głowicą — tylko do druku seryjnego PLA!", "After 7 min cooldown pushes short print off bed — batch PLA runs only!"))}
           ${mobChk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk, gdy wykryje zablokowaną lub splątaną szpulę filamentu.", "Pauses print automatically if a tangled or jammed spool is detected."))}
           ${mobChk("plate_detect", tr("Wykrywanie kodu QR płyty roboczej", "Build Plate QR Detection"), tr("Sprawdza kod QR na płycie (wyłącz dla zamienników PEO/PEY bez kodu QR).", "Verifies plate QR code (disable for 3rd-party PEO/PEY plates without QR)."))}
@@ -1333,19 +1360,23 @@
           </div>
         </div>
 
-        <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}</label>
-        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('end_bed_mode', this.value, true)">
-          ${optHtml(["off", "warm_55", "warm_70"], cfg.end_bed_mode || "off", "end_bed_mode")}
-        </select>
+        <div style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "0.55" : "1"}">
+          <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? ` (${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})` : ""}</label>
+          <select id="mob-wiz-end-bed" class="inp" style="margin-bottom:8px" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "disabled" : ""} onchange="mobGsWizSet('end_bed_mode', this.value, true)">
+            ${optHtml(["off", "warm_55", "warm_70"], cfg.end_bed_mode || "off", "end_bed_mode")}
+          </select>
+        </div>
 
-        <label class="mob-gs-field-lbl">❄️ ${esc(tr("Docelowa temperatura chłodzenia stołu", "Bed Cooldown Target Temp"))}</label>
-        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('wait_bed_cool_temp', this.value, true)">
-          ${optHtml(["35", "39", "42", "45"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}
-        </select>
+        <div style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
+          <label class="mob-gs-field-lbl">❄️ ${esc(tr("Tryb / czas chłodzenia (wymaga włączenia opcji powyżej)", "Cooling Mode / Duration (requires toggle above)"))}</label>
+          <select id="mob-wiz-cool-temp" class="inp" style="margin-bottom:8px" ${cfg.wait_bed_cool ? "" : "disabled"} onchange="mobGsWizSet('wait_bed_cool_temp', this.value, true)">
+            ${optHtml(["90s", "45", "42", "39", "35"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}
+          </select>
+        </div>
 
-        <div style="margin-bottom:10px">
-          <label class="mob-gs-field-lbl">⏱️ ${esc(tr("Czas nadmuchu chłodzenia stołu w sek. (0 = auto)", "Bed Cooldown Fan Duration in sec (0 = auto)"))}</label>
-          <input type="number" class="inp" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("0 = automatycznie", "0 = automatic"))}" />
+        <div style="margin-bottom:10px;opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
+          <label class="mob-gs-field-lbl">⏱️ ${esc(tr("Własny czas nadmuchu w sek. (0 = wg trybu powyżej)", "Custom Fan Duration in sec (0 = use mode above)"))}</label>
+          <input id="mob-wiz-cool-sec" type="number" class="inp" min="0" max="1800" step="15" ${cfg.wait_bed_cool ? "" : "disabled"} value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("0 = wg trybu", "0 = use mode"))}" />
         </div>
 
         <div class="row" style="gap:6px;flex-wrap:wrap">
@@ -1393,6 +1424,9 @@
   window.mobGsWizSet = function (k, v, refresh) {
     if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
     ms.wizCfg[k] = v;
+    if (k === "wait_bed_cool" || k === "wait_bed_cool_temp" || k === "wait_bed_cool_sec") {
+      ms.wizCfg.post_fan_cool_90s = false;
+    }
     if (k === "start_melody") ms.wizCfg.start_sound = v !== "Cisza (Mute)";
     if (k === "end_melody") ms.wizCfg.end_sound = v !== "Cisza (Mute)";
     saveMobWizDraft();

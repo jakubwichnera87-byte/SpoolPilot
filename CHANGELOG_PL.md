@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.52] - 2026-12-03
+
+### Naprawiono i Ulepszono
+- **100% bezpieczne antykolizyjne chłodzenie po druku (A1 / A1 mini / CoreXY / surowe `.gcode`) i ujednolicone czytelne menu chłodzenia (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8352_cooling_safety_and_clear_ui.py`):**
+  - Dodano automatyczne wykrywanie przestrzeni roboczej drukarki (`_detect_printer_envelope`) dla **Bambu Lab A1 (`256 mm`, park `X-48`, wycieraczka `X-48.2↔X-28.5`)**, **A1 mini (`180 mm`, park `X-13`, wycieraczka `X-13.5↔X0`)** i **CoreXY (`250 mm`)**, zaostrzono próg przelotu nad modelem do `max_z - 25 mm` (`+25 mm` podejście, `+20 mm` omiatanie), wymuszono kolejność **najpierw Z w górę, potem X/Y** we wszystkich gałęziach awaryjnych/`by object`/Anti-Ooze oraz utwardzono skanowanie rzeczywistego Z i blokadę `by object` w surowych plikach `.gcode`.
+  - Usunięto zdublowany checkbox *„Nadmuch chłodzący 90 s”* z Kreatora PC, przeniesiono **`90 s — Szybkie chłodzenie modelu`** do wspólnej listy trybów chłodzenia na PC i Androidzie, dodano czytelne wyszarzanie/blokowanie pól zależnych, dodano *Powolne studzenie Anti-Warp* do Kreatora na Androidzie oraz zaktualizowano opisy kart presetów do rzeczywistych czasów (`5 min` / `90 s`, `+20 mm`).
+
 ## [8.3.51] - 2026-12-03
 
 ### Dodano i Ulepszono

@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.52] - 2026-12-03
+
+### Fixed & Improved
+- **Collision-Proof Post-Print Cooling Across A1 / A1 mini / CoreXY / Raw G-code & Unified Cooldown UI (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8352_cooling_safety_and_clear_ui.py`):**
+  - Added automatic printer envelope detection (`_detect_printer_envelope`) for **Bambu Lab A1 (`256 mm`, park `X-48`, wiper `X-48.2↔X-28.5`)**, **A1 mini (`180 mm`, park `X-13`, wiper `X-13.5↔X0`)**, and **CoreXY (`250 mm`)**, tightened overhead sweep ceiling to `max_z - 25 mm` (`+25 mm` approach, `+20 mm` sweep clearance), enforced **Lift-Z-FIRST** in all fallback/`by object`/Anti-Ooze paths, and hardened raw `.gcode` height & `by object` scanning (`_extract_safe_raw_max_z`).
+  - Removed the redundant `90s Post-Print Cooling Fan` checkbox from PC Wizard, merged **`90s — Quick Part Cooldown`** into the unified Cooling Mode dropdown on PC & Android, added live disabled/dimmed dependency cues for dependent cooling & end-bed fields, added Slow Anneal Anti-Warp to Android Wizard, and updated preset descriptions to match calibrated `+20 mm` / `5 min` vs `90s` behavior.
+
 ## [8.3.51] - 2026-12-03
 
 ### Added & Improved

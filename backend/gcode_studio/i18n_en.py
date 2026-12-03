@@ -373,14 +373,14 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "watch_out": "Bold, loud celebration fanfare (~2.5s).",
     },
     "wait_bed_cool_39": {
-        "name": "Bed Cooldown to ~39°C (Safe, No M190 R Error!)",
-        "short_desc": "Actively cools part & plate from +30 mm above print for 4 min (~39°C) before finishing!",
-        "watch_out": "100% safe on A1 mini (zero HMS bed-limit errors!); adds 4 min active cooling at the end.",
+        "name": "Bed Cooldown to ~39°C (5 min, Safe — No M190 R!)",
+        "short_desc": "Actively cools part & plate +20 mm above print for 5 min (300s, ~39°C) with 5-point sweep.",
+        "watch_out": "100% collision-guarded on A1 & A1 mini (zero HMS errors!); adds 5 min (300s). No need to pair with Quick 90s.",
     },
     "post_print_fan_cool_90s": {
-        "name": "Turbo Part Cooldown (90s Fan 100%)",
-        "short_desc": "Moves ONCE safely +30 mm ABOVE model, blasts 100% fan for 90s, then parks aside.",
-        "watch_out": "Always safely +30 mm above top layer; combines smoothly if paired with 39°C bed cooldown.",
+        "name": "Quick Part Cooldown (90s Fan 100%)",
+        "short_desc": "Short 90s version of +20 mm overhead fan cooling — sets the part fast without waiting 5 min for bed.",
+        "watch_out": "Short 90s variant (+20 mm above model, full A1/A1 mini collision guard); no need to pair with 39°C cooldown.",
     },
     "slow_anneal_cooldown": {
         "name": "Slow Anti-Warp Cooldown (55°C → Cool)",

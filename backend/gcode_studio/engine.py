@@ -769,37 +769,38 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="wait_bed_cool_39",
-        name="Chłodzenie stołu do ~39°C (Bezpieczne bez błędu M190 R!)",
+        name="Chłodzenie stołu do ~39°C (5 min, bezpieczne bez M190 R!)",
         category="Koniec & Automatyzacja",
         icon="❄️",
-        short_desc="Aktywnie studzi model i płytę z +30 mm nad wydrukiem przez 4 min (~39°C) przed końcem druku!",
+        short_desc="Aktywnie studzi model i płytę +20 mm nad wydrukiem przez 5 min (300 s, ~39°C) z omiataniem 5 punktów.",
         details=(
             "CO ROBI:\n"
-            "• Wyłącza grzałki (M104 S0, M140 S0), podjeżdża RAZ bezpiecznie +30 mm NAD model (X90 Y90) i chłodzi nadmuchem 100% przez 4 min (G4 S240 — stół A1 mini schodzi wtedy z 65–70°C do ok. 38–40°C!).\n"
-            "• NIE używa komendy M190 R (która na firmware A1 mini wywoływała fałszywy błąd 'Temperature of the heated bed exceeds the limit' HMS 0300-0100-0003-0008!).\n"
-            "• Po połączeniu z 'Turbo-chłodzenie 90s' łączy się w JEDEN płynny cykl bez podwójnego podjeżdżania góra-dół!\n\n"
+            "• Wyłącza grzałki (M104 S0, M140 S0), podnosi Z na +25 mm NAD najwyższą warstwę, ustawia wentylator +20 mm nad wydrukiem i omiata 5 punktów nadmuchem 100% przez 5 min (300 s — stół A1 mini schodzi z 65–70°C do ok. 38–39°C!).\n"
+            "• NIE używa komendy M190 R (która na firmware A1/A1 mini wywoływała fałszywy błąd HMS limitu stołu!).\n"
+            "• Pełna ochrona przed kolizją: dla wysokich wydruków (>155 mm na A1 mini / >231 mm na A1) lub trybu Print by Object NIE wlatuje nad stół — podnosi Z na maksimum i dmucha bezpiecznie z boku.\n"
+            "• Jeśli zaznaczysz razem z 'Turbo-chłodzenie 90s', NIE sumują się — wykonuje się jeden cykl 300 s.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Dopiero po wystudzeniu drukarka parkuje na bok, gra melodię i wysyła powiadomienie 'Gotowe!' — zdejmujesz PETG/PLA bezpiecznie bez wyginania."
         ),
         badge="AMS Safe",
-        watch_out="100% bezpieczne na A1 mini (zero błędów HMS limitu stołu!); wydłuża końcówkę o 4 min aktywnego chłodzenia.",
+        watch_out="100% ochrona przed kolizją (A1 i A1 mini, zero błędów HMS); wydłuża końcówkę o 5 min (300 s). Nie trzeba łączyć z Turbo 90s.",
     ),
     Preset(
         id="post_print_fan_cool_90s",
-        name="Turbo-chłodzenie wydruku (90s wentylator 100%)",
+        name="Szybkie chłodzenie wydruku (90 s wentylator 100%)",
         category="Koniec & Automatyzacja",
         icon="💨",
-        short_desc="Podjeżdża RAZ bezpiecznie +30 mm NAD model, dmucha 100% przez 90 s i parkuje na bok.",
+        short_desc="Krótka wersja (90 s) aktywnego chłodzenia +20 mm NAD modelem — szybko utwardza wydruk bez czekania na stół.",
         details=(
             "CO ROBI:\n"
-            "• Po cofnięciu AMS i wysokim podniesieniu głowicy podjeżdża nad środek stołu (X90 Y90) na bezpieczną wysokość +30 mm NAD najwyższą warstwą (max_layer_z + 30, nigdy niżej!).\n"
-            "• Włącza nadmuch 100% (M106 P1 S255) przez 90 sekund prosto z góry na wydruk, po czym podnosi głowicę i parkuje na bok (X-13 Y180).\n"
-            "• W połączeniu z 'Chłodzenie do ~39°C' automatycznie scala się w JEDEN płynny ruch bez jazdy góra-dół!\n\n"
+            "• To krótszy wariant (90 s zamiast 5 min) tego samego bezpiecznego chłodzenia nad modelem.\n"
+            "• Podnosi Z na +25 mm NAD najwyższą warstwę, ustawia wentylator +20 mm nad wydrukiem i omiata model nadmuchem 100% (M106 P1 S255) przez 90 sekund, po czym podnosi Z i parkuje na bok.\n"
+            "• Dla wysokich wydruków lub Print by Object podnosi Z na maksimum i dmucha z boku (zero ryzyka kolizji).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• 100% brak ryzyka kolizji z modelem (wysokość Z liczona automatycznie +30 mm nad najwyższą warstwą!)."
+            "• Nie musisz łączyć z 'Chłodzenie do ~39°C' — jeśli włączysz oba naraz, i tak wygra dłuższy czas (300 s)."
         ),
         badge="AMS Safe",
-        watch_out="Zawsze bezpiecznie +30 mm NAD najwyższą warstwą; jeśli włączysz razem z chłodzeniem do 39°C, wykonuje się jako jeden płynny cykl.",
+        watch_out="Krótka wersja (90 s) chłodzenia +20 mm nad modelem; pełna ochrona kolizji dla A1 i A1 mini.",
     ),
     Preset(
         id="slow_anneal_cooldown",
@@ -2720,18 +2721,21 @@ def _apply_keep_bed_warm(end_gcode: str, temp: int = 55) -> Tuple[str, List[str]
 
 
 def _apply_present_print(end_gcode: str) -> Tuple[str, List[str]]:
-    # Move X off-bed (-13) FIRST before sliding Y180 so even if Z-lift was manually removed it cannot hit any model!
+    env = _detect_printer_envelope(end_gcode)
+    park_x = env["park_x"]
+    park_y = env["park_y"]
+    # Move X off-bed FIRST before sliding Y forward so it stays clear of the print!
     snippet = (
         "\n; (Preset) Present print\n"
         "G90\n"
-        "G1 X-13 F6000 ; clear toolhead off left side of bed first\n"
-        "G1 X-13 Y180 F6000 ; present bed forward safely\n"
+        f"G1 X{park_x:g} F6000 ; clear toolhead off bed side first\n"
+        f"G1 X{park_x:g} Y{park_y:g} F6000 ; present bed forward safely\n"
     )
     if re.search(r"^\s*M18\b", end_gcode, flags=re.M):
         g = re.sub(r"(?=^\s*M18\b)", snippet, end_gcode, count=1, flags=re.M)
     else:
         g = end_gcode + snippet
-    return g, ["Dodano wysunięcie stołu na Y180 z bezpiecznym parkowaniem X-13 (prezentacja wydruku)"]
+    return g, [f"Dodano wysunięcie stołu na Y{park_y:g} z bezpiecznym parkowaniem X{park_x:g} (prezentacja wydruku)"]
 
 
 def _apply_auto_eject(end_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
@@ -2832,21 +2836,25 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False) -> Tu
         g = g[:m_pre_cut.start()] + evac_before_cut + g[m_pre_cut.start():]
         notes.append("Opróżnienie końcówki dyszy (-4.5 mm nad zsypem) tuż PRZED obcięciem filamentu M620/T255")
 
+    env = _detect_printer_envelope(g)
+    max_z = env["max_z"]
+    wiper_park = env["wiper_park"]
+    wiper_snap = env["wiper_snap"]
     # Stage 3: Post-cut 20s freeze (<150C) + Bambu factory F3000-latch / F30000-snap wiper sequence
     if is_raw_gcode:
         z_lift_snippet = (
-            "G1 X-13.5 F3000 ; stay off-bed first\n"
             "G91\n"
-            "G1 Z3.0 F1200 ; safe +3mm relative clearance lift\n"
+            "G1 Z3.0 F1200 ; safe +3mm relative clearance lift FIRST\n"
             "G90\n"
+            f"G1 X{wiper_park:g} F3000 ; stay off-bed\n"
         )
     else:
         z_lift_snippet = (
             "{if print_sequence == \"by object\"}\n"
-            "G1 X-13.5 F3000 ; stay off-bed first\n"
-            "G1 Z180 F1200 ; full Z180 clearance in by-object mode so taller earlier objects are safe!\n"
+            f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling in by-object mode so taller earlier objects are 100pct safe!\n"
+            f"G1 X{wiper_park:g} F3000 ; park off-bed after safe Z lift\n"
             "{else}\n"
-            "G1 Z{min(max_layer_z + 3.0, 180.0)} F1200 ; lift +3mm above highest layer FIRST\n"
+            f"G1 Z{{min(max_layer_z + 3.0, {max_z:.1f})}} F1200 ; lift +3mm above highest layer FIRST\n"
             "{endif}\n"
         )
     wipe_block = (
@@ -2855,14 +2863,14 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False) -> Tu
         "M106 P1 S255 ; blast nozzle tip 100pct fan\n"
         "G90\n"
         f"{z_lift_snippet}"
-        "G1 X-13.5 F3000 ; latch purge wiper paddle gently (Bambu F3000 speed)\n"
+        f"G1 X{wiper_park:g} F3000 ; latch purge wiper paddle gently (Bambu F3000 speed)\n"
         "G4 S20 ; 20s freeze below 150C glass-transition so zero secondary ooze forms\n"
-        "G1 X0 F30000 ; high-speed wiper snap 1\n"
-        "G1 X-13.5 F3000 ; latch paddle\n"
-        "G1 X0 F30000 ; high-speed wiper snap 2\n"
-        "G1 X-13.5 F3000 ; latch paddle\n"
-        "G1 X0 F18000 ; wiper snap 3\n"
-        "G1 X-13.5 F3000 ; park over chute\n"
+        f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
+        f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+        f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
+        f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+        f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
+        f"G1 X{wiper_park:g} F3000 ; park over chute\n"
         "M106 P1 S0\n"
         "M400\n"
     )
@@ -2875,6 +2883,105 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False) -> Tu
         g = _inject_before_finish_sound_or_m18(g, wipe_block)
         notes.append("20 s zamrożenie końcówki + 3× strzał wycieraczki")
     return g, notes
+
+
+def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str, float]:
+    """
+    Detects physical printer build envelope & safe park/wiper coordinates so cooling/park/anti-ooze
+    moves NEVER drive a 256mm Bambu A1 gantry down to Z180 or park at wrong X coordinates!
+    """
+    bp = (base_printer or "").lower()
+    eg = end_gcode or ""
+    # Bambu Lab A1 (full-size 256x256x256, parks at X-48, wiper at X-48.2 <-> X-28.5)
+    is_a1_full = (
+        ("a1" in bp and "mini" not in bp)
+        or ("G1 X-48" in eg)
+        or ("G1 Z256" in eg)
+        or ("< 256" in eg)
+    )
+    if is_a1_full:
+        return {
+            "max_z": 256.0,
+            "bed_min": 15.0,
+            "bed_max": 241.0,
+            "center_x": 128.0,
+            "center_y": 114.0,  # 128 - 14mm fan duct offset
+            "park_x": -48.0,
+            "park_y": 180.0,
+            "wiper_park": -48.2,
+            "wiper_snap": -28.5,
+        }
+    # Bambu Lab CoreXY (P1/X1 256x256x250, parks at X128 Y250)
+    is_corexy = (
+        any(k in bp for k in ("x1", "p1", "p2", "h2"))
+        or ("G1 Z250" in eg and "G1 X-13" not in eg and "G1 X-48" not in eg)
+    )
+    if is_corexy:
+        return {
+            "max_z": 250.0,
+            "bed_min": 15.0,
+            "bed_max": 241.0,
+            "center_x": 128.0,
+            "center_y": 114.0,
+            "park_x": 128.0,
+            "park_y": 250.0,
+            "wiper_park": 65.0,
+            "wiper_snap": 100.0,
+        }
+    # Default: Bambu Lab A1 mini (180x180x180, parks at X-13 Y180, wiper at X-13.5 <-> X0)
+    return {
+        "max_z": 180.0,
+        "bed_min": 15.0,
+        "bed_max": 165.0,
+        "center_x": 90.0,
+        "center_y": 76.0,   # 90 - 14mm fan duct offset
+        "park_x": -13.0,
+        "park_y": 180.0,
+        "wiper_park": -13.5,
+        "wiper_snap": 0.0,
+    }
+
+
+def _extract_safe_raw_max_z(gcode_text: str) -> Optional[float]:
+    """
+    Conservatively extracts the true highest printed Z from a sliced .gcode file.
+    Returns None (= do NOT fly over bed!) if print_sequence is 'by object' or height cannot be proven.
+    """
+    # Never fly over a print-by-object plate where an earlier object can be taller than the last one!
+    if re.search(r";\s*print_sequence\s*=\s*by object", gcode_text, flags=re.I):
+        return None
+    idx = gcode_text.rfind("MACHINE_END_GCODE_START")
+    body = gcode_text[:idx] if idx != -1 else gcode_text
+    max_z: Optional[float] = None
+    mz = re.search(r"^;\s*max_z_height:\s*([0-9.]+)", gcode_text[:20000], flags=re.M)
+    if mz:
+        try:
+            max_z = float(mz.group(1))
+        except ValueError:
+            pass
+    # Also scan absolute G0/G1 Z moves in the printed body to ensure max_z is NEVER underestimated
+    is_rel = False
+    for line in body.splitlines():
+        s = line.strip()
+        if not s or s.startswith(";"):
+            continue
+        code = s.split(";", 1)[0].strip()
+        if code.startswith("G91"):
+            is_rel = True
+            continue
+        if code.startswith("G90"):
+            is_rel = False
+            continue
+        if not is_rel and (code.startswith("G0 ") or code.startswith("G1 ")):
+            m_z = re.search(r"\bZ([0-9]+(?:\.[0-9]+)?)", code)
+            if m_z:
+                try:
+                    zv = float(m_z.group(1))
+                    if max_z is None or zv > max_z:
+                        max_z = zv
+                except ValueError:
+                    pass
+    return max_z
 
 
 def _inject_before_finish_sound_or_m18(end_gcode: str, snippet: str) -> str:
@@ -2920,44 +3027,60 @@ def _apply_unified_post_cooling(
     is_raw_gcode: bool = False,
     raw_max_z: Optional[float] = None,
     explicit_cool_sec: Optional[int] = None,
+    base_printer: str = "",
 ) -> Tuple[str, List[str]]:
     """
     Single smooth overhead post-print cooling block — NEVER bounces up/down twice, NEVER uses M190 R,
-    and is 100% guarded against tall prints (>=175mm), print-by-object, spiral/vase, and manual Z-lift edits!
+    and is 100% mathematically collision-guarded across A1 mini (180mm), A1 (256mm), and CoreXY (250mm):
+    - Overhead sweep ONLY runs when max_layer_z <= (max_z - 25mm) AND print_sequence != "by object".
+    - Guarantees >= 25mm clearance on approach and >= 20mm (2.0 cm) air gap during entire 5-point sweep.
+    - For tall prints or Print by Object, lifts Z FIRST to full max_z ceiling BEFORE parking off-bed!
     """
     notes: List[str] = []
     if not wait_bed_temp and turbo_fan_sec <= 0 and not slow_anneal and not explicit_cool_sec:
         return end_gcode, notes
 
+    env = _detect_printer_envelope(end_gcode, base_printer)
+    max_z = env["max_z"]
+    safe_ceiling = max_z - 25.0  # 155mm on A1 mini, 231mm on A1 -> guarantees >=25mm approach & >=20mm hover!
+    bed_min = env["bed_min"]
+    bed_max = env["bed_max"]
+    park_x = env["park_x"]
+    park_y = env["park_y"]
+
     if is_raw_gcode:
-        if raw_max_z is not None and raw_max_z < 175.0:
-            z_safe = f"{min(raw_max_z + 25.0, 180.0):.2f}"
-            z_hover = f"{min(raw_max_z + 18.0, 180.0):.2f}"
-            z_up = f"{min(raw_max_z + 80.0, 180.0):.2f}"
+        if raw_max_z is not None and raw_max_z <= safe_ceiling:
+            z_safe = f"{min(raw_max_z + 25.0, max_z):.2f}"
+            z_hover = f"{min(raw_max_z + 20.0, max_z):.2f}"
+            z_up = f"{min(raw_max_z + 80.0, max_z):.2f}"
             move_in = (
-                f"G90\nG1 Z{z_safe} F1200 ; lift Z FIRST before any XY move\n"
-                f"G1 X90 Y76 F6000 ; center fan duct (behind nozzle) over bed center\n"
-                f"G1 Z{z_hover} F1200 ; safe 18mm above model\n"
+                f"G90\nG1 Z{z_safe} F1200 ; lift Z FIRST (+25mm above model) before any XY move\n"
+                f"G1 X{env['center_x']:g} Y{env['center_y']:g} F6000 ; center fan duct (behind nozzle) over bed center\n"
+                f"G1 Z{z_hover} F1200 ; safe +20mm (2cm) above tallest layer\n"
             )
-            move_out = f"G1 Z{z_up} F1200 ; lift safely\nG1 X-13 F6000\nG1 X-13 Y180 F6000 ; park head & present print\n"
+            move_out = (
+                f"G1 Z{z_up} F1200 ; lift Z FIRST before parking\n"
+                f"G1 X{park_x:g} F6000 ; clear off bed side\n"
+                f"G1 X{park_x:g} Y{park_y:g} F6000 ; park head & present print\n"
+            )
         else:
             move_in = ""
             move_out = ""
     else:
-        # ALWAYS lift Z FIRST before moving X/Y (even if user manually deleted factory Z-lift!),
-        # clamp X/Y strictly inside [15..165] (clear of edges & rear steel alignment tab),
+        # ALWAYS lift Z FIRST (+25mm) before ANY X/Y move (even if user manually deleted factory Z-lift!),
+        # clamp X/Y strictly inside [bed_min..bed_max] (clear of plate edges & rear steel alignment tab),
         # and shift Y by -14mm so the part-cooling fan (behind nozzle) sits dead-center over the print!
         move_in = (
             "G90\n"
-            "G1 Z{min(max_layer_z + 25.0, 180.0)} F1200 ; lift Z FIRST before moving over plate\n"
-            "G1 X{max(15.0, min(165.0, first_layer_center_no_wipe_tower[0]))} "
-            "Y{max(15.0, min(165.0, first_layer_center_no_wipe_tower[1] - 14.0))} F6000 ; center cooling fan (behind nozzle) over print\n"
-            "G1 Z{min(max_layer_z + 18.0, 180.0)} F1200 ; settle 18mm above tallest model\n"
+            f"G1 Z{{min(max_layer_z + 25.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+25mm) before moving over plate\n"
+            f"G1 X{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}} "
+            f"Y{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}} F6000 ; center cooling fan (behind nozzle) over print\n"
+            f"G1 Z{{min(max_layer_z + 20.0, {max_z:.1f})}} F1200 ; settle safely +20mm (2cm) above tallest model\n"
         )
         move_out = (
-            "G1 Z{min(max_layer_z + 80.0, 180.0)} F1200 ; lift safely BEFORE parking\n"
-            "G1 X-13 F6000 ; move off left side of bed first\n"
-            "G1 X-13 Y180 F6000 ; park head & present print\n"
+            f"G1 Z{{min(max_layer_z + 80.0, {max_z:.1f})}} F1200 ; lift Z FIRST before parking\n"
+            f"G1 X{park_x:g} F6000 ; move off bed side first\n"
+            f"G1 X{park_x:g} Y{park_y:g} F6000 ; park head & present print\n"
         )
 
     lines = [
@@ -2990,19 +3113,19 @@ def _apply_unified_post_cooling(
         lines.append("M140 S0 ; ensure bed heater is off")
         if not is_raw_gcode:
             # Double collision guard:
-            # 1) max_layer_z < 175.0 -> guarantees >=5mm headroom below Z180 ceiling
+            # 1) max_layer_z <= safe_ceiling (max_z - 25mm) -> guarantees >=25mm approach & >=20mm sweep clearance!
             # 2) print_sequence != "by object" -> prevents sweeping over a taller earlier object!
-            lines.append("{if max_layer_z < 175.0 && print_sequence != \"by object\"}")
+            lines.append(f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}")
         if move_in:
             lines.append(move_in.rstrip())
         lines.append("M106 P1 S255 ; part fan 100pct directly above model(s)")
         if not is_raw_gcode and cool_sec >= 50:
-            x_min = "{max(15.0, min(165.0, first_layer_print_min[0]))}"
-            x_max = "{max(15.0, min(165.0, first_layer_print_min[0] + first_layer_print_size[0]))}"
-            x_mid = "{max(15.0, min(165.0, first_layer_center_no_wipe_tower[0]))}"
-            y_min = "{max(15.0, min(165.0, first_layer_print_min[1] - 14.0))}"
-            y_max = "{max(15.0, min(165.0, first_layer_print_min[1] + first_layer_print_size[1] - 14.0))}"
-            y_mid = "{max(15.0, min(165.0, first_layer_center_no_wipe_tower[1] - 14.0))}"
+            x_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0]))}}"
+            x_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0]))}}"
+            x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+            y_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] - 14.0))}}"
+            y_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] - 14.0))}}"
+            y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
             waypoints = [
                 (x_mid, y_mid),
                 (x_min, y_min),
@@ -3028,17 +3151,17 @@ def _apply_unified_post_cooling(
         if not is_raw_gcode:
             lines.append("{else}")
             lines.append("G90")
-            lines.append("G1 X-13 F6000 ; stay clear off left side of bed (tall >=175mm or by-object mode)")
-            lines.append("G1 Z180 F1200 ; max safe Z180")
-            lines.append("M106 P1 S255 ; cool safely from parked X-13 without sweeping over models")
+            lines.append(f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full safe ceiling BEFORE any XY move (tall/by-object safe!)")
+            lines.append(f"G1 X{park_x:g} F6000 ; stay clear off bed side")
+            lines.append(f"M106 P1 S255 ; cool safely from parked X{park_x:g} without flying over models")
             lines.append(f"G4 S{cool_sec} ; safe cooldown ({cool_sec}s)")
             lines.append("M106 P1 S0")
-            lines.append("G1 X-13 Y180 F6000")
+            lines.append(f"G1 X{park_x:g} Y{park_y:g} F6000")
             lines.append("{endif}")
         if wait_bed_temp is not None:
-            notes.append(f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +18 mm z omiataniem, pełna ochrona kolizji)")
+            notes.append(f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +20 mm z omiataniem, pełna ochrona kolizji)")
         elif turbo_fan_sec > 0 or explicit_cool_sec:
-            notes.append(f"Aktywny nadmuch 100% przez {cool_sec} s (+18 mm z omiataniem, pełna ochrona kolizji)")
+            notes.append(f"Aktywny nadmuch 100% przez {cool_sec} s (+20 mm z omiataniem, pełna ochrona kolizji)")
         else:
             notes.append(f"Spokojne dochłodzenie po Anti-Warp ({cool_sec} s)")
 
@@ -3065,7 +3188,7 @@ def _apply_post_print_fan_cool(
     is_raw_gcode: bool = False,
     raw_max_z: Optional[float] = None,
 ) -> Tuple[str, List[str]]:
-    """Single-move overhead 100% fan cooling (+30 mm above model)."""
+    """Single-move overhead 100% fan cooling (+20 mm above model)."""
     return _apply_unified_post_cooling(
         end_gcode, turbo_fan_sec=seconds, is_raw_gcode=is_raw_gcode, raw_max_z=raw_max_z
     )
@@ -3088,17 +3211,20 @@ def _apply_end_lamp_blink(end_gcode: str, blinks: int = 5) -> Tuple[str, List[st
 
 
 def _apply_end_showcase_pose(end_gcode: str) -> Tuple[str, List[str]]:
-    """Moves bed forward to Y180, parks toolhead cleanly left (X-13), and switches lamp ON for photo/camera."""
+    """Moves bed forward, parks toolhead cleanly aside (A1 X-48 / A1 mini X-13), and switches lamp ON for photo/camera."""
+    env = _detect_printer_envelope(end_gcode)
+    park_x = env["park_x"]
+    park_y = env["park_y"]
     block = (
         "\n; (Preset) Photo / Camera Showcase Pose\n"
         "M400\n"
         "G90\n"
-        "G1 X-13 F6000 ; clear toolhead off left side of bed first\n"
-        "G1 X-13 Y180 F6000 ; present print to front with head cleanly out of frame\n"
+        f"G1 X{park_x:g} F6000 ; clear toolhead off bed side first\n"
+        f"G1 X{park_x:g} Y{park_y:g} F6000 ; present print to front with head cleanly out of frame\n"
         "M960 S5 P1 ; lamp ON for clear photo\n"
     )
     return _inject_before_finish_sound_or_m18(end_gcode, block), [
-        "Dodano pozę Foto / Podgląd (stół Y180, głowica X-13, lampka ON)"
+        f"Dodano pozę Foto / Podgląd (stół Y{park_y:g}, głowica X{park_x:g}, lampka ON)"
     ]
 
 
@@ -3931,8 +4057,7 @@ def apply_presets_to_gcode(
                 log.append(f"[{p.name}] Pominięto — ten preset działa tylko na projektach .3mf (wymaga cięcia)")
 
     if any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown")):
-        mz = re.search(r"^;\s*max_z_height:\s*([0-9.]+)", text[:3000], flags=re.M)
-        raw_max_z = float(mz.group(1)) if mz else None
+        raw_max_z = _extract_safe_raw_max_z(text)
         idx = text.rfind("MACHINE_END_GCODE_START")
         head, tail = (text[:idx], text[idx:]) if idx != -1 else ("", text)
         tail, cnotes = _apply_unified_post_cooling(

@@ -157,10 +157,11 @@
         warm_70: tr("Utrzymuj 70°C (PETG — bez stygnięcia stołu)", "Hold 70°C (PETG — stays preheated)"),
       },
       wait_bed_cool_temp: {
-        "35": tr("❄️ ~35°C (chłodny stół — łatwe odklejanie)", "❄️ ~35°C (cool bed — easiest release)"),
-        "39": tr("❄️ ~39°C (optymalne dla PLA / PETG)", "❄️ ~39°C (optimal for PLA / PETG)"),
-        "42": tr("❄️ ~42°C (szybsze zakończenie)", "❄️ ~42°C (faster finish)"),
-        "45": tr("❄️ ~45°C (minimalne czekanie)", "❄️ ~45°C (minimal wait)"),
+        "90s": tr("💨 90 s — Szybkie chłodzenie modelu (1.5 min, utwardzenie)", "💨 90s — Quick Part Cooldown (1.5 min, fast part set)"),
+        "45": tr("❄️ ~45°C — Lekkie chłodzenie stołu (2 min 45 s / 165 s)", "❄️ ~45°C — Light Bed Cooldown (2m 45s / 165s)"),
+        "42": tr("❄️ ~42°C — Średnie chłodzenie stołu (3 min 40 s / 220 s)", "❄️ ~42°C — Medium Bed Cooldown (3m 40s / 220s)"),
+        "39": tr("❄️ ~39°C — Optymalne PLA / PETG (5 min / 300 s)", "❄️ ~39°C — Optimal PLA / PETG (5 min / 300s)"),
+        "35": tr("❄️ ~35°C — Zimny stół, łatwe odklejanie (7 min / 420 s)", "❄️ ~35°C — Cool Bed, easiest release (7 min / 420s)"),
       },
     };
     return (map[field] && map[field][v]) || trLabel(v);
@@ -1240,30 +1241,29 @@
                 <span>${esc(tr("Głośność końca", "End Volume"))}: <b id="gs-wiz-evol-lbl">${cfg.end_melody_volume}%</b></span>
                 <input type="range" min="10" max="100" step="5" value="${cfg.end_melody_volume}" oninput="gsWizSet('end_melody_volume', Number(this.value))" />
               </label>
-              <label class="gs-field">
-                <span>${esc(tr("Grzanie stołu po druku", "Bed Heater After Print"))}</span>
-                <select class="input select-sm" onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode, "end_bed_mode")}</select>
+              <label class="gs-field" id="gs-wiz-end-bed-wrap" style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "0.55" : "1"}">
+                <span>${esc(tr("Grzanie stołu po druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? ` <em style="font-weight:400;font-size:0.74rem">(${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})</em>` : ""}</span>
+                <select id="gs-wiz-end-bed" class="input select-sm" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "disabled" : ""} onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode, "end_bed_mode")}</select>
               </label>
               <label class="gs-field">
                 <span>${esc(tr("Prędkość od 2. warstwy", "Print Speed from Layer 2"))}</span>
                 <select class="input select-sm" onchange="gsWizSet('layer2_speed', this.value)">${optList(["100%", "50%", "124%", "166%"], cfg.layer2_speed, "layer2_speed")}</select>
               </label>
-              <label class="gs-field">
-                <span>❄️ ${esc(tr("Docelowa temp. chłodzenia stołu", "Bed Cooldown Target Temp"))}</span>
-                <select class="input select-sm" onchange="gsWizSet('wait_bed_cool_temp', this.value)">${optList(["35", "39", "42", "45"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}</select>
+              <label class="gs-field" id="gs-wiz-cool-temp-wrap" style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
+                <span>❄️ ${esc(tr("Tryb / czas chłodzenia (wymaga włączenia poniżej)", "Cooling Mode / Duration (requires toggle below)"))}</span>
+                <select id="gs-wiz-cool-temp" class="input select-sm" ${cfg.wait_bed_cool ? "" : "disabled"} onchange="gsWizSet('wait_bed_cool_temp', this.value)">${optList(["90s", "45", "42", "39", "35"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}</select>
               </label>
-              <label class="gs-field">
-                <span>⏱️ ${esc(tr("Czas nadmuchu chłodzenia (s, 0=auto)", "Bed Cool Fan Sec (0=auto)"))}</span>
-                <input type="number" class="input select-sm" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="gsWizSet('wait_bed_cool_sec', Number(this.value || 0))" />
+              <label class="gs-field" id="gs-wiz-cool-sec-wrap" style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
+                <span>⏱️ ${esc(tr("Własny czas nadmuchu (s, 0 = wg trybu powyżej)", "Custom Fan Duration (s, 0 = use mode above)"))}</span>
+                <input id="gs-wiz-cool-sec" type="number" class="input select-sm" min="0" max="1800" step="15" ${cfg.wait_bed_cool ? "" : "disabled"} value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="gsWizSet('wait_bed_cool_sec', Number(this.value || 0))" />
               </label>
             </div>
             <div class="gs-chk-grid" style="margin-top:8px">
               ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload Filament to AMS at End"), tr("Odcina i zwija filament z powrotem do AMS po zakończeniu wydruku.", "Cuts and retracts filament back into AMS when print finishes."))}
               ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -4.5 mm przed cięciem i strzepuje nitkę na chłodnej dyszy (<150°C).", "Retracts -4.5 mm before cut & snaps tip cool (<150°C) to prevent oozing."))}
-              ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą (X-13) i wysuwa stół do przodu.", "Clears toolhead off-bed (X-13) and slides plate forward for easy removal."))}
-              ${chk("wait_bed_cool", tr("Czekaj na schłodzenie stołu", "Wait for Bed Cooldown"), tr("Chłodzi stół nadmuchem do wybranej temperatury °C zanim zakończy druk.", "Cools bed with fan down to target °C before marking print finished."))}
-              ${chk("post_fan_cool_90s", tr("Nadmuch chłodzący 90 s po druku", "90s Post-Print Cooling Fan"), tr("Uruchamia wentylator 100% na 90 s nad modelem, aby szybciej wystygł.", "Runs 100% cooling fan for 90s above model to speed up cooling."))}
-              ${chk("slow_anneal_cooldown", tr("Powolne studzenie (Anti-Warp / Anneal)", "Slow Anneal Cooldown"), tr("Stopniowo obniża temp. stołu, zmniejszając wypaczanie grubych modeli PETG.", "Steps bed temp down gradually to prevent warping on thick PETG parts."))}
+              ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
+              ${chk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +20 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz wyżej.", "Lifts +20 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode above."))}
+              ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
               ${chk("end_lamp_blink", tr("Mignij lampką na koniec", "Blink LED on Finish"), tr("Ciche powiadomienie wizualne — 5× mrugnięcie lampką po zakończeniu.", "Silent visual alert — flashes toolhead light 5 times when done."))}
               ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
               ${chk("auto_eject", tr("Auto-Eject (⚠️ eksperymentalne)", "Auto-Eject (⚠️ experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk PLA głowicą — tylko druk seryjny!", "After 7 min cooldown pushes short PLA print off bed — batch runs only!"))}
@@ -1311,6 +1311,25 @@
   window.gsWizSet = function (key, val) {
     if (!gs.wizConfig) return;
     gs.wizConfig[key] = val;
+    if (key === "wait_bed_cool" || key === "wait_bed_cool_temp" || key === "wait_bed_cool_sec") {
+      gs.wizConfig.post_fan_cool_90s = false;
+    }
+    if (key === "wait_bed_cool" || key === "slow_anneal_cooldown") {
+      const coolOn = !!gs.wizConfig.wait_bed_cool;
+      const anyCool = coolOn || !!gs.wizConfig.slow_anneal_cooldown;
+      const ct = document.getElementById("gs-wiz-cool-temp");
+      const cs = document.getElementById("gs-wiz-cool-sec");
+      const eb = document.getElementById("gs-wiz-end-bed");
+      const ctw = document.getElementById("gs-wiz-cool-temp-wrap");
+      const csw = document.getElementById("gs-wiz-cool-sec-wrap");
+      const ebw = document.getElementById("gs-wiz-end-bed-wrap");
+      if (ct) ct.disabled = !coolOn;
+      if (cs) cs.disabled = !coolOn;
+      if (ctw) ctw.style.opacity = coolOn ? "1" : "0.5";
+      if (csw) csw.style.opacity = coolOn ? "1" : "0.5";
+      if (eb) eb.disabled = anyCool;
+      if (ebw) ebw.style.opacity = anyCool ? "0.55" : "1";
+    }
     if (key === "start_melody") gs.wizConfig.start_sound = val !== "Cisza (Mute)";
     if (key === "end_melody") gs.wizConfig.end_sound = val !== "Cisza (Mute)";
     if (key === "start_melody_volume") {
