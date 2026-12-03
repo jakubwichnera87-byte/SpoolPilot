@@ -721,4 +721,308 @@
       },
     ];
   };
+
+  window.STUDIO_MATERIAL_COMPARE = {
+    "PLA Basic": { hdt: "55°C", uv: "Low", tough: "★★★☆☆", ease: "★★★★★", ams: "✅ Yes", dry: "50°C / 6h", cost: "65–95 PLN/kg" },
+    "PLA Matte": { hdt: "55°C", uv: "Low", tough: "★★★☆☆", ease: "★★★★★", ams: "✅ Yes", dry: "50°C / 6h", cost: "75–105 PLN/kg" },
+    "PETG HF": { hdt: "72°C", uv: "Good", tough: "★★★★☆", ease: "★★★★☆", ams: "✅ Yes", dry: "65°C / 8h", cost: "75–110 PLN/kg" },
+    ABS: { hdt: "95°C", uv: "Low", tough: "★★★★☆", ease: "★★★☆☆", ams: "✅ Yes (Encl.)", dry: "80°C / 8h", cost: "80–115 PLN/kg" },
+    ASA: { hdt: "100°C", uv: "★★★★★", tough: "★★★★☆", ease: "★★★☆☆", ams: "✅ Yes (Encl.)", dry: "80°C / 8h", cost: "95–135 PLN/kg" },
+    "TPU 95A": { hdt: "60°C", uv: "Good", tough: "★★★★★", ease: "★★★☆☆", ams: "⚠️ External", dry: "55°C / 8h", cost: "110–150 PLN/kg" },
+    "PLA-CF": { hdt: "58°C", uv: "Med", tough: "★★★★☆", ease: "★★★★☆", ams: "✅ Hardened", dry: "55°C / 8h", cost: "130–170 PLN/kg" },
+    "PA6-CF": { hdt: "180°C", uv: "Good", tough: "★★★★★", ease: "★★☆☆☆", ams: "⚠️ Drybox+Hard.", dry: "85°C / 12h", cost: "220–320 PLN/kg" },
+  };
+
+  window.getStudioPrintDoctorData = function (pl) {
+    return [
+      {
+        id: "stringing",
+        icon: "🕸️",
+        label: pl ? "Nitkowanie (Stringing)" : "Stringing / Oozing",
+        guideId: "drying_storage",
+        base: pl
+          ? [
+              "Wysusz szpulę przed drukiem (wilgoć gotuje się w dyszy i wypycha nitki!).",
+              "Obniż temperaturę dyszy o -5°C do -10°C i sprawdź Retraction Length (0.8 mm direct drive).",
+              "Włącz 'Avoid crossing walls' oraz 'Z-hop = Auto/Spiral 0.4 mm' w zakładce Quality/Others.",
+            ]
+          : [
+              "Dry the spool first (trapped moisture boils inside the nozzle and pushes molten wisps!).",
+              "Drop nozzle temp by -5C to -10C and verify Retraction Length (0.8 mm direct drive).",
+              "Enable 'Avoid crossing walls' and 'Z-hop = Auto/Spiral 0.4 mm'.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: 205–215°C • Susz 50°C / 6h • Retract 0.8 mm." : "PLA: 205–215C • Dry 50C / 6h • Retract 0.8 mm.",
+          PETG: pl ? "PETG: ZAWSZE susz 65°C / 8h • 235–245°C • Retract 0.8–1.0 mm, Wipe ON." : "PETG: ALWAYS dry 65C / 8h • 235–245C • Retract 0.8–1.0 mm, Wipe ON.",
+          ABS: pl ? "ABS/ASA: Susz 80°C / 8h • 250–260°C • Retract 0.8 mm." : "ABS/ASA: Dry 80C / 8h • 250–260C • Retract 0.8 mm.",
+          TPU: pl ? "TPU: OBOWIĄZKOWO susz 55°C / 8h • 220–228°C • Avoid Crossing Walls ON + Retract 0.5 mm." : "TPU: MUST dry 55C / 8h • 220–228C • Avoid Crossing Walls ON + Retract 0.5 mm.",
+          CF: pl ? "PA/CF: Susz 80–90°C / 10h i drukuj z aktywnego dryboxa!" : "PA/CF: Dry 80–90C / 10h and feed straight from an active drybox!",
+        },
+      },
+      {
+        id: "warping",
+        icon: "🍌",
+        label: pl ? "Odklejone rogi (Warping)" : "Warping / Corner Lift",
+        guideId: "adhesion",
+        base: pl
+          ? [
+              "Umyj płytę PEI ciepłą wodą z płynem do naczyń (IPA tylko rozmazuje tłuszcz z palców!).",
+              "Dodaj Outer Brim 5–8 mm (Brim-object gap 0.1 mm) lub Mouse Ears na ostrych narożnikach.",
+              "Wyłącz Aux Fan (0%) i chłodzenie na pierwszych 3 warstwach ('No cooling for first 3 layers').",
+            ]
+          : [
+              "Wash PEI plate with warm water & dish soap (IPA alone only smears finger oils!).",
+              "Add Outer Brim 5–8 mm (0.1 mm gap) or Mouse Ears on sharp model corners.",
+              "Turn Aux Fan OFF (0%) and set 'No cooling for first 3 layers'.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Stół 60–65°C (Textured PEI) • Aux Fan 0% • Zamknij okno/przeciągi." : "PLA: Bed 60–65C (Textured PEI) • Aux Fan 0% • Block room drafts.",
+          PETG: pl ? "PETG: Stół 75–80°C • Wentylator 0% przez 3 warstwy, potem max 40%." : "PETG: Bed 75–80C • Part fan 0% for 3 layers, then max 40%.",
+          ABS: pl ? "ABS/ASA: Stół 100°C + wygrzej komorę 15 min (50–60°C) • Drzwi ZAMKNIĘTE • Brim 8 mm." : "ABS/ASA: Bed 100C + 15 min chamber heat-soak (50–60C) • Door CLOSED • 8 mm Brim.",
+          TPU: pl ? "TPU: Stół 40–45°C • Wolna 1. warstwa 25 mm/s (bez brima)." : "TPU: Bed 40–45C • Slow 1st layer 25 mm/s (no brim needed).",
+          CF: pl ? "PA-CF: Stół 100°C + klej w sztyfcie + komora 60°C + Brim 10 mm!" : "PA-CF: Bed 100C + glue stick + 60C chamber + 10 mm Brim!",
+        },
+      },
+      {
+        id: "layershift",
+        icon: "📉",
+        label: pl ? "Przesunięcie warstw" : "Layer Shift",
+        guideId: "infill",
+        base: pl
+          ? [
+              "ZMIEŃ wypełnienie z Grid na Gyroid lub Cross Hatch (Grid uderza dyszą w skrzyżowania!).",
+              "Włącz 'Reduce infill retraction = OFF' + 'Z-Hop 0.4 mm' oraz sprawdź naciąg pasków XY.",
+              "Upewnij się, że kabel stołu/PTFE ani podwinięty nawis nie blokują ruchu głowicy.",
+            ]
+          : [
+              "SWITCH infill from Grid to Gyroid or Cross Hatch (Grid crosses over itself and clips the nozzle!).",
+              "Set 'Reduce infill retraction = OFF' + 'Z-Hop 0.4 mm' and verify XY belt tension.",
+              "Check for curled overhangs, snagging PTFE tubes, or loose bed plate alignment.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Zwolnij Travel do 400 mm/s i zwiększ chłodzenie nawisów, żeby rogi się nie podwijały." : "PLA: Lower travel to 400 mm/s and boost overhang fan so edges don't curl up into the nozzle.",
+          PETG: pl ? "PETG: Oczyść dyszę z klusków (bloby twardnieją i wybijają krok silnika!)." : "PETG: Wipe nozzle blobs — hardened PETG globs catch the nozzle and skip stepper steps!",
+          ABS: pl ? "ABS/ASA: Jeśli róg się podwinął w górę, głowica w niego uderzy — najpierw usuń warping." : "ABS/ASA: A warped corner lifting 1 mm will strike the toolhead — fix bed adhesion first.",
+          TPU: pl ? "TPU: Sprawdź opór szpuli i zmniejsz Travel Accel do 4000 mm/s²." : "TPU: Reduce spool drag and lower Travel Accel to 4000 mm/s².",
+          CF: pl ? "CF: Obniż przyspieszenie ścian do 5000 mm/s² przy ciężkich częściach." : "CF: Cap wall accel to 5000 mm/s² on tall heavy engineering parts.",
+        },
+      },
+      {
+        id: "pillowing",
+        icon: "🕳️",
+        label: pl ? "Dziury na górze (Pillowing)" : "Top Holes / Pillowing",
+        guideId: "walls",
+        base: pl
+          ? [
+              "Zwiększ Top Shell Layers do minimum 5 (lub Top Shell Thickness ≥ 1.0 mm).",
+              "Podnieś Infill z 5–10% do 15–20% (Gyroid / Adaptive Cubic) pod płaskimi dachami.",
+              "Zwiększ chłodzenie (Part Fan) na mostach nad wypełnieniem, żeby nitki nie zapadały się w dół.",
+            ]
+          : [
+              "Increase Top Shell Layers to at least 5 (or Top Shell Thickness ≥ 1.0 mm).",
+              "Raise Sparse Infill from 5–10% to 15–20% (Gyroid / Adaptive Cubic) under flat roofs.",
+              "Boost Part Fan speed on internal bridges so strands don't sag into infill pockets.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: 5–6 warstw góry przy 0.16–0.20 mm • Part Fan 100%." : "PLA: 5–6 top layers at 0.16–0.20 mm • Part Fan 100%.",
+          PETG: pl ? "PETG: 5 warstw góry • Bridge Fan 70% • Flow Ratio sprawdź kalibracją." : "PETG: 5 top layers • Bridge Fan 70% • Check Flow Ratio calibration.",
+          ABS: pl ? "ABS/ASA: 6 warstw góry + 20% Gyroid (niższy nawiew wymaga więcej warstw przykrycia)." : "ABS/ASA: 6 top layers + 20% Gyroid (low fan needs extra layers to bridge cleanly).",
+          TPU: pl ? "TPU: 6 warstw góry • 20% Gyroid • Wolny Top Surface 40 mm/s." : "TPU: 6 top layers • 20% Gyroid • Slow Top Surface 40 mm/s.",
+          CF: pl ? "CF: 5 warstw góry • Top Surface Width 0.40 mm dla gładkiego dachu." : "CF: 5 top layers • Top Surface Width 0.40 mm for crisp roof finish.",
+        },
+      },
+      {
+        id: "overhangs",
+        icon: "🌊",
+        label: pl ? "Brzydkie nawisy / Mosty" : "Droopy Overhangs / Bridges",
+        guideId: "overhangs_bridges",
+        base: pl
+          ? [
+              "Włącz 'Slow down for overhangs' (50% → 25 mm/s, 75% → 15 mm/s) i wyłącz 'Thick bridges'.",
+              "Zmień Wall Order na 'Inner/Outer' i zmniejsz wysokość warstwy (0.12–0.16 mm) na strefie nawisu.",
+              "Ustaw Bridge Flow 0.88–0.92 oraz max nawiew (Part Fan 100% PLA / 70% PETG) na mostach.",
+            ]
+          : [
+              "Enable 'Slow down for overhangs' (50% → 25 mm/s, 75% → 15 mm/s) and set 'Thick bridges = OFF'.",
+              "Switch Wall Order to 'Inner/Outer' and use thinner layers (0.12–0.16 mm) on steep slopes.",
+              "Set Bridge Flow 0.88–0.92 and peak fan (100% PLA / 70% PETG) on overhangs.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Obniż dyszę do 210°C + Part Fan 100% + otwórz drzwi/pokrywę w P1S/X1C!" : "PLA: Drop nozzle to 210C + Part Fan 100% + crack door/top lid open on P1S/X1C!",
+          PETG: pl ? "PETG: 235–240°C • Overhang Fan 75% • Bridge Speed 25 mm/s." : "PETG: 235–240C • Overhang Fan 75% • Bridge Speed 25 mm/s.",
+          ABS: pl ? "ABS/ASA: Włącz krótkie podbicie wentylatora (Overhang Fan 40–50%) tylko na mostach!" : "ABS/ASA: Enable targeted Overhang/Bridge Fan 40–50% while keeping normal fan low!",
+          TPU: pl ? "TPU: Unikaj nawisów >45° lub użyj Tree Supports z Top Z-dist 0.24 mm." : "TPU: Avoid overhangs >45° or add Tree Supports with 0.24 mm Top Z-distance.",
+          CF: pl ? "CF: Włókna węglowe świetnie trzymają nawisy — wystarczy 0.16 mm + 30 mm/s." : "CF: Carbon fiber stiffens overhangs well — 0.16 mm + 30 mm/s prints super crisp.",
+        },
+      },
+      {
+        id: "blobs",
+        icon: "🫧",
+        label: pl ? "Bąble, pryszcze i strzelanie" : "Blobs, Zits & Popping",
+        guideId: "drying_storage",
+        base: pl
+          ? [
+              "Słyszysz ciche strzelanie z dyszy? Filament jest MOKRY — wysusz go w suszarce przed drukiem!",
+              "Sprawdź czy to nie Random Seam (zmień na Aligned) lub Power-Loss Recovery na wolnej karcie SD.",
+              "Zrób kalibrację Flow Ratio (za duży Flow = nadmiar plastiku wyciska się w krosty).",
+            ]
+          : [
+              "Hear faint popping/crackling at the nozzle? Filament is WET — dry it thoroughly first!",
+              "Check if Seam Position is 'Random' (switch to Aligned) or if slow SD card stalls moves.",
+              "Run Flow Ratio calibration (over-extrusion squeezes excess blobs onto outer walls).",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Susz 50°C / 6h • Flow 0.96–0.98 • Wyłącz Random Seam." : "PLA: Dry 50C / 6h • Flow 0.96–0.98 • Avoid Random Seam.",
+          PETG: pl ? "PETG: #1 przyczyna pryszczy to wilgoć — susz 65°C / 8h + zmniejsz Flow o -2%." : "PETG: #1 cause of zits is moisture — dry 65C / 8h + drop Flow by -2%.",
+          ABS: pl ? "ABS/ASA: Susz 80°C / 8h • Sprawdź K-Factor (Pressure Advance)." : "ABS/ASA: Dry 80C / 8h • Calibrate K-Factor (Pressure Advance).",
+          TPU: pl ? "TPU: Mokre TPU tworzy pianę i pryszcze po 1 dniu na powietrzu — susz 55°C / 8h!" : "TPU: Wet TPU foams & zits after just 1 humid day — dry 55C / 8h!",
+          CF: pl ? "PA/CF: ZAWSZE drukuj z zamkniętego dryboxa po suszeniu 85°C / 10h." : "PA/CF: ALWAYS print from a sealed drybox after drying at 85C / 10h.",
+        },
+      },
+      {
+        id: "delamination",
+        icon: "📏",
+        label: pl ? "Pękanie / Rozwarstwianie" : "Weak Layers / Cracking",
+        guideId: "cooling_chambers",
+        base: pl
+          ? [
+              "Podnieś temperaturę dyszy o +10°C (za zimny plastik nie zgrzewa się z dolną warstwą!).",
+              "Zmniejsz chłodzenie (Part Fan / Aux Fan) — zbyt silny nawiew zamraża warstwę przed zgrzaniem.",
+              "Sprawdź Max Volumetric Speed — przy zbyt szybkim druku hotend nie nadąża topić rdzenia nitki.",
+            ]
+          : [
+              "Raise nozzle temp by +10C (too cold prevents polymer chains from fusing across layers!).",
+              "Lower Part Fan & Aux Fan — excessive cooling freezes strands before they weld.",
+              "Verify Max Volumetric Speed — outrunning hotend melt capacity creates brittle layers.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA/Silk: 220–225°C (Silk wymaga wyższej temp i max 60 mm/s na ścianie!)." : "PLA/Silk: 220–225C (PLA Silk needs higher temp and max 60 mm/s outer walls!).",
+          PETG: pl ? "PETG: 250–255°C • Part Fan max 30–40% (100% fan czyni PETG kruchym jak szkło!)." : "PETG: 250–255C • Cap Part Fan at 30–40% (100% fan makes PETG brittle!).",
+          ABS: pl ? "ABS/ASA: Komora min 50°C • Part Fan 10–20% • Zero przeciągów!" : "ABS/ASA: Chamber min 50C • Part Fan 10–20% • Zero cold drafts!",
+          TPU: pl ? "TPU: 228–235°C • Part Fan 30–50% • Max Vol Speed 3 mm³/s." : "TPU: 228–235C • Part Fan 30–50% • Max Vol Speed 3 mm³/s.",
+          CF: pl ? "PA-CF: 280–295°C • Part Fan 0–15% • Wyżarzanie 90°C/6h wzmacnia spoiny!" : "PA-CF: 280–295C • Part Fan 0–15% • Annealing 90C/6h boosts layer bond!",
+        },
+      },
+      {
+        id: "elephant",
+        icon: "🐘",
+        label: pl ? "Stopa słonia (Elephant Foot)" : "Elephant Foot (Squished Base)",
+        guideId: "tolerances",
+        base: pl
+          ? [
+              "Ustaw 'Elephant foot compensation' na 0.15–0.20 mm (zakładka Quality).",
+              "Obniż temperaturę stołu o -5°C po 1. warstwie i dodaj w CAD fazkę Chamfer 0.5–1.0 mm na spodzie.",
+              "Sprawdź 1st Layer Flow Ratio (obniż na 0.95 jeśli spód wyraźnie wylewa się na boki).",
+            ]
+          : [
+              "Set 'Elephant foot compensation' to 0.15–0.20 mm under Quality settings.",
+              "Drop bed temp -5C after layer 1 and add a 0.5–1.0 mm bottom Chamfer in CAD.",
+              "Check 1st Layer Flow Ratio (lower to 0.95 if the first layer squishes wide).",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Comp 0.15 mm • Stół 55–60°C (nie 70°C — PLA mięknie przy 60°C!)." : "PLA: Comp 0.15 mm • Bed 55–60C (never 70C — PLA softens at 60C!).",
+          PETG: pl ? "PETG: Comp 0.18 mm • Stół 75°C." : "PETG: Comp 0.18 mm • Bed 75C.",
+          ABS: pl ? "ABS/ASA: Comp 0.20 mm • Stół 100°C (nie wyżej niż trzeba)." : "ABS/ASA: Comp 0.20 mm • Bed 100C.",
+          TPU: pl ? "TPU: Comp 0.15 mm • Stół 40°C." : "TPU: Comp 0.15 mm • Bed 40C.",
+          CF: pl ? "CF: Comp 0.15 mm • Zawsze fazuj dolną krawędź w CAD." : "CF: Comp 0.15 mm • Always chamfer bottom edges in CAD.",
+        },
+      },
+      {
+        id: "ringing",
+        icon: "🦓",
+        label: pl ? "Prążki VFA / Ghosting" : "VFA / Ringing / Ghosting",
+        guideId: "noise_vibration",
+        base: pl
+          ? [
+              "Uruchom ponownie kalibrację rezonansów (Input Shaping / Vibration Compensation) i sprawdź paski XY.",
+              "Postaw drukarkę na ciężkiej płycie betonowej 40×40 cm + piance zamiast na chybotliwym biurku.",
+              "Puść test VFA w OrcaSlicer — na CoreXY prędkość 150–180 mm/s daje często MNIEJ prążków niż 80 mm/s!",
+            ]
+          : [
+              "Re-run Input Shaping / Vibration Compensation and check XY belt tension.",
+              "Place printer on a heavy 40×40 cm concrete paver + foam pad instead of a wobbly desk.",
+              "Run OrcaSlicer's VFA speed test — 150–180 mm/s on CoreXY often beats 80 mm/s for smooth walls!",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Przełącz na PLA Matte (ukrywa 80% VFA) lub ustaw Outer Wall 150–170 mm/s." : "PLA: Switch to PLA Matte (hides 80% of VFA) or tune Outer Wall to 150–170 mm/s.",
+          PETG: pl ? "PETG: Błyszczący PETG uwypukla VFA — ustaw stałą prędkość ścian zewnętrznych 100–130 mm/s." : "PETG: Glossy PETG highlights VFA — keep outer wall speed uniform at 100–130 mm/s.",
+          ABS: pl ? "ABS/ASA: Accel Outer Wall 3000–4000 mm/s² + stabilna temperatura komory." : "ABS/ASA: Outer Wall Accel 3000–4000 mm/s² + steady chamber temp.",
+          TPU: pl ? "TPU: Wolne równe 30–40 mm/s eliminuje falowanie." : "TPU: Uniform 30–40 mm/s removes wall ripples.",
+          CF: pl ? "CF: Matowe włókna niemal całkowicie maskują VFA." : "CF: Matte carbon texture naturally conceals VFA.",
+        },
+      },
+      {
+        id: "seam",
+        icon: "🪡",
+        label: pl ? "Brzydki szew (Z-Seam)" : "Visible / Bulging Z-Seam",
+        guideId: "seams_surface",
+        base: pl
+          ? [
+              "Włącz 'Scarf Joint Seam' (Contour, długość 15–20 mm, 10 kroków) — szew znika na cylindrach!",
+              "Skalibruj K-Factor / Pressure Advance (zły K robi dziurę albo zgrubienie dokładnie na szwie).",
+              "Namaluj ręcznie linię szwu (Seam Painting) w tylnym, ostrym narożniku modelu.",
+            ]
+          : [
+              "Enable 'Scarf Joint Seam' (Contour, length 15–20 mm, 10 steps) — erases seams on cylinders!",
+              "Calibrate K-Factor / Pressure Advance (bad PA creates gaps or bulges right at the seam).",
+              "Use Seam Painting to hide the seam cleanly inside a sharp rear corner.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Scarf Seam + K-Factor ~0.020 • Seam Gap 8–10%." : "PLA: Scarf Seam + K-Factor ~0.020 • Seam Gap 8–10%.",
+          PETG: pl ? "PETG: Scarf Seam + K-Factor ~0.035–0.045 • Wipe before external loop ON." : "PETG: Scarf Seam + K-Factor ~0.035–0.045 • Wipe before external loop ON.",
+          ABS: pl ? "ABS/ASA: K-Factor ~0.025–0.035 • Seam Aligned." : "ABS/ASA: K-Factor ~0.025–0.035 • Seam Aligned.",
+          TPU: pl ? "TPU: Bez Scarf Seam (użyj Aligned + Wipe on loops)." : "TPU: Skip Scarf Seam (use Aligned + Wipe on loops).",
+          CF: pl ? "CF: Scarf Seam na PLA-CF/PETG-CF daje praktycznie bezszwowe obudowy!" : "CF: Scarf Seam on PLA-CF/PETG-CF yields virtually seamless enclosures!",
+        },
+      },
+      {
+        id: "clog",
+        icon: "🚫",
+        label: pl ? "Zator dyszy / Brak ekstruzji" : "Nozzle Clog / Under-Extrusion",
+        guideId: "error_codes",
+        base: pl
+          ? [
+              "Wykonaj Cold Pull: grzej 250°C (przepchnij PLA) → schłódź do 95°C → stanowczo wyciągnij filament!",
+              "Sprawdź Heat Creep: przy PLA w zamkniętym P1S/X1C uchyl górną szybę lub drzwi (komora >38°C topi PLA w ekstruderze!).",
+              "Sprawdź czy filament z drobinkami (CF/Wood/Marble/Glow) nie był puszczony przez dyszę 0.2 mm.",
+            ]
+          : [
+              "Run a Cold Pull: heat to 250C (push PLA) → cool to 95C → pull firmly upward!",
+              "Check for Heat Creep: on enclosed P1S/X1C crack the top glass/door open for PLA (chamber >38C jams extruder!).",
+              "Verify abrasive/filled filaments (CF/Wood/Marble/Glow) weren't run through a 0.2 mm nozzle.",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Otwórz drzwi/szybę w P1S/X1C! Cold Pull na 95°C czyści dyszę w 2 min." : "PLA: Vent door/top lid on P1S/X1C! 95C Cold Pull clears partial clogs in 2 min.",
+          PETG: pl ? "PETG: Po PETG przepłucz dyszę PLA na 250°C zanim przejdziesz na niższe temperatury." : "PETG: Purge at 250C when switching down from PETG to PLA.",
+          ABS: pl ? "ABS/ASA: Jeśli zmieniasz z ABS na PLA, przepchnij 100 mm PLA w 255°C żeby wypchnąć resztki ABS!" : "ABS/ASA: When swapping ABS→PLA, purge 100 mm PLA at 255C to flush high-temp residue!",
+          TPU: pl ? "TPU: Zbyt szybki druk zgniótł filament w zębatkach — zwolnij Max Vol Speed do 2.5 mm³/s." : "TPU: Excessive speed buckled filament in gears — cap Max Vol Speed to 2.5 mm³/s.",
+          CF: pl ? "CF/Wood: Przejdź na dyszę 0.6 mm ze stali hartowanej." : "CF/Wood: Step up to a 0.6 mm hardened steel nozzle.",
+        },
+      },
+      {
+        id: "firstlayer",
+        icon: "🧲",
+        label: pl ? "Zła 1. warstwa (Szpary / Fale)" : "Bad 1st Layer (Gaps / Ripples)",
+        guideId: "build_plates",
+        base: pl
+          ? [
+              "Sprawdź w Bambu Studio czy wybrany typ płyty (Textured PEI vs Smooth PEI) zgadza się z fizyczną płytą!",
+              "Oczyść końcówkę dyszy z resztek plastiku przed poziomowaniem (brudna dysza fałszuje Z-offset!).",
+              "Umyj płytę płynem do naczyń i włącz Auto Bed Leveling przed drukiem (na A1 sprawdź 3 śrubki mocowania grzałki hotendu!).",
+            ]
+          : [
+              "Verify the selected Build Plate in Bambu Studio (Textured vs Smooth PEI) matches your physical plate!",
+              "Wipe molten ooze off the nozzle tip before bed leveling (ooze skews Z-offset probe!).",
+              "Wash plate with dish soap, enable Bed Leveling (on A1/A1 Mini check the 3 heater-block screws behind the hotend!).",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Textured PEI 60°C • 1st Layer Speed 40–50 mm/s." : "PLA: Textured PEI 60C • 1st Layer Speed 40–50 mm/s.",
+          PETG: pl ? "PETG: Textured PEI 75–80°C • 1st Layer Speed 35 mm/s (nie wciskaj zbyt nisko!)." : "PETG: Textured PEI 75–80C • 1st Layer Speed 35 mm/s (don't over-squish!).",
+          ABS: pl ? "ABS/ASA: Textured/Engineering 100°C + cienka warstwa kleju w sztyfcie." : "ABS/ASA: Textured/Engineering 100C + thin glue stick coat.",
+          TPU: pl ? "TPU: 1st Layer 25 mm/s • Na Smooth PEI ZAWSZE daj klej rozdzielający!" : "TPU: 1st Layer 25 mm/s • On Smooth PEI ALWAYS apply glue stick as release agent!",
+          CF: pl ? "PA-CF: Engineering/Textured 100°C + klej PVP + wolna 1. warstwa 30 mm/s." : "PA-CF: Engineering/Textured 100C + PVP glue + slow 30 mm/s 1st layer.",
+        },
+      },
+    ];
+  };
 })();

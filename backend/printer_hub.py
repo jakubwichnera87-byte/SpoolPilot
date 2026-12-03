@@ -417,6 +417,9 @@ class PrinterHub:
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
         self._active_session: ActivePrintSession | None = None
+        self._deferred_finalizations: list[tuple[ActivePrintSession, str]] = []
+        self._finalizing_tasks: set[asyncio.Task[Any]] = set()
+        self._inside_mqtt_lock: bool = False
         self._ams_mapping_mono: float = 0.0
         self._ams_mapping_from_command: bool = False
         # A1 / P1 printers send only the CHANGED fields of a tray (e.g. just `remain` or just the colour). Keep the
@@ -1863,17 +1866,46 @@ class PrinterHub:
         source_client: mqtt.Client | None = None,
         source_serial: str | None = None,
     ) -> None:
+        detached_jobs: list[tuple[ActivePrintSession, str]] = []
         async with self._mqtt_payload_lock:
             if source_client is not None and source_client is not self._mqtt_client:
                 return
             if source_serial and str(self.state.get("serial_number") or "") != str(source_serial):
                 return
+            self._inside_mqtt_lock = True
             try:
                 await self._handle_mqtt_payload_locked(data)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.debug("MQTT payload handler error: %s", exc)
+            finally:
+                self._inside_mqtt_lock = False
+            if self._deferred_finalizations:
+                detached_jobs = list(self._deferred_finalizations)
+                self._deferred_finalizations.clear()
+        for sess, outcome in detached_jobs:
+            self._spawn_finalize_task(sess, outcome)
+
+    def _spawn_finalize_task(self, sess: ActivePrintSession, outcome: str) -> asyncio.Task[Any]:
+        async def _runner() -> None:
+            try:
+                await self._finalize_detached_session(sess, outcome)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Detached print finalization failed (%s): %s", outcome, exc)
+
+        task = asyncio.create_task(_runner())
+        self._finalizing_tasks.add(task)
+        task.add_done_callback(lambda t: self._finalizing_tasks.discard(t))
+        return task
+
+    async def wait_for_finalizations(self, timeout: float = 30.0) -> None:
+        """Await any background detached print-finalization tasks cleanly."""
+        pending = [t for t in list(self._finalizing_tasks) if not t.done()]
+        if pending:
+            await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout)
 
     async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -3258,7 +3290,7 @@ class PrinterHub:
                         self._active_session.subtask_name or self._active_session.gcode_file,
                         prev_outcome,
                     )
-                    await self._finalize_print_session(prev_outcome)
+                    await self._queue_finalize_print_session(prev_outcome)
             if self._active_session is None or self._active_session.finalized:
                 await self._start_print_session(attaching_mid_print=(not self._initial_state_seen))
             else:
@@ -3282,7 +3314,7 @@ class PrinterHub:
         elif new_state in terminal_states:
             if self._initial_state_seen and self._active_session is not None and not self._active_session.finalized:
                 outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and self._active_session.max_progress >= 99)) else "failed"
-                await self._finalize_print_session(outcome)
+                await self._queue_finalize_print_session(outcome)
             elif not self._initial_state_seen:
                 if new_state in ("FINISH", "FAILED") and await self._has_orphan_print_for_current_job():
                     # The print ended while SpoolPilot was not watching (PC restart, app closed, other printer
@@ -3296,7 +3328,7 @@ class PrinterHub:
                             sess_late.max_progress = max(sess_late.max_progress, 100)
                         late_outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and sess_late.max_progress >= 99)) else "failed"
                         logger.info("Late-finalizing print '%s' that ended while offline (%s).", sess_late.subtask_name, late_outcome)
-                        await self._finalize_print_session(late_outcome)
+                        await self._queue_finalize_print_session(late_outcome)
                 await self._reconcile_orphaned_printing_rows(new_state)
                 if new_state == "FINISH":
                     prefs = await self._get_prefs()
@@ -3683,12 +3715,13 @@ class PrinterHub:
         finally:
             sess.ftps_in_flight = False
 
-    async def _finalize_print_session(self, outcome: str) -> None:
+    async def _detach_session_for_finalize(self) -> ActivePrintSession | None:
         sess = self._active_session
         if sess is None or sess.finalized:
-            return
+            return None
         await self._update_active_session_metrics()
         sess.finalized = True
+        self._active_session = None
         self.state["job_settings"] = None
         # Clear Print #1's mapping immediately so a quick Print #2 started within 180s from the printer screen
         # is never blocked from receiving its own print.mapping.
@@ -3709,6 +3742,25 @@ class PrinterHub:
                     await conn_fin.close()
             except Exception as exc:
                 logger.debug("Could not mark print #%s finalizing: %s", sess.print_db_id, exc)
+        return sess
+
+    async def _queue_finalize_print_session(self, outcome: str) -> None:
+        """Detach active session under _mqtt_payload_lock and defer heavy FTPS/camera/backup I/O until lock release."""
+        sess = await self._detach_session_for_finalize()
+        if sess is None:
+            return
+        if getattr(self, "_inside_mqtt_lock", False):
+            self._deferred_finalizations.append((sess, outcome))
+        else:
+            await self._finalize_detached_session(sess, outcome)
+
+    async def _finalize_print_session(self, outcome: str) -> None:
+        sess = await self._detach_session_for_finalize()
+        if sess is None:
+            return
+        await self._finalize_detached_session(sess, outcome)
+
+    async def _finalize_detached_session(self, sess: ActivePrintSession, outcome: str) -> None:
 
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")

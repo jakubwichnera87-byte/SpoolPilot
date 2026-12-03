@@ -183,38 +183,52 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
     is_pl = str(lang or "en").strip().lower().startswith("pl")
     cards_html = []
     safe_host = host_url.rstrip("/")
+    materials_seen: list[str] = []
     for sp in spools:
         sid = int(sp["id"])
         quick_url = f"{safe_host}/s/{sid}"
         deep_uri = f"spoolpilot://spool/{sid}"
         qr_uri = make_qr_data_uri(quick_url)
         dr = sp.get("drying") or {}
+        raw_mat = str(sp.get("material") or "PLA").strip()
+        if raw_mat and raw_mat not in materials_seen:
+            materials_seen.append(raw_mat)
         esc_brand = html.escape(str(sp.get("brand") or "SpoolPilot"), quote=True)
-        esc_mat = html.escape(str(sp.get("material") or "PLA"), quote=True)
+        esc_mat = html.escape(raw_mat, quote=True)
         esc_sub = html.escape(str(sp.get("subtype") or ""), quote=True)
         esc_col = html.escape(str(sp.get("color_name") or ""), quote=True)
         esc_url = html.escape(quick_url, quote=True)
         esc_deep = html.escape(deep_uri, quote=True)
+        esc_ean = html.escape(str(sp.get("ean_barcode") or ""), quote=True)
         safe_hex = _safe_hex_color(sp.get("hex"))
-        core_w = (float(sp.get("core_weight")) if sp.get("core_weight") is not None else 250.0)
+        core_w = float(sp.get("core_weight")) if sp.get("core_weight") is not None else 250.0
         rec_c = int(dr.get("recommended_temp_c") or 55)
         rec_h = float(dr.get("recommended_hours") or 6.0)
-        tare_lbl = "Tara pustej rolki" if is_pl else "Empty spool tare"
-        dry_lbl = "Suszenie" if is_pl else "Drying"
+        is_refill = bool(sp.get("is_refill"))
+        fmt_badge = ("♻️ Refill" if is_refill else ("🧵 Szpula" if is_pl else "🧵 Spool"))
+        noz_t = sp.get("nozzle_temp")
+        bed_t = sp.get("bed_temp")
+        temp_line = ""
+        if noz_t or bed_t:
+            temp_line = f" • 🌡️ {int(noz_t or 220)}°/{int(bed_t or 60)}°C"
+        tare_lbl = "Tara" if is_pl else "Tare"
+        dry_lbl = "Suszenie" if is_pl else "Dry"
 
         cards_html.append(
             f"""
-            <div class="label-card">
+            <div class="label-card" data-mat="{esc_mat}" data-id="{sid}">
+              <input type="checkbox" class="sel-chk" checked onchange="toggleCardPrint(this)" title="{'Uwzględnij na wydruku' if is_pl else 'Include in print'}" />
+              <div class="color-rail" style="background:{safe_hex}"></div>
               <img class="qr" src="{qr_uri}" alt="QR" />
               <div class="info">
-                <div class="brand">🟢 SpoolPilot • {esc_brand} • #{sid}</div>
+                <div class="brand">🟢 SpoolPilot • {esc_brand} • #{sid} <span class="fmt-pill">{fmt_badge}</span></div>
                 <div class="mat">
                   <span class="swatch" style="background:{safe_hex}"></span>
-                  {esc_mat} {esc_sub}
+                  <span>{esc_mat} {esc_sub}</span>
                 </div>
                 <div class="col">{esc_col}</div>
-                <div class="meta">{tare_lbl}: <strong>{core_w:.0f} g</strong></div>
-                <div class="meta">{dry_lbl}: <strong>{rec_c}°C / {rec_h:.0f}h</strong></div>
+                <div class="meta">{tare_lbl}: <strong>{core_w:.0f} g</strong> • {dry_lbl}: <strong>{rec_c}°C/{rec_h:.0f}h</strong>{temp_line}</div>
+                {f'<div class="meta ean-line">EAN: <code>{esc_ean}</code></div>' if esc_ean else ''}
                 <div class="nfc-hint">QR: <code>{esc_url}</code><br>NFC: <code>{esc_deep}</code></div>
               </div>
             </div>
@@ -222,21 +236,22 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
         )
 
     page_title = (
-        "SpoolPilot — Etykiety QR i NFC na szpule i worki"
+        "SpoolPilot — Etykiety QR i NFC (A4 / PDF)"
         if is_pl
-        else "SpoolPilot — Printable Spool QR & NFC Labels"
+        else "SpoolPilot — Printable Spool QR & NFC Label Sheet (A4 / PDF)"
     )
     hdr_title = (
-        "🏷️ SpoolPilot — Arkusz naklejek QR + adresy do tagów NFC (NTAG213 / NTAG215)"
+        "🏷️ SpoolPilot — Etykiety QR i NFC do druku (A4 / PDF)"
         if is_pl
-        else "🏷️ SpoolPilot — Printable Spool QR Stickers & NFC Tag URIs (NTAG213 / NTAG215)"
+        else "🏷️ SpoolPilot — A4 Printable Spool QR & NFC Sticker Sheet (PDF)"
     )
     hdr_sub = (
-        "Naklej na szpulę lub worek próżniowy • Zeskanuj w aplikacji SpoolPilot Android (lub aparatem telefonu / NFC)"
+        "Wybierz rozmiar naklejek, zaznacz szpule i kliknij Drukuj / Zapisz jako PDF • Zeskanuj telefonem w SpoolPilot Android"
         if is_pl
-        else "Stick onto spools or vacuum bags • Scan in the SpoolPilot Android app, phone camera, or NFC tag"
+        else "Pick sticker size, select spools, and click Print / Save as PDF • Scan with SpoolPilot Android app"
     )
-    print_btn = "🖨️ Drukuj etykiety" if is_pl else "🖨️ Print Labels"
+    print_btn = "🖨️ Drukuj / Zapisz PDF (A4)" if is_pl else "🖨️ Print / Save PDF (A4)"
+    mat_opts = "".join(f'<option value="{html.escape(m, quote=True)}">{html.escape(m)}</option>' for m in sorted(materials_seen))
 
     return f"""<!DOCTYPE html>
 <html lang="{'pl' if is_pl else 'en'}">
@@ -244,21 +259,44 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
 <meta charset="UTF-8">
 <title>{page_title}</title>
 <style>
-  body {{ font-family: Segoe UI, Arial, sans-serif; margin: 18px; color: #111; background: #f8fafc; }}
-  .toolbar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding: 12px 16px; background: #0f172a; color: #fff; border-radius: 10px; }}
+  @page {{ size: A4 portrait; margin: 8mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: Segoe UI, Arial, sans-serif; margin: 16px; color: #111; background: #f1f5f9; }}
+  .toolbar {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin: 0 auto 14px; max-width: 210mm; padding: 12px 16px; background: #0f172a; color: #fff; border-radius: 10px; }}
+  .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 auto 14px; max-width: 210mm; padding: 10px 14px; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; }}
+  .controls select, .controls button {{ padding: 6px 10px; border-radius: 7px; border: 1px solid #cbd5e1; background: #f8fafc; font-weight: 600; cursor: pointer; }}
+  .controls button.act {{ background: #00ae42; color: #fff; border-color: #00ae42; }}
   .btn {{ background: #00ae42; color: #fff; border: none; padding: 9px 16px; border-radius: 7px; font-weight: 700; cursor: pointer; }}
-  .grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; max-width: 210mm; margin: 0 auto; }}
-  .label-card {{ display: flex; gap: 12px; align-items: center; border: 1.5px solid #334155; border-radius: 10px; padding: 10px; background: #fff; page-break-inside: avoid; }}
-  .qr {{ width: 96px; height: 96px; flex-shrink: 0; }}
-  .brand {{ font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }}
-  .mat {{ font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 6px; margin: 2px 0; }}
-  .swatch {{ width: 14px; height: 14px; border-radius: 50%; border: 1px solid #333; display: inline-block; }}
-  .col {{ font-size: 13px; font-weight: 600; margin-bottom: 4px; }}
-  .meta {{ font-size: 11px; color: #334155; }}
-  .nfc-hint {{ font-size: 9.5px; color: #64748b; margin-top: 3px; word-break: break-all; line-height: 1.35; }}
+  .grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; max-width: 210mm; margin: 0 auto; }}
+  .grid.mode-shelf {{ grid-template-columns: repeat(3, 1fr); gap: 6px; }}
+  .grid.mode-spool35 {{ grid-template-columns: repeat(4, 1fr); gap: 6px; }}
+  .label-card {{ position: relative; display: flex; gap: 9px; align-items: center; border: 1.4px solid #334155; border-radius: 8px; padding: 8px 8px 8px 12px; background: #fff; page-break-inside: avoid; break-inside: avoid; overflow: hidden; }}
+  .label-card.excluded {{ opacity: 0.32; border-style: dashed; }}
+  .color-rail {{ position: absolute; left: 0; top: 0; bottom: 0; width: 6px; border-right: 1px solid rgba(0,0,0,0.18); }}
+  .sel-chk {{ position: absolute; top: 5px; right: 6px; width: 15px; height: 15px; accent-color: #00ae42; cursor: pointer; }}
+  .qr {{ width: 88px; height: 88px; flex-shrink: 0; }}
+  .info {{ min-width: 0; flex: 1; }}
+  .brand {{ font-size: 10px; color: #475569; font-weight: 700; text-transform: uppercase; padding-right: 18px; }}
+  .fmt-pill {{ display: inline-block; background: #e2e8f0; color: #0f172a; padding: 1px 5px; border-radius: 99px; font-size: 9px; text-transform: none; }}
+  .mat {{ font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 5px; margin: 2px 0; }}
+  .swatch {{ width: 13px; height: 13px; border-radius: 50%; border: 1px solid #333; display: inline-block; flex-shrink: 0; }}
+  .col {{ font-size: 12.5px; font-weight: 700; margin-bottom: 3px; }}
+  .meta {{ font-size: 10.5px; color: #334155; }}
+  .nfc-hint {{ font-size: 8.8px; color: #64748b; margin-top: 3px; word-break: break-all; line-height: 1.3; }}
+  .grid.mode-shelf .qr {{ width: 66px; height: 66px; }}
+  .grid.mode-shelf .mat {{ font-size: 12px; }}
+  .grid.mode-shelf .nfc-hint {{ display: none; }}
+  .grid.mode-spool35 .label-card {{ flex-direction: column; text-align: center; padding: 8px 6px 6px; gap: 4px; border-radius: 10px; }}
+  .grid.mode-spool35 .color-rail {{ right: 0; bottom: auto; width: auto; height: 6px; border-right: none; border-bottom: 1px solid rgba(0,0,0,0.18); }}
+  .grid.mode-spool35 .qr {{ width: 78px; height: 78px; }}
+  .grid.mode-spool35 .brand {{ padding-right: 0; font-size: 9px; }}
+  .grid.mode-spool35 .mat {{ justify-content: center; font-size: 11.5px; }}
+  .grid.mode-spool35 .col {{ font-size: 11px; margin-bottom: 1px; }}
+  .grid.mode-spool35 .nfc-hint, .grid.mode-spool35 .ean-line {{ display: none; }}
   @media print {{
     body {{ background: #fff; margin: 0; }}
-    .toolbar {{ display: none; }}
+    .toolbar, .controls, .sel-chk {{ display: none !important; }}
+    .label-card.excluded, .label-card.filtered-out {{ display: none !important; }}
   }}
 </style>
 </head>
@@ -266,11 +304,57 @@ def render_printable_qr_labels_html(spools: list[dict[str, Any]], host_url: str,
   <div class="toolbar">
     <div>
       <strong>{hdr_title}</strong>
-      <div style="font-size:12px;opacity:0.8">{hdr_sub}</div>
+      <div style="font-size:12px;opacity:0.82">{hdr_sub}</div>
     </div>
     <button class="btn" onclick="window.print()">{print_btn}</button>
   </div>
-  <div class="grid">{''.join(cards_html)}</div>
+  <div class="controls">
+    <span><strong>{'Rozmiar:' if is_pl else 'Layout:'}</strong></span>
+    <button type="button" id="m-box" class="act" onclick="setMode('box')">🏷️ {'Pudełko / Worek (2 kol.)' if is_pl else 'Box / Bag (2-col)'}</button>
+    <button type="button" id="m-shelf" onclick="setMode('shelf')">📋 {'Półka (3 kol.)' if is_pl else 'Shelf (3-col)'}</button>
+    <button type="button" id="m-spool35" onclick="setMode('spool35')">🟢 {'Bok szpuli 35mm (4 kol.)' if is_pl else 'Spool Rim 35mm (4-col)'}</button>
+    <select id="mat-flt" onchange="applyMatFilter()">
+      <option value="">{'Wszystkie materiały' if is_pl else 'All materials'} ({len(spools)})</option>
+      {mat_opts}
+    </select>
+    <button type="button" onclick="selectAllVisible(true)">☑️ {'Zaznacz' if is_pl else 'Select all'}</button>
+    <button type="button" onclick="selectAllVisible(false)">⬜ {'Odznacz' if is_pl else 'Clear'}</button>
+    <span id="sel-cnt" style="margin-left:auto;font-weight:700;color:#0f172a"></span>
+  </div>
+  <div id="label-grid" class="grid">{''.join(cards_html)}</div>
+  <script>
+    function setMode(m) {{
+      const g = document.getElementById('label-grid');
+      g.className = 'grid' + (m === 'shelf' ? ' mode-shelf' : m === 'spool35' ? ' mode-spool35' : '');
+      ['box','shelf','spool35'].forEach(k => document.getElementById('m-'+k).classList.toggle('act', k === m));
+    }}
+    function toggleCardPrint(chk) {{
+      chk.closest('.label-card').classList.toggle('excluded', !chk.checked);
+      updateCount();
+    }}
+    function applyMatFilter() {{
+      const m = document.getElementById('mat-flt').value;
+      document.querySelectorAll('.label-card').forEach(c => {{
+        const hide = Boolean(m && c.dataset.mat !== m);
+        c.classList.toggle('filtered-out', hide);
+        c.style.display = hide ? 'none' : '';
+      }});
+      updateCount();
+    }}
+    function selectAllVisible(flag) {{
+      document.querySelectorAll('.label-card:not(.filtered-out)').forEach(c => {{
+        const chk = c.querySelector('.sel-chk');
+        if (chk) {{ chk.checked = flag; c.classList.toggle('excluded', !flag); }}
+      }});
+      updateCount();
+    }}
+    function updateCount() {{
+      const vis = [...document.querySelectorAll('.label-card:not(.filtered-out)')];
+      const sel = vis.filter(c => !c.classList.contains('excluded')).length;
+      document.getElementById('sel-cnt').textContent = ({'true' if is_pl else 'false'} ? 'Do druku: ' : 'To print: ') + sel + '/' + vis.length;
+    }}
+    updateCount();
+  </script>
 </body>
 </html>"""
 

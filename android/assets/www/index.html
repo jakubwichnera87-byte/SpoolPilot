@@ -1251,6 +1251,7 @@
           </div>
         </div>
       </details>
+      <label class="muted"><span>🏷️ EAN / UPC Barcode</span><input id="se-ean" class="inp" inputmode="numeric" placeholder="Optional EAN-13 / UPC barcode…" /></label>
       <label class="muted"><span data-i18n="lbl_notes">Notes (e.g. print temp, batch, vacuum bag)</span><input id="se-notes" class="inp" data-i18n-ph="ph_notes" placeholder="Optional notes…" /></label>
 
       <button class="btn btn-p btn-lg" style="width:100%;margin-top:4px" onclick="saveSpoolFromEditor()" data-i18n="btn_save_spool">Save Spool</button>
@@ -1741,11 +1742,11 @@
   <div id="qr-scan-modal" class="modal-bg hidden" onclick="if(event.target===this)closeQrScannerModal()">
     <div class="modal-sheet">
       <div class="row" style="margin-bottom:8px">
-        <strong id="qrm-title">📷 Scan QR Code (Pair PC or Open Spool)</strong>
+        <strong id="qrm-title">📷 Scan QR / Barcode (Pair PC, Spool QR or EAN)</strong>
         <button class="btn btn-sm" onclick="closeQrScannerModal()">✖</button>
       </div>
       <div class="muted" id="qrm-sub" style="margin-bottom:8px">
-        Point camera at <strong>📱 Pair Phone QR</strong> on SpoolPilot PC, or at any <strong>SpoolPilot QR Sticker</strong>:
+        Point camera at <strong>📱 Pair Phone QR</strong>, a <strong>SpoolPilot QR Sticker</strong>, or a filament box <strong>EAN/UPC Barcode</strong>:
       </div>
       <div style="position:relative;background:#05080c;border:1.5px solid rgba(0,174,66,0.6);border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:260px;margin:0 auto">
         <video id="qr-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;display:block"></video>
@@ -1754,13 +1755,13 @@
       <div id="qr-scan-status" class="muted" style="text-align:center;margin-top:7px;color:#86efac">Starting camera…</div>
 
       <input type="file" id="qr-photo-inp" accept="image/*" capture="environment" class="hidden" onchange="handleQrPhotoFallback(this)" />
-      <button type="button" class="btn btn-c" style="width:100%;margin-top:8px" onclick="document.getElementById('qr-photo-inp').click()" id="btn-qr-photo-fb">📸 Or Snap QR Photo with Camera</button>
+      <button type="button" class="btn btn-c" style="width:100%;margin-top:8px" onclick="document.getElementById('qr-photo-inp').click()" id="btn-qr-photo-fb">📸 Or Snap QR / Barcode Photo</button>
 
       <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:9px">
-        <div class="muted" id="qrm-manual-lbl">Or paste PC Pairing Link / LAN IP (e.g. <code>http://192.168.1.50:8090</code>):</div>
+        <div class="muted" id="qrm-manual-lbl">Or enter PC LAN IP, Pairing Link, or EAN barcode (e.g. <code>6975337030010</code>):</div>
         <div class="row" style="margin-top:4px">
-          <input id="qr-manual-inp" class="inp" style="margin:0;flex:1" placeholder="http://192.168.1.x:8090 or spoolpilot://pair?..." />
-          <button type="button" class="btn btn-p" onclick="submitManualQrInput()" id="btn-qr-manual-go">⚡ Connect</button>
+          <input id="qr-manual-inp" class="inp" style="margin:0;flex:1" placeholder="http://192.168.1.x:8090 or EAN-13..." />
+          <button type="button" class="btn btn-p" onclick="submitManualQrInput()" id="btn-qr-manual-go">⚡ Go</button>
         </div>
       </div>
     </div>
@@ -1879,11 +1880,13 @@
           <div id="mob-guides-sub" class="muted" style="font-size:0.72rem;margin-top:2px">100% offline • 52 categories (420+ practical tips)</div>
         </div>
         <button type="button" id="mob-cs-calc-btn" class="btn btn-sm" style="flex-shrink:0" onclick="toggleMobGuideCalcs()">🧮</button>
+        <button type="button" id="mob-cs-diag-btn" class="btn btn-sm" style="flex-shrink:0" onclick="toggleMobPrintDoctor()">🩺</button>
         <button type="button" id="mob-cs-toggle-all" class="btn btn-sm" style="flex-shrink:0" onclick="toggleAllMobGuides()">▾ Expand</button>
       </div>
       <input id="mob-cs-search" type="search" class="inp" style="margin:8px 0 0" placeholder="Search, e.g. Gyroid, Matte, TPU, M3, Pause..." oninput="renderMobCheatSheets()" />
     </div>
     <div id="mob-cs-calcs" class="card hidden" style="border-color:rgba(56,189,248,0.4)"></div>
+    <div id="mob-cs-diag" class="card hidden" style="border-color:rgba(244,114,182,0.42)"></div>
     <div id="mob-cs-groups" class="chips-scroll" style="margin-bottom:6px"></div>
     <div id="mob-cs-pills" class="chips-scroll" style="margin-bottom:6px"></div>
     <div id="mob-cs-meta" class="muted" style="font-size:0.7rem;margin:0 2px 7px"></div>
@@ -1908,7 +1911,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.41",
+      getAppVersion: () => "8.3.42",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -5601,6 +5604,11 @@
 
     let mobCsExpandAll = false;
     let mobCsGroup = "all";
+    let mobDiagSymptom = "stringing";
+    let mobDiagMat = "PLA";
+    const MOB_STUDIO_MATERIAL_COMPARE = {"PLA Basic":{"hdt":"55°C","uv":"Low","tough":"★★★☆☆","ease":"★★★★★","ams":"✅ Yes","dry":"50°C / 6h","cost":"65–95 PLN/kg"},"PLA Matte":{"hdt":"55°C","uv":"Low","tough":"★★★☆☆","ease":"★★★★★","ams":"✅ Yes","dry":"50°C / 6h","cost":"75–105 PLN/kg"},"PETG HF":{"hdt":"72°C","uv":"Good","tough":"★★★★☆","ease":"★★★★☆","ams":"✅ Yes","dry":"65°C / 8h","cost":"75–110 PLN/kg"},"ABS":{"hdt":"95°C","uv":"Low","tough":"★★★★☆","ease":"★★★☆☆","ams":"✅ Yes (Encl.)","dry":"80°C / 8h","cost":"80–115 PLN/kg"},"ASA":{"hdt":"100°C","uv":"★★★★★","tough":"★★★★☆","ease":"★★★☆☆","ams":"✅ Yes (Encl.)","dry":"80°C / 8h","cost":"95–135 PLN/kg"},"TPU 95A":{"hdt":"60°C","uv":"Good","tough":"★★★★★","ease":"★★★☆☆","ams":"⚠️ External","dry":"55°C / 8h","cost":"110–150 PLN/kg"},"PLA-CF":{"hdt":"58°C","uv":"Med","tough":"★★★★☆","ease":"★★★★☆","ams":"✅ Hardened","dry":"55°C / 8h","cost":"130–170 PLN/kg"},"PA6-CF":{"hdt":"180°C","uv":"Good","tough":"★★★★★","ease":"★★☆☆☆","ams":"⚠️ Drybox+Hard.","dry":"85°C / 12h","cost":"220–320 PLN/kg"}};
+    const MOB_PRINT_DOCTOR_PL = [{"id":"stringing","icon":"🕸️","label":"Nitkowanie (Stringing)","guideId":"drying_storage","base":["Wysusz szpulę przed drukiem (wilgoć gotuje się w dyszy i wypycha nitki!).","Obniż temperaturę dyszy o -5°C do -10°C i sprawdź Retraction Length (0.8 mm direct drive).","Włącz 'Avoid crossing walls' oraz 'Z-hop = Auto/Spiral 0.4 mm' w zakładce Quality/Others."],"byMat":{"PLA":"PLA: 205–215°C • Susz 50°C / 6h • Retract 0.8 mm.","PETG":"PETG: ZAWSZE susz 65°C / 8h • 235–245°C • Retract 0.8–1.0 mm, Wipe ON.","ABS":"ABS/ASA: Susz 80°C / 8h • 250–260°C • Retract 0.8 mm.","TPU":"TPU: OBOWIĄZKOWO susz 55°C / 8h • 220–228°C • Avoid Crossing Walls ON + Retract 0.5 mm.","CF":"PA/CF: Susz 80–90°C / 10h i drukuj z aktywnego dryboxa!"}},{"id":"warping","icon":"🍌","label":"Odklejone rogi (Warping)","guideId":"adhesion","base":["Umyj płytę PEI ciepłą wodą z płynem do naczyń (IPA tylko rozmazuje tłuszcz z palców!).","Dodaj Outer Brim 5–8 mm (Brim-object gap 0.1 mm) lub Mouse Ears na ostrych narożnikach.","Wyłącz Aux Fan (0%) i chłodzenie na pierwszych 3 warstwach ('No cooling for first 3 layers')."],"byMat":{"PLA":"PLA: Stół 60–65°C (Textured PEI) • Aux Fan 0% • Zamknij okno/przeciągi.","PETG":"PETG: Stół 75–80°C • Wentylator 0% przez 3 warstwy, potem max 40%.","ABS":"ABS/ASA: Stół 100°C + wygrzej komorę 15 min (50–60°C) • Drzwi ZAMKNIĘTE • Brim 8 mm.","TPU":"TPU: Stół 40–45°C • Wolna 1. warstwa 25 mm/s (bez brima).","CF":"PA-CF: Stół 100°C + klej w sztyfcie + komora 60°C + Brim 10 mm!"}},{"id":"layershift","icon":"📉","label":"Przesunięcie warstw","guideId":"infill","base":["ZMIEŃ wypełnienie z Grid na Gyroid lub Cross Hatch (Grid uderza dyszą w skrzyżowania!).","Włącz 'Reduce infill retraction = OFF' + 'Z-Hop 0.4 mm' oraz sprawdź naciąg pasków XY.","Upewnij się, że kabel stołu/PTFE ani podwinięty nawis nie blokują ruchu głowicy."],"byMat":{"PLA":"PLA: Zwolnij Travel do 400 mm/s i zwiększ chłodzenie nawisów, żeby rogi się nie podwijały.","PETG":"PETG: Oczyść dyszę z klusków (bloby twardnieją i wybijają krok silnika!).","ABS":"ABS/ASA: Jeśli róg się podwinął w górę, głowica w niego uderzy — najpierw usuń warping.","TPU":"TPU: Sprawdź opór szpuli i zmniejsz Travel Accel do 4000 mm/s².","CF":"CF: Obniż przyspieszenie ścian do 5000 mm/s² przy ciężkich częściach."}},{"id":"pillowing","icon":"🕳️","label":"Dziury na górze (Pillowing)","guideId":"walls","base":["Zwiększ Top Shell Layers do minimum 5 (lub Top Shell Thickness ≥ 1.0 mm).","Podnieś Infill z 5–10% do 15–20% (Gyroid / Adaptive Cubic) pod płaskimi dachami.","Zwiększ chłodzenie (Part Fan) na mostach nad wypełnieniem, żeby nitki nie zapadały się w dół."],"byMat":{"PLA":"PLA: 5–6 warstw góry przy 0.16–0.20 mm • Part Fan 100%.","PETG":"PETG: 5 warstw góry • Bridge Fan 70% • Flow Ratio sprawdź kalibracją.","ABS":"ABS/ASA: 6 warstw góry + 20% Gyroid (niższy nawiew wymaga więcej warstw przykrycia).","TPU":"TPU: 6 warstw góry • 20% Gyroid • Wolny Top Surface 40 mm/s.","CF":"CF: 5 warstw góry • Top Surface Width 0.40 mm dla gładkiego dachu."}},{"id":"overhangs","icon":"🌊","label":"Brzydkie nawisy / Mosty","guideId":"overhangs_bridges","base":["Włącz 'Slow down for overhangs' (50% → 25 mm/s, 75% → 15 mm/s) i wyłącz 'Thick bridges'.","Zmień Wall Order na 'Inner/Outer' i zmniejsz wysokość warstwy (0.12–0.16 mm) na strefie nawisu.","Ustaw Bridge Flow 0.88–0.92 oraz max nawiew (Part Fan 100% PLA / 70% PETG) na mostach."],"byMat":{"PLA":"PLA: Obniż dyszę do 210°C + Part Fan 100% + otwórz drzwi/pokrywę w P1S/X1C!","PETG":"PETG: 235–240°C • Overhang Fan 75% • Bridge Speed 25 mm/s.","ABS":"ABS/ASA: Włącz krótkie podbicie wentylatora (Overhang Fan 40–50%) tylko na mostach!","TPU":"TPU: Unikaj nawisów >45° lub użyj Tree Supports z Top Z-dist 0.24 mm.","CF":"CF: Włókna węglowe świetnie trzymają nawisy — wystarczy 0.16 mm + 30 mm/s."}},{"id":"blobs","icon":"🫧","label":"Bąble, pryszcze i strzelanie","guideId":"drying_storage","base":["Słyszysz ciche strzelanie z dyszy? Filament jest MOKRY — wysusz go w suszarce przed drukiem!","Sprawdź czy to nie Random Seam (zmień na Aligned) lub Power-Loss Recovery na wolnej karcie SD.","Zrób kalibrację Flow Ratio (za duży Flow = nadmiar plastiku wyciska się w krosty)."],"byMat":{"PLA":"PLA: Susz 50°C / 6h • Flow 0.96–0.98 • Wyłącz Random Seam.","PETG":"PETG: #1 przyczyna pryszczy to wilgoć — susz 65°C / 8h + zmniejsz Flow o -2%.","ABS":"ABS/ASA: Susz 80°C / 8h • Sprawdź K-Factor (Pressure Advance).","TPU":"TPU: Mokre TPU tworzy pianę i pryszcze po 1 dniu na powietrzu — susz 55°C / 8h!","CF":"PA/CF: ZAWSZE drukuj z zamkniętego dryboxa po suszeniu 85°C / 10h."}},{"id":"delamination","icon":"📏","label":"Pękanie / Rozwarstwianie","guideId":"cooling_chambers","base":["Podnieś temperaturę dyszy o +10°C (za zimny plastik nie zgrzewa się z dolną warstwą!).","Zmniejsz chłodzenie (Part Fan / Aux Fan) — zbyt silny nawiew zamraża warstwę przed zgrzaniem.","Sprawdź Max Volumetric Speed — przy zbyt szybkim druku hotend nie nadąża topić rdzenia nitki."],"byMat":{"PLA":"PLA/Silk: 220–225°C (Silk wymaga wyższej temp i max 60 mm/s na ścianie!).","PETG":"PETG: 250–255°C • Part Fan max 30–40% (100% fan czyni PETG kruchym jak szkło!).","ABS":"ABS/ASA: Komora min 50°C • Part Fan 10–20% • Zero przeciągów!","TPU":"TPU: 228–235°C • Part Fan 30–50% • Max Vol Speed 3 mm³/s.","CF":"PA-CF: 280–295°C • Part Fan 0–15% • Wyżarzanie 90°C/6h wzmacnia spoiny!"}},{"id":"elephant","icon":"🐘","label":"Stopa słonia (Elephant Foot)","guideId":"tolerances","base":["Ustaw 'Elephant foot compensation' na 0.15–0.20 mm (zakładka Quality).","Obniż temperaturę stołu o -5°C po 1. warstwie i dodaj w CAD fazkę Chamfer 0.5–1.0 mm na spodzie.","Sprawdź 1st Layer Flow Ratio (obniż na 0.95 jeśli spód wyraźnie wylewa się na boki)."],"byMat":{"PLA":"PLA: Comp 0.15 mm • Stół 55–60°C (nie 70°C — PLA mięknie przy 60°C!).","PETG":"PETG: Comp 0.18 mm • Stół 75°C.","ABS":"ABS/ASA: Comp 0.20 mm • Stół 100°C (nie wyżej niż trzeba).","TPU":"TPU: Comp 0.15 mm • Stół 40°C.","CF":"CF: Comp 0.15 mm • Zawsze fazuj dolną krawędź w CAD."}},{"id":"ringing","icon":"🦓","label":"Prążki VFA / Ghosting","guideId":"noise_vibration","base":["Uruchom ponownie kalibrację rezonansów (Input Shaping / Vibration Compensation) i sprawdź paski XY.","Postaw drukarkę na ciężkiej płycie betonowej 40×40 cm + piance zamiast na chybotliwym biurku.","Puść test VFA w OrcaSlicer — na CoreXY prędkość 150–180 mm/s daje często MNIEJ prążków niż 80 mm/s!"],"byMat":{"PLA":"PLA: Przełącz na PLA Matte (ukrywa 80% VFA) lub ustaw Outer Wall 150–170 mm/s.","PETG":"PETG: Błyszczący PETG uwypukla VFA — ustaw stałą prędkość ścian zewnętrznych 100–130 mm/s.","ABS":"ABS/ASA: Accel Outer Wall 3000–4000 mm/s² + stabilna temperatura komory.","TPU":"TPU: Wolne równe 30–40 mm/s eliminuje falowanie.","CF":"CF: Matowe włókna niemal całkowicie maskują VFA."}},{"id":"seam","icon":"🪡","label":"Brzydki szew (Z-Seam)","guideId":"seams_surface","base":["Włącz 'Scarf Joint Seam' (Contour, długość 15–20 mm, 10 kroków) — szew znika na cylindrach!","Skalibruj K-Factor / Pressure Advance (zły K robi dziurę albo zgrubienie dokładnie na szwie).","Namaluj ręcznie linię szwu (Seam Painting) w tylnym, ostrym narożniku modelu."],"byMat":{"PLA":"PLA: Scarf Seam + K-Factor ~0.020 • Seam Gap 8–10%.","PETG":"PETG: Scarf Seam + K-Factor ~0.035–0.045 • Wipe before external loop ON.","ABS":"ABS/ASA: K-Factor ~0.025–0.035 • Seam Aligned.","TPU":"TPU: Bez Scarf Seam (użyj Aligned + Wipe on loops).","CF":"CF: Scarf Seam na PLA-CF/PETG-CF daje praktycznie bezszwowe obudowy!"}},{"id":"clog","icon":"🚫","label":"Zator dyszy / Brak ekstruzji","guideId":"error_codes","base":["Wykonaj Cold Pull: grzej 250°C (przepchnij PLA) → schłódź do 95°C → stanowczo wyciągnij filament!","Sprawdź Heat Creep: przy PLA w zamkniętym P1S/X1C uchyl górną szybę lub drzwi (komora >38°C topi PLA w ekstruderze!).","Sprawdź czy filament z drobinkami (CF/Wood/Marble/Glow) nie był puszczony przez dyszę 0.2 mm."],"byMat":{"PLA":"PLA: Otwórz drzwi/szybę w P1S/X1C! Cold Pull na 95°C czyści dyszę w 2 min.","PETG":"PETG: Po PETG przepłucz dyszę PLA na 250°C zanim przejdziesz na niższe temperatury.","ABS":"ABS/ASA: Jeśli zmieniasz z ABS na PLA, przepchnij 100 mm PLA w 255°C żeby wypchnąć resztki ABS!","TPU":"TPU: Zbyt szybki druk zgniótł filament w zębatkach — zwolnij Max Vol Speed do 2.5 mm³/s.","CF":"CF/Wood: Przejdź na dyszę 0.6 mm ze stali hartowanej."}},{"id":"firstlayer","icon":"🧲","label":"Zła 1. warstwa (Szpary / Fale)","guideId":"build_plates","base":["Sprawdź w Bambu Studio czy wybrany typ płyty (Textured PEI vs Smooth PEI) zgadza się z fizyczną płytą!","Oczyść końcówkę dyszy z resztek plastiku przed poziomowaniem (brudna dysza fałszuje Z-offset!).","Umyj płytę płynem do naczyń i włącz Auto Bed Leveling przed drukiem (na A1 sprawdź 3 śrubki mocowania grzałki hotendu!)."],"byMat":{"PLA":"PLA: Textured PEI 60°C • 1st Layer Speed 40–50 mm/s.","PETG":"PETG: Textured PEI 75–80°C • 1st Layer Speed 35 mm/s (nie wciskaj zbyt nisko!).","ABS":"ABS/ASA: Textured/Engineering 100°C + cienka warstwa kleju w sztyfcie.","TPU":"TPU: 1st Layer 25 mm/s • Na Smooth PEI ZAWSZE daj klej rozdzielający!","CF":"PA-CF: Engineering/Textured 100°C + klej PVP + wolna 1. warstwa 30 mm/s."}}];
+    const MOB_PRINT_DOCTOR_EN = [{"id":"stringing","icon":"🕸️","label":"Stringing / Oozing","guideId":"drying_storage","base":["Dry the spool first (trapped moisture boils inside the nozzle and pushes molten wisps!).","Drop nozzle temp by -5C to -10C and verify Retraction Length (0.8 mm direct drive).","Enable 'Avoid crossing walls' and 'Z-hop = Auto/Spiral 0.4 mm'."],"byMat":{"PLA":"PLA: 205–215C • Dry 50C / 6h • Retract 0.8 mm.","PETG":"PETG: ALWAYS dry 65C / 8h • 235–245C • Retract 0.8–1.0 mm, Wipe ON.","ABS":"ABS/ASA: Dry 80C / 8h • 250–260C • Retract 0.8 mm.","TPU":"TPU: MUST dry 55C / 8h • 220–228C • Avoid Crossing Walls ON + Retract 0.5 mm.","CF":"PA/CF: Dry 80–90C / 10h and feed straight from an active drybox!"}},{"id":"warping","icon":"🍌","label":"Warping / Corner Lift","guideId":"adhesion","base":["Wash PEI plate with warm water & dish soap (IPA alone only smears finger oils!).","Add Outer Brim 5–8 mm (0.1 mm gap) or Mouse Ears on sharp model corners.","Turn Aux Fan OFF (0%) and set 'No cooling for first 3 layers'."],"byMat":{"PLA":"PLA: Bed 60–65C (Textured PEI) • Aux Fan 0% • Block room drafts.","PETG":"PETG: Bed 75–80C • Part fan 0% for 3 layers, then max 40%.","ABS":"ABS/ASA: Bed 100C + 15 min chamber heat-soak (50–60C) • Door CLOSED • 8 mm Brim.","TPU":"TPU: Bed 40–45C • Slow 1st layer 25 mm/s (no brim needed).","CF":"PA-CF: Bed 100C + glue stick + 60C chamber + 10 mm Brim!"}},{"id":"layershift","icon":"📉","label":"Layer Shift","guideId":"infill","base":["SWITCH infill from Grid to Gyroid or Cross Hatch (Grid crosses over itself and clips the nozzle!).","Set 'Reduce infill retraction = OFF' + 'Z-Hop 0.4 mm' and verify XY belt tension.","Check for curled overhangs, snagging PTFE tubes, or loose bed plate alignment."],"byMat":{"PLA":"PLA: Lower travel to 400 mm/s and boost overhang fan so edges don't curl up into the nozzle.","PETG":"PETG: Wipe nozzle blobs — hardened PETG globs catch the nozzle and skip stepper steps!","ABS":"ABS/ASA: A warped corner lifting 1 mm will strike the toolhead — fix bed adhesion first.","TPU":"TPU: Reduce spool drag and lower Travel Accel to 4000 mm/s².","CF":"CF: Cap wall accel to 5000 mm/s² on tall heavy engineering parts."}},{"id":"pillowing","icon":"🕳️","label":"Top Holes / Pillowing","guideId":"walls","base":["Increase Top Shell Layers to at least 5 (or Top Shell Thickness ≥ 1.0 mm).","Raise Sparse Infill from 5–10% to 15–20% (Gyroid / Adaptive Cubic) under flat roofs.","Boost Part Fan speed on internal bridges so strands don't sag into infill pockets."],"byMat":{"PLA":"PLA: 5–6 top layers at 0.16–0.20 mm • Part Fan 100%.","PETG":"PETG: 5 top layers • Bridge Fan 70% • Check Flow Ratio calibration.","ABS":"ABS/ASA: 6 top layers + 20% Gyroid (low fan needs extra layers to bridge cleanly).","TPU":"TPU: 6 top layers • 20% Gyroid • Slow Top Surface 40 mm/s.","CF":"CF: 5 top layers • Top Surface Width 0.40 mm for crisp roof finish."}},{"id":"overhangs","icon":"🌊","label":"Droopy Overhangs / Bridges","guideId":"overhangs_bridges","base":["Enable 'Slow down for overhangs' (50% → 25 mm/s, 75% → 15 mm/s) and set 'Thick bridges = OFF'.","Switch Wall Order to 'Inner/Outer' and use thinner layers (0.12–0.16 mm) on steep slopes.","Set Bridge Flow 0.88–0.92 and peak fan (100% PLA / 70% PETG) on overhangs."],"byMat":{"PLA":"PLA: Drop nozzle to 210C + Part Fan 100% + crack door/top lid open on P1S/X1C!","PETG":"PETG: 235–240C • Overhang Fan 75% • Bridge Speed 25 mm/s.","ABS":"ABS/ASA: Enable targeted Overhang/Bridge Fan 40–50% while keeping normal fan low!","TPU":"TPU: Avoid overhangs >45° or add Tree Supports with 0.24 mm Top Z-distance.","CF":"CF: Carbon fiber stiffens overhangs well — 0.16 mm + 30 mm/s prints super crisp."}},{"id":"blobs","icon":"🫧","label":"Blobs, Zits & Popping","guideId":"drying_storage","base":["Hear faint popping/crackling at the nozzle? Filament is WET — dry it thoroughly first!","Check if Seam Position is 'Random' (switch to Aligned) or if slow SD card stalls moves.","Run Flow Ratio calibration (over-extrusion squeezes excess blobs onto outer walls)."],"byMat":{"PLA":"PLA: Dry 50C / 6h • Flow 0.96–0.98 • Avoid Random Seam.","PETG":"PETG: #1 cause of zits is moisture — dry 65C / 8h + drop Flow by -2%.","ABS":"ABS/ASA: Dry 80C / 8h • Calibrate K-Factor (Pressure Advance).","TPU":"TPU: Wet TPU foams & zits after just 1 humid day — dry 55C / 8h!","CF":"PA/CF: ALWAYS print from a sealed drybox after drying at 85C / 10h."}},{"id":"delamination","icon":"📏","label":"Weak Layers / Cracking","guideId":"cooling_chambers","base":["Raise nozzle temp by +10C (too cold prevents polymer chains from fusing across layers!).","Lower Part Fan & Aux Fan — excessive cooling freezes strands before they weld.","Verify Max Volumetric Speed — outrunning hotend melt capacity creates brittle layers."],"byMat":{"PLA":"PLA/Silk: 220–225C (PLA Silk needs higher temp and max 60 mm/s outer walls!).","PETG":"PETG: 250–255C • Cap Part Fan at 30–40% (100% fan makes PETG brittle!).","ABS":"ABS/ASA: Chamber min 50C • Part Fan 10–20% • Zero cold drafts!","TPU":"TPU: 228–235C • Part Fan 30–50% • Max Vol Speed 3 mm³/s.","CF":"PA-CF: 280–295C • Part Fan 0–15% • Annealing 90C/6h boosts layer bond!"}},{"id":"elephant","icon":"🐘","label":"Elephant Foot (Squished Base)","guideId":"tolerances","base":["Set 'Elephant foot compensation' to 0.15–0.20 mm under Quality settings.","Drop bed temp -5C after layer 1 and add a 0.5–1.0 mm bottom Chamfer in CAD.","Check 1st Layer Flow Ratio (lower to 0.95 if the first layer squishes wide)."],"byMat":{"PLA":"PLA: Comp 0.15 mm • Bed 55–60C (never 70C — PLA softens at 60C!).","PETG":"PETG: Comp 0.18 mm • Bed 75C.","ABS":"ABS/ASA: Comp 0.20 mm • Bed 100C.","TPU":"TPU: Comp 0.15 mm • Bed 40C.","CF":"CF: Comp 0.15 mm • Always chamfer bottom edges in CAD."}},{"id":"ringing","icon":"🦓","label":"VFA / Ringing / Ghosting","guideId":"noise_vibration","base":["Re-run Input Shaping / Vibration Compensation and check XY belt tension.","Place printer on a heavy 40×40 cm concrete paver + foam pad instead of a wobbly desk.","Run OrcaSlicer's VFA speed test — 150–180 mm/s on CoreXY often beats 80 mm/s for smooth walls!"],"byMat":{"PLA":"PLA: Switch to PLA Matte (hides 80% of VFA) or tune Outer Wall to 150–170 mm/s.","PETG":"PETG: Glossy PETG highlights VFA — keep outer wall speed uniform at 100–130 mm/s.","ABS":"ABS/ASA: Outer Wall Accel 3000–4000 mm/s² + steady chamber temp.","TPU":"TPU: Uniform 30–40 mm/s removes wall ripples.","CF":"CF: Matte carbon texture naturally conceals VFA."}},{"id":"seam","icon":"🪡","label":"Visible / Bulging Z-Seam","guideId":"seams_surface","base":["Enable 'Scarf Joint Seam' (Contour, length 15–20 mm, 10 steps) — erases seams on cylinders!","Calibrate K-Factor / Pressure Advance (bad PA creates gaps or bulges right at the seam).","Use Seam Painting to hide the seam cleanly inside a sharp rear corner."],"byMat":{"PLA":"PLA: Scarf Seam + K-Factor ~0.020 • Seam Gap 8–10%.","PETG":"PETG: Scarf Seam + K-Factor ~0.035–0.045 • Wipe before external loop ON.","ABS":"ABS/ASA: K-Factor ~0.025–0.035 • Seam Aligned.","TPU":"TPU: Skip Scarf Seam (use Aligned + Wipe on loops).","CF":"CF: Scarf Seam on PLA-CF/PETG-CF yields virtually seamless enclosures!"}},{"id":"clog","icon":"🚫","label":"Nozzle Clog / Under-Extrusion","guideId":"error_codes","base":["Run a Cold Pull: heat to 250C (push PLA) → cool to 95C → pull firmly upward!","Check for Heat Creep: on enclosed P1S/X1C crack the top glass/door open for PLA (chamber >38C jams extruder!).","Verify abrasive/filled filaments (CF/Wood/Marble/Glow) weren't run through a 0.2 mm nozzle."],"byMat":{"PLA":"PLA: Vent door/top lid on P1S/X1C! 95C Cold Pull clears partial clogs in 2 min.","PETG":"PETG: Purge at 250C when switching down from PETG to PLA.","ABS":"ABS/ASA: When swapping ABS→PLA, purge 100 mm PLA at 255C to flush high-temp residue!","TPU":"TPU: Excessive speed buckled filament in gears — cap Max Vol Speed to 2.5 mm³/s.","CF":"CF/Wood: Step up to a 0.6 mm hardened steel nozzle."}},{"id":"firstlayer","icon":"🧲","label":"Bad 1st Layer (Gaps / Ripples)","guideId":"build_plates","base":["Verify the selected Build Plate in Bambu Studio (Textured vs Smooth PEI) matches your physical plate!","Wipe molten ooze off the nozzle tip before bed leveling (ooze skews Z-offset probe!).","Wash plate with dish soap, enable Bed Leveling (on A1/A1 Mini check the 3 heater-block screws behind the hotend!)."],"byMat":{"PLA":"PLA: Textured PEI 60C • 1st Layer Speed 40–50 mm/s.","PETG":"PETG: Textured PEI 75–80C • 1st Layer Speed 35 mm/s (don't over-squish!).","ABS":"ABS/ASA: Textured/Engineering 100C + thin glue stick coat.","TPU":"TPU: 1st Layer 25 mm/s • On Smooth PEI ALWAYS apply glue stick as release agent!","CF":"PA-CF: Engineering/Textured 100C + PVP glue + slow 30 mm/s 1st layer."}}];
 
     function _getMobSavedGuideIds() {
       try {
@@ -5668,14 +5676,82 @@
       vibrateIfEnabled();
     };
 
+    window.toggleMobPrintDoctor = function(forceOpen) {
+      const box = document.getElementById("mob-cs-diag");
+      if (!box) return;
+      const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
+      box.classList.toggle("hidden", !open);
+      if (open) renderMobPrintDoctor();
+      vibrateIfEnabled();
+    };
+
+    window.selectMobDiagSymptom = function(id) {
+      mobDiagSymptom = id;
+      vibrateIfEnabled();
+      renderMobPrintDoctor();
+    };
+
+    window.selectMobDiagMat = function(mat) {
+      mobDiagMat = mat;
+      vibrateIfEnabled();
+      renderMobPrintDoctor();
+    };
+
+    window.jumpToMobDiagGuide = function(guideId) {
+      if (!guideId) return;
+      const srch = document.getElementById("mob-cs-search");
+      if (srch) srch.value = "";
+      mobCsGroup = "all";
+      mobCsCat = guideId;
+      mobCsExpandAll = true;
+      renderMobCheatSheets();
+      const body = document.getElementById("mob-cs-body");
+      if (body && typeof body.scrollIntoView === "function") body.scrollIntoView({ behavior: "smooth", block: "start" });
+      vibrateIfEnabled();
+    };
+
+    window.renderMobPrintDoctor = function() {
+      const box = document.getElementById("mob-cs-diag");
+      if (!box) return;
+      const pl = isMobPl();
+      const items = pl ? MOB_PRINT_DOCTOR_PL : MOB_PRINT_DOCTOR_EN;
+      if (!Array.isArray(items) || !items.length) return;
+      const cur = items.find(x => x.id === mobDiagSymptom) || items[0];
+      const mats = ["PLA", "PETG", "ABS", "TPU", "CF"];
+      const matLabels = { PLA: "PLA", PETG: "PETG", ABS: "ABS/ASA", TPU: "TPU", CF: "PA/CF" };
+      box.innerHTML = `
+        <div class="row" style="margin-bottom:6px">
+          <strong style="font-size:0.82rem;flex:1">🩺 ${pl ? "Print Doctor — Diagnostyka Wad (12)" : "Print Doctor — Defect Troubleshooter (12)"}</strong>
+          <button type="button" class="btn btn-sm" onclick="toggleMobPrintDoctor(false)">✕</button>
+        </div>
+        <div class="chips" style="gap:4px;margin-bottom:7px">
+          ${items.map(it => `<button type="button" class="pill-tab${it.id === cur.id ? " act" : ""}" style="font-size:0.7rem;padding:4px 8px" onclick="selectMobDiagSymptom('${escM(it.id)}')">${it.icon} ${escM(it.label)}</button>`).join("")}
+        </div>
+        <div class="chips" style="gap:4px;margin-bottom:7px;align-items:center">
+          <span class="muted" style="font-size:0.68rem">${pl ? "Filament:" : "Material:"}</span>
+          ${mats.map(m => `<button type="button" class="pill-tab${m === mobDiagMat ? " act" : ""}" style="font-size:0.68rem;padding:3px 8px" onclick="selectMobDiagMat('${m}')">${matLabels[m]}</button>`).join("")}
+        </div>
+        <div style="background:var(--elev);border-radius:9px;padding:8px">
+          <div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap">
+            <strong style="font-size:0.78rem;flex:1">${cur.icon} ${escM(cur.label)}</strong>
+            ${cur.guideId ? `<button type="button" class="btn btn-sm btn-p" onclick="jumpToMobDiagGuide('${escM(cur.guideId)}')">📘 ${pl ? "Poradnik" : "Open guide"}</button>` : ""}
+          </div>
+          <ol style="margin:0 0 7px 16px;padding:0;font-size:0.74rem;line-height:1.45;display:flex;flex-direction:column;gap:4px">
+            ${(cur.base || []).map(step => `<li>${escM(step)}</li>`).join("")}
+          </ol>
+          ${cur.byMat && cur.byMat[mobDiagMat] ? `<div style="padding:6px 8px;border-radius:7px;border:1px solid rgba(56,189,248,0.35);background:rgba(56,189,248,0.1);color:#e0f2fe;font-size:0.72rem;font-weight:700">🎯 ${escM(cur.byMat[mobDiagMat])}</div>` : ""}
+        </div>`;
+    };
+
     window.renderMobGuideCalcs = function() {
       const box = document.getElementById("mob-cs-calcs");
       if (!box) return;
       const pl = isMobPl();
       const boltKeys = Object.keys(MOB_STUDIO_BOLT_TABLE || {});
+      const matKeys = Object.keys(MOB_STUDIO_MATERIAL_COMPARE || {});
       box.innerHTML = `
         <div class="row" style="margin-bottom:6px">
-          <strong style="font-size:0.82rem;flex:1">🧮 ${pl ? "Kalkulatory 3D (100% offline)" : "3D Slicer Calculators (100% offline)"}</strong>
+          <strong style="font-size:0.82rem;flex:1">🧮 ${pl ? "Kalkulatory 3D (6 narzędzi — 100% offline)" : "3D Slicer Calculators (6 tools — 100% offline)"}</strong>
           <button type="button" class="btn btn-sm" onclick="toggleMobGuideCalcs(false)">✕</button>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px">
@@ -5716,6 +5792,28 @@
               <div id="mcs-bolt-res" class="muted" style="margin-top:4px;font-size:0.68rem;color:#bbf7d0">—</div>
             </div>
           </div>
+          <div style="background:var(--elev);border-radius:9px;padding:7px">
+            <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">🎨 ${pl ? "Symulator AMS Batch & Purge" : "AMS Batch & Purge Simulator"}</div>
+            <div class="grid2" style="gap:4px">
+              <label class="muted" style="font-size:0.64rem">${pl ? "Model (g)" : "Model (g)"}<input id="mcs-ams-model" type="number" min="1" step="5" value="25" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Purge (g)" : "Purge (g)"}<input id="mcs-ams-purge" type="number" min="0" step="5" value="60" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Szt./płyta" : "Copies"}<input id="mcs-ams-copies" type="number" min="1" max="50" step="1" value="6" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Cena/kg" : "Cost/kg"}<input id="mcs-ams-price" type="number" min="10" step="5" value="85" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+            </div>
+            <div id="mcs-ams-res" class="badge ok" style="margin-top:5px;display:block;text-align:center;white-space:normal;line-height:1.35">—</div>
+          </div>
+          <div style="background:var(--elev);border-radius:9px;padding:7px">
+            <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">⚖️ ${pl ? "Porównywarka Materiałów (A vs B)" : "Material Quick Comparator (A vs B)"}</div>
+            <div class="grid2" style="gap:4px;margin-bottom:5px">
+              <select id="mcs-cmp-a" class="inp" style="margin:0;padding:5px;font-size:0.73rem" onchange="updateMobGuideCalcs()">
+                ${matKeys.map(k => `<option value="${escM(k)}"${k === "PLA Matte" ? " selected" : ""}>${escM(k)}</option>`).join("")}
+              </select>
+              <select id="mcs-cmp-b" class="inp" style="margin:0;padding:5px;font-size:0.73rem" onchange="updateMobGuideCalcs()">
+                ${matKeys.map(k => `<option value="${escM(k)}"${k === "PETG HF" ? " selected" : ""}>${escM(k)}</option>`).join("")}
+              </select>
+            </div>
+            <div id="mcs-cmp-res" style="font-size:0.7rem"></div>
+          </div>
         </div>`;
       updateMobGuideCalcs();
     };
@@ -5745,6 +5843,42 @@
       const b = (MOB_STUDIO_BOLT_TABLE || {})[bKey];
       const bEl = document.getElementById("mcs-bolt-res");
       if (bEl && b) bEl.textContent = pl ? `Luz ${b.clear} • Insert ${b.insert}` : `Clear ${b.clear} • Insert ${b.insert}`;
+
+      const amsM = Math.max(1, Number(document.getElementById("mcs-ams-model")?.value) || 25);
+      const amsP = Math.max(0, Number(document.getElementById("mcs-ams-purge")?.value) || 60);
+      const amsN = Math.max(1, Math.min(50, Math.round(Number(document.getElementById("mcs-ams-copies")?.value) || 6)));
+      const amsPrice = Math.max(1, Number(document.getElementById("mcs-ams-price")?.value) || 85);
+      const cur = typeof getCurrencySuffix === "function" ? getCurrencySuffix() : "PLN";
+      const purgeBatch = amsP / amsN;
+      const cSingle = ((amsM + amsP) / 1000) * amsPrice;
+      const cBatch = ((amsM + purgeBatch) / 1000) * amsPrice;
+      const savedPct = amsP > 0 ? Math.round((1 - 1 / amsN) * 100) : 0;
+      const aEl = document.getElementById("mcs-ams-res");
+      if (aEl) {
+        aEl.textContent = pl
+          ? `Purge/szt: ${amsP.toFixed(0)}g → ${purgeBatch.toFixed(1)}g (−${savedPct}%) • ${cSingle.toFixed(2)} → ${cBatch.toFixed(2)} ${cur}`
+          : `Purge/part: ${amsP.toFixed(0)}g → ${purgeBatch.toFixed(1)}g (−${savedPct}%) • ${cSingle.toFixed(2)} → ${cBatch.toFixed(2)} ${cur}`;
+      }
+
+      const mats = MOB_STUDIO_MATERIAL_COMPARE || {};
+      const kA = document.getElementById("mcs-cmp-a")?.value || "PLA Matte";
+      const kB = document.getElementById("mcs-cmp-b")?.value || "PETG HF";
+      const mA = mats[kA], mB = mats[kB];
+      const cmpEl = document.getElementById("mcs-cmp-res");
+      if (cmpEl && mA && mB) {
+        const rows = [
+          [pl ? "HDT" : "HDT", mA.hdt, mB.hdt],
+          ["UV", mA.uv, mB.uv],
+          [pl ? "Wytrz." : "Tough", mA.tough, mB.tough],
+          [pl ? "Łatw." : "Ease", mA.ease, mB.ease],
+          ["AMS", mA.ams, mB.ams],
+          [pl ? "Susz." : "Dry", mA.dry, mB.dry],
+          [pl ? "Cena" : "Cost", mA.cost, mB.cost],
+        ];
+        cmpEl.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:0.69rem"><thead><tr style="color:var(--muted)"><th style="text-align:left;padding:3px"></th><th style="text-align:left;padding:3px">${escM(kA)}</th><th style="text-align:left;padding:3px">${escM(kB)}</th></tr></thead><tbody>${rows
+          .map(r => `<tr style="border-top:1px solid var(--border)"><td style="padding:3px;color:var(--muted)">${escM(r[0])}</td><td style="padding:3px">${escM(r[1])}</td><td style="padding:3px">${escM(r[2])}</td></tr>`)
+          .join("")}</tbody></table>`;
+      }
     };
 
     window.renderMobCheatSheets = function() {
@@ -5767,6 +5901,10 @@
         : `100% offline • ${sheets.length} categories (${totalTips}+ tips): slicer, PLA Matte/TPU/CF, AMS, minis, overhangs, CAD, Gridfinity, pauses, maintenance, HMS & calculators`;
       if (srch) srch.placeholder = pl ? "Szukaj, np. Gyroid, Matte, TPU, M3, Pauza, HMS..." : "Search, e.g. Gyroid, Matte, TPU, M3, Pause, HMS...";
       if (togBtn) togBtn.textContent = mobCsExpandAll ? (pl ? "▴ Zwiń" : "▴ Collapse") : (pl ? "▾ Rozwiń" : "▾ Expand");
+      const calcBox = document.getElementById("mob-cs-calcs");
+      if (calcBox && !calcBox.classList.contains("hidden")) renderMobGuideCalcs();
+      const diagBox = document.getElementById("mob-cs-diag");
+      if (diagBox && !diagBox.classList.contains("hidden")) renderMobPrintDoctor();
 
       const q = String(srch?.value || "").trim().toLowerCase();
       if (groupsEl && Array.isArray(MOB_STUDIO_GUIDE_GROUPS)) {
@@ -8407,6 +8545,14 @@
       const keepWhQuery = String(document.getElementById("mob-shop-wh-search")?.value || "");
       const prevCatDet = card.querySelector("details.mob-shop-cat-det");
       const keepCatOpen = prevCatDet ? prevCatDet.open : true;
+      const prevBulkDet = card.querySelector("details.mob-shop-bulk");
+      const keepBulkOpen = prevBulkDet ? prevBulkDet.open : false;
+      const keepBulk = {
+        sp: document.getElementById("mob-bulk-spool-price")?.value,
+        rf: document.getElementById("mob-bulk-refill-price")?.value,
+        tier: document.getElementById("mob-bulk-tier")?.value,
+        custom: document.getElementById("mob-bulk-custom-pct")?.value,
+      };
       const catCols = ensureMobLocalColorCatalogSync();
       const catBrandsCnt = new Set(catCols.map(c => c.manufacturer)).size;
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
@@ -8419,6 +8565,10 @@
       const stockRefills = activeStock.filter(s => Boolean(s.is_refill)).length;
       const stockWithSpool = activeStock.length - stockRefills;
       const archReusable = (Array.isArray(store.archived_spools) ? store.archived_spools : []).filter(s => !s.is_refill).length;
+      const extraEmptySpools = Math.max(0, Math.min(99, parseInt(store.settings?.extra_reusable_spools || "0", 10) || 0));
+      const totalEmptyShells = archReusable + extraEmptySpools;
+      const defSpoolPrice = Math.max(20, Math.round(Number(store.settings?.default_cost_per_kg || 89)));
+      const defRefillPrice = Math.max(15, defSpoolPrice - 14);
       const onList = new Set(open.map(x => [x.brand, x.material, x.subtype, x.color_name].join("|").toLowerCase()));
       const lowThr = Math.max(250, Number(store.settings?.low_spool_threshold_g ?? 150));
       const groups = {};
@@ -8470,8 +8620,8 @@
         </div>`;
       };
       const stockSummaryLine = pl
-        ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill${archReusable > 0 ? ` • 📦 ${archReusable} pustych z archiwum` : ""}`
-        : `Warehouse: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill${archReusable > 0 ? ` • 📦 ${archReusable} archived reusable` : ""}`;
+        ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill • 📦 ${totalEmptyShells} pustych szpul (${archReusable} arch. + ${extraEmptySpools} szuflada)`
+        : `Warehouse: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill • 📦 ${totalEmptyShells} empty shells (${archReusable} arch. + ${extraEmptySpools} drawer)`;
       const openSummaryLine = open.length
         ? (pl
             ? `Do kupienia: <strong>${rolls}×</strong> — 🧵 ${totalWithSpool} ze szpulą • ♻️ ${totalRefills} refill`
@@ -8485,6 +8635,39 @@
         <div class="muted" style="margin-top:2px;font-size:0.72rem">${stockSummaryLine}</div>
         ${open.length ? open.map(row).join("") : `<div class="muted" style="margin-top:6px">${pl ? "Pusta. Dodaj z magazynu poniżej, z podpowiedzi albo z katalogu filamentów." : "Empty. Add from your warehouse below, a suggestion or the filament catalog."}</div>`}
         ${sugg.length ? `<div class="muted" style="margin:8px 0 3px">💡 ${pl ? "Kończą się:" : "Running low:"}</div><div class="chips">${sugg.map(([k, g]) => `<button class="btn btn-sm" onclick="mobShopAddFromSpool(${Number(g.sp.id)})">${dot(g.sp.color_hex || g.sp.hex)} ➕ ${escM(`${g.sp.material} ${g.sp.subtype || ""} ${g.sp.color_name || ""}`.replace(/\s+/g, " "))} (${Math.round(g.rem)} g)</button>`).join("")}</div>` : ""}
+        <details class="adv-details mob-shop-bulk" style="margin-top:8px"${keepBulkOpen ? " open" : ""}>
+          <summary>💰 ${pl ? `Kalkulator Bulk 4+/6+/8+, Refill i Puste Szpule (${totalEmptyShells})` : `Bulk 4+/6+/8+, Refill Savings & Empty Shells (${totalEmptyShells})`}</summary>
+          <div style="display:flex;flex-direction:column;gap:7px;margin-top:6px">
+            <div style="background:var(--elev);border-radius:8px;padding:7px">
+              <div class="row" style="gap:6px;align-items:center">
+                <span class="muted" style="font-size:0.71rem;flex:1">📦 ${pl ? `Puste w szufladzie (+${archReusable} arch.)` : `Empty in drawer (+${archReusable} arch.)`}</span>
+                <button type="button" class="btn btn-sm" style="padding:2px 8px" onclick="stepMobExtraEmptySpools(-1)" ${extraEmptySpools <= 0 ? "disabled" : ""}>−</button>
+                <strong id="mob-extra-empty-cnt" style="min-width:20px;text-align:center;font-size:0.82rem">${extraEmptySpools}</strong>
+                <button type="button" class="btn btn-sm" style="padding:2px 8px" onclick="stepMobExtraEmptySpools(1)">+</button>
+              </div>
+              <div id="mob-bulk-shells-msg" class="muted" style="margin-top:5px;font-size:0.71rem;line-height:1.35">—</div>
+            </div>
+            <div style="background:var(--elev);border-radius:8px;padding:7px">
+              <div class="grid2" style="gap:5px">
+                <label class="muted" style="font-size:0.66rem">${pl ? "Ze szpulą" : "With spool"}<input id="mob-bulk-spool-price" type="number" min="1" step="1" value="${defSpoolPrice}" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobShopBulkCalc()"></label>
+                <label class="muted" style="font-size:0.66rem">Refill<input id="mob-bulk-refill-price" type="number" min="1" step="1" value="${defRefillPrice}" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobShopBulkCalc()"></label>
+                <label class="muted" style="font-size:0.66rem">${pl ? "Próg Bulk" : "Bulk Tier"}
+                  <select id="mob-bulk-tier" class="inp" style="margin:2px 0 0;padding:5px;font-size:0.72rem" onchange="updateMobShopBulkCalc()">
+                    <option value="auto" selected>Auto (4+/6+/8+)</option>
+                    <option value="0">0%</option>
+                    <option value="15">4+ (−15%)</option>
+                    <option value="20">6+ (−20%)</option>
+                    <option value="25">8+ (−25%)</option>
+                    <option value="custom">${pl ? "Własny %" : "Custom %"}</option>
+                  </select>
+                </label>
+                <label class="muted" style="font-size:0.66rem">${pl ? "Własny %" : "Custom %"}<input id="mob-bulk-custom-pct" type="number" min="0" max="60" step="1" value="10" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobShopBulkCalc()"></label>
+              </div>
+              <div id="mob-bulk-total-res" class="badge ok" style="margin-top:6px;display:block;white-space:normal;line-height:1.4;text-align:left">—</div>
+              <div id="mob-bulk-tier-tip" class="muted" style="margin-top:4px;font-size:0.7rem;color:#bae6fd">—</div>
+            </div>
+          </div>
+        </details>
         <details class="adv-details mob-shop-wh" style="margin-top:8px"${keepWhOpen ? " open" : ""}>
           <summary>📦 ${pl ? `Magazyn filamentów (${activeStock.length} szpul — sprawdź i dodaj)` : `Filament warehouse (${activeStock.length} spools — check & quick-add)`}</summary>
           <div style="margin-top:6px">
@@ -8498,9 +8681,102 @@
         const whInp = document.getElementById("mob-shop-wh-search");
         if (whInp) whInp.value = keepWhQuery;
       }
+      if (keepBulk.sp && document.getElementById("mob-bulk-spool-price")) document.getElementById("mob-bulk-spool-price").value = keepBulk.sp;
+      if (keepBulk.rf && document.getElementById("mob-bulk-refill-price")) document.getElementById("mob-bulk-refill-price").value = keepBulk.rf;
+      if (keepBulk.tier && document.getElementById("mob-bulk-tier")) document.getElementById("mob-bulk-tier").value = keepBulk.tier;
+      if (keepBulk.custom && document.getElementById("mob-bulk-custom-pct")) document.getElementById("mob-bulk-custom-pct").value = keepBulk.custom;
+      updateMobShopBulkCalc();
       renderMobShopWarehouseRows();
       if (keepCatOpen) mobShopOpenCatalog();
     }
+
+    window.stepMobExtraEmptySpools = function(delta) {
+      store.settings = store.settings || {};
+      const cur = Math.max(0, Math.min(99, parseInt(store.settings.extra_reusable_spools || "0", 10) || 0));
+      const next = Math.max(0, Math.min(99, cur + Number(delta || 0)));
+      store.settings.extra_reusable_spools = String(next);
+      persist(true);
+      vibrateIfEnabled();
+      callPcIfReachable("PATCH", "/api/settings", { extra_reusable_spools: String(next) }).catch(() => {});
+      renderMobMyShopping();
+    };
+
+    window.updateMobShopBulkCalc = function() {
+      const pl = isMobPl();
+      const cur = typeof getCurrencySuffix === "function" ? getCurrencySuffix() : "PLN";
+      const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
+      const open = items.filter(x => !x.bought);
+      const rolls = open.reduce((a, x) => a + mobShopSplit(x).qty, 0);
+      const totalRefills = open.reduce((a, x) => a + mobShopSplit(x).refillQty, 0);
+      const totalWithSpool = open.reduce((a, x) => a + mobShopSplit(x).spoolQty, 0);
+      const archReusable = (Array.isArray(store.archived_spools) ? store.archived_spools : []).filter(s => !s.is_refill).length;
+      const extraEmpty = Math.max(0, Math.min(99, parseInt(store.settings?.extra_reusable_spools || "0", 10) || 0));
+      const totalEmptyShells = archReusable + extraEmpty;
+
+      const spoolPrice = Math.max(1, Number(document.getElementById("mob-bulk-spool-price")?.value) || 89);
+      const refillPrice = Math.max(1, Number(document.getElementById("mob-bulk-refill-price")?.value) || 75);
+      const tierSel = document.getElementById("mob-bulk-tier")?.value || "auto";
+      const customPct = Math.max(0, Math.min(60, Number(document.getElementById("mob-bulk-custom-pct")?.value) || 0));
+
+      let discPct = 0;
+      if (tierSel === "auto") discPct = rolls >= 8 ? 25 : rolls >= 6 ? 20 : rolls >= 4 ? 15 : 0;
+      else if (tierSel === "custom") discPct = customPct;
+      else discPct = Math.max(0, Math.min(60, Number(tierSel) || 0));
+
+      const baseSum = totalWithSpool * spoolPrice + totalRefills * refillPrice;
+      const allSpoolsSum = rolls * spoolPrice;
+      const finalTotal = baseSum * (1 - discPct / 100);
+      const bulkSaved = baseSum - finalTotal;
+      const refillSaved = Math.max(0, (allSpoolsSum - baseSum) * (1 - discPct / 100));
+
+      const resEl = document.getElementById("mob-bulk-total-res");
+      if (resEl) {
+        resEl.innerHTML = !rolls
+          ? (pl ? "Dodaj filamenty do listy, aby policzyć rabat Bulk i Refill." : "Add rolls to your list to calculate Bulk & Refill savings.")
+          : (pl
+              ? `Razem (${rolls}×): <strong>${finalTotal.toFixed(0)} ${escM(cur)}</strong> (${(finalTotal / rolls).toFixed(1)}/rolka)<br>🏷️ Bulk (−${discPct}%): −${bulkSaved.toFixed(0)} ${escM(cur)} • ♻️ Refill: −${refillSaved.toFixed(0)} ${escM(cur)}`
+              : `Total (${rolls}×): <strong>${finalTotal.toFixed(0)} ${escM(cur)}</strong> (${(finalTotal / rolls).toFixed(1)}/roll)<br>🏷️ Bulk (−${discPct}%): −${bulkSaved.toFixed(0)} ${escM(cur)} • ♻️ Refill: −${refillSaved.toFixed(0)} ${escM(cur)}`);
+      }
+
+      const tipEl = document.getElementById("mob-bulk-tier-tip");
+      if (tipEl) {
+        let nextTarget = 4, nextPct = 15;
+        if (rolls >= 8) nextTarget = 0;
+        else if (rolls >= 6) { nextTarget = 8; nextPct = 25; }
+        else if (rolls >= 4) { nextTarget = 6; nextPct = 20; }
+        if (!nextTarget) {
+          tipEl.textContent = pl ? "🎉 Maksymalny próg Bulk 8+ (−25%) aktywny!" : "🎉 Top Bulk 8+ tier (−25%) unlocked!";
+        } else {
+          const need = nextTarget - rolls;
+          tipEl.textContent = pl
+            ? `💡 Dodaj ${need} rolk${need === 1 ? "ę" : need < 5 ? "i" : "ek"} do progu Bulk ${nextTarget}+ (−${nextPct}%)!`
+            : `💡 Add ${need} more roll${need === 1 ? "" : "s"} to unlock Bulk ${nextTarget}+ (−${nextPct}%)!`;
+        }
+      }
+
+      const shEl = document.getElementById("mob-bulk-shells-msg");
+      if (shEl) {
+        if (totalRefills > totalEmptyShells) {
+          const def = totalRefills - totalEmptyShells;
+          shEl.style.color = "#fde68a";
+          shEl.textContent = pl
+            ? `⚠️ Brakuje ${def} pustych szpul na ${totalRefills} Refilli — kup ${def}× ze szpulą lub dodrukuj szpulę!`
+            : `⚠️ Short ${def} empty shell(s) for ${totalRefills} Refills — switch ${def}× to With Spool or print reusable spools!`;
+        } else if (totalEmptyShells > totalRefills && totalWithSpool > 0) {
+          const conv = Math.min(totalWithSpool, totalEmptyShells - totalRefills);
+          const extraSave = Math.max(0, conv * (spoolPrice - refillPrice) * (1 - discPct / 100));
+          shEl.style.color = "#86efac";
+          shEl.textContent = pl
+            ? `✅ Masz ${totalEmptyShells} wolnych szpul! Zmień ${conv}× na Refill i oszczędź ~${extraSave.toFixed(0)} ${cur}.`
+            : `✅ ${totalEmptyShells} free empty shells! Switch ${conv}× to Refill to save ~${extraSave.toFixed(0)} ${cur}.`;
+        } else {
+          shEl.style.color = "#bae6fd";
+          shEl.textContent = pl
+            ? `✅ Bilans pustych szpul OK (${totalEmptyShells} wolnych na ${totalRefills} Refilli).`
+            : `✅ Empty shells OK (${totalEmptyShells} free for ${totalRefills} Refills).`;
+        }
+      }
+    };
 
     function setSpoolFilter(f) {
       activeSpoolFilter = f;
@@ -8934,6 +9210,8 @@
       if (bEl) bEl.value = sp && (sp.bed_temp ?? sp.bed_temp_opt) != null ? (sp.bed_temp ?? sp.bed_temp_opt) : "";
       const calDet = document.getElementById("se-cal-details");
       if (calDet) calDet.open = Boolean(sp && (sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null));
+      const eanEl = document.getElementById("se-ean");
+      if (eanEl) eanEl.value = sp ? (sp.ean_barcode || "") : "";
       document.getElementById("se-notes").value = sp ? (sp.notes || "") : "";
       document.getElementById("se-existing-actions").classList.toggle("hidden", !sp);
       document.getElementById("spool-edit-modal").classList.remove("hidden");
@@ -8978,6 +9256,7 @@
       const paK = parseOptCal("se-pa-k", false);
       const nozzleTemp = parseOptCal("se-nozzle-temp", true);
       const bedTemp = parseOptCal("se-bed-temp", true);
+      const eanBarcode = (document.getElementById("se-ean")?.value || "").trim();
       const notes = document.getElementById("se-notes").value.trim();
       return {
         brand,
@@ -8998,6 +9277,7 @@
         pa_k: paK,
         nozzle_temp: nozzleTemp,
         bed_temp: bedTemp,
+        ean_barcode: eanBarcode,
         notes
       };
     }
@@ -15876,19 +16156,67 @@
     let qrVideoStream = null;
     let qrScanTimer = null;
 
+    async function _createMobBarcodeDetector() {
+      if (typeof window.BarcodeDetector !== "function") return null;
+      const wanted = ["qr_code", "ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39"];
+      try {
+        if (typeof window.BarcodeDetector.getSupportedFormats === "function") {
+          const supported = await window.BarcodeDetector.getSupportedFormats();
+          const usable = wanted.filter(f => Array.isArray(supported) && supported.includes(f));
+          if (usable.length) return new window.BarcodeDetector({ formats: usable });
+        }
+        return new window.BarcodeDetector({ formats: wanted });
+      } catch (_) {
+        try {
+          return new window.BarcodeDetector({ formats: ["qr_code"] });
+        } catch (__) {
+          return null;
+        }
+      }
+    }
+
+    function _matchFilamentBrandFromEan(code) {
+      const c = String(code || "").replace(/\D/g, "");
+      if (!c) return "";
+      const prefixes = [
+        ["697533703", "Bambu Lab"],
+        ["6972536", "Polymaker"],
+        ["6922572", "eSUN"],
+        ["697165", "Sunlu"],
+        ["859", "Prusament"],
+        ["590", "Fiberlogy"],
+        ["810", "Overture"],
+        ["697", "Elegoo"],
+      ];
+      for (const [pref, brand] of prefixes) {
+        if (c.startsWith(pref)) return brand;
+      }
+      return "";
+    }
+
     function openQrScannerModal() {
       const pl = isMobPl();
       const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-      setTxt("qrm-title", pl ? "📷 Skanuj Kod QR (Paruj z PC lub Otwórz Szpulę)" : "📷 Scan QR Code (Pair PC or Open Spool)");
+      setTxt("qrm-title", pl ? "📷 Skanuj QR / Kod Kreskowy (PC, Szpula lub EAN)" : "📷 Scan QR / Barcode (Pair PC, Spool QR or EAN)");
       const subEl = document.getElementById("qrm-sub");
       if (subEl) {
         subEl.innerHTML = pl
-          ? "Skieruj aparat na kod <strong>📱 Telefon QR</strong> na komputerze PC lub na dowolną <strong>etykietę QR szpuli SpoolPilot</strong>:"
-          : "Point camera at <strong>📱 Pair Phone QR</strong> on SpoolPilot PC, or at any <strong>SpoolPilot QR Sticker</strong>:";
+          ? "Skieruj aparat na kod <strong>📱 Telefon QR</strong>, <strong>etykietę QR szpuli</strong> albo <strong>kod kreskowy EAN/UPC</strong> z pudełka filamentu:"
+          : "Point camera at <strong>📱 Pair Phone QR</strong>, a <strong>SpoolPilot QR Sticker</strong>, or a filament box <strong>EAN/UPC Barcode</strong>:";
       }
-      setTxt("btn-qr-photo-fb", pl ? "📸 Lub zrób zdjęcie kodu QR aparatem" : "📸 Or Snap QR Photo with Camera");
-      setTxt("btn-qr-manual-go", pl ? "⚡ Połącz" : "⚡ Connect");
-      document.getElementById("qr-manual-inp").value = "";
+      const manLbl = document.getElementById("qrm-manual-lbl");
+      if (manLbl) {
+        manLbl.innerHTML = pl
+          ? "Lub wpisz IP PC, link parowania albo kod EAN (np. <code>6975337030010</code>):"
+          : "Or enter PC LAN IP, Pairing Link, or EAN barcode (e.g. <code>6975337030010</code>):";
+      }
+      setTxt("btn-qr-photo-fb", pl ? "📸 Lub zrób zdjęcie kodu QR / EAN aparatem" : "📸 Or Snap QR / Barcode Photo");
+      setTxt("btn-qr-manual-go", pl ? "⚡ OK" : "⚡ Go");
+      const manInp = document.getElementById("qr-manual-inp");
+      if (manInp) {
+        manInp.value = "";
+        manInp.placeholder = pl ? "http://192.168.1.x:8090 lub EAN-13..." : "http://192.168.1.x:8090 or EAN-13...";
+      }
       document.getElementById("qr-scan-modal").classList.remove("hidden");
       startLiveQrCamera();
     }
@@ -15918,7 +16246,7 @@
       const statusEl = document.getElementById("qr-scan-status");
       const vid = document.getElementById("qr-video");
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        if (statusEl) statusEl.textContent = pl ? "Użyj przycisku zdjęcia poniżej lub wklej adres IP PC." : "Use the photo button below or paste PC IP.";
+        if (statusEl) statusEl.textContent = pl ? "Użyj przycisku zdjęcia poniżej lub wpisz IP PC / kod EAN." : "Use the photo button below or enter PC IP / EAN.";
         return;
       }
       try {
@@ -15938,14 +16266,13 @@
           stopLiveQrCamera();
           return;
         }
-        const hasDetector = typeof window.BarcodeDetector === "function";
+        const detector = await _createMobBarcodeDetector();
         if (statusEl) {
-          statusEl.textContent = hasDetector
-            ? (pl ? "🟢 Skieruj ramkę na kod QR — wykrywanie na żywo aktywne…" : "🟢 Point frame at QR code — live scanning active…")
-            : (pl ? "Kliknij „📸 Zrób zdjęcie kodu QR” lub wpisz IP poniżej." : "Tap '📸 Snap QR Photo' or enter PC IP below.");
+          statusEl.textContent = detector
+            ? (pl ? "🟢 Skieruj ramkę na kod QR lub EAN/UPC — skanowanie na żywo aktywne…" : "🟢 Point frame at QR or EAN/UPC barcode — live scanning active…")
+            : (pl ? "Kliknij „📸 Zrób zdjęcie” lub wpisz IP PC / EAN poniżej." : "Tap '📸 Snap Photo' or enter PC IP / EAN below.");
         }
-        if (hasDetector) {
-          const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        if (detector) {
           let qrDetectBusy = false;
           qrScanTimer = setInterval(async () => {
             if (qrDetectBusy || !vid || vid.readyState < 2) return;
@@ -15966,7 +16293,7 @@
           }, 180);
         }
       } catch (err) {
-        if (statusEl) statusEl.textContent = pl ? "Brak dostępu do kamery — użyj przycisku zdjęcia lub wpisz IP PC poniżej." : "Camera permission unavailable — use Snap Photo or enter PC IP below.";
+        if (statusEl) statusEl.textContent = pl ? "Brak dostępu do kamery — użyj przycisku zdjęcia lub wpisz IP PC / EAN poniżej." : "Camera permission unavailable — use Snap Photo or enter PC IP / EAN below.";
       }
     }
 
@@ -15975,21 +16302,21 @@
       if (!f) return;
       const pl = isMobPl();
       try {
-        if (typeof window.BarcodeDetector !== "function") {
-          alert(pl ? "Przeglądarka WebView na tym telefonie nie obsługuje dekodowania QR ze zdjęcia — wpisz adres IP PC poniżej lub użyj skanera w aparacie telefonu." : "This device's WebView does not support photo QR decoding — enter your PC IP below or scan with your phone's Camera app.");
+        const detector = await _createMobBarcodeDetector();
+        if (!detector) {
+          alert(pl ? "Przeglądarka WebView na tym telefonie nie obsługuje dekodowania kodów ze zdjęcia — wpisz adres IP PC lub kod EAN poniżej." : "This device's WebView does not support photo barcode decoding — enter your PC IP or EAN code below.");
           return;
         }
         const bmp = await createImageBitmap(f);
-        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
         const codes = await detector.detect(bmp);
         if (codes && codes.length > 0 && codes[0].rawValue) {
           closeQrScannerModal();
           handleScannedQrPayload(String(codes[0].rawValue).trim());
           return;
         }
-        alert(pl ? "Nie wykryto kodu QR na zdjęciu — przybliż aparat lub wpisz adres IP PC poniżej." : "No QR code detected in photo — move closer or enter PC IP below.");
+        alert(pl ? "Nie wykryto kodu QR ani EAN na zdjęciu — przybliż aparat lub wpisz kod ręcznie." : "No QR or EAN barcode detected in photo — move closer or enter code manually.");
       } catch (_) {
-        alert(pl ? "Nie udało się odczytać zdjęcia QR — wpisz adres IP PC poniżej." : "Could not read QR photo — enter your PC IP below.");
+        alert(pl ? "Nie udało się odczytać zdjęcia kodu — wpisz adres IP PC lub EAN poniżej." : "Could not read barcode photo — enter PC IP or EAN below.");
       } finally {
         if (inp) inp.value = "";
       }
@@ -16149,7 +16476,47 @@
         return true;
       }
 
-      alert(pl ? `Nierozpoznany kod QR: ${s}` : `Unrecognized QR code: ${s}`);
+      // 4. EAN-13 / EAN-8 / UPC-A / Code128 filament box barcode (8-14 digits)
+      const eanDigits = s.replace(/[\s-]+/g, "");
+      if (/^\d{8,14}$/.test(eanDigits)) {
+        const allSpools = [...(store.spools || []), ...(store.archived_spools || [])];
+        const hitSpool = allSpools.find(sp => {
+          const se = String(sp?.ean_barcode || "").replace(/\D/g, "");
+          if (se && se === eanDigits) return true;
+          return String(sp?.notes || "").includes(eanDigits);
+        });
+        if (hitSpool) {
+          vibrateIfEnabled();
+          mobTab("spools");
+          openSpoolSheet(hitSpool.id);
+          return true;
+        }
+        const matchedBrand = _matchFilamentBrandFromEan(eanDigits);
+        vibrateIfEnabled();
+        mobTab("spools");
+        openSpoolEditorModal(null);
+        const eanEl = document.getElementById("se-ean");
+        if (eanEl) eanEl.value = eanDigits;
+        if (matchedBrand) {
+          const brandEl = document.getElementById("se-brand");
+          if (brandEl) brandEl.value = matchedBrand;
+          _mobSpoolCatState.brand = matchedBrand;
+          _mobSpoolCatState.category = "all";
+        }
+        const catDet = document.getElementById("se-cat-details");
+        if (catDet) {
+          catDet.open = true;
+          try { await mobSpoolOpenCatalog(); } catch (_) {}
+          const catBrandSel = document.getElementById("se-cat-brand");
+          if (matchedBrand && catBrandSel && Array.from(catBrandSel.options).some(o => o.value === matchedBrand)) {
+            catBrandSel.value = matchedBrand;
+            mobSpoolCat("brand");
+          }
+        }
+        return true;
+      }
+
+      alert(pl ? `Nierozpoznany kod QR / kreskowy: ${s}` : `Unrecognized QR / barcode: ${s}`);
       return false;
     }
 
@@ -16388,7 +16755,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.41";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.42";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -16735,7 +17102,10 @@
         const noteBits = [];
         if (scanned.nozzle_temp_min && scanned.nozzle_temp_max) noteBits.push(`Nozzle ${scanned.nozzle_temp_min}-${scanned.nozzle_temp_max}°C`);
         if (scanned.bed_temp) noteBits.push(`Bed ${scanned.bed_temp}°C`);
-        if (scanned.ean_barcode) noteBits.push(`EAN: ${scanned.ean_barcode}`);
+        if (scanned.ean_barcode) {
+          setV("se-ean", String(scanned.ean_barcode).trim());
+          noteBits.push(`EAN: ${scanned.ean_barcode}`);
+        }
         if (noteBits.length) setV("se-notes", noteBits.join(" • "));
         vibrateIfEnabled();
       } catch (err) {

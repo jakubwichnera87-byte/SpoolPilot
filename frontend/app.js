@@ -3535,11 +3535,20 @@ async function renderMyShoppingList() {
     note: $("#shop-add-note")?.value || "",
     open: card.querySelector("details.shop-add")?.open,
     whOpen: card.querySelector("details.shop-wh")?.open,
+    bulkOpen: card.querySelector("details.shop-bulk-calc")?.open,
     whQuery: $("#pc-shop-wh-search")?.value || "",
+    spoolPrice: $("#pc-bulk-spool-price")?.value,
+    refillPrice: $("#pc-bulk-refill-price")?.value,
+    bulkTier: $("#pc-bulk-tier")?.value,
+    customPct: $("#pc-bulk-custom-pct")?.value,
   };
+  const extraEmptySpools = Math.max(0, Math.min(99, parseInt(state.dashboard?.settings?.extra_reusable_spools || "0", 10) || 0));
+  const totalEmptyShells = archivedReusable + extraEmptySpools;
+  const defSpoolPrice = Math.max(20, Math.round(Number(state.dashboard?.settings?.default_cost_per_kg || 89)));
+  const defRefillPrice = Math.max(15, defSpoolPrice - 14);
   const stockMeta = pl
-    ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill${archivedReusable > 0 ? ` • 📦 ${archivedReusable} wolnych szpul z archiwum` : ""}`
-    : `Stock: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill${archivedReusable > 0 ? ` • 📦 ${archivedReusable} archived reusable spools` : ""}`;
+    ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill • 📦 ${totalEmptyShells} wolnych pustych szpul (${archivedReusable} arch. + ${extraEmptySpools} w szufladzie)`
+    : `Stock: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill • 📦 ${totalEmptyShells} empty reusable spools (${archivedReusable} arch. + ${extraEmptySpools} in drawer)`;
   card.innerHTML = `
     <div class="card-header" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
       <div>
@@ -3560,6 +3569,48 @@ async function renderMyShoppingList() {
     </div>
     <div class="shopping-list-grid">${open.map(row).join("")}</div>
     ${sugg ? `<div class="muted-line" style="margin:8px 0 4px">💡 ${pl ? "Kończą się (kliknij, żeby dodać):" : "Running low (click to add):"}</div><div class="btn-row wrap" style="gap:4px">${sugg}</div>` : ""}
+    <details class="shop-bulk-calc"${keep.bulkOpen ? " open" : ""}>
+      <summary class="muted-line" style="cursor:pointer;font-weight:600">💰 ${pl ? `Kalkulator Bulk 4+/6+/8+, Oszczędności Refill i Wolne Puste Szpule (${totalEmptyShells})` : `Bulk 4+/6+/8+ Discount, Refill Savings & Empty Reusable Spools (${totalEmptyShells})`}</summary>
+      <div class="shop-bulk-grid">
+        <div class="shop-bulk-card">
+          <div style="font-size:0.78rem;font-weight:700">📦 ${pl ? "Pula wolnych pustych szpul" : "Reusable Empty Spools Pool"}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="muted-line" style="font-size:0.74rem">${pl ? `Z archiwum: ${archivedReusable} • W szufladzie:` : `Archived: ${archivedReusable} • In drawer:`}</span>
+            <div style="display:inline-flex;align-items:center;gap:4px">
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 7px;min-height:24px" onclick="stepPcExtraEmptySpools(-1)" ${extraEmptySpools <= 0 ? "disabled" : ""}>−</button>
+              <strong id="pc-extra-empty-cnt" style="min-width:22px;text-align:center;font-size:0.84rem">${extraEmptySpools}</strong>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 7px;min-height:24px" onclick="stepPcExtraEmptySpools(1)">+</button>
+            </div>
+          </div>
+          <div id="pc-bulk-shells-msg" class="shop-bulk-tip">—</div>
+        </div>
+        <div class="shop-bulk-card">
+          <div style="font-size:0.78rem;font-weight:700">🏷️ ${pl ? "Ceny bazowe i rabat ilościowy (Bulk)" : "Unit Prices & Bulk Tier Discount"}</div>
+          <div class="shop-bulk-row">
+            <label>${pl ? "Ze szpulą (PLN)" : "With spool"}<input id="pc-bulk-spool-price" type="number" min="1" step="1" value="${defSpoolPrice}" class="input" oninput="updatePcShopBulkCalc()" /></label>
+            <label>${pl ? "Refill (PLN)" : "Refill"}<input id="pc-bulk-refill-price" type="number" min="1" step="1" value="${defRefillPrice}" class="input" oninput="updatePcShopBulkCalc()" /></label>
+          </div>
+          <div class="shop-bulk-row">
+            <label>${pl ? "Próg Bulk" : "Bulk Tier"}
+              <select id="pc-bulk-tier" class="input" onchange="updatePcShopBulkCalc()">
+                <option value="auto" selected>${pl ? "Auto (4+ -15%, 6+ -20%, 8+ -25%)" : "Auto (4+ -15%, 6+ -20%, 8+ -25%)"}</option>
+                <option value="0">${pl ? "Brak rabatu (0%)" : "No discount (0%)"}</option>
+                <option value="15">4+ (−15%)</option>
+                <option value="20">6+ (−20%)</option>
+                <option value="25">8+ (−25%)</option>
+                <option value="custom">${pl ? "Własny %" : "Custom %"}</option>
+              </select>
+            </label>
+            <label>${pl ? "Własny rabat %" : "Custom %"}<input id="pc-bulk-custom-pct" type="number" min="0" max="60" step="1" value="10" class="input" oninput="updatePcShopBulkCalc()" /></label>
+          </div>
+        </div>
+        <div class="shop-bulk-card">
+          <div style="font-size:0.78rem;font-weight:700">📊 ${pl ? "Podsumowanie zamówienia" : "Order Summary & Savings"}</div>
+          <div id="pc-bulk-total-res" class="shop-bulk-res">—</div>
+          <div id="pc-bulk-tier-tip" class="shop-bulk-tip">—</div>
+        </div>
+      </div>
+    </details>
     <details class="shop-wh" style="margin-top:10px"${keep.whOpen !== false ? " open" : ""}>
       <summary class="muted-line" style="cursor:pointer;font-weight:600">📦 ${pl ? `Twój magazyn filamentów (${stockSpools.length} szpul — sprawdź zapas i dodaj do zakupów)` : `Your filament warehouse (${stockSpools.length} spools — check stock & quick-add)`}</summary>
       <div style="margin-top:8px">
@@ -3637,8 +3688,121 @@ async function renderMyShoppingList() {
   if (keep.refillQty !== undefined && $("#shop-add-refill-qty")) $("#shop-add-refill-qty").value = keep.refillQty;
   if (keep.weight && $("#shop-add-weight")) $("#shop-add-weight").value = keep.weight;
   if (keep.note && $("#shop-add-note")) $("#shop-add-note").value = keep.note;
+  if (keep.spoolPrice && $("#pc-bulk-spool-price")) $("#pc-bulk-spool-price").value = keep.spoolPrice;
+  if (keep.refillPrice && $("#pc-bulk-refill-price")) $("#pc-bulk-refill-price").value = keep.refillPrice;
+  if (keep.bulkTier && $("#pc-bulk-tier")) $("#pc-bulk-tier").value = keep.bulkTier;
+  if (keep.customPct && $("#pc-bulk-custom-pct")) $("#pc-bulk-custom-pct").value = keep.customPct;
   shopUpdateAddTotal();
+  updatePcShopBulkCalc();
 }
+
+window.stepPcExtraEmptySpools = async (delta) => {
+  const cur = Math.max(0, Math.min(99, parseInt(state.dashboard?.settings?.extra_reusable_spools || "0", 10) || 0));
+  const next = Math.max(0, Math.min(99, cur + Number(delta || 0)));
+  if (state.dashboard?.settings) state.dashboard.settings.extra_reusable_spools = String(next);
+  try {
+    await api("/api/settings", { method: "PATCH", body: JSON.stringify({ extra_reusable_spools: String(next) }) });
+  } catch (e) {
+    console.warn("extra_reusable_spools save failed:", e);
+  }
+  renderMyShoppingList();
+};
+
+window.updatePcShopBulkCalc = () => {
+  const pl = isPlLang();
+  const cur = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
+  const data = state.shopping || { items: [], summary: {} };
+  const open = (data.items || []).filter((x) => !x.bought);
+  const rolls = open.reduce((a, x) => a + shopSplitOf(x).qty, 0);
+  const totalRefills = open.reduce((a, x) => a + shopSplitOf(x).refillQty, 0);
+  const totalWithSpool = open.reduce((a, x) => a + shopSplitOf(x).spoolQty, 0);
+  const archivedReusable = Number(data.summary?.archived_reusable_spools || 0);
+  const extraEmpty = Math.max(0, Math.min(99, parseInt(state.dashboard?.settings?.extra_reusable_spools || "0", 10) || 0));
+  const totalEmptyShells = archivedReusable + extraEmpty;
+
+  const spoolPrice = Math.max(1, Number($("#pc-bulk-spool-price")?.value) || 89);
+  const refillPrice = Math.max(1, Number($("#pc-bulk-refill-price")?.value) || 75);
+  const tierSel = $("#pc-bulk-tier")?.value || "auto";
+  const customPct = Math.max(0, Math.min(60, Number($("#pc-bulk-custom-pct")?.value) || 0));
+
+  let discPct = 0;
+  if (tierSel === "auto") {
+    discPct = rolls >= 8 ? 25 : rolls >= 6 ? 20 : rolls >= 4 ? 15 : 0;
+  } else if (tierSel === "custom") {
+    discPct = customPct;
+  } else {
+    discPct = Math.max(0, Math.min(60, Number(tierSel) || 0));
+  }
+
+  const baseSum = totalWithSpool * spoolPrice + totalRefills * refillPrice;
+  const allSpoolsSum = rolls * spoolPrice;
+  const finalTotal = baseSum * (1 - discPct / 100);
+  const bulkSaved = baseSum - finalTotal;
+  const refillSaved = Math.max(0, (allSpoolsSum - baseSum) * (1 - discPct / 100));
+
+  const resEl = $("#pc-bulk-total-res");
+  if (resEl) {
+    if (!rolls) {
+      resEl.innerHTML = pl
+        ? `Dodaj szpule do listy zakupów, aby przeliczyć rabat Bulk i oszczędność na Refillach.`
+        : `Add rolls to your shopping list to calculate Bulk tier discounts & Refill savings.`;
+    } else {
+      resEl.innerHTML = pl
+        ? `<div>Razem (${rolls}×): <strong>${finalTotal.toFixed(0)} ${esc(cur)}</strong> <span style="opacity:.85">(${(finalTotal / rolls).toFixed(1)} ${esc(cur)}/rolka)</span></div>
+           <div>🏷️ Rabat Bulk (−${discPct}%): <strong>−${bulkSaved.toFixed(0)} ${esc(cur)}</strong> • ♻️ Refille oszczędzają: <strong>${refillSaved.toFixed(0)} ${esc(cur)}</strong></div>`
+        : `<div>Total (${rolls}×): <strong>${finalTotal.toFixed(0)} ${esc(cur)}</strong> <span style="opacity:.85">(${(finalTotal / rolls).toFixed(1)} ${esc(cur)}/roll)</span></div>
+           <div>🏷️ Bulk (−${discPct}%): <strong>−${bulkSaved.toFixed(0)} ${esc(cur)}</strong> • ♻️ Refills save: <strong>${refillSaved.toFixed(0)} ${esc(cur)}</strong></div>`;
+    }
+  }
+
+  const tipEl = $("#pc-bulk-tier-tip");
+  if (tipEl) {
+    let nextTarget = 4;
+    let nextPct = 15;
+    if (rolls >= 8) {
+      nextTarget = 0;
+    } else if (rolls >= 6) {
+      nextTarget = 8;
+      nextPct = 25;
+    } else if (rolls >= 4) {
+      nextTarget = 6;
+      nextPct = 20;
+    }
+    if (!nextTarget) {
+      tipEl.textContent = pl
+        ? "🎉 Maksymalny próg Bambu Bulk (8+ rolek = −25%) aktywny!"
+        : "🎉 Top Bambu Bulk tier (8+ rolls = −25%) unlocked!";
+    } else {
+      const need = nextTarget - rolls;
+      tipEl.textContent = pl
+        ? `💡 Dorzuć jeszcze ${need} rolk${need === 1 ? "ę" : need < 5 ? "i" : "ek"}, aby odblokować próg Bulk ${nextTarget}+ (−${nextPct}%)!`
+        : `💡 Add ${need} more roll${need === 1 ? "" : "s"} to unlock the ${nextTarget}+ Bulk tier (−${nextPct}%)!`;
+    }
+  }
+
+  const shellsEl = $("#pc-bulk-shells-msg");
+  if (shellsEl) {
+    if (totalRefills > totalEmptyShells) {
+      const deficit = totalRefills - totalEmptyShells;
+      shellsEl.className = "shop-bulk-warn";
+      shellsEl.textContent = pl
+        ? `⚠️ Masz ${totalEmptyShells} pustych szpul na ${totalRefills} planowanych Refilli — brakuje ${deficit}! Zmień ${deficit} szt. na „Ze szpulą” albo dodrukuj pustą szpulę.`
+        : `⚠️ You have ${totalEmptyShells} empty shells for ${totalRefills} planned Refills — short by ${deficit}! Switch ${deficit} to "With spool" or print reusable spool(s).`;
+    } else if (totalEmptyShells > totalRefills && totalWithSpool > 0) {
+      const canConvert = Math.min(totalWithSpool, totalEmptyShells - totalRefills);
+      const extraSave = Math.max(0, canConvert * (spoolPrice - refillPrice) * (1 - discPct / 100));
+      shellsEl.className = "shop-bulk-tip";
+      shellsEl.textContent = pl
+        ? `✅ Masz ${totalEmptyShells} wolnych pustych szpul! Możesz zamienić ${canConvert}× „Ze szpulą” na ♻️ Refill i zaoszczędzić dodatkowo ~${extraSave.toFixed(0)} ${cur}.`
+        : `✅ You have ${totalEmptyShells} free empty shells! Switch ${canConvert}× "With spool" to ♻️ Refill to save an extra ~${extraSave.toFixed(0)} ${cur}.`;
+    } else {
+      shellsEl.className = "shop-bulk-tip";
+      shellsEl.textContent = pl
+        ? `✅ Bilans pustych szpul OK: ${totalEmptyShells} wolnych szpul na ${totalRefills} Refilli w koszyku.`
+        : `✅ Empty shells balance OK: ${totalEmptyShells} free shells for ${totalRefills} Refills in cart.`;
+    }
+  }
+};
 
 function _forecastSplitOf(it) {
   const qty = Math.max(1, Math.min(99, Math.round(Number(it?.recommended_rolls) || 1)));
@@ -8130,15 +8294,97 @@ window.toggleStudioGuideCalcs = (forceOpen) => {
   if (open) renderStudioGuideCalcs();
 };
 
+window.toggleStudioPrintDoctor = (forceOpen) => {
+  const box = $("#studio-cs-diag");
+  if (!box) return;
+  const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
+  box.classList.toggle("hidden", !open);
+  if (open) renderStudioPrintDoctor();
+};
+
+window.selectStudioDiagSymptom = (id) => {
+  state._studioDiagSymptom = id;
+  renderStudioPrintDoctor();
+};
+
+window.selectStudioDiagMat = (mat) => {
+  state._studioDiagMat = mat;
+  renderStudioPrintDoctor();
+};
+
+window.jumpToDiagGuide = (guideId) => {
+  if (!guideId) return;
+  const srch = $("#studio-cs-search");
+  if (srch) srch.value = "";
+  state._studioCsGroup = "all";
+  state._studioCsCat = guideId;
+  renderStudioCheatSheets();
+  const bodyEl = $("#studio-cs-body");
+  if (bodyEl && typeof bodyEl.scrollIntoView === "function") {
+    bodyEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+};
+
+window.renderStudioPrintDoctor = () => {
+  const box = $("#studio-cs-diag");
+  if (!box) return;
+  const pl = isPlLang();
+  const items = typeof window.getStudioPrintDoctorData === "function" ? window.getStudioPrintDoctorData(pl) : [];
+  if (!items.length) return;
+  const selId = state._studioDiagSymptom && items.some((x) => x.id === state._studioDiagSymptom) ? state._studioDiagSymptom : items[0].id;
+  const selMat = state._studioDiagMat || "PLA";
+  const cur = items.find((x) => x.id === selId) || items[0];
+  const mats = ["PLA", "PETG", "ABS", "TPU", "CF"];
+  const matLabels = { PLA: "PLA", PETG: "PETG", ABS: "ABS/ASA", TPU: "TPU", CF: "PA/CF" };
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+      <strong style="font-size:0.86rem">🩺 ${pl ? "Print Doctor — Interaktywna Diagnostyka Wad Wydruku (12 problemów)" : "Print Doctor — Interactive 3D Defect Troubleshooter (12 defects)"}</strong>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="toggleStudioPrintDoctor(false)">✕</button>
+    </div>
+    <div class="cs-diag-grid">
+      ${items
+        .map(
+          (it) =>
+            `<button type="button" class="cs-diag-chip${it.id === selId ? " active" : ""}" onclick="selectStudioDiagSymptom('${esc(it.id)}')">${it.icon} ${esc(it.label)}</button>`
+        )
+        .join("")}
+    </div>
+    <div class="cs-diag-mats">
+      <span class="muted-line" style="font-size:0.74rem">${pl ? "Filament:" : "Material:"}</span>
+      ${mats
+        .map(
+          (m) =>
+            `<button type="button" class="cs-diag-mat-btn${m === selMat ? " active" : ""}" onclick="selectStudioDiagMat('${m}')">${matLabels[m]}</button>`
+        )
+        .join("")}
+    </div>
+    <div class="cs-diag-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:0.86rem">${cur.icon} ${esc(cur.label)} — ${pl ? "Plan naprawy w 3 krokach" : "3-Step Actionable Fix"}</strong>
+        ${
+          cur.guideId
+            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="jumpToDiagGuide('${esc(cur.guideId)}')">📘 ${pl ? "Otwórz pełny poradnik" : "Open full guide"}</button>`
+            : ""
+        }
+      </div>
+      <ol class="cs-diag-steps">
+        ${(cur.base || []).map((step) => `<li>${esc(step)}</li>`).join("")}
+      </ol>
+      ${cur.byMat && cur.byMat[selMat] ? `<div class="cs-diag-mat-note">🎯 ${esc(cur.byMat[selMat])}</div>` : ""}
+    </div>`;
+};
+
 window.renderStudioGuideCalcs = () => {
   const box = $("#studio-cs-calcs");
   if (!box) return;
   const pl = isPlLang();
   const bolts = window.STUDIO_BOLT_TABLE || {};
   const boltKeys = Object.keys(bolts);
+  const mats = window.STUDIO_MATERIAL_COMPARE || {};
+  const matKeys = Object.keys(mats);
   box.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
-      <strong style="font-size:0.86rem">🧮 ${pl ? "Szybkie Kalkulatory 3D (Bambu Studio / OrcaSlicer)" : "Quick 3D Slicer & Hardware Calculators"}</strong>
+      <strong style="font-size:0.86rem">🧮 ${pl ? "Szybkie Kalkulatory 3D (6 narzędzi — Bambu Studio / OrcaSlicer)" : "Quick 3D Slicer & Hardware Calculators (6 tools)"}</strong>
       <button type="button" class="btn btn-ghost btn-sm" onclick="toggleStudioGuideCalcs(false)">✕</button>
     </div>
     <div class="cs-calc-grid">
@@ -8176,6 +8422,28 @@ window.renderStudioGuideCalcs = () => {
           ${boltKeys.map((k) => `<option value="${esc(k)}"${k === "M3" ? " selected" : ""}>${esc(k)}</option>`).join("")}
         </select>
         <div id="cs-bolt-res" class="cs-calc-res">—</div>
+      </div>
+      <div class="cs-calc-box">
+        <h4>🎨 ${pl ? "Symulator AMS Batch & Purge (Poop)" : "AMS Batch & Purge (Poop) Simulator"}</h4>
+        <div class="cs-calc-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+          <label>${pl ? "Model (g)" : "Model (g)"}<input id="cs-ams-model" type="number" min="1" step="5" value="25" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Purge (g)" : "Purge (g)"}<input id="cs-ams-purge" type="number" min="0" step="5" value="60" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Szt./płyta" : "Copies"}<input id="cs-ams-copies" type="number" min="1" max="50" step="1" value="6" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Cena/kg" : "Cost/kg"}<input id="cs-ams-price" type="number" min="10" step="5" value="85" class="input" oninput="updateStudioGuideCalcs()" /></label>
+        </div>
+        <div id="cs-ams-res" class="cs-calc-res">—</div>
+      </div>
+      <div class="cs-calc-box">
+        <h4>⚖️ ${pl ? "Porównywarka Materiałów (A vs B)" : "Material Quick Comparator (A vs B)"}</h4>
+        <div class="cs-calc-row" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <select id="cs-cmp-a" class="input" onchange="updateStudioGuideCalcs()">
+            ${matKeys.map((k) => `<option value="${esc(k)}"${k === "PLA Matte" ? " selected" : ""}>${esc(k)}</option>`).join("")}
+          </select>
+          <select id="cs-cmp-b" class="input" onchange="updateStudioGuideCalcs()">
+            ${matKeys.map((k) => `<option value="${esc(k)}"${k === "PETG HF" ? " selected" : ""}>${esc(k)}</option>`).join("")}
+          </select>
+        </div>
+        <div id="cs-cmp-res"></div>
       </div>
     </div>`;
   updateStudioGuideCalcs();
@@ -8227,6 +8495,43 @@ window.updateStudioGuideCalcs = () => {
       ? `Luz: ${b.clear} • Gwint: ${b.tap} • Insert: ${b.insert} • Nakrętka: ${b.nut}`
       : `Clear: ${b.clear} • Tap: ${b.tap} • Insert: ${b.insert} • Hex nut: ${b.nut}`;
   }
+
+  const amsM = Math.max(1, Number($("#cs-ams-model")?.value) || 25);
+  const amsP = Math.max(0, Number($("#cs-ams-purge")?.value) || 60);
+  const amsN = Math.max(1, Math.min(50, Math.round(Number($("#cs-ams-copies")?.value) || 6)));
+  const amsPrice = Math.max(1, Number($("#cs-ams-price")?.value) || 85);
+  const cur = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
+  const purgePerSingle = amsP;
+  const purgePerBatch = amsP / amsN;
+  const costSingle = ((amsM + purgePerSingle) / 1000) * amsPrice;
+  const costBatch = ((amsM + purgePerBatch) / 1000) * amsPrice;
+  const wasteSavedPct = amsP > 0 ? Math.round((1 - 1 / amsN) * 100) : 0;
+  if ($("#cs-ams-res")) {
+    $("#cs-ams-res").textContent = pl
+      ? `Purge/szt: ${purgePerSingle.toFixed(0)} g → ${purgePerBatch.toFixed(1)} g (−${wasteSavedPct}% odpadu) • Koszt/szt: ${costSingle.toFixed(2)} → ${costBatch.toFixed(2)} ${cur}`
+      : `Purge/part: ${purgePerSingle.toFixed(0)} g → ${purgePerBatch.toFixed(1)} g (−${wasteSavedPct}% waste) • Cost/part: ${costSingle.toFixed(2)} → ${costBatch.toFixed(2)} ${cur}`;
+  }
+
+  const mats = window.STUDIO_MATERIAL_COMPARE || {};
+  const kA = $("#cs-cmp-a")?.value || "PLA Matte";
+  const kB = $("#cs-cmp-b")?.value || "PETG HF";
+  const mA = mats[kA];
+  const mB = mats[kB];
+  const cmpEl = $("#cs-cmp-res");
+  if (cmpEl && mA && mB) {
+    const rows = [
+      [pl ? "Temp. HDT" : "Heat HDT", mA.hdt, mB.hdt],
+      ["UV / Outdoor", mA.uv, mB.uv],
+      [pl ? "Udarn. / Wytrz." : "Toughness", mA.tough, mB.tough],
+      [pl ? "Łatwość druku" : "Ease", mA.ease, mB.ease],
+      ["AMS", mA.ams, mB.ams],
+      [pl ? "Suszenie" : "Drying", mA.dry, mB.dry],
+      [pl ? "Cena" : "Cost", mA.cost, mB.cost],
+    ];
+    cmpEl.innerHTML = `<table class="cs-cmp-table"><thead><tr><th></th><th>${esc(kA)}</th><th>${esc(kB)}</th></tr></thead><tbody>${rows
+      .map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`)
+      .join("")}</tbody></table>`;
+  }
 };
 
 window.renderStudioCheatSheets = () => {
@@ -8244,6 +8549,10 @@ window.renderStudioCheatSheets = () => {
 
   const calcBtn = $("#btn-studio-cs-calcs");
   if (calcBtn) calcBtn.textContent = pl ? "🧮 Kalkulatory 3D" : "🧮 3D Calculators";
+  const diagBtn = $("#btn-studio-cs-diag");
+  if (diagBtn) diagBtn.textContent = pl ? "🩺 Print Doctor" : "🩺 Print Doctor";
+  if ($("#studio-cs-calcs") && !$("#studio-cs-calcs").classList.contains("hidden")) renderStudioGuideCalcs();
+  if ($("#studio-cs-diag") && !$("#studio-cs-diag").classList.contains("hidden")) renderStudioPrintDoctor();
 
   const groups = Array.isArray(window.STUDIO_GUIDE_GROUPS) ? window.STUDIO_GUIDE_GROUPS : [];
   if (groupsEl && groups.length) {
@@ -12390,7 +12699,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.41";
+    const curVer = info?.current_version || "8.3.42";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

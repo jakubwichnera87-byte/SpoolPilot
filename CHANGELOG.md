@@ -4,6 +4,23 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.42] - 2026-12-03
+
+### Added
+- **Interactive 3D Print Troubleshooter ("Print Doctor") on PC & Android (100% Offline, PL + EN)** (`frontend/studio_guides_extra.js`, `frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`):
+  - Added interactive **Print Doctor (`🩺`)** covering **12 visual 3D printing defects** with filament-specific fixes (`PLA`, `PETG`, `ABS/ASA`, `TPU`, `PA/CF`) and 1-click deep-links into Studio Guides.
+- **AMS Batch & Purge Simulator + Material Quick Comparator (4 → 6 Offline 3D Calculators)** (`frontend/app.js`, `frontend/studio_guides_extra.js`, `android/assets/www/index.html`):
+  - Added **AMS Batch & Purge (Poop) Simulator** (single vs N-copy plate waste & cost savings) and **Material Quick Comparator (A vs B)** across 8 popular filaments (`PLA Basic`, `PLA Matte`, `PETG HF`, `ABS`, `ASA`, `TPU 95A`, `PLA-CF`, `PA6-CF`).
+- **Shopping Bulk 4+/6+/8+ Discount & Refill Savings Calculator + Reusable Empty Spools Pool** (`backend/db.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Live Bambu Bulk tier calculation (`4+ -15%`, `6+ -20%`, `8+ -25%`, custom %), Refill savings vs all-spool orders, next-tier prompts, and a synced **Empty Reusable Spools Pool** (`archived spools + editable drawer stepper` via `extra_reusable_spools`) with deficit warnings & refill conversion hints.
+- **Upgraded A4 Printable QR Label Sheet + Phone EAN/UPC/Code128/QR Barcode Scanner** (`backend/qr_nfc_pricing.py`, `android/assets/www/index.html`):
+  - Added A4 portrait print sheet with 3 layouts (`Box 2-col`, `Shelf 3-col`, `Spool Rim 35mm 4-col`), material filter, per-card checkboxes, Refill/Spool badge, temps, and EAN display.
+  - Expanded Android's `BarcodeDetector` to **QR + EAN-13/EAN-8/UPC-A/UPC-E/Code128/Code39**, added `#se-ean` (`ean_barcode`) to Android Spool Editor, and linked scanned filament barcodes to existing spools or the 580-color offline catalog filtered by matched manufacturer EAN prefix.
+
+### Fixed & Improved
+- **Non-Blocking Print Finalization (`backend/printer_hub.py`):** Moved heavy FTPS/camera/backup print-end I/O outside `_mqtt_payload_lock` into tracked background tasks so live MQTT telemetry never stalls when a print completes.
+- **Android Camera/Gallery/SAF Telemetry Guard (`android/src/app/bambuspool/MainActivity.java`):** Guarded `onUserLeaveHint()` with `launchingChildActivity` across all 5 child activity pickers so live UI updates stay attached when opening the camera or file chooser.
+
 ## [8.3.41] - 2026-12-02
 
 ### Added

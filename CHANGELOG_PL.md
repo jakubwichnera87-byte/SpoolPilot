@@ -4,6 +4,23 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.42] - 2026-12-03
+
+### Dodano
+- **Interaktywny Diagnosta Wad Wydruku 3D („Print Doctor”) na PC i Android (100% offline, PL + EN)** (`frontend/studio_guides_extra.js`, `frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`):
+  - Dodano moduł **Print Doctor (`🩺`)** z **12 najczęstszymi wadami wydruków 3D** (nitkowanie, warping, przesunięcie warstw, pillowing, nawisy, bąble, rozwarstwianie, stopa słonia, VFA, szew, zator, 1. warstwa) — 3-krokowy plan naprawy pod konkretny materiał (`PLA`, `PETG`, `ABS/ASA`, `TPU`, `PA/CF`) + szybki skok do pełnego poradnika.
+- **Symulator AMS Batch & Purge + Porównywarka Materiałów A vs B (4 → 6 kalkulatorów 3D offline)** (`frontend/app.js`, `frontend/studio_guides_extra.js`, `android/assets/www/index.html`):
+  - Dodano **Symulator AMS Batch & Purge (Poop)** (porównanie odpadu i kosztu na sztukę dla 1× vs N× sztuk na płycie) oraz **Porównywarkę Materiałów A vs B** dla 8 filamentów (`PLA Basic`, `PLA Matte`, `PETG HF`, `ABS`, `ASA`, `TPU 95A`, `PLA-CF`, `PA6-CF`).
+- **Kalkulator Bulk 4+/6+/8+, Oszczędności Refill i Pula Wolnych Pustych Szpul** (`backend/db.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):
+  - Przeliczanie progów Bambu Bulk (`4+ −15%`, `6+ −20%`, `8+ −25%`, własny %), oszczędności na Refillach, podpowiedzi „ile rolek do kolejnego progu” oraz synchronizowana **Pula wolnych pustych szpul** (z archiwum + edytowalny licznik szpul w szufladzie `extra_reusable_spools`) z ostrzeżeniem o braku szpul lub podpowiedzią zamiany na Refill.
+- **Arkusz A4 Etykiet QR do Druku + Skaner Kodów Kreskowych EAN/UPC/Code128/QR w Telefonie** (`backend/qr_nfc_pricing.py`, `android/assets/www/index.html`):
+  - Nowa strona `/spools/labels` z układem A4 (`Box 2-kol.`, `Półka 3-kol.`, `Rant szpuli 35mm 4-kol.`), filtrem materiału, checkboxami wyboru, plakietką `♻️ Refill`/`🧵 Spool`, temperaturami i EAN.
+  - Rozszerzono skaner w telefonie (`BarcodeDetector`) o **EAN-13 / EAN-8 / UPC-A / UPC-E / Code128 / Code39** + dodano pole `ean_barcode` w edytorze szpul Androida i automatyczne dopasowanie producenta z prefiksu EAN prosto do 580-kolorowego katalogu offline.
+
+### Naprawiono i Ulepszono
+- **Nieblokująca finalizacja wydruku w tle (`backend/printer_hub.py`):** Przeniesiono ciężkie operacje FTPS/kamery/backupu po zakończeniu druku poza `_mqtt_payload_lock` do zadań w tle — telemetria MQTT na żywo już nigdy nie zacina się przy końcu wydruku.
+- **Ochrona telemetrii przy otwieraniu Aparatu/Galerii/Plików na Androidzie (`android/src/app/bambuspool/MainActivity.java`):** Dodano strażnika `launchingChildActivity` w `onUserLeaveHint()` dla wszystkich 5 okien wyboru plików/aparatu, dzięki czemu ekran główny nie rozłącza telemetrii przy robieniu zdjęcia.
+
 ## [8.3.41] - 2026-12-02
 
 ### Dodano

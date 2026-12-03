@@ -97,6 +97,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     private WebView webView;
     private volatile boolean pageLoaded = false;
+    private volatile boolean launchingChildActivity = false;
     private volatile boolean pendingLockBarPreview = false;
     private volatile int pendingSpoolDeepLinkId = -1;
     private volatile String pendingPairUri = null;
@@ -328,7 +329,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                             chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camIntent});
                         }
                     }
-                    startActivityForResult(chooser, REQ_WEB_FILE_CHOOSER);
+                    launchChildForResult(chooser, REQ_WEB_FILE_CHOOSER);
                     return true;
                 } catch (Exception e) {
                     if (pendingFileChooserCallback != null) {
@@ -421,9 +422,20 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
     }
 
+    private void launchChildForResult(Intent intent, int requestCode) {
+        launchingChildActivity = true;
+        try {
+            startActivityForResult(intent, requestCode);
+        } catch (RuntimeException e) {
+            launchingChildActivity = false;
+            throw e;
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        launchingChildActivity = false;
         if (pendingUpdateInstall) {
             if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
                 launchUpdateInstaller(); // back from the "install unknown apps" screen with the permission granted
@@ -440,6 +452,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        if (launchingChildActivity) {
+            // In-app Camera / Gallery / SAF picker launched — keep live UI listener attached cleanly.
+            return;
+        }
         // Promote background idle-watch while Activity is still foreground-eligible (Android 12-15 FGS rule).
         PrintProgressService.clearUiListener(this, true);
     }
@@ -926,7 +942,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
                 camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
-            startActivityForResult(camIntent, REQ_LABEL_CAMERA);
+            launchChildForResult(camIntent, REQ_LABEL_CAMERA);
         } catch (Exception e) {
             cleanupTempMediaUri(pendingCameraCaptureUri);
             pendingCameraCaptureUri = null;
@@ -939,7 +955,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             pick.setType("image/*");
-            startActivityForResult(Intent.createChooser(pick, "Choose Spool Photo"), REQ_LABEL_GALLERY);
+            launchChildForResult(Intent.createChooser(pick, "Choose Spool Photo"), REQ_LABEL_GALLERY);
         } catch (Exception e) {
             sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', " + jsQuote("Gallery error: " + e.getMessage()) + ")");
         }
@@ -1570,7 +1586,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.41";
+            return "8.3.42";
         }
 
         @JavascriptInterface
@@ -1770,7 +1786,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType(safeMime);
                         intent.putExtra(Intent.EXTRA_TITLE, cleanName);
-                        startActivityForResult(intent, REQ_SAF_CREATE_DOC);
+                        launchChildForResult(intent, REQ_SAF_CREATE_DOC);
                     } catch (Exception e) {
                         sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("System file manager (SAF) unavailable: " + e.getMessage()) + ")");
                     }
@@ -1788,7 +1804,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType("*/*");
                         intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/json", "text/plain", "application/octet-stream"});
-                        startActivityForResult(intent, REQ_SAF_OPEN_BACKUP);
+                        launchChildForResult(intent, REQ_SAF_OPEN_BACKUP);
                     } catch (Exception e) {
                         sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Could not open file picker: " + e.getMessage()) + ")");
                     }
