@@ -536,6 +536,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "prints_since_pei_wash": "0",
     "low_spool_threshold_g": "100",
     "notify_low_spool": "true",
+    "extra_reusable_spools": "0",
     "cloud_sync_enabled": "true",
     "cloud_sync_interval_sec": "60",
     "bambu_cloud_region": "global",
