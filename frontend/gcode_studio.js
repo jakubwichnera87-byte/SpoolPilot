@@ -71,6 +71,12 @@
     return isPl() ? pl : en;
   }
 
+  function pickText(obj, field) {
+    if (!obj) return "";
+    if (!isPl() && obj[field + "_en"]) return String(obj[field + "_en"]);
+    return String(obj[field] != null ? obj[field] : "");
+  }
+
   const EN_LABELS = {
     "Wszystkie": "All",
     "Start & Przygotowanie": "Start & Preparation",
@@ -88,14 +94,99 @@
     "50 mm (połowa)": "50 mm (half)",
     "25 mm (Poop Saver)": "25 mm (Poop Saver)",
     "10 mm (minimum)": "10 mm (minimum)",
-    "Fabryczna Bambu": "Bambu Factory",
-    "Cisza (Mute)": "Silent (Mute)",
+    "Fabryczna Bambu": "Factory Bambu",
+    "Cisza (Mute)": "Silence (Mute)",
+    "🔉 Krótkie 'Pip' (0.3s)": "🔉 Short 'Beep' (0.3s)",
+    "🔔 Potrójne 'Pip-Pip-Pip'": "🔔 Triple 'Beep-Beep-Beep'",
+    "🧘 Cichy 'Zen Gong' (spokojny)": "🧘 Quiet 'Zen Gong' (calm)",
+    "🏆 Fanfara Zwycięstwa (FF Victory)": "🏆 Victory Fanfare (FF Victory)",
+    "📱 Nokia Ringtone (Klasyk)": "📱 Nokia Ringtone (Classic)",
+    "☕ Codzienny Express (AMS)": "☕ Daily Express (AMS)",
+    "🛡️ Fabryczny (Baza)": "🛡️ Factory (Base)",
+    "🌙 Nocny Cichy": "🌙 Night Silent",
+    "🔁 Seryjny (Ten sam kolor)": "🔁 Batch (Same Color)",
+    "❄️ PETG Safe (Czekaj 39°C)": "❄️ PETG Safe (Wait 39°C)",
   };
 
   function trLabel(raw) {
     const s = String(raw == null ? "" : raw);
     if (isPl()) return s;
     return EN_LABELS[s] || s;
+  }
+
+  function wizOptLabel(field, val) {
+    const v = String(val == null ? "" : val);
+    const map = {
+      flush_amount: {
+        "100 mm (fabryczny)": tr("100 mm — Fabryczne (pewne czyszczenie koloru)", "100 mm — Factory (thorough color purge)"),
+        "50 mm (połowa)": tr("50 mm — Połowa (mniej odpadu na starcie)", "50 mm — Half purge (less start waste)"),
+        "25 mm (Poop Saver)": tr("25 mm — Poop Saver (oszczędny start)", "25 mm — Poop Saver (economical start)"),
+        "10 mm (minimum)": tr("10 mm — Minimum (tylko ten sam kolor)", "10 mm — Minimum (same filament color only)"),
+      },
+      prime_line: {
+        factory: tr("Fabryczna długa linia (cały przód stołu)", "Factory long prime line (full front edge)"),
+        short: tr("Krótka linia 35 mm (mniej odpadu)", "Short 35 mm prime line (less waste)"),
+        none: tr("Brak linii prime (zalecany skirt w slicerze)", "No prime line (enable skirt in slicer)"),
+      },
+      abl_mode: {
+        checkbox: tr("Wg okna druku (domyślne z Bambu Studio)", "Follow Print Dialog (Bambu Studio default)"),
+        skip: tr("Pomiń poziomowanie (~2 min szybciej)", "Skip Bed Leveling (saves ~2 min)"),
+        force: tr("Wymuś pełne poziomowanie na każdym druku", "Force Full Bed Leveling every print"),
+      },
+      flow_cal_mode: {
+        checkbox: tr("Wg okna druku (domyślne z Bambu Studio)", "Follow Print Dialog (Bambu Studio default)"),
+        skip: tr("Pomiń kalibrację przepływu (~1 min szybciej)", "Skip Flow Calibration (saves ~1 min)"),
+        force: tr("Wymuś kalibrację przepływu przed drukiem", "Force Flow Calibration before print"),
+      },
+      pei_z_offset: {
+        "-0.04": tr("-0.04 mm (mocniejszy docisk — extra przyczepność)", "-0.04 mm (stronger squish — extra grip)"),
+        "-0.02": tr("-0.02 mm (fabryczny docisk Textured PEI)", "-0.02 mm (factory Textured PEI squish)"),
+        "0.00": tr("0.00 mm (neutralny — Smooth PEI / PETG)", "0.00 mm (neutral — Smooth plate / PETG)"),
+        "+0.02": tr("+0.02 mm (lżejszy docisk — mniej stopy słonia)", "+0.02 mm (lighter squish — less elephant foot)"),
+        "+0.04": tr("+0.04 mm (najlżejszy docisk — PETG / TPU)", "+0.04 mm (lightest squish — PETG / TPU)"),
+      },
+      layer2_speed: {
+        "100%": tr("100% — Normalna (fabryczna prędkość)", "100% — Standard (factory speed)"),
+        "50%": tr("50% — Cicha / Silent (najciszej i najładniej)", "50% — Silent (quietest & cleanest walls)"),
+        "124%": tr("124% — Sport (szybszy druk od 2. warstwy)", "124% — Sport (faster from layer 2)"),
+        "166%": tr("166% — Ludicrous (maks. tempo — uwaga)", "166% — Ludicrous (max speed — caution)"),
+      },
+      end_bed_mode: {
+        off: tr("Wyłącz grzanie stołu po druku (zalecane)", "Turn bed heater OFF after print (recommended)"),
+        warm_55: tr("Utrzymuj 55°C (PLA — gotowy na kolejny druk)", "Hold 55°C (PLA — ready for next print)"),
+        warm_70: tr("Utrzymuj 70°C (PETG — bez stygnięcia stołu)", "Hold 70°C (PETG — stays preheated)"),
+      },
+      wait_bed_cool_temp: {
+        "35": tr("❄️ ~35°C (chłodny stół — łatwe odklejanie)", "❄️ ~35°C (cool bed — easiest release)"),
+        "39": tr("❄️ ~39°C (optymalne dla PLA / PETG)", "❄️ ~39°C (optimal for PLA / PETG)"),
+        "42": tr("❄️ ~42°C (szybsze zakończenie)", "❄️ ~42°C (faster finish)"),
+        "45": tr("❄️ ~45°C (minimalne czekanie)", "❄️ ~45°C (minimal wait)"),
+      },
+    };
+    return (map[field] && map[field][v]) || trLabel(v);
+  }
+
+  function trProfileMeta(raw) {
+    let s = String(raw == null ? "" : raw);
+    if (isPl() || !s) return s;
+    const pairs = [
+      ["Zsynchronizowany", "Synced"],
+      ["Nowy (create)", "New (create)"],
+      ["Zmiana (update)", "Modified (update)"],
+      ["Do usunięcia (delete)", "Pending delete"],
+      ["Lokalny", "Local"],
+      ["Bezpieczny", "Safe"],
+      ["Ostrożnie", "Caution"],
+      ["Ryzyko", "Risk"],
+      ["Bez AMS", "No AMS"],
+      ["Chłodzenie OK", "Cooldown OK"],
+      ["Anty-nitka", "Anti-Ooze"],
+      ["ściany", "walls"],
+      ["ścian", "walls"],
+      ["warstwy", "layers"],
+    ];
+    pairs.forEach(([plTok, enTok]) => { s = s.split(plTok).join(enTok); });
+    return s;
   }
 
   function esc(s) {
@@ -342,7 +433,7 @@
           selectedObjs.length
             ? selectedObjs
                 .map(
-                  (p) => `<span class="gs-chip">${esc(p.icon)} ${esc(p.name)} <button type="button" onclick="gsTogglePreset('${esc(p.id)}')">×</button></span>`
+                  (p) => `<span class="gs-chip">${esc(p.icon)} ${esc(pickText(p, "name"))} <button type="button" onclick="gsTogglePreset('${esc(p.id)}')">×</button></span>`
                 )
                 .join("")
             : `<span class="muted-line">${esc(tr("Kliknij karty po lewej, aby wybrać presety.", "Select preset cards on the left."))}</span>`
@@ -355,7 +446,7 @@
                 .map((p) => {
                   const val = gs.presetParams[p.requires_param] != null ? gs.presetParams[p.requires_param] : p.default_param;
                   return `<label class="gs-field">
-                    <span>${esc(p.name)} (${esc(p.requires_param)})</span>
+                    <span>${esc(pickText(p, "name"))} (${esc(p.requires_param)})</span>
                     <input type="text" class="input select-sm" value="${esc(val)}" oninput="gsSetParam('${esc(p.requires_param)}', this.value)" />
                   </label>`;
                 })
@@ -487,7 +578,7 @@
       if (!isCombos && gs.cat !== "Wszystkie" && p.category !== gs.cat) return false;
       if (isFilCat && gs.filSub !== "Wszystkie" && p.sub_group !== gs.filSub) return false;
       if (q) {
-        const hay = `${p.name} ${p.short_desc} ${p.details} ${p.watch_out} ${p.badge} ${p.id}`.toLowerCase();
+        const hay = `${p.name} ${p.name_en || ""} ${p.short_desc} ${p.short_desc_en || ""} ${p.details} ${p.details_en || ""} ${p.watch_out} ${p.watch_out_en || ""} ${p.badge} ${p.badge_en || ""} ${p.id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -500,7 +591,7 @@
               const names = (pids || [])
                 .map((id) => {
                   const pr = c.presets.find((x) => x.id === id);
-                  return pr ? `${pr.icon} ${pr.name}` : id;
+                  return pr ? `${pr.icon} ${pickText(pr, "name")}` : id;
                 })
                 .join(" · ");
               return `<div class="gs-card">
@@ -524,17 +615,22 @@
           .map((p) => {
             const sel = gs.selectedPresets.has(p.id);
             const exp = gs.expandedPresetId === p.id;
+            const pName = pickText(p, "name");
+            const pShort = pickText(p, "short_desc");
+            const pWatch = pickText(p, "watch_out");
+            const pDetails = pickText(p, "details");
+            const pBadge = pickText(p, "badge");
             return `<div class="gs-card ${sel ? "selected" : ""}" onclick="gsTogglePreset('${esc(p.id)}')">
               <div class="gs-card-head">
                 <div class="gs-card-title">
                   <span class="gs-check">${sel ? "✓" : ""}</span>
                   <span>${esc(p.icon)}</span>
-                  <strong>${esc(p.name)}</strong>
+                  <strong>${esc(pName)}</strong>
                 </div>
-                <span class="gs-badge ${badgeClass(p.badge)}">${esc(p.badge)}</span>
+                <span class="gs-badge ${badgeClass(p.badge)}">${esc(pBadge)}</span>
               </div>
-              <div class="gs-card-desc">${esc(p.short_desc)}</div>
-              ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
+              <div class="gs-card-desc">${esc(pShort)}</div>
+              ${pWatch ? `<div class="gs-watchout">⚠️ ${esc(pWatch)}</div>` : ""}
               <div class="gs-card-footer" onclick="event.stopPropagation()">
                 <button type="button" class="btn btn-ghost btn-xs" onclick="gsToggleDetails('${esc(p.id)}')">
                   ${exp ? "▾ " + esc(tr("Ukryj opis", "Hide details")) : "▸ " + esc(tr("Co robi?", "Details"))}
@@ -544,7 +640,7 @@
                   ${p.is_filament_tuned ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleFilament('${esc(p.id)}')">📥 ${esc(tr("Do Bambu", "Install"))}</button>` : ""}
                 </div>
               </div>
-              ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(p.details)}</div>` : ""}
+              ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(pDetails)}</div>` : ""}
             </div>`;
           })
           .join("")}</div>`
@@ -699,84 +795,21 @@
     let batchActions = "";
 
     if (isFil) {
-      const items = c.filament_profiles.filter((f) => {
-        if (!q) return true;
-        return `${f.name} ${f.bambu_name} ${f.short_desc} ${f.watch_out} ${f.sub_group}`.toLowerCase().includes(q);
-      });
       batchActions = `
         <button type="button" class="btn btn-secondary btn-sm" onclick="gsInstallFilBatch('safe')">🟢 ${esc(tr("Zainstaluj bezpieczne", "Install Safe"))}</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallFilBatch('all')">📥 ${esc(tr("Zainstaluj wszystkie (24)", "Install All (24)"))}</button>
       `;
-      cardsHtml = items
-        .map((f) => {
-          const ov = f.filament_ov || {};
-          const kv = Object.entries(ov)
-            .slice(0, 5)
-            .map(([k, v]) => `<span class="gs-kv">${esc(k)}: <b>${esc(Array.isArray(v) ? v[0] : v)}</b></span>`)
-            .join("");
-          return `<div class="gs-card">
-            <div class="gs-card-head">
-              <strong>${esc(f.name)}</strong>
-              ${f.badge ? `<span class="gs-badge ${badgeClass(f.badge)}">${esc(f.badge)}</span>` : ""}
-            </div>
-            <div class="gs-card-meta">${esc(f.bambu_name)}</div>
-            <div class="gs-card-desc">${esc(f.short_desc)}</div>
-            ${f.watch_out ? `<div class="gs-watchout">⚠️ ${esc(f.watch_out)}</div>` : ""}
-            <div class="gs-kv-row">${kv}</div>
-            <div class="gs-card-actions">
-              <button type="button" class="btn btn-primary btn-xs" onclick="gsInstallSingleFilament('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj do Bambu Studio", "Install to Bambu Studio"))}</button>
-            </div>
-          </div>`;
-        })
-        .join("");
     } else {
       const nozzleItems = c.process_profiles.filter((p) => p.nozzle === gs.nozzleTab);
       heights = ["Wszystkie", ...Array.from(new Set(nozzleItems.map((p) => p.height)))];
       if (!heights.includes(gs.heightFilter)) gs.heightFilter = "Wszystkie";
-
-      const items = nozzleItems.filter((p) => {
-        if (gs.heightFilter !== "Wszystkie" && p.height !== gs.heightFilter) return false;
-        if (q) {
-          return `${p.bambu_name} ${p.desc} ${p.watch_out} ${p.height}`.toLowerCase().includes(q);
-        }
-        return true;
-      });
       batchActions = `
         <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallNozzleBatch('${esc(gs.nozzleTab)}')">
           📥 ${esc(tr(`Zainstaluj wszystkie dla dyszy ${gs.nozzleTab} mm (${nozzleItems.length})`, `Install all ${gs.nozzleTab} mm (${nozzleItems.length})`))}
         </button>
       `;
-      cardsHtml = items
-        .map((p) => {
-          const ov = p.process_ov || {};
-          const picks = [
-            ["layer_height", tr("Warstwa", "Layer")],
-            ["wall_loops", tr("Ściany", "Walls")],
-            ["sparse_infill_density", tr("Wypeł.", "Infill")],
-            ["outer_wall_speed", tr("Prędkość", "Speed")],
-            ["default_acceleration", tr("Przysp.", "Accel")],
-          ]
-            .filter(([k]) => ov[k] != null)
-            .map(([k, lbl]) => {
-              const v = Array.isArray(ov[k]) ? ov[k][0] : ov[k];
-              return `<span class="gs-kv">${esc(lbl)}: <b>${esc(v)}</b></span>`;
-            })
-            .join("");
-          return `<div class="gs-card">
-            <div class="gs-card-head">
-              <strong>${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
-              <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
-            </div>
-            <div class="gs-card-desc">${esc(p.desc)}</div>
-            ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
-            <div class="gs-kv-row">${picks}</div>
-            <div class="gs-card-actions">
-              <button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleProcess('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj profil", "Install Profile"))}</button>
-            </div>
-          </div>`;
-        })
-        .join("");
     }
+    cardsHtml = buildNozzleCardsHtml();
 
     container.innerHTML = `
       <div class="card">
@@ -822,11 +855,12 @@
   };
   function buildNozzleCardsHtml() {
     const c = gs.catalog;
+    if (!c) return "";
     const q = gs.profSearch.trim().toLowerCase();
     if (gs.nozzleTab === "filaments") {
       const items = c.filament_profiles.filter((f) => {
         if (!q) return true;
-        return `${f.name} ${f.bambu_name} ${f.short_desc} ${f.watch_out} ${f.sub_group}`.toLowerCase().includes(q);
+        return `${f.name} ${f.name_en || ""} ${f.bambu_name} ${f.short_desc} ${f.short_desc_en || ""} ${f.watch_out} ${f.watch_out_en || ""} ${f.sub_group}`.toLowerCase().includes(q);
       });
       return items
         .map((f) => {
@@ -835,14 +869,18 @@
             .slice(0, 5)
             .map(([k, v]) => `<span class="gs-kv">${esc(k)}: <b>${esc(Array.isArray(v) ? v[0] : v)}</b></span>`)
             .join("");
+          const fName = pickText(f, "name");
+          const fBadge = pickText(f, "badge");
+          const fShort = pickText(f, "short_desc");
+          const fWatch = pickText(f, "watch_out");
           return `<div class="gs-card">
             <div class="gs-card-head">
-              <strong>${esc(f.name)}</strong>
-              ${f.badge ? `<span class="gs-badge ${badgeClass(f.badge)}">${esc(f.badge)}</span>` : ""}
+              <strong>${esc(fName)}</strong>
+              ${fBadge ? `<span class="gs-badge ${badgeClass(f.badge)}">${esc(fBadge)}</span>` : ""}
             </div>
             <div class="gs-card-meta">${esc(f.bambu_name)}</div>
-            <div class="gs-card-desc">${esc(f.short_desc)}</div>
-            ${f.watch_out ? `<div class="gs-watchout">⚠️ ${esc(f.watch_out)}</div>` : ""}
+            <div class="gs-card-desc">${esc(fShort)}</div>
+            ${fWatch ? `<div class="gs-watchout">⚠️ ${esc(fWatch)}</div>` : ""}
             <div class="gs-kv-row">${kv}</div>
             <div class="gs-card-actions">
               <button type="button" class="btn btn-primary btn-xs" onclick="gsInstallSingleFilament('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj do Bambu Studio", "Install to Bambu Studio"))}</button>
@@ -854,7 +892,7 @@
     const nozzleItems = c.process_profiles.filter((p) => p.nozzle === gs.nozzleTab);
     const items = nozzleItems.filter((p) => {
       if (gs.heightFilter !== "Wszystkie" && p.height !== gs.heightFilter) return false;
-      if (q) return `${p.bambu_name} ${p.desc} ${p.watch_out} ${p.height}`.toLowerCase().includes(q);
+      if (q) return `${p.bambu_name} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""} ${p.height}`.toLowerCase().includes(q);
       return true;
     });
     return items
@@ -873,13 +911,15 @@
             return `<span class="gs-kv">${esc(lbl)}: <b>${esc(v)}</b></span>`;
           })
           .join("");
+        const pDesc = pickText(p, "desc");
+        const pWatch = pickText(p, "watch_out");
         return `<div class="gs-card">
           <div class="gs-card-head">
             <strong>${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
             <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
           </div>
-          <div class="gs-card-desc">${esc(p.desc)}</div>
-          ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
+          <div class="gs-card-desc">${esc(pDesc)}</div>
+          ${pWatch ? `<div class="gs-watchout">⚠️ ${esc(pWatch)}</div>` : ""}
           <div class="gs-kv-row">${picks}</div>
           <div class="gs-card-actions">
             <button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleProcess('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj profil", "Install Profile"))}</button>
@@ -1062,14 +1102,20 @@
       ? gs.mgrData.profiles.machine.map((p) => ({ name: p.name, path: p.path }))
       : (c.user_printer_profiles || []);
 
-    const optList = (arr, cur) =>
-      arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(trLabel(v))}</option>`).join("");
-    const chk = (key, label) =>
-      `<label class="checkbox-row"><input type="checkbox" ${cfg[key] ? "checked" : ""} onchange="gsWizSet('${key}', this.checked)" /><span>${esc(label)}</span></label>`;
+    const optList = (arr, cur, field) =>
+      arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(field ? wizOptLabel(field, v) : trLabel(v))}</option>`).join("");
+    const chk = (key, label, desc) =>
+      `<label class="gs-chk-card">
+        <input type="checkbox" ${cfg[key] ? "checked" : ""} onchange="gsWizSet('${key}', this.checked)" />
+        <span class="gs-chk-card-body">
+          <span class="gs-chk-card-title">${esc(label)}</span>
+          ${desc ? `<span class="gs-chk-card-desc">${esc(desc)}</span>` : ""}
+        </span>
+      </label>`;
 
     const tplBtns = Object.keys(c.wizard_templates || {})
       .map(
-        (tname) => `<button type="button" class="gs-pill" onclick="gsWizApplyTemplate(${esc(JSON.stringify(tname))})">${esc(tname)}</button>`
+        (tname) => `<button type="button" class="gs-pill" onclick="gsWizApplyTemplate(${esc(JSON.stringify(tname))})">${esc(trLabel(tname))}</button>`
       )
       .join("");
 
@@ -1123,55 +1169,55 @@
 
           <div class="gs-form-grid">
             <label class="gs-field">
-              <span>${esc(tr("Drukarka bazowa", "Base Printer"))}</span>
+              <span>${esc(tr("Drukarka bazowa (szablon)", "Base Printer (template)"))}</span>
               <select class="input select-sm" onchange="gsWizSet('base_printer', this.value)">${optList(printers, cfg.base_printer)}</select>
             </label>
             <label class="gs-field">
-              <span>${esc(tr("Nazwa profilu", "Profile Name"))}</span>
+              <span>${esc(tr("Nazwa profilu w Bambu Studio", "Profile Name in Bambu Studio"))}</span>
               <input type="text" class="input select-sm" value="${esc(cfg.profile_name)}" oninput="gsWizSet('profile_name', this.value)" />
             </label>
             <label class="gs-field">
-              <span>${esc(tr("Płyta robocza", "Build Plate"))}</span>
+              <span>${esc(tr("Domyślna płyta robocza", "Default Build Plate"))}</span>
               <select class="input select-sm" onchange="gsWizSet('build_plate', this.value)">${optList(plates, cfg.build_plate)}</select>
             </label>
             <label class="gs-field">
-              <span>${esc(tr("Flush startowy", "Start Flush"))}</span>
+              <span>${esc(tr("Oczyszczanie na starcie (Flush)", "Startup Filament Purge (Flush)"))}</span>
               <select class="input select-sm" onchange="gsWizSet('flush_amount', this.value)">
-                ${optList(["100 mm (fabryczny)", "50 mm (połowa)", "25 mm (Poop Saver)", "10 mm (minimum)"], cfg.flush_amount)}
+                ${optList(["100 mm (fabryczny)", "50 mm (połowa)", "25 mm (Poop Saver)", "10 mm (minimum)"], cfg.flush_amount, "flush_amount")}
               </select>
             </label>
             <label class="gs-field">
-              <span>${esc(tr("Poziomowanie ABL", "ABL Mode"))}</span>
-              <select class="input select-sm" onchange="gsWizSet('abl_mode', this.value)">${optList(["checkbox", "skip", "force"], cfg.abl_mode)}</select>
+              <span>${esc(tr("Poziomowanie stołu (ABL)", "Auto Bed Leveling (ABL)"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('abl_mode', this.value)">${optList(["checkbox", "skip", "force"], cfg.abl_mode, "abl_mode")}</select>
             </label>
             <label class="gs-field">
-              <span>${esc(tr("Kalibracja Flow", "Flow Cal"))}</span>
-              <select class="input select-sm" onchange="gsWizSet('flow_cal_mode', this.value)">${optList(["checkbox", "skip", "force"], cfg.flow_cal_mode)}</select>
+              <span>${esc(tr("Kalibracja przepływu (Flow Cal)", "Flow Dynamics Calibration"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('flow_cal_mode', this.value)">${optList(["checkbox", "skip", "force"], cfg.flow_cal_mode, "flow_cal_mode")}</select>
             </label>
             <label class="gs-field">
-              <span>${esc(tr("Linia Prime", "Prime Line"))}</span>
-              <select class="input select-sm" onchange="gsWizSet('prime_line', this.value)">${optList(["factory", "short", "none"], cfg.prime_line)}</select>
+              <span>${esc(tr("Linia rozruchowa (Prime Line)", "Front Edge Prime Line"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('prime_line', this.value)">${optList(["factory", "short", "none"], cfg.prime_line, "prime_line")}</select>
             </label>
             <label class="gs-field">
-              <span>${esc(tr("PEI Z-Offset (mm)", "PEI Z-Offset (mm)"))}</span>
-              <select class="input select-sm" onchange="gsWizSet('pei_z_offset', this.value)">${optList(["-0.04", "-0.02", "0.00", "+0.02", "+0.04"], cfg.pei_z_offset)}</select>
+              <span>${esc(tr("Docisk 1. warstwy PEI (Z-Offset)", "1st Layer PEI Z-Offset"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('pei_z_offset', this.value)">${optList(["-0.04", "-0.02", "0.00", "+0.02", "+0.04"], cfg.pei_z_offset, "pei_z_offset")}</select>
             </label>
           </div>
 
           <details class="gs-accordion" open>
             <summary>🚀 ${esc(tr("Start & Czujniki", "Start & Sensors"))}</summary>
             <div class="gs-chk-grid">
-              ${chk("ams_load", tr("Zachowaj ładowanie AMS", "Keep AMS Load"))}
-              ${chk("parallel_preheat", tr("Równoległe grzanie", "Parallel Preheat"))}
-              ${chk("bed_heat_soak", tr("Wygrzewanie stołu (Heat Soak)", "Bed Heat Soak"))}
-              ${chk("vibration_sweep", tr("Test wibracji (Input Shaper)", "Vibration Sweep"))}
-              ${chk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe"))}
-              ${chk("tangle_detect", tr("Wykrywanie splątania AMS", "Tangle Detect"))}
-              ${chk("plate_detect", tr("Detekcja płyty roboczej", "Plate Detect"))}
-              ${chk("clump_detect", tr("Detekcja gluta na dyszy", "Nozzle Clump Detect"))}
-              ${chk("motor_noise_cancel", tr("Tłumienie hałasu silników", "Motor Noise Cancel"))}
-              ${chk("logo_lamp", tr("Podświetlenie logo głowicy", "Toolhead Logo Lamp"))}
-              ${chk("clear_timelapse", tr("Wyczyść G-code Timelapse", "Clear Timelapse G-code"))}
+              ${chk("ams_load", tr("Ładowanie filamentu z AMS", "AMS Filament Loading"), tr("Zachowuje automatyczne pobranie szpuli z AMS na starcie (wyłącz tylko bez AMS).", "Keeps automatic AMS spool loading at start (disable only without AMS)."))}
+              ${chk("parallel_preheat", tr("Równoległe grzanie stołu i dyszy", "Parallel Bed & Nozzle Preheat"), tr("Grzeje stół i dyszę jednocześnie zamiast po kolei (~45 s krótszy start).", "Heats bed & nozzle together instead of sequentially (~45s faster start)."))}
+              ${chk("bed_heat_soak", tr("Wygrzewanie stołu (Heat Soak)", "Bed Heat Soak"), tr("Wyrównuje temperaturę stołu przed poziomowaniem (do dużych wydruków / PETG).", "Holds bed temp briefly before probing so heat evens out (large parts / PETG)."))}
+              ${chk("vibration_sweep", tr("Test rezonansu (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test drgań przed drukiem — można pominąć, jeśli drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
+              ${chk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
+              ${chk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk przy wykryciu zablokowanej lub splątanej szpuli.", "Pauses print automatically if a tangled or jammed spool is detected."))}
+              ${chk("plate_detect", tr("Wykrywanie płyty roboczej (QR)", "Build Plate QR Detection"), tr("Sprawdza kod QR na płycie (wyłącz dla zamienników PEO/PEY bez QR).", "Verifies plate QR code (disable for 3rd-party PEO/PEY plates without QR)."))}
+              ${chk("clump_detect", tr("Detekcja gluta na dyszy", "Nozzle Clump Detection"), tr("Sprawdza czy na końcówce dyszy nie przykleił się kłębek plastiku.", "Checks for plastic blob buildup on the nozzle early in the print."))}
+              ${chk("motor_noise_cancel", tr("Tłumienie hałasu silników", "Motor Noise Cancellation"), tr("Aktywne wyciszanie silników krokowych podczas druku (zalecane ON).", "Active stepper motor noise reduction during printing (recommended ON)."))}
+              ${chk("logo_lamp", tr("Podświetlenie logo głowicy", "Toolhead Logo Light"), tr("Włącza lub gasi diodę LED na froncie głowicy.", "Toggles the front LED logo light on the toolhead."))}
+              ${chk("clear_timelapse", tr("Wyłącz ruchy Timelapse", "Disable Timelapse Moves"), tr("Usuwa zjazdy głowicy pod zdjęcia poklatkowe — mniej nitek i szybszy druk.", "Strips timelapse camera parking moves — cleaner walls & faster print."))}
             </div>
           </details>
 
@@ -1195,32 +1241,32 @@
                 <input type="range" min="10" max="100" step="5" value="${cfg.end_melody_volume}" oninput="gsWizSet('end_melody_volume', Number(this.value))" />
               </label>
               <label class="gs-field">
-                <span>${esc(tr("Stół po druku", "End Bed Mode"))}</span>
-                <select class="input select-sm" onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode)}</select>
+                <span>${esc(tr("Grzanie stołu po druku", "Bed Heater After Print"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode, "end_bed_mode")}</select>
               </label>
               <label class="gs-field">
-                <span>${esc(tr("Prędkość od 2. warstwy", "Speed from Layer 2"))}</span>
-                <select class="input select-sm" onchange="gsWizSet('layer2_speed', this.value)">${optList(["100%", "50%", "124%", "166%"], cfg.layer2_speed)}</select>
+                <span>${esc(tr("Prędkość od 2. warstwy", "Print Speed from Layer 2"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('layer2_speed', this.value)">${optList(["100%", "50%", "124%", "166%"], cfg.layer2_speed, "layer2_speed")}</select>
               </label>
               <label class="gs-field">
-                <span>❄️ ${esc(tr("Cel chłodzenia stołu (°C)", "Bed Cooldown Target (°C)"))}</span>
-                <select class="input select-sm" onchange="gsWizSet('wait_bed_cool_temp', this.value)">${optList(["35", "39", "42", "45"], String(cfg.wait_bed_cool_temp || "39"))}</select>
+                <span>❄️ ${esc(tr("Docelowa temp. chłodzenia stołu", "Bed Cooldown Target Temp"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('wait_bed_cool_temp', this.value)">${optList(["35", "39", "42", "45"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}</select>
               </label>
               <label class="gs-field">
-                <span>⏱️ ${esc(tr("Czas nadmuchu stołu (s, 0=auto)", "Bed Cool Fan Sec (0=auto)"))}</span>
+                <span>⏱️ ${esc(tr("Czas nadmuchu chłodzenia (s, 0=auto)", "Bed Cool Fan Sec (0=auto)"))}</span>
                 <input type="number" class="input select-sm" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="gsWizSet('wait_bed_cool_sec', Number(this.value || 0))" />
               </label>
             </div>
             <div class="gs-chk-grid" style="margin-top:8px">
-              ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload AMS at End"))}
-              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anti-Ooze)", "Anti-Ooze Clean Tip"))}
-              ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print"))}
-              ${chk("wait_bed_cool", tr("Czekaj na schłodzenie stołu", "Wait Bed Cooldown"))}
-              ${chk("post_fan_cool_90s", tr("Chłodzenie wentylatorem 90s", "Post-Print Fan 90s"))}
-              ${chk("slow_anneal_cooldown", tr("Powolne studzenie (Anneal)", "Slow Anneal Cooldown"))}
-              ${chk("end_lamp_blink", tr("Mignij lampką na koniec", "Blink Lamp on Finish"))}
-              ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Pose"))}
-              ${chk("auto_eject", tr("Auto-Eject (⚠️ eksperymentalne)", "Auto-Eject (⚠️ experimental)"))}
+              ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload Filament to AMS at End"), tr("Odcina i zwija filament z powrotem do AMS po zakończeniu wydruku.", "Cuts and retracts filament back into AMS when print finishes."))}
+              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -4.5 mm przed cięciem i strzepuje nitkę na chłodnej dyszy (<150°C).", "Retracts -4.5 mm before cut & snaps tip cool (<150°C) to prevent oozing."))}
+              ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą (X-13) i wysuwa stół do przodu.", "Clears toolhead off-bed (X-13) and slides plate forward for easy removal."))}
+              ${chk("wait_bed_cool", tr("Czekaj na schłodzenie stołu", "Wait for Bed Cooldown"), tr("Chłodzi stół nadmuchem do wybranej temperatury °C zanim zakończy druk.", "Cools bed with fan down to target °C before marking print finished."))}
+              ${chk("post_fan_cool_90s", tr("Nadmuch chłodzący 90 s po druku", "90s Post-Print Cooling Fan"), tr("Uruchamia wentylator 100% na 90 s nad modelem, aby szybciej wystygł.", "Runs 100% cooling fan for 90s above model to speed up cooling."))}
+              ${chk("slow_anneal_cooldown", tr("Powolne studzenie (Anti-Warp / Anneal)", "Slow Anneal Cooldown"), tr("Stopniowo obniża temp. stołu, zmniejszając wypaczanie grubych modeli PETG.", "Steps bed temp down gradually to prevent warping on thick PETG parts."))}
+              ${chk("end_lamp_blink", tr("Mignij lampką na koniec", "Blink LED on Finish"), tr("Ciche powiadomienie wizualne — 5× mrugnięcie lampką po zakończeniu.", "Silent visual alert — flashes toolhead light 5 times when done."))}
+              ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
+              ${chk("auto_eject", tr("Auto-Eject (⚠️ eksperymentalne)", "Auto-Eject (⚠️ experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk PLA głowicą — tylko druk seryjny!", "After 7 min cooldown pushes short PLA print off bed — batch runs only!"))}
             </div>
           </details>
         </div>
@@ -1571,10 +1617,10 @@
             <div style="min-width:0;flex:1">
               <div class="gs-mgr-title-line">
                 <strong>${esc(p.name)}</strong>
-                ${p.sync_status ? `<span class="gs-badge gs-badge-neutral">${esc(p.sync_status)}</span>` : ""}
+                ${p.sync_status ? `<span class="gs-badge gs-badge-neutral">${esc(trProfileMeta(p.sync_status))}</span>` : ""}
                 ${riskBadgeHtml(p.risk)}
               </div>
-              ${p.summary ? `<div class="gs-mgr-summary">${esc(p.summary)}</div>` : ""}
+              ${p.summary ? `<div class="gs-mgr-summary">${esc(trProfileMeta(p.summary))}</div>` : ""}
               <div class="muted-line" style="font-size:0.74rem">${esc(p.inherits ? `↳ ${p.inherits}` : "")}</div>
             </div>
           </label>
@@ -2013,11 +2059,11 @@
           <div class="gs-cat-pills sub" style="margin-bottom:10px">
             ${mels
               .map(
-                (m) => `<button type="button" class="gs-pill ${m.key === gs.melodyKey ? "active" : ""}" onclick="gsSelectMelody('${esc(m.key)}')">${esc(m.icon)} ${esc(m.label)}</button>`
+                (m) => `<button type="button" class="gs-pill ${m.key === gs.melodyKey ? "active" : ""}" onclick="gsSelectMelody('${esc(m.key)}')">${esc(m.icon)} ${esc(pickText(m, "label"))}</button>`
               )
               .join("")}
           </div>
-          ${curMel ? `<div class="muted-line" style="margin-bottom:8px">${esc(curMel.desc)}</div>` : ""}
+          ${curMel ? `<div class="muted-line" style="margin-bottom:8px">${esc(pickText(curMel, "desc"))}</div>` : ""}
           <label class="gs-field">
             <span>${esc(tr("Głośność", "Volume"))}: <b id="gs-mel-vol-lbl">${gs.melodyVol}%</b></span>
             <input type="range" min="10" max="100" step="5" value="${gs.melodyVol}" oninput="gsSetMelodyVol(Number(this.value))" />

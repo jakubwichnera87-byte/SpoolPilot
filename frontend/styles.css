@@ -5562,3 +5562,36 @@ details[open].shop-add > summary::before {
   border-color: rgba(0, 174, 66, 0.5);
   background: #06090e;
 }
+.gs-chk-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+.gs-chk-card input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.gs-chk-card-body {
+  min-width: 0;
+  flex: 1;
+}
+.gs-chk-card-title {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #eef4fb;
+  line-height: 1.25;
+}
+.gs-chk-card-desc {
+  display: block;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+

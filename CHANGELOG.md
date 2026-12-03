@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.51] - 2026-12-03
+
+### Added & Improved
+- **Complete English G-code Studio Translations & Clear Wizard Option Descriptions (`backend/gcode_studio/i18n_en.py`, `backend/gcode_studio/router.py`, `scripts/export_gcode_studio_offline.py`, `frontend/gcode_studio.js`, `frontend/styles.css`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8351_gcode_studio_en_i18n_and_clear_options.py`):**
+  - Translated 100% of the G-code Studio catalog into English — all **86 presets**, **120 nozzle process profiles**, **24 tuned filaments**, **12 M1006 melodies**, badges, Wizard templates, and Profile Manager sync/summary tokens — across both the live FastAPI catalog and the offline Android bundle, with zero Polish leaks in EN mode.
+  - Replaced cryptic Wizard dropdown values (`checkbox`, `skip`, `force`, `factory`, `short`, `none`, `off`, `warm_55`, `warm_70`, `-0.04`..`+0.04`, `100%`..`166%`) with clear human-friendly **PL & EN** labels and upgraded all Permanent G-code Wizard checkboxes on both **PC** and **Android** into descriptive cards with 1-line plain-language explanations.
+
 ## [8.3.50] - 2026-12-03
 
 ### Added & Improved

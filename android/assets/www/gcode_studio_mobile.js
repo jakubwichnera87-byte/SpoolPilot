@@ -108,6 +108,45 @@
         color: #9fb0c5;
         margin-bottom: 3px;
       }
+      .mob-gs-chk-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .mob-gs-chk {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        cursor: pointer;
+      }
+      .mob-gs-chk input[type="checkbox"] {
+        margin-top: 2px;
+        flex-shrink: 0;
+        transform: scale(1.08);
+      }
+      .mob-gs-chk-body {
+        min-width: 0;
+        flex: 1;
+      }
+      .mob-gs-chk-title {
+        display: block;
+        font-size: 0.79rem;
+        font-weight: 600;
+        color: #eef4fb;
+        line-height: 1.25;
+      }
+      .mob-gs-chk-desc {
+        display: block;
+        font-size: 0.7rem;
+        color: #8ea1b8;
+        line-height: 1.35;
+        margin-top: 2px;
+      }
       #p-gcode .badge {
         white-space: nowrap;
         flex-shrink: 0;
@@ -129,6 +168,11 @@
     return false;
   }
   function tr(pl, en) { return isPl() ? pl : en; }
+  function pickText(obj, field) {
+    if (!obj) return "";
+    if (!isPl() && obj[field + "_en"]) return String(obj[field + "_en"]);
+    return String(obj[field] != null ? obj[field] : "");
+  }
   const EN_LABELS = {
     "Wszystkie": "All",
     "Start & Przygotowanie": "Start & Preparation",
@@ -167,6 +211,79 @@
     const s = String(raw == null ? "" : raw);
     if (isPl()) return s;
     return EN_LABELS[s] || s;
+  }
+  function wizOptLabel(field, val) {
+    const v = String(val == null ? "" : val);
+    const map = {
+      flush_amount: {
+        "100 mm (fabryczny)": tr("100 mm — Fabryczne (pewne czyszczenie koloru)", "100 mm — Factory (thorough color purge)"),
+        "50 mm (połowa)": tr("50 mm — Połowa (mniej odpadu na starcie)", "50 mm — Half purge (less start waste)"),
+        "25 mm (Poop Saver)": tr("25 mm — Poop Saver (oszczędny start)", "25 mm — Poop Saver (economical start)"),
+        "10 mm (minimum)": tr("10 mm — Minimum (tylko ten sam kolor)", "10 mm — Minimum (same filament color only)"),
+      },
+      prime_line: {
+        factory: tr("Fabryczna długa linia (cały przód stołu)", "Factory long prime line (full front edge)"),
+        short: tr("Krótka linia 35 mm (mniej odpadu)", "Short 35 mm prime line (less waste)"),
+        none: tr("Brak linii prime (zalecany skirt w slicerze)", "No prime line (enable skirt in slicer)"),
+      },
+      abl_mode: {
+        checkbox: tr("Wg okna druku (domyślne z Bambu Studio)", "Follow Print Dialog (Bambu Studio default)"),
+        skip: tr("Pomiń poziomowanie (~2 min szybciej)", "Skip Bed Leveling (saves ~2 min)"),
+        force: tr("Wymuś pełne poziomowanie na każdym druku", "Force Full Bed Leveling every print"),
+      },
+      flow_cal_mode: {
+        checkbox: tr("Wg okna druku (domyślne z Bambu Studio)", "Follow Print Dialog (Bambu Studio default)"),
+        skip: tr("Pomiń kalibrację przepływu (~1 min szybciej)", "Skip Flow Calibration (saves ~1 min)"),
+        force: tr("Wymuś kalibrację przepływu przed drukiem", "Force Flow Calibration before print"),
+      },
+      pei_z_offset: {
+        "-0.04": tr("-0.04 mm (mocniejszy docisk — extra przyczepność)", "-0.04 mm (stronger squish — extra grip)"),
+        "-0.02": tr("-0.02 mm (fabryczny docisk Textured PEI)", "-0.02 mm (factory Textured PEI squish)"),
+        "0.00": tr("0.00 mm (neutralny — Smooth PEI / PETG)", "0.00 mm (neutral — Smooth plate / PETG)"),
+        "+0.02": tr("+0.02 mm (lżejszy docisk — mniej stopy słonia)", "+0.02 mm (lighter squish — less elephant foot)"),
+        "+0.04": tr("+0.04 mm (najlżejszy docisk — PETG / TPU)", "+0.04 mm (lightest squish — PETG / TPU)"),
+      },
+      layer2_speed: {
+        "100%": tr("100% — Normalna (fabryczna prędkość)", "100% — Standard (factory speed)"),
+        "50%": tr("50% — Cicha / Silent (najciszej i najładniej)", "50% — Silent (quietest & cleanest walls)"),
+        "124%": tr("124% — Sport (szybszy druk od 2. warstwy)", "124% — Sport (faster from layer 2)"),
+        "166%": tr("166% — Ludicrous (maks. tempo — uwaga)", "166% — Ludicrous (max speed — caution)"),
+      },
+      end_bed_mode: {
+        off: tr("Wyłącz grzanie stołu po druku (zalecane)", "Turn bed heater OFF after print (recommended)"),
+        warm_55: tr("Utrzymuj 55°C (PLA — gotowy na kolejny druk)", "Hold 55°C (PLA — ready for next print)"),
+        warm_70: tr("Utrzymuj 70°C (PETG — bez stygnięcia stołu)", "Hold 70°C (PETG — stays preheated)"),
+      },
+      wait_bed_cool_temp: {
+        "35": tr("❄️ ~35°C (chłodny stół — łatwe odklejanie)", "❄️ ~35°C (cool bed — easiest release)"),
+        "39": tr("❄️ ~39°C (optymalne dla PLA / PETG)", "❄️ ~39°C (optimal for PLA / PETG)"),
+        "42": tr("❄️ ~42°C (szybsze zakończenie)", "❄️ ~42°C (faster finish)"),
+        "45": tr("❄️ ~45°C (minimalne czekanie)", "❄️ ~45°C (minimal wait)"),
+      },
+    };
+    return (map[field] && map[field][v]) || trLabel(v);
+  }
+  function trProfileMeta(raw) {
+    let s = String(raw == null ? "" : raw);
+    if (isPl() || !s) return s;
+    const pairs = [
+      ["Zsynchronizowany", "Synced"],
+      ["Nowy (create)", "New (create)"],
+      ["Zmiana (update)", "Modified (update)"],
+      ["Do usunięcia (delete)", "Pending delete"],
+      ["Lokalny", "Local"],
+      ["Bezpieczny", "Safe"],
+      ["Ostrożnie", "Caution"],
+      ["Ryzyko", "Risk"],
+      ["Bez AMS", "No AMS"],
+      ["Chłodzenie OK", "Cooldown OK"],
+      ["Anty-nitka", "Anti-Ooze"],
+      ["ściany", "walls"],
+      ["ścian", "walls"],
+      ["warstwy", "layers"],
+    ];
+    pairs.forEach(([plTok, enTok]) => { s = s.split(plTok).join(enTok); });
+    return s;
   }
   function esc(s) {
     return String(s == null ? "" : s)
@@ -622,7 +739,7 @@
                 .map((p) => {
                   const val = ms.presetParams[p.requires_param] != null ? ms.presetParams[p.requires_param] : p.default_param;
                   return `<label style="display:block;font-size:0.74rem;margin-bottom:4px">
-                    <span class="muted">${esc(p.name)} (${esc(p.requires_param)})</span>
+                    <span class="muted">${esc(pickText(p, "name"))} (${esc(p.requires_param)})</span>
                     <input type="text" class="inp" value="${esc(val)}" oninput="mobGsSetParam('${esc(p.requires_param)}', this.value)" style="margin-top:2px" />
                   </label>`;
                 })
@@ -645,7 +762,7 @@
     const q = ms.search.trim().toLowerCase();
     const list = (c.presets || []).filter((p) => {
       if (ms.cat !== "Wszystkie" && ms.cat !== "⭐ Moje Zestawy" && p.category !== ms.cat) return false;
-      if (q && !`${p.name} ${p.short_desc} ${p.watch_out} ${p.badge}`.toLowerCase().includes(q)) return false;
+      if (q && !`${p.name} ${p.name_en || ""} ${p.short_desc} ${p.short_desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""} ${p.badge} ${p.badge_en || ""}`.toLowerCase().includes(q)) return false;
       return true;
     });
     if (!list.length) return `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
@@ -653,15 +770,20 @@
       .map((p) => {
         const sel = ms.selected.has(p.id);
         const exp = ms.expandedId === p.id;
+        const pName = pickText(p, "name");
+        const pShort = pickText(p, "short_desc");
+        const pWatch = pickText(p, "watch_out");
+        const pDetails = pickText(p, "details");
+        const pBadge = pickText(p, "badge");
         return `<div class="card" style="margin-bottom:8px;${sel ? "border-color:#00ae42;background:rgba(0,174,66,0.09)" : ""}" onclick="mobGsToggleSel('${esc(p.id)}')">
           <div class="row" style="align-items:flex-start;gap:8px">
             <div style="min-width:0;flex:1">
-              <strong style="font-size:0.84rem">${sel ? "✅ " : ""}${esc(p.icon)} ${esc(p.name)}</strong>
-              <div class="muted" style="font-size:0.75rem;margin-top:2px">${esc(p.short_desc)}</div>
+              <strong style="font-size:0.84rem">${sel ? "✅ " : ""}${esc(p.icon)} ${esc(pName)}</strong>
+              <div class="muted" style="font-size:0.75rem;margin-top:2px">${esc(pShort)}</div>
             </div>
-            <span class="badge ${badgeCls(p.badge)}">${esc(p.badge)}</span>
+            <span class="badge ${badgeCls(p.badge)}">${esc(pBadge)}</span>
           </div>
-          ${p.watch_out ? `<div style="margin-top:6px;font-size:0.72rem;color:#fcd34d;background:rgba(245,158,11,0.09);padding:5px 7px;border-radius:7px">⚠️ ${esc(p.watch_out)}</div>` : ""}
+          ${pWatch ? `<div style="margin-top:6px;font-size:0.72rem;color:#fcd34d;background:rgba(245,158,11,0.09);padding:5px 7px;border-radius:7px">⚠️ ${esc(pWatch)}</div>` : ""}
           <div class="row" style="margin-top:7px;gap:6px" onclick="event.stopPropagation()">
             <button type="button" class="btn btn-sm" onclick="mobGsToggleExp('${esc(p.id)}')">${exp ? "▾ " + esc(tr("Mniej", "Less")) : "▸ " + esc(tr("Opis", "Details"))}</button>
             <div style="display:flex;gap:5px">
@@ -669,7 +791,7 @@
               ${p.is_filament_tuned && ms.online ? `<button type="button" class="btn btn-sm btn-p" onclick="mobGsInstallFil('${esc(p.id)}')">📥 PC</button>` : ""}
             </div>
           </div>
-          ${exp ? `<div style="margin-top:6px;padding:7px;border-radius:7px;background:rgba(0,0,0,0.3);font-size:0.74rem;white-space:pre-wrap">${esc(p.details)}</div>` : ""}
+          ${exp ? `<div style="margin-top:6px;padding:7px;border-radius:7px;background:rgba(0,0,0,0.3);font-size:0.74rem;white-space:pre-wrap">${esc(pDetails)}</div>` : ""}
         </div>`;
       })
       .join("");
@@ -782,30 +904,38 @@
     const c = ms.catalog;
     const q = ms.profSearch.trim().toLowerCase();
     if (ms.nozzle === "filaments") {
-      const items = (c.filament_profiles || []).filter((f) => !q || `${f.name} ${f.short_desc} ${f.watch_out}`.toLowerCase().includes(q));
-      return items.map((f) => `<div class="card" style="margin-bottom:8px">
-        <div class="row" style="gap:8px;align-items:flex-start">
-          <strong style="font-size:0.83rem;flex:1">${esc(f.name)}</strong>
-          ${f.badge ? `<span class="badge ${badgeCls(f.badge)}">${esc(f.badge)}</span>` : ""}
-        </div>
-        <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(f.short_desc)}</div>
-        ${f.watch_out ? `<div style="margin-top:5px;font-size:0.72rem;color:#fcd34d">⚠️ ${esc(f.watch_out)}</div>` : ""}
-        ${ms.online ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:7px" onclick="mobGsInstallFil('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
-      </div>`).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
+      const items = (c.filament_profiles || []).filter((f) => !q || `${f.name} ${f.name_en || ""} ${f.short_desc} ${f.short_desc_en || ""} ${f.watch_out} ${f.watch_out_en || ""}`.toLowerCase().includes(q));
+      return items.map((f) => {
+        const fName = pickText(f, "name");
+        const fShort = pickText(f, "short_desc");
+        const fWatch = pickText(f, "watch_out");
+        const fBadge = pickText(f, "badge");
+        return `<div class="card" style="margin-bottom:8px">
+          <div class="row" style="gap:8px;align-items:flex-start">
+            <strong style="font-size:0.83rem;flex:1">${esc(fName)}</strong>
+            ${fBadge ? `<span class="badge ${badgeCls(f.badge)}">${esc(fBadge)}</span>` : ""}
+          </div>
+          <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(fShort)}</div>
+          ${fWatch ? `<div style="margin-top:5px;font-size:0.72rem;color:#fcd34d">⚠️ ${esc(fWatch)}</div>` : ""}
+          ${ms.online ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:7px" onclick="mobGsInstallFil('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
+        </div>`;
+      }).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
     }
     const allN = (c.process_profiles || []).filter((p) => p.nozzle === ms.nozzle);
-    const items = allN.filter((p) => (ms.height === "Wszystkie" || p.height === ms.height) && (!q || `${p.bambu_name} ${p.desc} ${p.watch_out}`.toLowerCase().includes(q)));
+    const items = allN.filter((p) => (ms.height === "Wszystkie" || p.height === ms.height) && (!q || `${p.bambu_name} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""}`.toLowerCase().includes(q)));
     return items.map((p) => {
       const ov = p.process_ov || {};
-      const meta = [ov.layer_height ? `H:${ov.layer_height}` : "", ov.wall_loops ? `Walls:${ov.wall_loops}` : "", ov.sparse_infill_density ? `Infill:${ov.sparse_infill_density}` : ""].filter(Boolean).join(" · ");
+      const meta = [ov.layer_height ? `H:${ov.layer_height}` : "", ov.wall_loops ? `${tr("Ściany", "Walls")}:${ov.wall_loops}` : "", ov.sparse_infill_density ? `Infill:${ov.sparse_infill_density}` : ""].filter(Boolean).join(" · ");
+      const pDesc = pickText(p, "desc");
+      const pWatch = pickText(p, "watch_out");
       return `<div class="card" style="margin-bottom:8px">
         <div class="row" style="gap:8px;align-items:flex-start">
           <strong style="font-size:0.82rem;flex:1">${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
           <span class="badge info">${esc(p.height)}</span>
         </div>
-        <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(p.desc)}</div>
+        <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(pDesc)}</div>
         ${meta ? `<div class="muted" style="font-size:0.71rem;margin-top:3px"><b>${esc(meta)}</b></div>` : ""}
-        ${p.watch_out ? `<div style="margin-top:4px;font-size:0.71rem;color:#fcd34d">⚠️ ${esc(p.watch_out)}</div>` : ""}
+        ${pWatch ? `<div style="margin-top:4px;font-size:0.71rem;color:#fcd34d">⚠️ ${esc(pWatch)}</div>` : ""}
         ${ms.online ? `<button type="button" class="btn btn-sm btn-p" style="margin-top:7px" onclick="mobGsInstallProc('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
       </div>`;
     }).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
@@ -877,9 +1007,9 @@
           </div>
         </div>
         <div class="mob-gs-chips" style="margin-bottom:8px">
-          ${mels.map((m) => `<button type="button" class="mob-gs-chip ${m.key === ms.melodyKey ? "act" : ""}" onclick="mobGsSelMel('${esc(m.key)}')">${esc(m.icon)} ${esc(m.label)}</button>`).join("")}
+          ${mels.map((m) => `<button type="button" class="mob-gs-chip ${m.key === ms.melodyKey ? "act" : ""}" onclick="mobGsSelMel('${esc(m.key)}')">${esc(m.icon)} ${esc(pickText(m, "label"))}</button>`).join("")}
         </div>
-        ${cur ? `<div class="muted" style="font-size:0.75rem;margin-bottom:8px">${esc(cur.desc)}</div>` : ""}
+        ${cur ? `<div class="muted" style="font-size:0.75rem;margin-bottom:8px">${esc(pickText(cur, "desc"))}</div>` : ""}
         <label style="display:block;font-size:0.76rem;margin-bottom:8px">
           ${esc(tr("Głośność", "Volume"))}: <b id="mob-gs-vol-lbl">${ms.melodyVol}%</b>
           <input type="range" min="10" max="100" step="5" value="${ms.melodyVol}" style="width:100%" oninput="mobGsSetMelVol(Number(this.value))" />
@@ -1069,9 +1199,17 @@
     if (cfg.start_melody && !melOpts.includes(cfg.start_melody)) melOpts.push(cfg.start_melody);
     if (cfg.end_melody && !melOpts.includes(cfg.end_melody)) melOpts.push(cfg.end_melody);
 
-    const optHtml = (arr, cur) => arr.map((v) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(trLabel(v))}</option>`).join("");
+    const optHtml = (arr, cur, field) => arr.map((v) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(field ? wizOptLabel(field, v) : trLabel(v))}</option>`).join("");
     const startMelObj = findMobMelodyByLabelOrKey(cfg.start_melody);
     const endMelObj = findMobMelodyByLabelOrKey(cfg.end_melody);
+    const mobChk = (key, title, desc) => `
+      <label class="mob-gs-chk">
+        <input type="checkbox" ${cfg[key] ? "checked" : ""} onchange="mobGsWizSet('${key}', this.checked, true)" />
+        <span class="mob-gs-chk-body">
+          <span class="mob-gs-chk-title">${esc(title)}</span>
+          <span class="mob-gs-chk-desc">${esc(desc)}</span>
+        </span>
+      </label>`;
 
     body.innerHTML = `
       ${
@@ -1107,71 +1245,63 @@
           ${tpls.map((t) => `<button type="button" class="mob-gs-chip" onclick="mobGsWizTpl(${esc(JSON.stringify(t))})">${esc(trLabel(t))}</button>`).join("")}
         </div>
 
-        <label class="mob-gs-field-lbl">${esc(tr("Drukarka bazowa", "Base Printer"))}</label>
+        <label class="mob-gs-field-lbl">${esc(tr("Drukarka bazowa (szablon startowy)", "Base Printer (factory template)"))}</label>
         <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('base_printer', this.value, true)">
           ${optHtml(printers, cfg.base_printer)}
         </select>
 
-        <label class="mob-gs-field-lbl">${esc(tr("Nazwa profilu", "Profile Name"))}</label>
+        <label class="mob-gs-field-lbl">${esc(tr("Nazwa profilu w Bambu Studio", "Profile Name in Bambu Studio"))}</label>
         <input type="text" class="inp" value="${esc(cfg.profile_name || "")}" oninput="mobGsWizSet('profile_name', this.value)" style="margin-bottom:8px" placeholder="${esc(tr("Nazwa profilu", "Profile name"))}" />
 
-        <label class="mob-gs-field-lbl">${esc(tr("Płyta robocza", "Build Plate"))}</label>
+        <label class="mob-gs-field-lbl">${esc(tr("Domyślna płyta robocza", "Default Build Plate"))}</label>
         <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('build_plate', this.value, true)">
           ${optHtml(plates, cfg.build_plate)}
         </select>
 
-        <div class="grid2" style="gap:6px;margin-bottom:8px">
-          <div>
-            <label class="mob-gs-field-lbl">${esc(tr("Flush startowy", "Start Flush"))}</label>
-            <select class="inp" onchange="mobGsWizSet('flush_amount', this.value, true)">
-              ${optHtml(["100 mm (fabryczny)", "50 mm (połowa)", "25 mm (Poop Saver)", "10 mm (minimum)"], cfg.flush_amount)}
-            </select>
-          </div>
-          <div>
-            <label class="mob-gs-field-lbl">${esc(tr("Linia Prime", "Prime Line"))}</label>
-            <select class="inp" onchange="mobGsWizSet('prime_line', this.value, true)">
-              ${optHtml(["factory", "short", "none"], cfg.prime_line)}
-            </select>
-          </div>
-          <div>
-            <label class="mob-gs-field-lbl">${esc(tr("Poziomowanie ABL", "ABL Mode"))}</label>
-            <select class="inp" onchange="mobGsWizSet('abl_mode', this.value, true)">
-              ${optHtml(["checkbox", "skip", "force"], cfg.abl_mode)}
-            </select>
-          </div>
-          <div>
-            <label class="mob-gs-field-lbl">${esc(tr("Kalibracja Flow", "Flow Cal"))}</label>
-            <select class="inp" onchange="mobGsWizSet('flow_cal_mode', this.value, true)">
-              ${optHtml(["checkbox", "skip", "force"], cfg.flow_cal_mode)}
-            </select>
-          </div>
-          <div>
-            <label class="mob-gs-field-lbl">PEI Z-Offset (mm)</label>
-            <select class="inp" onchange="mobGsWizSet('pei_z_offset', this.value, true)">
-              ${optHtml(["-0.04", "-0.02", "0.00", "+0.02", "+0.04"], cfg.pei_z_offset)}
-            </select>
-          </div>
-          <div>
-            <label class="mob-gs-field-lbl">${esc(tr("Prędkość od 2. warstwy", "Layer 2 Speed"))}</label>
-            <select class="inp" onchange="mobGsWizSet('layer2_speed', this.value, true)">
-              ${optHtml(["100%", "50%", "124%", "166%"], cfg.layer2_speed || "100%")}
-            </select>
-          </div>
-        </div>
+        <label class="mob-gs-field-lbl">${esc(tr("Oczyszczanie dyszy na starcie (Flush)", "Startup Filament Purge (Flush)"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('flush_amount', this.value, true)">
+          ${optHtml(["100 mm (fabryczny)", "50 mm (połowa)", "25 mm (Poop Saver)", "10 mm (minimum)"], cfg.flush_amount, "flush_amount")}
+        </select>
 
-        <div class="grid2" style="gap:6px;margin-bottom:10px;font-size:0.78rem">
-          <label><input type="checkbox" ${cfg.ams_load ? "checked" : ""} onchange="mobGsWizSet('ams_load', this.checked, true)" /> ${esc(tr("Ładowanie AMS", "AMS Load"))}</label>
-          <label><input type="checkbox" ${cfg.parallel_preheat ? "checked" : ""} onchange="mobGsWizSet('parallel_preheat', this.checked, true)" /> ${esc(tr("Grzanie równoległe", "Parallel Preheat"))}</label>
-          <label><input type="checkbox" ${cfg.vibration_sweep ? "checked" : ""} onchange="mobGsWizSet('vibration_sweep', this.checked, true)" /> ${esc(tr("Test wibracji", "Vibration Test"))}</label>
-          <label><input type="checkbox" ${cfg.nozzle_wipe ? "checked" : ""} onchange="mobGsWizSet('nozzle_wipe', this.checked, true)" /> ${esc(tr("Szorowanie dyszy", "Nozzle Wipe"))}</label>
-          <label><input type="checkbox" ${cfg.anti_ooze_tip ? "checked" : ""} onchange="mobGsWizSet('anti_ooze_tip', this.checked, true)" /> ${esc(tr("Anty-nitka (Anti-Ooze)", "Anti-Ooze"))}</label>
-          <label><input type="checkbox" ${cfg.present_print ? "checked" : ""} onchange="mobGsWizSet('present_print', this.checked, true)" /> ${esc(tr("Wysuń stół", "Present Print"))}</label>
-          <label><input type="checkbox" ${cfg.wait_bed_cool ? "checked" : ""} onchange="mobGsWizSet('wait_bed_cool', this.checked, true)" /> ${esc(tr("Chłodzenie stołu", "Bed Cooldown"))}</label>
-          <label><input type="checkbox" ${cfg.auto_eject ? "checked" : ""} onchange="mobGsWizSet('auto_eject', this.checked, true)" /> ${esc(tr("Auto-Eject", "Auto-Eject"))}</label>
-          <label><input type="checkbox" ${cfg.tangle_detect ? "checked" : ""} onchange="mobGsWizSet('tangle_detect', this.checked, true)" /> ${esc(tr("Wykrywanie splątania", "Tangle Detect"))}</label>
-          <label><input type="checkbox" ${cfg.plate_detect ? "checked" : ""} onchange="mobGsWizSet('plate_detect', this.checked, true)" /> ${esc(tr("Detekcja płyty", "Plate Detect"))}</label>
-          <label><input type="checkbox" ${cfg.motor_noise_cancel ? "checked" : ""} onchange="mobGsWizSet('motor_noise_cancel', this.checked, true)" /> ${esc(tr("Ciche silniki", "Quiet Motors"))}</label>
-          <label><input type="checkbox" ${cfg.clear_timelapse ? "checked" : ""} onchange="mobGsWizSet('clear_timelapse', this.checked, true)" /> ${esc(tr("Wyłącz Timelapse", "Clear Timelapse"))}</label>
+        <label class="mob-gs-field-lbl">${esc(tr("Linia rozruchowa z przodu stołu (Prime Line)", "Front Edge Prime Line"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('prime_line', this.value, true)">
+          ${optHtml(["factory", "short", "none"], cfg.prime_line, "prime_line")}
+        </select>
+
+        <label class="mob-gs-field-lbl">${esc(tr("Poziomowanie stołu przed drukiem (ABL)", "Auto Bed Leveling (ABL)"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('abl_mode', this.value, true)">
+          ${optHtml(["checkbox", "skip", "force"], cfg.abl_mode, "abl_mode")}
+        </select>
+
+        <label class="mob-gs-field-lbl">${esc(tr("Kalibracja przepływu / ciśnienia (Flow Cal)", "Flow Dynamics Calibration"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('flow_cal_mode', this.value, true)">
+          ${optHtml(["checkbox", "skip", "force"], cfg.flow_cal_mode, "flow_cal_mode")}
+        </select>
+
+        <label class="mob-gs-field-lbl">${esc(tr("Docisk 1. warstwy na PEI (Z-Offset)", "1st Layer Squish on PEI (Z-Offset)"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('pei_z_offset', this.value, true)">
+          ${optHtml(["-0.04", "-0.02", "0.00", "+0.02", "+0.04"], cfg.pei_z_offset, "pei_z_offset")}
+        </select>
+
+        <label class="mob-gs-field-lbl">${esc(tr("Prędkość druku od 2. warstwy", "Print Speed from Layer 2"))}</label>
+        <select class="inp" style="margin-bottom:10px" onchange="mobGsWizSet('layer2_speed', this.value, true)">
+          ${optHtml(["100%", "50%", "124%", "166%"], cfg.layer2_speed || "100%", "layer2_speed")}
+        </select>
+
+        <div class="mob-gs-field-lbl" style="font-weight:700;color:#eef4fb;margin-bottom:6px">🚀 ${esc(tr("Start, czujniki i zakończenie druku", "Start, Sensors & End Behavior"))}</div>
+        <div class="mob-gs-chk-list">
+          ${mobChk("ams_load", tr("Ładowanie filamentu z AMS", "AMS Filament Loading"), tr("Zachowuje automatyczne pobranie szpuli z AMS na starcie (wyłącz tylko bez AMS).", "Keeps automatic AMS spool loading at start (disable only without AMS)."))}
+          ${mobChk("parallel_preheat", tr("Równoległe grzanie stołu i dyszy", "Parallel Bed & Nozzle Preheat"), tr("Grzeje stół i dyszę jednocześnie zamiast po kolei (~45 s krótszy start).", "Heats bed & nozzle together instead of sequentially (~45s faster start)."))}
+          ${mobChk("vibration_sweep", tr("Test rezonansu silników (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test wibracji przed drukiem — można wyłączyć, gdy drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
+          ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
+          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -4.5 mm przed cięciem i strzepuje nitkę na chłodnej dyszy (<150°C).", "Retracts -4.5 mm before cut & snaps tip cool (<150°C) to stop oozing."))}
+          ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą (X-13) i wysuwa stół do przodu do łatwego odbioru.", "Clears toolhead off-bed (X-13) and slides plate forward for easy removal."))}
+          ${mobChk("wait_bed_cool", tr("Czekaj na schłodzenie stołu", "Wait for Bed Cooldown"), tr("Chłodzi stół wentylatorem do wybranej temperatury °C zanim zakończy druk.", "Cools bed with fan down to target °C before finishing the job."))}
+          ${mobChk("auto_eject", tr("Auto-Eject (zsuwanie wydruku)", "Auto-Eject (Experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk głowicą — tylko do druku seryjnego PLA!", "After 7 min cooldown pushes short print off bed — batch PLA runs only!"))}
+          ${mobChk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk, gdy wykryje zablokowaną lub splątaną szpulę filamentu.", "Pauses print automatically if a tangled or jammed spool is detected."))}
+          ${mobChk("plate_detect", tr("Wykrywanie kodu QR płyty roboczej", "Build Plate QR Detection"), tr("Sprawdza kod QR na płycie (wyłącz dla zamienników PEO/PEY bez kodu QR).", "Verifies plate QR code (disable for 3rd-party PEO/PEY plates without QR)."))}
+          ${mobChk("motor_noise_cancel", tr("Tłumienie hałasu silników", "Motor Noise Cancellation"), tr("Aktywne wyciszanie silników krokowych podczas druku (zalecane ON).", "Active stepper motor noise reduction during printing (recommended ON)."))}
+          ${mobChk("clear_timelapse", tr("Wyłącz ruchy Timelapse", "Disable Timelapse Moves"), tr("Usuwa zjazdy głowicy pod zdjęcia poklatkowe — mniej nitek i szybszy druk.", "Strips timelapse camera parking moves — cleaner walls & faster print."))}
         </div>
 
         <div class="grid2" style="gap:6px;margin-bottom:8px">
@@ -1203,23 +1333,19 @@
           </div>
         </div>
 
-        <div class="grid2" style="gap:6px;margin-bottom:10px">
-          <div>
-            <label class="mob-gs-field-lbl">${esc(tr("Stół po druku", "End Bed Mode"))}</label>
-            <select class="inp" onchange="mobGsWizSet('end_bed_mode', this.value, true)">
-              ${optHtml(["off", "warm_55", "warm_70"], cfg.end_bed_mode || "off")}
-            </select>
-          </div>
-          <div>
-            <label class="mob-gs-field-lbl">❄️ ${esc(tr("Cel chłodzenia stołu", "Bed Cooldown Target"))}</label>
-            <select class="inp" onchange="mobGsWizSet('wait_bed_cool_temp', this.value, true)">
-              ${["35", "39", "42", "45"].map((t) => `<option value="${t}" ${String(cfg.wait_bed_cool_temp || "39") === t ? "selected" : ""}>❄️ ~${t}°C</option>`).join("")}
-            </select>
-          </div>
-        </div>
+        <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('end_bed_mode', this.value, true)">
+          ${optHtml(["off", "warm_55", "warm_70"], cfg.end_bed_mode || "off", "end_bed_mode")}
+        </select>
+
+        <label class="mob-gs-field-lbl">❄️ ${esc(tr("Docelowa temperatura chłodzenia stołu", "Bed Cooldown Target Temp"))}</label>
+        <select class="inp" style="margin-bottom:8px" onchange="mobGsWizSet('wait_bed_cool_temp', this.value, true)">
+          ${optHtml(["35", "39", "42", "45"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}
+        </select>
+
         <div style="margin-bottom:10px">
-          <label class="mob-gs-field-lbl">⏱️ ${esc(tr("Czas nadmuchu stołu (s, 0=auto)", "Bed Cool Fan Sec (0=auto)"))}</label>
-          <input type="number" class="inp" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("Czas chłodz. (0=auto)", "Cool sec (0=auto)"))}" />
+          <label class="mob-gs-field-lbl">⏱️ ${esc(tr("Czas nadmuchu chłodzenia stołu w sek. (0 = auto)", "Bed Cooldown Fan Duration in sec (0 = auto)"))}</label>
+          <input type="number" class="inp" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("0 = automatycznie", "0 = automatic"))}" />
         </div>
 
         <div class="row" style="gap:6px;flex-wrap:wrap">
@@ -1487,9 +1613,9 @@
         .map(
           (p) => `<div style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
             <div style="font-size:0.8rem;font-weight:700;word-break:break-word">${esc(p.name)}</div>
-            ${p.summary ? `<div class="muted" style="font-size:0.71rem;margin-top:2px">${esc(p.summary)}</div>` : ""}
+            ${p.summary ? `<div class="muted" style="font-size:0.71rem;margin-top:2px">${esc(trProfileMeta(p.summary))}</div>` : ""}
             <div class="row" style="gap:5px;margin-top:6px;flex-wrap:wrap">
-              ${p.sync_status ? `<span class="badge" style="font-size:0.65rem">${esc(p.sync_status)}</span>` : ""}
+              ${p.sync_status ? `<span class="badge" style="font-size:0.65rem">${esc(trProfileMeta(p.sync_status))}</span>` : ""}
               <div style="margin-left:auto;display:flex;gap:4px">
                 ${
                   ms.mgrTab === "machine"

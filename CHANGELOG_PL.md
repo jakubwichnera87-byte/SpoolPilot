@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.51] - 2026-12-03
+
+### Dodano i Ulepszono
+- **Pełne tłumaczenie G-code Studio na angielski oraz czytelne nazwy i opisy opcji Kreatora (`backend/gcode_studio/i18n_en.py`, `backend/gcode_studio/router.py`, `scripts/export_gcode_studio_offline.py`, `frontend/gcode_studio.js`, `frontend/styles.css`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8351_gcode_studio_en_i18n_and_clear_options.py`):**
+  - Dodano kompletne tłumaczenia na język angielski dla całego katalogu G-code Studio: wszystkich **86 presetów**, **120 profili dysz**, **24 dostrojonych filamentów**, **12 melodii M1006**, odznak, szablonów Kreatora oraz statusów Menedżera Profili (online z API i offline w paczce Android — zero polskich wstawek w trybie EN).
+  - Zastąpiono niejasne wartości list wyboru Kreatora (`checkbox`, `skip`, `force`, `factory`, `short`, `none`, `off`, `warm_55`, `warm_70`, `-0.04`..`+0.04`, `100%`..`166%`) czytelnymi etykietami po polsku i angielsku oraz dodano przejrzyste 1-linijkowe opisy działania pod każdym przełącznikiem Kreatora Stałego G-code na **PC** i **Androidzie**.
+
 ## [8.3.50] - 2026-12-03
 
 ### Dodano i Ulepszono
