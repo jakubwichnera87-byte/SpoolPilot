@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.41] - 2026-12-02
+
+### Added
+- **Studio Guides Mega-Expansion (32 → 52 Bilingual Categories · 420+ Practical Tips · 4 Offline 3D Calculators on PC & Android)** (`frontend/studio_guides_extra.js`, `frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `frontend/i18n.js`, `android/assets/www/index.html`):
+  - Added **20 new deep-dive categories (140+ tips)**: Multi-Material AMS (`PLA+PETG`, PVA/BVOH, HIPS), Tabletop Miniatures (`0.2 mm` FDM), Overhangs & Bridges, Print-in-Place & Flexi, Spiral Vase & Fuzzy Skin recipes, TPU & Flexibles (`85A–68D`), CF/GF & Engineering Polymers (`PA6-CF`, annealing), Post-Processing & Painting, CAD/DFM Design Rules, Watertight & Food-Safe, Gridfinity & Multiboard, Cosplay & Large Parts, Layer Pauses / Magnets / G-Code, Maintenance Schedule (`50h–1000h`), Noise & VFA Ringing, VOC/UFP Safety & Acid-Free Filtration, Klipper & Multi-Vendor, 3D Pricing & Micro-Farm, `.3MF`/`.STEP` Project Workflow, and Quick Decision Matrix.
+  - Added **8 Topic Group Tabs** (`All`, `⭐ Saved`, `Slicer & Settings`, `Materials & Filaments`, `AMS, Minis & Creative`, `CAD, Mechanics & Pro`, `Hardware, Plates & Farm`, `Calibration & Fixes`), **Guide Bookmarking (`⭐`)**, **1-Click Copy/Share (`📋`/`📤`)**, live result counters, and **4 Built-in Offline 3D Calculators** (Flow Ratio, Volumetric Speed `mm³/s`, Nozzle → Layer Height Advisor, Metric `M2–M6` Bolt & Heat-Set Insert lookup) on both PC and Android.
+
 ## [8.3.40] - 2026-12-02
 
 ### Added

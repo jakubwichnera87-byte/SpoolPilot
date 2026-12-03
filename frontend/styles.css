@@ -4490,6 +4490,136 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
+.cs-group-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cs-group-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cs-group-tab:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.cs-group-tab.active {
+  border-color: rgba(74, 222, 128, 0.7);
+  background: rgba(0, 174, 66, 0.18);
+  color: #dcfce7;
+}
+
+.cs-card-hdr {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.cs-card-hdr h3 {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin: 0;
+  flex: 1;
+}
+
+.cs-card-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cs-icon-btn {
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.cs-icon-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.cs-icon-btn.saved {
+  border-color: rgba(250, 204, 21, 0.6);
+  background: rgba(250, 204, 21, 0.14);
+  color: #fde68a;
+}
+
+.cs-calc-drawer {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.cs-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.cs-calc-box {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cs-calc-box h4 {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #e2e8f0;
+}
+
+.cs-calc-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cs-calc-row label {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cs-calc-res {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 174, 66, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #bbf7d0;
+}
+
 
 
 

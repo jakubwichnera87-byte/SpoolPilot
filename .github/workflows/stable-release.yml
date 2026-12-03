@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v8.3.40)"
+        description: "Release tag (e.g. v8.3.41)"
         required: true
         type: string
 
@@ -71,6 +71,7 @@ jobs:
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
+          node --check frontend/studio_guides_extra.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js

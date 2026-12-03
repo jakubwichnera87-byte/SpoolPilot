@@ -8068,47 +8068,259 @@ function getStudioCheatSheetsData(pl) {
         ? "Zanim odkręcisz cokolwiek przy elektronice głowicy (wtyczki termistora/wentylatora), ZAWSZE wyłącz zasilacz z tyłu drukarki!"
         : "Before unplugging any toolhead thermistor or fan cable, ALWAYS flip the rear power switch OFF first!",
     },
+    ...(typeof window.getExtraStudioCheatSheetsData === "function" ? window.getExtraStudioCheatSheetsData(pl) : []),
   ];
 }
+
+function _getSavedStudioGuideIds() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("sp_saved_studio_guides") || "[]");
+    return new Set(Array.isArray(raw) ? raw.map(String) : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+window.toggleSaveStudioGuide = (id) => {
+  const saved = _getSavedStudioGuideIds();
+  const key = String(id || "");
+  if (!key) return;
+  if (saved.has(key)) saved.delete(key);
+  else saved.add(key);
+  try {
+    localStorage.setItem("sp_saved_studio_guides", JSON.stringify([...saved]));
+  } catch (_) {}
+  renderStudioCheatSheets();
+};
+
+window.copyStudioGuideCard = async (id) => {
+  const pl = isPlLang();
+  const s = getStudioCheatSheetsData(pl).find((x) => x.id === id);
+  if (!s) return;
+  const lines = [
+    s.title,
+    ...s.rows.map((r) => `• ${r[0]}: ${r[1]} — ${r[2]}`),
+    ...(s.tip ? [`💡 ${s.tip}`] : []),
+    ...(s.warn ? [`⚠️ ${s.warn}`] : []),
+  ];
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    toast(pl ? "📋 Skopiowano poradnik do schowka!" : "📋 Guide copied to clipboard!");
+  } catch (_) {
+    prompt(pl ? "Skopiuj poradnik:" : "Copy guide:", lines.join("\n"));
+  }
+};
+
+window.setStudioCsGroup = (grpId) => {
+  state._studioCsGroup = grpId || "all";
+  state._studioCsCat = "all";
+  renderStudioCheatSheets();
+};
 
 window.setStudioCsCat = (catId) => {
   state._studioCsCat = catId || "all";
   renderStudioCheatSheets();
 };
 
+window.toggleStudioGuideCalcs = (forceOpen) => {
+  const box = $("#studio-cs-calcs");
+  if (!box) return;
+  const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
+  box.classList.toggle("hidden", !open);
+  if (open) renderStudioGuideCalcs();
+};
+
+window.renderStudioGuideCalcs = () => {
+  const box = $("#studio-cs-calcs");
+  if (!box) return;
+  const pl = isPlLang();
+  const bolts = window.STUDIO_BOLT_TABLE || {};
+  const boltKeys = Object.keys(bolts);
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+      <strong style="font-size:0.86rem">🧮 ${pl ? "Szybkie Kalkulatory 3D (Bambu Studio / OrcaSlicer)" : "Quick 3D Slicer & Hardware Calculators"}</strong>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="toggleStudioGuideCalcs(false)">✕</button>
+    </div>
+    <div class="cs-calc-grid">
+      <div class="cs-calc-box">
+        <h4>🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration"}</h4>
+        <div class="cs-calc-row">
+          <label>${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old" type="number" step="0.01" value="0.98" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Wzór (mm)" : "Target (mm)"}<input id="cs-flow-exp" type="number" step="0.01" value="0.84" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Zmierz. (mm)" : "Meas. (mm)"}<input id="cs-flow-meas" type="number" step="0.01" value="0.86" class="input" oninput="updateStudioGuideCalcs()" /></label>
+        </div>
+        <div id="cs-flow-res" class="cs-calc-res">—</div>
+      </div>
+      <div class="cs-calc-box">
+        <h4>⚡ ${pl ? "Max Volumetric Speed (mm³/s)" : "Volumetric Flow Speed (mm³/s)"}</h4>
+        <div class="cs-calc-row">
+          <label>${pl ? "Szer. (mm)" : "Width (mm)"}<input id="cs-vol-w" type="number" step="0.02" value="0.42" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Warstwa" : "Layer"}<input id="cs-vol-h" type="number" step="0.02" value="0.20" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Pręd. mm/s" : "Speed mm/s"}<input id="cs-vol-s" type="number" step="10" value="200" class="input" oninput="updateStudioGuideCalcs()" /></label>
+        </div>
+        <div id="cs-vol-res" class="cs-calc-res">—</div>
+      </div>
+      <div class="cs-calc-box">
+        <h4>🔩 ${pl ? "Dobór warstwy pod dyszę" : "Nozzle & Layer Height Advisor"}</h4>
+        <select id="cs-noz-sel" class="input" onchange="updateStudioGuideCalcs()">
+          <option value="0.2">0.2 mm (${pl ? "Figurki / Mikrotekst" : "Miniatures / Micro text"})</option>
+          <option value="0.4" selected>0.4 mm (${pl ? "Uniwersalna" : "All-round standard"})</option>
+          <option value="0.6">0.6 mm (${pl ? "Szybki druk / CF / Gridfinity" : "Fast draft / CF / Gridfinity"})</option>
+          <option value="0.8">0.8 mm (${pl ? "Wazy / Gigantyczne formy" : "Vases / Heavy molds"})</option>
+        </select>
+        <div id="cs-noz-res" class="cs-calc-res">—</div>
+      </div>
+      <div class="cs-calc-box">
+        <h4>📏 ${pl ? "Otwory pod śruby i inserty M2–M6" : "Metric Bolt & Heat-Set Insert Holes"}</h4>
+        <select id="cs-bolt-sel" class="input" onchange="updateStudioGuideCalcs()">
+          ${boltKeys.map((k) => `<option value="${esc(k)}"${k === "M3" ? " selected" : ""}>${esc(k)}</option>`).join("")}
+        </select>
+        <div id="cs-bolt-res" class="cs-calc-res">—</div>
+      </div>
+    </div>`;
+  updateStudioGuideCalcs();
+};
+
+window.updateStudioGuideCalcs = () => {
+  const pl = isPlLang();
+  const fOld = Number($("#cs-flow-old")?.value) || 0.98;
+  const fExp = Number($("#cs-flow-exp")?.value) || 0.84;
+  const fMeas = Math.max(0.05, Number($("#cs-flow-meas")?.value) || 0.84);
+  const fNew = Math.max(0.6, Math.min(1.4, (fOld * fExp) / fMeas));
+  if ($("#cs-flow-res")) {
+    $("#cs-flow-res").textContent = pl
+      ? `Nowy Flow Ratio: ${fNew.toFixed(3)} (${((fNew / fOld - 1) * 100).toFixed(1)}%)`
+      : `New Flow Ratio: ${fNew.toFixed(3)} (${((fNew / fOld - 1) * 100).toFixed(1)}%)`;
+  }
+
+  const vw = Number($("#cs-vol-w")?.value) || 0.42;
+  const vh = Number($("#cs-vol-h")?.value) || 0.2;
+  const vs = Number($("#cs-vol-s")?.value) || 200;
+  const vol = vw * vh * vs;
+  const volNote =
+    vol <= 3.5
+      ? pl ? "✅ OK nawet dla TPU" : "✅ Safe even for TPU"
+      : vol <= 14
+      ? pl ? "✅ OK dla PLA i PETG" : "✅ Safe for PLA & PETG"
+      : vol <= 21
+      ? pl ? "⚡ OK dla PLA Basic / PETG HF" : "⚡ OK for PLA Basic / PETG HF"
+      : pl ? "⚠️ Powyżej limitu standardowej dyszy Bambu (~21)!" : "⚠️ Exceeds standard Bambu hotend (~21)!";
+  if ($("#cs-vol-res")) {
+    $("#cs-vol-res").textContent = `${vol.toFixed(1)} mm³/s — ${volNote}`;
+  }
+
+  const noz = Number($("#cs-noz-sel")?.value) || 0.4;
+  const minL = (noz * 0.2).toFixed(2);
+  const optL = (noz * 0.5).toFixed(2);
+  const maxL = (noz * 0.75).toFixed(2);
+  const lineW = (noz * 1.05).toFixed(2);
+  if ($("#cs-noz-res")) {
+    $("#cs-noz-res").textContent = pl
+      ? `Warstwa: ${minL}–${maxL} mm (opt. ${optL}) • Ściana: ${lineW} mm`
+      : `Layer: ${minL}–${maxL} mm (opt ${optL}) • Width: ${lineW} mm`;
+  }
+
+  const bKey = $("#cs-bolt-sel")?.value || "M3";
+  const b = (window.STUDIO_BOLT_TABLE || {})[bKey];
+  if ($("#cs-bolt-res") && b) {
+    $("#cs-bolt-res").textContent = pl
+      ? `Luz: ${b.clear} • Gwint: ${b.tap} • Insert: ${b.insert} • Nakrętka: ${b.nut}`
+      : `Clear: ${b.clear} • Tap: ${b.tap} • Insert: ${b.insert} • Hex nut: ${b.nut}`;
+  }
+};
+
 window.renderStudioCheatSheets = () => {
+  const groupsEl = $("#studio-cs-groups");
   const pillsEl = $("#studio-cs-pills");
+  const metaEl = $("#studio-cs-meta");
   const bodyEl = $("#studio-cs-body");
   if (!pillsEl || !bodyEl) return;
   const pl = isPlLang();
   const sheets = getStudioCheatSheetsData(pl);
+  const savedSet = _getSavedStudioGuideIds();
+  const activeGroup = state._studioCsGroup || "all";
   const activeCat = state._studioCsCat || "all";
   const q = String($("#studio-cs-search")?.value || "").trim().toLowerCase();
 
+  const calcBtn = $("#btn-studio-cs-calcs");
+  if (calcBtn) calcBtn.textContent = pl ? "🧮 Kalkulatory 3D" : "🧮 3D Calculators";
+
+  const groups = Array.isArray(window.STUDIO_GUIDE_GROUPS) ? window.STUDIO_GUIDE_GROUPS : [];
+  if (groupsEl && groups.length) {
+    groupsEl.innerHTML = groups
+      .map((g) => {
+        const cnt =
+          g.id === "all"
+            ? sheets.length
+            : g.id === "saved"
+            ? sheets.filter((s) => savedSet.has(s.id)).length
+            : sheets.filter((s) => (g.ids || []).includes(s.id)).length;
+        return `<button type="button" class="cs-group-tab${activeGroup === g.id ? " active" : ""}" onclick="setStudioCsGroup('${g.id}')">${g.icon} ${esc(pl ? g.pl : g.en)} <span class="cat-pill-cnt">(${cnt})</span></button>`;
+      })
+      .join("");
+  }
+
+  const activeGroupObj = groups.find((g) => g.id === activeGroup);
+  const inGroup =
+    activeGroup === "all"
+      ? sheets
+      : activeGroup === "saved"
+      ? sheets.filter((s) => savedSet.has(s.id))
+      : activeGroupObj?.ids
+      ? sheets.filter((s) => activeGroupObj.ids.includes(s.id))
+      : sheets;
+
+  const pillPool = q ? sheets : inGroup;
   pillsEl.innerHTML = [
-    `<button type="button" class="cs-pill${activeCat === "all" ? " active" : ""}" onclick="setStudioCsCat('all')">${pl ? "Wszystkie" : "All"} (${sheets.length})</button>`,
-    ...sheets.map((s) => `<button type="button" class="cs-pill${activeCat === s.id ? " active" : ""}" onclick="setStudioCsCat('${s.id}')">${esc(s.cat)}</button>`),
+    `<button type="button" class="cs-pill${activeCat === "all" ? " active" : ""}" onclick="setStudioCsCat('all')">${pl ? "Wszystkie w grupie" : "All in group"} (${pillPool.length})</button>`,
+    ...pillPool.map((s) => `<button type="button" class="cs-pill${activeCat === s.id ? " active" : ""}" onclick="setStudioCsCat('${s.id}')">${esc(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</button>`),
   ].join("");
 
-  const filtered = sheets
+  const searchBase = q ? sheets : inGroup;
+  const filtered = searchBase
     .filter((s) => activeCat === "all" || s.id === activeCat)
     .map((s) => {
       if (!q) return s;
-      const hitSheet = `${s.title} ${s.tip || ""} ${s.warn || ""}`.toLowerCase().includes(q);
+      const hitSheet = `${s.title} ${s.cat || ""} ${s.tip || ""} ${s.warn || ""}`.toLowerCase().includes(q);
       const matchedRows = s.rows.filter((r) => r.join(" ").toLowerCase().includes(q));
       if (!hitSheet && !matchedRows.length) return null;
       return { ...s, rows: matchedRows.length ? matchedRows : s.rows };
     })
     .filter(Boolean);
 
+  const shownTips = filtered.reduce((acc, s) => acc + s.rows.length, 0);
+  const totalTips = sheets.reduce((acc, s) => acc + s.rows.length, 0);
+  if (metaEl) {
+    metaEl.textContent = pl
+      ? `Wyświetlono ${filtered.length} z ${sheets.length} poradników (${shownTips} z ${totalTips} wskazówek)${q ? ` dla „${q}”` : ""}`
+      : `Showing ${filtered.length} of ${sheets.length} guides (${shownTips} of ${totalTips} tips)${q ? ` for "${q}"` : ""}`;
+  }
+
   if (!filtered.length) {
-    bodyEl.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:10px">${pl ? "Brak pasujących pozycji w ściągawkach." : "No matching entries in cheat sheets."}</div>`;
+    bodyEl.innerHTML = `<div class="muted-line" style="grid-column:1/-1;padding:10px">${
+      activeGroup === "saved" && !q
+        ? pl
+          ? "Brak zapisanych poradników — kliknij ⭐ na dowolnej karcie, aby ją przypiąć."
+          : "No saved guides yet — click ⭐ on any guide card to pin it here."
+        : pl
+        ? "Brak pasujących pozycji w poradnikach."
+        : "No matching entries in Studio Guides."
+    }</div>`;
     return;
   }
 
-  bodyEl.innerHTML = filtered.map((s) => `
+  bodyEl.innerHTML = filtered
+    .map((s) => {
+      const isSaved = savedSet.has(s.id);
+      return `
     <div class="cs-card">
-      <h3>${esc(s.title)}</h3>
+      <div class="cs-card-hdr">
+        <h3>${esc(s.title)}</h3>
+        <div class="cs-card-actions">
+          <button type="button" class="cs-icon-btn${isSaved ? " saved" : ""}" onclick="toggleSaveStudioGuide('${s.id}')" title="${pl ? "Zapisz / przypnij poradnik" : "Bookmark guide"}">${isSaved ? "★" : "☆"}</button>
+          <button type="button" class="cs-icon-btn" onclick="copyStudioGuideCard('${s.id}')" title="${pl ? "Kopiuj cały poradnik" : "Copy guide"}">📋</button>
+        </div>
+      </div>
       <div class="cs-table-wrap">
         <table class="cs-table">
           <thead><tr>${s.headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
@@ -8119,8 +8331,9 @@ window.renderStudioCheatSheets = () => {
       </div>
       ${s.tip ? `<div class="cs-tip">💡 ${esc(s.tip)}</div>` : ""}
       ${s.warn ? `<div class="cs-warn">⚠️ ${esc(s.warn)}</div>` : ""}
-    </div>
-  `).join("");
+    </div>`;
+    })
+    .join("");
 };
 
 async function loadBambuStudioTab() {
@@ -12177,7 +12390,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.40";
+    const curVer = info?.current_version || "8.3.41";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

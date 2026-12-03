@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.40 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.41 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.40</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.41</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -915,12 +915,18 @@
           <div class="card" id="studio-cheatsheets-card">
             <div class="card-header">
               <div>
-                <h2 data-i18n="studio.cs_title">📘 Bambu 3D Tips &amp; Settings Guides (Bambu Studio / OrcaSlicer — 32 Categories)</h2>
-                <div class="muted-line" data-i18n="studio.cs_sub">32 categories (280+ practical tips): settings recipes, build plates, AMS painting, modifiers/booleans, threads/bearings, HueForge/lithophanes, glass-clear PETG, cooling/chambers, drying/storage, Orca vs Bambu, batch production, HMS codes, nozzles, filaments &amp; pro workflow</div>
+                <h2 data-i18n="studio.cs_title">📘 Bambu 3D Tips &amp; Settings Guides (Bambu Studio / OrcaSlicer — 52 Categories)</h2>
+                <div class="muted-line" data-i18n="studio.cs_sub">52 categories (420+ practical tips): slicer settings, PLA Matte/TPU/CF-GF materials, multi-material AMS, RPG miniatures, overhangs, Print-in-Place, Vase/Fuzzy Skin, CAD/DFM, Gridfinity, cosplay, G-code pauses, maintenance, acoustics, safety, Klipper, pricing &amp; 3D calculators</div>
               </div>
-              <input type="search" id="studio-cs-search" class="input select-sm" style="min-width:210px" data-i18n-placeholder="studio.cs_search_ph" placeholder="Search tip, e.g. Gyroid, Purge, Scarf, PEI, 0.42..." oninput="renderStudioCheatSheets()" />
+              <div class="btn-row" style="gap:6px">
+                <input type="search" id="studio-cs-search" class="input select-sm" style="min-width:220px" data-i18n-placeholder="studio.cs_search_ph" placeholder="Search tip, e.g. Gyroid, Matte, TPU, M3, Pause..." oninput="renderStudioCheatSheets()" />
+                <button type="button" id="btn-studio-cs-calcs" class="btn btn-secondary btn-sm" onclick="toggleStudioGuideCalcs()">🧮 Calculators</button>
+              </div>
             </div>
+            <div id="studio-cs-calcs" class="cs-calc-drawer hidden"></div>
+            <div id="studio-cs-groups" class="cs-group-bar"></div>
             <div id="studio-cs-pills" class="cs-pills"></div>
+            <div id="studio-cs-meta" class="muted-line" style="margin:-8px 0 10px;font-size:0.76rem"></div>
             <div id="studio-cs-body" class="cs-grid"></div>
           </div>
         </div>
@@ -1307,7 +1313,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.40 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.41 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2348,6 +2354,7 @@
 
   <div id="toast-container" class="toast-container"></div>
   <script src="/static/i18n.js"></script>
+  <script src="/static/studio_guides_extra.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

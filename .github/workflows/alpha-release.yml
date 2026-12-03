@@ -53,6 +53,7 @@ jobs:
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
+          node --check frontend/studio_guides_extra.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
@@ -131,7 +132,7 @@ jobs:
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
           $builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           $meta = @{
-            version = "8.3.40"
+            version = "8.3.41"
             channel = "alpha"
             commit_sha = $shortSha
             built_at = $builtAt
@@ -150,7 +151,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             $iscc = (Get-Command iscc -ErrorAction Stop).Source
           }
-          & $iscc "/DOutputBaseFilename=SpoolPilot_Setup_alpha" "/DAppVersion=8.3.40-alpha" "installer.iss"
+          & $iscc "/DOutputBaseFilename=SpoolPilot_Setup_alpha" "/DAppVersion=8.3.41-alpha" "installer.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify SpoolPilot_Setup_alpha.exe (> 10 MB)

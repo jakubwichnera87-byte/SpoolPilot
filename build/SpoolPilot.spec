@@ -43,6 +43,7 @@ a = Analysis(
         'PIL.ImageOps',
         'PIL.ImageStat',
         'backend.burn_rate',
+        'backend.filament_catalog',
         'backend.rpg_catalog',
         'backend.categories_catalog',
         'backend.printer_presets',
