@@ -1099,7 +1099,7 @@
 
     const isA1Full = /a1\b/i.test(String(c.base_printer || "")) && !/mini/i.test(String(c.base_printer || ""));
     const maxZ = isA1Full ? 256 : 180;
-    const safeCeil = maxZ - 25;
+    const safeCeil = maxZ - 5;
     const parkX = isA1Full ? -48 : -13;
     const coolMode = String(c.wait_bed_cool_temp || "39");
     const defaultSecMap = { "90s": 90, "45": 165, "42": 220, "39": 300, "35": 420 };
@@ -1112,7 +1112,7 @@
       `; ===== SpoolPilot Offline End Preview (${isA1Full ? "A1 256mm" : "A1 mini 180mm"}) =====`,
       `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.5mm + <150C snap)" : "OFF"}`,
       `; AMS Unload: ${c.ams_unload_end !== false ? "ON" : "OFF"} | End Bed: ${anyCool ? "off (overridden by cooling)" : (c.end_bed_mode || "off")}`,
-      `; Active Cooling: ${c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +20mm, guard <=${safeCeil}mm)` : "OFF"} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
+      `; Active Cooling: ${c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +10mm, guard <=${safeCeil}mm)` : "OFF"} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
       `; Auto-Eject: ${c.auto_eject ? "ON (height/by-object guarded)" : "OFF"}`,
       "",
     ];
@@ -1127,8 +1127,8 @@
     if (coolSec > 0) {
       endLines.push(
         `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
-        `G90\nG1 Z{min(max_layer_z + 25.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+25mm)`,
-        `G1 Z{min(max_layer_z + 20.0, ${maxZ}.0)} F1200 ; Hover +20mm (2cm) above print`,
+        `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+15mm)`,
+        `G1 Z{min(max_layer_z + 10.0, ${maxZ}.0)} F1200 ; Hover +10mm (1cm) strong airflow`,
         `M106 P1 S255 ; 5-point sweep fan 100% (${coolSec}s, zero M190 R)\nG4 S${coolSec}\nM106 P1 S0`,
         `G1 Z{min(max_layer_z + 80.0, ${maxZ}.0)} F1200 ; Lift Z FIRST before parking\nG1 X${parkX} Y180 F6000`,
         `{else}`,
@@ -1322,7 +1322,7 @@
           ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
           ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -4.5 mm przed cięciem i strzepuje nitkę na chłodnej dyszy (<150°C).", "Retracts -4.5 mm before cut & snaps tip cool (<150°C) to stop oozing."))}
           ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
-          ${mobChk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +20 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz poniżej.", "Lifts +20 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode below."))}
+          ${mobChk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +10 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz poniżej.", "Lifts +10 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode below."))}
           ${mobChk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
           ${mobChk("auto_eject", tr("Auto-Eject (zsuwanie wydruku)", "Auto-Eject (Experimental)"), tr("Po 7 min chłodzenia zsuwa niski wydruk głowicą — tylko do druku seryjnego PLA!", "After 7 min cooldown pushes short print off bed — batch PLA runs only!"))}
           ${mobChk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk, gdy wykryje zablokowaną lub splątaną szpulę filamentu.", "Pauses print automatically if a tangled or jammed spool is detected."))}
