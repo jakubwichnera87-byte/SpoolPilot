@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.50] - 2026-12-03
+
+### Dodano i Ulepszono
+- **W 100% klikalne menu G-code & Profile Studio na Androidzie bez połączenia z PC (`android/assets/www/gcode_studio_mobile.js`, `tests/test_v8350_android_offline_clickable_gcode_studio.py`):**
+  - Odblokowano pełną interakcję offline w zakładkach **Presety** (aktywny pasek wyboru i pola parametrów), **Kreator Stałego G-code** (pełen zestaw list wyboru, melodie z odsłuchem Web Audio `▶`, natychmiastowy podgląd `Start/End/Layer/Timelapse`, ręczna edycja G-code i zapis szkicu w telefonie) oraz **Menedżer Profili i Wieża Temperatur** (lokalna kopia profili z PC + wyraźnie oznaczone profile podglądu offline, **Edytor Parametrów w miejscu**, nowa zakładka **`{ } Raw JSON`** oraz pola `Krok °C` i `Wysokość sekcji` Wieży Temperatur), dzięki czemu wszystkie opcje można swobodnie przeklikać także poza domem bez PC.
+
 ## [8.3.49] - 2026-12-03
 
 ### Naprawiono i Utwardzono

@@ -4,6 +4,12 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.50] - 2026-12-03
+
+### Added & Improved
+- **100% Clickable Offline Android G-code & Profile Studio (`android/assets/www/gcode_studio_mobile.js`, `tests/test_v8350_android_offline_clickable_gcode_studio.py`):**
+  - Unlocked full offline browsing & interaction across **Presets** (active selection bar & parameter inputs), **Permanent G-code Wizard** (all printer/plate/flush/ABL/flow/prime/Z-offset/melody/cooldown controls, offline Web Audio melody preview, client-side `Start/End/Layer/Timelapse` G-code preview, manual G-code editing, and automatic phone draft persistence), and **Profile Manager & Temp Tower** (cached real PC profiles + clearly-badged interactive offline preview profiles, full **In-Place Parameter Editor**, new **`{ } Raw JSON`** editor tab, and Temp Tower step/height fields) so every menu can be explored freely even away from home with no PC connection.
+
 ## [8.3.49] - 2026-12-03
 
 ### Fixed & Hardened
