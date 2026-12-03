@@ -881,6 +881,7 @@ async def test_exhaustive_openapi_get_routes_and_crud_lifecycles(tmp_path: Path,
         "/api/library/{item_id}/download",
         "/api/updater/check",
         "/api/updater/downloads/{filename}",
+        "/api/gcode-studio/download/{token}",
         "/download/apk",
         "/download/setup",
     }
@@ -889,7 +890,7 @@ async def test_exhaustive_openapi_get_routes_and_crud_lifecycles(tmp_path: Path,
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8090") as client:
         schema = (await client.get("/openapi.json")).json()
         assert schema["info"]["title"] == "SpoolPilot"
-        assert schema["info"]["version"] == "8.3.46"
+        assert schema["info"]["version"] == "8.3.47"
 
         checked_routes: list[str] = []
         for path, methods in schema["paths"].items():

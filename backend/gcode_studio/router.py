@@ -1,0 +1,832 @@
+"""FastAPI router exposing Bambu G-code & Profile Studio inside SpoolPilot (PC + Android)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..db import get_data_dir, get_db
+from . import engine as eng
+from . import melodies as mel
+from . import wizard_engine as wiz
+
+router = APIRouter(prefix="/api/gcode-studio", tags=["gcode-studio"])
+
+# Ephemeral download registry: token -> (Path, download_filename, created_monotonic)
+_DOWNLOAD_STORE: dict[str, tuple[Path, str, float]] = {}
+_DOWNLOAD_TTL_SEC = 1800.0
+_MAX_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB safety cap
+
+
+def _out_dir() -> Path:
+    d = get_data_dir() / "temp" / "gcode_studio_out"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _prune_downloads() -> None:
+    now = time.monotonic()
+    stale = [tok for tok, (_, _, ts) in _DOWNLOAD_STORE.items() if (now - ts) > _DOWNLOAD_TTL_SEC]
+    for tok in stale:
+        p, _, _ = _DOWNLOAD_STORE.pop(tok, (None, "", 0.0))
+        if p and p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+def _register_download(path: Path, filename: str) -> str:
+    _prune_downloads()
+    tok = secrets.token_urlsafe(16)
+    _DOWNLOAD_STORE[tok] = (path, filename, time.monotonic())
+    return tok
+
+
+def _safe_filename(name: str, fallback: str = "output.3mf") -> str:
+    base = Path(str(name or fallback)).name
+    clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .")
+    return clean or fallback
+
+
+def _bambu_user_root() -> Path:
+    appdata = os.environ.get("APPDATA", "")
+    return (Path(appdata) / "BambuStudio" / "user").resolve()
+
+
+def _validate_user_profile_path(raw_path: str) -> Path:
+    if not raw_path or not str(raw_path).strip():
+        raise HTTPException(status_code=400, detail="Profile path is required.")
+    p = Path(raw_path).resolve()
+    root = _bambu_user_root()
+    try:
+        p.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Profile path must reside inside BambuStudio user directory.") from exc
+    if p.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Only .json profile files are allowed.")
+    return p
+
+
+async def _resolve_library_file(library_model_id: int) -> tuple[Path, str]:
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            "SELECT id, title, file_path, filename, file_ext FROM model_library WHERE id = ?",
+            (int(library_model_id),),
+        )
+        row = await cur.fetchone()
+    finally:
+        await conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Library model not found.")
+    p = Path(str(row["file_path"] or ""))
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="Model file is missing on disk.")
+    ext = p.suffix.lower()
+    if ext not in (".3mf", ".gcode"):
+        raise HTTPException(status_code=400, detail="Only .3mf and .gcode files are supported by G-code Studio.")
+    return p, str(row["filename"] or p.name)
+
+
+async def _save_upload_temp(upload: UploadFile, allowed_exts: tuple[str, ...]) -> tuple[Path, str]:
+    orig_name = _safe_filename(upload.filename or "upload.3mf")
+    ext = Path(orig_name).suffix.lower()
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail=f"Unsupported file type '{ext}'. Allowed: {', '.join(allowed_exts)}")
+    data = await upload.read(_MAX_UPLOAD_BYTES + 1)
+    if len(data) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 120 MB limit.")
+    tmp_path = _out_dir() / f"in_{secrets.token_hex(8)}{ext}"
+    tmp_path.write_bytes(data)
+    return tmp_path, orig_name
+
+
+def _serialize_wizard_config(cfg: wiz.WizardConfig) -> dict[str, Any]:
+    return asdict(cfg)
+
+
+def _dict_to_wizard_config(data: dict[str, Any]) -> wiz.WizardConfig:
+    defaults = asdict(wiz.WizardConfig())
+    filtered: dict[str, Any] = {}
+    for k, default_v in defaults.items():
+        if k in data and data[k] is not None:
+            if isinstance(default_v, bool):
+                filtered[k] = bool(data[k])
+            elif isinstance(default_v, int):
+                try:
+                    filtered[k] = int(data[k])
+                except (TypeError, ValueError):
+                    filtered[k] = default_v
+            else:
+                filtered[k] = str(data[k])
+        else:
+            filtered[k] = default_v
+    return wiz.WizardConfig(**filtered)
+
+
+# ---------------------------------------------------------------------------
+# Catalog & Status
+# ---------------------------------------------------------------------------
+
+CATEGORIES_ORDER = [
+    "Wszystkie",
+    "Start & Przygotowanie",
+    "Wyłączanie funkcji",
+    "Szybkość & Sport",
+    "Jakość & Cisza",
+    "Filamenty (Tuned)",
+    "Koniec & Automatyzacja",
+    "⭐ Moje Zestawy",
+]
+
+FILAMENT_SUBGROUPS = ["Wszystkie", "PLA Basic", "PLA Matte", "PETG Basic", "PETG HF", "Inne"]
+
+
+@router.get("/catalog")
+async def get_gcode_studio_catalog() -> dict[str, Any]:
+    """Full catalog of presets, 120 nozzle process profiles, 24 tuned filaments, 12 melodies, wizard & Bambu status."""
+    presets_out = [
+        {
+            "id": p.id,
+            "name": p.name,
+            "category": p.category,
+            "icon": p.icon,
+            "short_desc": p.short_desc,
+            "details": p.details,
+            "badge": p.badge,
+            "supports_3mf": p.supports_3mf,
+            "supports_gcode": p.supports_gcode,
+            "requires_param": p.requires_param,
+            "default_param": p.default_param,
+            "watch_out": p.watch_out,
+            "sub_group": p.sub_group,
+            "melody_key": eng.MELODY_PRESET_MAP.get(p.id),
+            "is_filament_tuned": p.id in eng.FILAMENT_PRESET_SPECS,
+        }
+        for p in eng.PRESETS
+    ]
+
+    process_out = [
+        {
+            "id": pid,
+            "nozzle": str(spec.get("nozzle", "0.4")),
+            "height": str(spec.get("height", "")),
+            "bambu_name": str(spec.get("bambu_name", pid)),
+            "parent_name": str(spec.get("parent_name", "")),
+            "desc": str(spec.get("desc", "")),
+            "watch_out": str(spec.get("watch_out", "")),
+            "process_ov": spec.get("process_ov", {}),
+        }
+        for pid, spec in eng.PROCESS_PRESET_SPECS.items()
+    ]
+
+    filaments_out = []
+    for fid, spec in eng.FILAMENT_PRESET_SPECS.items():
+        pr = eng.PRESET_BY_ID.get(fid)
+        filaments_out.append(
+            {
+                "id": fid,
+                "bambu_name": str(spec.get("bambu_name", fid)),
+                "parent_name": str(spec.get("parent_name", "")),
+                "name": pr.name if pr else fid,
+                "badge": pr.badge if pr else "",
+                "sub_group": pr.sub_group if pr else "",
+                "short_desc": pr.short_desc if pr else "",
+                "watch_out": pr.watch_out if pr else "",
+                "filament_ov": spec.get("filament_ov", {}),
+            }
+        )
+
+    melodies_out = [
+        {
+            "key": k,
+            "label": str(sp.get("label", k)),
+            "icon": str(sp.get("icon", "🎵")),
+            "desc": str(sp.get("desc", "")),
+            "watch_out": str(sp.get("watch_out", "")),
+            "notes": [list(n) for n in sp.get("notes", [])],
+            "gcode": mel.notes_to_m1006(sp.get("notes", []), volume_pct=100),
+        }
+        for k, sp in mel.MELODY_SPECS.items()
+    ]
+
+    def _sys_info() -> dict[str, Any]:
+        printers = wiz.list_available_printers()
+        bambu_installed = Path(eng.BAMBU_EXE).is_file()
+        bambu_running = eng.is_bambu_studio_running()
+        cloud_sync = eng.get_bambu_cloud_sync_enabled()
+        open_proj = eng.detect_bambu_studio_project()
+        combos = eng.load_custom_combos()
+        return {
+            "available_printers": printers,
+            "bambu_studio_installed": bambu_installed,
+            "bambu_studio_running": bambu_running,
+            "bambu_cloud_sync_enabled": cloud_sync,
+            "open_project_path": open_proj,
+            "combos": combos,
+        }
+
+    sys_info = await asyncio.to_thread(_sys_info)
+
+    # Also return compatible .3mf / .gcode files from SpoolPilot's 3D library
+    lib_files: list[dict[str, Any]] = []
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            """
+            SELECT id, title, filename, file_ext, size_bytes
+            FROM model_library
+            WHERE LOWER(file_ext) IN ('.3mf', '3mf', '.gcode', 'gcode')
+            ORDER BY id DESC LIMIT 120
+            """
+        )
+        lib_files = [dict(r) for r in await cur.fetchall()]
+    except Exception:
+        lib_files = []
+    finally:
+        await conn.close()
+
+    return {
+        "ok": True,
+        "categories": CATEGORIES_ORDER,
+        "filament_subgroups": FILAMENT_SUBGROUPS,
+        "presets": presets_out,
+        "process_profiles": process_out,
+        "filament_profiles": filaments_out,
+        "melodies": melodies_out,
+        "wizard_melody_options": wiz.WIZARD_MELODY_OPTIONS,
+        "wizard_templates": {k: _serialize_wizard_config(v) for k, v in wiz.WIZARD_TEMPLATES.items()},
+        "wizard_default": _serialize_wizard_config(wiz.WizardConfig()),
+        "library_files": lib_files,
+        **sys_info,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Custom Combos (Moje Zestawy)
+# ---------------------------------------------------------------------------
+
+class ComboSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    preset_ids: list[str] = Field(..., min_length=1, max_length=60)
+
+
+@router.post("/combos")
+async def save_combo(payload: ComboSaveRequest) -> dict[str, Any]:
+    clean_name = payload.name.strip()
+    valid_ids = [pid for pid in payload.preset_ids if pid in eng.PRESET_BY_ID]
+    if not valid_ids:
+        raise HTTPException(status_code=400, detail="No valid preset IDs selected.")
+
+    def _save() -> dict[str, list[str]]:
+        combos = eng.load_custom_combos()
+        combos[clean_name] = valid_ids
+        eng.save_custom_combos(combos)
+        return combos
+
+    combos = await asyncio.to_thread(_save)
+    return {"ok": True, "combos": combos}
+
+
+@router.delete("/combos/{combo_name:path}")
+async def delete_combo(combo_name: str) -> dict[str, Any]:
+    def _del() -> dict[str, list[str]]:
+        combos = eng.load_custom_combos()
+        combos.pop(combo_name, None)
+        eng.save_custom_combos(combos)
+        return combos
+
+    combos = await asyncio.to_thread(_del)
+    return {"ok": True, "combos": combos}
+
+
+# ---------------------------------------------------------------------------
+# Apply Presets to .3mf / .gcode
+# ---------------------------------------------------------------------------
+
+@router.post("/apply")
+async def apply_presets_endpoint(
+    preset_ids_json: str = Form(...),
+    params_json: str = Form("{}"),
+    library_model_id: int | None = Form(None),
+    open_in_studio: bool = Form(False),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    try:
+        preset_ids = json.loads(preset_ids_json)
+        params = json.loads(params_json or "{}")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON for preset_ids or params.") from exc
+    if not isinstance(preset_ids, list) or not preset_ids:
+        raise HTTPException(status_code=400, detail="Select at least one preset.")
+    if not isinstance(params, dict):
+        params = {}
+    str_params = {str(k): str(v) for k, v in params.items()}
+
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, orig_name = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide either a file upload or a library_model_id.")
+
+    ext = in_path.suffix.lower()
+    stem = Path(orig_name).stem
+    out_filename = _safe_filename(f"{stem}_modded{ext}", f"modded{ext}")
+    out_path = _out_dir() / f"out_{secrets.token_hex(8)}_{out_filename}"
+
+    try:
+        if ext == ".3mf":
+            changes = await asyncio.to_thread(
+                eng.apply_presets_to_3mf, str(in_path), str(out_path), [str(x) for x in preset_ids], str_params
+            )
+        else:
+            changes = await asyncio.to_thread(
+                eng.apply_presets_to_gcode, str(in_path), str(out_path), [str(x) for x in preset_ids], str_params
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+
+    opened_studio = False
+    if open_in_studio and Path(eng.BAMBU_EXE).is_file():
+        try:
+            await asyncio.to_thread(eng.open_in_bambu_studio, str(out_path))
+            opened_studio = True
+        except Exception:
+            opened_studio = False
+
+    token = _register_download(out_path, out_filename)
+    return {
+        "ok": True,
+        "changes": changes,
+        "output_filename": out_filename,
+        "download_token": token,
+        "download_url": f"/api/gcode-studio/download/{token}",
+        "opened_in_studio": opened_studio,
+    }
+
+
+@router.get("/download/{token}")
+async def download_generated_file(token: str):
+    _prune_downloads()
+    entry = _DOWNLOAD_STORE.get(token)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Download link expired or not found.")
+    path, filename, _ = entry
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Generated file no longer exists.")
+    return FileResponse(path=str(path), filename=filename, media_type="application/octet-stream")
+
+
+# ---------------------------------------------------------------------------
+# Save Printer Profile / Install Filament & Process Profiles to Bambu Studio
+# ---------------------------------------------------------------------------
+
+class SavePrinterProfileRequest(BaseModel):
+    profile_name: str = Field(..., min_length=1, max_length=120)
+    preset_ids: list[str] = Field(..., min_length=1)
+    params: dict[str, str] = Field(default_factory=dict)
+
+
+@router.post("/save-printer-profile")
+async def save_printer_profile(payload: SavePrinterProfileRequest) -> dict[str, Any]:
+    try:
+        saved, logs = await asyncio.to_thread(
+            eng.save_as_bambu_printer_profile,
+            payload.profile_name.strip(),
+            payload.preset_ids,
+            payload.params,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "saved_paths": saved, "changes": logs, "bambu_running": eng.is_bambu_studio_running()}
+
+
+class InstallFilamentRequest(BaseModel):
+    preset_id: str | None = None
+    mode: str = "single"  # "single" | "safe" | "core" | "all"
+
+
+@router.post("/install-filament")
+async def install_filament_profiles(payload: InstallFilamentRequest) -> dict[str, Any]:
+    try:
+        if payload.mode == "single":
+            if not payload.preset_id or payload.preset_id not in eng.FILAMENT_PRESET_SPECS:
+                raise HTTPException(status_code=400, detail="Unknown tuned filament preset ID.")
+            path = await asyncio.to_thread(eng.install_single_filament_to_bambu, payload.preset_id)
+            installed = [path]
+        elif payload.mode == "safe":
+            installed = await asyncio.to_thread(eng.install_all_tuned_filaments_to_bambu, True, False)
+        elif payload.mode == "core":
+            installed = await asyncio.to_thread(eng.install_all_tuned_filaments_to_bambu, False, True)
+        else:
+            installed = await asyncio.to_thread(eng.install_all_tuned_filaments_to_bambu, False, False)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "installed_count": len(installed), "paths": installed, "bambu_running": eng.is_bambu_studio_running()}
+
+
+class InstallProcessRequest(BaseModel):
+    preset_ids: list[str] | None = None
+    nozzle: str | None = None  # "0.2" | "0.4" | "0.6" | "0.8" | None (all)
+
+
+@router.post("/install-process")
+async def install_process_profiles(payload: InstallProcessRequest) -> dict[str, Any]:
+    try:
+        installed = await asyncio.to_thread(
+            eng.install_custom_process_profiles_to_bambu,
+            payload.preset_ids,
+            payload.nozzle,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "installed_count": len(installed), "paths": installed, "bambu_running": eng.is_bambu_studio_running()}
+
+
+# ---------------------------------------------------------------------------
+# Melodies M1006 Generator
+# ---------------------------------------------------------------------------
+
+class MelodyGcodeRequest(BaseModel):
+    melody_key: str
+    volume_pct: int = Field(100, ge=5, le=100)
+
+
+@router.post("/melodies/gcode")
+async def generate_melody_gcode(payload: MelodyGcodeRequest) -> dict[str, Any]:
+    sp = mel.MELODY_SPECS.get(payload.melody_key)
+    if not sp:
+        raise HTTPException(status_code=404, detail="Unknown melody key.")
+    gcode = mel.notes_to_m1006(sp["notes"], volume_pct=payload.volume_pct)
+    return {
+        "ok": True,
+        "key": payload.melody_key,
+        "label": sp["label"],
+        "volume_pct": payload.volume_pct,
+        "gcode": gcode,
+        "notes": [list(n) for n in sp["notes"]],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Permanent G-code Wizard
+# ---------------------------------------------------------------------------
+
+class WizardPayload(BaseModel):
+    config: dict[str, Any]
+    override_gcodes: dict[str, str] | None = None
+
+
+@router.post("/wizard/preview")
+async def wizard_preview(payload: WizardPayload) -> dict[str, Any]:
+    cfg = _dict_to_wizard_config(payload.config)
+    try:
+        res = await asyncio.to_thread(wiz.build_wizard_gcodes, cfg)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "config": _serialize_wizard_config(cfg), **res}
+
+
+@router.post("/wizard/save")
+async def wizard_save(payload: WizardPayload) -> dict[str, Any]:
+    cfg = _dict_to_wizard_config(payload.config)
+    try:
+        saved, res = await asyncio.to_thread(wiz.save_wizard_profile_to_bambu, cfg, payload.override_gcodes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "saved_paths": saved,
+        "bambu_running": eng.is_bambu_studio_running(),
+        **res,
+    }
+
+
+class WizardLoadProfileRequest(BaseModel):
+    json_path: str
+
+
+@router.post("/wizard/load-profile")
+async def wizard_load_profile(payload: WizardLoadProfileRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    try:
+        cfg, notes = await asyncio.to_thread(wiz.load_wizard_config_from_profile, str(p))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "config": _serialize_wizard_config(cfg), "notes": notes}
+
+
+@router.post("/wizard/test-cli")
+async def wizard_test_cli(
+    config_json: str = Form(...),
+    override_gcodes_json: str = Form(""),
+    library_model_id: int | None = Form(None),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    if not Path(eng.BAMBU_EXE).is_file():
+        raise HTTPException(status_code=400, detail="Bambu Studio executable not found on this PC.")
+    try:
+        cfg = _dict_to_wizard_config(json.loads(config_json))
+        override_g = json.loads(override_gcodes_json) if override_gcodes_json.strip() else None
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid wizard JSON.") from exc
+
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, _ = await _save_upload_temp(file, (".3mf",))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, _ = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Select a sample .3mf file (upload or library) for CLI test.")
+
+    try:
+        res = await asyncio.to_thread(wiz.test_wizard_in_cli, cfg, str(in_path), override_g)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+    return {"ok": bool(res.get("ok")), **res}
+
+
+# ---------------------------------------------------------------------------
+# Bambu Studio User Profile Manager
+# ---------------------------------------------------------------------------
+
+@router.get("/profiles")
+async def list_bambu_profiles() -> dict[str, Any]:
+    def _load() -> dict[str, Any]:
+        profs = eng.list_user_bambu_profiles()
+        keep_dups, rm_dups = eng.find_duplicate_bambuspools()
+        return {
+            "ok": True,
+            "profiles": profs,
+            "bambu_running": eng.is_bambu_studio_running(),
+            "cloud_sync_enabled": eng.get_bambu_cloud_sync_enabled(),
+            "duplicate_bambuspools_count": len(rm_dups),
+            "duplicate_bambuspools_keep": len(keep_dups),
+        }
+
+    return await asyncio.to_thread(_load)
+
+
+class ProfilePathRequest(BaseModel):
+    json_path: str
+
+
+class ProfileRenameRequest(BaseModel):
+    json_path: str
+    new_name: str = Field(..., min_length=1, max_length=140)
+
+
+class ProfileUpdateParamsRequest(BaseModel):
+    json_path: str
+    kind: str  # "filament" | "process"
+    updates: dict[str, str]
+
+
+class ProfileExportZipRequest(BaseModel):
+    json_paths: list[str] = Field(..., min_length=1)
+
+
+class CloudSyncToggleRequest(BaseModel):
+    enabled: bool
+
+
+@router.post("/profiles/rename")
+async def rename_profile(payload: ProfileRenameRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    try:
+        new_path = await asyncio.to_thread(eng.rename_user_bambu_profile, str(p), payload.new_name.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "new_path": new_path}
+
+
+@router.post("/profiles/duplicate")
+async def duplicate_profile(payload: ProfileRenameRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    try:
+        new_path = await asyncio.to_thread(eng.duplicate_user_bambu_profile, str(p), payload.new_name.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "new_path": new_path}
+
+
+@router.post("/profiles/delete")
+async def delete_profile(payload: ProfilePathRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    try:
+        msg = await asyncio.to_thread(eng.delete_user_bambu_profile, str(p))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "deleted": msg}
+
+
+@router.post("/profiles/update-params")
+async def update_profile_params(payload: ProfileUpdateParamsRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    try:
+        if payload.kind == "filament":
+            res = await asyncio.to_thread(eng.update_filament_profile_params, str(p), payload.updates)
+        elif payload.kind == "process":
+            res = await asyncio.to_thread(eng.update_process_profile_params, str(p), payload.updates)
+        else:
+            raise HTTPException(status_code=400, detail="kind must be 'filament' or 'process'.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "updated": res}
+
+
+@router.post("/profiles/export-zip")
+async def export_profiles_zip(payload: ProfileExportZipRequest) -> dict[str, Any]:
+    valid_paths = [str(_validate_user_profile_path(rp)) for rp in payload.json_paths]
+    out_name = f"bambu_profiles_export_{int(time.time())}.zip"
+    out_path = _out_dir() / f"zip_{secrets.token_hex(8)}_{out_name}"
+    try:
+        cnt = await asyncio.to_thread(eng.export_user_profiles_zip, valid_paths, str(out_path))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    token = _register_download(out_path, out_name)
+    return {"ok": True, "count": cnt, "download_token": token, "download_url": f"/api/gcode-studio/download/{token}"}
+
+
+@router.post("/profiles/import-zip")
+async def import_profiles_zip(file: UploadFile = File(...)) -> dict[str, Any]:
+    tmp_zip, _ = await _save_upload_temp(file, (".zip",))
+    try:
+        imported = await asyncio.to_thread(eng.import_user_profiles_zip, str(tmp_zip))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if tmp_zip.exists():
+            try:
+                tmp_zip.unlink()
+            except OSError:
+                pass
+    return {"ok": True, "imported_count": len(imported), "imported": imported}
+
+
+@router.post("/profiles/cleanup-duplicates")
+async def cleanup_duplicate_profiles() -> dict[str, Any]:
+    cnt, msg = await asyncio.to_thread(eng.cleanup_duplicate_bambuspools)
+    return {"ok": True, "removed_count": cnt, "message": msg}
+
+
+@router.post("/profiles/cloud-sync")
+async def toggle_bambu_cloud_sync(payload: CloudSyncToggleRequest) -> dict[str, Any]:
+    ok, msg = await asyncio.to_thread(eng.set_bambu_cloud_sync_enabled, payload.enabled)
+    return {"ok": ok, "message": msg, "cloud_sync_enabled": eng.get_bambu_cloud_sync_enabled()}
+
+
+@router.post("/profiles/close-bambu")
+async def close_bambu_studio_proc() -> dict[str, Any]:
+    closed = await asyncio.to_thread(eng.close_bambu_studio)
+    return {"ok": True, "closed": closed, "bambu_running": eng.is_bambu_studio_running()}
+
+
+# ---------------------------------------------------------------------------
+# Tools: File Analyzer, .3mf Diff, Temp Tower Generator
+# ---------------------------------------------------------------------------
+
+@router.post("/tools/analyze")
+async def analyze_gcode_or_3mf(
+    price_per_kg_pln: float = Form(60.0),
+    library_model_id: int | None = Form(None),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, orig_name = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or a library_model_id.")
+
+    try:
+        info = await asyncio.to_thread(eng.analyze_file, str(in_path), float(price_per_kg_pln))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+    return {"ok": True, "filename": orig_name, "analysis": info}
+
+
+@router.post("/tools/compare-3mf")
+async def compare_two_3mf(
+    file_a: UploadFile = File(...),
+    file_b: UploadFile = File(...),
+) -> dict[str, Any]:
+    pa, na = await _save_upload_temp(file_a, (".3mf",))
+    pb, nb = await _save_upload_temp(file_b, (".3mf",))
+    try:
+        diffs = await asyncio.to_thread(eng.compare_3mf_files, str(pa), str(pb))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        for p in (pa, pb):
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+    return {
+        "ok": True,
+        "file_a": na,
+        "file_b": nb,
+        "diff_count": len(diffs),
+        "diffs": [{"key": k, "val_a": va, "val_b": vb} for k, va, vb in diffs],
+    }
+
+
+@router.post("/tools/temp-tower")
+async def create_temp_tower(
+    start_temp: int = Form(230),
+    end_temp: int = Form(195),
+    step_temp: int = Form(5),
+    step_mm: float = Form(5.0),
+    base_height_mm: float = Form(1.0),
+    library_model_id: int | None = Form(None),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    if not (160 <= start_temp <= 320 and 160 <= end_temp <= 320):
+        raise HTTPException(status_code=400, detail="Temperatures must be between 160°C and 320°C.")
+    if step_temp < 1 or step_temp > 30:
+        raise HTTPException(status_code=400, detail="step_temp must be between 1 and 30°C.")
+    if step_mm <= 0 or step_mm > 50:
+        raise HTTPException(status_code=400, detail="step_mm must be between 0.5 and 50 mm.")
+
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, orig_name = await _save_upload_temp(file, (".3mf",))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, orig_name = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a .3mf upload or library_model_id.")
+
+    out_name = _safe_filename(f"{Path(orig_name).stem}_temptower_{start_temp}-{end_temp}C.3mf")
+    out_path = _out_dir() / f"tt_{secrets.token_hex(8)}_{out_name}"
+    try:
+        logs = await asyncio.to_thread(
+            eng.inject_temp_tower,
+            str(in_path),
+            str(out_path),
+            int(start_temp),
+            int(end_temp),
+            int(step_temp),
+            float(step_mm),
+            float(base_height_mm),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+    token = _register_download(out_path, out_name)
+    return {
+        "ok": True,
+        "changes": logs,
+        "output_filename": out_name,
+        "download_token": token,
+        "download_url": f"/api/gcode-studio/download/{token}",
+    }

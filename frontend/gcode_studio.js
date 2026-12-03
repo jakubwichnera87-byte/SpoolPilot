@@ -1,0 +1,1696 @@
+/**
+ * SpoolPilot G-code & Profile Studio (PC Frontend Module)
+ * Clean, self-contained UI for:
+ *  1) Presets & .3mf/.gcode Modifier (+ Custom Combos + Library integration)
+ *  2) 120 Nozzle Process Profiles (0.2 / 0.4 / 0.6 / 0.8 mm) & 24 Tuned Filaments
+ *  3) Permanent G-code Wizard (Live Preview + Safety Audit + Bambu CLI Test)
+ *  4) Bambu Studio Profile Manager (Rename, Duplicate, Delete, Quick Edit, ZIP, Cloud Sync)
+ *  5) Tools & M1006 Jukebox (Web Audio API Melody Synth, Temp Tower, File Analyzer, .3mf Diff)
+ */
+(function () {
+  "use strict";
+
+  const gs = {
+    loaded: false,
+    loading: false,
+    catalog: null,
+    subView: "presets", // presets | profiles120 | wizard | manager | tools
+    cat: "Wszystkie",
+    filSub: "Wszystkie",
+    search: "",
+    selectedPresets: new Set(),
+    presetParams: {},
+    expandedPresetId: null,
+    lastApplyResult: null,
+    // Nozzle profiles view
+    nozzleTab: "0.4", // 0.2 | 0.4 | 0.6 | 0.8 | filaments
+    heightFilter: "Wszystkie",
+    profSearch: "",
+    // Wizard view
+    wizConfig: null,
+    wizPreview: null,
+    wizCodeTab: "machine_start_gcode",
+    wizTimer: null,
+    // Profile manager view
+    mgrData: null,
+    mgrTab: "process", // machine | filament | process
+    mgrSearch: "",
+    mgrSelectedPaths: new Set(),
+    mgrEditing: null, // { path, kind, name, params }
+    // Melodies
+    melodyKey: "mario",
+    melodyVol: 100,
+    melodyGcode: "",
+    // Tools results
+    analyzeRes: null,
+    diffRes: null,
+    tempTowerRes: null,
+  };
+
+  // --- Helpers ---
+  function isPl() {
+    const sel = document.getElementById("sel-lang");
+    if (sel && sel.value) return sel.value === "pl";
+    return (document.documentElement.lang || "en").toLowerCase().startsWith("pl");
+  }
+
+  function tr(pl, en) {
+    return isPl() ? pl : en;
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg, type) {
+    if (typeof window.toast === "function") {
+      window.toast(msg, type);
+      return;
+    }
+    const c = document.getElementById("toast-container");
+    if (!c) return;
+    const el = document.createElement("div");
+    el.className = "toast" + (type ? " " + type : "");
+    el.textContent = msg;
+    c.appendChild(el);
+    setTimeout(() => el.remove(), 3800);
+  }
+
+  async function gsFetch(url, opts) {
+    const res = await fetch(url, opts);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = {};
+    }
+    if (!res.ok) {
+      throw new Error((data && (data.detail || data.error)) || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  // --- Web Audio API M1006 Synthesizer (works offline on PC & Android) ---
+  let _audioCtx = null;
+  let _audioStopFlag = false;
+  let _audioOscs = [];
+
+  function stopM1006Audio() {
+    _audioStopFlag = true;
+    _audioOscs.forEach((o) => {
+      try { o.stop(); } catch (_) {}
+    });
+    _audioOscs = [];
+  }
+
+  function playM1006Notes(notes, volumePct) {
+    stopM1006Audio();
+    if (!Array.isArray(notes) || !notes.length) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) {
+      showToast(tr("Brak obsługi Web Audio API w przeglądarce.", "Web Audio API not supported."), "error");
+      return;
+    }
+    if (!_audioCtx) _audioCtx = new AC();
+    if (_audioCtx.state === "suspended") _audioCtx.resume();
+    _audioStopFlag = false;
+
+    const volScale = Math.max(0.05, Math.min(1, (Number(volumePct) || 100) / 100));
+    let t = _audioCtx.currentTime + 0.03;
+    notes.forEach((tuple) => {
+      const note = Number(tuple[0] || 0);
+      const durUnits = Number(tuple[1] || 10);
+      const noteVol = Number(tuple[2] != null ? tuple[2] : 100);
+      const durSec = Math.max(0.02, (durUnits * 10) / 1000);
+      if (note > 0 && noteVol > 0) {
+        const midi = note + 24;
+        const freq = 440 * Math.pow(2, (midi - 69) / 12);
+        const osc = _audioCtx.createOscillator();
+        const gain = _audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, t);
+        const peak = 0.22 * volScale * (noteVol / 100);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(peak, t + 0.01);
+        gain.gain.setValueAtTime(peak, Math.max(t + 0.012, t + durSec - 0.025));
+        gain.gain.linearRampToValueAtTime(0.0001, t + durSec);
+        osc.connect(gain);
+        gain.connect(_audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + durSec + 0.01);
+        _audioOscs.push(osc);
+      }
+      t += durSec;
+    });
+  }
+
+  window.gsPlayMelodyKey = function (melodyKey, volOverride) {
+    if (!gs.catalog || !gs.catalog.melodies) return;
+    const m = gs.catalog.melodies.find((x) => x.key === melodyKey);
+    if (!m) return;
+    playM1006Notes(m.notes, volOverride != null ? volOverride : gs.melodyVol);
+  };
+  window.gsStopMelody = stopM1006Audio;
+
+  function badgeClass(badge) {
+    const b = String(badge || "").toLowerCase();
+    if (b.includes("bezpieczny") || b.includes("ams safe")) return "gs-badge-safe";
+    if (b.includes("ryzyko") || b.includes("uwaga")) return "gs-badge-danger";
+    if (b.includes("ostrożnie") || b.includes("mniej") || b.includes("speed")) return "gs-badge-warn";
+    if (b.includes("silent")) return "gs-badge-info";
+    return "gs-badge-neutral";
+  }
+
+  // --- Initialization & Data Load ---
+  async function loadCatalog(force) {
+    if (gs.loading) return;
+    if (gs.loaded && !force) {
+      renderGcodeStudio();
+      return;
+    }
+    gs.loading = true;
+    const root = document.getElementById("gcode-studio-root");
+    if (root && !gs.loaded) {
+      root.innerHTML = `<div class="card"><div class="muted-line">${esc(tr("Ładowanie G-code & Profile Studio…", "Loading G-code & Profile Studio…"))}</div></div>`;
+    }
+    try {
+      gs.catalog = await gsFetch("/api/gcode-studio/catalog");
+      if (!gs.wizConfig && gs.catalog.wizard_default) {
+        gs.wizConfig = Object.assign({}, gs.catalog.wizard_default);
+      }
+      if (gs.catalog.melodies && gs.catalog.melodies.length && !gs.melodyGcode) {
+        const m = gs.catalog.melodies.find((x) => x.key === gs.melodyKey) || gs.catalog.melodies[0];
+        gs.melodyKey = m.key;
+        gs.melodyGcode = m.gcode;
+      }
+      gs.loaded = true;
+      renderGcodeStudio();
+    } catch (err) {
+      if (root) {
+        root.innerHTML = `<div class="card"><div class="muted-line" style="color:var(--danger)">${esc(err.message)}</div></div>`;
+      }
+    } finally {
+      gs.loading = false;
+    }
+  }
+
+  window.initGcodeStudioTab = function (force) {
+    loadCatalog(!!force);
+  };
+
+  // Re-render immediately when user changes interface language (#sel-lang)
+  document.addEventListener("DOMContentLoaded", function () {
+    const langSel = document.getElementById("sel-lang");
+    if (langSel) {
+      langSel.addEventListener("change", function () {
+        if (gs.loaded) renderGcodeStudio();
+      });
+    }
+  });
+
+  window.gsSetSubView = function (view) {
+    gs.subView = view;
+    renderGcodeStudio();
+    if (view === "wizard" && !gs.wizPreview) {
+      refreshWizardPreview();
+    }
+    if (view === "manager" && !gs.mgrData) {
+      loadProfileManager();
+    }
+  };
+
+  // --- Main Render Shell ---
+  function renderGcodeStudio() {
+    const root = document.getElementById("gcode-studio-root");
+    if (!root || !gs.catalog) return;
+
+    const c = gs.catalog;
+    const bStatus = c.bambu_studio_installed
+      ? c.bambu_studio_running
+        ? `<span class="gs-status-pill warn">● ${esc(tr("Bambu Studio otwarte", "Bambu Studio Running"))}</span>`
+        : `<span class="gs-status-pill ok">● ${esc(tr("Bambu Studio gotowe", "Bambu Studio Ready"))}</span>`
+      : `<span class="gs-status-pill muted">○ ${esc(tr("Brak Bambu Studio na tym PC", "Bambu Studio not installed"))}</span>`;
+
+    const views = [
+      { id: "presets", icon: "🎛️", label: tr(`Presety & Modyfikator (${c.presets.length})`, `Presets & Modifier (${c.presets.length})`) },
+      { id: "profiles120", icon: "🔩", label: tr(`Profile Dysz (${c.process_profiles.length}) & Filamenty (${c.filament_profiles.length})`, `Nozzle Profiles (${c.process_profiles.length}) & Filaments (${c.filament_profiles.length})`) },
+      { id: "wizard", icon: "🧙", label: tr("Kreator Stałego G-code", "Permanent G-code Wizard") },
+      { id: "manager", icon: "🗂️", label: tr("Menedżer Profili", "Profile Manager") },
+      { id: "tools", icon: "🔧", label: tr("Narzędzia & Melodie", "Tools & Melodies") },
+    ];
+
+    root.innerHTML = `
+      <div class="gs-topbar card">
+        <div class="gs-topbar-left">
+          <div class="gs-view-pills" role="tablist">
+            ${views
+              .map(
+                (v) => `<button type="button" class="gs-view-pill ${gs.subView === v.id ? "active" : ""}" onclick="gsSetSubView('${v.id}')">
+                  <span>${v.icon}</span> <span>${esc(v.label)}</span>
+                </button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="gs-topbar-right">
+          ${bStatus}
+          <button type="button" class="btn btn-ghost btn-sm" onclick="initGcodeStudioTab(true)" title="${esc(tr("Odśwież katalog", "Refresh catalog"))}">🔄</button>
+        </div>
+      </div>
+      <div id="gs-view-body"></div>
+    `;
+
+    const body = document.getElementById("gs-view-body");
+    if (!body) return;
+    if (gs.subView === "presets") renderPresetsView(body);
+    else if (gs.subView === "profiles120") renderNozzleProfilesView(body);
+    else if (gs.subView === "wizard") renderWizardView(body);
+    else if (gs.subView === "manager") renderManagerView(body);
+    else if (gs.subView === "tools") renderToolsView(body);
+  }
+
+  // =========================================================================
+  // VIEW 1: PRESETS & .3MF / .GCODE MODIFIER
+  // =========================================================================
+  function renderPresetsView(container) {
+    const c = gs.catalog;
+    const isCombos = gs.cat === "⭐ Moje Zestawy";
+    const isFilCat = gs.cat === "Filamenty (Tuned)";
+    const q = gs.search.trim().toLowerCase();
+
+    const filtered = c.presets.filter((p) => {
+      if (!isCombos && gs.cat !== "Wszystkie" && p.category !== gs.cat) return false;
+      if (isFilCat && gs.filSub !== "Wszystkie" && p.sub_group !== gs.filSub) return false;
+      if (q) {
+        const hay = `${p.name} ${p.short_desc} ${p.details} ${p.watch_out} ${p.badge} ${p.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const selectedObjs = Array.from(gs.selectedPresets)
+      .map((id) => c.presets.find((p) => p.id === id))
+      .filter(Boolean);
+
+    const paramPresets = selectedObjs.filter((p) => p.requires_param);
+
+    let mainCardsHtml = "";
+    if (isCombos) {
+      const entries = Object.entries(c.combos || {});
+      mainCardsHtml = entries.length
+        ? `<div class="gs-cards-grid">${entries
+            .map(([cname, pids]) => {
+              const names = (pids || [])
+                .map((id) => {
+                  const pr = c.presets.find((x) => x.id === id);
+                  return pr ? `${pr.icon} ${pr.name}` : id;
+                })
+                .join(" · ");
+              return `<div class="gs-card">
+                <div class="gs-card-head">
+                  <strong>${esc(cname)}</strong>
+                  <span class="gs-badge gs-badge-safe">${(pids || []).length} ${esc(tr("presetów", "presets"))}</span>
+                </div>
+                <div class="gs-card-desc">${esc(names)}</div>
+                <div class="gs-card-actions">
+                  <button type="button" class="btn btn-primary btn-sm" onclick="gsLoadCombo(${esc(JSON.stringify(cname))})">✅ ${esc(tr("Wybierz zestaw", "Load Combo"))}</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="gsDeleteCombo(${esc(JSON.stringify(cname))})">🗑️</button>
+                </div>
+              </div>`;
+            })
+            .join("")}</div>`
+        : `<div class="muted-line">${esc(tr("Brak zapisanych zestawów. Zaznacz presety i kliknij „Zapisz zestaw”.", "No saved combos yet."))}</div>`;
+    } else {
+      mainCardsHtml = filtered.length
+        ? `<div class="gs-cards-grid">${filtered
+            .map((p) => {
+              const sel = gs.selectedPresets.has(p.id);
+              const exp = gs.expandedPresetId === p.id;
+              return `<div class="gs-card ${sel ? "selected" : ""}" onclick="gsTogglePreset('${esc(p.id)}')">
+                <div class="gs-card-head">
+                  <div class="gs-card-title">
+                    <span class="gs-check">${sel ? "✓" : ""}</span>
+                    <span>${esc(p.icon)}</span>
+                    <strong>${esc(p.name)}</strong>
+                  </div>
+                  <span class="gs-badge ${badgeClass(p.badge)}">${esc(p.badge)}</span>
+                </div>
+                <div class="gs-card-desc">${esc(p.short_desc)}</div>
+                ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
+                <div class="gs-card-footer" onclick="event.stopPropagation()">
+                  <button type="button" class="btn btn-ghost btn-xs" onclick="gsToggleDetails('${esc(p.id)}')">
+                    ${exp ? "▾ " + esc(tr("Ukryj opis", "Hide details")) : "▸ " + esc(tr("Co robi?", "Details"))}
+                  </button>
+                  <div class="btn-row" style="gap:4px">
+                    ${p.melody_key ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsPlayMelodyKey('${esc(p.melody_key)}')">▶ ${esc(tr("Odsłuch", "Play"))}</button>` : ""}
+                    ${p.is_filament_tuned ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleFilament('${esc(p.id)}')">📥 ${esc(tr("Do Bambu", "Install"))}</button>` : ""}
+                  </div>
+                </div>
+                ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(p.details)}</div>` : ""}
+              </div>`;
+            })
+            .join("")}</div>`
+        : `<div class="muted-line">${esc(tr("Brak presetów pasujących do filtra.", "No presets match your search."))}</div>`;
+    }
+
+    const libOpts = (c.library_files || [])
+      .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)} (${esc(f.file_ext)})</option>`)
+      .join("");
+
+    const applyBox = gs.lastApplyResult
+      ? `<div class="gs-result-box">
+          <div class="gs-result-head">
+            <strong>✅ ${esc(gs.lastApplyResult.output_filename)}</strong>
+            <a class="btn btn-primary btn-xs" href="${esc(gs.lastApplyResult.download_url)}" download>⬇️ ${esc(tr("Pobierz plik", "Download"))}</a>
+          </div>
+          <ul class="gs-changes-list">${(gs.lastApplyResult.changes || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+        </div>`
+      : "";
+
+    container.innerHTML = `
+      <div class="gs-split-layout">
+        <div class="gs-main-col card">
+          <div class="gs-filter-header">
+            <input type="search" id="gs-preset-search" class="input select-sm" value="${esc(gs.search)}"
+              placeholder="${esc(tr("Szukaj presetu, np. AMS, cisza, PLA Matte, melodia…", "Search presets, e.g. AMS, silent, PLA Matte…"))}"
+              oninput="gsSetSearch(this.value)" />
+            <div class="gs-cat-pills">
+              ${c.categories
+                .map(
+                  (cat) => `<button type="button" class="gs-pill ${gs.cat === cat ? "active" : ""}" onclick="gsSetCat(${esc(JSON.stringify(cat))})">${esc(cat)}</button>`
+                )
+                .join("")}
+            </div>
+            ${
+              isFilCat
+                ? `<div class="gs-cat-pills sub">
+                    ${c.filament_subgroups
+                      .map(
+                        (sg) => `<button type="button" class="gs-pill ${gs.filSub === sg ? "active" : ""}" onclick="gsSetFilSub(${esc(JSON.stringify(sg))})">${esc(sg)}</button>`
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }
+          </div>
+          <div id="gs-presets-cards-wrap">${mainCardsHtml}</div>
+        </div>
+
+        <aside class="gs-dock-col">
+          <div class="card gs-sticky-dock">
+            <div class="card-header" style="margin-bottom:10px">
+              <h3>⚡ ${esc(tr("Akcja na pliku", "Apply to File"))}</h3>
+              ${selectedObjs.length ? `<button type="button" class="btn btn-ghost btn-xs" onclick="gsClearSelected()">${esc(tr("Wyczyść", "Clear"))} (${selectedObjs.length})</button>` : ""}
+            </div>
+
+            <div class="gs-selected-chips">
+              ${
+                selectedObjs.length
+                  ? selectedObjs
+                      .map(
+                        (p) => `<span class="gs-chip">${esc(p.icon)} ${esc(p.name)} <button type="button" onclick="gsTogglePreset('${esc(p.id)}')">×</button></span>`
+                      )
+                      .join("")
+                  : `<span class="muted-line">${esc(tr("Kliknij karty po lewej, aby wybrać presety.", "Select preset cards on the left."))}</span>`
+              }
+            </div>
+
+            ${
+              paramPresets.length
+                ? `<div class="gs-params-box">
+                    ${paramPresets
+                      .map((p) => {
+                        const val = gs.presetParams[p.requires_param] != null ? gs.presetParams[p.requires_param] : p.default_param;
+                        return `<label class="gs-field">
+                          <span>${esc(p.name)} (${esc(p.requires_param)})</span>
+                          <input type="text" class="input select-sm" value="${esc(val)}" oninput="gsSetParam('${esc(p.requires_param)}', this.value)" />
+                        </label>`;
+                      })
+                      .join("")}
+                  </div>`
+                : ""
+            }
+
+            <div class="gs-field">
+              <span>1. ${esc(tr("Wgraj plik .3mf lub .gcode", "Upload .3mf or .gcode file"))}</span>
+              <input type="file" id="gs-apply-file" accept=".3mf,.gcode" class="input select-sm" />
+            </div>
+
+            <div class="gs-field">
+              <span>${esc(tr("…lub wybierz z Biblioteki 3D SpoolPilota", "…or pick from SpoolPilot 3D Library"))}</span>
+              <select id="gs-apply-lib-id" class="input select-sm">
+                <option value="">— ${esc(tr("Wybierz model z biblioteki", "Select library model"))} —</option>
+                ${libOpts}
+              </select>
+            </div>
+
+            ${
+              c.bambu_studio_installed
+                ? `<label class="checkbox-row" style="margin:6px 0 10px">
+                    <input type="checkbox" id="gs-open-in-studio" />
+                    <span>${esc(tr("Otwórz gotowy plik w Bambu Studio", "Open output in Bambu Studio"))}</span>
+                  </label>`
+                : ""
+            }
+
+            <div class="gs-dock-btns">
+              <button type="button" class="btn btn-primary" onclick="gsApplySelected()" ${selectedObjs.length ? "" : "disabled"}>
+                ⚡ ${esc(tr("Zastosuj presety do pliku", "Apply Presets to File"))}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="gsSaveAsPrinterProfile()" ${selectedObjs.length ? "" : "disabled"}>
+                💾 ${esc(tr("Zapisz jako stały profil drukarki", "Save as Permanent Printer Profile"))}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="gsSaveCurrentCombo()" ${selectedObjs.length ? "" : "disabled"}>
+                ⭐ ${esc(tr("Zapisz jako Mój Zestaw", "Save as Custom Combo"))}
+              </button>
+            </div>
+
+            ${applyBox}
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
+  function renderPresetsCardsOnly() {
+    const wrap = document.getElementById("gs-presets-cards-wrap");
+    if (!wrap || !gs.catalog) return;
+    const c = gs.catalog;
+    const isCombos = gs.cat === "⭐ Moje Zestawy";
+    const isFilCat = gs.cat === "Filamenty (Tuned)";
+    const q = gs.search.trim().toLowerCase();
+    const filtered = c.presets.filter((p) => {
+      if (!isCombos && gs.cat !== "Wszystkie" && p.category !== gs.cat) return false;
+      if (isFilCat && gs.filSub !== "Wszystkie" && p.sub_group !== gs.filSub) return false;
+      if (q) {
+        const hay = `${p.name} ${p.short_desc} ${p.details} ${p.watch_out} ${p.badge} ${p.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (isCombos) {
+      const entries = Object.entries(c.combos || {});
+      wrap.innerHTML = entries.length
+        ? `<div class="gs-cards-grid">${entries
+            .map(([cname, pids]) => {
+              const names = (pids || [])
+                .map((id) => {
+                  const pr = c.presets.find((x) => x.id === id);
+                  return pr ? `${pr.icon} ${pr.name}` : id;
+                })
+                .join(" · ");
+              return `<div class="gs-card">
+                <div class="gs-card-head">
+                  <strong>${esc(cname)}</strong>
+                  <span class="gs-badge gs-badge-safe">${(pids || []).length} ${esc(tr("presetów", "presets"))}</span>
+                </div>
+                <div class="gs-card-desc">${esc(names)}</div>
+                <div class="gs-card-actions">
+                  <button type="button" class="btn btn-primary btn-sm" onclick="gsLoadCombo(${esc(JSON.stringify(cname))})">✅ ${esc(tr("Wybierz zestaw", "Load Combo"))}</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="gsDeleteCombo(${esc(JSON.stringify(cname))})">🗑️</button>
+                </div>
+              </div>`;
+            })
+            .join("")}</div>`
+        : `<div class="muted-line">${esc(tr("Brak zapisanych zestawów. Zaznacz presety i kliknij „Zapisz zestaw”.", "No saved combos yet."))}</div>`;
+      return;
+    }
+    wrap.innerHTML = filtered.length
+      ? `<div class="gs-cards-grid">${filtered
+          .map((p) => {
+            const sel = gs.selectedPresets.has(p.id);
+            const exp = gs.expandedPresetId === p.id;
+            return `<div class="gs-card ${sel ? "selected" : ""}" onclick="gsTogglePreset('${esc(p.id)}')">
+              <div class="gs-card-head">
+                <div class="gs-card-title">
+                  <span class="gs-check">${sel ? "✓" : ""}</span>
+                  <span>${esc(p.icon)}</span>
+                  <strong>${esc(p.name)}</strong>
+                </div>
+                <span class="gs-badge ${badgeClass(p.badge)}">${esc(p.badge)}</span>
+              </div>
+              <div class="gs-card-desc">${esc(p.short_desc)}</div>
+              ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
+              <div class="gs-card-footer" onclick="event.stopPropagation()">
+                <button type="button" class="btn btn-ghost btn-xs" onclick="gsToggleDetails('${esc(p.id)}')">
+                  ${exp ? "▾ " + esc(tr("Ukryj opis", "Hide details")) : "▸ " + esc(tr("Co robi?", "Details"))}
+                </button>
+                <div class="btn-row" style="gap:4px">
+                  ${p.melody_key ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsPlayMelodyKey('${esc(p.melody_key)}')">▶ ${esc(tr("Odsłuch", "Play"))}</button>` : ""}
+                  ${p.is_filament_tuned ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleFilament('${esc(p.id)}')">📥 ${esc(tr("Do Bambu", "Install"))}</button>` : ""}
+                </div>
+              </div>
+              ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(p.details)}</div>` : ""}
+            </div>`;
+          })
+          .join("")}</div>`
+      : `<div class="muted-line">${esc(tr("Brak presetów pasujących do filtra.", "No presets match your search."))}</div>`;
+  }
+
+  window.gsSetSearch = function (v) {
+    gs.search = v;
+    renderPresetsCardsOnly();
+  };
+  window.gsSetCat = function (c) {
+    gs.cat = c;
+    gs.filSub = "Wszystkie";
+    renderGcodeStudio();
+  };
+  window.gsSetFilSub = function (s) {
+    gs.filSub = s;
+    renderGcodeStudio();
+  };
+  window.gsTogglePreset = function (id) {
+    if (gs.selectedPresets.has(id)) gs.selectedPresets.delete(id);
+    else gs.selectedPresets.add(id);
+    renderGcodeStudio();
+  };
+  window.gsClearSelected = function () {
+    gs.selectedPresets.clear();
+    renderGcodeStudio();
+  };
+  window.gsToggleDetails = function (id) {
+    gs.expandedPresetId = gs.expandedPresetId === id ? null : id;
+    renderGcodeStudio();
+  };
+  window.gsSetParam = function (k, v) {
+    gs.presetParams[k] = v;
+  };
+  window.gsLoadCombo = function (name) {
+    const pids = (gs.catalog.combos || {})[name] || [];
+    gs.selectedPresets = new Set(pids);
+    gs.cat = "Wszystkie";
+    showToast(`${tr("Załadowano zestaw", "Loaded combo")}: ${name}`);
+    renderGcodeStudio();
+  };
+  window.gsSaveCurrentCombo = async function () {
+    const pids = Array.from(gs.selectedPresets);
+    if (!pids.length) return;
+    const name = window.prompt(tr("Nazwa zestawu presetów:", "Custom combo name:"));
+    if (!name || !name.trim()) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/combos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), preset_ids: pids }),
+      });
+      gs.catalog.combos = res.combos;
+      showToast(tr("Zapisano zestaw!", "Combo saved!"));
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsDeleteCombo = async function (name) {
+    if (!window.confirm(`${tr("Usunąć zestaw", "Delete combo")} "${name}"?`)) return;
+    try {
+      const res = await gsFetch(`/api/gcode-studio/combos/${encodeURIComponent(name)}`, { method: "DELETE" });
+      gs.catalog.combos = res.combos;
+      showToast(tr("Usunięto zestaw.", "Combo deleted."));
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsApplySelected = async function () {
+    const pids = Array.from(gs.selectedPresets);
+    if (!pids.length) return showToast(tr("Wybierz co najmniej 1 preset.", "Select at least 1 preset."), "error");
+    const fileInp = document.getElementById("gs-apply-file");
+    const libSel = document.getElementById("gs-apply-lib-id");
+    const openChk = document.getElementById("gs-open-in-studio");
+    const file = fileInp && fileInp.files && fileInp.files[0];
+    const libId = libSel ? libSel.value : "";
+    if (!file && !libId) {
+      return showToast(tr("Wybierz plik .3mf/.gcode lub model z biblioteki.", "Choose a .3mf/.gcode file or library model."), "error");
+    }
+    const fd = new FormData();
+    fd.append("preset_ids_json", JSON.stringify(pids));
+    fd.append("params_json", JSON.stringify(gs.presetParams || {}));
+    fd.append("open_in_studio", openChk && openChk.checked ? "true" : "false");
+    if (file) fd.append("file", file);
+    else fd.append("library_model_id", libId);
+
+    try {
+      showToast(tr("Przetwarzanie pliku…", "Processing file…"));
+      const res = await gsFetch("/api/gcode-studio/apply", { method: "POST", body: fd });
+      gs.lastApplyResult = res;
+      showToast(`${tr("Gotowe!", "Done!")} (${(res.changes || []).length} ${tr("zmian", "changes")})`);
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsSaveAsPrinterProfile = async function () {
+    const pids = Array.from(gs.selectedPresets);
+    if (!pids.length) return;
+    const name = window.prompt(tr("Nazwa profilu drukarki w Bambu Studio:", "Bambu Studio printer profile name:"), "Bambu Lab A1 mini 0.4 nozzle - SpoolPilot");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/save-printer-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profile_name: name.trim(), preset_ids: pids, params: gs.presetParams || {} }),
+      });
+      showToast(
+        tr(`Zapisano profil (${res.saved_paths.length} plik(i)).`, `Saved profile (${res.saved_paths.length} file(s)).`) +
+          (res.bambu_running ? tr(" Uruchom ponownie Bambu Studio.", " Restart Bambu Studio to see it.") : "")
+      );
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsInstallSingleFilament = async function (pid) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/install-filament", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "single", preset_id: pid }),
+      });
+      showToast(tr("Zainstalowano profil filamentu w Bambu Studio!", "Installed filament profile to Bambu Studio!") + (res.bambu_running ? tr(" (Zrestartuj Bambu Studio)", " (Restart Bambu Studio)") : ""));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  // =========================================================================
+  // VIEW 2: 120 NOZZLE PROCESS PROFILES & 24 TUNED FILAMENTS
+  // =========================================================================
+  function renderNozzleProfilesView(container) {
+    const c = gs.catalog;
+    const q = gs.profSearch.trim().toLowerCase();
+    const isFil = gs.nozzleTab === "filaments";
+
+    const nozzleTabs = [
+      { id: "0.2", lbl: "0.2 mm (30)" },
+      { id: "0.4", lbl: "0.4 mm (30)" },
+      { id: "0.6", lbl: "0.6 mm (30)" },
+      { id: "0.8", lbl: "0.8 mm (30)" },
+      { id: "filaments", lbl: tr(`Tuned Filamenty (${c.filament_profiles.length})`, `Tuned Filaments (${c.filament_profiles.length})`) },
+    ];
+
+    let heights = [];
+    let cardsHtml = "";
+    let batchActions = "";
+
+    if (isFil) {
+      const items = c.filament_profiles.filter((f) => {
+        if (!q) return true;
+        return `${f.name} ${f.bambu_name} ${f.short_desc} ${f.watch_out} ${f.sub_group}`.toLowerCase().includes(q);
+      });
+      batchActions = `
+        <button type="button" class="btn btn-secondary btn-sm" onclick="gsInstallFilBatch('safe')">🟢 ${esc(tr("Zainstaluj bezpieczne", "Install Safe"))}</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallFilBatch('all')">📥 ${esc(tr("Zainstaluj wszystkie (24)", "Install All (24)"))}</button>
+      `;
+      cardsHtml = items
+        .map((f) => {
+          const ov = f.filament_ov || {};
+          const kv = Object.entries(ov)
+            .slice(0, 5)
+            .map(([k, v]) => `<span class="gs-kv">${esc(k)}: <b>${esc(Array.isArray(v) ? v[0] : v)}</b></span>`)
+            .join("");
+          return `<div class="gs-card">
+            <div class="gs-card-head">
+              <strong>${esc(f.name)}</strong>
+              ${f.badge ? `<span class="gs-badge ${badgeClass(f.badge)}">${esc(f.badge)}</span>` : ""}
+            </div>
+            <div class="gs-card-meta">${esc(f.bambu_name)}</div>
+            <div class="gs-card-desc">${esc(f.short_desc)}</div>
+            ${f.watch_out ? `<div class="gs-watchout">⚠️ ${esc(f.watch_out)}</div>` : ""}
+            <div class="gs-kv-row">${kv}</div>
+            <div class="gs-card-actions">
+              <button type="button" class="btn btn-primary btn-xs" onclick="gsInstallSingleFilament('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj do Bambu Studio", "Install to Bambu Studio"))}</button>
+            </div>
+          </div>`;
+        })
+        .join("");
+    } else {
+      const nozzleItems = c.process_profiles.filter((p) => p.nozzle === gs.nozzleTab);
+      heights = ["Wszystkie", ...Array.from(new Set(nozzleItems.map((p) => p.height)))];
+      if (!heights.includes(gs.heightFilter)) gs.heightFilter = "Wszystkie";
+
+      const items = nozzleItems.filter((p) => {
+        if (gs.heightFilter !== "Wszystkie" && p.height !== gs.heightFilter) return false;
+        if (q) {
+          return `${p.bambu_name} ${p.desc} ${p.watch_out} ${p.height}`.toLowerCase().includes(q);
+        }
+        return true;
+      });
+      batchActions = `
+        <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallNozzleBatch('${esc(gs.nozzleTab)}')">
+          📥 ${esc(tr(`Zainstaluj wszystkie dla dyszy ${gs.nozzleTab} mm (${nozzleItems.length})`, `Install all ${gs.nozzleTab} mm (${nozzleItems.length})`))}
+        </button>
+      `;
+      cardsHtml = items
+        .map((p) => {
+          const ov = p.process_ov || {};
+          const picks = [
+            ["layer_height", tr("Warstwa", "Layer")],
+            ["wall_loops", tr("Ściany", "Walls")],
+            ["sparse_infill_density", tr("Wypeł.", "Infill")],
+            ["outer_wall_speed", tr("Prędkość", "Speed")],
+            ["default_acceleration", tr("Przysp.", "Accel")],
+          ]
+            .filter(([k]) => ov[k] != null)
+            .map(([k, lbl]) => {
+              const v = Array.isArray(ov[k]) ? ov[k][0] : ov[k];
+              return `<span class="gs-kv">${esc(lbl)}: <b>${esc(v)}</b></span>`;
+            })
+            .join("");
+          return `<div class="gs-card">
+            <div class="gs-card-head">
+              <strong>${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
+              <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
+            </div>
+            <div class="gs-card-desc">${esc(p.desc)}</div>
+            ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
+            <div class="gs-kv-row">${picks}</div>
+            <div class="gs-card-actions">
+              <button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleProcess('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj profil", "Install Profile"))}</button>
+            </div>
+          </div>`;
+        })
+        .join("");
+    }
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header" style="margin-bottom:12px">
+          <div class="gs-cat-pills">
+            ${nozzleTabs
+              .map(
+                (t) => `<button type="button" class="gs-pill ${gs.nozzleTab === t.id ? "active" : ""}" onclick="gsSetNozzleTab('${t.id}')">${esc(t.lbl)}</button>`
+              )
+              .join("")}
+          </div>
+          <div class="btn-row wrap">${batchActions}</div>
+        </div>
+        <div class="gs-filter-row" style="margin-bottom:12px">
+          <input type="search" id="gs-prof-search" class="input select-sm gs-search-inp" value="${esc(gs.profSearch)}"
+            placeholder="${esc(tr("Szukaj profilu, np. Miniatures, Draft, PETG…", "Search profile…"))}"
+            oninput="gsSetProfSearch(this.value)" />
+          ${
+            heights.length
+              ? `<div class="gs-cat-pills sub">
+                  ${heights
+                    .map(
+                      (h) => `<button type="button" class="gs-pill ${gs.heightFilter === h ? "active" : ""}" onclick="gsSetHeightFilter(${esc(JSON.stringify(h))})">${esc(h)}</button>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>
+        <div id="gs-profs-cards-wrap" class="gs-cards-grid cols-3">${cardsHtml || `<div class="muted-line">${esc(tr("Brak wyników.", "No results."))}</div>`}</div>
+      </div>
+    `;
+  }
+
+  window.gsSetNozzleTab = function (t) {
+    gs.nozzleTab = t;
+    gs.heightFilter = "Wszystkie";
+    renderGcodeStudio();
+  };
+  window.gsSetHeightFilter = function (h) {
+    gs.heightFilter = h;
+    renderGcodeStudio();
+  };
+  function buildNozzleCardsHtml() {
+    const c = gs.catalog;
+    const q = gs.profSearch.trim().toLowerCase();
+    if (gs.nozzleTab === "filaments") {
+      const items = c.filament_profiles.filter((f) => {
+        if (!q) return true;
+        return `${f.name} ${f.bambu_name} ${f.short_desc} ${f.watch_out} ${f.sub_group}`.toLowerCase().includes(q);
+      });
+      return items
+        .map((f) => {
+          const ov = f.filament_ov || {};
+          const kv = Object.entries(ov)
+            .slice(0, 5)
+            .map(([k, v]) => `<span class="gs-kv">${esc(k)}: <b>${esc(Array.isArray(v) ? v[0] : v)}</b></span>`)
+            .join("");
+          return `<div class="gs-card">
+            <div class="gs-card-head">
+              <strong>${esc(f.name)}</strong>
+              ${f.badge ? `<span class="gs-badge ${badgeClass(f.badge)}">${esc(f.badge)}</span>` : ""}
+            </div>
+            <div class="gs-card-meta">${esc(f.bambu_name)}</div>
+            <div class="gs-card-desc">${esc(f.short_desc)}</div>
+            ${f.watch_out ? `<div class="gs-watchout">⚠️ ${esc(f.watch_out)}</div>` : ""}
+            <div class="gs-kv-row">${kv}</div>
+            <div class="gs-card-actions">
+              <button type="button" class="btn btn-primary btn-xs" onclick="gsInstallSingleFilament('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj do Bambu Studio", "Install to Bambu Studio"))}</button>
+            </div>
+          </div>`;
+        })
+        .join("");
+    }
+    const nozzleItems = c.process_profiles.filter((p) => p.nozzle === gs.nozzleTab);
+    const items = nozzleItems.filter((p) => {
+      if (gs.heightFilter !== "Wszystkie" && p.height !== gs.heightFilter) return false;
+      if (q) return `${p.bambu_name} ${p.desc} ${p.watch_out} ${p.height}`.toLowerCase().includes(q);
+      return true;
+    });
+    return items
+      .map((p) => {
+        const ov = p.process_ov || {};
+        const picks = [
+          ["layer_height", tr("Warstwa", "Layer")],
+          ["wall_loops", tr("Ściany", "Walls")],
+          ["sparse_infill_density", tr("Wypeł.", "Infill")],
+          ["outer_wall_speed", tr("Prędkość", "Speed")],
+          ["default_acceleration", tr("Przysp.", "Accel")],
+        ]
+          .filter(([k]) => ov[k] != null)
+          .map(([k, lbl]) => {
+            const v = Array.isArray(ov[k]) ? ov[k][0] : ov[k];
+            return `<span class="gs-kv">${esc(lbl)}: <b>${esc(v)}</b></span>`;
+          })
+          .join("");
+        return `<div class="gs-card">
+          <div class="gs-card-head">
+            <strong>${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
+            <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
+          </div>
+          <div class="gs-card-desc">${esc(p.desc)}</div>
+          ${p.watch_out ? `<div class="gs-watchout">⚠️ ${esc(p.watch_out)}</div>` : ""}
+          <div class="gs-kv-row">${picks}</div>
+          <div class="gs-card-actions">
+            <button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleProcess('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj profil", "Install Profile"))}</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  window.gsSetProfSearch = function (v) {
+    gs.profSearch = v;
+    const wrap = document.getElementById("gs-profs-cards-wrap");
+    if (wrap) {
+      wrap.innerHTML = buildNozzleCardsHtml() || `<div class="muted-line">${esc(tr("Brak wyników.", "No results."))}</div>`;
+    }
+  };
+  window.gsInstallSingleProcess = async function (pid) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/install-process", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset_ids: [pid] }),
+      });
+      showToast(tr("Zainstalowano profil procesu!", "Installed process profile!") + (res.bambu_running ? tr(" (Zrestartuj Bambu Studio)", " (Restart Bambu Studio)") : ""));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsInstallNozzleBatch = async function (nozzle) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/install-process", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nozzle }),
+      });
+      showToast(tr(`Zainstalowano ${res.installed_count} profili dla dyszy ${nozzle} mm!`, `Installed ${res.installed_count} profiles for ${nozzle} mm nozzle!`));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsInstallFilBatch = async function (mode) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/install-filament", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      showToast(tr(`Zainstalowano ${res.installed_count} profili filamentów!`, `Installed ${res.installed_count} filament profiles!`));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  // =========================================================================
+  // VIEW 3: PERMANENT G-CODE WIZARD
+  // =========================================================================
+  async function refreshWizardPreview() {
+    if (!gs.wizConfig) return;
+    try {
+      gs.wizPreview = await gsFetch("/api/gcode-studio/wizard/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: gs.wizConfig }),
+      });
+      if (gs.subView === "wizard") updateWizardPreviewPane();
+    } catch (err) {
+      gs.wizPreview = { error: err.message };
+      if (gs.subView === "wizard") updateWizardPreviewPane();
+    }
+  }
+
+  function scheduleWizardPreview() {
+    clearTimeout(gs.wizTimer);
+    gs.wizTimer = setTimeout(refreshWizardPreview, 240);
+  }
+
+  function updateWizardPreviewPane() {
+    const box = document.getElementById("gs-wiz-preview-pane");
+    if (!box) return;
+    const pv = gs.wizPreview;
+    if (!pv) {
+      box.innerHTML = `<div class="muted-line">${esc(tr("Generowanie podglądu G-code…", "Generating G-code preview…"))}</div>`;
+      return;
+    }
+    if (pv.error) {
+      box.innerHTML = `<div class="gs-watchout">⚠️ ${esc(pv.error)}</div>`;
+      return;
+    }
+    const warns = pv.warnings || pv.safety_warnings || [];
+    const logs = pv.logs || pv.changes || [];
+    const codeTabs = [
+      { k: "machine_start_gcode", l: "Start G-code" },
+      { k: "machine_end_gcode", l: "End G-code" },
+      { k: "before_layer_change_gcode", l: "Before Layer" },
+      { k: "timelapse_gcode", l: "Timelapse" },
+    ];
+    const gcodes = pv.gcodes || pv;
+    const activeCode = gcodes[gs.wizCodeTab] || "";
+
+    box.innerHTML = `
+      <div class="gs-safety-strip ${warns.length ? "warn" : "ok"}">
+        ${
+          warns.length
+            ? `<strong>⚠️ ${esc(tr("Uwagi bezpieczeństwa", "Safety Notices"))} (${warns.length}):</strong><ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`
+            : `<strong>🟢 ${esc(tr("Audyt bezpieczeństwa G-code: OK", "G-code Safety Audit: OK"))}</strong>`
+        }
+      </div>
+      ${logs.length ? `<div class="gs-wiz-logs">${logs.map((x) => `<span class="gs-kv">✓ ${esc(x)}</span>`).join("")}</div>` : ""}
+      <div class="gs-cat-pills sub" style="margin:10px 0 8px">
+        ${codeTabs
+          .map(
+            (t) => `<button type="button" class="gs-pill ${gs.wizCodeTab === t.k ? "active" : ""}" onclick="gsSetWizCodeTab('${t.k}')">${esc(t.l)}</button>`
+          )
+          .join("")}
+      </div>
+      <textarea id="gs-wiz-gcode-text" class="gs-code-area" readonly>${esc(activeCode)}</textarea>
+    `;
+  }
+
+  function renderWizardView(container) {
+    const c = gs.catalog;
+    const cfg = gs.wizConfig || c.wizard_default;
+    const printers = c.available_printers && c.available_printers.length ? c.available_printers : [cfg.base_printer];
+    const plates = [
+      "Textured PEI Plate (Teksturowana)",
+      "Smooth PEI Plate / High Temp Plate (Gładka)",
+      "Cool Plate SuperTack",
+      "Engineering Plate",
+    ];
+    const melOpts = c.wizard_melody_options || ["Fabryczna Bambu", "Cisza (Mute)"];
+
+    const optList = (arr, cur) =>
+      arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
+    const chk = (key, label) =>
+      `<label class="checkbox-row"><input type="checkbox" ${cfg[key] ? "checked" : ""} onchange="gsWizSet('${key}', this.checked)" /><span>${esc(label)}</span></label>`;
+
+    const tplBtns = Object.keys(c.wizard_templates || {})
+      .map(
+        (tname) => `<button type="button" class="gs-pill" onclick="gsWizApplyTemplate(${esc(JSON.stringify(tname))})">${esc(tname)}</button>`
+      )
+      .join("");
+
+    const libOpts = (c.library_files || [])
+      .filter((f) => String(f.file_ext || "").toLowerCase().includes("3mf"))
+      .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
+      .join("");
+
+    container.innerHTML = `
+      <div class="gs-split-layout wiz">
+        <div class="card gs-wiz-form">
+          <div class="card-header" style="margin-bottom:10px">
+            <h3>🧙 ${esc(tr("Konfiguracja Stałego G-code", "Permanent G-code Configuration"))}</h3>
+          </div>
+          <div class="gs-cat-pills sub" style="margin-bottom:12px">${tplBtns}</div>
+
+          <div class="gs-form-grid">
+            <label class="gs-field">
+              <span>${esc(tr("Drukarka bazowa", "Base Printer"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('base_printer', this.value)">${optList(printers, cfg.base_printer)}</select>
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("Nazwa profilu", "Profile Name"))}</span>
+              <input type="text" class="input select-sm" value="${esc(cfg.profile_name)}" oninput="gsWizSet('profile_name', this.value)" />
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("Płyta robocza", "Build Plate"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('build_plate', this.value)">${optList(plates, cfg.build_plate)}</select>
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("Flush startowy", "Start Flush"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('flush_amount', this.value)">
+                ${optList(["100 mm (fabryczny)", "50 mm (połowa)", "25 mm (Poop Saver)", "10 mm (minimum)"], cfg.flush_amount)}
+              </select>
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("Poziomowanie ABL", "ABL Mode"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('abl_mode', this.value)">${optList(["checkbox", "skip", "force"], cfg.abl_mode)}</select>
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("Kalibracja Flow", "Flow Cal"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('flow_cal_mode', this.value)">${optList(["checkbox", "skip", "force"], cfg.flow_cal_mode)}</select>
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("Linia Prime", "Prime Line"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('prime_line', this.value)">${optList(["factory", "short", "none"], cfg.prime_line)}</select>
+            </label>
+            <label class="gs-field">
+              <span>${esc(tr("PEI Z-Offset (mm)", "PEI Z-Offset (mm)"))}</span>
+              <select class="input select-sm" onchange="gsWizSet('pei_z_offset', this.value)">${optList(["-0.04", "-0.02", "0.00", "+0.02", "+0.04"], cfg.pei_z_offset)}</select>
+            </label>
+          </div>
+
+          <details class="gs-accordion" open>
+            <summary>🚀 ${esc(tr("Start & Czujniki", "Start & Sensors"))}</summary>
+            <div class="gs-chk-grid">
+              ${chk("ams_load", tr("Zachowaj ładowanie AMS", "Keep AMS Load"))}
+              ${chk("parallel_preheat", tr("Równoległe grzanie", "Parallel Preheat"))}
+              ${chk("bed_heat_soak", tr("Wygrzewanie stołu (Heat Soak)", "Bed Heat Soak"))}
+              ${chk("vibration_sweep", tr("Test wibracji (Input Shaper)", "Vibration Sweep"))}
+              ${chk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe"))}
+              ${chk("tangle_detect", tr("Wykrywanie splątania AMS", "Tangle Detect"))}
+              ${chk("plate_detect", tr("Detekcja płyty roboczej", "Plate Detect"))}
+              ${chk("clump_detect", tr("Detekcja gluta na dyszy", "Nozzle Clump Detect"))}
+              ${chk("motor_noise_cancel", tr("Tłumienie hałasu silników", "Motor Noise Cancel"))}
+              ${chk("logo_lamp", tr("Podświetlenie logo głowicy", "Toolhead Logo Lamp"))}
+              ${chk("clear_timelapse", tr("Wyczyść G-code Timelapse", "Clear Timelapse G-code"))}
+            </div>
+          </details>
+
+          <details class="gs-accordion" open>
+            <summary>🎵 ${esc(tr("Melodie Start / Koniec & Zakończenie druku", "Melodies & End G-code"))}</summary>
+            <div class="gs-form-grid">
+              <label class="gs-field">
+                <span>${esc(tr("Melodia startowa", "Start Melody"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('start_melody', this.value)">${optList(melOpts, cfg.start_melody)}</select>
+              </label>
+              <label class="gs-field">
+                <span>${esc(tr("Głośność startu", "Start Volume"))}: ${cfg.start_melody_volume}%</span>
+                <input type="range" min="10" max="100" step="5" value="${cfg.start_melody_volume}" oninput="gsWizSet('start_melody_volume', Number(this.value))" />
+              </label>
+              <label class="gs-field">
+                <span>${esc(tr("Melodia końcowa", "End Melody"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('end_melody', this.value)">${optList(melOpts, cfg.end_melody)}</select>
+              </label>
+              <label class="gs-field">
+                <span>${esc(tr("Głośność końca", "End Volume"))}: ${cfg.end_melody_volume}%</span>
+                <input type="range" min="10" max="100" step="5" value="${cfg.end_melody_volume}" oninput="gsWizSet('end_melody_volume', Number(this.value))" />
+              </label>
+              <label class="gs-field">
+                <span>${esc(tr("Stół po druku", "End Bed Mode"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode)}</select>
+              </label>
+              <label class="gs-field">
+                <span>${esc(tr("Prędkość od 2. warstwy", "Speed from Layer 2"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('layer2_speed', this.value)">${optList(["100%", "50%", "124%", "166%"], cfg.layer2_speed)}</select>
+              </label>
+              <label class="gs-field">
+                <span>❄️ ${esc(tr("Cel chłodzenia stołu (°C)", "Bed Cooldown Target (°C)"))}</span>
+                <select class="input select-sm" onchange="gsWizSet('wait_bed_cool_temp', this.value)">${optList(["35", "39", "42", "45"], String(cfg.wait_bed_cool_temp || "39"))}</select>
+              </label>
+              <label class="gs-field">
+                <span>⏱️ ${esc(tr("Czas nadmuchu stołu (s, 0=auto)", "Bed Cool Fan Sec (0=auto)"))}</span>
+                <input type="number" class="input select-sm" min="0" max="1800" step="15" value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="gsWizSet('wait_bed_cool_sec', Number(this.value || 0))" />
+              </label>
+            </div>
+            <div class="gs-chk-grid" style="margin-top:8px">
+              ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload AMS at End"))}
+              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anti-Ooze)", "Anti-Ooze Clean Tip"))}
+              ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print"))}
+              ${chk("wait_bed_cool", tr("Czekaj na schłodzenie stołu", "Wait Bed Cooldown"))}
+              ${chk("post_fan_cool_90s", tr("Chłodzenie wentylatorem 90s", "Post-Print Fan 90s"))}
+              ${chk("slow_anneal_cooldown", tr("Powolne studzenie (Anneal)", "Slow Anneal Cooldown"))}
+              ${chk("end_lamp_blink", tr("Mignij lampką na koniec", "Blink Lamp on Finish"))}
+              ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Pose"))}
+              ${chk("auto_eject", tr("Auto-Eject (⚠️ eksperymentalne)", "Auto-Eject (⚠️ experimental)"))}
+            </div>
+          </details>
+        </div>
+
+        <div class="card gs-wiz-preview-col">
+          <div class="card-header" style="margin-bottom:10px">
+            <h3>👁️ ${esc(tr("Podgląd na żywo & Zapis", "Live Preview & Save"))}</h3>
+            <div class="btn-row">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizRefresh()">🔄 ${esc(tr("Odśwież", "Refresh"))}</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="gsWizSave()">💾 ${esc(tr("Zapisz w Bambu Studio", "Save to Bambu Studio"))}</button>
+            </div>
+          </div>
+          <div id="gs-wiz-preview-pane"></div>
+          ${
+            c.bambu_studio_installed
+              ? `<div class="gs-cli-test-box">
+                  <div class="gs-field">
+                    <span>🧪 ${esc(tr("Test składni w Bambu Studio CLI (wybierz przykładowy .3mf)", "Syntax Test in Bambu CLI (pick sample .3mf)"))}</span>
+                    <div class="btn-row wrap">
+                      <select id="gs-wiz-cli-lib" class="input select-sm" style="flex:1">
+                        <option value="">— ${esc(tr("Wybierz .3mf z biblioteki", "Pick library .3mf"))} —</option>
+                        ${libOpts}
+                      </select>
+                      <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizTestCli()">🧪 ${esc(tr("Test CLI", "Run CLI Test"))}</button>
+                    </div>
+                  </div>
+                  <div id="gs-wiz-cli-out" class="muted-line"></div>
+                </div>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+    updateWizardPreviewPane();
+  }
+
+  window.gsWizSet = function (key, val) {
+    if (!gs.wizConfig) return;
+    gs.wizConfig[key] = val;
+    if (key === "start_melody") gs.wizConfig.start_sound = val !== "Cisza (Mute)";
+    if (key === "end_melody") gs.wizConfig.end_sound = val !== "Cisza (Mute)";
+    scheduleWizardPreview();
+  };
+  window.gsWizApplyTemplate = function (tname) {
+    const tpl = (gs.catalog.wizard_templates || {})[tname];
+    if (!tpl) return;
+    gs.wizConfig = Object.assign({}, tpl);
+    renderGcodeStudio();
+    refreshWizardPreview();
+  };
+  window.gsSetWizCodeTab = function (tab) {
+    gs.wizCodeTab = tab;
+    updateWizardPreviewPane();
+  };
+  window.gsWizRefresh = refreshWizardPreview;
+  window.gsWizSave = async function () {
+    if (!gs.wizConfig) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/wizard/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: gs.wizConfig }),
+      });
+      showToast(
+        tr(`Zapisano profil kreatora (${res.saved_paths.length} plik(i))!`, `Saved wizard profile (${res.saved_paths.length} file(s))!`) +
+          (res.bambu_running ? tr(" Uruchom ponownie Bambu Studio.", " Restart Bambu Studio.") : "")
+      );
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsWizTestCli = async function () {
+    const libId = document.getElementById("gs-wiz-cli-lib")?.value;
+    if (!libId) return showToast(tr("Wybierz przykładowy plik .3mf z biblioteki.", "Select a sample .3mf from library."), "error");
+    const out = document.getElementById("gs-wiz-cli-out");
+    if (out) out.textContent = tr("Uruchamianie testu w bambu-studio.exe CLI…", "Running Bambu CLI test…");
+    const fd = new FormData();
+    fd.append("config_json", JSON.stringify(gs.wizConfig));
+    fd.append("library_model_id", libId);
+    try {
+      const res = await gsFetch("/api/gcode-studio/wizard/test-cli", { method: "POST", body: fd });
+      if (out) out.textContent = (res.ok ? "✅ " : "❌ ") + (res.summary || res.message || JSON.stringify(res));
+    } catch (err) {
+      if (out) out.textContent = "❌ " + err.message;
+    }
+  };
+
+  // =========================================================================
+  // VIEW 4: BAMBU STUDIO PROFILE MANAGER
+  // =========================================================================
+  async function loadProfileManager() {
+    try {
+      gs.mgrData = await gsFetch("/api/gcode-studio/profiles");
+      if (gs.subView === "manager") renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderManagerView(container) {
+    if (!gs.mgrData) {
+      container.innerHTML = `<div class="card"><div class="muted-line">${esc(tr("Wczytywanie profili Bambu Studio…", "Loading Bambu Studio profiles…"))}</div></div>`;
+      loadProfileManager();
+      return;
+    }
+    const d = gs.mgrData;
+    const profs = d.profiles || { machine: [], filament: [], process: [] };
+    const list = (profs[gs.mgrTab] || []).filter((p) => {
+      if (!gs.mgrSearch.trim()) return true;
+      return `${p.name || ""} ${p.path || ""}`.toLowerCase().includes(gs.mgrSearch.trim().toLowerCase());
+    });
+
+    const tabBtns = [
+      { id: "machine", lbl: `${tr("Drukarki", "Printers")} (${(profs.machine || []).length})` },
+      { id: "filament", lbl: `${tr("Filamenty", "Filaments")} (${(profs.filament || []).length})` },
+      { id: "process", lbl: `${tr("Procesy", "Processes")} (${(profs.process || []).length})` },
+    ];
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header" style="margin-bottom:12px">
+          <div class="gs-cat-pills">
+            ${tabBtns
+              .map(
+                (t) => `<button type="button" class="gs-pill ${gs.mgrTab === t.id ? "active" : ""}" onclick="gsMgrSetTab('${t.id}')">${esc(t.lbl)}</button>`
+              )
+              .join("")}
+          </div>
+          <div class="btn-row wrap">
+            ${
+              d.duplicate_bambuspools_count > 0
+                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCleanupDups()">🧹 ${esc(tr(`Wyczyść duplikaty (${d.duplicate_bambuspools_count})`, `Clean Duplicates (${d.duplicate_bambuspools_count})`))}</button>`
+                : ""
+            }
+            ${
+              d.cloud_sync_enabled !== null
+                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrToggleCloud(${d.cloud_sync_enabled ? "false" : "true"})">
+                    ☁️ Cloud Sync: ${d.cloud_sync_enabled ? "ON" : "OFF"}
+                  </button>`
+                : ""
+            }
+            ${
+              d.bambu_running
+                ? `<button type="button" class="btn btn-danger-ghost btn-sm" onclick="gsMgrCloseBambu()">⏹ ${esc(tr("Zamknij Bambu Studio", "Close Bambu Studio"))}</button>`
+                : ""
+            }
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer">
+              📥 ${esc(tr("Import ZIP", "Import ZIP"))}
+              <input type="file" accept=".zip" class="hidden" onchange="gsMgrImportZip(this.files[0])" />
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrExportZip()" ${gs.mgrSelectedPaths.size ? "" : "disabled"}>
+              📤 ${esc(tr("Eksport ZIP", "Export ZIP"))} (${gs.mgrSelectedPaths.size})
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="gsMgrRefresh()">🔄</button>
+          </div>
+        </div>
+
+        <input type="search" id="gs-mgr-search" class="input select-sm gs-search-inp" style="margin-bottom:12px" value="${esc(gs.mgrSearch)}"
+          placeholder="${esc(tr("Filtruj profile po nazwie…", "Filter profiles by name…"))}"
+          oninput="gsMgrSetSearch(this.value)" />
+
+        <div id="gs-mgr-list-wrap" class="gs-mgr-list">
+          ${
+            list.length
+              ? list
+                  .map((p) => {
+                    const checked = gs.mgrSelectedPaths.has(p.path);
+                    return `<div class="gs-mgr-row">
+                      <label class="gs-mgr-name">
+                        <input type="checkbox" ${checked ? "checked" : ""} onchange="gsMgrToggleSelect(${esc(JSON.stringify(p.path))})" />
+                        <div>
+                          <strong>${esc(p.name)}</strong>
+                          <div class="muted-line" style="font-size:0.76rem">${esc(p.inherits ? `↳ ${p.inherits}` : "")} ${p.source ? `· ${esc(p.source)}` : ""}</div>
+                        </div>
+                      </label>
+                      <div class="btn-row" style="gap:4px">
+                        ${gs.mgrTab === "machine" ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrOpenInWizard(${esc(JSON.stringify(p.path))})">🧙 ${esc(tr("Kreator", "Wizard"))}</button>` : ""}
+                        <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrRename(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">✏️</button>
+                        <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrDuplicate(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
+                        <button type="button" class="btn btn-danger-ghost btn-xs" onclick="gsMgrDelete(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
+                      </div>
+                    </div>`;
+                  })
+                  .join("")
+              : `<div class="muted-line">${esc(tr("Brak profili użytkownika w tej kategorii.", "No user profiles in this category."))}</div>`
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  window.gsMgrRefresh = loadProfileManager;
+  window.gsMgrSetTab = function (t) {
+    gs.mgrTab = t;
+    renderGcodeStudio();
+  };
+  function buildMgrRowsHtml() {
+    if (!gs.mgrData) return "";
+    const profs = gs.mgrData.profiles || { machine: [], filament: [], process: [] };
+    const list = (profs[gs.mgrTab] || []).filter((p) => {
+      if (!gs.mgrSearch.trim()) return true;
+      return `${p.name || ""} ${p.path || ""}`.toLowerCase().includes(gs.mgrSearch.trim().toLowerCase());
+    });
+    if (!list.length) {
+      return `<div class="muted-line">${esc(tr("Brak profili użytkownika w tej kategorii.", "No user profiles in this category."))}</div>`;
+    }
+    return list
+      .map((p) => {
+        const checked = gs.mgrSelectedPaths.has(p.path);
+        return `<div class="gs-mgr-row">
+          <label class="gs-mgr-name">
+            <input type="checkbox" ${checked ? "checked" : ""} onchange="gsMgrToggleSelect(${esc(JSON.stringify(p.path))})" />
+            <div>
+              <strong>${esc(p.name)}</strong>
+              <div class="muted-line" style="font-size:0.76rem">${esc(p.inherits ? `↳ ${p.inherits}` : "")} ${p.source ? `· ${esc(p.source)}` : ""}</div>
+            </div>
+          </label>
+          <div class="btn-row" style="gap:4px">
+            ${gs.mgrTab === "machine" ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrOpenInWizard(${esc(JSON.stringify(p.path))})">🧙 ${esc(tr("Kreator", "Wizard"))}</button>` : ""}
+            <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrRename(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">✏️</button>
+            <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrDuplicate(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">📋</button>
+            <button type="button" class="btn btn-danger-ghost btn-xs" onclick="gsMgrDelete(${esc(JSON.stringify(p.path))}, ${esc(JSON.stringify(p.name))})">🗑️</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  window.gsMgrSetSearch = function (v) {
+    gs.mgrSearch = v;
+    const wrap = document.getElementById("gs-mgr-list-wrap");
+    if (wrap) wrap.innerHTML = buildMgrRowsHtml();
+  };
+  window.gsMgrToggleSelect = function (path) {
+    if (gs.mgrSelectedPaths.has(path)) gs.mgrSelectedPaths.delete(path);
+    else gs.mgrSelectedPaths.add(path);
+    renderGcodeStudio();
+  };
+  window.gsMgrOpenInWizard = async function (path) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/wizard/load-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: path }),
+      });
+      gs.wizConfig = res.config;
+      gs.subView = "wizard";
+      renderGcodeStudio();
+      refreshWizardPreview();
+      showToast(tr("Wczytano profil do Kreatora G-code!", "Loaded profile into G-code Wizard!"));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrRename = async function (path, oldName) {
+    const newName = window.prompt(tr("Nowa nazwa profilu:", "New profile name:"), oldName);
+    if (!newName || !newName.trim() || newName.trim() === oldName) return;
+    try {
+      await gsFetch("/api/gcode-studio/profiles/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: path, new_name: newName.trim() }),
+      });
+      showToast(tr("Zmieniono nazwę profilu.", "Profile renamed."));
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrDuplicate = async function (path, oldName) {
+    const newName = window.prompt(tr("Nazwa kopii profilu:", "Duplicate profile name:"), `${oldName} Copy`);
+    if (!newName || !newName.trim()) return;
+    try {
+      await gsFetch("/api/gcode-studio/profiles/duplicate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: path, new_name: newName.trim() }),
+      });
+      showToast(tr("Zduplikowano profil.", "Profile duplicated."));
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrDelete = async function (path, name) {
+    if (!window.confirm(`${tr("Usunąć profil", "Delete profile")} "${name}"?`)) return;
+    try {
+      await gsFetch("/api/gcode-studio/profiles/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_path: path }),
+      });
+      gs.mgrSelectedPaths.delete(path);
+      showToast(tr("Usunięto profil.", "Profile deleted."));
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrExportZip = async function () {
+    const paths = Array.from(gs.mgrSelectedPaths);
+    if (!paths.length) return;
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/export-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ json_paths: paths }),
+      });
+      window.location.href = res.download_url;
+      showToast(tr(`Wyeksportowano ${res.count} profili do ZIP.`, `Exported ${res.count} profiles to ZIP.`));
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrImportZip = async function (file) {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/import-zip", { method: "POST", body: fd });
+      showToast(tr(`Zaimportowano ${res.imported_count} profili!`, `Imported ${res.imported_count} profiles!`));
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrCleanupDups = async function () {
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/cleanup-duplicates", { method: "POST" });
+      showToast(res.message || tr("Wyczyszczono duplikaty.", "Duplicates cleaned."));
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrToggleCloud = async function (en) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/cloud-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !!en }),
+      });
+      showToast(res.message || "OK");
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsMgrCloseBambu = async function () {
+    try {
+      await gsFetch("/api/gcode-studio/profiles/close-bambu", { method: "POST" });
+      showToast(tr("Zamknięto Bambu Studio.", "Closed Bambu Studio."));
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  // =========================================================================
+  // VIEW 5: TOOLS & M1006 MELODIES JUKEBOX
+  // =========================================================================
+  function renderToolsView(container) {
+    const c = gs.catalog;
+    const mels = c.melodies || [];
+    const curMel = mels.find((m) => m.key === gs.melodyKey) || mels[0];
+    const lib3mf = (c.library_files || [])
+      .filter((f) => String(f.file_ext || "").toLowerCase().includes("3mf"))
+      .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
+      .join("");
+
+    container.innerHTML = `
+      <div class="gs-tools-grid">
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px">
+            <h3>🎵 ${esc(tr("Jukebox Melodii Bambu M1006", "Bambu M1006 Melody Jukebox"))}</h3>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" onclick="gsPlayMelodyKey('${esc(curMel ? curMel.key : "")}')">▶ ${esc(tr("Odsłuchaj", "Play"))}</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="gsStopMelody()">⏹ ${esc(tr("Stop", "Stop"))}</button>
+            </div>
+          </div>
+          <div class="gs-cat-pills sub" style="margin-bottom:10px">
+            ${mels
+              .map(
+                (m) => `<button type="button" class="gs-pill ${m.key === gs.melodyKey ? "active" : ""}" onclick="gsSelectMelody('${esc(m.key)}')">${esc(m.icon)} ${esc(m.label)}</button>`
+              )
+              .join("")}
+          </div>
+          ${curMel ? `<div class="muted-line" style="margin-bottom:8px">${esc(curMel.desc)}</div>` : ""}
+          <label class="gs-field">
+            <span>${esc(tr("Głośność", "Volume"))}: <b id="gs-mel-vol-lbl">${gs.melodyVol}%</b></span>
+            <input type="range" min="10" max="100" step="5" value="${gs.melodyVol}" oninput="gsSetMelodyVol(Number(this.value))" />
+          </label>
+          <textarea id="gs-mel-gcode" class="gs-code-area compact" readonly>${esc(gs.melodyGcode || (curMel ? curMel.gcode : ""))}</textarea>
+          <div class="btn-row" style="margin-top:8px">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="gsCopyMelodyGcode()">📋 ${esc(tr("Kopiuj M1006 G-code", "Copy M1006 G-code"))}</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px">
+            <h3>🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf)", "Temperature Tower Generator (.3mf)"))}</h3>
+          </div>
+          <div class="gs-form-grid">
+            <label class="gs-field"><span>${esc(tr("Start °C (dół)", "Start °C"))}</span><input type="number" id="gs-tt-start" class="input select-sm" value="230" min="160" max="320" /></label>
+            <label class="gs-field"><span>${esc(tr("Koniec °C (góra)", "End °C"))}</span><input type="number" id="gs-tt-end" class="input select-sm" value="195" min="160" max="320" /></label>
+            <label class="gs-field"><span>${esc(tr("Krok °C", "Step °C"))}</span><input type="number" id="gs-tt-step" class="input select-sm" value="5" min="1" max="25" /></label>
+            <label class="gs-field"><span>${esc(tr("Wysokość sekcji (mm)", "Section mm"))}</span><input type="number" id="gs-tt-mm" class="input select-sm" value="5.0" step="0.5" /></label>
+          </div>
+          <div class="gs-field">
+            <span>${esc(tr("Plik .3mf wieży (upload lub z biblioteki)", "Tower .3mf (upload or library)"))}</span>
+            <input type="file" id="gs-tt-file" accept=".3mf" class="input select-sm" />
+            <select id="gs-tt-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${lib3mf}</select>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="gsRunTempTower()">🌡️ ${esc(tr("Wstrzyknij wieżę temperatur", "Generate Temp Tower"))}</button>
+          ${
+            gs.tempTowerRes
+              ? `<div class="gs-result-box" style="margin-top:10px">
+                  <div class="gs-result-head">
+                    <strong>✅ ${esc(gs.tempTowerRes.output_filename)}</strong>
+                    <a class="btn btn-primary btn-xs" href="${esc(gs.tempTowerRes.download_url)}" download>⬇️ ${esc(tr("Pobierz", "Download"))}</a>
+                  </div>
+                  <ul class="gs-changes-list">${(gs.tempTowerRes.changes || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+                </div>`
+              : ""
+          }
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px">
+            <h3>🔍 ${esc(tr("Analizator Pliku (.3mf / .gcode)", "File Analyzer (.3mf / .gcode)"))}</h3>
+          </div>
+          <div class="gs-field">
+            <input type="file" id="gs-an-file" accept=".3mf,.gcode" class="input select-sm" />
+            <select id="gs-an-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${lib3mf}</select>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="gsRunAnalyze()">🔍 ${esc(tr("Analizuj plik", "Analyze File"))}</button>
+          ${
+            gs.analyzeRes
+              ? `<div class="gs-result-box" style="margin-top:10px">
+                  <strong>${esc(gs.analyzeRes.filename)}</strong>
+                  <div class="gs-kv-row" style="margin-top:6px">
+                    ${Object.entries(gs.analyzeRes.analysis || {})
+                      .filter(([_, v]) => v !== null && v !== "" && typeof v !== "object")
+                      .slice(0, 12)
+                      .map(([k, v]) => `<span class="gs-kv">${esc(k)}: <b>${esc(v)}</b></span>`)
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px">
+            <h3>⚖️ ${esc(tr("Porównywarka dwóch .3mf (Diff)", "Compare Two .3mf Files (Diff)"))}</h3>
+          </div>
+          <div class="gs-form-grid">
+            <label class="gs-field"><span>${esc(tr("Plik A", "File A"))}</span><input type="file" id="gs-diff-a" accept=".3mf" class="input select-sm" /></label>
+            <label class="gs-field"><span>${esc(tr("Plik B", "File B"))}</span><input type="file" id="gs-diff-b" accept=".3mf" class="input select-sm" /></label>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="gsRunDiff()">⚖️ ${esc(tr("Porównaj parametry", "Compare Settings"))}</button>
+          ${
+            gs.diffRes
+              ? `<div class="gs-result-box" style="margin-top:10px">
+                  <strong>${esc(tr("Znaleziono różnic", "Differences found"))}: ${gs.diffRes.diff_count}</strong>
+                  <div class="gs-diff-table">
+                    ${(gs.diffRes.diffs || [])
+                      .slice(0, 60)
+                      .map((d) => `<div class="gs-diff-row"><code>${esc(d.key)}</code><span class="gs-diff-a">${esc(d.val_a)}</span><span class="gs-diff-b">${esc(d.val_b)}</span></div>`)
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  window.gsSelectMelody = async function (key) {
+    gs.melodyKey = key;
+    try {
+      const res = await gsFetch("/api/gcode-studio/melodies/gcode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ melody_key: key, volume_pct: gs.melodyVol }),
+      });
+      gs.melodyGcode = res.gcode;
+    } catch (_) {}
+    renderGcodeStudio();
+  };
+  window.gsSetMelodyVol = async function (vol) {
+    gs.melodyVol = vol;
+    const lbl = document.getElementById("gs-mel-vol-lbl");
+    if (lbl) lbl.textContent = `${vol}%`;
+    try {
+      const res = await gsFetch("/api/gcode-studio/melodies/gcode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ melody_key: gs.melodyKey, volume_pct: vol }),
+      });
+      gs.melodyGcode = res.gcode;
+      const ta = document.getElementById("gs-mel-gcode");
+      if (ta) ta.value = res.gcode;
+    } catch (_) {}
+  };
+  window.gsCopyMelodyGcode = function () {
+    const ta = document.getElementById("gs-mel-gcode");
+    if (!ta) return;
+    navigator.clipboard?.writeText(ta.value);
+    showToast(tr("Skopiowano blok M1006 do schowka!", "Copied M1006 G-code!"));
+  };
+  window.gsRunTempTower = async function () {
+    const file = document.getElementById("gs-tt-file")?.files?.[0];
+    const libId = document.getElementById("gs-tt-lib")?.value || "";
+    if (!file && !libId) return showToast(tr("Wybierz plik .3mf.", "Choose a .3mf file."), "error");
+    const fd = new FormData();
+    fd.append("start_temp", document.getElementById("gs-tt-start")?.value || "230");
+    fd.append("end_temp", document.getElementById("gs-tt-end")?.value || "195");
+    fd.append("step_temp", document.getElementById("gs-tt-step")?.value || "5");
+    fd.append("step_mm", document.getElementById("gs-tt-mm")?.value || "5.0");
+    if (file) fd.append("file", file);
+    else fd.append("library_model_id", libId);
+    try {
+      gs.tempTowerRes = await gsFetch("/api/gcode-studio/tools/temp-tower", { method: "POST", body: fd });
+      showToast(tr("Wygenerowano wieżę temperatur!", "Temperature tower generated!"));
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsRunAnalyze = async function () {
+    const file = document.getElementById("gs-an-file")?.files?.[0];
+    const libId = document.getElementById("gs-an-lib")?.value || "";
+    if (!file && !libId) return showToast(tr("Wybierz plik .3mf lub .gcode.", "Choose a .3mf or .gcode file."), "error");
+    const fd = new FormData();
+    if (file) fd.append("file", file);
+    else fd.append("library_model_id", libId);
+    try {
+      gs.analyzeRes = await gsFetch("/api/gcode-studio/tools/analyze", { method: "POST", body: fd });
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsRunDiff = async function () {
+    const fa = document.getElementById("gs-diff-a")?.files?.[0];
+    const fb = document.getElementById("gs-diff-b")?.files?.[0];
+    if (!fa || !fb) return showToast(tr("Wybierz oba pliki .3mf do porównania.", "Choose both .3mf files."), "error");
+    const fd = new FormData();
+    fd.append("file_a", fa);
+    fd.append("file_b", fb);
+    try {
+      gs.diffRes = await gsFetch("/api/gcode-studio/tools/compare-3mf", { method: "POST", body: fd });
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+})();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.46 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.47 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.46</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.47</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -782,6 +782,9 @@
             <button type="button" class="subtab-pill" data-studio-sub="slicers" onclick="setPcStudioSub('slicers')">
               <span>🎨</span> <span data-i18n="studio.sub_slicers">Slicers &amp; Pre-Flight</span>
             </button>
+            <button type="button" class="subtab-pill" data-studio-sub="gcode" onclick="setPcStudioSub('gcode')">
+              <span>⚙️</span> <span data-i18n="studio.sub_gcode">G-code &amp; Profiles</span>
+            </button>
             <button type="button" class="subtab-pill" data-studio-sub="cheatsheets" onclick="setPcStudioSub('cheatsheets')">
               <span>📘</span> <span data-i18n="studio.sub_cheatsheets">Cheat Sheets</span>
             </button>
@@ -904,6 +907,11 @@
             <div id="studio-calis-box" class="breakdown-chips" style="margin-bottom:14px"></div>
             <div id="studio-projects-grid" class="spools-grid"></div>
           </div>
+        </div>
+
+        <!-- Studio Sub-Pane 2b: Bambu G-code & Profile Studio -->
+        <div id="studio-pane-gcode" class="subtab-pane-stack hidden">
+          <div id="gcode-studio-root"></div>
         </div>
 
         <!-- Studio Sub-Pane 3: Bambu Studio / OrcaSlicer Practical Cheat Sheets -->
@@ -1311,7 +1319,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.46 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.47 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2349,6 +2357,7 @@
   <div id="toast-container" class="toast-container"></div>
   <script src="/static/i18n.js"></script>
   <script src="/static/studio_guides_extra.js"></script>
+  <script src="/static/gcode_studio.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -38,12 +38,12 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Backend syntax, SQLite init, English default & v8.3.46 smoke check
+      - name: Backend syntax, SQLite init, English default & v8.3.47 smoke check
         env:
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_ci_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_ci_data
         run: |
-          python -m py_compile run_server.py backend/*.py backend/drivers/*.py integrations/streamdeck/build_plugin.py
+          python -m py_compile run_server.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py
           python integrations/streamdeck/build_plugin.py
           python - << 'EOF'
           import asyncio
@@ -55,7 +55,7 @@ jobs:
           async def main():
               await init_db()
               assert app.title == "SpoolPilot", f"Unexpected title: {app.title}"
-              assert app.version == "8.3.46", f"Unexpected version: {app.version}"
+              assert app.version == "8.3.47", f"Unexpected version: {app.version}"
               conn = await get_db()
               try:
                   st = await get_all_settings(conn)
@@ -66,7 +66,7 @@ jobs:
               assert len(EXPANDED_BLUEPRINTS) >= 85
               snap = build_offline_curated_recommendations(spools=[], prints=[], orders=[], motogodziny=12.5, lang="en")
               assert snap["gamification"]["level"] >= 1
-              print("CI v8.3.46 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
+              print("CI v8.3.47 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
 
           asyncio.run(main())
           EOF
@@ -84,6 +84,8 @@ jobs:
           node --check frontend/app.js
           node --check frontend/i18n.js
           node --check frontend/studio_guides_extra.js
+          node --check frontend/gcode_studio.js
+          node --check android/assets/www/gcode_studio_mobile.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js

@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.47] - 2026-12-03
+
+### Dodano
+- **Wbudowane Bambu G-code & Profile Studio na PC i Androidzie — Online + 100% Offline (`backend/gcode_studio/`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`):**
+  - Zintegrowano pełny katalog 86 presetów G-code/`.3mf`, 120 profili procesu dla dysz `0.2 / 0.4 / 0.6 / 0.8 mm` (po 30 na dyszę), 24 filamenty Tuned, Kreator Stałego G-code (podgląd na żywo, audyt bezpieczeństwa, cel °C i czas nadmuchu chłodzenia stołu, test w Bambu CLI), Menedżer Profili Bambu Studio (edycja, ZIP import/eksport, Cloud Sync, ochrona ścieżek), generator Wieży Temperatur `.3mf`, porównywarkę Diff `.3mf` oraz 3-głosowy Jukebox 12 melodii `M1006` (Web Audio API) wewnątrz `Biblioteka i Slicery → ⚙️ G-code i Profile` (PC) oraz `☰ Więcej → ⚙️ G-code i Profile Studio` (Android).
+  - Zawarto najnowsze zabezpieczenia sprzętowe G-code: odjazd `X-13` poza stół przed wysunięciem wydruku, chroniony `Auto-Eject` (7 min aktywnego chłodzenia + blokada dla wysokich modeli i `by object`) oraz 3-etapowy `Anti-Ooze Clean Tip` (`-4.5 mm` przed obcięciem `M620`, schłodzenie `<150°C`, strzepnięcie `F3000/F30000` i ochrona `Z180`).
+
 ## [8.3.46] - 2026-12-03
 
 ### Naprawiono i Usunięto

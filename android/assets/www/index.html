@@ -1791,6 +1791,7 @@
         <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('cfg')">📜 <span data-i18n="nav_cfg">History</span></button>
         <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
         <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
+        <button class="btn btn-lg" style="grid-column:1/-1" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
       </div>
       <div class="more-sec-lbl">Quick Tools &amp; Preferences</div>
       <div class="grid2" style="gap:8px">
@@ -1904,6 +1905,11 @@
     <div id="mob-cs-body"></div>
   </div>
 
+  <!-- TAB: G-CODE & PROFILE STUDIO (ONLINE PC + 100% OFFLINE CATALOG & M1006 MELODIES) -->
+  <div id="p-gcode" class="pane">
+    <div id="mob-gcode-root"></div>
+  </div>
+
   <!-- HIDDEN CAMERA INPUT FOR AI SPOOL LABEL SCANNER (PC + 4G/5G STANDALONE) -->
   <input type="file" id="mob-label-scan-inp" accept="image/*" capture="environment" class="hidden" onchange="handleMobileLabelPhoto(this)" />
 
@@ -1922,7 +1928,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.46",
+      getAppVersion: () => "8.3.47",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4448,6 +4454,7 @@
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       setT("more-drawer-title", pl ? "☰ Więcej narzędzi i modułów" : "☰ More Tools & Modules");
       setT("more-guides-lbl", pl ? "Ściągawki Studio" : "Studio Guides");
+      setT("more-gcode-lbl", pl ? "G-code i Profile Studio" : "G-code & Profile Studio");
       setT("more-qr-lbl", pl ? "Paruj PC QR" : "Pair PC QR");
       setT("more-ai-scan-lbl", pl ? "Skanuj etykietę AI" : "AI Label Scan");
       setT("more-settings-lbl", pl ? "Ustawienia" : "Settings");
@@ -6053,6 +6060,8 @@
       // Lazy Tab Rendering: flush ONLY dirty tab on switch for locked 120 FPS!
       if (cleanName === "guides") {
         renderMobCheatSheets();
+      } else if (cleanName === "gcode") {
+        if (typeof initMobGcodeStudio === "function") initMobGcodeStudio();
       } else if (__dirtyTabs[cleanName]) {
         __dirtyTabs[cleanName] = false;
         renderTabContent(cleanName);
@@ -17015,7 +17024,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.46";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.47";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -17667,5 +17676,7 @@
       }
     });
   </script>
+  <script src="gcode_studio_offline.js"></script>
+  <script src="gcode_studio_mobile.js"></script>
 </body>
 </html>

@@ -1,0 +1,1013 @@
+"""
+Bambu Lab Permanent G-code Wizard Engine
+Builds custom Start / End / Before-Layer / Timelapse G-code from real Bambu Studio
+system machine templates, validates hardware safety live, tests via Bambu CLI,
+and saves directly as a permanent User Printer Profile in Bambu Studio.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import zipfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .engine import (
+    BAMBU_EXE,
+    ULTRA_START_GCODE_NO_AMS,
+    _apply_anti_ooze_clean_tip,
+    _apply_auto_eject,
+    _apply_bed_heat_soak,
+    _apply_disable_abl,
+    _apply_disable_ams_unload_end,
+    _apply_disable_clump_detect,
+    _apply_disable_flow_cal,
+    _apply_disable_logo_lamp,
+    _apply_disable_motor_noise_cancel,
+    _apply_disable_plate_detect,
+    _apply_disable_tangle,
+    _apply_disable_vibration_sweep,
+    _apply_end_lamp_blink,
+    _apply_end_showcase_pose,
+    _apply_keep_bed_warm,
+    _apply_no_prime_line,
+    _apply_parallel_preheat,
+    _apply_post_print_fan_cool,
+    _apply_present_print,
+    _apply_short_prime_line,
+    _apply_skip_nozzle_wipe,
+    _apply_slow_anneal_cooldown,
+    _apply_unified_post_cooling,
+    _apply_wait_bed_cool,
+    _bed_cool_seconds_for_target,
+    _mute_m1006,
+    _replace_melody,
+    _replace_start_melody,
+    _sanitize_profile_filename,
+    _write_bambu_info_file,
+    get_bambu_profile_bed_type,
+    set_bambu_profile_bed_type,
+)
+from .melodies import MELODY_SPECS, melody_key_from_label, scale_m1006_volume
+
+WIZARD_MELODY_OPTIONS: List[str] = [
+    "Fabryczna Bambu",
+    "Cisza (Mute)",
+] + [f"{sp['icon']} {sp['label']}" for sp in MELODY_SPECS.values()]
+
+
+@dataclass
+class WizardConfig:
+    base_printer: str = "Bambu Lab A1 mini 0.4 nozzle"
+    profile_name: str = "Bambu Lab A1 mini 0.4 nozzle - Moj Start"
+    build_plate: str = "Textured PEI Plate (Teksturowana)"
+
+    # Start G-code options
+    ams_load: bool = True
+    flush_amount: str = "25 mm (Poop Saver)"  # "100 mm (fabryczny)", "50 mm (połowa)", "25 mm (Poop Saver)", "10 mm (minimum)"
+    start_sound: bool = False
+    start_melody: str = "Cisza (Mute)"
+    start_melody_volume: int = 100
+    parallel_preheat: bool = True
+    bed_heat_soak: bool = False
+    vibration_sweep: bool = False
+    nozzle_wipe: bool = False
+    abl_mode: str = "checkbox"          # "checkbox", "skip", "force"
+    flow_cal_mode: str = "skip"         # "checkbox", "skip", "force"
+    prime_line: str = "short"           # "factory", "short", "none"
+    pei_z_offset: str = "-0.02"         # "-0.04", "-0.02", "0.00", "+0.02", "+0.04"
+
+    # Sensors & Extras
+    tangle_detect: bool = True
+    plate_detect: bool = True
+    clump_detect: bool = False
+    spaghetti_detect: bool = True
+    motor_noise_cancel: bool = True
+    logo_lamp: bool = True
+    clear_timelapse: bool = False
+
+    # End G-code & Speed
+    end_sound: bool = True
+    end_melody: str = "Fabryczna Bambu"
+    end_melody_volume: int = 100
+    ams_unload_end: bool = True
+    anti_ooze_tip: bool = True
+    end_bed_mode: str = "off"           # "off", "warm_55", "warm_70"
+    wait_bed_cool: bool = False
+    wait_bed_cool_temp: str = "39"      # "35", "39", "42", "45"
+    wait_bed_cool_sec: int = 0          # 0 = auto from wait_bed_cool_temp, >0 = explicit fan blow seconds
+    post_fan_cool_90s: bool = False
+    slow_anneal_cooldown: bool = False
+    end_lamp_blink: bool = False
+    end_showcase_pose: bool = False
+    present_print: bool = True
+    auto_eject: bool = False
+    layer2_speed: str = "100%"          # "100%", "50%", "124%", "166%"
+
+
+WIZARD_TEMPLATES: Dict[str, WizardConfig] = {
+    "☕ Codzienny Express (AMS)": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - Codzienny Express",
+        ams_load=True,
+        flush_amount="25 mm (Poop Saver)",
+        start_sound=False,
+        parallel_preheat=True,
+        vibration_sweep=False,
+        nozzle_wipe=False,
+        abl_mode="checkbox",
+        flow_cal_mode="skip",
+        prime_line="short",
+        pei_z_offset="-0.02",
+        tangle_detect=True,
+        plate_detect=True,
+        clump_detect=False,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=True,
+        clear_timelapse=False,
+        end_sound=True,
+        ams_unload_end=True,
+        end_bed_mode="off",
+        present_print=True,
+        auto_eject=False,
+        layer2_speed="100%",
+    ),
+    "🛡️ Fabryczny (Baza)": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - Wlasny",
+        ams_load=True,
+        flush_amount="100 mm (fabryczny)",
+        start_sound=True,
+        start_melody="Fabryczna Bambu",
+        parallel_preheat=False,
+        vibration_sweep=True,
+        nozzle_wipe=True,
+        abl_mode="checkbox",
+        flow_cal_mode="checkbox",
+        prime_line="factory",
+        pei_z_offset="-0.02",
+        tangle_detect=True,
+        plate_detect=True,
+        clump_detect=True,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=True,
+        clear_timelapse=False,
+        end_sound=True,
+        ams_unload_end=True,
+        end_bed_mode="off",
+        present_print=False,
+        auto_eject=False,
+        layer2_speed="100%",
+    ),
+    "🌙 Nocny Cichy": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - Nocny Cichy",
+        ams_load=True,
+        flush_amount="25 mm (Poop Saver)",
+        start_sound=False,
+        parallel_preheat=True,
+        vibration_sweep=False,
+        nozzle_wipe=False,
+        abl_mode="skip",
+        flow_cal_mode="skip",
+        prime_line="short",
+        pei_z_offset="-0.02",
+        tangle_detect=True,
+        plate_detect=True,
+        clump_detect=False,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=False,
+        clear_timelapse=True,
+        end_sound=False,
+        end_melody="Cisza (Mute)",
+        ams_unload_end=True,
+        end_bed_mode="off",
+        present_print=True,
+        auto_eject=False,
+        layer2_speed="50%",
+    ),
+    "🔁 Seryjny (Ten sam kolor)": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - Seryjny",
+        ams_load=True,
+        flush_amount="10 mm (minimum)",
+        start_sound=False,
+        parallel_preheat=True,
+        vibration_sweep=False,
+        nozzle_wipe=False,
+        abl_mode="skip",
+        flow_cal_mode="skip",
+        prime_line="short",
+        pei_z_offset="-0.02",
+        tangle_detect=True,
+        plate_detect=False,
+        clump_detect=False,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=True,
+        clear_timelapse=True,
+        end_sound=True,
+        ams_unload_end=False,
+        end_bed_mode="warm_55",
+        present_print=True,
+        auto_eject=False,
+        layer2_speed="100%",
+    ),
+    "❄️ PETG Safe (Czekaj 39°C)": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - PETG Chlodzenie 39C",
+        ams_load=True,
+        flush_amount="25 mm (Poop Saver)",
+        start_sound=False,
+        parallel_preheat=True,
+        bed_heat_soak=False,
+        vibration_sweep=False,
+        nozzle_wipe=False,
+        abl_mode="checkbox",
+        flow_cal_mode="skip",
+        prime_line="short",
+        pei_z_offset="0.00",
+        tangle_detect=True,
+        plate_detect=True,
+        clump_detect=False,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=True,
+        clear_timelapse=False,
+        end_sound=True,
+        end_melody="🔔 Potrójne 'Pip-Pip-Pip'",
+        ams_unload_end=True,
+        end_bed_mode="off",
+        wait_bed_cool=True,
+        wait_bed_cool_temp="39",
+        end_lamp_blink=True,
+        present_print=True,
+        auto_eject=False,
+        layer2_speed="100%",
+    ),
+}
+
+
+def list_available_printers() -> List[str]:
+    """Lists installed Bambu Studio A1 mini / A1 machine presets."""
+    sys_m = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "machine"
+    found: List[str] = []
+    preferred = [
+        "Bambu Lab A1 mini 0.4 nozzle",
+        "Bambu Lab A1 mini 0.2 nozzle",
+        "Bambu Lab A1 mini 0.6 nozzle",
+        "Bambu Lab A1 mini 0.8 nozzle",
+        "Bambu Lab A1 0.4 nozzle",
+        "Bambu Lab A1 0.2 nozzle",
+        "Bambu Lab A1 0.6 nozzle",
+        "Bambu Lab A1 0.8 nozzle",
+    ]
+    if sys_m.exists():
+        for name in preferred:
+            if (sys_m / f"{name}.json").exists():
+                found.append(name)
+    return found or ["Bambu Lab A1 mini 0.4 nozzle"]
+
+
+def load_printer_templates(base_printer: str) -> Dict[str, Any]:
+    """Resolves machine JSON + included start/end/timelapse templates for any A1 / A1 mini preset."""
+    sys_m = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "system" / "BBL" / "machine"
+    p_file = sys_m / f"{base_printer}.json"
+    if not p_file.exists():
+        p_file = sys_m / "Bambu Lab A1 mini 0.4 nozzle.json"
+
+    meta = json.loads(p_file.read_text(encoding="utf-8"))
+    setting_id = meta.get("setting_id", "GM020")
+
+    start_g = meta.get("machine_start_gcode", "")
+    end_g = meta.get("machine_end_gcode", "")
+    tl_g = meta.get("time_lapse_gcode", "")
+
+    for inc in meta.get("include", []):
+        inc_p = sys_m / f"{inc}.json"
+        if inc_p.exists():
+            inc_d = json.loads(inc_p.read_text(encoding="utf-8"))
+            if "machine_start_gcode" in inc_d:
+                start_g = inc_d["machine_start_gcode"]
+            if "machine_end_gcode" in inc_d:
+                end_g = inc_d["machine_end_gcode"]
+            if "time_lapse_gcode" in inc_d:
+                tl_g = inc_d["time_lapse_gcode"]
+
+    # Fallback if nozzle variant inherits templates from 0.4 nozzle
+    if not start_g:
+        fallback = "Bambu Lab A1 0.4 nozzle" if "A1 " in base_printer and "mini" not in base_printer else "Bambu Lab A1 mini 0.4 nozzle"
+        if fallback != base_printer:
+            fb = load_printer_templates(fallback)
+            start_g = start_g or fb["machine_start_gcode"]
+            end_g = end_g or fb["machine_end_gcode"]
+            tl_g = tl_g or fb["time_lapse_gcode"]
+
+    return {
+        "setting_id": setting_id,
+        "machine_start_gcode": start_g,
+        "machine_end_gcode": end_g,
+        "time_lapse_gcode": tl_g,
+    }
+
+
+def _apply_custom_flush(start_gcode: str, flush_choice: str) -> Tuple[str, int]:
+    """Adjusts initial AMS flush length cleanly."""
+    if "100 mm" in flush_choice:
+        return start_gcode, 0
+    if "50 mm" in flush_choice:
+        e1, e2, saved = 25, 25, 12
+    elif "25 mm" in flush_choice:
+        e1, e2, saved = 15, 10, 20
+    else:  # 10 mm
+        e1, e2, saved = 6, 4, 25
+
+    g, n1 = re.subn(r"\bG1 E50 F200\b", f"G1 E{e1} F300 ; (Wizard) custom flush", start_gcode)
+    g, n2 = re.subn(r"\bG1 E50 F\{", f"G1 E{e2} F{{", g)
+    return g, saved if (n1 or n2) else 0
+
+
+def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str = "Textured PEI Plate (Teksturowana)") -> str:
+    val = float(offset_str)
+    is_textured = "Textured PEI" in build_plate
+    if abs(val) < 1e-6:
+        g, _ = re.subn(
+            r"^\s*G29\.1 Z\{?-0\.02\}?.*$",
+            f"; (Wizard) Build plate ({build_plate}) Z-offset set to 0.00",
+            start_gcode,
+            flags=re.M,
+        )
+        return g
+    formatted = f"{val:.2f}"
+    if is_textured:
+        g, n = re.subn(r"G29\.1 Z\{?-0\.02\}?", f"G29.1 Z{{{formatted}}}", start_gcode)
+        if n:
+            return g
+    else:
+        # Non-Textured plate with custom Z-offset: apply unconditionally and remove Textured-only -0.02
+        g, _ = re.subn(
+            r"^\s*G29\.1 Z\{?-0\.02\}?.*$",
+            "; (Wizard) Replaced default Textured PEI offset",
+            start_gcode,
+            flags=re.M,
+        )
+        return g.rstrip() + f"\n; (Wizard) Custom Z-offset for {build_plate}\nG29.1 Z{{{formatted}}}\n"
+    return start_gcode + f"\n; (Wizard) Custom Z-offset\nG29.1 Z{{{formatted}}}\n"
+
+
+def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
+    """
+    Generates Start, End, Before-Layer, and Timelapse G-code + live safety report
+    + estimated seconds saved per print.
+    """
+    tpl = load_printer_templates(cfg.base_printer)
+    orig_start = tpl["machine_start_gcode"]
+    orig_end = tpl["machine_end_gcode"]
+    orig_tl = tpl["time_lapse_gcode"]
+
+    start_g = orig_start
+    end_g = orig_end
+    tl_g = orig_tl
+    layer_blocks: List[str] = []
+    saved_sec = 0
+    changes: List[str] = []
+
+    # --- START G-CODE ---
+    if not cfg.ams_load:
+        start_g = ULTRA_START_GCODE_NO_AMS
+        saved_sec += 220
+        changes.append("Tryb Ultra Start (BEZ ładowania AMS)")
+        if cfg.pei_z_offset != "-0.02" or "Textured PEI" not in cfg.build_plate:
+            start_g = _apply_exact_pei_offset(start_g, cfg.pei_z_offset, cfg.build_plate)
+            changes.append(f"Płyta: {cfg.build_plate} (Z-offset {cfg.pei_z_offset} mm)")
+    else:
+        smkey = melody_key_from_label(cfg.start_melody)
+        svol = max(5, min(100, int(cfg.start_melody_volume)))
+        if smkey in MELODY_SPECS:
+            start_g, note = _replace_start_melody(start_g, smkey, svol)
+            changes.append(note)
+        elif smkey == "mute" and not cfg.start_sound:
+            start_g, c = _mute_m1006(start_g)
+            if c:
+                saved_sec += 5
+                changes.append("Melodia startowa OFF")
+        else:
+            # Factory Bambu start melody (or legacy start_sound=True)
+            if svol < 100:
+                start_g = scale_m1006_volume(start_g, svol)
+                changes.append(f"Głośność melodii startowej: {svol}%")
+
+        if cfg.flush_amount != "100 mm (fabryczny)":
+            start_g, s = _apply_custom_flush(start_g, cfg.flush_amount)
+            saved_sec += s
+            changes.append(f"Flush startowy: {cfg.flush_amount}")
+
+        if cfg.parallel_preheat:
+            start_g, _ = _apply_parallel_preheat(start_g)
+            saved_sec += 35
+            changes.append("Grzanie równoległe ON")
+
+        if cfg.bed_heat_soak:
+            start_g, _ = _apply_bed_heat_soak(start_g, 120)
+            changes.append("Wygrzewanie stołu Heat Soak (2 min)")
+
+        if not cfg.vibration_sweep:
+            start_g, _ = _apply_disable_vibration_sweep(start_g)
+            saved_sec += 20
+            changes.append("Test wibracji OFF")
+
+        if not cfg.nozzle_wipe:
+            start_g, _ = _apply_skip_nozzle_wipe(start_g)
+            saved_sec += 70
+            changes.append("Szorowanie dyszy OFF")
+
+        if cfg.abl_mode == "skip":
+            start_g, _ = _apply_disable_abl(start_g)
+            saved_sec += 75
+            changes.append("ABL G29 OFF (pewne G28 T145 + siatka G29.2 S1)")
+        elif cfg.abl_mode == "force":
+            start_g, _ = re.subn(r";\s*M1002 set_flag g29_before_print_flag=1", "M1002 set_flag g29_before_print_flag=1", start_g)
+            changes.append("ABL G29 WYMUSZONY")
+
+        if cfg.flow_cal_mode == "skip":
+            start_g, _ = _apply_disable_flow_cal(start_g)
+            saved_sec += 45
+            changes.append("Kalibracja przepływu M983 OFF")
+        elif cfg.flow_cal_mode == "force":
+            start_g, _ = re.subn(r";\s*M1002 set_flag extrude_cali_flag=1", "M1002 set_flag extrude_cali_flag=1", start_g)
+            changes.append("Kalibracja przepływu M983 WYMUSZONA")
+
+        if cfg.prime_line == "short":
+            start_g, _ = _apply_short_prime_line(start_g)
+            saved_sec += 8
+            changes.append("Krótka linia prime 35 mm")
+        elif cfg.prime_line == "none":
+            start_g, _ = _apply_no_prime_line(start_g)
+            saved_sec += 12
+            changes.append("Brak linii prime")
+
+        if cfg.pei_z_offset != "-0.02" or "Textured PEI" not in cfg.build_plate:
+            start_g = _apply_exact_pei_offset(start_g, cfg.pei_z_offset, cfg.build_plate)
+            changes.append(f"Płyta: {cfg.build_plate} (Z-offset {cfg.pei_z_offset} mm)")
+
+        if not cfg.tangle_detect:
+            start_g, _ = _apply_disable_tangle(start_g)
+            changes.append("Wykrywanie splątania OFF")
+
+        if not cfg.plate_detect or "Zamiennik" in cfg.build_plate:
+            start_g, _ = _apply_disable_plate_detect(start_g)
+            saved_sec += 6
+            changes.append("Wykrywanie płyty QR OFF")
+
+        if not cfg.motor_noise_cancel:
+            start_g, _ = _apply_disable_motor_noise_cancel(start_g)
+            changes.append("Redukcja hałasu silników OFF")
+
+        if not cfg.logo_lamp:
+            start_g, _ = _apply_disable_logo_lamp(start_g)
+            changes.append("Lampka głowicy OFF")
+
+    # --- SENSORS IN TIMELAPSE / LAYER ---
+    if cfg.clear_timelapse:
+        tl_g = ""
+        changes.append("Timelapse całkowicie wyłączony")
+    elif not cfg.clump_detect:
+        tl_g, _ = _apply_disable_clump_detect(tl_g)
+        changes.append("Sprawdzanie zatorów (Clump G39.3) OFF")
+
+    if not cfg.spaghetti_detect:
+        layer_blocks.append("{if layer_num == 0}\nM981 S0 ; (Wizard) spaghetti detector off\n{endif}")
+        changes.append("Wykrywanie spaghetti M981 OFF")
+
+    if cfg.layer2_speed == "50%":
+        layer_blocks.append("{if layer_num == 1}\nM220 S50 ; (Wizard) Silent 50% from layer 2\nM204 S4000\n{endif}")
+        changes.append("Prędkość od 2. warstwy: 50% (Nocny)")
+    elif cfg.layer2_speed == "124%":
+        layer_blocks.append("{if layer_num == 1}\nM220 S124 ; (Wizard) Sport 124% from layer 2\n{endif}")
+        changes.append("Prędkość od 2. warstwy: 124% (Sport)")
+    elif cfg.layer2_speed == "166%":
+        layer_blocks.append("{if layer_num == 1}\nM220 S166 ; (Wizard) Ludicrous 166% from layer 2\n{endif}")
+        changes.append("Prędkość od 2. warstwy: 166% (Ludicrous)")
+
+    before_layer_g = "\n".join(layer_blocks) + ("\n" if layer_blocks else "")
+
+    # --- END G-CODE ---
+    mkey = melody_key_from_label(cfg.end_melody)
+    evol = max(5, min(100, int(cfg.end_melody_volume)))
+    if mkey in MELODY_SPECS:
+        end_g, note = _replace_melody(end_g, mkey, evol)
+        changes.append(note)
+    elif mkey == "mute" or (not cfg.end_sound and mkey == "factory"):
+        end_g, _ = _mute_m1006(end_g)
+        changes.append("Melodia końcowa OFF")
+    elif evol < 100:
+        end_g = scale_m1006_volume(end_g, evol)
+        changes.append(f"Głośność melodii końcowej: {evol}%")
+
+    if not cfg.ams_unload_end:
+        end_g, _ = _apply_disable_ams_unload_end(end_g)
+        saved_sec += 25
+        changes.append("Bez cofania filamentu do AMS")
+
+    if cfg.anti_ooze_tip:
+        end_g, ao_notes = _apply_anti_ooze_clean_tip(end_g)
+        changes.append("Anty-nitka: czyszczenie końcówki dyszy na szczotce po druku")
+
+    if cfg.end_bed_mode == "warm_55" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown:
+        end_g, _ = _apply_keep_bed_warm(end_g, 55)
+        changes.append("Stół po druku: 55°C")
+    elif cfg.end_bed_mode == "warm_70" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown:
+        end_g, _ = _apply_keep_bed_warm(end_g, 70)
+        changes.append("Stół po druku: 70°C")
+
+    # Unified single-motion post-print cooling (ZERO double up-down dance, ZERO M190 R!)
+    if cfg.slow_anneal_cooldown or cfg.wait_bed_cool or cfg.post_fan_cool_90s:
+        t_cool: Optional[int] = None
+        exp_sec: Optional[int] = None
+        if cfg.wait_bed_cool:
+            try:
+                t_cool = max(25, min(60, int(cfg.wait_bed_cool_temp)))
+            except ValueError:
+                t_cool = 39
+            if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
+                exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
+        end_g, c_notes = _apply_unified_post_cooling(
+            end_g,
+            wait_bed_temp=t_cool,
+            turbo_fan_sec=90 if cfg.post_fan_cool_90s else 0,
+            slow_anneal=cfg.slow_anneal_cooldown,
+            explicit_cool_sec=exp_sec,
+        )
+        changes.extend(c_notes)
+
+    if cfg.end_lamp_blink:
+        end_g, _ = _apply_end_lamp_blink(end_g, 5)
+        changes.append("Sygnał wizualny: 5× mrugnięcie lampką")
+
+    if cfg.end_showcase_pose:
+        end_g, _ = _apply_end_showcase_pose(end_g)
+        changes.append("Poza Foto / Podgląd (Y180 + lampka ON)")
+    elif cfg.present_print:
+        end_g, _ = _apply_present_print(end_g)
+        changes.append("Prezentacja wydruku (X-13 Y180)")
+
+    if cfg.auto_eject:
+        end_g, _ = _apply_auto_eject(end_g, is_raw_gcode=False)
+        changes.append("Auto-Eject po ostygnięciu (6 min nadmuch, bez M190 R)")
+
+    # --- LIVE SAFETY CHECK ---
+    safety_warnings: List[str] = []
+    m620 = len(re.findall(r"^\s*M620\s+S", start_g, flags=re.M))
+    m621 = len(re.findall(r"^\s*M621\s+S", start_g, flags=re.M))
+    m622 = len(re.findall(r"^\s*M622\s+[JS]", start_g, flags=re.M))
+    m623 = len(re.findall(r"^\s*M623\b", start_g, flags=re.M))
+    tl_622 = len(re.findall(r"^\s*M622\s+[JS]", tl_g, flags=re.M))
+    tl_623 = len(re.findall(r"^\s*M623\b", tl_g, flags=re.M))
+
+    if m620 != m621:
+        safety_warnings.append(f"Niezbalansowane M620({m620})/M621({m621})")
+    if m622 != m623:
+        safety_warnings.append(f"Niezbalansowane M622({m622})/M623({m623}) w Start")
+    if tl_622 != tl_623:
+        safety_warnings.append(f"Niezbalansowane M622({tl_622})/M623({tl_623}) w Timelapse")
+    if "G29.2 S1" not in start_g:
+        safety_warnings.append("Brak G29.2 S1 (siatka stołu)!")
+    if re.search(r"^\s*M190\s+R\d+", start_g + "\n" + end_g, flags=re.M):
+        safety_warnings.append("Wykryto M190 R (wywołuje błąd HMS limitu stołu na A1 mini!)")
+    if not cfg.ams_load:
+        safety_warnings.append("UWAGA: Ładowanie AMS jest wyłączone!")
+    if not cfg.ams_unload_end:
+        safety_warnings.append("Uwaga: Filament zostanie w głowicy po wydruku (przed zmianą użyj Unload)")
+    if cfg.auto_eject:
+        safety_warnings.append("Uwaga: Auto-Eject tylko dla małych modeli na Textured PEI!")
+
+    return {
+        "base_setting_id": tpl["setting_id"],
+        "machine_start_gcode": start_g,
+        "machine_end_gcode": end_g,
+        "time_lapse_gcode": tl_g,
+        "before_layer_change_gcode": before_layer_g,
+        "orig_start": orig_start,
+        "orig_end": orig_end,
+        "orig_tl": orig_tl,
+        "saved_sec": saved_sec,
+        "changes": changes,
+        "safety_warnings": safety_warnings,
+        "ams_ok": m620 >= 1 and m620 == m621,
+        "balance_ok": (m620 == m621) and (m622 == m623) and (tl_622 == tl_623),
+        "mesh_ok": "G29.2 S1" in start_g,
+    }
+
+
+def _encode_wizard_state_comment(cfg: WizardConfig) -> str:
+    """
+    Encodes WizardConfig as pure ASCII URL-safe Base64 (ZERO curly/square braces!).
+    Bambu Studio's G-code PlaceholderParser parses '{...}' even inside ';' comments,
+    so raw JSON in comments causes 'Expecting tag literal-char' — Base64 is 100% safe.
+    """
+    raw = json.dumps(asdict(cfg), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii")
+    return f"; @WIZARD_STATE_B64 {b64}"
+
+
+def _strip_wizard_state_comments(gcode: str) -> str:
+    cleaned = re.sub(r"\n?;\s*@WIZARD_STATE_B64\s+[A-Za-z0-9_\-=]+\s*", "", gcode)
+    cleaned = re.sub(r"\n?;\s*@WIZARD_STATE\s+\{[^\n]*\}\s*", "", cleaned)
+    return cleaned.rstrip()
+
+
+def _decode_wizard_state_comment(gcode: str) -> Optional[Dict[str, Any]]:
+    m_b64 = re.search(r";\s*@WIZARD_STATE_B64\s+([A-Za-z0-9_\-=]+)", gcode)
+    if m_b64:
+        try:
+            raw = base64.urlsafe_b64decode(m_b64.group(1).encode("ascii"))
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            pass
+    m_legacy = re.search(r";\s*@WIZARD_STATE\s+(\{[^\n]*\})", gcode)
+    if m_legacy:
+        try:
+            return json.loads(m_legacy.group(1))
+        except Exception:
+            pass
+    return None
+
+
+def _bambu_bed_name_to_wizard_label(bambu_bed: str, plate_detect_off: bool = False) -> str:
+    if bambu_bed == "Supertack Plate":
+        return "Bambu Cool Plate SuperTack"
+    if bambu_bed == "Cool Plate":
+        return "Bambu Cool Plate"
+    if bambu_bed == "High Temp Plate":
+        if plate_detect_off:
+            return "Zamiennik PEO / PEY / Holo (Bez QR)"
+        return "Smooth PEI / High Temp Plate (Gładka)"
+    return "Textured PEI Plate (Teksturowana)"
+
+
+def save_wizard_profile_to_bambu(
+    cfg: WizardConfig,
+    override_gcodes: Optional[Dict[str, str]] = None,
+) -> Tuple[List[str], Dict[str, Any]]:
+    """
+    Writes the permanent User Printer Profile (.json + .info) into Bambu Studio,
+    syncs the selected build plate into BambuStudio.conf ('user_bed_type_list' + 'curr_bed_type' + MD5),
+    and embeds a brace-free '; @WIZARD_STATE_B64 ...' comment for 100% lossless reload.
+    """
+    built = build_wizard_gcodes(cfg)
+    if override_gcodes:
+        for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
+            if k in override_gcodes:
+                built[k] = override_gcodes[k]
+    # Embed 100% Bambu-parser-safe Base64 state comment (NO curly braces!)
+    end_clean = _strip_wizard_state_comments(built["machine_end_gcode"])
+    built["machine_end_gcode"] = f"{end_clean}\n{_encode_wizard_state_comment(cfg)}\n"
+
+    profile_name = cfg.profile_name.strip() or f"{cfg.base_printer} - Custom"
+    safe_fname = _sanitize_profile_filename(profile_name)
+    profile_data: Dict[str, Any] = {
+        "from": "User",
+        "inherits": cfg.base_printer,
+        "is_custom_defined": "0",
+        "name": profile_name,
+        "printer_settings_id": profile_name,
+        "version": "2.9.2.62",
+    }
+    if built["machine_start_gcode"] != built["orig_start"]:
+        profile_data["machine_start_gcode"] = built["machine_start_gcode"]
+    if built["machine_end_gcode"] != built["orig_end"]:
+        profile_data["machine_end_gcode"] = built["machine_end_gcode"]
+    if built["time_lapse_gcode"] != built["orig_tl"]:
+        profile_data["time_lapse_gcode"] = built["time_lapse_gcode"]
+    if built["before_layer_change_gcode"].strip():
+        profile_data["before_layer_change_gcode"] = built["before_layer_change_gcode"]
+
+    user_root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
+    targets: List[Tuple[Path, str]] = []
+    if user_root.exists():
+        for d in user_root.iterdir():
+            if d.is_dir() and (d.name == "default" or d.name.isdigit()):
+                targets.append((d / "machine", "" if d.name == "default" else d.name))
+    if not targets:
+        targets.append((user_root / "default" / "machine", ""))
+
+    now = int(time.time())
+    base_id = built["base_setting_id"]
+    saved_paths: List[str] = []
+
+    for mdir, uid in targets:
+        mdir.mkdir(parents=True, exist_ok=True)
+        jpath = mdir / f"{safe_fname}.json"
+        ipath = mdir / f"{safe_fname}.info"
+        jpath.write_text(json.dumps(profile_data, indent=4), encoding="utf-8")
+        _write_bambu_info_file(ipath, uid, base_id, now)
+        saved_paths.append(str(jpath))
+
+    curr_bed = _wizard_plate_to_bambu(cfg.build_plate)[0]
+    plate_ok, plate_msg = set_bambu_profile_bed_type(profile_name, curr_bed)
+    built["plate_bambu_name"] = curr_bed
+    built["plate_sync_ok"] = plate_ok
+    built["plate_sync_msg"] = plate_msg
+
+    return saved_paths, built
+
+
+def list_user_printer_profiles() -> List[Tuple[str, str]]:
+    """Returns [(display_name, json_path), ...] of all user printer profiles in active Bambu Studio dir."""
+    user_root = Path(os.environ.get("APPDATA", "")) / "BambuStudio" / "user"
+    if not user_root.exists():
+        return []
+    # Prefer numeric logged-in account folder over default
+    candidates = [d for d in user_root.iterdir() if d.is_dir() and d.name.isdigit()]
+    active = max(candidates, key=lambda d: d.stat().st_mtime) if candidates else (user_root / "default")
+    mdir = active / "machine"
+    if not mdir.exists():
+        return []
+    out: List[Tuple[str, str]] = []
+    for jf in sorted(mdir.glob("*.json"), key=lambda p: p.name.lower()):
+        try:
+            d = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+            nm = d.get("name") or jf.stem
+            out.append((nm, str(jf)))
+        except Exception:
+            out.append((jf.stem, str(jf)))
+    return out
+
+
+def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[str]]:
+    """
+    Loads an existing Bambu Studio user printer profile (.json) back into a WizardConfig!
+    1) Uses embedded '; @WIZARD_STATE {...}' if present (100% exact restore).
+    2) Otherwise heuristically detects EVERY setting from start/end/layer/timelapse G-code!
+    Returns (WizardConfig, detected_notes).
+    """
+    p = Path(json_path)
+    d = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+    name = d.get("name") or p.stem
+    inherits = d.get("inherits") or "Bambu Lab A1 mini 0.4 nozzle"
+    sg = d.get("machine_start_gcode", "")
+    eg = d.get("machine_end_gcode", "")
+    tl = d.get("time_lapse_gcode", None)
+    bl = d.get("before_layer_change_gcode", "")
+
+    notes: List[str] = []
+    conf_bed = get_bambu_profile_bed_type(name)
+
+    # 1. Exact restore from embedded @WIZARD_STATE_B64 (or legacy @WIZARD_STATE) if present
+    raw_state = _decode_wizard_state_comment(eg)
+    if raw_state is not None:
+        try:
+            valid_fields = {f.name for f in WizardConfig.__dataclass_fields__.values()}
+            filtered = {k: v for k, v in raw_state.items() if k in valid_fields}
+            filtered["profile_name"] = name
+            filtered["base_printer"] = inherits
+            cfg = WizardConfig(**filtered)
+            notes.append("Wczytano dokładny zapisany stan wszystkich przełączników")
+            if conf_bed and _wizard_plate_to_bambu(cfg.build_plate)[0] != conf_bed:
+                cfg.build_plate = _bambu_bed_name_to_wizard_label(conf_bed, plate_detect_off=(not cfg.plate_detect))
+                notes.append(f"Zsynchronizowano płytę z Bambu Studio: {conf_bed}")
+            if re.search(r";\s*@WIZARD_STATE\s+\{", eg):
+                notes.append("⚠️ Wykryto stary znacznik @WIZARD_STATE z klamrami — zapisz profil ponownie, aby go naprawić!")
+            return cfg, notes
+        except Exception:
+            pass
+
+    # 2. Smart G-code heuristic auto-detection for any existing profile
+    cfg = WizardConfig(base_printer=inherits, profile_name=name)
+
+    if sg:
+        cfg.ams_load = ("M620 S" in sg) and ("ULTRA_START" not in sg.upper())
+        if "G1 E5 " in sg or "G1 E10 F{" in sg:
+            cfg.flush_amount = "10 mm (minimum)"
+        elif "G1 E18 " in sg or "G1 E12 F{" in sg:
+            cfg.flush_amount = "25 mm (Poop Saver)"
+        elif "G1 E30 " in sg or "G1 E25 F{" in sg:
+            cfg.flush_amount = "50 mm (połowa)"
+        else:
+            cfg.flush_amount = "100 mm (fabryczny)"
+
+        m_smel = re.search(r";\s*\(Preset\)\s*Custom start melody:\s*([a-z0-9_]+)", sg)
+        has_start_m1006 = bool(re.search(r"^\s*M1006\b", sg, flags=re.M))
+        if not has_start_m1006:
+            cfg.start_sound = False
+            cfg.start_melody = "Cisza (Mute)"
+        elif m_smel and m_smel.group(1) in MELODY_SPECS:
+            sp = MELODY_SPECS[m_smel.group(1)]
+            cfg.start_sound = True
+            cfg.start_melody = f"{sp['icon']} {sp['label']}"
+        else:
+            cfg.start_sound = True
+            cfg.start_melody = "Fabryczna Bambu"
+        if has_start_m1006:
+            vols = [int(x) for x in re.findall(r"M1006\s+A[1-9]\d*\s+B\d+\s+L(\d+)", sg)]
+            if not vols:
+                vols = [int(x) for x in re.findall(r"M1006\s+[^\n]*C[1-9]\d*\s+D\d+\s+M(\d+)", sg)]
+            if vols:
+                cfg.start_melody_volume = max(5, min(100, max(vols)))
+        cfg.parallel_preheat = ("keep nozzle prewarmed" in sg) or ("parallel" in sg.lower()) or ("M104 S140" in sg and "M190 S" in sg)
+        cfg.bed_heat_soak = ("Heat Soak" in sg) or bool(re.search(r"M190[^\n]*\n\s*;[^\n]*Heat Soak", sg))
+        cfg.vibration_sweep = bool(re.search(r"^\s*M970\b", sg, flags=re.M))
+        cfg.nozzle_wipe = ("Skipped long nozzle wipe" not in sg) and ("G1 X-13.5" in sg and "wipe nozzle" in sg.lower())
+        if "Skipped ABL" in sg or not re.search(r"^\s*G29\s+A1\b", sg, flags=re.M):
+            cfg.abl_mode = "skip"
+        elif re.search(r"^\s*M1002\s+set_flag\s+g29_before_print_flag=1", sg, flags=re.M):
+            cfg.abl_mode = "force"
+        else:
+            cfg.abl_mode = "checkbox"
+
+        if not re.search(r"^\s*M983\b", sg, flags=re.M):
+            cfg.flow_cal_mode = "skip"
+        elif re.search(r"^\s*M1002\s+set_flag\s+extrude_cali_flag=1", sg, flags=re.M):
+            cfg.flow_cal_mode = "force"
+        else:
+            cfg.flow_cal_mode = "checkbox"
+
+        if "Prime line removed" in sg or "No Prime Line" in sg:
+            cfg.prime_line = "none"
+        elif "Short 35mm prime line" in sg:
+            cfg.prime_line = "short"
+        else:
+            cfg.prime_line = "factory"
+
+        m_zoff = re.search(r"^\s*G29\.1\s+Z\{?([+-]?0\.\d\d)\}?", sg, flags=re.M)
+        if m_zoff:
+            zval = float(m_zoff.group(1))
+            cfg.pei_z_offset = f"{zval:+.2f}" if zval > 0 else f"{zval:.2f}"
+        elif "Z-offset set to 0.00" in sg or "Disabled PEI Z-offset" in sg:
+            cfg.pei_z_offset = "0.00"
+
+        cfg.tangle_detect = bool(re.search(r"^\s*M620\.3\s+W1", sg, flags=re.M))
+        cfg.plate_detect = bool(re.search(r"^\s*G39\.4\b", sg, flags=re.M))
+        cfg.motor_noise_cancel = "M982.2" not in sg or bool(re.search(r"^\s*M982\.2\s+S1", sg, flags=re.M))
+        cfg.logo_lamp = not bool(re.search(r"^\s*M960\s+S5\s+P0", sg, flags=re.M))
+        if conf_bed:
+            cfg.build_plate = _bambu_bed_name_to_wizard_label(conf_bed, plate_detect_off=(not cfg.plate_detect))
+        elif not cfg.plate_detect and cfg.pei_z_offset == "0.00":
+            cfg.build_plate = "Zamiennik PEO / PEY / Holo (Bez QR)"
+
+    if tl is not None:
+        cfg.clear_timelapse = (tl.strip() == "")
+        cfg.clump_detect = ("G39.3" in tl) if not cfg.clear_timelapse else False
+
+    if bl:
+        cfg.spaghetti_detect = ("M981 S0" not in bl)
+        if "M220 S50" in bl:
+            cfg.layer2_speed = "50%"
+        elif "M220 S166" in bl:
+            cfg.layer2_speed = "166%"
+        elif "M220 S124" in bl:
+            cfg.layer2_speed = "124%"
+        else:
+            cfg.layer2_speed = "100%"
+
+    if eg:
+        m_mel = re.search(r";\s*\(Preset\)\s*Custom melody:\s*([a-z0-9_]+)", eg)
+        has_m1006 = bool(re.search(r"^\s*M1006\b", eg, flags=re.M))
+        if not has_m1006:
+            cfg.end_sound = False
+            cfg.end_melody = "Cisza (Mute)"
+        elif m_mel and m_mel.group(1) in MELODY_SPECS:
+            sp = MELODY_SPECS[m_mel.group(1)]
+            cfg.end_sound = True
+            cfg.end_melody = f"{sp['icon']} {sp['label']}"
+        else:
+            cfg.end_sound = True
+            cfg.end_melody = "Fabryczna Bambu"
+        if has_m1006:
+            vols = [int(x) for x in re.findall(r"M1006\s+A[1-9]\d*\s+B\d+\s+L(\d+)", eg)]
+            if not vols:
+                vols = [int(x) for x in re.findall(r"M1006\s+[^\n]*C[1-9]\d*\s+D\d+\s+M(\d+)", eg)]
+            if vols:
+                cfg.end_melody_volume = max(5, min(100, max(vols)))
+
+        cfg.ams_unload_end = ("M620 S255" in eg) and ("AMS unload skipped" not in eg)
+        cfg.anti_ooze_tip = ("Anti-Ooze Clean Tip" in eg)
+        if "M140 S70" in eg:
+            cfg.end_bed_mode = "warm_70"
+        elif "M140 S55" in eg and "anneal" not in eg.lower():
+            cfg.end_bed_mode = "warm_55"
+        else:
+            cfg.end_bed_mode = "off"
+
+        cfg.slow_anneal_cooldown = ("Anti-Warp" in eg) or ("anneal" in eg.lower())
+        m_tot_cool = re.search(r"(?:total |unified active cooldown \()(\d+)s", eg)
+        m_cool = re.search(r"(?:Wait for bed to cool to |M190 R)(\d+)", eg)
+        if m_tot_cool:
+            cfg.wait_bed_cool = True
+            s_det = int(m_tot_cool.group(1))
+            cfg.wait_bed_cool_sec = s_det
+            cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
+        elif m_cool:
+            cfg.wait_bed_cool = True
+            t_det = int(m_cool.group(1))
+            cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(int(x) - t_det))
+            cfg.wait_bed_cool_sec = _bed_cool_seconds_for_target(int(cfg.wait_bed_cool_temp))
+        cfg.post_fan_cool_90s = ("G4 S90" in eg) or ("turbo fan cooling" in eg.lower())
+        cfg.end_lamp_blink = ("LED blink" in eg)
+        cfg.end_showcase_pose = ("Showcase Pose" in eg)
+        cfg.present_print = ("Present print" in eg) or ("Y180" in eg)
+        cfg.auto_eject = ("Auto-Eject" in eg)
+        if re.search(r"^\s*M190\s+R\d+", eg, flags=re.M):
+            notes.append("⚠️ Wykryto stare M190 R (przyczynę błędu limitu stołu) — zapisanie profilu automatycznie usunie ten błąd!")
+
+    notes.append(f"Auto-wykryto bieżące ustawienia z profilu '{name}'")
+    return cfg, notes
+
+
+def _wizard_plate_to_bambu(build_plate: str) -> Tuple[str, str, str, str, str]:
+    """Maps Wizard UI build_plate label -> (curr_bed_type, plate_json_bed, temp_key, init_temp_key, default_pla_temp)."""
+    pl = build_plate or ""
+    if "SuperTack" in pl:
+        return ("Supertack Plate", "supertack_plate", "supertack_plate_temp", "supertack_plate_temp_initial_layer", "45")
+    if "Cool Plate" in pl:
+        return ("Cool Plate", "cool_plate", "cool_plate_temp", "cool_plate_temp_initial_layer", "35")
+    if "Smooth PEI" in pl or "High Temp" in pl or "Zamiennik" in pl:
+        return ("High Temp Plate", "hot_plate", "hot_plate_temp", "hot_plate_temp_initial_layer", "60")
+    return ("Textured PEI Plate", "textured_plate", "textured_plate_temp", "textured_plate_temp_initial_layer", "65")
+
+
+def test_wizard_in_cli(
+    cfg: WizardConfig,
+    sample_3mf: str,
+    override_gcodes: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Tests the generated wizard G-code by actually slicing sample_3mf through Bambu Studio CLI."""
+    if not os.path.isfile(BAMBU_EXE):
+        return {"ok": False, "error": "Brak bambu-studio.exe"}
+    if not os.path.isfile(sample_3mf):
+        return {"ok": False, "error": "Wybierz najpierw plik .3mf do testu cięcia"}
+
+    built = build_wizard_gcodes(cfg)
+    if override_gcodes:
+        for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
+            if k in override_gcodes:
+                built[k] = override_gcodes[k]
+    # Include the exact Base64 state tag that save_wizard_profile_to_bambu writes so CLI tests it too
+    built["machine_end_gcode"] = f"{_strip_wizard_state_comments(built['machine_end_gcode'])}\n{_encode_wizard_state_comment(cfg)}\n"
+
+    curr_bed, json_bed, t_key, t_init_key, default_t = _wizard_plate_to_bambu(cfg.build_plate)
+
+    with tempfile.TemporaryDirectory(prefix="wizard_cli_test_") as td:
+        tmp_3mf = str(Path(td) / "wizard_test.3mf")
+        out_dir = str(Path(td) / "out")
+        os.makedirs(out_dir)
+
+        with zipfile.ZipFile(sample_3mf, "r") as zin, zipfile.ZipFile(tmp_3mf, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                if re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
+                    continue
+                data = zin.read(item.filename)
+                if item.filename == "Metadata/project_settings.config":
+                    d = json.loads(data.decode("utf-8"))
+                    d["machine_start_gcode"] = built["machine_start_gcode"]
+                    d["machine_end_gcode"] = built["machine_end_gcode"]
+                    d["time_lapse_gcode"] = built["time_lapse_gcode"]
+                    d["before_layer_change_gcode"] = built["before_layer_change_gcode"]
+                    d["curr_bed_type"] = curr_bed
+                    cur_t = d.get(t_key, ["0"])
+                    cur_t0 = cur_t[0] if isinstance(cur_t, list) and cur_t else str(cur_t)
+                    if cur_t0 in ("0", ""):
+                        n_fil = max(1, len(d.get("nozzle_temperature", ["220"])))
+                        d[t_key] = [default_t] * n_fil
+                        d[t_init_key] = [default_t] * n_fil
+                    data = json.dumps(d, indent=4).encode("utf-8")
+                elif re.match(r"Metadata/plate_\d+\.json$", item.filename):
+                    try:
+                        pj = json.loads(data.decode("utf-8"))
+                        pj["bed_type"] = json_bed
+                        data = json.dumps(pj).encode("utf-8")
+                    except Exception:
+                        pass
+                elif item.filename == "Metadata/model_settings.config":
+                    txt = data.decode("utf-8", errors="ignore")
+                    txt = re.sub(r'\s*<metadata\s+key="bed_type"\s+value="[^"]*"\s*/>', "", txt)
+                    data = txt.encode("utf-8")
+                zout.writestr(item, data)
+
+        r = subprocess.run([BAMBU_EXE, "--slice", "0", "--outputdir", out_dir, tmp_3mf], timeout=35, check=False)
+        gfile = Path(out_dir) / "plate_1.gcode"
+        if r.returncode != 0 or not gfile.exists():
+            return {"ok": False, "error": f"Błąd cięcia CLI (kod {r.returncode}) — sprawdź składnię G-code!"}
+
+        gcode = gfile.read_text(encoding="utf-8", errors="ignore")
+        # Check for leaked placeholders in executable commands
+        s = gcode.find("; EXECUTABLE_BLOCK_START")
+        e = gcode.rfind("; EXECUTABLE_BLOCK_END")
+        exe = gcode[s:e] if (s != -1 and e != -1) else gcode
+        for line in exe.splitlines():
+            cmd = line.split(";", 1)[0].strip()
+            if cmd and any(ch in cmd for ch in "[]{}"):
+                return {"ok": False, "error": f"Nierozwinięty placeholder w G-code: {cmd[:60]}"}
+
+        m_t = re.search(r"model printing time:\s*([^;]+);\s*total estimated time:\s*([^\r\n]+)", gcode[:600])
+        return {
+            "ok": True,
+            "model_time": m_t.group(1).strip() if m_t else "?",
+            "total_time": m_t.group(2).strip() if m_t else "?",
+        }

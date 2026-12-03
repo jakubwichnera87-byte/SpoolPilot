@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v8.3.46)"
+        description: "Release tag (e.g. v8.3.47)"
         required: true
         type: string
 
@@ -65,13 +65,15 @@ jobs:
 
       - name: Python syntax check
         run: |
-          python -m py_compile run_server.py backend/*.py backend/drivers/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
+          python -m py_compile run_server.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
 
       - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
           node --check frontend/studio_guides_extra.js
+          node --check frontend/gcode_studio.js
+          node --check android/assets/www/gcode_studio_mobile.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js

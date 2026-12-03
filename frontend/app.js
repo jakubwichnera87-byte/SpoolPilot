@@ -4534,7 +4534,7 @@ window.setPcModelsSub = (sub) => {
 };
 
 window.setPcStudioSub = (sub) => {
-  const allowed = ["library", "slicers", "cheatsheets", "sdcard"];
+  const allowed = ["library", "slicers", "gcode", "cheatsheets", "sdcard"];
   const target = allowed.includes(sub) ? sub : "library";
   state._studioSub = target;
   document.querySelectorAll("#studio-subtabs [data-studio-sub]").forEach((b) => {
@@ -4543,6 +4543,9 @@ window.setPcStudioSub = (sub) => {
   allowed.forEach((key) => {
     document.getElementById(`studio-pane-${key}`)?.classList.toggle("hidden", key !== target);
   });
+  if (target === "gcode" && typeof window.initGcodeStudioTab === "function") {
+    window.initGcodeStudioTab();
+  }
 };
 
 window.setPcMaintSub = (sub) => {
@@ -12998,7 +13001,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.46";
+    const curVer = info?.current_version || "8.3.47";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

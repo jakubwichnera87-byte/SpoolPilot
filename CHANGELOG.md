@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.47] - 2026-12-03
+
+### Added
+- **Built-In Bambu G-code & Profile Studio on PC & Android — Online + 100% Offline (`backend/gcode_studio/`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`):**
+  - Integrated all 86 G-code/`.3mf` presets, 120 curated nozzle process profiles (`0.2 / 0.4 / 0.6 / 0.8 mm` × 30 each), 24 tuned filament presets, Permanent G-code Wizard (with live safety audit, configurable bed cooldown target °C & fan seconds, and Bambu CLI test), Bambu Studio Profile Manager (CRUD, ZIP import/export, Cloud Sync toggle, path-traversal protection), Temperature Tower `.3mf` injector, `.3mf` parameter diff, and Web Audio API 3-voice `M1006` Melody Jukebox directly into `Library & Slicers → ⚙️ G-code & Profiles` (PC) and `☰ More → ⚙️ G-code & Profile Studio` (Android).
+  - Synced latest hardware-safety G-code guards: collision-safe `X-13` off-bed clearance before `Present Print`, height/by-object guarded `Auto-Eject` (7-min active cooldown), and 3-stage `Anti-Ooze Clean Tip` (`-4.5 mm` pre-cut evacuation + `<150°C` freeze + factory `F3000/F30000` wiper snap + `by object` `Z180` clearance).
+
 ## [8.3.46] - 2026-12-03
 
 ### Fixed & Removed
