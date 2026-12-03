@@ -4,6 +4,22 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.43] - 2026-12-03
+
+### Fixed & Improved
+- **Gemini Vision "Model no longer available" (HTTP 404) Fix & Dynamic Auto-Discovery (`backend/ai_guard.py`, `backend/label_scanner.py`, `android/assets/www/index.html`):**
+  - Replaced retired `gemini-2.5-flash` with Google's active Flash lineup (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-flash-lite`, `gemini-3-flash-preview`, `gemini-2.5-flash-lite`), added live `/v1beta/models` auto-discovery (1h cache) + sticky working-model caching, and replaced noisy raw HTTP error dumps in AI Guard history with clean 1-line fallback notices.
+- **Calmer, Cleaner & More Readable UI on PC & Android — 0 Features Removed (`frontend/styles.css`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Softened borders, improved card padding/whitespace and line-height readability across PC & Android, and made Shopping List secondary drawers calmer by default (Warehouse collapsed unless opened; Catalog auto-open when list is empty) while keeping every single feature intact.
+- **Deep Backend Reliability Audit (`backend/printer_hub.py`, `backend/main.py`, `backend/qr_nfc_pricing.py`):**
+  - Fixed `_emit_online_offline_notif()` `TypeError` so printer Online/Offline notifications are persisted reliably.
+  - Added `_finalizing_print_ids` tracking, `finally:` deferred-finalization draining, graceful `stop()` flush, LAN >60s re-attach duration preservation, 45s Cloud probe cooldown, `[0, 100]` validation for `ai_guard_sensitivity`, and cold-plate `bed_temp = 0°C` preservation on printable QR labels.
+- **Deep Android Native & WebView Audit (`PrintProgressService.java`, `MainActivity.java`, `android/assets/www/index.html`):**
+  - Added `workerGen` generation fencing so background `pinger`/`staleWatchdog` threads reliably report `printer_offline` without clobbering newer sessions or breaking LAN→Cloud fallback, and added `MainActivity` lifecycle hardening (`onStop` `!launchingChildActivity`, `onSaveInstanceState`, `pendingJsCalls` queue, safe `MqttHelper.optStr`).
+  - Fixed swapped `Bridge.shareText` args in Studio Guides, `#hdr-brand-dot` offline indicator, archived EAN 1-tap restock, offline `extra_reusable_spools` sync queue, and 3D Calculator input preservation + `0g` purge math.
+- **Deep PC Frontend Audit (`frontend/app.js`, `frontend/studio_guides_extra.js`):**
+  - Fixed offline `#live-chamber-target` & `renderLiveJobInfo()` stale data, Spool Editor catalog parsing (`parseCatalogMaterialLine` + `CR-Silk`/`FiberSilk`), `99`-roll guard on custom catalog colors, global catalog search selection retention, empty drawer spool counts in catalog badge, currency-aware Bulk Calculator labels, 14-field 3D Calculator input preservation + `0g` purge math, and Shopping List state preservation across PL↔EN switches.
+
 ## [8.3.42] - 2026-12-03
 
 ### Added

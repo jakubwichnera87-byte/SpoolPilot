@@ -1412,10 +1412,10 @@ function renderPrinterLive(pr) {
       if ($("#live-chamber-temp")) $("#live-chamber-temp").textContent = connected ? Number(rawChamber || 0).toFixed(1) : "—";
       const showChamberTarget = Boolean(spec.heated_chamber || Number(rawChamberTarget || 0) > 0);
       if ($("#live-chamber-target-wrap")) {
-        $("#live-chamber-target-wrap").classList.toggle("hidden", !showChamberTarget);
+        $("#live-chamber-target-wrap").classList.toggle("hidden", !showChamberTarget || !connected);
       }
       if (showChamberTarget && $("#live-chamber-target")) {
-        $("#live-chamber-target").textContent = Math.round(Number(rawChamberTarget || 0));
+        $("#live-chamber-target").textContent = connected ? Math.round(Number(rawChamberTarget || 0)) : "—";
       }
     }
   }
@@ -2836,6 +2836,7 @@ function parseCatalogMaterialLine(matName) {
     [/\bABS\b/i, "ABS"],
     [/\bPC\b/i, "PC"],
     [/\bSupport\b/i, "Support"],
+    [/\b(CR-?Silk|FiberSilk)\b/i, "PLA"],
     [/ePLA|ecoPLA|magicPLA|\bPLA\b/i, "PLA"],
   ];
   for (const [rx, base] of rules) {
@@ -2846,7 +2847,9 @@ function parseCatalogMaterialLine(matName) {
         const shore = m[0].match(/\d+A/i)[0].toUpperCase();
         rest = `${shore}${rest ? " " + rest : ""}`;
       }
-      if (base === "PLA" && /ePLA|ecoPLA|magicPLA/i.test(m[0])) {
+      if (base === "PLA" && /^(CR-?Silk|FiberSilk)$/i.test(m[0])) {
+        rest = `${m[0]}${rest ? " " + rest : ""}`.trim();
+      } else if (base === "PLA" && /ePLA|ecoPLA|magicPLA/i.test(m[0])) {
         const prefix = m[0].replace(/PLA/i, "").trim();
         if (prefix) rest = `${prefix}${rest ? " " + rest : ""}`;
       }
@@ -3070,6 +3073,9 @@ window.shopAddCustomCatalogColor = async () => {
   const refillQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-refill-qty")?.value) || 0)));
   const spoolQty = Math.max(0, Math.min(99, Math.floor(Number($("#shop-add-spool-qty")?.value) || 0)));
   const totalQty = Math.max(1, refillQty + spoolQty);
+  if (totalQty > 99) {
+    return toast(pl ? "Łączna ilość (ze szpulą + refill) nie może przekroczyć 99" : "Total quantity (with spool + refill) cannot exceed 99", "error");
+  }
   const weightG = Math.max(50, Math.min(10000, Number($("#shop-add-weight")?.value) || 1000));
   const parsed = parseCatalogMaterialLine(mat);
   state._shopBusy = true;
@@ -3188,6 +3194,8 @@ window.shopRefreshCatalogBrowser = (trigger = "init") => {
     const meta = (state.catalogs?.material_meta || {})[catKey] || {};
     const bMeta = cs.brand !== "__ALL__" ? (state.catalogs?.brand_meta || {})[cs.brand.toLowerCase()] : null;
     const archReusable = Number(state.shopping?.summary?.archived_reusable_spools || 0);
+    const extraEmpty = Math.max(0, Math.min(99, parseInt(state.dashboard?.settings?.extra_reusable_spools || "0", 10) || 0));
+    const totalFreeShells = archReusable + extraEmpty;
     const hasRefill = bMeta
       ? Boolean(bMeta.has_refill && (!bMeta.refill_lines?.length || cs.material === "__ALL__" || bMeta.refill_lines.some((rl) => rl.toLowerCase() === String(cs.material).toLowerCase())))
       : cs.brand === "__ALL__";
@@ -3205,8 +3213,8 @@ window.shopRefreshCatalogBrowser = (trigger = "init") => {
         tags.push(`<span class="cat-info-tag">⚖️ ${pl ? "Tara" : "Tare"} ~${Math.round(bMeta.default_tare_g)}g</span>`);
       }
     }
-    if (archReusable > 0 && hasRefill) {
-      tags.push(`<span class="cat-info-tag ok">📦 ${pl ? `Masz ${archReusable} wolnych pustych szpul z archiwum!` : `${archReusable} free archived spool(s) ready for Refill!`}</span>`);
+    if (totalFreeShells > 0 && hasRefill) {
+      tags.push(`<span class="cat-info-tag ok">📦 ${pl ? `Masz ${totalFreeShells} wolnych pustych szpul pod Refill!` : `${totalFreeShells} free empty spool(s) ready for Refill!`}</span>`);
     }
     infoStrip.innerHTML = tags.join("");
     infoStrip.classList.toggle("hidden", !tags.length);
@@ -3226,7 +3234,8 @@ window.shopRefreshCatalogBrowser = (trigger = "init") => {
   if (trigger === "brand" || trigger === "material" || trigger === "category") {
     if ($("#shop-color-filter") && trigger !== "search") $("#shop-color-filter").value = "";
   }
-  // Keep current selection if still in pool, otherwise select first color in palette
+  // Keep current selection if still in pool or matched by active global search filter
+  const activeSearchQ = String($("#shop-color-filter")?.value || "").trim().toLowerCase();
   const stillInPool =
     cs.selected &&
     activePool.find(
@@ -3235,7 +3244,18 @@ window.shopRefreshCatalogBrowser = (trigger = "init") => {
         c.material === cs.selected.material &&
         c.color_name === cs.selected.color_name,
     );
-  cs.selected = stillInPool || activePool[0] || null;
+  const keptGlobalSel =
+    !stillInPool &&
+    trigger === "render" &&
+    activeSearchQ &&
+    cs.selected &&
+    allColors.find(
+      (c) =>
+        c.manufacturer === cs.selected.manufacturer &&
+        c.material === cs.selected.material &&
+        c.color_name === cs.selected.color_name,
+    );
+  cs.selected = stillInPool || keptGlobalSel || activePool[0] || null;
   if (colSel && cs.selected) {
     const idx = activePool.indexOf(cs.selected);
     if (idx >= 0) colSel.selectedIndex = idx;
@@ -3542,10 +3562,14 @@ async function renderMyShoppingList() {
     bulkTier: $("#pc-bulk-tier")?.value,
     customPct: $("#pc-bulk-custom-pct")?.value,
   };
+  const cur = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
   const extraEmptySpools = Math.max(0, Math.min(99, parseInt(state.dashboard?.settings?.extra_reusable_spools || "0", 10) || 0));
   const totalEmptyShells = archivedReusable + extraEmptySpools;
-  const defSpoolPrice = Math.max(20, Math.round(Number(state.dashboard?.settings?.default_cost_per_kg || 89)));
-  const defRefillPrice = Math.max(15, defSpoolPrice - 14);
+  const rawCostKg = Number(state.dashboard?.settings?.default_cost_per_kg);
+  const defSpoolPrice = Number.isFinite(rawCostKg) && rawCostKg > 0 ? Math.max(1, Math.round(rawCostKg)) : 89;
+  const defRefillPrice = defSpoolPrice >= 40 ? Math.max(1, defSpoolPrice - 14) : Math.max(1, Math.round(defSpoolPrice * 0.85));
+  const whDefaultOpen = keep.whOpen !== undefined ? Boolean(keep.whOpen) : false;
+  const catDefaultOpen = keep.open !== undefined ? Boolean(keep.open) : open.length === 0;
   const stockMeta = pl
     ? `Magazyn: 🧵 ${stockWithSpool} ze szpulą • ♻️ ${stockRefills} refill • 📦 ${totalEmptyShells} wolnych pustych szpul (${archivedReusable} arch. + ${extraEmptySpools} w szufladzie)`
     : `Stock: 🧵 ${stockWithSpool} with spool • ♻️ ${stockRefills} refill • 📦 ${totalEmptyShells} empty reusable spools (${archivedReusable} arch. + ${extraEmptySpools} in drawer)`;
@@ -3587,8 +3611,8 @@ async function renderMyShoppingList() {
         <div class="shop-bulk-card">
           <div style="font-size:0.78rem;font-weight:700">🏷️ ${pl ? "Ceny bazowe i rabat ilościowy (Bulk)" : "Unit Prices & Bulk Tier Discount"}</div>
           <div class="shop-bulk-row">
-            <label>${pl ? "Ze szpulą (PLN)" : "With spool"}<input id="pc-bulk-spool-price" type="number" min="1" step="1" value="${defSpoolPrice}" class="input" oninput="updatePcShopBulkCalc()" /></label>
-            <label>${pl ? "Refill (PLN)" : "Refill"}<input id="pc-bulk-refill-price" type="number" min="1" step="1" value="${defRefillPrice}" class="input" oninput="updatePcShopBulkCalc()" /></label>
+            <label>${pl ? `Ze szpulą (${esc(cur)})` : `With spool (${esc(cur)})`}<input id="pc-bulk-spool-price" type="number" min="1" step="1" value="${defSpoolPrice}" class="input" oninput="updatePcShopBulkCalc()" /></label>
+            <label>${pl ? `Refill (${esc(cur)})` : `Refill (${esc(cur)})`}<input id="pc-bulk-refill-price" type="number" min="1" step="1" value="${defRefillPrice}" class="input" oninput="updatePcShopBulkCalc()" /></label>
           </div>
           <div class="shop-bulk-row">
             <label>${pl ? "Próg Bulk" : "Bulk Tier"}
@@ -3611,14 +3635,14 @@ async function renderMyShoppingList() {
         </div>
       </div>
     </details>
-    <details class="shop-wh" style="margin-top:10px"${keep.whOpen !== false ? " open" : ""}>
+    <details class="shop-wh" style="margin-top:10px"${whDefaultOpen ? " open" : ""}>
       <summary class="muted-line" style="cursor:pointer;font-weight:600">📦 ${pl ? `Twój magazyn filamentów (${stockSpools.length} szpul — sprawdź zapas i dodaj do zakupów)` : `Your filament warehouse (${stockSpools.length} spools — check stock & quick-add)`}</summary>
       <div style="margin-top:8px">
         <input id="pc-shop-wh-search" type="search" class="input" style="max-width:340px;margin-bottom:6px" placeholder="${pl ? "Szukaj w magazynie (kolor, materiał, marka)…" : "Search warehouse (color, material, brand)…"}" oninput="renderPcShopWarehouseRows()" />
         <div id="pc-shop-warehouse-list" class="shopping-list-grid" style="max-height:280px;overflow-y:auto"></div>
       </div>
     </details>
-    <details class="shop-add" style="margin-top:8px"${keep.open !== false ? " open" : ""}>
+    <details class="shop-add" style="margin-top:8px"${catDefaultOpen ? " open" : ""}>
       <summary class="muted-line" style="cursor:pointer;font-weight:600">🎨 ${pl ? `Katalog filamentów i palety kolorów (${totalCatColors} kolorów · ${totalCatBrands} producentów — PLA Matte, Silk, PETG, ASA, TPU…)` : `Filament Catalog & Color Palettes (${totalCatColors} colors · ${totalCatBrands} brands — PLA Matte, Silk, PETG, ASA, TPU…)`}</summary>
       <div class="cat-browser-box">
         <div id="shop-cat-pills" class="cat-pill-bar"></div>
@@ -3679,11 +3703,10 @@ async function renderMyShoppingList() {
   if (typeof updatePcShoppingSubBadge === "function") updatePcShoppingSubBadge();
   if (keep.whQuery && $("#pc-shop-wh-search")) $("#pc-shop-wh-search").value = keep.whQuery;
   renderPcShopWarehouseRows();
-  shopRefreshCatalogBrowser("render");
   if (keep.filter && $("#shop-color-filter")) {
     $("#shop-color-filter").value = keep.filter;
-    shopRenderColorGrid();
   }
+  shopRefreshCatalogBrowser("render");
   if (keep.spoolQty !== undefined && $("#shop-add-spool-qty")) $("#shop-add-spool-qty").value = keep.spoolQty;
   if (keep.refillQty !== undefined && $("#shop-add-refill-qty")) $("#shop-add-refill-qty").value = keep.refillQty;
   if (keep.weight && $("#shop-add-weight")) $("#shop-add-weight").value = keep.weight;
@@ -3697,15 +3720,21 @@ async function renderMyShoppingList() {
 }
 
 window.stepPcExtraEmptySpools = async (delta) => {
-  const cur = Math.max(0, Math.min(99, parseInt(state.dashboard?.settings?.extra_reusable_spools || "0", 10) || 0));
+  const pl = isPlLang();
+  state.dashboard = state.dashboard || {};
+  state.dashboard.settings = state.dashboard.settings || {};
+  const cur = Math.max(0, Math.min(99, parseInt(state.dashboard.settings.extra_reusable_spools || "0", 10) || 0));
   const next = Math.max(0, Math.min(99, cur + Number(delta || 0)));
-  if (state.dashboard?.settings) state.dashboard.settings.extra_reusable_spools = String(next);
+  if (next === cur) return;
+  state.dashboard.settings.extra_reusable_spools = String(next);
+  renderMyShoppingList();
   try {
     await api("/api/settings", { method: "PATCH", body: JSON.stringify({ extra_reusable_spools: String(next) }) });
   } catch (e) {
-    console.warn("extra_reusable_spools save failed:", e);
+    state.dashboard.settings.extra_reusable_spools = String(cur);
+    renderMyShoppingList();
+    toast(pl ? `⚠️ Nie udało się zapisać liczby pustych szpul: ${e?.message || e}` : `⚠️ Failed to save empty spool count: ${e?.message || e}`, "error");
   }
-  renderMyShoppingList();
 };
 
 window.updatePcShopBulkCalc = () => {
@@ -8382,6 +8411,22 @@ window.renderStudioGuideCalcs = () => {
   const boltKeys = Object.keys(bolts);
   const mats = window.STUDIO_MATERIAL_COMPARE || {};
   const matKeys = Object.keys(mats);
+  const rawCostKg = Number(state.dashboard?.settings?.default_cost_per_kg);
+  const defCostKg = Number.isFinite(rawCostKg) && rawCostKg > 0 ? Math.max(1, Math.round(rawCostKg)) : 85;
+  const ids = [
+    "cs-flow-old", "cs-flow-exp", "cs-flow-meas",
+    "cs-vol-w", "cs-vol-h", "cs-vol-s",
+    "cs-noz-sel", "cs-bolt-sel",
+    "cs-ams-model", "cs-ams-purge", "cs-ams-copies", "cs-ams-price",
+    "cs-cmp-a", "cs-cmp-b",
+  ];
+  const prev = Object.assign({}, state._studioCalcVals || {});
+  ids.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && el.value !== "") prev[id] = el.value;
+  });
+  state._studioCalcVals = prev;
+  const valOf = (id, fallback) => (prev[id] !== undefined && prev[id] !== "" ? prev[id] : String(fallback));
   box.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
       <strong style="font-size:0.86rem">🧮 ${pl ? "Szybkie Kalkulatory 3D (6 narzędzi — Bambu Studio / OrcaSlicer)" : "Quick 3D Slicer & Hardware Calculators (6 tools)"}</strong>
@@ -8391,45 +8436,45 @@ window.renderStudioGuideCalcs = () => {
       <div class="cs-calc-box">
         <h4>🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration"}</h4>
         <div class="cs-calc-row">
-          <label>${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old" type="number" step="0.01" value="0.98" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Wzór (mm)" : "Target (mm)"}<input id="cs-flow-exp" type="number" step="0.01" value="0.84" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Zmierz. (mm)" : "Meas. (mm)"}<input id="cs-flow-meas" type="number" step="0.01" value="0.86" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old" type="number" min="0.1" step="0.01" value="${esc(valOf("cs-flow-old", "0.98"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Wzór (mm)" : "Target (mm)"}<input id="cs-flow-exp" type="number" min="0.05" step="0.01" value="${esc(valOf("cs-flow-exp", "0.84"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Zmierz. (mm)" : "Meas. (mm)"}<input id="cs-flow-meas" type="number" min="0.05" step="0.01" value="${esc(valOf("cs-flow-meas", "0.86"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
         </div>
         <div id="cs-flow-res" class="cs-calc-res">—</div>
       </div>
       <div class="cs-calc-box">
         <h4>⚡ ${pl ? "Max Volumetric Speed (mm³/s)" : "Volumetric Flow Speed (mm³/s)"}</h4>
         <div class="cs-calc-row">
-          <label>${pl ? "Szer. (mm)" : "Width (mm)"}<input id="cs-vol-w" type="number" step="0.02" value="0.42" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Warstwa" : "Layer"}<input id="cs-vol-h" type="number" step="0.02" value="0.20" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Pręd. mm/s" : "Speed mm/s"}<input id="cs-vol-s" type="number" step="10" value="200" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Szer. (mm)" : "Width (mm)"}<input id="cs-vol-w" type="number" min="0.05" step="0.02" value="${esc(valOf("cs-vol-w", "0.42"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Warstwa" : "Layer"}<input id="cs-vol-h" type="number" min="0.04" step="0.02" value="${esc(valOf("cs-vol-h", "0.20"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Pręd. mm/s" : "Speed mm/s"}<input id="cs-vol-s" type="number" min="1" step="10" value="${esc(valOf("cs-vol-s", "200"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
         </div>
         <div id="cs-vol-res" class="cs-calc-res">—</div>
       </div>
       <div class="cs-calc-box">
         <h4>🔩 ${pl ? "Dobór warstwy pod dyszę" : "Nozzle & Layer Height Advisor"}</h4>
         <select id="cs-noz-sel" class="input" onchange="updateStudioGuideCalcs()">
-          <option value="0.2">0.2 mm (${pl ? "Figurki / Mikrotekst" : "Miniatures / Micro text"})</option>
-          <option value="0.4" selected>0.4 mm (${pl ? "Uniwersalna" : "All-round standard"})</option>
-          <option value="0.6">0.6 mm (${pl ? "Szybki druk / CF / Gridfinity" : "Fast draft / CF / Gridfinity"})</option>
-          <option value="0.8">0.8 mm (${pl ? "Wazy / Gigantyczne formy" : "Vases / Heavy molds"})</option>
+          <option value="0.2"${valOf("cs-noz-sel", "0.4") === "0.2" ? " selected" : ""}>0.2 mm (${pl ? "Figurki / Mikrotekst" : "Miniatures / Micro text"})</option>
+          <option value="0.4"${valOf("cs-noz-sel", "0.4") === "0.4" ? " selected" : ""}>0.4 mm (${pl ? "Uniwersalna" : "All-round standard"})</option>
+          <option value="0.6"${valOf("cs-noz-sel", "0.4") === "0.6" ? " selected" : ""}>0.6 mm (${pl ? "Szybki druk / CF / Gridfinity" : "Fast draft / CF / Gridfinity"})</option>
+          <option value="0.8"${valOf("cs-noz-sel", "0.4") === "0.8" ? " selected" : ""}>0.8 mm (${pl ? "Wazy / Gigantyczne formy" : "Vases / Heavy molds"})</option>
         </select>
         <div id="cs-noz-res" class="cs-calc-res">—</div>
       </div>
       <div class="cs-calc-box">
         <h4>📏 ${pl ? "Otwory pod śruby i inserty M2–M6" : "Metric Bolt & Heat-Set Insert Holes"}</h4>
         <select id="cs-bolt-sel" class="input" onchange="updateStudioGuideCalcs()">
-          ${boltKeys.map((k) => `<option value="${esc(k)}"${k === "M3" ? " selected" : ""}>${esc(k)}</option>`).join("")}
+          ${boltKeys.map((k) => `<option value="${esc(k)}"${k === valOf("cs-bolt-sel", "M3") ? " selected" : ""}>${esc(k)}</option>`).join("")}
         </select>
         <div id="cs-bolt-res" class="cs-calc-res">—</div>
       </div>
       <div class="cs-calc-box">
         <h4>🎨 ${pl ? "Symulator AMS Batch & Purge (Poop)" : "AMS Batch & Purge (Poop) Simulator"}</h4>
         <div class="cs-calc-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-          <label>${pl ? "Model (g)" : "Model (g)"}<input id="cs-ams-model" type="number" min="1" step="5" value="25" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Purge (g)" : "Purge (g)"}<input id="cs-ams-purge" type="number" min="0" step="5" value="60" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Szt./płyta" : "Copies"}<input id="cs-ams-copies" type="number" min="1" max="50" step="1" value="6" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Cena/kg" : "Cost/kg"}<input id="cs-ams-price" type="number" min="10" step="5" value="85" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Model (g)" : "Model (g)"}<input id="cs-ams-model" type="number" min="1" step="5" value="${esc(valOf("cs-ams-model", "25"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Purge (g)" : "Purge (g)"}<input id="cs-ams-purge" type="number" min="0" step="5" value="${esc(valOf("cs-ams-purge", "60"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Szt./płyta" : "Copies"}<input id="cs-ams-copies" type="number" min="1" max="50" step="1" value="${esc(valOf("cs-ams-copies", "6"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+          <label>${pl ? "Cena/kg" : "Cost/kg"}<input id="cs-ams-price" type="number" min="1" step="5" value="${esc(valOf("cs-ams-price", defCostKg))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
         </div>
         <div id="cs-ams-res" class="cs-calc-res">—</div>
       </div>
@@ -8437,10 +8482,10 @@ window.renderStudioGuideCalcs = () => {
         <h4>⚖️ ${pl ? "Porównywarka Materiałów (A vs B)" : "Material Quick Comparator (A vs B)"}</h4>
         <div class="cs-calc-row" style="grid-template-columns:repeat(2,minmax(0,1fr))">
           <select id="cs-cmp-a" class="input" onchange="updateStudioGuideCalcs()">
-            ${matKeys.map((k) => `<option value="${esc(k)}"${k === "PLA Matte" ? " selected" : ""}>${esc(k)}</option>`).join("")}
+            ${matKeys.map((k) => `<option value="${esc(k)}"${k === valOf("cs-cmp-a", "PLA Matte") ? " selected" : ""}>${esc(k)}</option>`).join("")}
           </select>
           <select id="cs-cmp-b" class="input" onchange="updateStudioGuideCalcs()">
-            ${matKeys.map((k) => `<option value="${esc(k)}"${k === "PETG HF" ? " selected" : ""}>${esc(k)}</option>`).join("")}
+            ${matKeys.map((k) => `<option value="${esc(k)}"${k === valOf("cs-cmp-b", "PETG HF") ? " selected" : ""}>${esc(k)}</option>`).join("")}
           </select>
         </div>
         <div id="cs-cmp-res"></div>
@@ -8451,9 +8496,32 @@ window.renderStudioGuideCalcs = () => {
 
 window.updateStudioGuideCalcs = () => {
   const pl = isPlLang();
-  const fOld = Number($("#cs-flow-old")?.value) || 0.98;
-  const fExp = Number($("#cs-flow-exp")?.value) || 0.84;
-  const fMeas = Math.max(0.05, Number($("#cs-flow-meas")?.value) || 0.84);
+  state._studioCalcVals = state._studioCalcVals || {};
+  [
+    "cs-flow-old", "cs-flow-exp", "cs-flow-meas",
+    "cs-vol-w", "cs-vol-h", "cs-vol-s",
+    "cs-noz-sel", "cs-bolt-sel",
+    "cs-ams-model", "cs-ams-purge", "cs-ams-copies", "cs-ams-price",
+    "cs-cmp-a", "cs-cmp-b",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && el.value !== "") state._studioCalcVals[id] = el.value;
+  });
+  const posNum = (id, fallback, minVal = 0.01) => {
+    const raw = document.getElementById(id)?.value;
+    if (raw === undefined || raw === "") return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= minVal ? n : Math.max(minVal, fallback);
+  };
+  const nonNegNum = (id, fallback) => {
+    const raw = document.getElementById(id)?.value;
+    if (raw === undefined || raw === "") return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const fOld = posNum("cs-flow-old", 0.98, 0.1);
+  const fExp = posNum("cs-flow-exp", 0.84, 0.05);
+  const fMeas = posNum("cs-flow-meas", 0.84, 0.05);
   const fNew = Math.max(0.6, Math.min(1.4, (fOld * fExp) / fMeas));
   if ($("#cs-flow-res")) {
     $("#cs-flow-res").textContent = pl
@@ -8461,9 +8529,9 @@ window.updateStudioGuideCalcs = () => {
       : `New Flow Ratio: ${fNew.toFixed(3)} (${((fNew / fOld - 1) * 100).toFixed(1)}%)`;
   }
 
-  const vw = Number($("#cs-vol-w")?.value) || 0.42;
-  const vh = Number($("#cs-vol-h")?.value) || 0.2;
-  const vs = Number($("#cs-vol-s")?.value) || 200;
+  const vw = posNum("cs-vol-w", 0.42, 0.05);
+  const vh = posNum("cs-vol-h", 0.2, 0.04);
+  const vs = posNum("cs-vol-s", 200, 1);
   const vol = vw * vh * vs;
   const volNote =
     vol <= 3.5
@@ -8477,7 +8545,7 @@ window.updateStudioGuideCalcs = () => {
     $("#cs-vol-res").textContent = `${vol.toFixed(1)} mm³/s — ${volNote}`;
   }
 
-  const noz = Number($("#cs-noz-sel")?.value) || 0.4;
+  const noz = posNum("cs-noz-sel", 0.4, 0.1);
   const minL = (noz * 0.2).toFixed(2);
   const optL = (noz * 0.5).toFixed(2);
   const maxL = (noz * 0.75).toFixed(2);
@@ -8496,10 +8564,12 @@ window.updateStudioGuideCalcs = () => {
       : `Clear: ${b.clear} • Tap: ${b.tap} • Insert: ${b.insert} • Hex nut: ${b.nut}`;
   }
 
-  const amsM = Math.max(1, Number($("#cs-ams-model")?.value) || 25);
-  const amsP = Math.max(0, Number($("#cs-ams-purge")?.value) || 60);
-  const amsN = Math.max(1, Math.min(50, Math.round(Number($("#cs-ams-copies")?.value) || 6)));
-  const amsPrice = Math.max(1, Number($("#cs-ams-price")?.value) || 85);
+  const rawCostKg = Number(state.dashboard?.settings?.default_cost_per_kg);
+  const defCostKg = Number.isFinite(rawCostKg) && rawCostKg > 0 ? Math.max(1, Math.round(rawCostKg)) : 85;
+  const amsM = posNum("cs-ams-model", 25, 1);
+  const amsP = nonNegNum("cs-ams-purge", 60);
+  const amsN = Math.max(1, Math.min(50, Math.round(posNum("cs-ams-copies", 6, 1))));
+  const amsPrice = posNum("cs-ams-price", defCostKg, 1);
   const cur = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
   const purgePerSingle = amsP;
   const purgePerBatch = amsP / amsN;
@@ -9115,6 +9185,10 @@ function slicerSettingsRows(st, slotBreakdown) {
 // Live: slicer settings of the running job + extra printer facts (nozzle, SD, timelapse, download, firmware…)
 function renderLiveJobInfo(anchor, pr) {
   let el = document.getElementById("live-job-info");
+  if (!pr || !isPrinterOnline(pr)) {
+    if (el) el.remove();
+    return;
+  }
   const pl = isPlLang();
   const js = pr?.job_settings;
   const info = pr?.printer_info || {};
@@ -11008,7 +11082,6 @@ document.addEventListener("DOMContentLoaded", () => {
       "#analytics-rhythm-box",
       "#analytics-records-box",
       "#analytics-inventory-health-box",
-      "#my-shopping-list-card",
       "#pc-drying-hist-list",
       "#studio-projects-grid",
       "#print-queue-list",
@@ -11989,7 +12062,8 @@ window.reopenPrintInStudio = async (printId) => {
     const m = e.target.value.match(/^(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\((#[0-9A-Fa-f]{6})\)$/);
     if (m) {
       $("#spool-brand").value = m[1].trim();
-      setSpoolMaterialSafe(m[2].trim());
+      const parsed = parseCatalogMaterialLine(m[2].trim());
+      setSpoolMaterialSafe(parsed.material, parsed.subtype);
       $("#spool-color-name").value = m[3].trim();
       syncPcSpoolHexInputs(m[4]);
       toggleSpoolCatalogVisualPicker(false);
@@ -12699,7 +12773,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.42";
+    const curVer = info?.current_version || "8.3.43";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

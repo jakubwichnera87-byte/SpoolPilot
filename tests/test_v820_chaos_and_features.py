@@ -616,7 +616,7 @@ def test_ai_spool_label_scanner_and_secure_pair_key(isolated_env, monkeypatch):
             assert "?key=" not in url
             assert (headers or {}).get("x-goog-api-key") == "TEST_FAKE_GEMINI_KEY_123456"
             call_models.append(url)
-            if "gemini-3-flash-preview" in url:
+            if "gemini-3.5-flash-lite" in url:
                 return FakeResp(503, {"error": {"message": "Overloaded"}})
             return FakeResp(
                 200,
@@ -640,7 +640,7 @@ def test_ai_spool_label_scanner_and_secure_pair_key(isolated_env, monkeypatch):
         assert r_scan.status_code == 200
         d_sc = r_scan.json()
         assert d_sc["ok"] is True
-        assert d_sc["model"] == "gemini-3.1-flash-lite"
+        assert d_sc["model"] == "gemini-3.8-flash"
         assert d_sc["spool"]["brand"] == "Prusament"
         assert d_sc["spool"]["material"] == "PETG"
         assert d_sc["spool"]["spool_tare_grams"] == 200.0  # Enriched from spool_catalog!

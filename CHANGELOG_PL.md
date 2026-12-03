@@ -4,6 +4,23 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.43] - 2026-12-03
+
+### Naprawiono i Ulepszono
+- **Naprawa błędu Gemini Vision „Model no longer available” (HTTP 404) i automatyczne wykrywanie modeli (`backend/ai_guard.py`, `backend/label_scanner.py`, `android/assets/www/index.html`):**
+  - Zastąpiono wycofany model `gemini-2.5-flash` aktywną pulą modeli Flash (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.1-flash-lite`, `gemini-3-flash-preview`, `gemini-2.5-flash-lite`), dodano automatyczne wykrywanie dostępnych modeli z `/v1beta/models` (cache 1h) oraz czytelny 1-liniowy komunikat fallbacku CV v2 w historii AI Guard.
+- **Czytelniejszy, spokojniejszy interfejs na PC i Androidzie — bez usuwania żadnej funkcji (`frontend/styles.css`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Złagodzono ramki, zwiększono oddech kart, poprawiono czytelność typografii (`line-height`) oraz uporządkowano domyślne sekcje Listy Zakupów (Magazyn zwinięty do czasu otwarcia, Katalog otwierany domyślnie przy pustej liście) z zachowaniem 100% dotychczasowych funkcji.
+- **Głęboki audyt i naprawa błędów Backend (`backend/printer_hub.py`, `backend/main.py`, `backend/qr_nfc_pricing.py`):**
+  - Naprawiono `TypeError` w `_emit_online_offline_notif()` blokujący powiadomienia Online/Offline drukarki.
+  - Dodano ochronę `_finalizing_print_ids` przed nadpisywaniem wydruków przy szybkich reprintach i sprzątaniu sierot, bezpieczne zamykanie finalizacji w `finally:` i `stop()`, zachowanie czasu offline przy powrocie LAN >60s, cooldown 45s dla zapytań Cloud API, walidację `[0, 100]` dla `ai_guard_sensitivity` oraz poprawne `0°C` dla zimnych płyt na etykietach QR.
+- **Głęboki audyt Android Native i WebView (`PrintProgressService.java`, `MainActivity.java`, `android/assets/www/index.html`):**
+  - Dodano licznik generacji `workerGen` w `PrintProgressService` — wątki `pinger`/`staleWatchdog` niezawodnie dostarczają status `printer_offline` do WebView, awaria LAN przełącza się płynnie na Cloud MQTT, a sesja wznawia próby po powrocie z offline.
+  - Utwardzono cykl życia `MainActivity` przy aparacie/galerii/SAF (`!launchingChildActivity` w `onStop`, `onSaveInstanceState`, kolejka `pendingJsCalls` do `onPageFinished`, bezpieczny `MqttHelper.optStr`).
+  - Naprawiono zamienione argumenty `Bridge.shareText` w poradnikach, czerwoną kropkę offline `#hdr-brand-dot`, 1-tapowy restock zarchiwizowanego EAN, kolejkę offline dla `extra_reusable_spools` oraz zachowywanie danych i `0g` purge w kalkulatorach 3D.
+- **Głęboki audyt Frontend PC (`frontend/app.js`, `frontend/studio_guides_extra.js`):**
+  - Ukryto nieaktualną temperaturę komory i dane pobierania pliku gdy drukarka jest offline, naprawiono parsowanie linii katalogu w Edytorze Szpul (`parseCatalogMaterialLine` + `CR-Silk`/`FiberSilk`), dodano limit `99` rolek dla własnych kolorów, zachowanie wyboru z wyszukiwania globalnego, doliczanie pustych szpul z szuflady w katalogu, walutę w Kalkulatorze Bulk, zachowywanie wszystkich 14 pól kalkulatorów 3D (w tym `0g` purge) oraz brak czyszczenia Listy Zakupów przy zmianie języka PL↔EN.
+
 ## [8.3.42] - 2026-12-03
 
 ### Dodano

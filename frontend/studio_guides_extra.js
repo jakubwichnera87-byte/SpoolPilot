@@ -723,14 +723,14 @@
   };
 
   window.STUDIO_MATERIAL_COMPARE = {
-    "PLA Basic": { hdt: "55°C", uv: "Low", tough: "★★★☆☆", ease: "★★★★★", ams: "✅ Yes", dry: "50°C / 6h", cost: "65–95 PLN/kg" },
-    "PLA Matte": { hdt: "55°C", uv: "Low", tough: "★★★☆☆", ease: "★★★★★", ams: "✅ Yes", dry: "50°C / 6h", cost: "75–105 PLN/kg" },
-    "PETG HF": { hdt: "72°C", uv: "Good", tough: "★★★★☆", ease: "★★★★☆", ams: "✅ Yes", dry: "65°C / 8h", cost: "75–110 PLN/kg" },
-    ABS: { hdt: "95°C", uv: "Low", tough: "★★★★☆", ease: "★★★☆☆", ams: "✅ Yes (Encl.)", dry: "80°C / 8h", cost: "80–115 PLN/kg" },
-    ASA: { hdt: "100°C", uv: "★★★★★", tough: "★★★★☆", ease: "★★★☆☆", ams: "✅ Yes (Encl.)", dry: "80°C / 8h", cost: "95–135 PLN/kg" },
-    "TPU 95A": { hdt: "60°C", uv: "Good", tough: "★★★★★", ease: "★★★☆☆", ams: "⚠️ External", dry: "55°C / 8h", cost: "110–150 PLN/kg" },
-    "PLA-CF": { hdt: "58°C", uv: "Med", tough: "★★★★☆", ease: "★★★★☆", ams: "✅ Hardened", dry: "55°C / 8h", cost: "130–170 PLN/kg" },
-    "PA6-CF": { hdt: "180°C", uv: "Good", tough: "★★★★★", ease: "★★☆☆☆", ams: "⚠️ Drybox+Hard.", dry: "85°C / 12h", cost: "220–320 PLN/kg" },
+    "PLA Basic": { hdt: "55°C", uv: "Low", tough: "★★★☆☆", ease: "★★★★★", ams: "✅ Yes", dry: "50°C / 6h", cost: "$16–24 / 65–95 PLN" },
+    "PLA Matte": { hdt: "55°C", uv: "Low", tough: "★★★☆☆", ease: "★★★★★", ams: "✅ Yes", dry: "50°C / 6h", cost: "$19–26 / 75–105 PLN" },
+    "PETG HF": { hdt: "72°C", uv: "Good", tough: "★★★★☆", ease: "★★★★☆", ams: "✅ Yes", dry: "65°C / 8h", cost: "$19–28 / 75–110 PLN" },
+    ABS: { hdt: "95°C", uv: "Low", tough: "★★★★☆", ease: "★★★☆☆", ams: "✅ Yes (Encl.)", dry: "80°C / 8h", cost: "$20–29 / 80–115 PLN" },
+    ASA: { hdt: "100°C", uv: "★★★★★", tough: "★★★★☆", ease: "★★★☆☆", ams: "✅ Yes (Encl.)", dry: "80°C / 8h", cost: "$24–34 / 95–135 PLN" },
+    "TPU 95A": { hdt: "60°C", uv: "Good", tough: "★★★★★", ease: "★★★☆☆", ams: "⚠️ External", dry: "55°C / 8h", cost: "$28–38 / 110–150 PLN" },
+    "PLA-CF": { hdt: "58°C", uv: "Med", tough: "★★★★☆", ease: "★★★★☆", ams: "✅ Hardened", dry: "55°C / 8h", cost: "$32–42 / 130–170 PLN" },
+    "PA6-CF": { hdt: "180°C", uv: "Good", tough: "★★★★★", ease: "★★☆☆☆", ams: "⚠️ Drybox+Hard.", dry: "85°C / 12h", cost: "$55–80 / 220–320 PLN" },
   };
 
   window.getStudioPrintDoctorData = function (pl) {

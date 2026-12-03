@@ -4787,6 +4787,168 @@ textarea:focus-visible {
   line-height: 1.4;
 }
 
+/* ============================================================================
+   v8.3.43 Calm & Readable UI Polish (0 features removed, softer visual rhythm)
+   ============================================================================ */
+:root {
+  --border: rgba(148, 163, 184, 0.15);
+  --border-hover: rgba(148, 163, 184, 0.30);
+  --text-muted: #a6b6ca;
+}
+
+body {
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  padding: 0 24px 56px;
+}
+
+.topbar {
+  padding: 16px 0 18px;
+  margin-bottom: 24px;
+  gap: 16px;
+}
+
+.nav-tabs {
+  padding: 5px;
+  gap: 4px;
+  background: rgba(18, 24, 33, 0.92);
+}
+
+.nav-tab {
+  padding: 8px 13px;
+  font-size: 0.85rem;
+}
+
+.tab-pane {
+  gap: 24px;
+}
+
+.kpi-grid {
+  gap: 16px;
+}
+
+.kpi-card {
+  padding: 18px 20px;
+  background: #131a24;
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+.kpi-label {
+  font-size: 0.81rem;
+  margin-bottom: 8px;
+}
+
+.kpi-value {
+  font-size: 1.56rem;
+}
+
+.card {
+  padding: 20px 22px;
+  background: #131a24;
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+.card-header {
+  margin-bottom: 14px;
+  gap: 12px;
+}
+
+.card-header h2,
+.card-header h3 {
+  letter-spacing: -0.01em;
+}
+
+.muted-line {
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+
+.spool-grid,
+.shopping-list-grid,
+.cs-grid,
+.cs-calc-grid {
+  gap: 14px;
+}
+
+.spool-card {
+  padding: 16px;
+  background: #141c27;
+  border-color: rgba(148, 163, 184, 0.15);
+}
+
+.spool-card:hover {
+  border-color: rgba(148, 163, 184, 0.30);
+}
+
+details.shop-bulk-calc,
+details.shop-wh,
+details.shop-add {
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 22, 32, 0.72);
+  padding: 11px 14px;
+}
+
+details.shop-bulk-calc > summary,
+details.shop-wh > summary,
+details.shop-add > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--text);
+  padding: 2px 0;
+}
+
+details.shop-bulk-calc > summary::-webkit-details-marker,
+details.shop-wh > summary::-webkit-details-marker,
+details.shop-add > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.shop-bulk-calc > summary::before,
+details.shop-wh > summary::before,
+details.shop-add > summary::before {
+  content: "▸";
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+details[open].shop-bulk-calc > summary::before,
+details[open].shop-wh > summary::before,
+details[open].shop-add > summary::before {
+  transform: rotate(90deg);
+}
+
+.cat-browser-box {
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.cat-pill-bar {
+  gap: 6px;
+}
+
+.cat-pill {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.cs-card {
+  padding: 15px 16px;
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+.cs-table th,
+.cs-table td {
+  padding: 7px 9px;
+}
+
 
 
 

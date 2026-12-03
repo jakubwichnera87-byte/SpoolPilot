@@ -22,8 +22,12 @@ from .bambu_cloud import color_distance, hex6
 logger = logging.getLogger(__name__)
 
 SCANNER_GEMINI_MODELS = (
-    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
     "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
 )
 
 # Built-in fallback brand tare weights (g) if spool_catalog lookup has no closer match
@@ -305,42 +309,51 @@ async def scan_spool_label_with_gemini(
         http_client = httpx.AsyncClient(timeout=25.0)
     last_err = "Gemini label scan failed."
     try:
-        for model_name in SCANNER_GEMINI_MODELS:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            try:
-                resp = await http_client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
-                if resp.status_code != 200:
-                    err_txt = ""
-                    try:
-                        err_txt = str(resp.json().get("error", {}).get("message") or "")[:180]
-                    except Exception:
-                        err_txt = resp.text[:180]
-                    last_err = f"HTTP {resp.status_code} ({model_name}): {err_txt}"
-                    if resp.status_code in (400, 401, 403):
-                        return {"ok": False, "model": model_name, "error": last_err}
+        from .ai_guard import discover_gemini_vision_models, get_ordered_gemini_models
+        candidates = get_ordered_gemini_models(list(SCANNER_GEMINI_MODELS))
+        tried: set[str] = set()
+        for phase in range(2):
+            for model_name in candidates:
+                if model_name in tried:
                     continue
-                data = resp.json()
-                cands = data.get("candidates") or []
-                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                non_thought = [
-                    str(p.get("text") or "")
-                    for p in parts
-                    if isinstance(p, dict) and not p.get("thought") and p.get("text")
-                ]
-                if not non_thought:
-                    non_thought = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
-                text_out = "".join(non_thought).strip()
-                parsed_raw = _parse_json_object(text_out)
-                if barcode_hint and not parsed_raw.get("ean_barcode"):
-                    parsed_raw["ean_barcode"] = barcode_hint
-                enriched = enrich_scanned_spool(parsed_raw, color_catalog=color_catalog, spool_catalog=spool_catalog)
-                return {
-                    "ok": True,
-                    "model": model_name,
-                    "spool": enriched,
-                }
-            except Exception as exc:
-                last_err = f"{model_name}: {exc}"
+                tried.add(model_name)
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+                try:
+                    resp = await http_client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
+                    if resp.status_code != 200:
+                        err_txt = ""
+                        try:
+                            err_txt = str(resp.json().get("error", {}).get("message") or "")[:180]
+                        except Exception:
+                            err_txt = resp.text[:180]
+                        last_err = f"HTTP {resp.status_code} ({model_name}): {err_txt}"
+                        if resp.status_code in (400, 401, 403):
+                            return {"ok": False, "model": model_name, "error": last_err}
+                        continue
+                    data = resp.json()
+                    cands = data.get("candidates") or []
+                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                    non_thought = [
+                        str(p.get("text") or "")
+                        for p in parts
+                        if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                    ]
+                    if not non_thought:
+                        non_thought = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
+                    text_out = "".join(non_thought).strip()
+                    parsed_raw = _parse_json_object(text_out)
+                    if barcode_hint and not parsed_raw.get("ean_barcode"):
+                        parsed_raw["ean_barcode"] = barcode_hint
+                    enriched = enrich_scanned_spool(parsed_raw, color_catalog=color_catalog, spool_catalog=spool_catalog)
+                    return {
+                        "ok": True,
+                        "model": model_name,
+                        "spool": enriched,
+                    }
+                except Exception as exc:
+                    last_err = f"{model_name}: {exc}"
+            if phase == 0:
+                candidates = await discover_gemini_vision_models(http_client, clean_key)
         return {"ok": False, "error": last_err}
     finally:
         if own_client and http_client is not None:

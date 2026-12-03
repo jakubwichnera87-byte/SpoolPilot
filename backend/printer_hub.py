@@ -419,7 +419,9 @@ class PrinterHub:
         self._active_session: ActivePrintSession | None = None
         self._deferred_finalizations: list[tuple[ActivePrintSession, str]] = []
         self._finalizing_tasks: set[asyncio.Task[Any]] = set()
+        self._finalizing_print_ids: set[int] = set()
         self._inside_mqtt_lock: bool = False
+        self._pending_offline_reattach_sec: float = 0.0
         self._ams_mapping_mono: float = 0.0
         self._ams_mapping_from_command: bool = False
         # A1 / P1 printers send only the CHANGED fields of a tray (e.g. just `remain` or just the colour). Keep the
@@ -1154,6 +1156,15 @@ class PrinterHub:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if getattr(self, "_deferred_finalizations", None):
+            pending_jobs = list(self._deferred_finalizations)
+            self._deferred_finalizations.clear()
+            for sess, outcome in pending_jobs:
+                self._spawn_finalize_task(sess, outcome)
+        try:
+            await self.wait_for_finalizations(timeout=15.0)
+        except Exception as exc:
+            logger.debug("Shutdown wait_for_finalizations ended early: %s", exc)
 
     @staticmethod
     def _close_mqtt_client(client: mqtt.Client | None) -> None:
@@ -1563,6 +1574,7 @@ class PrinterHub:
 
         async def _staleness_watchdog() -> None:
             cloud_checked_initial = False
+            last_cloud_api_probe_mono = 0.0
             while not disconnected_ev.is_set() and not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 await asyncio.sleep(5.0)
                 if not _is_current_session(client):
@@ -1579,6 +1591,7 @@ class PrinterHub:
                         # No telemetry reply within 12s of Cloud broker connect -> printer is powered off
                         if last_rx <= 0.0 and (now_m - conn_m) >= 12.0 and not cloud_checked_initial:
                             cloud_checked_initial = True
+                            last_cloud_api_probe_mono = now_m
                             cloud_on = await self._check_cloud_device_online(serial, password, host)
                             self.state["cloud_device_online"] = cloud_on
                             if not _is_current_session(client):
@@ -1601,7 +1614,8 @@ class PrinterHub:
                         if silent_s >= 45.0 and float(session_meta["last_probe_mono"] or 0.0) < (last_rx or conn_m):
                             session_meta["last_probe_mono"] = now_m
                             self._request_initial_push(client, serial)
-                        elif silent_s >= 65.0:
+                        elif silent_s >= 65.0 and (now_m - last_cloud_api_probe_mono) >= 45.0:
+                            last_cloud_api_probe_mono = now_m
                             cloud_on = await self._check_cloud_device_online(serial, password, host)
                             self.state["cloud_device_online"] = cloud_on
                             if not _is_current_session(client):
@@ -1630,15 +1644,20 @@ class PrinterHub:
                         return
 
         watchdog_task = asyncio.create_task(_staleness_watchdog())
+        duration_handover = False
         try:
+            dur_task = asyncio.create_task(asyncio.sleep(max_duration_sec)) if max_duration_sec else None
             wait_tasks = [
                 asyncio.create_task(disconnected_ev.wait()),
                 asyncio.create_task(self._stop_event.wait()),
                 asyncio.create_task(self._reconnect_event.wait()),
             ]
-            if max_duration_sec:
-                wait_tasks.append(asyncio.create_task(asyncio.sleep(max_duration_sec)))
-            _done, pending = await asyncio.wait(wait_tasks, return_when=asyncio.FIRST_COMPLETED)
+            if dur_task is not None:
+                wait_tasks.append(dur_task)
+            done_tasks, pending = await asyncio.wait(wait_tasks, return_when=asyncio.FIRST_COMPLETED)
+            if dur_task is not None and dur_task in done_tasks and not disconnected_ev.is_set() and not self._stop_event.is_set() and not self._reconnect_event.is_set():
+                duration_handover = True
+                exit_reason["reason"] = "lan_reprobe_handover"
             for p in pending:
                 p.cancel()
             if self._reconnect_event.is_set():
@@ -1650,7 +1669,8 @@ class PrinterHub:
             except asyncio.CancelledError:
                 pass
             await self._disconnect_mqtt_async(client)
-            self._mark_disconnected()
+            if not duration_handover:
+                self._mark_disconnected()
 
         return exit_reason["reason"]
 
@@ -1679,7 +1699,7 @@ class PrinterHub:
             pname = str(self.state.get("name") or self.state.get("model") or "Printer")
             if came_online:
                 mode_lbl = "LAN MQTT" if mode == "lan" else ("Cloud MQTT" if mode == "cloud_mqtt" else str(mode or "").upper())
-                title = f"🟢 {pname} — Online" if is_pl else f"🟢 {pname} — Online"
+                title = f"🟢 {pname} — Online"
                 body = (
                     f"Drukarka jest dostępna ({mode_lbl})." if is_pl else f"Printer is online ({mode_lbl})."
                 )
@@ -1690,18 +1710,13 @@ class PrinterHub:
                     if is_pl
                     else "Printer was powered off or lost network connection."
                 )
-            conn = await get_db()
-            try:
-                await emit_notification(
-                    conn,
-                    category="printer_online" if came_online else "printer_offline",
-                    severity="success" if came_online else "warning",
-                    title=title,
-                    body=body,
-                    broadcast_ws_cb=self.broadcast_raw,
-                )
-            finally:
-                await conn.close()
+            await emit_notification(
+                category="printer_online" if came_online else "printer_offline",
+                severity="success" if came_online else "warning",
+                title=title,
+                body=body,
+                broadcast_ws_cb=self.broadcast_raw,
+            )
         except Exception as exc:
             logger.debug("Printer online/offline notification failed: %s", exc)
 
@@ -1710,6 +1725,11 @@ class PrinterHub:
         was_online = bool(self.state.get("printer_online"))
         was_confirmed_before = self._had_confirmed_online
         self._had_confirmed_online = True
+        if self._offline_since_mono is not None:
+            self._pending_offline_reattach_sec = max(
+                float(getattr(self, "_pending_offline_reattach_sec", 0.0) or 0.0),
+                time.monotonic() - self._offline_since_mono,
+            )
         self._offline_since_mono = None
         self.state["connected"] = True
         self.state["printer_online"] = True
@@ -1867,25 +1887,27 @@ class PrinterHub:
         source_serial: str | None = None,
     ) -> None:
         detached_jobs: list[tuple[ActivePrintSession, str]] = []
-        async with self._mqtt_payload_lock:
-            if source_client is not None and source_client is not self._mqtt_client:
-                return
-            if source_serial and str(self.state.get("serial_number") or "") != str(source_serial):
-                return
-            self._inside_mqtt_lock = True
-            try:
-                await self._handle_mqtt_payload_locked(data)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.debug("MQTT payload handler error: %s", exc)
-            finally:
-                self._inside_mqtt_lock = False
-            if self._deferred_finalizations:
-                detached_jobs = list(self._deferred_finalizations)
-                self._deferred_finalizations.clear()
-        for sess, outcome in detached_jobs:
-            self._spawn_finalize_task(sess, outcome)
+        try:
+            async with self._mqtt_payload_lock:
+                if source_client is not None and source_client is not self._mqtt_client:
+                    return
+                if source_serial and str(self.state.get("serial_number") or "") != str(source_serial):
+                    return
+                self._inside_mqtt_lock = True
+                try:
+                    await self._handle_mqtt_payload_locked(data)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.debug("MQTT payload handler error: %s", exc)
+                finally:
+                    self._inside_mqtt_lock = False
+                    if self._deferred_finalizations:
+                        detached_jobs = list(self._deferred_finalizations)
+                        self._deferred_finalizations.clear()
+        finally:
+            for sess, outcome in detached_jobs:
+                self._spawn_finalize_task(sess, outcome)
 
     def _spawn_finalize_task(self, sess: ActivePrintSession, outcome: str) -> asyncio.Task[Any]:
         async def _runner() -> None:
@@ -1916,8 +1938,15 @@ class PrinterHub:
         if has_printer_payload:
             # If the printer returns after being offline for >60s, treat the first telemetry packet as a re-attach
             # so a print that started while offline does not trigger a fake "Print Started" or wipe live progress.
-            if self._offline_since_mono is not None and (time.monotonic() - self._offline_since_mono) > 60.0:
+            offline_dur = (
+                (time.monotonic() - self._offline_since_mono)
+                if self._offline_since_mono is not None
+                else 0.0
+            )
+            pending_reattach = float(getattr(self, "_pending_offline_reattach_sec", 0.0) or 0.0)
+            if max(offline_dur, pending_reattach) > 60.0:
                 self._initial_state_seen = False
+            self._pending_offline_reattach_sec = 0.0
             if not self.state.get("printer_online"):
                 mode = self._active_mqtt_mode or ("lan" if self.state.get("lan_connected") else "cloud_mqtt")
                 self._set_printer_online(mode, now_iso=now_iso, broadcast=False)
@@ -3214,6 +3243,10 @@ class PrinterHub:
             if (live_sess is not None and not live_sess.finalized and live_sess.print_db_id)
             else None
         )
+        finalizing_ids: set[int] = set(getattr(self, "_finalizing_print_ids", set()) or ())
+        for _df_sess, _ in getattr(self, "_deferred_finalizations", ()) or ():
+            if getattr(_df_sess, "print_db_id", None):
+                finalizing_ids.add(int(_df_sess.print_db_id))
 
         conn = await get_db()
         closed_count = 0
@@ -3229,7 +3262,7 @@ class PrinterHub:
             resolved_status = "completed" if (initial_state == "FINISH" or (initial_state == "IDLE" and cur_pct >= 99)) else "failed"
             for r in orphans:
                 rid = int(r["id"])
-                if live_db_id is not None and rid == live_db_id:
+                if (live_db_id is not None and rid == live_db_id) or rid in finalizing_ids:
                     continue
                 if min_age_sec > 0:
                     dt_ref = parse_iso(r["completed_at"] or r["started_at"])
@@ -3423,6 +3456,14 @@ class PrinterHub:
                     existing_started_at = r2["started_at"]
 
             orphan_titles: list[str] = []
+            finalizing_ids: set[int] = set(getattr(self, "_finalizing_print_ids", set()) or ())
+            for _df_sess, _ in getattr(self, "_deferred_finalizations", ()) or ():
+                if getattr(_df_sess, "print_db_id", None):
+                    finalizing_ids.add(int(_df_sess.print_db_id))
+            if existing_id is not None and int(existing_id) in finalizing_ids:
+                existing_id = None
+                existing_thumb = None
+                existing_started_at = None
             # Inspect open 'printing'/'finalizing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
             cur_act = await conn.execute(
                 """
@@ -3436,7 +3477,7 @@ class PrinterHub:
             open_rows = await cur_act.fetchall()
             for r_act in open_rows:
                 rid = int(r_act["id"])
-                if existing_id == rid:
+                if existing_id == rid or rid in finalizing_ids:
                     continue
                 r_norm = _norm_title(r_act["title"]) or _norm_title(r_act["filename"])
                 same_job = bool(
@@ -3722,6 +3763,17 @@ class PrinterHub:
         await self._update_active_session_metrics()
         sess.finalized = True
         self._active_session = None
+        # Snapshot printer-specific live state while still on Print #1 so concurrent Print #2 or printer switch never leaks into Print #1
+        sess._detached_camera_protocol = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
+        sess._detached_ams_trays = dict(self.state.get("ams_trays") or {})
+        sess.max_filament_mm = max(
+            float(getattr(sess, "max_filament_mm", 0.0) or 0.0),
+            float(self.state.get("filament_used_mm") or 0.0),
+        )
+        sess.max_filament_g = max(
+            float(getattr(sess, "max_filament_g", 0.0) or 0.0),
+            float(self.state.get("filament_used_g") or 0.0),
+        )
         self.state["job_settings"] = None
         # Clear Print #1's mapping immediately so a quick Print #2 started within 180s from the printer screen
         # is never blocked from receiving its own print.mapping.
@@ -3730,6 +3782,9 @@ class PrinterHub:
         self._ams_mapping_mono = 0.0
         await self._flush_runtime_seconds()
         if sess.print_db_id:
+            if not hasattr(self, "_finalizing_print_ids"):
+                self._finalizing_print_ids = set()
+            self._finalizing_print_ids.add(int(sess.print_db_id))
             try:
                 conn_fin = await get_db()
                 try:
@@ -3761,6 +3816,13 @@ class PrinterHub:
         await self._finalize_detached_session(sess, outcome)
 
     async def _finalize_detached_session(self, sess: ActivePrintSession, outcome: str) -> None:
+        try:
+            await self._finalize_detached_session_body(sess, outcome)
+        finally:
+            if getattr(sess, "print_db_id", None) and hasattr(self, "_finalizing_print_ids"):
+                self._finalizing_print_ids.discard(int(sess.print_db_id))
+
+    async def _finalize_detached_session_body(self, sess: ActivePrintSession, outcome: str) -> None:
 
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -3823,11 +3885,11 @@ class PrinterHub:
                     finally:
                         await conn_p.close()
                     if prow and prow["ip_address"] and prow["access_code"]:
-                        cam_proto = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
+                        cam_proto = getattr(sess, "_detached_camera_protocol", None) or (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
                         finish_photo = await camera_broadcaster.save_finish_photo(
                             prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
                         )
-                else:
+                elif self.state.get("printer_id") == printer_id:
                     snap_bytes = await self.get_camera_snapshot()
                     if snap_bytes:
                         ensure_dirs()
@@ -3855,10 +3917,10 @@ class PrinterHub:
             settings = await get_all_settings(conn)
             self._notif_prefs = settings
             is_pl = self._is_pl()
-            default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+            default_cost_kg = _safe_float_pref(settings, "default_cost_per_kg", 60.0)
             energy_rate = get_effective_energy_rate(settings)
-            avg_watts = float(sess.avg_watts or self.state.get("avg_watts") or settings.get("printer_avg_watts") or 95.0)
-            low_thresh_g = max(0.0, float(settings.get("low_spool_threshold_g") or 100.0))
+            avg_watts = float(sess.avg_watts or self.state.get("avg_watts") or _safe_float_pref(settings, "printer_avg_watts", 95.0))
+            low_thresh_g = max(0.0, _safe_float_pref(settings, "low_spool_threshold_g", 100.0))
 
             cur_pr_row = await conn.execute(
                 "SELECT duration_seconds, started_at FROM prints WHERE id = ?",
@@ -3906,7 +3968,9 @@ class PrinterHub:
                 ams_type_cur = str(sess.ams_type or self.state.get("ams_type") or "ams_lite").lower()
                 default_pairs = {(max(0, s.slot_id - 1) // 4, max(0, s.slot_id - 1) % 4) for s in parsed.slots}
                 claimed_seen_trays: set[tuple[int, int]] = default_pairs & set(sess.active_trays_seen)
-                ams_trays_live = self.state.get("ams_trays") or {}
+                ams_trays_live = getattr(sess, "_detached_ams_trays", None)
+                if ams_trays_live is None:
+                    ams_trays_live = self.state.get("ams_trays") or {}
                 # Resolve slot->tray plan when printer reported explicit ams_mapping OR multi-colour with 2+ trays seen.
                 multi_plan: dict[int, tuple[int, int]] = {}
                 if ams_type_cur != "none" and (
@@ -4183,8 +4247,15 @@ class PrinterHub:
                 logger.info("Finalized LAN/FTPS print '%s' (%s): %.2fg, %.2f", final_title, outcome, total_g, total_cost)
             else:
                 # Single-spool / Non-AMS / Moonraker / PrusaLink / OctoPrint exact mm->g deduction on finish OR cancel!
-                used_mm = max(sess.max_filament_mm, float(self.state.get("filament_used_mm") or 0.0))
-                fallback_g = max(sess.max_filament_g, float(self.state.get("filament_used_g") or 0.0))
+                same_idle_state = self._active_session is None and self.state.get("printer_id") == printer_id
+                used_mm = max(
+                    sess.max_filament_mm,
+                    float(self.state.get("filament_used_mm") or 0.0) if same_idle_state else 0.0,
+                )
+                fallback_g = max(
+                    sess.max_filament_g,
+                    float(self.state.get("filament_used_g") or 0.0) if same_idle_state else 0.0,
+                )
 
                 spool = None
                 msid = (
@@ -4369,7 +4440,7 @@ class PrinterHub:
                 )
 
             if outcome == "completed":
-                new_pei = max(0, int(float(settings.get("prints_since_pei_wash") or 0))) + 1
+                new_pei = max(0, int(_safe_float_pref(settings, "prints_since_pei_wash", 0.0))) + 1
                 await set_setting(conn, "prints_since_pei_wash", str(new_pei))
                 self.state["prints_since_pei_wash"] = new_pei
 
@@ -4391,10 +4462,16 @@ class PrinterHub:
             if sess.path_3mf and sess.path_3mf.is_file():
                 sess.path_3mf.unlink(missing_ok=True)
 
-        await self._clear_skipped_objects()
-        self.state["last_finished_title"] = final_title
-        self.state["remaining_minutes"] = 0
-        self.state["cooling_fan_pct"] = 0
+        live_same_printer_idle = (
+            self._active_session is None
+            and self.state.get("printer_id") == printer_id
+            and str(self.state.get("gcode_state") or "").upper() not in ("PREPARE", "RUNNING", "PAUSE")
+        )
+        if live_same_printer_idle:
+            await self._clear_skipped_objects()
+            self.state["last_finished_title"] = final_title
+            self.state["remaining_minutes"] = 0
+            self.state["cooling_fan_pct"] = 0
 
         if claimed_row and unassigned_labels and unassigned_g > 0:
             slots_txt = ", ".join(lbl for lbl in unassigned_labels if lbl) or "?"
@@ -4448,7 +4525,7 @@ class PrinterHub:
         bed_c = float(self.state.get("bed_temp") or 0.0)
         currency = str(prefs.get("currency") or "PLN").strip()
         bed_note = ""
-        if bed_c > target_c:
+        if live_same_printer_idle and bed_c > target_c:
             self._bed_cooldown_armed = True
             self._bed_cooldown_target_c = target_c
             self._bed_cooldown_title = final_title
@@ -4460,7 +4537,7 @@ class PrinterHub:
                 if is_pl
                 else f" Bed is at {bed_c:.0f}°C — you will be notified once it cools to {target_c:.0f}°C."
             )
-        elif self.state.get("gcode_state") == "FINISH":
+        elif live_same_printer_idle and self.state.get("gcode_state") == "FINISH":
             self._bed_cooldown_armed = False
             self.state["bed_cooldown_waiting"] = False
             self.state["stage_pl"] = (
