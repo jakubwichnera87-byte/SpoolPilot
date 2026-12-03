@@ -574,19 +574,25 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
     if cfg.slow_anneal_cooldown or cfg.wait_bed_cool or cfg.post_fan_cool_90s:
         t_cool: Optional[int] = None
         exp_sec: Optional[int] = None
+        turbo_sec = 90 if cfg.post_fan_cool_90s else 0
         if cfg.wait_bed_cool:
-            try:
-                t_cool = max(25, min(60, int(cfg.wait_bed_cool_temp)))
-            except ValueError:
-                t_cool = 39
+            raw_mode = str(cfg.wait_bed_cool_temp or "39").strip().lower()
+            if raw_mode in ("90s", "turbo90", "quick90"):
+                turbo_sec = max(turbo_sec, 90)
+            else:
+                try:
+                    t_cool = max(25, min(60, int(raw_mode)))
+                except ValueError:
+                    t_cool = 39
             if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
                 exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
         end_g, c_notes = _apply_unified_post_cooling(
             end_g,
             wait_bed_temp=t_cool,
-            turbo_fan_sec=90 if cfg.post_fan_cool_90s else 0,
+            turbo_fan_sec=turbo_sec,
             slow_anneal=cfg.slow_anneal_cooldown,
             explicit_cool_sec=exp_sec,
+            base_printer=cfg.base_printer,
         )
         changes.extend(c_notes)
 
@@ -968,18 +974,24 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         m_cool = re.search(r"(?:Wait for bed to cool to |M190 R)(\d+)", eg)
         if m_tot_cool:
             s_det = int(m_tot_cool.group(1))
-            if s_det == 90 and "turbo" in eg.lower() and not m_cool:
-                cfg.post_fan_cool_90s = True
+            cfg.wait_bed_cool = True
+            if s_det == 90:
+                cfg.wait_bed_cool_temp = "90s"
+                cfg.wait_bed_cool_sec = 0
             else:
-                cfg.wait_bed_cool = True
-                cfg.wait_bed_cool_sec = s_det
-                cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
+                best_t = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
+                cfg.wait_bed_cool_temp = best_t
+                cfg.wait_bed_cool_sec = 0 if abs(_bed_cool_seconds_for_target(int(best_t)) - s_det) <= 5 else s_det
         elif m_cool:
             cfg.wait_bed_cool = True
             t_det = int(m_cool.group(1))
             cfg.wait_bed_cool_temp = min(("35", "39", "42", "45"), key=lambda x: abs(int(x) - t_det))
-            cfg.wait_bed_cool_sec = _bed_cool_seconds_for_target(int(cfg.wait_bed_cool_temp))
-        cfg.post_fan_cool_90s = cfg.post_fan_cool_90s or ("turbo fan cooling" in eg.lower()) or (not cfg.wait_bed_cool and "G4 S90" in eg)
+            cfg.wait_bed_cool_sec = 0
+        elif ("turbo fan cooling" in eg.lower()) or ("G4 S90" in eg):
+            cfg.wait_bed_cool = True
+            cfg.wait_bed_cool_temp = "90s"
+            cfg.wait_bed_cool_sec = 0
+        cfg.post_fan_cool_90s = False
         cfg.end_lamp_blink = ("LED blink" in eg)
         cfg.end_showcase_pose = ("Showcase Pose" in eg)
         cfg.present_print = ("Present print" in eg) or ("Y180" in eg)
