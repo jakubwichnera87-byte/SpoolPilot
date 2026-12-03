@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from PIL import Image, ImageChops, ImageFilter, ImageStat, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 
 from .camera_stream import camera_broadcaster
 from .db import PHOTOS_DIR, ensure_dirs, get_all_settings, get_data_dir, get_db
@@ -41,9 +41,9 @@ logger = logging.getLogger(__name__)
 
 
 GEMINI_VISION_MODELS = (
-    "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
     "gemini-2.5-flash-lite",
@@ -54,14 +54,36 @@ _LAST_WORKING_MODEL: str | None = None
 
 
 def _rank_gemini_model_id(mid: str) -> tuple[int, tuple[int, ...], int]:
-    """Rank active Gemini vision models: prefer newest Flash-Lite / Flash GA, avoid preview/pro/legacy."""
+    """Rank active Gemini vision models: prefer full GA Flash over Flash-Lite for spatial 3D inspection."""
     low = mid.lower()
     nums = tuple(int(x) for x in re.findall(r"\d+", low)[:3]) or (0,)
     is_flash = "flash" in low
     is_lite = "lite" in low
     is_preview = "preview" in low or "exp" in low
-    tier = 3 if (is_flash and is_lite and not is_preview) else (2 if (is_flash and not is_preview) else (1 if is_flash else 0))
+    tier = 3 if (is_flash and not is_lite and not is_preview) else (2 if (is_flash and is_lite and not is_preview) else (1 if is_flash else 0))
     return (tier, nums, 0 if not is_preview else -1)
+
+
+def _enhance_frame_for_vision(jpeg_bytes: bytes) -> bytes:
+    """Boost shadowed printer-bed visibility (gamma shadow-lift + mild contrast & sharpening) without crushing dark floors."""
+    try:
+        img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
+        if img.width > 1280:
+            ratio = 1280.0 / float(img.width)
+            img = img.resize((1280, max(1, int(round(img.height * ratio)))), Image.Resampling.LANCZOS)
+        mean_luma = float(ImageStat.Stat(img.convert("L")).mean[0])
+        if mean_luma < 125.0:
+            gamma = 1.45 if mean_luma < 85.0 else 1.25
+            inv_g = 1.0 / gamma
+            lut = [min(255, max(0, int(round(((i / 255.0) ** inv_g) * 255.0)))) for i in range(256)]
+            img = img.point(lut * 3)
+        img = ImageEnhance.Contrast(img).enhance(1.12)
+        img = ImageEnhance.Sharpness(img).enhance(1.25)
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=88)
+        return out.getvalue()
+    except Exception:
+        return jpeg_bytes
 
 
 async def discover_gemini_vision_models(client: httpx.AsyncClient, api_key: str) -> list[str]:
@@ -131,6 +153,9 @@ class AICameraGuard:
     def __init__(self) -> None:
         self._baseline_gray: Image.Image | None = None
         self._prev_gray: Image.Image | None = None
+        self._prev_frame_bytes: bytes | None = None
+        self._prev_frame_mono: float = 0.0
+        self._prev_frame_job: str = ""
         self._consecutive_elevated: int = 0
         self._last_printer_id: int | None = None
         self._last_gemini_error: str | None = None
@@ -146,6 +171,7 @@ class AICameraGuard:
             "anomaly_score": 0.0,
             "spaghetti_score": 0.0,
             "blob_score": 0.0,
+            "detachment_score": 0.0,
             "diagonal_chaos_pct": 0.0,
             "confidence": 0.0,
             "summary": "AI Spaghetti Guard v2.0 (5-signal Sobel + CV + Gemini Vision) ready.",
@@ -264,6 +290,9 @@ class AICameraGuard:
     def reset_session(self) -> None:
         self._baseline_gray = None
         self._prev_gray = None
+        self._prev_frame_bytes = None
+        self._prev_frame_mono = 0.0
+        self._prev_frame_job = ""
         self._consecutive_elevated = 0
 
     def _analyze_cv_sync(self, jpeg_bytes: bytes, is_printing: bool, lang: str = "en") -> dict[str, Any]:
@@ -413,43 +442,69 @@ class AICameraGuard:
         layer_info: str = "",
         lang: str = "en",
         printer_label: str = "3D Printer",
+        prev_jpeg_bytes: bytes | None = None,
+        prev_age_sec: int = 0,
     ) -> dict[str, Any] | None:
         self._last_gemini_error = None
         norm_lang = str(lang or "en").strip().lower()
         target_lang_name = LANG_NAMES.get(norm_lang, "English")
 
+        has_prev = bool(prev_jpeg_bytes)
+        compare_pl = (
+            f"Otrzymujesz DWA zdjęcia: Obraz 1 sprzed {max(1, int(prev_age_sec))} s (referencja) oraz Obraz 2 AKTUALNY. "
+            "Porównaj dokładnie położenie i kąt wydruku na stole między Obrazem 1 a Obrazem 2 — jeśli wydruk przesunął się, przechylił, obrócił lub jedzie z głowicą, to JEST ODKLEJENIE (alert!). "
+            if has_prev
+            else ""
+        )
+        compare_en = (
+            f"You are given TWO images: Image 1 from {max(1, int(prev_age_sec))}s earlier (reference) and Image 2 CURRENT. "
+            "Compare the print's position and angle on the build plate between Image 1 and Image 2 — if the part shifted, rotated, tilted, detached, or moved with the toolhead, it IS A FAILURE (alert!). "
+            if has_prev
+            else ""
+        )
+
         if norm_lang == "pl":
             prompt = (
-                f"Jesteś ekspertem kontroli jakości druku 3D na drukarce {printer_label}. "
-                f"{layer_info} "
-                "Przeanalizuj zdjęcie z kamery i wykryj ewentualną awarię: "
-                "1) 'spaghetti' (splątane cienkie nitki filamentu w powietrzu), "
-                "2) 'blob' (oblepiona gorąca głowica / dysza kulą stopionego plastiku), "
-                "3) 'warping' (odklejenie rogów lub przewrócenie wydruku na stole). "
-                "Jeśli wydruk wygląda normalnie albo drukarka nie drukuje, zwróć status 'ok' i niskie wyniki (0-15). "
+                f"Jesteś bardzo skrupulatnym i sceptycznym inspektorem kontroli jakości druku 3D na drukarce {printer_label}. "
+                f"{layer_info} {compare_pl}"
+                "Sprawdź dokładnie 4 kryteria awarii na zdjęciu (NAJPIERW spójrz na styk spodu modelu ze stołem roboczym!): "
+                "1) 'detachment' (ODKLEJENIE / PRZECHYLENIE — KRYTYCZNE!): Czy podstawa wydruku leży CAŁKOWICIE PŁASKO, równo i pionowo na płycie PEI? "
+                "Jeśli model jest przechylony pod kątem, przewrócony na bok, uniesiony nad stołem, oparty na krawędzi, zsunięty, przyklejony do dyszy/głowicy lub wciśnięty pod głowicę — ZAWSZE ustaw detachment_score >= 85, anomaly_score >= 85 i status = 'alert'! "
+                "2) 'spaghetti' (splątane cienkie nitki filamentu w powietrzu, druk w próżni obok modelu). "
+                "3) 'blob' (kula stopionego plastiku oblepiająca dyszę/głowicę). "
+                "4) 'warping / layer shift' (wyraźnie odklejone rogi, przesunięte warstwy, zawalony model, pusty stół mimo trwającego druku >10%). "
+                "ZASADA BEZPIECZEŃSTWA: NIE zakładaj, że wydruk jest w porządku tylko dlatego, że rozpoznajesz jego kształt (np. 3DBenchy)! "
+                "Zwróć status 'ok' (anomaly_score <= 15) WYŁĄCZNIE wtedy, gdy spód modelu ewidentnie siedzi płasko i pionowo na płycie bez żadnego przechyłu, odklejenia, spaghetti ani bloba. W razie wątpliwości wybierz 'warning' (55-70). "
                 "Odpowiedz WYŁĄCZNIE czystym JSON-em bez markdownu: "
                 '{"status": "ok"|"warning"|"alert", "spaghetti_score": 0-100, "blob_score": 0-100, '
-                '"anomaly_score": 0-100, "summary": "krótki opis po polsku (1 zdanie)"} '
-                "(gdzie anomaly_score to prawdopodobieństwo AWARII 0-100; przy normalnym wydruku anomaly_score <= 15)."
+                '"detachment_score": 0-100, "anomaly_score": 0-100, "summary": "krótki konkretny opis po polsku (1 zdanie)"}'
             )
         else:
             prompt = (
-                f"You are an expert 3D printing quality-control inspector monitoring a {printer_label}. "
-                f"{layer_info} "
-                "Inspect this camera snapshot and detect any active print failure: "
-                "1) 'spaghetti' (tangled mid-air filament strands), "
-                "2) 'blob' (molten plastic mass stuck around the hotend/nozzle), "
-                "3) 'warping' (bed detachment or knocked-over print). "
-                "If the print looks healthy or the printer is idle, return status 'ok' and low scores (0-15). "
+                f"You are a strict, skeptical 3D printing failure-detection inspector monitoring a {printer_label}. "
+                f"{layer_info} {compare_en}"
+                "Inspect these 4 failure modes carefully (CHECK BED CONTACT & PART ORIENTATION FIRST!): "
+                "1) 'detachment' (BED DETACHMENT / TILTED / KNOCKED-OVER PRINT — CRITICAL!): Is the model's flat bottom base seated COMPLETELY FLUSH, level, and upright on the build plate? "
+                "If the part is tilted at an angle, leaning, knocked sideways, lifted off the plate, resting on a corner/edge, shifted, dragged, or wedged against the nozzle/toolhead — YOU MUST set detachment_score >= 85, anomaly_score >= 85, and status = 'alert'! "
+                "2) 'spaghetti' (loose tangled filament strands, bird's nest, or printing into mid-air). "
+                "3) 'blob' (molten plastic clump accumulating around the hotend/nozzle). "
+                "4) 'warping / layer shift' (visibly curled/lifted corners, shifted layers, collapsed geometry, or empty bed when progress > 10%). "
+                "SAFETY RULE: NEVER assume a print is healthy just because you recognize the model shape (e.g. a 3DBenchy). "
+                "Only return status 'ok' (anomaly_score <= 15) if the flat bottom is clearly seated flush and upright on the plate with zero tilt, zero detachment, zero spaghetti, and zero nozzle blob. When uncertain, report 'warning' (55-70) instead of 'ok'. "
                 "Respond ONLY with raw JSON (no markdown fences): "
                 '{"status": "ok"|"warning"|"alert", "spaghetti_score": 0-100, "blob_score": 0-100, '
-                f'"anomaly_score": 0-100, "summary": "1 concise sentence in {target_lang_name}"}} '
-                "(where anomaly_score is the FAILURE probability 0-100; healthy prints MUST have anomaly_score <= 15)."
+                f'"detachment_score": 0-100, "anomaly_score": 0-100, "summary": "1 concise specific sentence in {target_lang_name}"}}'
             )
 
-        b64 = base64.b64encode(jpeg_bytes).decode("ascii")
+        enh_cur = _enhance_frame_for_vision(jpeg_bytes)
+        parts_payload: list[dict[str, Any]] = [{"text": prompt}]
+        if prev_jpeg_bytes:
+            enh_prev = _enhance_frame_for_vision(prev_jpeg_bytes)
+            parts_payload.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(enh_prev).decode("ascii")}})
+        parts_payload.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(enh_cur).decode("ascii")}})
+
         payload = {
-            "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}],
+            "contents": [{"parts": parts_payload}],
             "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
         }
         global _LAST_WORKING_MODEL
@@ -457,7 +512,7 @@ class AICameraGuard:
         clean_key = api_key.strip()
         tried: set[str] = set()
         auth_failed = False
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=24.0) as client:
             candidates = get_ordered_gemini_models()
             for phase in range(2):
                 if auth_failed:
@@ -503,15 +558,27 @@ class AICameraGuard:
                         self._last_gemini_error = None
                         spag = float(parsed.get("spaghetti_score") or 0.0)
                         blob = float(parsed.get("blob_score") or 0.0)
+                        detach = float(parsed.get("detachment_score") or 0.0)
                         raw_status = str(parsed.get("status") or "ok").lower()
                         raw_anom = parsed.get("anomaly_score")
                         # Always store FAILURE/ANOMALY score (0-100) in confidence, never "98% confident it's OK"!
+                        base_sub = max(spag, blob, detach)
                         if raw_anom is not None:
-                            anom_score = float(raw_anom)
+                            anom_score = max(float(raw_anom), base_sub)
                         elif raw_status == "ok":
-                            anom_score = max(spag, blob)
+                            anom_score = base_sub
                         else:
-                            anom_score = max(spag, blob, float(parsed.get("confidence") or 0.0))
+                            anom_score = max(base_sub, float(parsed.get("confidence") or 0.0))
+                        # Ensure status & score agree so a Gemini-detected defect never gets downgraded to 0%
+                        if raw_status == "alert" and anom_score < 80.0:
+                            anom_score = 80.0
+                        elif raw_status == "warning" and anom_score < 58.0:
+                            anom_score = 58.0
+                        elif raw_status == "ok":
+                            if anom_score >= 75.0:
+                                raw_status = "alert"
+                            elif anom_score >= 52.0:
+                                raw_status = "warning"
                         default_done = (
                             "Analiza Gemini Vision zakończona."
                             if norm_lang == "pl"
@@ -523,7 +590,8 @@ class AICameraGuard:
                             "status": raw_status if raw_status in ("ok", "warning", "alert") else "ok",
                             "engine": f"gemini_vision ({model_name})",
                             "spaghetti_score": spag,
-                            "blob_score": blob,
+                            "blob_score": max(blob, detach),
+                            "detachment_score": detach,
                             "diagonal_chaos_pct": 0.0,
                             "anomaly_score": round(min(100.0, max(0.0, anom_score)), 1),
                             "confidence": round(min(100.0, max(0.0, anom_score)), 1),
@@ -612,7 +680,7 @@ class AICameraGuard:
         was_light_on = bool(hub.state.get("chamber_light"))
         turned_light_on_temp = False
 
-        frame = await self._capture_frame(hub, prow)
+        frame = await self._capture_frame(hub, prow, force_refresh=manual_trigger)
         if not frame:
             p_name = str(prow["name"] or prow["model"] or "3D Printer")
             return {
@@ -663,13 +731,33 @@ class AICameraGuard:
         result = cv_res
         layer_num = int(hub.state.get("current_layer") or 0)
         tot_layers = int(hub.state.get("total_layers") or 0)
+        pct_now = int(hub.state.get("progress_pct") or 0)
+        gstate_now = str(hub.state.get("gcode_state") or "IDLE").upper()
+        job_now = str(hub.state.get("subtask_name") or hub.state.get("gcode_file") or "").strip()
         printer_label = str(prow["name"] or prow["model"] or "3D Printer")
+        now_cap_mono = time.monotonic()
+        prev_bytes: bytes | None = None
+        prev_age_sec = 0
+        if (
+            self._prev_frame_bytes
+            and self._prev_frame_bytes != frame
+            and self._prev_frame_job == job_now
+            and 1.0 <= (now_cap_mono - self._prev_frame_mono) <= 900.0
+        ):
+            prev_bytes = self._prev_frame_bytes
+            prev_age_sec = int(round(now_cap_mono - self._prev_frame_mono))
+        self._prev_frame_bytes = frame
+        self._prev_frame_mono = now_cap_mono
+        self._prev_frame_job = job_now
+
         gemini_key = (settings.get("gemini_api_key") or "").strip()
         if gemini_key:
+            job_part_pl = f" Model: {job_now}." if job_now else ""
+            job_part_en = f" Job: {job_now}." if job_now else ""
             layer_txt = (
-                f"Aktualna warstwa: {layer_num}/{tot_layers}."
+                f"Stan drukarki: {gstate_now}.{job_part_pl} Postęp: {pct_now}%, warstwa: {layer_num}/{tot_layers}."
                 if is_pl
-                else f"Current layer: {layer_num}/{tot_layers}."
+                else f"Printer status: {gstate_now}.{job_part_en} Progress: {pct_now}%, layer: {layer_num}/{tot_layers}."
             )
             gem_res = await self._analyze_gemini_vision(
                 frame,
@@ -677,6 +765,8 @@ class AICameraGuard:
                 layer_info=layer_txt,
                 lang=lang,
                 printer_label=printer_label,
+                prev_jpeg_bytes=prev_bytes,
+                prev_age_sec=prev_age_sec,
             )
             if gem_res is not None:
                 result = gem_res
@@ -806,6 +896,7 @@ class AICameraGuard:
                 float(result.get("anomaly_score") or 0.0),
                 float(result.get("spaghetti_score") or 0.0),
                 float(result.get("blob_score") or 0.0),
+                float(result.get("detachment_score") or 0.0),
             ),
             1,
         )
@@ -818,6 +909,7 @@ class AICameraGuard:
             "anomaly_score": anomaly_val,
             "spaghetti_score": result["spaghetti_score"],
             "blob_score": result["blob_score"],
+            "detachment_score": float(result.get("detachment_score") or 0.0),
             "diagonal_chaos_pct": result.get("diagonal_chaos_pct", 0.0),
             "confidence": conf,
             "summary": result.get("summary") or result["summary_pl"],
@@ -855,14 +947,14 @@ class AICameraGuard:
                     if paused_now
                     else " Sprawdź pilnie wydruk i wstrzymaj maszynę!"
                 )
-                alert_title = "🚨 ALARM KAMERY AI: Wykryto Spaghetti / Blob!"
+                alert_title = "🚨 ALARM KAMERY AI: Wykryto Awarię / Odklejenie / Spaghetti!"
             else:
                 pause_note = (
                     " Printer was AUTOMATICALLY PAUSED!"
                     if paused_now
                     else " Inspect the print immediately and pause if needed!"
                 )
-                alert_title = "🚨 AI CAMERA ALERT: Spaghetti / Blob Detected!"
+                alert_title = "🚨 AI CAMERA ALERT: Print Detachment / Spaghetti Detected!"
             alert_summary = str(result.get("summary") or result.get("summary_pl") or "")
             await emit_notification(
                 category="ai_guard_alert",

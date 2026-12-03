@@ -1680,13 +1680,16 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
           const thumbHtml = lg.photo_url
             ? `<a href="${esc(lg.photo_url)}" target="_blank"><img src="${esc(lg.photo_url)}" class="print-thumb" style="width:42px;height:32px;border-radius:6px" onerror="this.style.display='none'" /></a>`
             : `<span style="font-size:1rem">${ico}</span>`;
+          const rawEng = String(lg.engine || "");
+          const engM = rawEng.match(/\(([^)]+)\)/);
+          const engLbl = engM ? engM[1] : rawEng === "cv_v2" ? "CV v2" : rawEng;
           return `
             <div class="ai-log-mini-row ${stCls}">
               ${thumbHtml}
               <div style="min-width:0;flex:1">
-                <div style="display:flex;justify-content:space-between;gap:6px">
+                <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
                   <strong>${ico} ${pl ? "Warstwa" : "Layer"} ${Number(lg.layer_num || 0)} (${Math.round(Number(lg.confidence || 0))}%)</strong>
-                  <span class="muted-line" style="font-size:0.69rem">${fmtDate(lg.created_at)}</span>
+                  <span class="muted-line" style="font-size:0.69rem">${engLbl ? `${esc(engLbl)} · ` : ""}${fmtDate(lg.created_at)}</span>
                 </div>
                 <div class="muted-line" style="font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(trAiSummary(lg.summary_pl))}</div>
               </div>
@@ -12773,7 +12776,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.43";
+    const curVer = info?.current_version || "8.3.44";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

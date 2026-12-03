@@ -33,8 +33,8 @@ def test_gemini_vision_models_exclude_deprecated_and_discover_ranks_correctly():
         assert bad not in ag.GEMINI_VISION_MODELS
         assert bad not in SCANNER_GEMINI_MODELS
 
-    assert ag.GEMINI_VISION_MODELS[0] == "gemini-3.5-flash-lite"
-    assert "gemini-3.8-flash" in ag.GEMINI_VISION_MODELS
+    assert ag.GEMINI_VISION_MODELS[0] == "gemini-3.8-flash"
+    assert "gemini-3.5-flash-lite" in ag.GEMINI_VISION_MODELS
 
     class _FakeResp:
         def __init__(self, code: int, payload: dict):
@@ -71,9 +71,9 @@ def test_gemini_vision_models_exclude_deprecated_and_discover_ranks_correctly():
     assert "gemini-2.0-flash" not in discovered
     assert "gemini-3.8-flash-lite-tts" not in discovered
     assert "text-embedding-004" not in discovered
-    assert discovered[0] == "gemini-4.0-flash-lite"
-    assert discovered[1] == "gemini-3.5-flash-lite"
-    assert "gemini-3.8-flash" in discovered
+    assert discovered[0] == "gemini-3.8-flash"
+    assert discovered[1] == "gemini-4.0-flash-lite"
+    assert "gemini-3.5-flash-lite" in discovered
 
 
 def test_ai_guard_gemini_404_falls_back_to_discovered_model(monkeypatch):

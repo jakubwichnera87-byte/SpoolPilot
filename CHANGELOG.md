@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.44] - 2026-12-03
+
+### Fixed & Improved
+- **AI Spaghetti Guard — Accurate Bed Detachment, Tilted Print & 2-Frame Vision Inspection (`backend/ai_guard.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Promoted full multimodal **`gemini-3.8-flash`** above `gemini-3.5-flash-lite` as the primary AI Camera Guard vision model for stronger 3D spatial orientation and bed-contact analysis.
+  - Added dedicated **`detachment_score`** and a strict, skeptical 4-point inspection prompt that explicitly verifies flat, upright PEI bed contact (catching tilted, knocked-over, lifted, dragged, or nozzle-wedged models instead of returning false `0% Clean`).
+  - Added automatic dark-camera shadow-lift & contrast enhancement (`_enhance_frame_for_vision`), 2-frame temporal comparison (`[previous_frame, current_frame]` within the same job), rich live print context (`status`, `job`, `progress%`, `layer`), and `force_refresh=True` on manual **Inspect AI Frame** taps.
+  - Fixed Android `Recent AI Inspections` showing UTC timestamps instead of local phone time, added the active model/engine tag (`gemini-3.8-flash` / `CV v2`) to PC & Android inspection history, and fixed `#mob-ai-pill` status badge line wrapping.
+
 ## [8.3.43] - 2026-12-03
 
 ### Fixed & Improved
