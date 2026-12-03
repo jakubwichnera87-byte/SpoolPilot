@@ -226,6 +226,7 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
 
     def _sys_info() -> dict[str, Any]:
         printers = wiz.list_available_printers()
+        user_printers = [{"name": nm, "path": jp} for nm, jp in wiz.list_user_printer_profiles()]
         bambu_installed = Path(eng.BAMBU_EXE).is_file()
         bambu_running = eng.is_bambu_studio_running()
         cloud_sync = eng.get_bambu_cloud_sync_enabled()
@@ -233,6 +234,7 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
         combos = eng.load_custom_combos()
         return {
             "available_printers": printers,
+            "user_printer_profiles": user_printers,
             "bambu_studio_installed": bambu_installed,
             "bambu_studio_running": bambu_running,
             "bambu_cloud_sync_enabled": cloud_sync,
@@ -500,6 +502,7 @@ async def generate_melody_gcode(payload: MelodyGcodeRequest) -> dict[str, Any]:
 class WizardPayload(BaseModel):
     config: dict[str, Any]
     override_gcodes: dict[str, str] | None = None
+    editing_path: str | None = None
 
 
 @router.post("/wizard/preview")
@@ -515,8 +518,16 @@ async def wizard_preview(payload: WizardPayload) -> dict[str, Any]:
 @router.post("/wizard/save")
 async def wizard_save(payload: WizardPayload) -> dict[str, Any]:
     cfg = _dict_to_wizard_config(payload.config)
+    validated_edit: str | None = None
+    if payload.editing_path and str(payload.editing_path).strip():
+        validated_edit = str(_validate_user_profile_path(payload.editing_path))
     try:
-        saved, res = await asyncio.to_thread(wiz.save_wizard_profile_to_bambu, cfg, payload.override_gcodes)
+        saved, res = await asyncio.to_thread(
+            wiz.save_wizard_profile_to_bambu,
+            cfg,
+            payload.override_gcodes,
+            validated_edit,
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
@@ -698,6 +709,73 @@ async def import_profiles_zip(file: UploadFile = File(...)) -> dict[str, Any]:
     return {"ok": True, "imported_count": len(imported), "imported": imported}
 
 
+class ProfileRawUpdateRequest(BaseModel):
+    json_path: str
+    raw_json: dict[str, Any]
+
+
+class ProfileSetBedTypeRequest(BaseModel):
+    json_path: str
+    bed_type: str = Field(..., min_length=1, max_length=80)
+
+
+class ProfileBatchDeleteRequest(BaseModel):
+    json_paths: list[str] = Field(..., min_length=1, max_length=200)
+
+
+class OpenDownloadInStudioRequest(BaseModel):
+    download_token: str = Field(..., min_length=4, max_length=128)
+
+
+@router.post("/profiles/raw-update")
+async def update_profile_raw_json(payload: ProfileRawUpdateRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    try:
+        updated = await asyncio.to_thread(eng.update_raw_user_profile_json, str(p), payload.raw_json)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "updated": updated}
+
+
+@router.post("/profiles/set-bed-type")
+async def set_profile_bed_type(payload: ProfileSetBedTypeRequest) -> dict[str, Any]:
+    p = _validate_user_profile_path(payload.json_path)
+    if p.parent.name != "machine":
+        raise HTTPException(status_code=400, detail="Build plate can only be set on printer (machine) profiles.")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        prof_name = str(data.get("name") or p.stem)
+    except Exception:
+        prof_name = p.stem
+    bambu_bed = wiz._wizard_plate_to_bambu(payload.bed_type)[0] if payload.bed_type not in eng.BAMBU_BED_NAME_TO_ID else payload.bed_type
+    ok, msg = await asyncio.to_thread(eng.set_bambu_profile_bed_type, prof_name, bambu_bed)
+    return {"ok": ok, "profile_name": prof_name, "bed_type": bambu_bed, "message": msg}
+
+
+@router.post("/profiles/batch-delete")
+async def batch_delete_profiles(payload: ProfileBatchDeleteRequest) -> dict[str, Any]:
+    valid_paths = [_validate_user_profile_path(rp) for rp in payload.json_paths]
+    deleted_local = 0
+    queued_cloud = 0
+    errors: list[str] = []
+    for p in valid_paths:
+        try:
+            mode = await asyncio.to_thread(eng.delete_user_bambu_profile, str(p))
+            if mode == "queued_cloud_delete":
+                queued_cloud += 1
+            else:
+                deleted_local += 1
+        except Exception as exc:
+            errors.append(f"{p.name}: {exc}")
+    return {
+        "ok": True,
+        "deleted_local": deleted_local,
+        "queued_cloud_delete": queued_cloud,
+        "total_deleted": deleted_local + queued_cloud,
+        "errors": errors,
+    }
+
+
 @router.post("/profiles/cleanup-duplicates")
 async def cleanup_duplicate_profiles() -> dict[str, Any]:
     cnt, msg = await asyncio.to_thread(eng.cleanup_duplicate_bambuspools)
@@ -714,6 +792,24 @@ async def toggle_bambu_cloud_sync(payload: CloudSyncToggleRequest) -> dict[str, 
 async def close_bambu_studio_proc() -> dict[str, Any]:
     closed = await asyncio.to_thread(eng.close_bambu_studio)
     return {"ok": True, "closed": closed, "bambu_running": eng.is_bambu_studio_running()}
+
+
+@router.post("/tools/open-in-studio")
+async def open_generated_in_bambu_studio(payload: OpenDownloadInStudioRequest) -> dict[str, Any]:
+    _prune_downloads()
+    entry = _DOWNLOAD_STORE.get(payload.download_token)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Download link expired or not found.")
+    path, filename, _ = entry
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Generated file no longer exists.")
+    if not Path(eng.BAMBU_EXE).is_file():
+        raise HTTPException(status_code=400, detail="Bambu Studio executable not found on this PC.")
+    try:
+        await asyncio.to_thread(eng.open_in_bambu_studio, str(path))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "opened": filename}
 
 
 # ---------------------------------------------------------------------------

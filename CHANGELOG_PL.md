@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.48] - 2026-12-03
+
+### Dodano i Naprawiono
+- **Pełny Menedżer Profili Bambu Studio z edycją w miejscu na PC i Androidzie (`backend/gcode_studio/`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `scripts/export_gcode_studio_offline.py`):**
+  - Dodano pełną **edycję w miejscu bez tworzenia duplikatów** dla profili Drukarek, Filamentów i Procesów w Bambu Studio — w tym edytor parametrów, edytor `{ } Raw JSON` (`POST /api/gcode-studio/profiles/raw-update`), bezpośredni zapis płyty roboczej (`POST /api/gcode-studio/profiles/set-bed-type`), masowe usuwanie (`POST /api/gcode-studio/profiles/batch-delete`), bogate podsumowania/statusy chmury/ostrzeżenia oraz filtr ukrywania auto-szpul `BambuSpool #` (PC i Android).
+  - Dodano w Kreatorze Stałego G-code pasek **„📂 Wczytaj istniejący profil drukarki”** (PC i Android), przyciski **`💾 Nadpisz profil`** (z czystą zmianą nazwy bez duplikatu przez `editing_path`), **`📋 Zapisz jako kopię`**, **`🗑️ Usuń profil`** oraz ręczną edycję G-code (`✏️ Edytuj G-code ręcznie`).
+  - Naprawiono błąd dublowania profili w Bambu Cloud przy edycji w miejscu (`_write_updated_info_preserve_cloud` zachowuje `setting_id` i zapisuje `sync_info = update`), naprawiono zakładkę `Timelapse` (`time_lapse_gcode`), dopasowano nazwy płyt roboczych, przełączono wersję profilu Kreatora na dynamiczną, dodano przycisk „🚀 Otwórz w Studio” oraz skrypt `scripts/export_gcode_studio_offline.py`.
+
 ## [8.3.47] - 2026-12-03
 
 ### Dodano

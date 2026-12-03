@@ -4972,8 +4972,26 @@ def duplicate_user_bambu_profile(json_path: str, new_name: str) -> str:
     return new_primary
 
 
+def _write_updated_info_preserve_cloud(info_p: Path, uid: str, fallback_base_id: str, now: int) -> None:
+    """Update a user profile's .info in-place without wiping an existing Bambu Cloud setting_id."""
+    cur_info = _parse_info_file(info_p)
+    existing_sid = (cur_info.get("setting_id") or "").strip()
+    raw_sync = (cur_info.get("sync_info") or "").strip()
+    base_id = (cur_info.get("base_id") or fallback_base_id or "").strip()
+    if existing_sid:
+        sync_state = raw_sync if raw_sync in ("update", "delete") else "update"
+        sid = existing_sid
+    else:
+        sync_state = raw_sync or "create"
+        sid = ""
+    info_p.write_text(
+        f"sync_info = {sync_state}\nuser_id = {uid}\nsetting_id = {sid}\nbase_id = {base_id}\nupdated_time = {now}\n",
+        encoding="utf-8",
+    )
+
+
 def update_filament_profile_params(json_path: str, updates: Dict[str, str]) -> Dict[str, Any]:
-    """Quick-edits numeric parameters on a user filament .json profile and syncs updated_time."""
+    """Quick-edits numeric parameters on a user filament .json profile in-place and preserves cloud setting_id."""
     import time
 
     src = Path(json_path)
@@ -4992,23 +5010,61 @@ def update_filament_profile_params(json_path: str, updates: Dict[str, str]) -> D
     stem = src.stem
     kind = src.parent.name
     base_id = info.get("base_id", "")
+    written_primary = False
     for udir, uid in _get_all_bambu_user_dirs():
         kdir = udir / kind
         if not kdir.exists() and udir != src.parent.parent:
             continue
         kdir.mkdir(parents=True, exist_ok=True)
-        (kdir / f"{stem}.json").write_text(json.dumps(data, indent=4), encoding="utf-8")
-        info_p = kdir / f"{stem}.info"
-        cur_info = _parse_info_file(info_p)
-        sync_state = cur_info.get("sync_info") or "create"
-        sid = cur_info.get("setting_id", "")
-        if sync_state == "create":
-            sid = ""
-        info_p.write_text(
-            f"sync_info = {sync_state}\nuser_id = {uid}\nsetting_id = {sid}\nbase_id = {base_id}\nupdated_time = {now}\n",
-            encoding="utf-8",
-        )
+        out_j = kdir / f"{stem}.json"
+        out_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+        _write_updated_info_preserve_cloud(kdir / f"{stem}.info", uid, base_id, now)
+        if out_j.resolve() == src.resolve():
+            written_primary = True
+    if not written_primary:
+        src.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+        _write_updated_info_preserve_cloud(src.with_suffix(".info"), info.get("user_id", ""), base_id, now)
     return data
+
+
+def update_raw_user_profile_json(json_path: str, raw_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Updates any user Bambu Studio profile (.json) in-place with validated JSON dict while preserving identity & cloud setting_id."""
+    import time
+
+    src = Path(json_path)
+    if not src.exists():
+        raise FileNotFoundError(f"Nie znaleziono profilu: {json_path}")
+    if not isinstance(raw_data, dict):
+        raise ValueError("Profil JSON musi być obiektem JSON.")
+
+    old_data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    merged = dict(raw_data)
+    # Keep profile name & type aligned with the existing file so we edit in-place without creating an orphan.
+    if old_data.get("name"):
+        merged["name"] = old_data["name"]
+    if old_data.get("type") and not merged.get("type"):
+        merged["type"] = old_data["type"]
+
+    info = _parse_info_file(src.with_suffix(".info"))
+    now = int(time.time())
+    stem = src.stem
+    kind = src.parent.name
+    base_id = info.get("base_id", "")
+    written_primary = False
+    for udir, uid in _get_all_bambu_user_dirs():
+        kdir = udir / kind
+        if not kdir.exists() and udir != src.parent.parent:
+            continue
+        kdir.mkdir(parents=True, exist_ok=True)
+        out_j = kdir / f"{stem}.json"
+        out_j.write_text(json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8")
+        _write_updated_info_preserve_cloud(kdir / f"{stem}.info", uid, base_id, now)
+        if out_j.resolve() == src.resolve():
+            written_primary = True
+    if not written_primary:
+        src.write_text(json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8")
+        _write_updated_info_preserve_cloud(src.with_suffix(".info"), info.get("user_id", ""), base_id, now)
+    return merged
 
 
 def export_user_profiles_zip(json_paths: List[str], zip_path: str) -> int:
@@ -5285,18 +5341,18 @@ def update_process_profile_params(json_path: str, updates: Dict[str, str]) -> Di
     stem = src.stem
     kind = src.parent.name
     base_id = info.get("base_id", "")
+    written_primary = False
     for udir, uid in _get_all_bambu_user_dirs():
         kdir = udir / kind
         if not kdir.exists() and udir != src.parent.parent:
             continue
         kdir.mkdir(parents=True, exist_ok=True)
-        (kdir / f"{stem}.json").write_text(json.dumps(data, indent=4), encoding="utf-8")
-        info_p = kdir / f"{stem}.info"
-        cur_info = _parse_info_file(info_p)
-        sync_state = cur_info.get("sync_info") or "create"
-        sid = "" if sync_state == "create" else cur_info.get("setting_id", "")
-        info_p.write_text(
-            f"sync_info = {sync_state}\nuser_id = {uid}\nsetting_id = {sid}\nbase_id = {base_id}\nupdated_time = {now}\n",
-            encoding="utf-8",
-        )
+        out_j = kdir / f"{stem}.json"
+        out_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+        _write_updated_info_preserve_cloud(kdir / f"{stem}.info", uid, base_id, now)
+        if out_j.resolve() == src.resolve():
+            written_primary = True
+    if not written_primary:
+        src.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+        _write_updated_info_preserve_cloud(src.with_suffix(".info"), info.get("user_id", ""), base_id, now)
     return data

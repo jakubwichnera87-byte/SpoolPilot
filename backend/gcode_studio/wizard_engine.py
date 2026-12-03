@@ -53,9 +53,12 @@ from .engine import (
     _replace_start_melody,
     _sanitize_profile_filename,
     _write_bambu_info_file,
+    _write_updated_info_preserve_cloud,
+    delete_user_bambu_profile,
     get_bambu_profile_bed_type,
     set_bambu_profile_bed_type,
 )
+from ..bambu_studio import detect_bambu_studio_preset_version
 from .melodies import MELODY_SPECS, melody_key_from_label, scale_m1006_volume
 
 WIZARD_MELODY_OPTIONS: List[str] = [
@@ -654,30 +657,36 @@ def _bambu_bed_name_to_wizard_label(bambu_bed: str, plate_detect_off: bool = Fal
 def save_wizard_profile_to_bambu(
     cfg: WizardConfig,
     override_gcodes: Optional[Dict[str, str]] = None,
+    editing_path: Optional[str] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
     """
-    Writes the permanent User Printer Profile (.json + .info) into Bambu Studio,
+    Writes or updates in-place the permanent User Printer Profile (.json + .info) into Bambu Studio,
     syncs the selected build plate into BambuStudio.conf ('user_bed_type_list' + 'curr_bed_type' + MD5),
     and embeds a brace-free '; @WIZARD_STATE_B64 ...' comment for 100% lossless reload.
     """
     built = build_wizard_gcodes(cfg)
     if override_gcodes:
         for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
-            if k in override_gcodes:
-                built[k] = override_gcodes[k]
+            if k in override_gcodes and override_gcodes[k] is not None:
+                built[k] = str(override_gcodes[k])
     # Embed 100% Bambu-parser-safe Base64 state comment (NO curly braces!)
     end_clean = _strip_wizard_state_comments(built["machine_end_gcode"])
     built["machine_end_gcode"] = f"{end_clean}\n{_encode_wizard_state_comment(cfg)}\n"
 
     profile_name = cfg.profile_name.strip() or f"{cfg.base_printer} - Custom"
     safe_fname = _sanitize_profile_filename(profile_name)
+    try:
+        preset_version = detect_bambu_studio_preset_version() or "2.9.2.62"
+    except Exception:
+        preset_version = "2.9.2.62"
+
     profile_data: Dict[str, Any] = {
         "from": "User",
         "inherits": cfg.base_printer,
         "is_custom_defined": "0",
         "name": profile_name,
         "printer_settings_id": profile_name,
-        "version": "2.9.2.62",
+        "version": preset_version,
     }
     if built["machine_start_gcode"] != built["orig_start"]:
         profile_data["machine_start_gcode"] = built["machine_start_gcode"]
@@ -697,16 +706,37 @@ def save_wizard_profile_to_bambu(
     if not targets:
         targets.append((user_root / "default" / "machine", ""))
 
+    # Handle in-place rename cleanly when editing an existing profile under a new name
+    replaced_old_path: Optional[str] = None
+    old_stem: Optional[str] = None
+    if editing_path:
+        ep = Path(editing_path)
+        if ep.is_file():
+            old_stem = ep.stem
+            if old_stem != safe_fname:
+                try:
+                    delete_user_bambu_profile(str(ep))
+                    replaced_old_path = str(ep)
+                except Exception:
+                    pass
+
     now = int(time.time())
     base_id = built["base_setting_id"]
     saved_paths: List[str] = []
+    overwrote_existing = False
 
     for mdir, uid in targets:
         mdir.mkdir(parents=True, exist_ok=True)
         jpath = mdir / f"{safe_fname}.json"
         ipath = mdir / f"{safe_fname}.info"
-        jpath.write_text(json.dumps(profile_data, indent=4), encoding="utf-8")
-        _write_bambu_info_file(ipath, uid, base_id, now)
+        existed = jpath.is_file() or ipath.is_file()
+        if existed:
+            overwrote_existing = True
+        jpath.write_text(json.dumps(profile_data, indent=4, ensure_ascii=False), encoding="utf-8")
+        if existed:
+            _write_updated_info_preserve_cloud(ipath, uid, base_id, now)
+        else:
+            _write_bambu_info_file(ipath, uid, base_id, now)
         saved_paths.append(str(jpath))
 
     curr_bed = _wizard_plate_to_bambu(cfg.build_plate)[0]
@@ -714,6 +744,9 @@ def save_wizard_profile_to_bambu(
     built["plate_bambu_name"] = curr_bed
     built["plate_sync_ok"] = plate_ok
     built["plate_sync_msg"] = plate_msg
+    built["overwrote_existing"] = overwrote_existing or (replaced_old_path is not None)
+    built["replaced_old_path"] = replaced_old_path
+    built["primary_path"] = saved_paths[0] if saved_paths else ""
 
     return saved_paths, built
 

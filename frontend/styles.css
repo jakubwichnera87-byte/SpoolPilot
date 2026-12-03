@@ -5515,3 +5515,37 @@ details[open].shop-add > summary::before {
   font-size: 0.74rem;
   border-radius: 7px;
 }
+.gs-edit-banner {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 174, 66, 0.1);
+  border: 1px solid rgba(0, 174, 66, 0.36);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gs-mgr-editor {
+  border-color: rgba(0, 174, 66, 0.45);
+}
+.gs-mgr-row.editing {
+  border-color: rgba(0, 174, 66, 0.55);
+  background: rgba(0, 174, 66, 0.07);
+}
+.gs-mgr-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gs-mgr-summary {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+.gs-code-area.editable {
+  border-color: rgba(0, 174, 66, 0.5);
+  background: #06090e;
+}
