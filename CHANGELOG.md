@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.55] - 2026-12-03
+
+### Improved & Calibrated
+- **Tuned Filaments (24) & Nozzle Process Profiles (120) Hardware Calibration (`backend/gcode_studio/engine.py`, `backend/gcode_studio/nozzle_profiles.py`, `backend/gcode_studio/i18n_en.py`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8355_tuned_filaments_and_process_profiles_polish.py`):**
+  - Enabled `0.2 mm` nozzle compatibility (`A1 mini 0.2 nozzle` & `A1 0.2 nozzle`) for all 19 clean PLA/PETG filaments while strictly blocking `0.2 mm` on the 5 clog-prone/abrasive/flexible filaments (`PLA Wood/Marble`, `PLA-CF`, `PLA Glow`, `PETG-CF`, `TPU 95A`).
+  - Raised PLA `textured_plate_temp` from `58°C` → `62°C` (avoiding open-frame warp shock) and added explicit Smooth PEI (`hot_plate_temp*`) and SuperTack/Cool (`cool_plate_temp*`) plate temperatures across all 24 filaments.
+  - Calibrated aggressive volumetric speed tiers (`PLA Basic Fast 26→24`, `PLA Basic Turbo 28→25`, `PLA Matte Fast 25→23`, `PETG HF Fast 23→21 mm³/s`), raised `PLA Wood/Marble` to `220°C`, added `close_fan_the_first_x_layers: ["3"]` to `PETG HF`, added explicit wipe to `PETG Translucent`, and fixed `PLA Silk` `process_ov` values to Bambu list schema.
+  - Added `_normalize_tuned_catalog()` to clamp all 120 nozzle process profiles to real A1/A1 mini volumetric limits (`0.2≤7.5`, `0.4≤26`, `0.6≤30`, `0.8≤32 mm³/s`) and bed-slinger acceleration caps (`default≤7500`, `travel_short≤8000`, `outer_wall≤5000 mm/s²`), lowered `infill_wall_overlap` to `15%` on visual/daily/draft profiles (keeping `25%` on structural), raised `0.8mm Turbo Draft` to `3` top layers (`1.68 mm`), and preserved official Bambu Studio `ensure_vertical_shell_thickness: "enabled"`.
+
 ## [8.3.54] - 2026-12-03
 
 ### Improved & Hardened
