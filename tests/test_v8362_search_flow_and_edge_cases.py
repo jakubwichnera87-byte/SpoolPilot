@@ -307,8 +307,13 @@ def test_end_to_end_flow_calibrations_preflight_and_extreme_edge_cases(isolated_
                             "label_weight": 1000,
                             "remaining_g": 900,
                             "flow_ratio": 97.5,  # User typed percentage 97.5 instead of 0.975!
-                            "nozzle_temp": 9999,  # Out-of-bounds corrupt value must be stripped without failing sync!
+                            "nozzle_temp": "",  # Empty string must normalize to None without failing sync!
                         },
+                    },
+                    {
+                        "op_id": "op_bad_temp_reject",
+                        "kind": "spool_create",
+                        "spool_data": {"brand": "BadTemp", "material": "PLA", "nozzle_temp": 99999},
                     },
                     {
                         "op_id": "op_weigh_temp_1",
@@ -329,6 +334,7 @@ def test_end_to_end_flow_calibrations_preflight_and_extreme_edge_cases(isolated_
             assert r_sync.status_code == 200
             sync_res = r_sync.json()
             assert sync_res["applied"] == 3
+            assert "op_bad_temp_reject" in sync_res["rejected_op_ids"]
             real_501 = int(sync_res["id_map"]["-501"])
             assert real_501 > 0
 

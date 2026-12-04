@@ -6615,36 +6615,28 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
 
 
 def _sanitize_mobile_spool_dict(sdata: dict[str, Any]) -> dict[str, Any]:
-    """Ensure cached/offline mobile spool fields never fail Pydantic bounds on sync."""
+    """Normalize mobile-friendly spool fields (e.g. percentage Flow Ratio 97.5 -> 0.975 and blank strings -> None)
+    while preserving Pydantic bounds validation so invalid ops still land in rejected_op_ids."""
     out = dict(sdata)
+    for opt_num in ("flow_ratio", "pa_k", "nozzle_temp", "bed_temp", "nozzle_temp_min", "nozzle_temp_max", "diameter_mm"):
+        if opt_num in out and isinstance(out[opt_num], str) and not out[opt_num].strip():
+            out[opt_num] = None
     if "flow_ratio" in out and out["flow_ratio"] is not None:
         try:
             fv = float(out["flow_ratio"])
             if 50.0 <= fv <= 150.0:
                 fv = round(fv / 100.0, 4)
-            out["flow_ratio"] = round(fv, 4) if (math.isfinite(fv) and 0.50 <= fv <= 1.50) else None
+            if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                out["flow_ratio"] = round(fv, 4)
         except (ValueError, TypeError):
-            out.pop("flow_ratio", None)
+            pass
     if "pa_k" in out and out["pa_k"] is not None:
         try:
             kv = float(out["pa_k"])
-            out["pa_k"] = round(kv, 4) if (math.isfinite(kv) and 0.0 <= kv <= 2.0) else None
+            if math.isfinite(kv) and 0.0 <= kv <= 2.0:
+                out["pa_k"] = round(kv, 4)
         except (ValueError, TypeError):
-            out.pop("pa_k", None)
-    for tk, lo, hi in (("nozzle_temp", 150, 500), ("bed_temp", 0, 200), ("nozzle_temp_min", 0, 500), ("nozzle_temp_max", 0, 500)):
-        if tk in out and out[tk] is not None:
-            try:
-                iv = int(round(float(out[tk])))
-                out[tk] = iv if lo <= iv <= hi else None
-            except (ValueError, TypeError):
-                out.pop(tk, None)
-    if "diameter_mm" in out and out["diameter_mm"] is not None:
-        try:
-            dv = float(out["diameter_mm"])
-            if not (math.isfinite(dv) and 1.0 <= dv <= 3.5):
-                out.pop("diameter_mm", None)
-        except (ValueError, TypeError):
-            out.pop("diameter_mm", None)
+            pass
     return out
 
 
