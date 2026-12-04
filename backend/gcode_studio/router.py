@@ -23,6 +23,7 @@ from ..db import get_data_dir, get_db
 from . import engine as eng
 from . import i18n_en
 from . import melodies as mel
+from . import official_bambu_specs as official_specs
 from . import wizard_engine as wiz
 
 router = APIRouter(prefix="/api/gcode-studio", tags=["gcode-studio"])
@@ -253,6 +254,7 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
                 "desc": str(spec.get("desc", "")),
                 "watch_out": str(spec.get("watch_out", "")),
                 "process_ov": spec.get("process_ov", {}),
+                "official_compare": official_specs.build_process_official_comparison(pid, spec),
             }
         )
         for pid, spec in eng.PROCESS_PRESET_SPECS.items()
@@ -273,6 +275,9 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
                     "short_desc": pr.short_desc if pr else "",
                     "watch_out": pr.watch_out if pr else "",
                     "filament_ov": spec.get("filament_ov", {}),
+                    "official_compare": official_specs.build_filament_official_comparison(
+                        fid, spec, eng._NO_02_NOZZLE_FILAMENTS
+                    ),
                 }
             )
         )
@@ -332,6 +337,7 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
 
     return {
         "ok": True,
+        "official_bambu_source": official_specs.OFFICIAL_BAMBU_SOURCE,
         "categories": CATEGORIES_ORDER,
         "filament_subgroups": FILAMENT_SUBGROUPS,
         "presets": presets_out,

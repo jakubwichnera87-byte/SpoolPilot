@@ -1048,19 +1048,20 @@ PRESETS: List[Preset] = [
         name="PETG Basic [2/4]: Codzienny Tuned (14 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🔷",
-        short_desc="Złoty środek: 245→250°C, 14 mm³/s, slow_down 6s/25 mm/s, nawisy 80%, Spiral Lift.",
+        short_desc="Nowe PETG Basic V3.0: 245→250°C, 14 mm³/s, slow_down 6s/25 mm/s, nawisy 80%, Spiral Lift.",
         details=(
             "CO ROBI:\n"
+            "• Dostrojony pod odświeżone Bambu PETG Basic V3.0 (nowa formuła: sztywność 75 MPa XY / 56 MPa Z — mocniejsze od PETG HF!, mniej nitkowania, profil fabryczny A1M: 245°C, 13 mm³/s, overhang 50%).\n"
             "• Likwiduje ślimacze 12s/10 mm/s z fabrycznego profilu PETG Basic (→ 6s / 25 mm/s) przy całkowicie bezpiecznym 14 mm³/s @ 250°C.\n"
-            "• Podbija chłodzenie nawisów z 50% na 80%, dodaje Wipe 1.5 mm + Spiral Lift przeciw nitkowaniu.\n"
-            "• Najlepszy codzienny wybór do większości wydruków z PETG Basic.\n\n"
+            "• Podbija chłodzenie nawisów z fabrycznego 50% na 80%, dodaje Wipe 1.5 mm + Spiral Lift przeciw nitkowaniu.\n"
+            "• Najlepszy codzienny wybór do większości wydruków z nowego PETG Basic.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• PETG stygnie wolniej niż PLA — przy cienkich pokładach i długich mostach (np. Benchy) nie przesadzaj z prędkością mostów (max 70–90 mm/s).\n"
             "• Przy słabym trzymaniu stołu lub szorowaniu dyszy po 1. warstwie połącz z presetem 'Z-Offset +0.02 mm'."
         ),
         badge="🟢 Bezpieczny",
         supports_gcode=False,
-        watch_out="Świetny na co dzień; unikaj szybkich mostów (>90 mm/s), a przy szorowaniu 1. warstwy dodaj Z-Offset +0.02.",
+        watch_out="Świetny na co dzień (nowe PETG Basic V3.0); unikaj szybkich mostów (>90 mm/s), a przy szorowaniu 1. warstwy dodaj Z-Offset +0.02.",
         sub_group="PETG Basic",
     ),
     Preset(
@@ -2363,22 +2364,29 @@ def _normalize_tuned_catalog() -> None:
     - Caps bed-slinger accelerations (default<=7500, travel_short<=8000, outer_wall<=5000 mm/s²).
     - Sets infill_wall_overlap to 15% on quality/daily/draft profiles (no bleed-through) while keeping 25% on structural.
     """
-    # 1. Filament plate temperatures (Textured PEI + Smooth PEI + SuperTack/Cool Plate)
+    # 1. Filament plate temperatures (Textured PEI + Smooth PEI + SuperTack + Cool Plate)
+    # Aligned with official bambulab/BambuStudio rules:
+    # - PETG disables Cool Plate (0°C) and uses SuperTack 70°C / Smooth PEI 70°C
+    # - PLA Silk & TPU disable SuperTack (0°C); PLA-CF uses SuperTack 50°C / Cool 45°C
     for pid, fspec in FILAMENT_PRESET_SPECS.items():
         fov = fspec.get("filament_ov")
         if not isinstance(fov, dict):
             continue
         pl = pid.lower()
         if "tpu" in pl:
-            fov.setdefault("hot_plate_temp", ["35"])
-            fov.setdefault("hot_plate_temp_initial_layer", ["35"])
-            fov.setdefault("cool_plate_temp", ["35"])
-            fov.setdefault("cool_plate_temp_initial_layer", ["35"])
+            fov.setdefault("hot_plate_temp", ["30"])
+            fov.setdefault("hot_plate_temp_initial_layer", ["30"])
+            fov.setdefault("supertack_plate_temp", ["0"])
+            fov.setdefault("supertack_plate_temp_initial_layer", ["0"])
+            fov.setdefault("cool_plate_temp", ["30"])
+            fov.setdefault("cool_plate_temp_initial_layer", ["30"])
         elif "petg" in pl:
             fov.setdefault("hot_plate_temp", ["70"])
             fov.setdefault("hot_plate_temp_initial_layer", ["70"])
-            fov.setdefault("cool_plate_temp", ["65"])
-            fov.setdefault("cool_plate_temp_initial_layer", ["65"])
+            fov.setdefault("supertack_plate_temp", ["70"])
+            fov.setdefault("supertack_plate_temp_initial_layer", ["70"])
+            fov.setdefault("cool_plate_temp", ["0"])
+            fov.setdefault("cool_plate_temp_initial_layer", ["0"])
         else:
             tex = fov.get("textured_plate_temp")
             if isinstance(tex, list) and tex:
@@ -2387,10 +2395,19 @@ def _normalize_tuned_catalog() -> None:
                         fov["textured_plate_temp"] = ["62"]
                 except (TypeError, ValueError):
                     pass
-            fov.setdefault("hot_plate_temp", ["60"])
-            fov.setdefault("hot_plate_temp_initial_layer", ["60"])
-            fov.setdefault("cool_plate_temp", ["45"])
-            fov.setdefault("cool_plate_temp_initial_layer", ["45"])
+            smooth_t = "65" if "glow" in pl else "60"
+            if "silk" in pl:
+                st_t, cool_t = "0", "35"
+            elif "pla_cf" in pl:
+                st_t, cool_t = "50", "45"
+            else:
+                st_t, cool_t = "45", "35"
+            fov.setdefault("hot_plate_temp", [smooth_t])
+            fov.setdefault("hot_plate_temp_initial_layer", [smooth_t])
+            fov.setdefault("supertack_plate_temp", [st_t])
+            fov.setdefault("supertack_plate_temp_initial_layer", [st_t])
+            fov.setdefault("cool_plate_temp", [cool_t])
+            fov.setdefault("cool_plate_temp_initial_layer", [cool_t])
 
     # 2. Process speeds, volumetric ceilings, bed-slinger accels, and infill-wall overlap
     nozzle_max_flow = {"0.2": 7.5, "0.4": 26.0, "0.6": 30.0, "0.8": 32.0}

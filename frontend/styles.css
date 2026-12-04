@@ -5297,6 +5297,84 @@ details[open].shop-add > summary::before {
   padding: 8px 10px;
   white-space: pre-wrap;
 }
+.gs-cmp-box {
+  margin-top: 8px;
+  background: rgba(10, 14, 19, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+.gs-cmp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.gs-cmp-head strong { color: #7dd3fc; font-size: 0.78rem; }
+.gs-cmp-src {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.gs-cmp-tds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.gs-cmp-note {
+  font-size: 0.74rem;
+  color: #e2e8f0;
+  background: rgba(0, 174, 66, 0.09);
+  border-left: 3px solid #00ae42;
+  padding: 5px 8px;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 7px;
+}
+.gs-cmp-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.gs-cmp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.74rem;
+}
+.gs-cmp-table th,
+.gs-cmp-table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  vertical-align: top;
+}
+.gs-cmp-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.gs-cmp-table tr.gs-cmp-changed td:last-child {
+  color: #3ddc84;
+  font-weight: 600;
+}
+.gs-cmp-table tr.gs-cmp-changed {
+  background: rgba(0, 174, 66, 0.06);
+}
+.gs-cmp-matrix-wrap {
+  margin-bottom: 14px;
+  background: rgba(10, 14, 19, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 10px;
+  padding: 12px;
+}
 
 .gs-badge {
   font-size: 0.7rem;

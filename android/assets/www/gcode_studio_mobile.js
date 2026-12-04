@@ -18,6 +18,8 @@
     nozzle: "0.4",
     height: "Wszystkie",
     profSearch: "",
+    expandedCompareId: null,
+    showAllFilCompare: false,
     melodyKey: "mario",
     melodyVol: 100,
     lastApply: null,
@@ -792,10 +794,112 @@
               ${p.is_filament_tuned && ms.online ? `<button type="button" class="btn btn-sm btn-p" onclick="mobGsInstallFil('${esc(p.id)}')">📥 PC</button>` : ""}
             </div>
           </div>
-          ${exp ? `<div style="margin-top:6px;padding:7px;border-radius:7px;background:rgba(0,0,0,0.3);font-size:0.74rem;white-space:pre-wrap">${esc(pDetails)}</div>` : ""}
+          ${exp ? `<div style="margin-top:6px;padding:7px;border-radius:7px;background:rgba(0,0,0,0.3);font-size:0.74rem;white-space:pre-wrap">${esc(pDetails)}${p.is_filament_tuned ? renderMobFilCompareById(p.id) : ""}</div>` : ""}
         </div>`;
       })
       .join("");
+  }
+
+  function renderMobOfficialCompare(cmp) {
+    if (!cmp || !Array.isArray(cmp.rows) || !cmp.rows.length) return "";
+    const en = !isPl();
+    const tdsVer = en ? (cmp.tds_version_en || cmp.tds_version || "") : (cmp.tds_version || "");
+    const note = en ? (cmp.note_en || cmp.note_pl || "") : (cmp.note_pl || "");
+    const drying = en ? (cmp.drying_en || cmp.drying_pl || "") : (cmp.drying_pl || "");
+    const ams = en ? (cmp.ams_en || cmp.ams_pl || "") : (cmp.ams_pl || "");
+    const metaBits = [
+      tdsVer,
+      cmp.nozzle_range ? `${tr("Dysza", "Nozzle")}: ${cmp.nozzle_range}` : "",
+      cmp.density || "",
+      drying ? `${tr("Suszenie", "Dry")}: ${drying}` : "",
+      ams ? `AMS: ${ams}` : "",
+    ].filter(Boolean);
+    const rowsHtml = cmp.rows
+      .map((r) => {
+        const lbl = en ? (r.label_en || r.label_pl) : r.label_pl;
+        const st = en ? (r.stock_en || r.stock) : r.stock;
+        const tu = en ? (r.tuned_en || r.tuned) : r.tuned;
+        return `<tr style="${r.changed ? "background:rgba(0,174,66,0.08)" : ""}">
+          <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14);color:#94a3b8">${esc(lbl)}</td>
+          <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)">${esc(st)}</td>
+          <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14);${r.changed ? "color:#3ddc84;font-weight:700" : ""}">${esc(tu)}</td>
+        </tr>`;
+      })
+      .join("");
+    return `<div style="margin-top:8px;padding:8px;border-radius:8px;background:rgba(10,14,19,0.88);border:1px solid rgba(56,189,248,0.3);white-space:normal;font-size:0.71rem;line-height:1.35">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;margin-bottom:5px">
+        <strong style="color:#7dd3fc;word-break:break-word">📊 ${esc(cmp.parent_name || "")}</strong>
+        <span style="font-size:0.65rem;color:#94a3b8">${esc(cmp.source || "bambulab/BambuStudio")}</span>
+      </div>
+      ${metaBits.length ? `<div style="font-size:0.68rem;color:#cbd5e1;margin-bottom:5px;word-break:break-word">${metaBits.map(esc).join(" · ")}</div>` : ""}
+      ${note ? `<div style="font-size:0.69rem;color:#e2e8f0;background:rgba(0,174,66,0.1);border-left:2px solid #00ae42;padding:4px 6px;border-radius:0 5px 5px 0;margin-bottom:6px;word-break:break-word">${esc(note)}</div>` : ""}
+      <div style="width:100%;overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:0.69rem">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:3px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Parametr", "Param"))}</th>
+              <th style="text-align:left;padding:3px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Bambu (Oficjalny)", "Bambu (Official)"))}</th>
+              <th style="text-align:left;padding:3px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("SpoolPilot", "SpoolPilot"))}</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+
+  function renderMobFilCompareById(fid) {
+    const c = ms.catalog;
+    if (!c || !Array.isArray(c.filament_profiles)) return "";
+    const fp = c.filament_profiles.find((x) => x.id === fid);
+    return fp && fp.official_compare ? renderMobOfficialCompare(fp.official_compare) : "";
+  }
+
+  function renderMobAllFilCompare(items) {
+    if (!items || !items.length) return "";
+    const en = !isPl();
+    const src = ms.catalog?.official_bambu_source;
+    const srcTxt = src ? `${src.repo} @ ${src.commit} (${src.date})` : "bambulab/BambuStudio";
+    const rByKey = (cmp, key) => (cmp?.rows || []).find((r) => r.key === key) || {};
+    const cell = (r) => {
+      const st = en ? (r.stock_en || r.stock || "—") : (r.stock || "—");
+      const tu = en ? (r.tuned_en || r.tuned || "—") : (r.tuned || "—");
+      return r.changed ? `<span style="color:#94a3b8">${esc(st)}</span> → <b style="color:#3ddc84">${esc(tu)}</b>` : esc(tu);
+    };
+    return `<div class="card" style="margin-bottom:8px;border-color:rgba(56,189,248,0.35)">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;margin-bottom:5px">
+        <strong style="font-size:0.8rem;color:#7dd3fc">📊 ${esc(tr("24 filamenty vs oficjalny Bambu Studio", "All 24 Filaments vs Official Bambu Studio"))}</strong>
+        <span class="muted" style="font-size:0.66rem">${esc(srcTxt)}</span>
+      </div>
+      <div style="font-size:0.69rem;color:#e2e8f0;background:rgba(0,174,66,0.1);border-left:2px solid #00ae42;padding:4px 6px;border-radius:0 5px 5px 0;margin-bottom:6px">${esc(tr("Dane z oficjalnych profili BambuStudio (@BBL A1M) i kart TDS — w tym odświeżonego PETG Basic V3.0 (75 MPa, 245°C, 13 mm³/s, overhang 50%).", "Resolved from official BambuStudio (@BBL A1M) profiles & TDS — including renewed PETG Basic V3.0 (75 MPa, 245°C, 13 mm³/s, 50% overhang fan)."))}</div>
+      <div style="width:100%;overflow-x:auto">
+        <table style="width:100%;min-width:520px;border-collapse:collapse;font-size:0.68rem">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:4px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Filament", "Filament"))}</th>
+              <th style="text-align:left;padding:4px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Dysza", "Nozzle"))}</th>
+              <th style="text-align:left;padding:4px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Flow", "Flow"))}</th>
+              <th style="text-align:left;padding:4px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Stół PEI", "PEI Bed"))}</th>
+              <th style="text-align:left;padding:4px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Nawiew", "Fan"))}</th>
+              <th style="text-align:left;padding:4px 5px;color:#94a3b8;border-bottom:1px solid rgba(148,163,184,0.22)">${esc(tr("Slow-down", "Slow-down"))}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map((f) => {
+              const cmp = f.official_compare || {};
+              return `<tr>
+                <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)"><b>${esc(pickText(f, "name"))}</b><div class="muted" style="font-size:0.63rem">${esc(cmp.parent_name || "")}</div></td>
+                <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)">${cell(rByKey(cmp, "nozzle"))}</td>
+                <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)">${cell(rByKey(cmp, "volumetric"))}</td>
+                <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)">${cell(rByKey(cmp, "textured_plate"))}</td>
+                <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)">${cell(rByKey(cmp, "fan"))}</td>
+                <td style="padding:4px 5px;border-bottom:1px solid rgba(148,163,184,0.14)">${cell(rByKey(cmp, "slow_down"))}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
   }
 
   function renderMobPresets(body) {
@@ -905,12 +1009,16 @@
     const c = ms.catalog;
     const q = ms.profSearch.trim().toLowerCase();
     if (ms.nozzle === "filaments") {
-      const items = (c.filament_profiles || []).filter((f) => !q || `${f.name} ${f.name_en || ""} ${f.short_desc} ${f.short_desc_en || ""} ${f.watch_out} ${f.watch_out_en || ""}`.toLowerCase().includes(q));
-      return items.map((f) => {
+      const items = (c.filament_profiles || []).filter((f) => !q || `${f.name} ${f.name_en || ""} ${f.parent_name || ""} ${f.short_desc} ${f.short_desc_en || ""} ${f.watch_out} ${f.watch_out_en || ""}`.toLowerCase().includes(q));
+      const matrix = ms.showAllFilCompare ? renderMobAllFilCompare(items) : "";
+      return matrix + (items.map((f) => {
         const fName = pickText(f, "name");
         const fShort = pickText(f, "short_desc");
         const fWatch = pickText(f, "watch_out");
         const fBadge = pickText(f, "badge");
+        const cmp = f.official_compare;
+        const cmpOpen = ms.expandedCompareId === f.id;
+        const diffs = cmp ? cmp.changed_count : 0;
         return `<div class="card" style="margin-bottom:8px">
           <div class="row" style="gap:8px;align-items:flex-start">
             <strong style="font-size:0.83rem;flex:1">${esc(fName)}</strong>
@@ -918,17 +1026,24 @@
           </div>
           <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(fShort)}</div>
           ${fWatch ? `<div style="margin-top:5px;font-size:0.72rem;color:#fcd34d">⚠️ ${esc(fWatch)}</div>` : ""}
-          ${ms.online ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:7px" onclick="mobGsInstallFil('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px">
+            ${cmp ? `<button type="button" class="btn btn-sm" onclick="mobGsToggleCmp('${esc(f.id)}')">📊 ${esc(cmpOpen ? tr("Ukryj porównanie", "Hide comparison") : tr(`vs Bambu (${diffs})`, `vs Bambu (${diffs})`))}</button>` : ""}
+            ${ms.online ? `<button type="button" class="btn btn-p btn-sm" onclick="mobGsInstallFil('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
+          </div>
+          ${cmpOpen && cmp ? renderMobOfficialCompare(cmp) : ""}
         </div>`;
-      }).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
+      }).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`);
     }
     const allN = (c.process_profiles || []).filter((p) => p.nozzle === ms.nozzle);
-    const items = allN.filter((p) => (ms.height === "Wszystkie" || p.height === ms.height) && (!q || `${p.bambu_name} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""}`.toLowerCase().includes(q)));
+    const items = allN.filter((p) => (ms.height === "Wszystkie" || p.height === ms.height) && (!q || `${p.bambu_name} ${p.parent_name || ""} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""}`.toLowerCase().includes(q)));
     return items.map((p) => {
       const ov = p.process_ov || {};
       const meta = [ov.layer_height ? `H:${ov.layer_height}` : "", ov.wall_loops ? `${tr("Ściany", "Walls")}:${ov.wall_loops}` : "", ov.sparse_infill_density ? `Infill:${ov.sparse_infill_density}` : ""].filter(Boolean).join(" · ");
       const pDesc = pickText(p, "desc");
       const pWatch = pickText(p, "watch_out");
+      const cmp = p.official_compare;
+      const cmpOpen = ms.expandedCompareId === p.id;
+      const diffs = cmp ? cmp.changed_count : 0;
       return `<div class="card" style="margin-bottom:8px">
         <div class="row" style="gap:8px;align-items:flex-start">
           <strong style="font-size:0.82rem;flex:1">${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
@@ -937,7 +1052,11 @@
         <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(pDesc)}</div>
         ${meta ? `<div class="muted" style="font-size:0.71rem;margin-top:3px"><b>${esc(meta)}</b></div>` : ""}
         ${pWatch ? `<div style="margin-top:4px;font-size:0.71rem;color:#fcd34d">⚠️ ${esc(pWatch)}</div>` : ""}
-        ${ms.online ? `<button type="button" class="btn btn-sm btn-p" style="margin-top:7px" onclick="mobGsInstallProc('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px">
+          ${cmp ? `<button type="button" class="btn btn-sm" onclick="mobGsToggleCmp('${esc(p.id)}')">📊 ${esc(cmpOpen ? tr("Ukryj porównanie", "Hide comparison") : tr(`vs Bambu (${diffs})`, `vs Bambu (${diffs})`))}</button>` : ""}
+          ${ms.online ? `<button type="button" class="btn btn-sm btn-p" onclick="mobGsInstallProc('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj na PC", "Install on PC"))}</button>` : ""}
+        </div>
+        ${cmpOpen && cmp ? renderMobOfficialCompare(cmp) : ""}
       </div>`;
     }).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
   }
@@ -963,14 +1082,21 @@
         </div>
         <input type="search" id="mob-gs-psearch" class="inp" value="${esc(ms.profSearch)}" placeholder="${esc(tr("Szukaj profilu dyszy…", "Search nozzle profile…"))}" oninput="mobGsSetProfSearch(this.value)" />
         ${heights.length ? `<div class="mob-gs-chips" style="margin-top:8px">${heights.map((h) => `<button type="button" class="mob-gs-chip ${ms.height === h ? "act" : ""}" onclick="mobGsSetHeight(${esc(JSON.stringify(h))})">${esc(trLabel(h))}</button>`).join("")}</div>` : ""}
+        ${isFil ? `<button type="button" class="btn ${ms.showAllFilCompare ? "btn-p" : ""} btn-sm" style="margin-top:8px;width:100%" onclick="mobGsToggleAllFilCmp()">📊 ${esc(tr(ms.showAllFilCompare ? "Ukryj tabelę 24 filamentów vs Bambu" : "Porównaj wszystkie 24 z oficjalnym Bambu Studio", ms.showAllFilCompare ? "Hide 24-Filament Bambu Table" : "Compare All 24 vs Official Bambu Studio"))}</button>` : ""}
         ${ms.online && !isFil ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:8px;width:100%" onclick="mobGsInstallNozzleAll('${esc(ms.nozzle)}')">📥 ${esc(tr(`Zainstaluj wszystkie 30 profili (${ms.nozzle} mm) na PC`, `Install all 30 (${ms.nozzle} mm) on PC`))}</button>` : ""}
       </div>
       <div id="mob-gs-profs-wrap">${buildMobNozzleListHtml()}</div>
     `;
   }
 
-  window.mobGsSetNozzle = function (n) { ms.nozzle = n; ms.height = "Wszystkie"; renderMobGcodeStudio(); };
+  window.mobGsSetNozzle = function (n) { ms.nozzle = n; ms.height = "Wszystkie"; ms.expandedCompareId = null; renderMobGcodeStudio(); };
   window.mobGsSetHeight = function (h) { ms.height = h; renderMobGcodeStudio(); };
+  window.mobGsToggleAllFilCmp = function () { ms.showAllFilCompare = !ms.showAllFilCompare; renderMobGcodeStudio(); };
+  window.mobGsToggleCmp = function (id) {
+    ms.expandedCompareId = ms.expandedCompareId === id ? null : id;
+    const wrap = document.getElementById("mob-gs-profs-wrap");
+    if (wrap) wrap.innerHTML = buildMobNozzleListHtml();
+  };
   window.mobGsSetProfSearch = function (v) {
     ms.profSearch = v;
     const wrap = document.getElementById("mob-gs-profs-wrap");

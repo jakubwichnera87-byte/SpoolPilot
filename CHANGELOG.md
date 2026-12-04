@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.56] - 2026-12-03
+
+### Added & Improved
+- **In-App Official Bambu Studio Comparison UI (PC + Android) & Renewed PETG Basic V3.0 Specs (`backend/gcode_studio/official_bambu_specs.py`, `backend/gcode_studio/engine.py`, `backend/gcode_studio/router.py`, `frontend/gcode_studio.js`, `frontend/styles.css`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8356_official_bambu_comparison_ui.py`):**
+  - Resolved the full official `inherits` baseline trees directly from `bambulab/BambuStudio` (`master @ 0fb12db`, `2026-12-03`) for all **14 parent filaments** (all 24 tuned filaments) and **29 parent process profiles** (all 120 nozzle profiles), paired with official Bambu Lab TDS metadata — including the **renewed Bambu PETG Basic V3.0** formula (`75 MPa XY / 56 MPa Z`, `245°C`, `13 mm³/s`, `overhang fan 50%`, `Spiral Lift`).
+  - Added interactive **`📊 vs Bambu`** side-by-side comparison tables directly inside both **PC** and **Android** (online & offline, PL & EN) on every filament card, expanded filament preset, and all 120 nozzle process profiles, plus a full **24-filament comparison matrix** at the top of the Filaments tab.
+  - Aligned `supertack_plate_temp` and `cool_plate_temp` across all 24 filaments with official Bambu Studio plate rules (`cool_plate_temp: 0` on PETG, `supertack_plate_temp: 0` on PLA Silk & TPU 95A).
+
 ## [8.3.55] - 2026-12-03
 
 ### Improved & Calibrated

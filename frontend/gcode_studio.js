@@ -26,6 +26,8 @@
     nozzleTab: "0.4", // 0.2 | 0.4 | 0.6 | 0.8 | filaments
     heightFilter: "Wszystkie",
     profSearch: "",
+    expandedCompareId: null,
+    showAllFilCompare: false,
     // Wizard view
     wizConfig: null,
     wizPreview: null,
@@ -641,7 +643,7 @@
                   ${p.is_filament_tuned ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleFilament('${esc(p.id)}')">📥 ${esc(tr("Do Bambu", "Install"))}</button>` : ""}
                 </div>
               </div>
-              ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(pDetails)}</div>` : ""}
+              ${exp ? `<div class="gs-details-box" onclick="event.stopPropagation()">${esc(pDetails)}${p.is_filament_tuned ? renderFilamentOfficialCompareById(p.id) : ""}</div>` : ""}
             </div>`;
           })
           .join("")}</div>`
@@ -797,6 +799,7 @@
 
     if (isFil) {
       batchActions = `
+        <button type="button" class="btn ${gs.showAllFilCompare ? "btn-primary" : "btn-secondary"} btn-sm" onclick="gsToggleAllFilCompare()">📊 ${esc(tr(gs.showAllFilCompare ? "Ukryj tabelę vs Bambu" : "Porównaj wszystkie 24 z Bambu", gs.showAllFilCompare ? "Hide Bambu Table" : "Compare all 24 vs Bambu"))}</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="gsInstallFilBatch('safe')">🟢 ${esc(tr("Zainstaluj bezpieczne", "Install Safe"))}</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallFilBatch('all')">📥 ${esc(tr("Zainstaluj wszystkie (24)", "Install All (24)"))}</button>
       `;
@@ -811,6 +814,7 @@
       `;
     }
     cardsHtml = buildNozzleCardsHtml();
+    const matrixHtml = isFil && gs.showAllFilCompare ? renderAllFilamentsCompareTable(c.filament_profiles || []) : "";
 
     container.innerHTML = `
       <div class="card">
@@ -840,19 +844,144 @@
               : ""
           }
         </div>
+        ${matrixHtml}
         <div id="gs-profs-cards-wrap" class="gs-cards-grid cols-3">${cardsHtml || `<div class="muted-line">${esc(tr("Brak wyników.", "No results."))}</div>`}</div>
       </div>
     `;
   }
 
+  function renderOfficialCompareBox(cmp) {
+    if (!cmp || !Array.isArray(cmp.rows) || !cmp.rows.length) return "";
+    const en = !isPl();
+    const tdsVer = en ? (cmp.tds_version_en || cmp.tds_version || "") : (cmp.tds_version || "");
+    const note = en ? (cmp.note_en || cmp.note_pl || "") : (cmp.note_pl || "");
+    const drying = en ? (cmp.drying_en || cmp.drying_pl || "") : (cmp.drying_pl || "");
+    const nozzles = en ? (cmp.nozzles_en || cmp.nozzles_pl || "") : (cmp.nozzles_pl || "");
+    const ams = en ? (cmp.ams_en || cmp.ams_pl || "") : (cmp.ams_pl || "");
+    const tdsPills = [
+      tdsVer ? `<span class="gs-kv">${esc(tdsVer)}</span>` : "",
+      cmp.nozzle_range ? `<span class="gs-kv">${esc(tr("Zakres dyszy", "Nozzle range"))}: <b>${esc(cmp.nozzle_range)}</b></span>` : "",
+      cmp.density ? `<span class="gs-kv">${esc(tr("Gęstość", "Density"))}: <b>${esc(cmp.density)}</b></span>` : "",
+      drying ? `<span class="gs-kv">${esc(tr("Suszenie", "Drying"))}: <b>${esc(drying)}</b></span>` : "",
+      nozzles ? `<span class="gs-kv">${esc(tr("Dysze", "Nozzles"))}: <b>${esc(nozzles)}</b></span>` : "",
+      ams ? `<span class="gs-kv">AMS: <b>${esc(ams)}</b></span>` : "",
+    ].filter(Boolean).join("");
+    const rowsHtml = cmp.rows
+      .map((r) => {
+        const lbl = en ? (r.label_en || r.label_pl) : r.label_pl;
+        const st = en ? (r.stock_en || r.stock) : r.stock;
+        const tu = en ? (r.tuned_en || r.tuned) : r.tuned;
+        return `<tr class="${r.changed ? "gs-cmp-changed" : ""}">
+          <td>${esc(lbl)}</td>
+          <td>${esc(st)}</td>
+          <td>${esc(tu)}</td>
+        </tr>`;
+      })
+      .join("");
+    return `<div class="gs-cmp-box" style="white-space:normal">
+      <div class="gs-cmp-head">
+        <strong>📊 ${esc(tr("Oficjalny profil bazowy", "Official Base Profile"))}: ${esc(cmp.parent_name || "")}</strong>
+        <span class="gs-cmp-src">${esc(cmp.source || "bambulab/BambuStudio")}</span>
+      </div>
+      ${tdsPills ? `<div class="gs-cmp-tds">${tdsPills}</div>` : ""}
+      ${note ? `<div class="gs-cmp-note">${esc(note)}</div>` : ""}
+      <div class="gs-cmp-table-wrap">
+        <table class="gs-cmp-table">
+          <thead>
+            <tr>
+              <th>${esc(tr("Parametr", "Parameter"))}</th>
+              <th>${esc(tr("Oficjalny Bambu Studio", "Official Bambu Studio"))}</th>
+              <th>${esc(tr("SpoolPilot Tuned", "SpoolPilot Tuned"))}</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+
+  function renderFilamentOfficialCompareById(fid) {
+    const c = gs.catalog;
+    if (!c || !Array.isArray(c.filament_profiles)) return "";
+    const fp = c.filament_profiles.find((x) => x.id === fid);
+    return fp && fp.official_compare ? renderOfficialCompareBox(fp.official_compare) : "";
+  }
+
+  function renderAllFilamentsCompareTable(items) {
+    if (!items || !items.length) return "";
+    const en = !isPl();
+    const src = gs.catalog?.official_bambu_source;
+    const srcTxt = src ? `${src.repo} @ ${src.commit} (${src.date})` : "bambulab/BambuStudio";
+    const rowByKey = (cmp, key) => (cmp?.rows || []).find((r) => r.key === key) || {};
+    const fmtCell = (r) => {
+      const st = en ? (r.stock_en || r.stock || "—") : (r.stock || "—");
+      const tu = en ? (r.tuned_en || r.tuned || "—") : (r.tuned || "—");
+      return r.changed ? `<span class="muted-line">${esc(st)}</span> → <b style="color:#3ddc84">${esc(tu)}</b>` : esc(tu);
+    };
+    const bodyRows = items
+      .map((f) => {
+        const cmp = f.official_compare || {};
+        const fName = pickText(f, "name");
+        const tdsVer = en ? (cmp.tds_version_en || cmp.tds_version || "") : (cmp.tds_version || "");
+        const drying = en ? (cmp.drying_en || cmp.drying_pl || "—") : (cmp.drying_pl || "—");
+        return `<tr>
+          <td><strong>${esc(fName)}</strong><div class="muted-line" style="font-size:0.69rem">${esc(cmp.parent_name || f.parent_name || "")}${tdsVer ? ` · ${esc(tdsVer)}` : ""}</div></td>
+          <td>${fmtCell(rowByKey(cmp, "nozzle"))}</td>
+          <td>${fmtCell(rowByKey(cmp, "textured_plate"))}</td>
+          <td>${fmtCell(rowByKey(cmp, "volumetric"))}</td>
+          <td>${fmtCell(rowByKey(cmp, "fan"))}</td>
+          <td>${fmtCell(rowByKey(cmp, "overhang"))}</td>
+          <td>${fmtCell(rowByKey(cmp, "slow_down"))}</td>
+          <td style="font-size:0.71rem">${esc(drying)}</td>
+        </tr>`;
+      })
+      .join("");
+    return `<div class="gs-cmp-matrix-wrap">
+      <div class="gs-cmp-head" style="margin-bottom:8px">
+        <strong>📊 ${esc(tr("Pełne porównanie 24 filamentów z oficjalną specyfikacją Bambu Studio", "Full Comparison of All 24 Filaments vs Official Bambu Studio Specs"))}</strong>
+        <span class="gs-cmp-src">${esc(srcTxt)}</span>
+      </div>
+      <div class="gs-cmp-note">${esc(tr("Wszystkie wartości bazowe pochodzą z pełnego drzewa dziedziczenia oficjalnych profili BambuStudio (@BBL A1M) oraz oficjalnych kart TDS (w tym odświeżonego Bambu PETG Basic V3.0: 75 MPa XY / 56 MPa Z, 245°C / 13 mm³/s / overhang 50%).", "All baseline values come from resolved official BambuStudio (@BBL A1M) inheritance trees and official TDS sheets (including the renewed Bambu PETG Basic V3.0: 75 MPa XY / 56 MPa Z, 245°C / 13 mm³/s / 50% overhang fan)."))}</div>
+      <div class="gs-cmp-table-wrap">
+        <table class="gs-cmp-table">
+          <thead>
+            <tr>
+              <th>${esc(tr("Profil SpoolPilot / Baza Bambu", "SpoolPilot Profile / Bambu Base"))}</th>
+              <th>${esc(tr("Dysza", "Nozzle"))}</th>
+              <th>${esc(tr("Textured PEI", "Textured PEI"))}</th>
+              <th>${esc(tr("Max Flow", "Max Flow"))}</th>
+              <th>${esc(tr("Nawiew", "Fan"))}</th>
+              <th>${esc(tr("Nawisy", "Overhang"))}</th>
+              <th>${esc(tr("Slow-down", "Slow-down"))}</th>
+              <th>${esc(tr("Suszenie (TDS)", "Drying (TDS)"))}</th>
+            </tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }
+
   window.gsSetNozzleTab = function (t) {
     gs.nozzleTab = t;
     gs.heightFilter = "Wszystkie";
+    gs.expandedCompareId = null;
     renderGcodeStudio();
   };
   window.gsSetHeightFilter = function (h) {
     gs.heightFilter = h;
     renderGcodeStudio();
+  };
+  window.gsToggleAllFilCompare = function () {
+    gs.showAllFilCompare = !gs.showAllFilCompare;
+    renderGcodeStudio();
+  };
+  window.gsToggleCompareCard = function (id) {
+    gs.expandedCompareId = gs.expandedCompareId === id ? null : id;
+    const wrap = document.getElementById("gs-profs-cards-wrap");
+    if (wrap) {
+      wrap.innerHTML = buildNozzleCardsHtml() || `<div class="muted-line">${esc(tr("Brak wyników.", "No results."))}</div>`;
+    }
   };
   function buildNozzleCardsHtml() {
     const c = gs.catalog;
@@ -861,7 +990,7 @@
     if (gs.nozzleTab === "filaments") {
       const items = c.filament_profiles.filter((f) => {
         if (!q) return true;
-        return `${f.name} ${f.name_en || ""} ${f.bambu_name} ${f.short_desc} ${f.short_desc_en || ""} ${f.watch_out} ${f.watch_out_en || ""} ${f.sub_group}`.toLowerCase().includes(q);
+        return `${f.name} ${f.name_en || ""} ${f.bambu_name} ${f.parent_name || ""} ${f.short_desc} ${f.short_desc_en || ""} ${f.watch_out} ${f.watch_out_en || ""} ${f.sub_group}`.toLowerCase().includes(q);
       });
       return items
         .map((f) => {
@@ -874,7 +1003,10 @@
           const fBadge = pickText(f, "badge");
           const fShort = pickText(f, "short_desc");
           const fWatch = pickText(f, "watch_out");
-          return `<div class="gs-card">
+          const cmp = f.official_compare;
+          const cmpOpen = gs.expandedCompareId === f.id;
+          const diffs = cmp ? cmp.changed_count : 0;
+          return `<div class="gs-card" ${cmpOpen ? 'style="grid-column:1 / -1"' : ""}>
             <div class="gs-card-head">
               <strong>${esc(fName)}</strong>
               ${fBadge ? `<span class="gs-badge ${badgeClass(f.badge)}">${esc(fBadge)}</span>` : ""}
@@ -883,9 +1015,11 @@
             <div class="gs-card-desc">${esc(fShort)}</div>
             ${fWatch ? `<div class="gs-watchout">⚠️ ${esc(fWatch)}</div>` : ""}
             <div class="gs-kv-row">${kv}</div>
-            <div class="gs-card-actions">
+            <div class="gs-card-actions" style="display:flex;flex-wrap:wrap;gap:6px">
               <button type="button" class="btn btn-primary btn-xs" onclick="gsInstallSingleFilament('${esc(f.id)}')">📥 ${esc(tr("Zainstaluj do Bambu Studio", "Install to Bambu Studio"))}</button>
+              ${cmp ? `<button type="button" class="btn btn-secondary btn-xs" onclick="gsToggleCompareCard('${esc(f.id)}')">📊 ${esc(cmpOpen ? tr("Ukryj porównanie", "Hide comparison") : tr(`vs Bambu (${diffs} zmian)`, `vs Bambu (${diffs} diffs)`))}</button>` : ""}
             </div>
+            ${cmpOpen && cmp ? renderOfficialCompareBox(cmp) : ""}
           </div>`;
         })
         .join("");
@@ -893,7 +1027,7 @@
     const nozzleItems = c.process_profiles.filter((p) => p.nozzle === gs.nozzleTab);
     const items = nozzleItems.filter((p) => {
       if (gs.heightFilter !== "Wszystkie" && p.height !== gs.heightFilter) return false;
-      if (q) return `${p.bambu_name} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""} ${p.height}`.toLowerCase().includes(q);
+      if (q) return `${p.bambu_name} ${p.parent_name || ""} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""} ${p.height}`.toLowerCase().includes(q);
       return true;
     });
     return items
@@ -914,7 +1048,10 @@
           .join("");
         const pDesc = pickText(p, "desc");
         const pWatch = pickText(p, "watch_out");
-        return `<div class="gs-card">
+        const cmp = p.official_compare;
+        const cmpOpen = gs.expandedCompareId === p.id;
+        const diffs = cmp ? cmp.changed_count : 0;
+        return `<div class="gs-card" ${cmpOpen ? 'style="grid-column:1 / -1"' : ""}>
           <div class="gs-card-head">
             <strong>${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
             <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
@@ -922,9 +1059,11 @@
           <div class="gs-card-desc">${esc(pDesc)}</div>
           ${pWatch ? `<div class="gs-watchout">⚠️ ${esc(pWatch)}</div>` : ""}
           <div class="gs-kv-row">${picks}</div>
-          <div class="gs-card-actions">
+          <div class="gs-card-actions" style="display:flex;flex-wrap:wrap;gap:6px">
             <button type="button" class="btn btn-secondary btn-xs" onclick="gsInstallSingleProcess('${esc(p.id)}')">📥 ${esc(tr("Zainstaluj profil", "Install Profile"))}</button>
+            ${cmp ? `<button type="button" class="btn btn-ghost btn-xs" onclick="gsToggleCompareCard('${esc(p.id)}')">📊 ${esc(cmpOpen ? tr("Ukryj porównanie", "Hide comparison") : tr(`vs Bambu (${diffs})`, `vs Bambu (${diffs})`))}</button>` : ""}
           </div>
+          ${cmpOpen && cmp ? renderOfficialCompareBox(cmp) : ""}
         </div>`;
       })
       .join("");

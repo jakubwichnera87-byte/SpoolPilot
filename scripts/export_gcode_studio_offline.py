@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from backend.gcode_studio import engine as eng
 from backend.gcode_studio import i18n_en
 from backend.gcode_studio import melodies as mel
+from backend.gcode_studio import official_bambu_specs as official_specs
 from backend.gcode_studio import router as gs_router
 from backend.gcode_studio import wizard_engine as wiz
 
@@ -52,6 +53,7 @@ def build_offline_payload() -> dict:
                 "desc": str(spec.get("desc", "")),
                 "watch_out": str(spec.get("watch_out", "")),
                 "process_ov": spec.get("process_ov", {}),
+                "official_compare": official_specs.build_process_official_comparison(pid, spec),
             }
         )
         for pid, spec in eng.PROCESS_PRESET_SPECS.items()
@@ -71,6 +73,9 @@ def build_offline_payload() -> dict:
                     "short_desc": pr.short_desc if pr else "",
                     "watch_out": pr.watch_out if pr else "",
                     "filament_ov": spec.get("filament_ov", {}),
+                    "official_compare": official_specs.build_filament_official_comparison(
+                        fid, spec, eng._NO_02_NOZZLE_FILAMENTS
+                    ),
                 }
             )
         )
@@ -89,6 +94,7 @@ def build_offline_payload() -> dict:
         for k, sp in mel.MELODY_SPECS.items()
     ]
     return {
+        "official_bambu_source": official_specs.OFFICIAL_BAMBU_SOURCE,
         "categories": gs_router.CATEGORIES_ORDER,
         "filament_subgroups": gs_router.FILAMENT_SUBGROUPS,
         "presets": presets_out,
