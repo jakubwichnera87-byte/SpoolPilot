@@ -288,3 +288,75 @@ def test_latest_hardware_safety_guards_present_print_auto_eject_anti_ooze_and_co
     res = build_wizard_gcodes(cfg)
     eg = res.get("gcodes", res).get("machine_end_gcode", "")
     assert "210" in eg
+
+
+def test_universal_duplicate_profile_detector_and_cleaner_with_backup(tmp_path: Path, monkeypatch):
+    """Verify exact-name, superseded Tuned filament, superseded legacy process, backup & path-traversal guard."""
+    data_dir = tmp_path / "data"
+    fake_appdata = _seed_fake_bambu_appdata(tmp_path / "appdata")
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+
+    from backend import main as main_mod
+    from backend.gcode_studio import engine as eng
+
+    usr_f = fake_appdata / "BambuStudio" / "user" / "123456" / "filament"
+    usr_p = fake_appdata / "BambuStudio" / "user" / "123456" / "process"
+
+    # Install current tuned filaments + 0.4 mm process suite into mocked APPDATA
+    eng.install_all_tuned_filaments_to_bambu(False, False)
+    eng.install_custom_process_profiles_to_bambu(None, "0.4")
+
+    # Seed 4 types of real duplicates/legacy profiles + 1 custom user profile that MUST stay untouched
+    (usr_f / "Bambu PLA Basic @BBL A1M - 3 Szybki Mniej Bezp (26).json").write_text(
+        json.dumps({"type": "filament", "name": "Bambu PLA Basic @BBL A1M - 3 Szybki Mniej Bezp (26)"}), encoding="utf-8"
+    )
+    (usr_f / "Bambu PLA Basic @BBL A1M - Tuned.json").write_text(
+        json.dumps({"type": "filament", "name": "Bambu PLA Basic @BBL A1M - Tuned"}), encoding="utf-8"
+    )
+    (usr_f / "My Custom Silk.json").write_text(
+        json.dumps({"type": "filament", "name": "My Custom Silk"}), encoding="utf-8"
+    )
+    (usr_f / "My Custom Silk (dup).json").write_text(
+        json.dumps({"type": "filament", "name": "My Custom Silk"}), encoding="utf-8"
+    )
+    (usr_f / "My Unique User Filament.json").write_text(
+        json.dumps({"type": "filament", "name": "My Unique User Filament"}), encoding="utf-8"
+    )
+    (usr_p / "0.20mm [1_5] Ultra Jakosc i Cisza @BBL A1M.json").write_text(
+        json.dumps({"type": "process", "name": "0.20mm [1_5] Ultra Jakosc i Cisza @BBL A1M"}), encoding="utf-8"
+    )
+    (usr_p / "1. 0.20mm Codzienny Zloty Srodek @BBL A1M.json").write_text(
+        json.dumps({"type": "process", "name": "1. 0.20mm Codzienny Zloty Srodek @BBL A1M"}), encoding="utf-8"
+    )
+
+    with TestClient(main_mod.app) as client:
+        r_d = client.get("/api/gcode-studio/profiles/duplicates")
+        assert r_d.status_code == 200
+        d = r_d.json()
+        assert d["by_category"]["exact_name"] == 1
+        assert d["by_category"]["superseded_filament"] == 2
+        assert d["by_category"]["superseded_process"] == 2
+        assert d["total_duplicates"] == 5
+        dup_names = {x["name"] for x in d["items"]}
+        assert "My Unique User Filament" not in dup_names
+
+        # Path traversal guard on selective cleanup
+        r_evil = client.post(
+            "/api/gcode-studio/profiles/cleanup-duplicates",
+            json={"paths": [str(tmp_path / "outside.json")], "scope": "all"},
+        )
+        assert r_evil.status_code == 403
+
+        # Run full cleanup via API
+        r_cl = client.post("/api/gcode-studio/profiles/cleanup-duplicates", json={"scope": "all"})
+        assert r_cl.status_code == 200
+        cl = r_cl.json()
+        assert cl["removed_count"] == 5
+        assert cl["backup_dir"] and Path(cl["backup_dir"]).is_dir()
+
+        # Verify 0 duplicates remain AND unique custom filament was untouched
+        r_d2 = client.get("/api/gcode-studio/profiles/duplicates")
+        assert r_d2.status_code == 200
+        assert r_d2.json()["total_duplicates"] == 0
+        assert (usr_f / "My Unique User Filament.json").is_file()

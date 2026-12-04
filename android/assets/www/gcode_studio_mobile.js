@@ -1829,6 +1829,11 @@
         <div class="row" style="margin-bottom:8px;gap:6px;flex-wrap:wrap">
           <strong style="font-size:0.86rem;flex:1">🗂️ ${esc(tr("Profile Bambu Studio", "Bambu Studio Profiles"))}</strong>
           ${
+            ms.online && (d.duplicate_profiles_count || 0) > 0
+              ? `<button type="button" class="btn btn-sm" style="border-color:rgba(245,158,11,0.5)" onclick="mobGsCleanupDups(${Number(d.duplicate_profiles_count)})">🧹 ${esc(tr(`Duplikaty (${d.duplicate_profiles_count})`, `Duplicates (${d.duplicate_profiles_count})`))}</button>`
+              : ""
+          }
+          ${
             d.cloud_sync_enabled !== null && d.cloud_sync_enabled !== undefined
               ? `<button type="button" class="btn btn-sm" onclick="mobGsToggleCloud(${d.cloud_sync_enabled ? "false" : "true"})">☁️ ${d.cloud_sync_enabled ? "ON" : "OFF"}</button>`
               : ""
@@ -1883,6 +1888,30 @@
   window.mobGsReloadProfs = function () {
     if (!ms.online) return initMobGcodeStudio(true);
     return mobGsLoadProfiles();
+  };
+  window.mobGsCleanupDups = async function (cnt) {
+    if (!ms.online) return mobToast(tr("Wymagane połączenie z PC.", "PC connection required."), true);
+    if (
+      !window.confirm(
+        tr(
+          `Usunąć ${cnt} wykrytych duplikatów / starszych wersji profili na PC? (Kopia zapasowa zostanie zapisana przed usunięciem.)`,
+          `Remove ${cnt} detected duplicate / superseded profile(s) on PC? (A backup will be saved first.)`
+        )
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await apiPc("/api/gcode-studio/profiles/cleanup-duplicates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "all" }),
+      });
+      mobToast(tr(`Usunięto ${res.removed_count} duplikatów!`, `Removed ${res.removed_count} duplicate(s)!`));
+      mobGsLoadProfiles();
+    } catch (err) {
+      mobToast(err.message, true);
+    }
   };
   window.mobGsMgrTab = function (t) { ms.mgrTab = t; ms.mgrEditing = null; ms.mgrEditTab = "params"; renderMobGcodeStudio(); };
   window.mobGsMgrSearch = function (v) {

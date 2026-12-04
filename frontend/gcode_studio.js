@@ -45,6 +45,8 @@
     mgrSearch: "",
     mgrHideBambuSpool: true,
     mgrSelectedPaths: new Set(),
+    mgrShowDups: false,
+    mgrDupSelected: new Set(),
     mgrEditing: null, // { path, kind, name, data, tab: 'params'|'raw', rawText, draftParams, bedType }
     // Melodies
     melodyKey: "mario",
@@ -1815,8 +1817,49 @@
       { id: "process", lbl: `⚙️ ${tr("Procesy", "Processes")} (${(profs.process || []).length})` },
     ];
 
+    const dupItems = d.duplicate_profiles || [];
+    const dupTotal = Number(d.duplicate_profiles_count != null ? d.duplicate_profiles_count : d.duplicate_bambuspools_count || 0);
+    const dupPanelHtml =
+      gs.mgrShowDups && dupItems.length > 0
+        ? `<div class="card" style="margin-bottom:14px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.06)">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <strong>🧹 ${esc(tr(`Wykryte duplikaty i stare wersje profili (${dupItems.length})`, `Detected Duplicate & Superseded Profiles (${dupItems.length})`))}</strong>
+                <div class="muted-line" style="font-size:0.78rem">${esc(tr("Wszystkie usuwane pliki są najpierw zabezpieczane kopią zapasową (_backup_duplicates_*). Odznacz profile, które chcesz zachować.", "All removed files are backed up first (_backup_duplicates_*). Uncheck any profile you want to keep."))}</div>
+              </div>
+              <div class="btn-row wrap">
+                <button type="button" class="btn btn-secondary btn-xs" onclick="gsMgrDupSelectAll(true)">${esc(tr("Zaznacz wszystkie", "Select All"))}</button>
+                <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrDupSelectAll(false)">${esc(tr("Odznacz", "Clear"))}</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="gsMgrCleanupSelectedDups()" ${gs.mgrDupSelected.size ? "" : "disabled"}>
+                  🧹 ${esc(tr(`Usuń wybrane (${gs.mgrDupSelected.size})`, `Remove Selected (${gs.mgrDupSelected.size})`))}
+                </button>
+                <button type="button" class="btn btn-ghost btn-xs" onclick="gsMgrToggleDupsPanel()">✕</button>
+              </div>
+            </div>
+            <div class="gs-mgr-list" style="max-height:280px;overflow:auto">
+              ${dupItems
+                .map((it) => {
+                  const chk = gs.mgrDupSelected.has(it.path);
+                  const reason = isPl() ? it.reason_pl || it.reason_en : it.reason_en || it.reason_pl;
+                  return `<div class="gs-mgr-row">
+                    <label class="gs-mgr-name">
+                      <input type="checkbox" ${chk ? "checked" : ""} onchange="gsMgrToggleDupItem(${esc(JSON.stringify(it.path))})" />
+                      <div>
+                        <strong>${esc(it.name)}</strong>
+                        <span class="gs-badge gs-badge-warn" style="margin-left:6px">${esc(it.kind)}</span>
+                        <div class="muted-line" style="font-size:0.75rem">${esc(reason)}</div>
+                      </div>
+                    </label>
+                  </div>`;
+                })
+                .join("")}
+            </div>
+          </div>`
+        : "";
+
     container.innerHTML = `
       ${renderMgrEditorPanel()}
+      ${dupPanelHtml}
       <div class="card">
         <div class="card-header" style="margin-bottom:12px">
           <div class="gs-cat-pills">
@@ -1828,9 +1871,9 @@
           </div>
           <div class="btn-row wrap">
             ${
-              d.duplicate_bambuspools_count > 0
-                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCleanupDups()">🧹 ${esc(tr(`Wyczyść stare duplikaty (${d.duplicate_bambuspools_count})`, `Clean Old Duplicates (${d.duplicate_bambuspools_count})`))}</button>`
-                : ""
+              dupTotal > 0
+                ? `<button type="button" class="btn btn-secondary btn-sm" style="border-color:rgba(245,158,11,0.5)" onclick="gsMgrToggleDupsPanel()">🧹 ${esc(tr(`Duplikaty (${dupTotal})`, `Duplicates (${dupTotal})`))}</button>`
+                : `<span class="gs-status-pill ok">✓ ${esc(tr("0 duplikatów", "0 duplicates"))}</span>`
             }
             ${
               d.cloud_sync_enabled !== null
@@ -2160,9 +2203,65 @@
       showToast(err.message, "error");
     }
   };
+  window.gsMgrToggleDupsPanel = function () {
+    gs.mgrShowDups = !gs.mgrShowDups;
+    if (gs.mgrShowDups && gs.mgrData && Array.isArray(gs.mgrData.duplicate_profiles)) {
+      gs.mgrDupSelected = new Set(gs.mgrData.duplicate_profiles.map((x) => x.path));
+    }
+    renderGcodeStudio();
+  };
+  window.gsMgrDupSelectAll = function (on) {
+    if (!on) {
+      gs.mgrDupSelected.clear();
+    } else if (gs.mgrData && Array.isArray(gs.mgrData.duplicate_profiles)) {
+      gs.mgrDupSelected = new Set(gs.mgrData.duplicate_profiles.map((x) => x.path));
+    }
+    renderGcodeStudio();
+  };
+  window.gsMgrToggleDupItem = function (path) {
+    if (gs.mgrDupSelected.has(path)) gs.mgrDupSelected.delete(path);
+    else gs.mgrDupSelected.add(path);
+    renderGcodeStudio();
+  };
+  window.gsMgrCleanupSelectedDups = async function () {
+    const paths = Array.from(gs.mgrDupSelected);
+    if (!paths.length) return;
+    if (
+      !window.confirm(
+        tr(
+          `Usunąć ${paths.length} wybranych duplikatów / starszych wersji profili?\n(Przed usunięciem zostanie utworzona kopia zapasowa w folderze Bambu Studio.)`,
+          `Remove ${paths.length} selected duplicate / superseded profile(s)?\n(A backup will be saved inside your Bambu Studio folder first.)`
+        )
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await gsFetch("/api/gcode-studio/profiles/cleanup-duplicates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paths, scope: "all" }),
+      });
+      gs.mgrShowDups = false;
+      gs.mgrDupSelected.clear();
+      showToast(
+        tr(
+          `Usunięto ${res.removed_count} duplikatów (kopia zapasowa utworzona).`,
+          `Removed ${res.removed_count} duplicate(s) (backup created).`
+        )
+      );
+      loadProfileManager();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
   window.gsMgrCleanupDups = async function () {
     try {
-      const res = await gsFetch("/api/gcode-studio/profiles/cleanup-duplicates", { method: "POST" });
+      const res = await gsFetch("/api/gcode-studio/profiles/cleanup-duplicates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "all" }),
+      });
       showToast(res.message || tr("Wyczyszczono duplikaty.", "Duplicates cleaned."));
       loadProfileManager();
     } catch (err) {

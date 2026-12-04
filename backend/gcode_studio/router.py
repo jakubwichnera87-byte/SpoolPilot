@@ -688,6 +688,7 @@ async def list_bambu_profiles() -> dict[str, Any]:
     def _load() -> dict[str, Any]:
         profs = eng.list_user_bambu_profiles()
         keep_dups, rm_dups = eng.find_duplicate_bambuspools()
+        all_dups = eng.find_all_duplicate_profiles()
         return {
             "ok": True,
             "profiles": profs,
@@ -695,9 +696,18 @@ async def list_bambu_profiles() -> dict[str, Any]:
             "cloud_sync_enabled": eng.get_bambu_cloud_sync_enabled(),
             "duplicate_bambuspools_count": len(rm_dups),
             "duplicate_bambuspools_keep": len(keep_dups),
+            "duplicate_profiles_count": all_dups["total_duplicates"],
+            "duplicate_profiles_by_category": all_dups["by_category"],
+            "duplicate_profiles": all_dups["items"],
         }
 
     return await asyncio.to_thread(_load)
+
+
+@router.get("/profiles/duplicates")
+async def list_duplicate_profiles() -> dict[str, Any]:
+    res = await asyncio.to_thread(eng.find_all_duplicate_profiles)
+    return {"ok": True, **res}
 
 
 class ProfilePathRequest(BaseModel):
@@ -865,10 +875,26 @@ async def batch_delete_profiles(payload: ProfileBatchDeleteRequest) -> dict[str,
     }
 
 
+class CleanupDuplicatesRequest(BaseModel):
+    paths: list[str] | None = None
+    scope: str = "all"  # "all" | "bambuspool"
+
+
 @router.post("/profiles/cleanup-duplicates")
-async def cleanup_duplicate_profiles() -> dict[str, Any]:
-    cnt, msg = await asyncio.to_thread(eng.cleanup_duplicate_bambuspools)
-    return {"ok": True, "removed_count": cnt, "message": msg}
+async def cleanup_duplicate_profiles(payload: CleanupDuplicatesRequest | None = None) -> dict[str, Any]:
+    scope = (payload.scope if payload else "all") or "all"
+    if scope == "bambuspool":
+        cnt, msg = await asyncio.to_thread(eng.cleanup_duplicate_bambuspools)
+        return {"ok": True, "removed_count": cnt, "message": msg}
+    valid_paths: list[str] | None = None
+    if payload and payload.paths is not None:
+        valid_paths = [str(_validate_user_profile_path(rp)) for rp in payload.paths]
+    res = await asyncio.to_thread(eng.cleanup_all_duplicate_profiles, valid_paths)
+    return {
+        "ok": True,
+        "message": f"Removed {res['removed_count']} duplicate/superseded profile(s) (backup: {res['backup_dir'] or 'none'}).",
+        **res,
+    }
 
 
 @router.post("/profiles/cloud-sync")

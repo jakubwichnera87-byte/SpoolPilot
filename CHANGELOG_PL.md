@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.57] - 2026-12-04
+
+### Dodano i Ulepszono
+- **Uniwersalne wykrywanie i usuwanie duplikatów profili Bambu Studio (`backend/gcode_studio/engine.py`, `backend/gcode_studio/router.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`):**
+  - Dodano `find_all_duplicate_profiles()`, `cleanup_all_duplicate_profiles()`, `GET /api/gcode-studio/profiles/duplicates` oraz rozszerzony `POST /api/gcode-studio/profiles/cleanup-duplicates` — wykrywa identyczne nazwy, stare duplikaty `BambuSpool`, starsze wersje MVS / pojedyncze `- Tuned` filamentów oraz starsze profile procesu `[1_3]`–`[1_5]` / `1. 0.20mm...`, zawsze z kopią zapasową `_backup_duplicates_*` i obsługą tombstone'ów Bambu Cloud Sync.
+  - Dodano panel **`🧹 Duplikaty (N)`** z podglądem powodów i checkboxami w Menedżerze Profili na PC oraz przycisk czyszczenia na Androidzie.
+- **Natychmiastowe dociągnięcie z chmury po starcie PC (`backend/printer_hub.py`):**
+  - Gdy SpoolPilot po uruchomieniu zastanie drukarkę w stanie `FINISH` lub `FAILED` (wydruk zakończony przy wyłączonym PC), natychmiast uruchamia `sync_cloud_tasks()` bez czekania na kolejny cykl 60 s.
+
 ## [8.3.56] - 2026-12-03
 
 ### Dodano i Ulepszono

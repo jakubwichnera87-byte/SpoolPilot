@@ -3363,6 +3363,10 @@ class PrinterHub:
                         logger.info("Late-finalizing print '%s' that ended while offline (%s).", sess_late.subtask_name, late_outcome)
                         await self._queue_finalize_print_session(late_outcome)
                 await self._reconcile_orphaned_printing_rows(new_state)
+                if new_state in ("FINISH", "FAILED"):
+                    prefs_f = await self._get_prefs()
+                    if bool(prefs_f.get("bambu_cloud_token")) and (prefs_f.get("cloud_sync_enabled") or "true").lower() == "true":
+                        asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
                 if new_state == "FINISH":
                     prefs = await self._get_prefs()
                     is_pl = self._is_pl()

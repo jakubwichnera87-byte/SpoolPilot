@@ -5980,6 +5980,247 @@ def cleanup_duplicate_bambuspools() -> Tuple[int, str]:
     return moved, str(backup_dir)
 
 
+_TRAILING_MVS_RE = re.compile(r"^(.*)\s*\((\d+(?:\.\d+)?)\)\s*$")
+_LEGACY_UNNUMBERED_TUNED_RE = re.compile(r"^(Bambu\s+.+?@BBL\s+A1M?)\s*-\s*Tuned\s*$", re.IGNORECASE)
+_LEGACY_PROC_UNDERSCORE_RE = re.compile(r"^\d+\.\d+mm\s+\[\d+_[345]\]\s+.*@BBL\s+A1M?\b", re.IGNORECASE)
+_LEGACY_PROC_NUMBERED_RE = re.compile(r"^[1-4]\.\s+\d+\.\d+mm\s+.*@BBL\s+A1M?\b", re.IGNORECASE)
+
+
+def find_all_duplicate_profiles() -> Dict[str, Any]:
+    """
+    Detects all duplicate & superseded user profiles in Bambu Studio across machine/filament/process:
+      1. `exact_name` — multiple .json files in the same folder declaring the exact same profile name
+      2. `legacy_bambuspool` — old weight-suffixed BambuSpool/SpoolPilot filament duplicates
+      3. `superseded_filament` — older Tuned filament versions (e.g. old MVS `(24)` when `(26)` is installed,
+         or un-numbered `... - Tuned` when the numbered `1..4` suite for that material is installed)
+      4. `superseded_process` — pre-v8.3.55 `[1_3]`/`[1_4]`/`[1_5]` and `1. 0.20mm ...` profiles when the
+         current 6-tier `[1/6]..[6/6]` 0.4 mm process suite is already installed.
+    Never flags unrelated custom user profiles.
+    """
+    profs = list_user_bambu_profiles()
+    items: List[Dict[str, Any]] = []
+    seen_paths: set[str] = set()
+
+    def _add(path_str: str, kind: str, name: str, cat: str, reason_pl: str, reason_en: str, kept: str = "") -> None:
+        key = str(Path(path_str).resolve()).lower() if path_str else ""
+        if not key or key in seen_paths:
+            return
+        seen_paths.add(key)
+        items.append(
+            {
+                "path": path_str,
+                "kind": kind,
+                "name": name,
+                "category": cat,
+                "reason_pl": reason_pl,
+                "reason_en": reason_en,
+                "superseded_by": kept,
+            }
+        )
+
+    # 1. Legacy weight-suffixed BambuSpool/SpoolPilot duplicates
+    _, rm_bs = find_duplicate_bambuspools()
+    for p in rm_bs:
+        _add(
+            str(p),
+            "filament",
+            p.stem,
+            "legacy_bambuspool",
+            "Stary duplikat szpuli BambuSpool z wagą w nazwie",
+            "Legacy weight-suffixed BambuSpool duplicate",
+            "SpoolPilot / BambuSpool canonical",
+        )
+
+    # 2. Exact duplicate names inside each user folder (scan raw disk so hidden collisions are caught)
+    for udir, _ in _get_all_bambu_user_dirs():
+        for kind in ("machine", "filament", "process"):
+            kdir = udir / kind
+            if not kdir.is_dir():
+                continue
+            by_name: Dict[str, List[Tuple[str, Path]]] = {}
+            for jf in sorted(kdir.glob("*.json")):
+                try:
+                    d = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                    nm = str(d.get("name") or jf.stem).strip()
+                except Exception:
+                    nm = jf.stem
+                by_name.setdefault(nm.lower(), []).append((nm, jf))
+            for _, group in by_name.items():
+                if len(group) <= 1:
+                    continue
+                # Keep newest mtime (or exact filename match)
+                group.sort(key=lambda x: (x[1].stem.lower() == x[0].lower(), x[1].stat().st_mtime), reverse=True)
+                keeper_name = group[0][0]
+                for dup_name, dup_path in group[1:]:
+                    _add(
+                        str(dup_path),
+                        kind,
+                        dup_name,
+                        "exact_name",
+                        f"Identyczna nazwa profilu (zachowano: {group[0][1].name})",
+                        f"Exact duplicate profile name (keeping: {group[0][1].name})",
+                        keeper_name,
+                    )
+
+    # 3. Superseded Tuned Filament profiles (old MVS number or old un-numbered "- Tuned")
+    fil_list = profs.get("filament", [])
+    installed_fil_names = {str(f.get("name", "")).strip() for f in fil_list}
+    catalog_fil_names = {str(sp.get("bambu_name", "")).strip() for sp in FILAMENT_PRESET_SPECS.values()}
+
+    # Map base name (without trailing "(MVS)") -> currently installed catalog name
+    catalog_base_to_current: Dict[str, str] = {}
+    catalog_prefix_has_numbered: Dict[str, str] = {}
+    for cname in catalog_fil_names:
+        if cname not in installed_fil_names:
+            continue
+        m_mvs = _TRAILING_MVS_RE.match(cname)
+        if m_mvs:
+            catalog_base_to_current[m_mvs.group(1).strip().lower()] = cname
+        m_num = re.match(r"^(Bambu\s+.+?@BBL\s+A1M?)\s*-\s*[1-9]\s+", cname, re.IGNORECASE)
+        if m_num:
+            catalog_prefix_has_numbered.setdefault(m_num.group(1).strip().lower(), cname)
+
+    for f in fil_list:
+        fname = str(f.get("name", "")).strip()
+        fpath = str(f.get("path", ""))
+        if fname in catalog_fil_names:
+            continue
+        # 3a) Older MVS variant, e.g. "... - 3 Szybki Mniej Bezp (24)" when "(26)" is installed
+        m_mvs = _TRAILING_MVS_RE.match(fname)
+        if m_mvs:
+            base_low = m_mvs.group(1).strip().lower()
+            cur_name = catalog_base_to_current.get(base_low)
+            if cur_name and cur_name != fname:
+                _add(
+                    fpath,
+                    "filament",
+                    fname,
+                    "superseded_filament",
+                    f"Starsza kalibracja MVS — zastąpiona przez: {cur_name}",
+                    f"Older MVS calibration — superseded by: {cur_name}",
+                    cur_name,
+                )
+                continue
+        # 3b) Legacy un-numbered "... @BBL A1M - Tuned" when numbered 1..4 suite is installed
+        m_leg = _LEGACY_UNNUMBERED_TUNED_RE.match(fname)
+        if m_leg:
+            pref_low = m_leg.group(1).strip().lower()
+            cur_suite = catalog_prefix_has_numbered.get(pref_low)
+            if cur_suite:
+                _add(
+                    fpath,
+                    "filament",
+                    fname,
+                    "superseded_filament",
+                    f"Starszy pojedynczy profil Tuned — zastąpiony pakietem poziomów (m.in. {cur_suite})",
+                    f"Legacy single Tuned profile — superseded by tiered suite (e.g. {cur_suite})",
+                    cur_suite,
+                )
+
+    # 4. Superseded pre-v8.3.55 Process profiles ([1_3], [1_4], [1_5], "1. 0.20mm ...")
+    proc_list = profs.get("process", [])
+    installed_proc_names = {str(p.get("name", "")).strip() for p in proc_list}
+    catalog_proc_names = {str(sp.get("bambu_name", "")).strip() for sp in PROCESS_PRESET_SPECS.values()}
+    has_current_04_suite = sum(
+        1 for sp in PROCESS_PRESET_SPECS.values()
+        if str(sp.get("nozzle", "0.4")) == "0.4" and str(sp.get("bambu_name", "")).strip() in installed_proc_names
+    ) >= 15
+
+    if has_current_04_suite:
+        for p in proc_list:
+            pname = str(p.get("name", "")).strip()
+            ppath = str(p.get("path", ""))
+            if pname in catalog_proc_names:
+                continue
+            if _LEGACY_PROC_UNDERSCORE_RE.match(pname) or _LEGACY_PROC_NUMBERED_RE.match(pname):
+                _add(
+                    ppath,
+                    "process",
+                    pname,
+                    "superseded_process",
+                    "Starszy profil procesu (sprzed pakietu 6 poziomów [1/6]–[6/6])",
+                    "Legacy process profile (superseded by 6-tier [1/6]–[6/6] suite)",
+                    "0.4 mm [1/6]–[6/6] suite",
+                )
+
+    by_cat: Dict[str, int] = {
+        "exact_name": 0,
+        "legacy_bambuspool": 0,
+        "superseded_filament": 0,
+        "superseded_process": 0,
+    }
+    for it in items:
+        c = it["category"]
+        by_cat[c] = by_cat.get(c, 0) + 1
+
+    return {
+        "total_duplicates": len(items),
+        "by_category": by_cat,
+        "items": items,
+    }
+
+
+def cleanup_all_duplicate_profiles(paths: Optional[List[str]] = None) -> Dict[str, Any]:
+    """
+    Backs up and safely removes duplicate / superseded Bambu Studio profiles.
+    Uses Bambu Cloud Sync tombstones when Cloud Sync is enabled so deleted copies never resurrect.
+    """
+    import time as _t
+
+    scan = find_all_duplicate_profiles()
+    candidates = scan["items"]
+    if paths is not None:
+        wanted = {str(Path(p).resolve()).lower() for p in paths if str(p).strip()}
+        targets = [it for it in candidates if str(Path(it["path"]).resolve()).lower() in wanted]
+    else:
+        targets = candidates
+
+    if not targets:
+        return {
+            "removed_count": 0,
+            "deleted_local": 0,
+            "queued_cloud_delete": 0,
+            "backup_dir": "",
+            "errors": [],
+        }
+
+    udir = _get_active_bambu_user_dir()
+    backup_dir: Optional[Path] = None
+    if udir is not None:
+        backup_dir = udir / f"_backup_duplicates_{int(_t.time())}"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+
+    deleted_local = 0
+    queued_cloud = 0
+    errors: List[str] = []
+
+    for it in targets:
+        p = Path(it["path"])
+        try:
+            if backup_dir is not None and p.is_file():
+                sub_bkp = backup_dir / it["kind"]
+                sub_bkp.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(p), str(sub_bkp / p.name))
+                info = p.with_suffix(".info")
+                if info.is_file():
+                    shutil.copy2(str(info), str(sub_bkp / info.name))
+            status = delete_user_bambu_profile(str(p))
+            if status == "queued_cloud_delete":
+                queued_cloud += 1
+            else:
+                deleted_local += 1
+        except Exception as exc:
+            errors.append(f"{it['name']}: {exc}")
+
+    return {
+        "removed_count": deleted_local + queued_cloud,
+        "deleted_local": deleted_local,
+        "queued_cloud_delete": queued_cloud,
+        "backup_dir": str(backup_dir) if backup_dir else "",
+        "errors": errors,
+    }
+
+
 def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
     """Writes selected FILAMENT_PRESET_SPECS into Bambu Studio user filament directories safely preserving cloud setting_id."""
     import time
