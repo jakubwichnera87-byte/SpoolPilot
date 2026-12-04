@@ -150,8 +150,11 @@ def test_pc_and_android_bugfix_guards_present() -> None:
     assert "Bridge.stopMqtt" in mob_html
     assert "pendingTempCreates" in mob_html
 
-    # Android Java: PUSHALL on resume, stopMqtt(), ACTION_STOP unconditional, idleWatching guards
-    assert "PrintProgressService.requestPushAllStatic();" in main_java
+    # Android Java: PUSHALL/wake on resume, stopMqtt(), ACTION_STOP unconditional, idleWatching guards
+    assert (
+        "PrintProgressService.wakeOrRetryIfOfflineStatic();" in main_java
+        or "PrintProgressService.requestPushAllStatic();" in main_java
+    )
     assert "public void stopMqtt()" in main_java
     assert "if (idleWatching && inForeground && running) return;" in svc_java
     assert "if (idleWatching) return;" in svc_java
