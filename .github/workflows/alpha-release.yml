@@ -132,7 +132,7 @@ jobs:
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
           $builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           $meta = @{
-            version = "8.3.60"
+            version = "8.3.61"
             channel = "alpha"
             commit_sha = $shortSha
             built_at = $builtAt
@@ -151,7 +151,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             $iscc = (Get-Command iscc -ErrorAction Stop).Source
           }
-          & $iscc "/DOutputBaseFilename=SpoolPilot_Setup_alpha" "/DAppVersion=8.3.60-alpha" "installer.iss"
+          & $iscc "/DOutputBaseFilename=SpoolPilot_Setup_alpha" "/DAppVersion=8.3.61-alpha" "installer.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify SpoolPilot_Setup_alpha.exe (> 10 MB)

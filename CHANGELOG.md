@@ -4,6 +4,18 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.61] - 2026-12-04
+
+### Added, Improved & Fixed
+- **Massively Expanded Workshop Analytics (PC & Android) (`backend/main.py`, `frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Expanded `GET /api/analytics` and both PC (`Analytics & Costs`) and Android (`Statistics`) views with a **12-KPI Executive Strip**, **Segmented Outcomes & Waste Bar** (`Completed / Cancelled / Failed` + purge vs scrap cost), **30-Day Month-over-Month (MoM) Comparison**, **6-Month Dual-Metric Trend Chart**, **7×4 Weekly × Time-of-Day Activity Heatmap**, **Filament Brand Leaderboard**, **Deep Inventory Valuation** (remaining vs purchased vs consumed value, cheapest/priciest spools, reusable empty shells), and **Throughput (`g/h`) & Economy (`PLN/g`) Records**.
+- **Complete CRUD & PC ↔ Android Parity (`backend/main.py`, `frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - **Archived Spools:** Added permanent deletion (`🗑️ Delete permanently`, `DELETE /api/spools/{id}?permanent=true`) and bulk archive clear (`🧹 Clear Archive`) on both PC and Android, plus live `(N)` archived count on PC's `📦 Archived` filter chip.
+  - **Print Queue:** Added `PATCH /api/queue/{id}`, `POST /api/queue/{id}/move` (`⬆️`/`⬇️`), `POST /api/queue/{id}/complete` (`✅` logging to Print History & deducting filament), and `POST /api/queue/clear` (`🧹`) on both PC and Android.
+  - **Print History, Maintenance, 3D Library & Drying Logs:** Added manual print logging (`POST /api/prints/manual`), `🔁 Re-queue` from history, top-level CSV export / quote / delete on Android history, full maintenance task CRUD (`➕` / `✏️` interval / `🗑️`) on Android & PC, URL import inside Android 3D Library, and bulk drying-log clear (`POST /api/drying-logs/clear`).
+- **UI/UX Simplification, Localization & Mobile Overflow Fixes (`frontend/*`, `android/assets/www/index.html`):**
+  - Fixed Android `390 px` horizontal overflow in modals/forms, reset scroll on tab switches, added `Escape` modal closing on Android, added FTPS microSD timeout + `🔄 Retry` card, styled `:disabled` buttons and dark file inputs, added top-level `⚙️ G-code Studio` sidebar navigation on PC, grouped secondary spool editor fields under `⚙️ Advanced`, made `Calculators` & `Print Doctor` mutually exclusive with a compact topic selector, and completed Polish translations & currency units (`zł/g`).
+
 ## [8.3.60] - 2026-12-04
 
 ### Added & Improved

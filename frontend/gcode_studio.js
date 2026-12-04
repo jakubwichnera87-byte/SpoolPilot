@@ -830,19 +830,22 @@
           </div>
           <div class="btn-row wrap">${batchActions}</div>
         </div>
-        <div class="gs-filter-row" style="margin-bottom:12px">
-          <input type="search" id="gs-prof-search" class="input select-sm gs-search-inp" value="${esc(gs.profSearch)}"
+        <div class="gs-filter-row" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <input type="search" id="gs-prof-search" class="input select-sm gs-search-inp" style="flex:1;min-width:210px" value="${esc(gs.profSearch)}"
             placeholder="${esc(tr("Szukaj profilu, np. Miniatures, Draft, PETG…", "Search profile…"))}"
             oninput="gsSetProfSearch(this.value)" />
           ${
             heights.length
-              ? `<div class="gs-cat-pills sub">
-                  ${heights
-                    .map(
-                      (h) => `<button type="button" class="gs-pill ${gs.heightFilter === h ? "active" : ""}" onclick="gsSetHeightFilter(${esc(JSON.stringify(h))})">${esc(trLabel(h))}</button>`
-                    )
-                    .join("")}
-                </div>`
+              ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:#9fb0c5">
+                  <span>${esc(tr("Wysokość warstwy:", "Layer height:"))}</span>
+                  <select class="input select-sm" style="min-width:140px" onchange="gsSetHeightFilter(this.value)">
+                    ${heights
+                      .map(
+                        (h) => `<option value="${esc(h)}" ${gs.heightFilter === h ? "selected" : ""}>${esc(trLabel(h))}</option>`
+                      )
+                      .join("")}
+                  </select>
+                </label>`
               : ""
           }
         </div>

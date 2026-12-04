@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.61] - 2026-12-04
+
+### Dodano, Ulepszono i Naprawiono
+- **Znacznie rozbudowane Statystyki i Analityka Warsztatu (PC + Android) (`backend/main.py`, `frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Rozbudowano `GET /api/analytics` oraz panele statystyk na **PC (`Analityka i Koszty`) i Androidzie (`Statystyki` — 100% offline i online)** o: **12-kafelkowy pulpit KPI** (przepływ `g/h`, obciążenie drukarki `Duty Cycle %`, struktura kosztów materiał/prąd, potencjał oszczędności taryfy nocnej G12, spłata ROI), **pasek niezawodności i bilansu strat** (`Ukończone / Anulowane / Błędy` + purge vs straty), **porównanie 30 dni vs poprzednie 30 dni (MoM)**, **6-miesięczny wykres trendu**, **mapę aktywności 7×4** (dzień tygodnia × pora dnia), **ranking marek filamentu**, **pełną wycenę magazynu** (wartość pozostała, zakupiona i zużyta, najtańsza/najdroższa szpula, wolne puste szpule pod Refill) oraz **rekordy przepływu (`g/h`) i ekonomii (`zł/g`)**.
+- **Pełny CRUD i parytet funkcji PC ↔ Android (`backend/main.py`, `frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - **Archiwum szpul:** Dodano trwałe usuwanie pojedynczych szpul (`🗑️ Usuń trwale`) oraz masowe czyszczenie archiwum (`🧹 Wyczyść archiwum`) na PC i Androidzie, a także licznik `(N)` na filtrze `📦 Archiwum` na PC.
+  - **Kolejka wydruków:** Dodano edycję pozycji (`✏️`), zmianę priorytetu `⬆️`/`⬇️`, oznaczanie jako wydrukowane z odjęciem gramów i wpisem do historii (`✅`) oraz czyszczenie kolejki (`🧹`) na PC i Androidzie.
+  - **Historia wydruków, Serwis, Biblioteka 3D i Suszenie:** Dodano ręczne logowanie wydruków (`➕ Dodaj wydruk ręcznie`), ponowne kolejkowanie `🔁`, bezpośredni eksport CSV / wycenę / usuwanie w historii na Androidzie, pełny CRUD zadań serwisowych (`➕` / `✏️` interwał / `🗑️`), import z linku URL w Bibliotece 3D na Androidzie oraz czyszczenie historii suszenia (`🧹`).
+- **Uproszczenie UI, spójność tłumaczeń PL i poprawki mobilne (`frontend/*`, `android/assets/www/index.html`):**
+  - Usunięto poziomy overflow (`390 px`) w modalach Androida, dodano reset przewijania przy zmianie zakładek, obsługę klawisza `Escape` na Androidzie, timeout z przyciskiem `🔄 Ponów` dla karty microSD FTPS, czytelne stany `:disabled` i ciemne pola plików, dodano `⚙️ G-code Studio` bezpośrednio w lewym pasku bocznym PC, pogrupowano zaawansowane pola edytora szpuli w sekcję `⚙️ Zaawansowane`, uporządkowano `Kalkulatory` / `Print Doctor` z kompaktowym wyborem tematu oraz uzupełniono tłumaczenia PL i jednostki walutowe (`zł/g`).
+
 ## [8.3.60] - 2026-12-04
 
 ### Dodano i Ulepszono

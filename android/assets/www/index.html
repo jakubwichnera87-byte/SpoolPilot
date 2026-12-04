@@ -340,6 +340,55 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
+    /* v8.3.61 Strict Mobile Anti-Overflow, Disabled State, Dark File Input & Sticky Scroll Offsets */
+    html, body { max-width: 100vw !important; overflow-x: hidden !important; }
+    .modal-bg { max-width: 100vw; overflow-x: hidden; }
+    .modal-sheet { max-width: 100vw; min-width: 0; overflow-x: hidden; }
+    .pane, .card, .mob-fold-card, .grid2 > *, .grid3 > *, .grid4 > *, .row > *, .chk-row > span, label {
+      min-width: 0;
+      max-width: 100%;
+    }
+    select.inp, input.inp, textarea.inp {
+      max-width: 100%;
+      min-width: 0;
+      text-overflow: ellipsis;
+    }
+    #mob-settings-tabs {
+      flex-wrap: wrap;
+    }
+    #mob-settings-tabs .mob-subtab {
+      flex: 1 1 auto;
+      font-size: 0.72rem;
+      padding: 7px 5px;
+    }
+    .btn:disabled, button:disabled {
+      opacity: 0.44 !important;
+      cursor: not-allowed !important;
+      filter: grayscale(0.55);
+      pointer-events: none;
+    }
+    input[type="file"] {
+      color: var(--muted);
+      font-size: 0.78rem;
+      max-width: 100%;
+    }
+    input[type="file"]::file-selector-button {
+      background: var(--elev);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 11px;
+      margin-right: 8px;
+      font-weight: 700;
+      font-size: 0.75rem;
+      cursor: pointer;
+    }
+    .card, .mob-fold-card, .sec-hdr {
+      scroll-margin-top: 112px;
+    }
+    #mob-scan-fab {
+      display: none !important;
+    }
   </style>
 </head>
 <body>
@@ -862,6 +911,14 @@
         <div class="muted" id="mob-basket-info" style="margin-top:4px"></div>
       </div>
 
+      <details class="mob-fold-card" id="mob-lib-url-fold">
+        <summary><span data-i18n="lib_import_url_hdr">➕ Import 3D Model from URL</span></summary>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <input id="mob-lib-any-url" class="inp" style="margin:0;flex:1" data-i18n-ph="ph_url" placeholder="MakerWorld / Printables / GitHub / .stl / .3mf URL" />
+          <button type="button" class="btn btn-p btn-sm" onclick="importUrlFromLibraryMobile()" data-i18n="btn_import_url">Import</button>
+        </div>
+      </details>
+
       <div class="card">
         <div class="row" style="margin-bottom:8px">
           <strong data-i18n="hdr_library">Your 3D Library</strong>
@@ -894,9 +951,12 @@
       </details>
 
       <div class="card">
-        <div class="row" style="margin-bottom:8px">
+        <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
           <strong data-i18n="q_list_hdr">Job Queue</strong>
-          <button class="btn btn-sm" onclick="refreshQueueMobile()" data-i18n="btn_refresh">Refresh</button>
+          <div style="display:flex;gap:5px">
+            <button type="button" class="btn btn-sm btn-d" onclick="clearMobileQueueAll()" data-i18n="q_btn_clear">🧹 Clear</button>
+            <button class="btn btn-sm" onclick="refreshQueueMobile()" data-i18n="btn_refresh">Refresh</button>
+          </div>
         </div>
         <div id="mob-queue-list"></div>
       </div>
@@ -939,9 +999,12 @@
 
     <div id="mob-spools-dry-pane" class="hidden">
       <div class="card">
-        <div class="row" style="margin-bottom:6px">
+        <div class="row" style="margin-bottom:6px;gap:6px">
           <strong id="mob-dry-hist-title" style="font-size:0.86rem">🔥 Drying History</strong>
-          <button type="button" class="btn btn-sm" onclick="refreshMobDryingHistory(true)">🔄</button>
+          <div style="display:flex;gap:5px">
+            <button type="button" class="btn btn-sm btn-d" onclick="clearAllMobDryingHistory()" title="Clear History">🧹</button>
+            <button type="button" class="btn btn-sm" onclick="refreshMobDryingHistory(true)">🔄</button>
+          </div>
         </div>
         <div class="muted" id="mob-dry-hist-sub" style="margin-bottom:8px">—</div>
         <select id="mob-dry-spool-filter" class="inp" style="margin-bottom:8px" onchange="renderMobDryingHistory()"></select>
@@ -1027,7 +1090,7 @@
       <div class="muted" id="q-breakdown" style="margin-top:7px"></div>
 
       <details class="adv-details" style="margin-top:8px">
-        <summary>Pricing, Waste, Margin &amp; Night Tariff</summary>
+        <summary data-i18n="q_adv_sum">Pricing, Waste, Margin &amp; Night Tariff</summary>
         <div class="adv-details-body">
           <div class="grid2">
             <label class="muted"><span data-i18n="lbl_q_kg">Spool (/kg)</span><input id="q-kg" type="number" class="inp" value="65" oninput="calcQuoteMobile()" /></label>
@@ -1091,6 +1154,35 @@
       </details>
 
       <div class="flush-list-wrap">
+        <div class="row" style="margin-bottom:7px;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm btn-p" style="flex:1" onclick="toggleMobManualPrintForm()" data-i18n="btn_add_manual_print">➕ Log Manual Print</button>
+          <button type="button" class="btn btn-sm btn-c" onclick="exportPrintsCsv(false)" data-i18n="btn_export_csv_top">📥 Export CSV</button>
+        </div>
+        <div id="mob-manual-print-card" class="card hidden" style="margin-bottom:9px">
+          <div class="row" style="margin-bottom:6px">
+            <strong data-i18n="hdr_manual_print">➕ Manual Print Entry</strong>
+            <button type="button" class="btn btn-sm" onclick="toggleMobManualPrintForm()">✖</button>
+          </div>
+          <label class="muted"><span data-i18n="q_lbl_title">Model / project name</span>
+            <input id="mob-man-p-title" class="inp" data-i18n-ph="q_ph_title" placeholder="e.g. Sensor enclosure" />
+          </label>
+          <div class="grid2">
+            <label class="muted"><span data-i18n="q_lbl_grams">Est. weight (g)</span><input id="mob-man-p-grams" type="number" step="0.5" min="0" value="35" class="inp" /></label>
+            <label class="muted"><span data-i18n="lbl_time_min">Print time (min)</span><input id="mob-man-p-mins" type="number" step="1" min="0" value="60" class="inp" /></label>
+          </div>
+          <div class="grid2">
+            <label class="muted"><span data-i18n="lbl_spool">Spool</span><select id="mob-man-p-spool" class="inp"></select></label>
+            <label class="muted"><span>Status</span>
+              <select id="mob-man-p-status" class="inp">
+                <option value="completed" data-i18n="flt_ok">Success</option>
+                <option value="cancelled" data-i18n="opt_cancelled">Cancelled</option>
+                <option value="failed" data-i18n="flt_fail">Failed</option>
+              </select>
+            </label>
+          </div>
+          <label class="chk-row"><span data-i18n="lbl_deduct_spool">Deduct grams from selected spool</span><input type="checkbox" id="mob-man-p-deduct" checked /></label>
+          <button type="button" class="btn btn-p btn-lg" style="width:100%" onclick="submitMobManualPrint()" data-i18n="btn_save_manual_print">💾 Save Print</button>
+        </div>
         <input id="hist-search-inp" class="inp" data-i18n-ph="ph_hist_search" placeholder="Search prints by name, material, note…" oninput="renderPrintsHistoryList()" />
         <div class="chips-scroll" id="hist-filter-chips" style="margin-bottom:9px">
           <button class="pill-tab act" data-hf="all" data-i18n="flt_all" onclick="setHistFilter('all')">All</button>
@@ -1116,6 +1208,15 @@
 
     <div id="pane-hist-maint" class="hidden">
       <div id="pending-ops-banner" class="path-box hidden" style="border-color:var(--amber);color:#fde68a;background:rgba(245,158,11,0.14)"></div>
+
+      <details class="mob-fold-card" id="mob-maint-add-fold">
+        <summary><span data-i18n="maint_add_hdr">➕ Add Maintenance Task</span></summary>
+        <div class="grid2" style="margin-top:4px">
+          <label class="muted"><span data-i18n="maint_lbl_name">Task Name</span><input id="mob-maint-name" class="inp" data-i18n-ph="maint_ph_name" placeholder="e.g. Lubricate X/Y rails" /></label>
+          <label class="muted"><span data-i18n="maint_lbl_interval">Interval (hours)</span><input id="mob-maint-hrs" type="number" min="1" step="5" value="50" class="inp" /></label>
+        </div>
+        <button type="button" class="btn btn-p" style="width:100%" onclick="addMaintMobile()" data-i18n="maint_btn_add">➕ Add Task</button>
+      </details>
 
       <div class="card">
         <div class="row" style="margin-bottom:7px">
@@ -1338,25 +1439,28 @@
         <label class="muted"><span data-i18n="lbl_init_net">Initial net weight (g)</span><input id="se-label-w" type="number" value="1000" class="inp" /></label>
         <label class="muted"><span data-i18n="lbl_rem_net">Remaining net (g)</span><input id="se-rem-w" type="number" step="0.5" value="1000" class="inp" /></label>
       </div>
-      <div class="grid2">
-        <label class="muted"><span data-i18n="lbl_tare_w">Empty spool tare (g)</span><input id="se-tare-w" type="number" value="250" class="inp" /></label>
-        <label class="muted"><span data-i18n="lbl_spool_price">Spool price (/kg)</span><input id="se-cost-kg" type="number" step="1" value="65" class="inp" /></label>
-      </div>
-      <details id="se-cal-details" class="adv-details" style="margin-bottom:8px">
-        <summary data-i18n="cal_hdr">Calibration Profile (Optional)</summary>
+      <details id="se-adv-details" class="adv-details" style="margin-bottom:8px">
+        <summary data-i18n="se_adv_sum">⚙️ Advanced: Tare, Price/kg, Calibration &amp; Notes</summary>
         <div class="adv-details-body">
           <div class="grid2">
-            <label class="muted"><span data-i18n="cal_flow">Flow Ratio</span><input id="se-flow-ratio" type="number" step="0.005" min="0.5" max="1.5" placeholder="0.98" class="inp" /></label>
-            <label class="muted"><span data-i18n="cal_pa_k">PA K-Factor</span><input id="se-pa-k" type="number" step="0.001" min="0" max="2" placeholder="0.025" class="inp" /></label>
+            <label class="muted"><span data-i18n="lbl_tare_w">Empty spool tare (g)</span><input id="se-tare-w" type="number" value="250" class="inp" /></label>
+            <label class="muted"><span data-i18n="lbl_spool_price">Spool price (/kg)</span><input id="se-cost-kg" type="number" step="1" value="65" class="inp" /></label>
           </div>
-          <div class="grid2">
-            <label class="muted"><span data-i18n="cal_nozzle">Nozzle (°C)</span><input id="se-nozzle-temp" type="number" step="1" min="150" max="500" placeholder="220" class="inp" style="margin-bottom:0" /></label>
-            <label class="muted"><span data-i18n="cal_bed">Bed (°C)</span><input id="se-bed-temp" type="number" step="1" min="0" max="200" placeholder="60" class="inp" style="margin-bottom:0" /></label>
+          <div id="se-cal-details" style="margin:4px 0 8px">
+            <div class="muted" style="font-weight:700;margin-bottom:4px" data-i18n="cal_hdr">Calibration Profile (Optional)</div>
+            <div class="grid2">
+              <label class="muted"><span data-i18n="cal_flow">Flow Ratio</span><input id="se-flow-ratio" type="number" step="0.005" min="0.5" max="1.5" placeholder="0.98" class="inp" /></label>
+              <label class="muted"><span data-i18n="cal_pa_k">PA K-Factor</span><input id="se-pa-k" type="number" step="0.001" min="0" max="2" placeholder="0.025" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span data-i18n="cal_nozzle">Nozzle (°C)</span><input id="se-nozzle-temp" type="number" step="1" min="150" max="500" placeholder="220" class="inp" style="margin-bottom:0" /></label>
+              <label class="muted"><span data-i18n="cal_bed">Bed (°C)</span><input id="se-bed-temp" type="number" step="1" min="0" max="200" placeholder="60" class="inp" style="margin-bottom:0" /></label>
+            </div>
           </div>
+          <label class="muted"><span>🏷️ EAN / UPC Barcode</span><input id="se-ean" class="inp" inputmode="numeric" placeholder="Optional EAN-13 / UPC barcode…" /></label>
+          <label class="muted"><span data-i18n="lbl_notes">Notes (e.g. print temp, batch, vacuum bag)</span><input id="se-notes" class="inp" data-i18n-ph="ph_notes" placeholder="Optional notes…" /></label>
         </div>
       </details>
-      <label class="muted"><span>🏷️ EAN / UPC Barcode</span><input id="se-ean" class="inp" inputmode="numeric" placeholder="Optional EAN-13 / UPC barcode…" /></label>
-      <label class="muted"><span data-i18n="lbl_notes">Notes (e.g. print temp, batch, vacuum bag)</span><input id="se-notes" class="inp" data-i18n-ph="ph_notes" placeholder="Optional notes…" /></label>
 
       <button class="btn btn-p btn-lg" style="width:100%;margin-top:4px" onclick="saveSpoolFromEditor()" data-i18n="btn_save_spool">Save Spool</button>
       <div id="se-existing-actions" class="grid2 hidden" style="margin-top:7px">
@@ -2021,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.60",
+      getAppVersion: () => "8.3.61",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2039,16 +2143,21 @@
           }
         }
         if (bodyJson) headers["Content-Type"] = "application/json; charset=utf-8";
+        const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tmr = ac ? setTimeout(() => { try { ac.abort(); } catch (_) {} }, 8500) : null;
         fetch(urlStr, {
           method: method || "GET",
           headers,
-          body: (bodyJson && method !== "GET" && method !== "HEAD") ? bodyJson : undefined
+          body: (bodyJson && method !== "GET" && method !== "HEAD") ? bodyJson : undefined,
+          signal: ac ? ac.signal : undefined
         }).then(async resp => {
+          if (tmr) clearTimeout(tmr);
           const text = await resp.text();
           if (window.__onNativeHttpAsync) {
             window.__onNativeHttpAsync(cbId, JSON.stringify({ ok: resp.ok, status: resp.status, body: text }));
           }
         }).catch(err => {
+          if (tmr) clearTimeout(tmr);
           if (window.__onNativeHttpAsync) {
             window.__onNativeHttpAsync(cbId, JSON.stringify({ ok: false, status: 0, error: String(err) }));
           }
@@ -2617,7 +2726,7 @@
         lbl_notes: "Notatki (np. temp. druku, nr partii, worek próżniowy)", ph_notes: "Opcjonalne notatki…",
         btn_save_spool: "Zapisz szpulę", btn_dup_spool: "Duplikuj szpulę", btn_del_spool: "Archiwizuj / Usuń", pd_hdr: "Szczegóły wydruku",
         st_modal_hdr: "Ustawienia, Flota i Kopie",
-        sec_backup_hdr: "1. Kopia Zapasowa i Eksport CSV (Pobrane / Google Drive / Dropbox)",
+        sec_backup_hdr: "Kopia Zapasowa i Eksport CSV (Pobrane / Google Drive / Dropbox)",
         sec_backup_desc: "Pliki zapisują się w folderze Pobrane/SpoolPilot lub lecą 1-klikiem na Google Drive / Dropbox / OneDrive:",
         btn_save_full_bak: "Zapisz pełną kopię (.json) w Pobrane/SpoolPilot", btn_share_bak: "Wyślij kopię (Drive / Dropbox)", btn_pick_saf: "Wybierz folder (SAF)",
         sec_csv_desc: "Eksport arkuszy Excel CSV (UTF-8 z BOM + średniki `;`):",
@@ -2625,11 +2734,11 @@
         btn_spools_csv_dl: "Szpule (.csv) → Pobrane", btn_spools_csv_drv: "Szpule (.csv) → Drive",
         sec_db_desc: "Baza SQLite z PC oraz przywracanie danych:", btn_dl_db: "Pobierz bazę .db z PC", btn_db_drv: "Baza .db → Google Drive",
         btn_restore_bak: "Wczytaj / Przywróć kopię zapasową (.json)", lbl_auto_bak: "Automatyczna kopia w Pobrane/SpoolPilot (raz dziennie)",
-        sec_rates_hdr: "2. Stawki Wyceny, Prądu i Waluta", lbl_def_fil: "Domyślny filament (za kg)", lbl_currency: "Waluta",
+        sec_rates_hdr: "Stawki Wyceny, Prądu i Waluta", lbl_def_fil: "Domyślny filament (za kg)", lbl_currency: "Waluta",
         lbl_kwh_day: "Prąd dzienny (za kWh)", lbl_pr_price: "Cena zakupu drukarki (ROI)",
         adv_rates_sum: "Zaawansowane: Taryfa nocna G12, Amortyzacja i Robocizna", lbl_kwh_night: "Taryfa nocna G12 (za kWh)",
         lbl_avg_watts: "Średnia moc drukarki (W)", lbl_depr: "Amortyzacja (za godz.)", lbl_labor: "Robocizna (za godz.)",
-        sec_alerts_hdr: "3. Alerty Warsztatowe, Stół PEI, NFC i Automatyzacja", lbl_bed_cool: "Próg zimnego stołu PEI (°C)",
+        sec_alerts_hdr: "Alerty Warsztatowe, Stół PEI, NFC i Automatyzacja", lbl_bed_cool: "Próg zimnego stołu PEI (°C)",
         lbl_low_spool: "Próg końcówki szpuli (g)", lbl_reorder_days: "Dni na dostawę szpuli (wyprzedzenie „Zamów do”)",
         lbl_gamif_on: "Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)", lbl_haptic: "Wibracje haptyczne przy akcjach i NFC", lbl_bg_watch: "Czuwaj nad drukarką przy zamkniętej apce", lbl_bg_watch_hint: "Cicha, zwinięta notyfikacja — wydruk puszczony z PC/Studio/Handy i tak dostanie pasek postępu i alert o końcu.",
         lbl_studio_sync: "Auto-Sync szpul do Slicerów na PC", btn_export_spools: "Eksportuj szpule",
@@ -2637,8 +2746,8 @@
         lbl_ai_on: "Strażnik AI kamery aktywny na PC", lbl_ai_pause: "Bezpiecznik Auto-Pauzy po wykryciu spaghetti AI",
         lbl_quiet_night: "Cisza nocna dla alertów głosowych (22:00 – 07:00)", lbl_dry_petg: "Suszenie PETG/TPU (dni)", lbl_dry_pla: "Suszenie PLA (dni)",
         lbl_plug_type: "Typ Smart-Gniazdka", lbl_plug_ip: "IP Smart-Gniazdka",
-        sec_fleet_hdr: "4. Uniwersalna Flota Drukarek, Parowanie QR & 3 Tryby Sieci",
-        sec_upd_hdr: "5. Aktualizacje & Kanał Wydań", lbl_upd_channel: "Kanał wydań",
+        sec_fleet_hdr: "Uniwersalna Flota Drukarek, Parowanie QR & Tryby Sieci",
+        sec_upd_hdr: "Aktualizacje & Kanał Wydań", lbl_upd_channel: "Kanał wydań",
         opt_ch_stable: "Stable (Zalecany)", opt_ch_alpha: "Alpha (Pre-release)",
         upd_ch_hint: "Stable otrzymuje oficjalne wydania. Alpha otrzymuje testowe kompilacje z auto-alpha.",
         btn_check_upd: "Sprawdź aktualizacje", btn_switch_stable: "Wróć do kanału Stable", btn_save_all: "Zapisz ustawienia i połącz",
@@ -2646,7 +2755,16 @@
         dry_state_dry: "Suchy", dry_state_drying: "Suszenie", dry_state_soon: "Wkrótce wysusz", dry_state_wet: "Wilgotny",
         btn_start_dryer: "Uruchom suszarkę", btn_stop_dryer: "Zatrzymaj i zapisz", btn_cancel_timer: "Anuluj timer",
         cal_hdr: "Profil kalibracji (opcjonalnie)", cal_flow: "Flow Ratio", cal_pa_k: "PA K-Factor", cal_nozzle: "Dysza (°C)", cal_bed: "Stół (°C)",
-        waste_purge: "Purge", waste_scrap: "Nieudane", waste_pct: "Odpady %", waste_cost: "Koszt odp."
+        waste_purge: "Purge", waste_scrap: "Nieudane", waste_pct: "Odpady %", waste_cost: "Koszt odp.",
+        lib_import_url_hdr: "➕ Importuj model 3D z linku URL", btn_import_url: "Importuj",
+        q_btn_clear: "🧹 Wyczyść",
+        btn_add_manual_print: "➕ Dodaj wydruk ręcznie", btn_export_csv_top: "📥 Eksport CSV",
+        hdr_manual_print: "➕ Ręczny wpis wydruku", lbl_time_min: "Czas druku (min)", opt_cancelled: "Anulowano",
+        lbl_deduct_spool: "Odejmij gramy z wybranej szpuli", btn_save_manual_print: "💾 Zapisz wydruk",
+        maint_add_hdr: "➕ Dodaj zadanie serwisowe", maint_lbl_name: "Nazwa zadania", maint_ph_name: "np. Smarowanie prowadnic X/Y",
+        maint_lbl_interval: "Interwał (godz.)", maint_btn_add: "➕ Dodaj zadanie",
+        q_adv_sum: "Stawki, odpad AMS, marża i taryfa nocna",
+        se_adv_sum: "⚙️ Opcje zaawansowane: tara, cena/kg, kalibracja, notatki"
       },
       en: {
         hdr_sub: "Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE",
@@ -2753,7 +2871,7 @@
         lbl_notes: "Notes (e.g. print temp, batch, vacuum bag)", ph_notes: "Optional notes…",
         btn_save_spool: "Save Spool", btn_dup_spool: "Duplicate Spool", btn_del_spool: "Archive / Delete", pd_hdr: "Print Details",
         st_modal_hdr: "Settings, Fleet & Backups",
-        sec_backup_hdr: "1. Backup & CSV Export (Downloads / Google Drive / Dropbox)",
+        sec_backup_hdr: "Backup & CSV Export (Downloads / Google Drive / Dropbox)",
         sec_backup_desc: "Files save to your phone's public Downloads/SpoolPilot folder or share in 1 tap to Google Drive / Dropbox / OneDrive:",
         btn_save_full_bak: "Save Full Backup (.json) to Downloads/SpoolPilot", btn_share_bak: "Share Backup (Drive / Dropbox)", btn_pick_saf: "Choose Folder (SAF)",
         sec_csv_desc: "Excel CSV export (UTF-8 with BOM + semicolons `;`):",
@@ -2761,11 +2879,11 @@
         btn_spools_csv_dl: "Spools (.csv) → Downloads", btn_spools_csv_drv: "Spools (.csv) → Drive",
         sec_db_desc: "PC SQLite database & restore:", btn_dl_db: "Download .db from PC", btn_db_drv: "Database .db → Google Drive",
         btn_restore_bak: "Load / Restore Backup (.json)", lbl_auto_bak: "Automatic daily backup in Downloads/SpoolPilot (on startup)",
-        sec_rates_hdr: "2. Pricing, Electricity & Currency Rates", lbl_def_fil: "Default filament (/kg)", lbl_currency: "Currency",
+        sec_rates_hdr: "Pricing, Electricity & Currency Rates", lbl_def_fil: "Default filament (/kg)", lbl_currency: "Currency",
         lbl_kwh_day: "Day electricity (/kWh)", lbl_pr_price: "Printer purchase price (ROI)",
         adv_rates_sum: "Advanced: Night Tariff, Depreciation & Labor", lbl_kwh_night: "Night tariff (/kWh)",
         lbl_avg_watts: "Avg. printer power (W)", lbl_depr: "Depreciation (/h)", lbl_labor: "Labor (/h)",
-        sec_alerts_hdr: "3. Workshop Alerts, PEI Bed, NFC & Automation", lbl_bed_cool: "Cooled PEI bed threshold (°C)",
+        sec_alerts_hdr: "Workshop Alerts, PEI Bed, NFC & Automation", lbl_bed_cool: "Cooled PEI bed threshold (°C)",
         lbl_low_spool: "Low spool threshold (g)", lbl_reorder_days: "Spool delivery lead time (days for \"Order by\")",
         lbl_gamif_on: "Enable gamification (RPG, ranks, challenges & +XP badges)", lbl_haptic: "Haptic vibration on actions & NFC scan",
         lbl_studio_sync: "Auto-Sync spools to Desktop Slicers on PC", btn_export_spools: "Export Spools",
@@ -2773,8 +2891,8 @@
         lbl_ai_on: "AI camera guard active on PC", lbl_ai_pause: "Auto-Pause safety fuse on AI spaghetti detection",
         lbl_quiet_night: "Quiet hours for voice alerts (22:00 – 07:00)", lbl_dry_petg: "PETG/TPU drying (days)", lbl_dry_pla: "PLA drying (days)",
         lbl_plug_type: "Smart Plug Type", lbl_plug_ip: "Smart Plug IP",
-        sec_fleet_hdr: "4. Universal Printer Fleet, QR Pairing & 3 Network Modes",
-        sec_upd_hdr: "5. Updates & Release Channel", lbl_upd_channel: "Release Channel",
+        sec_fleet_hdr: "Universal Printer Fleet, QR Pairing & Network Modes",
+        sec_upd_hdr: "Updates & Release Channel", lbl_upd_channel: "Release Channel",
         opt_ch_stable: "Stable (Recommended)", opt_ch_alpha: "Alpha (Pre-release)",
         upd_ch_hint: "Stable receives official tested releases. Alpha receives rolling pre-release builds from auto-alpha.",
         btn_check_upd: "Check for Updates", btn_switch_stable: "Switch back to Stable", btn_save_all: "Save All Settings & Connect",
@@ -2787,7 +2905,16 @@
         sub_spools_inv: "Inventory", sub_spools_shop: "Shopping", sub_spools_dry: "Drying",
         disc_prefs_fold: "Preferences & Filters (Goal • Time • Spool)",
         lbl_bg_watch: "Watch the printer with the app closed",
-        lbl_bg_watch_hint: "Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert."
+        lbl_bg_watch_hint: "Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert.",
+        lib_import_url_hdr: "➕ Import 3D Model from URL", btn_import_url: "Import",
+        q_btn_clear: "🧹 Clear",
+        btn_add_manual_print: "➕ Log Manual Print", btn_export_csv_top: "📥 Export CSV",
+        hdr_manual_print: "➕ Manual Print Entry", lbl_time_min: "Print time (min)", opt_cancelled: "Cancelled",
+        lbl_deduct_spool: "Deduct grams from selected spool", btn_save_manual_print: "💾 Save Print",
+        maint_add_hdr: "➕ Add Maintenance Task", maint_lbl_name: "Task Name", maint_ph_name: "e.g. Lubricate X/Y rails",
+        maint_lbl_interval: "Interval (hours)", maint_btn_add: "➕ Add Task",
+        q_adv_sum: "Pricing, Waste, Margin & Night Tariff",
+        se_adv_sum: "⚙️ Advanced: Tare, Price/kg, Calibration & Notes"
       },
       de: {
         hdr_sub: "360°-Ökosystem (WLAN + 4G/5G LTE + Multi-AMS + NFC)",
@@ -3564,6 +3691,26 @@
         } catch (_) {}
       }, 350);
     }
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      const gDrop = document.getElementById("mob-global-search-results");
+      if (gDrop && !gDrop.classList.contains("hidden")) {
+        if (typeof closeMobGlobalSearch === "function") closeMobGlobalSearch();
+        return;
+      }
+      const qrModal = document.getElementById("qr-scan-modal");
+      if (qrModal && !qrModal.classList.contains("hidden")) {
+        if (typeof closeQrScannerModal === "function") closeQrScannerModal();
+        else qrModal.classList.add("hidden");
+        return;
+      }
+      const openModals = Array.from(document.querySelectorAll(".modal-bg:not(.hidden)"));
+      if (openModals.length) {
+        const top = openModals[openModals.length - 1];
+        top.classList.add("hidden");
+        ev.preventDefault();
+      }
+    });
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersistNow(); });
     window.addEventListener("pagehide", () => { flushPersistNow(); });
 
@@ -4011,10 +4158,13 @@
       const prevOrders = Array.isArray(store.orders) ? store.orders : [];
       const prevQueue = Array.isArray(store.queue) ? store.queue : [];
       const prevShopping = Array.isArray(store.shopping_items) ? store.shopping_items : [];
+      const prevMaint = Array.isArray(store.maintenance) ? store.maintenance : [];
       const hasPendingShopOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("shop_"));
       const hasPendingOrderOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("order_"));
       const hasPendingQueueOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("queue_"));
       const hasPendingBookmarkOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("bookmark_"));
+      const hasPendingMaintOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("maint_"));
+      const hasPendingPrintOps = !opts.fromRestore && prevPendingOps.some(op => op && (op.kind === "print_manual" || op.kind === "print_del"));
 
       const prevSt = store.settings || {};
       const localCustomSettings = {
@@ -4180,11 +4330,12 @@
         deleted_cloud_spool_ids: mergedDelCloudIds,
         spools: mergedSpools,
         archived_spools: mergedArchSpools,
-        prints: mergedPrints,
+        prints: hasPendingPrintOps ? prevPrints : mergedPrints,
+        maintenance: (!hasPendingMaintOps && Array.isArray(bundle.maintenance) && (opts.fromPc || opts.fromRestore || bundle.maintenance.length)) ? bundle.maintenance : prevMaint,
         orders: (!hasPendingOrderOps && Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
         queue: (!hasPendingQueueOps && Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
         shopping_items: (!hasPendingShopOps && Array.isArray(bundle.shopping_items) && (opts.fromPc || opts.fromRestore || bundle.shopping_items.length)) ? bundle.shopping_items : prevShopping,
-        drying_logs: (!prevPendingOps.some(op => op && (op.kind === "dry" || op.kind === "dryer_stop" || op.kind === "delete_drying_log")) && Array.isArray(bundle.drying_logs) && (opts.fromPc || opts.fromRestore || bundle.drying_logs.length)) ? bundle.drying_logs : (Array.isArray(store.drying_logs) ? store.drying_logs : []),
+        drying_logs: (!prevPendingOps.some(op => op && (op.kind === "dry" || op.kind === "dryer_stop" || op.kind === "delete_drying_log" || op.kind === "drying_clear")) && Array.isArray(bundle.drying_logs) && (opts.fromPc || opts.fromRestore || bundle.drying_logs.length)) ? bundle.drying_logs : (Array.isArray(store.drying_logs) ? store.drying_logs : []),
         spool_usage_logs: (Array.isArray(bundle.spool_usage_logs) && (opts.fromPc || opts.fromRestore || bundle.spool_usage_logs.length)) ? bundle.spool_usage_logs : (Array.isArray(store.spool_usage_logs) ? store.spool_usage_logs : []),
         saved_models: mergedBookmarks,
         bookmarks: mergedBookmarks,
@@ -5837,7 +5988,10 @@
       if (!box) return;
       const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
       box.classList.toggle("hidden", !open);
-      if (open) renderMobGuideCalcs();
+      if (open) {
+        document.getElementById("mob-cs-diag")?.classList.add("hidden");
+        renderMobGuideCalcs();
+      }
       vibrateIfEnabled();
     };
 
@@ -5846,7 +6000,10 @@
       if (!box) return;
       const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
       box.classList.toggle("hidden", !open);
-      if (open) renderMobPrintDoctor();
+      if (open) {
+        document.getElementById("mob-cs-calcs")?.classList.add("hidden");
+        renderMobPrintDoctor();
+      }
       vibrateIfEnabled();
     };
 
@@ -6108,10 +6265,17 @@
         : sheets;
 
       const pillPool = q ? sheets : inGroup;
-      pills.innerHTML = [
-        `<button class="pill-tab${mobCsCat === "all" ? " act" : ""}" onclick="setMobCsCat('all')">${pl ? "Wszystkie" : "All"} (${pillPool.length})</button>`,
-        ...pillPool.map(s => `<button class="pill-tab${mobCsCat === s.id ? " act" : ""}" onclick="setMobCsCat('${s.id}')">${escM(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</button>`)
-      ].join("");
+      if (pillPool.length > 10) {
+        pills.innerHTML = `<select class="inp" style="margin:0;width:100%" onchange="setMobCsCat(this.value)">
+          <option value="all" ${mobCsCat === "all" ? "selected" : ""}>${pl ? "Wszystkie tematy w grupie" : "All topics in group"} (${pillPool.length})</option>
+          ${pillPool.map(s => `<option value="${escM(s.id)}" ${mobCsCat === s.id ? "selected" : ""}>${escM(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</option>`).join("")}
+        </select>`;
+      } else {
+        pills.innerHTML = [
+          `<button class="pill-tab${mobCsCat === "all" ? " act" : ""}" onclick="setMobCsCat('all')">${pl ? "Wszystkie" : "All"} (${pillPool.length})</button>`,
+          ...pillPool.map(s => `<button class="pill-tab${mobCsCat === s.id ? " act" : ""}" onclick="setMobCsCat('${s.id}')">${escM(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</button>`)
+        ].join("");
+      }
 
       const searchBase = q ? sheets : inGroup;
       const filtered = searchBase
@@ -6173,14 +6337,14 @@
       document.querySelectorAll(".pane").forEach(p => p.classList.remove("act"));
       const target = document.getElementById("p-" + cleanName);
       if (target) target.classList.add("act");
+      try { window.scrollTo(0, 0); } catch (_) {}
       document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
       if (btn && btn.classList) btn.classList.add("act");
       else if (["live", "spools", "search", "ai"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
       else document.getElementById("nav-more")?.classList.add("act");
 
-      // Show floating AI Scanner FAB on Dashboard & Spools tabs only
       const fab = document.getElementById("mob-scan-fab");
-      if (fab) fab.classList.toggle("hidden", !(cleanName === "live" || cleanName === "spools"));
+      if (fab) fab.classList.add("hidden");
 
       // Lazy Tab Rendering: flush ONLY dirty tab on switch for locked 120 FPS!
       if (cleanName === "guides") {
@@ -6497,7 +6661,7 @@
       const localItem = { id: tempId, status: "queued", ...itemPayload };
       store.queue.unshift(localItem);
       persist();
-      queueOrPushOp({ kind: "queue_add", _temp_queue_id: tempId }, "POST", "/api/queue", { ...itemPayload })
+      queueOrPushOp({ kind: "queue_add", _temp_queue_id: tempId, queue_data: { ...itemPayload } }, "POST", "/api/queue", { ...itemPayload })
         .then(r => {
           if (r && r.ok && r.body) {
             try {
@@ -6512,6 +6676,39 @@
         });
       document.getElementById("cnt-queue-sub").textContent = store.queue.length;
       vibrateIfEnabled();
+    }
+
+    async function importUrlFromLibraryMobile() {
+      const inp = document.getElementById("mob-lib-any-url");
+      const url = (inp?.value || "").trim();
+      const pl = isMobPl();
+      if (!url) {
+        alert(pl ? "Wklej link URL do modelu (MakerWorld, Printables, GitHub, .3mf, .stl)." : "Paste a 3D model URL first.");
+        return;
+      }
+      const r = await callPcIfReachable("POST", "/api/models/import-url", { url, open_studio: false }, { force: true });
+      if (r && r.ok) {
+        if (inp) inp.value = "";
+        await refreshLibraryMobile();
+        alert(pl ? "✅ Zaimportowano model z linku do Biblioteki 3D!" : "✅ Model imported to 3D Library!");
+      } else {
+        pushJobToMobileQueue({
+          title: url.split("/").filter(Boolean).pop() || "Imported 3D Link",
+          platform: "web",
+          external_url: url,
+          file_path: "",
+          thumbnail_url: "",
+          estimated_grams: 45,
+          estimated_seconds: 3600,
+          filament_type: "PLA",
+          client_name: "",
+          quoted_price_pln: 0,
+          night_auto_off: false,
+          notes: pl ? "Dodano z linku URL (offline)" : "Added from URL (offline)"
+        });
+        if (inp) inp.value = "";
+        alert(pl ? "📋 PC niedostępny — zapisano link w Kolejce Druku do uruchomienia po połączeniu!" : "📋 PC offline — saved URL to Print Queue!");
+      }
     }
 
     function addMobileQueueItem() {
@@ -6546,16 +6743,137 @@
         const hrs = (Number(q.estimated_seconds || 0) / 3600).toFixed(1);
         return `<div class="ch-card ${done ? 'done' : ''}">
           <div class="row">
-            <strong style="font-size:0.86rem;flex:1">${escM(q.title)}</strong>
+            <strong style="font-size:0.86rem;flex:1;min-width:0;overflow-wrap:anywhere">${escM(q.title)}</strong>
             <span class="badge ${done ? '' : 'info'}">${done ? (pl ? 'Wysłano' : 'Sent') : (pl ? 'W kolejce' : 'Queued')}</span>
           </div>
-          <div class="muted" style="margin-top:4px">${escM(q.filament_type || 'PLA')} • ~${Number(q.estimated_grams || 0).toFixed(0)} g • ~${hrs} h ${q.night_auto_off ? '• Auto-Off' : ''}</div>
+          <div class="muted" style="margin-top:4px">${escM(q.filament_type || 'PLA')} • ~${Number(q.estimated_grams || 0).toFixed(0)} g • ~${hrs} h${q.client_name ? ' • 👤 ' + escM(q.client_name) : ''}${q.night_auto_off ? ' • 🌙 Auto-Off' : ''}</div>
           <div class="chips" style="margin-top:7px">
-            <button class="btn btn-sm btn-p" onclick="launchQueueItemMobile(${idx})">${pl ? "Uruchom w Studio" : "Open in Slicer"}</button>
-            <button class="btn btn-sm btn-d" onclick="deleteQueueItemMobile(${idx})">${pl ? "Usuń" : "Delete"}</button>
+            <button type="button" class="btn btn-sm" ${idx === 0 ? "disabled" : ""} onclick="moveQueueItemMobile(${idx}, 'up')" title="${pl ? 'Wyżej' : 'Move up'}">⬆️</button>
+            <button type="button" class="btn btn-sm" ${idx === list.length - 1 ? "disabled" : ""} onclick="moveQueueItemMobile(${idx}, 'down')" title="${pl ? 'Niżej' : 'Move down'}">⬇️</button>
+            <button type="button" class="btn btn-sm btn-c" onclick="completeQueueItemMobile(${idx})">✅ ${pl ? "Wydrukowano" : "Done"}</button>
+            <button type="button" class="btn btn-sm" onclick="editQueueItemMobile(${idx})">✏️</button>
+            <button type="button" class="btn btn-sm btn-p" onclick="launchQueueItemMobile(${idx})">🚀 ${pl ? "Studio" : "Slicer"}</button>
+            <button type="button" class="btn btn-sm btn-d" onclick="deleteQueueItemMobile(${idx})">🗑️</button>
           </div>
         </div>`;
       }).join("");
+    }
+
+    function moveQueueItemMobile(idx, direction) {
+      const list = store.queue || [];
+      if (idx < 0 || idx >= list.length) return;
+      const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= list.length) return;
+      const q = list[idx];
+      const tmp = list[idx];
+      list[idx] = list[swapIdx];
+      list[swapIdx] = tmp;
+      persist();
+      if (Number(q.id) > 0) {
+        queueOrPushOp(
+          { kind: "queue_move", queue_id: Number(q.id), direction },
+          "POST",
+          `/api/queue/${encodeURIComponent(q.id)}/move`,
+          { direction }
+        );
+      }
+      vibrateIfEnabled();
+      renderMobileQueue();
+    }
+
+    function editQueueItemMobile(idx) {
+      const pl = isMobPl();
+      const q = (store.queue || [])[idx];
+      if (!q) return;
+      const nextTitle = prompt(pl ? "Nazwa zadania w kolejce:" : "Queue job title:", q.title || "");
+      if (nextTitle === null) return;
+      const nextGrams = prompt(pl ? "Szacowana waga (g):" : "Estimated weight (g):", String(q.estimated_grams || 0));
+      if (nextGrams === null) return;
+      const curHrs = (Number(q.estimated_seconds || 0) / 3600).toFixed(1);
+      const nextHrs = prompt(pl ? "Szacowany czas (h):" : "Estimated time (h):", String(curHrs));
+      if (nextHrs === null) return;
+      q.title = nextTitle.trim() || q.title;
+      q.estimated_grams = Math.max(0, parseFloat(nextGrams) || 0);
+      q.estimated_seconds = Math.max(0, Math.round((parseFloat(nextHrs) || 0) * 3600));
+      persist();
+      if (Number(q.id) > 0) {
+        const patchBody = { title: q.title, estimated_grams: q.estimated_grams, estimated_seconds: q.estimated_seconds };
+        queueOrPushOp(
+          { kind: "queue_patch", queue_id: Number(q.id), queue_data: patchBody },
+          "PATCH",
+          `/api/queue/${encodeURIComponent(q.id)}`,
+          patchBody
+        );
+      }
+      renderMobileQueue();
+    }
+
+    async function completeQueueItemMobile(idx) {
+      const pl = isMobPl();
+      const q = (store.queue || [])[idx];
+      if (!q) return;
+      const grams = Math.max(0, Number(q.estimated_grams || 0));
+      if (!confirm(pl ? `Oznaczyć „${q.title}” jako wydrukowane i zapisać w historii (${grams.toFixed(0)} g)?` : `Mark "${q.title}" completed and log to history (${grams.toFixed(0)} g)?`)) return;
+      const qid = Number(q.id);
+      store.queue.splice(idx, 1);
+      const sp = q.spool_id ? (store.spools || []).find(s => Number(s.id) === Number(q.spool_id)) : null;
+      if (sp && grams > 0) {
+        sp.weight_used = Number((Number(sp.weight_used || 0) + grams).toFixed(2));
+        const rem = Math.max(0, Number(sp.label_weight || 1000) - sp.weight_used);
+        sp.remaining_g = Number(rem.toFixed(1));
+        sp.remaining_grams = sp.remaining_g;
+      }
+      if (!Array.isArray(store.prints)) store.prints = [];
+      const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
+      const defKg = Number(store.settings?.default_cost_per_kg || 65);
+      const filCost = Number(((grams / 1000) * (sp?.cost_per_kg || defKg)).toFixed(2));
+      store.prints.unshift({
+        id: _nextMobTempId(),
+        title: q.title,
+        status: "completed",
+        source: "manual",
+        filament_grams: grams,
+        planned_grams: grams,
+        filament_type: q.filament_type || "PLA",
+        cost_pln: filCost,
+        total_cost_pln: filCost,
+        duration_seconds: Number(q.estimated_seconds || 0),
+        grams_deducted: sp ? 1 : 0,
+        completed_at: nowIso
+      });
+      persist();
+      if (qid > 0) {
+        await queueOrPushOp(
+          { kind: "queue_complete", queue_id: qid, complete: true, deduct_grams: grams },
+          "POST",
+          `/api/queue/${encodeURIComponent(qid)}/complete`,
+          { deduct_spool: true, delete_from_queue: true, actual_grams: grams }
+        );
+      } else {
+        store.pending_ops = (store.pending_ops || []).filter(op => !(op && op.kind === "queue_add" && Number(op._temp_queue_id) === qid));
+        await queueOrPushOp(
+          { kind: "print_manual", spool_id: q.spool_id || null, print_data: { title: q.title, spool_id: q.spool_id || null, filament_grams: grams, duration_minutes: Math.round(Number(q.estimated_seconds || 0) / 60), status: "completed", deduct_spool: true } },
+          "POST",
+          "/api/prints/manual",
+          { title: q.title, spool_id: q.spool_id || null, filament_grams: grams, duration_minutes: Math.round(Number(q.estimated_seconds || 0) / 60), status: "completed", deduct_spool: true }
+        );
+      }
+      vibrateIfEnabled();
+      renderMobileQueue();
+      renderSpoolsInventory();
+      renderPrintsHistoryList();
+    }
+
+    async function clearMobileQueueAll() {
+      const pl = isMobPl();
+      if (!(store.queue || []).length) return;
+      if (!confirm(pl ? "Wyczyścić całą kolejkę wydruków?" : "Clear the entire print queue?")) return;
+      store.queue = [];
+      store.pending_ops = (store.pending_ops || []).filter(op => !(op && String(op.kind || "").startsWith("queue_")));
+      persist();
+      await queueOrPushOp({ kind: "queue_clear", mode: "all" }, "POST", "/api/queue/clear", { mode: "all" });
+      vibrateIfEnabled();
+      renderMobileQueue();
     }
 
     async function launchQueueItemMobile(idx) {
@@ -6598,13 +6916,38 @@
     async function browseSdFolderMobile(folder) {
       const box = document.getElementById("mob-sd-full-list");
       if (!box) return;
-      box.innerHTML = `<div class="muted">${isMobPl() ? "Łączenie z kartą microSD" : "Connecting to microSD"} (/${escM(folder)})…</div>`;
-      const r = await callPcIfReachable("GET", `/api/sdcard/files?folder=${encodeURIComponent(folder)}`, null, { force: true });
-      if (!r.ok) {
-        box.innerHTML = `<div class="muted">${isMobPl() ? "Odczyt FTPS z karty SD wymaga domowego Wi-Fi lub Tailscale." : "SD Card FTPS requires home Wi-Fi or Tailscale."}</div>`;
+      const pl = isMobPl();
+      box.innerHTML = `<div class="muted">⏳ ${pl ? "Łączenie z kartą microSD" : "Connecting to microSD"} (/${escM(folder)})…</div>`;
+      let r = null;
+      try {
+        r = await Promise.race([
+          callPcIfReachable("GET", `/api/sdcard/files?folder=${encodeURIComponent(folder)}`, null, { force: true }),
+          new Promise(resolve => setTimeout(() => resolve({ ok: false, timeout: true }), 6000))
+        ]);
+      } catch (err) {
+        r = { ok: false, error: String(err) };
+      }
+      if (!r || !r.ok) {
+        let detail = "";
+        try {
+          if (r && r.body) {
+            const jb = JSON.parse(r.body);
+            detail = String(jb.detail || jb.error || "").trim();
+          }
+        } catch (_) {}
+        const msg = r && r.timeout
+          ? (pl ? "Przekroczono czas połączenia FTPS z drukarką (drukarka wyłączona lub poza siecią LAN)." : "Printer FTPS connection timed out (printer offline or outside LAN).")
+          : (detail || (pl ? "Odczyt FTPS z karty microSD wymaga włączonego PC i drukarki w sieci Wi-Fi LAN lub Tailscale." : "microSD FTPS browsing requires PC & printer online via Wi-Fi LAN or Tailscale."));
+        box.innerHTML = `<div class="empty-mob-box" style="text-align:left">
+          <div style="font-weight:700;font-size:0.8rem;color:#fde68a;margin-bottom:4px">⚠️ ${pl ? "Karta microSD niedostępna" : "microSD Card Offline"}</div>
+          <div class="muted" style="margin-bottom:8px">${escM(msg)}</div>
+          <button type="button" class="btn btn-sm btn-c" onclick='browseSdFolderMobile(${jsArgM(folder)})'>🔄 ${pl ? "Ponów próbę" : "Retry"}</button>
+        </div>`;
         return;
       }
-      lastSdFilesCache = (JSON.parse(r.body || "{}").files) || [];
+      let filesArr = [];
+      try { filesArr = (JSON.parse(r.body || "{}").files) || []; } catch (_) {}
+      lastSdFilesCache = filesArr;
       box.innerHTML = lastSdFilesCache.length
         ? lastSdFilesCache.map((f, idx) => `
           <div class="spool">
@@ -6612,10 +6955,10 @@
               <strong style="font-size:0.82rem;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(f.name)}</strong>
               <div class="muted">${escM(f.size_mb)} MB • /${escM(folder)}</div>
             </div>
-            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">${isMobPl() ? "Pobrane" : "Save"}</button>
+            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">${pl ? "Pobrane" : "Save"}</button>
             <button class="btn btn-sm btn-c" onclick="downloadSdFileIdx(${idx}, true)">Drive</button>
           </div>`).join("")
-        : `<div class="muted">0 files in /${escM(folder)}.</div>`;
+        : `<div class="empty-mob-box"><div class="muted">${pl ? "Brak plików w katalogu" : "0 files in"} /${escM(folder)}.</div></div>`;
     }
 
     function toggleMobBasket(id) {
@@ -7556,6 +7899,62 @@
         pl ? "↩️ Przywrócono do magazynu" : "↩️ Restored to inventory",
         `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim()
       );
+    }
+
+    async function mobDeleteArchivedSpool(spoolId, skipConfirm = false) {
+      const pl = isMobPl();
+      const idNum = Number(spoolId);
+      const arch = Array.isArray(store.archived_spools) ? store.archived_spools : [];
+      const idx = arch.findIndex(s => Number(s.id) === idNum);
+      if (idx < 0) return;
+      const sp = arch[idx];
+      if (!skipConfirm) {
+        const lbl = `#${idNum} ${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim();
+        if (!confirm(pl ? `Trwale usunąć szpulę ${lbl} z archiwum?\nTej operacji nie można cofnąć.` : `Permanently delete spool ${lbl} from archive?\nThis action cannot be undone.`)) {
+          return;
+        }
+      }
+      const deletedCloudId = sp?.cloud_spool_id ? Number(sp.cloud_spool_id) : null;
+      if (deletedCloudId) {
+        if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
+        if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
+      }
+      arch.splice(idx, 1);
+      persist();
+      if (!skipConfirm) vibrateIfEnabled();
+      renderSpoolsInventory();
+      renderMobMyShopping();
+      if (idNum > 0) {
+        await queueOrPushOp(
+          { kind: "spool_delete", spool_id: idNum, permanent: true, cloud_spool_id: deletedCloudId },
+          "DELETE",
+          `/api/spools/${encodeURIComponent(idNum)}?permanent=true`,
+          null
+        );
+      }
+      if (!skipConfirm) {
+        showMobToast(pl ? `🗑️ Trwale usunięto szpulę #${idNum} z archiwum.` : `🗑️ Permanently deleted spool #${idNum} from archive.`);
+      }
+    }
+
+    async function mobClearAllArchivedSpools() {
+      const pl = isMobPl();
+      const q = (document.getElementById("spool-search-inp")?.value || "").trim().toLowerCase();
+      const arch = Array.isArray(store.archived_spools) ? store.archived_spools : [];
+      const targets = arch.filter(sp => {
+        if (!q) return true;
+        const hay = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} ${sp.color_name || ""} ${sp.notes || ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+      if (!targets.length) return;
+      if (!confirm(pl ? `Trwale usunąć wszystkie widoczne szpule z archiwum (${targets.length} szt.)?\nTej operacji nie można cofnąć.` : `Permanently delete all visible archived spools (${targets.length})?\nThis cannot be undone.`)) {
+        return;
+      }
+      for (const sp of targets) {
+        await mobDeleteArchivedSpool(sp.id, true);
+      }
+      vibrateIfEnabled();
+      showMobToast(pl ? `🧹 Usunięto trwale ${targets.length} szpul z archiwum.` : `🧹 Permanently deleted ${targets.length} archived spool(s).`);
     }
 
     async function mobShopPatch(id, patch) {
@@ -8655,6 +9054,34 @@
       renderAmsSlotsSection();
     }
 
+    async function clearAllMobDryingHistory() {
+      const pl = isMobPl();
+      const sel = document.getElementById("mob-dry-spool-filter");
+      const filterSid = sel && sel.value ? Number(sel.value) : null;
+      const msg = filterSid
+        ? (pl ? `Wyczyścić historię suszenia szpuli #${filterSid}?` : `Clear drying history for spool #${filterSid}?`)
+        : (pl ? "Wyczyścić całą historię suszenia wszystkich szpul?" : "Clear entire drying history for all spools?");
+      if (!confirm(msg)) return;
+      if (filterSid) {
+        store.drying_logs = (store.drying_logs || []).filter(x => Number(x.spool_id) !== filterSid);
+        const sp = (store.spools || []).find(s => Number(s.id) === filterSid);
+        if (sp) { sp.last_dried_at = null; sp.last_dried_hours = null; sp.last_dried_temp = null; }
+      } else {
+        store.drying_logs = [];
+        (store.spools || []).forEach(sp => { sp.last_dried_at = null; sp.last_dried_hours = null; sp.last_dried_temp = null; });
+      }
+      persist();
+      await queueOrPushOp(
+        { kind: "drying_clear", spool_id: filterSid },
+        "POST",
+        "/api/drying-logs/clear",
+        filterSid ? { spool_id: filterSid } : {}
+      );
+      vibrateIfEnabled();
+      renderMobDryingHistory();
+      renderSpoolsInventory();
+    }
+
     function renderMobShopWarehouseRows() {
       const box = document.getElementById("mob-shop-warehouse-list");
       if (!box) return;
@@ -8728,7 +9155,7 @@
       const prevCatDet = card.querySelector("details.mob-shop-cat-det");
       const items = Array.isArray(store.shopping_items) ? store.shopping_items : [];
       const open = items.filter(x => !x.bought);
-      const keepCatOpen = prevCatDet ? prevCatDet.open : (open.length === 0);
+      const keepCatOpen = prevCatDet ? prevCatDet.open : false;
       const prevBulkDet = card.querySelector("details.mob-shop-bulk");
       const keepBulkOpen = prevBulkDet ? prevBulkDet.open : false;
       const keepBulk = {
@@ -9060,7 +9487,11 @@
           box.innerHTML = `<div class="empty-mob-box"><strong>${pl ? "Archiwum jest puste" : "Archive is empty"}</strong><div class="muted" style="margin-top:4px">${pl ? "Zarchiwizowane (zużyte) szpule pojawią się tutaj po synchronizacji z PC lub archiwizacji." : "Archived (finished) spools will appear here after syncing with PC or archiving a spool."}</div></div>`;
           return;
         }
-        box.innerHTML = filteredArch.map(sp => {
+        const clearArchBar = `<div class="row" style="margin-bottom:8px;padding:6px 10px;border-radius:10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25)">
+          <span class="muted" style="font-size:0.75rem">${pl ? `Zarchiwizowane szpule: ${filteredArch.length}` : `Archived spools: ${filteredArch.length}`}</span>
+          <button type="button" class="btn btn-sm" style="border-color:rgba(239,68,68,0.45);color:#fca5a5" onclick="mobClearAllArchivedSpools()">🧹 ${pl ? "Wyczyść archiwum" : "Clear Archive"}</button>
+        </div>`;
+        box.innerHTML = clearArchBar + filteredArch.map(sp => {
           const idNum = Number(sp.id) || 0;
           const lw = Math.max(1, Number(sp.label_weight || 1000));
           const rem = Math.max(0, lw - Number(sp.weight_used || 0));
@@ -9079,6 +9510,7 @@
                 <button class="btn btn-sm btn-p" onclick="mobRestoreSpool(${idNum})">↩️ ${pl ? "Przywróć" : "Restore"}</button>
                 <button class="btn btn-sm" onclick="openSpoolSheet(${idNum}, 'usage')">📊 ${pl ? "Historia" : "History"}</button>
                 <button class="btn btn-sm" onclick="mobShopAddFromSpool(${idNum})">🛒 ${pl ? "Kup ponownie" : "Reorder"}</button>
+                <button class="btn btn-sm" style="border-color:rgba(239,68,68,0.45);color:#fca5a5" onclick="mobDeleteArchivedSpool(${idNum})">🗑️ ${pl ? "Usuń trwale" : "Delete"}</button>
               </div>
             </div>
           </div>`;
@@ -9403,8 +9835,8 @@
       if (kEl) kEl.value = sp && sp.pa_k != null ? sp.pa_k : "";
       if (nEl) nEl.value = sp && (sp.nozzle_temp ?? sp.nozzle_temp_opt) != null ? (sp.nozzle_temp ?? sp.nozzle_temp_opt) : "";
       if (bEl) bEl.value = sp && (sp.bed_temp ?? sp.bed_temp_opt) != null ? (sp.bed_temp ?? sp.bed_temp_opt) : "";
-      const calDet = document.getElementById("se-cal-details");
-      if (calDet) calDet.open = Boolean(sp && (sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null));
+      const calDet = document.getElementById("se-adv-details");
+      if (calDet) calDet.open = Boolean(sp && (sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null || sp.ean_barcode || sp.notes));
       const eanEl = document.getElementById("se-ean");
       if (eanEl) eanEl.value = sp ? (sp.ean_barcode || "") : "";
       document.getElementById("se-notes").value = sp ? (sp.notes || "") : "";
@@ -10819,16 +11251,46 @@
       const lowCnt = actSpools.filter(s => Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0)) < lowThr).length;
       const wetCnt = actSpools.filter(s => evalDrying(s).due).length;
 
-      // Repeated models & most expensive in period
+      // Repeated models, fastest throughput, most economical, 7x4 heatmap, 30d MoM & monthly trend
+      const nowMs = Date.now();
+      const ms30 = nowMs - 30 * DAY_MS;
+      const ms60 = nowMs - 60 * DAY_MS;
+      let cur30G = 0, prev30G = 0, cur30N = 0, prev30N = 0, cur30C = 0, prev30C = 0, cur30H = 0, prev30H = 0;
+      const hm7x4 = Array.from({ length: 7 }, () => [0, 0, 0, 0]);
+      const monthMap = {};
       let mostExp = null;
+      let fastestRec = null;
+      let econRec = null;
       const titleMap = {};
       const matRel = {};
       (store.prints || []).forEach(p => {
         if (!p || p.status === "printing" || p.status === "finalizing") return;
-        const ts = mobParseTs(p.completed_at || p.started_at);
-        if (mobStatsPeriod > 0 && (!Number.isFinite(ts) || ts < sinceMs)) return;
+        const ts = mobParseTs(p.completed_at || p.started_at || p.created_at);
+        const gVal = Number(p.filament_grams || 0);
+        const durS = Number(p.duration_seconds || 0);
         const tc = Number(p.total_cost_pln ?? (Number(p.cost_pln || 0) + Number(p.energy_cost_pln || 0)));
+        if (Number.isFinite(ts)) {
+          if (ts >= ms30) { cur30G += gVal; cur30N++; cur30C += tc; cur30H += durS / 3600; }
+          else if (ts >= ms60) { prev30G += gVal; prev30N++; prev30C += tc; prev30H += durS / 3600; }
+          const dtM = new Date(ts);
+          const ym = `${dtM.getFullYear()}-${String(dtM.getMonth() + 1).padStart(2, "0")}`;
+          const me = monthMap[ym] || (monthMap[ym] = { month: ym, grams: 0, cost: 0, count: 0 });
+          me.grams += gVal; me.cost += tc; me.count++;
+        }
+        if (mobStatsPeriod > 0 && (!Number.isFinite(ts) || ts < sinceMs)) return;
+        if (Number.isFinite(ts)) {
+          const loc = new Date(ts);
+          hm7x4[(loc.getDay() + 6) % 7][Math.min(3, Math.floor(loc.getHours() / 6))]++;
+        }
         if (!mostExp || tc > mostExp.cost) mostExp = { title: p.title || "", cost: tc };
+        if (p.status === "completed" && durS >= 600 && gVal >= 5) {
+          const gph = gVal / (durS / 3600);
+          if (!fastestRec || gph > fastestRec.gph) fastestRec = { title: p.title || "", gph };
+        }
+        if (p.status === "completed" && gVal >= 10 && tc > 0) {
+          const cpg = tc / gVal;
+          if (!econRec || cpg < econRec.cpg) econRec = { title: p.title || "", cpg };
+        }
         const tNorm = String(p.title || "").replace(/\s+/g, " ").trim();
         if (tNorm) {
           const tk = tNorm.toLowerCase();
@@ -10856,12 +11318,62 @@
       });
       const topRep = Object.values(titleMap).filter(x => x.count >= 2).sort((a, b) => b.count - a.count).slice(0, 3);
 
+      // Brand leaderboard & Inventory valuation on phone
+      const defCostKg = Number(store.settings?.default_cost_per_kg || 65);
+      const allSpoolsM = [...(store.spools || []), ...(store.archived_spools || [])];
+      const brandMapM = {};
+      let purchasedValM = 0, consumedValM = 0, cheapestSpM = null, priciestSpM = null;
+      allSpoolsM.forEach(sp => {
+        if (!sp) return;
+        const bnm = String(sp.brand || "Generic").trim() || "Generic";
+        const bk = bnm.toLowerCase();
+        const uc = Number(sp.effective_cost_per_kg || sp.cost_per_kg || defCostKg);
+        const remG = sp.archived ? 0 : Math.max(0, Number(sp.remaining_g ?? (Number(sp.label_weight || 1000) - Number(sp.weight_used || 0))));
+        const usedG = Math.max(0, Number(sp.weight_used || 0));
+        purchasedValM += (Number(sp.label_weight || 1000) / 1000) * uc;
+        consumedValM += (usedG / 1000) * uc;
+        const be = brandMapM[bk] || (brandMapM[bk] = { brand: bnm, active: 0, total: 0, usedG: 0, remG: 0, val: 0, cSum: 0 });
+        be.total++;
+        be.usedG += usedG;
+        be.cSum += uc;
+        if (!sp.archived) {
+          be.active++;
+          be.remG += remG;
+          be.val += (remG / 1000) * uc;
+          const lbl = `${bnm} ${formatMobSpoolFilamentLabel(sp)}`.trim();
+          if (!cheapestSpM || uc < cheapestSpM.uc) cheapestSpM = { lbl, uc };
+          if (!priciestSpM || uc > priciestSpM.uc) priciestSpM = { lbl, uc };
+        }
+      });
+      const brandListM = Object.values(brandMapM).sort((a, b) => (b.usedG - a.usedG) || (b.remG - a.remG)).slice(0, 6);
+      const reusableEmptyM = (store.archived_spools || []).filter(s => s && !s.is_refill).length + Math.max(0, parseInt(store.settings?.extra_reusable_spools || "0", 10) || 0);
+
+      const avgGph = st.hours > 0.05 ? (st.grams / st.hours) : 0;
+      const spanDaysM = mobStatsPeriod > 0 ? mobStatsPeriod : Math.max(1, st.active_days || 1);
+      const dutyPct = st.hours > 0 ? Math.min(100, (st.hours / Math.max(24, spanDaysM * 24)) * 100) : 0;
+      const dayRate = Number(store.settings?.energy_cost_per_kwh || 1.15);
+      const nightRate = Number(store.settings?.energy_night_rate_kwh || store.settings?.night_energy_cost_per_kwh || 0.72);
+      const hours6 = [0, 1, 2, 3].map(q => st.by_hour.slice(q * 6, q * 6 + 6).reduce((a, b) => a + b, 0));
+      const hbTot = Math.max(1, hours6.reduce((a, b) => a + b, 0));
+      const nightSavingsEst = Math.max(0, st.energy_kwh * (1 - hours6[0] / hbTot) * Math.max(0, dayRate - nightRate));
+      const finTot = Math.max(1, st.completed + st.failed + st.cancelled);
+      const okPctM = (st.completed / finTot) * 100;
+      const canPctM = (st.cancelled / finTot) * 100;
+      const failPctM = (st.failed / finTot) * 100;
+      const deltaBadge = (cV, pV) => {
+        if (!(pV > 0.01)) return "";
+        const d = ((cV - pV) / pV) * 100;
+        return ` <span style="font-weight:700;color:${d >= 0 ? '#38bdf8' : '#4ade80'}">${d >= 0 ? '▲' : '▼'}${Math.abs(d).toFixed(0)}%</span>`;
+      };
+      const mon6 = Object.values(monthMap).sort((a, b) => a.month.localeCompare(b.month)).slice(-6);
+      const mxMonG = Math.max(10, ...mon6.map(m => m.grams));
+      const mxHm = Math.max(1, ...hm7x4.flat());
+
       const bars = (arr, labels, color) => {
         const mx = Math.max(1, ...arr);
         return `<div style="display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:6px">${arr.map((v, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><div title="${v}" style="width:100%;height:${Math.max(2, (v / mx) * 56)}px;background:${color};border-radius:3px;opacity:${v ? 1 : 0.25}"></div><span style="font-size:0.58rem;color:var(--muted)">${labels[i]}</span></div>`).join("")}</div>`;
       };
       const wd = pl ? ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-      const hours6 = [0, 1, 2, 3].map(q => st.by_hour.slice(q * 6, q * 6 + 6).reduce((a, b) => a + b, 0));
       const topCols = st.by_color.slice(0, 8);
       const maxCol = Math.max(1, ...topCols.map(c => c.grams));
       const trend = st.trend_pct === null ? "" : ` <span style="color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"} ${Math.abs(st.trend_pct)}%</span>`;
@@ -10874,38 +11386,78 @@
             ${kpi(pl ? "Filament" : "Filament", `${kg(st.grams)}${trend}`)}
             ${kpi(pl ? "Łączny koszt" : "Total cost", money(totalCostAll), "#7dd3fc")}
             ${kpi(pl ? "Koszt / wydruk" : "Cost / print", money2(costPerPrint))}
-            ${kpi(pl ? "Koszt / godz. i / g" : "Cost / h & / g", `${money2(costPerHour)}/h • ${costPerGram.toFixed(2)}/g`)}
-            ${kpi(pl ? "Prąd" : "Energy", `${money(st.energy_cost)} • ${f1(st.energy_kwh)} kWh`)}
-            ${kpi(pl ? "Czas druku" : "Print time", `${f1(st.hours)} h`)}
-            ${kpi(pl ? "Średnio / wydruk" : "Avg / print", `${Math.round(st.avg_grams)} g • ${hm(st.avg_minutes)}`)}
+            ${kpi(pl ? "Koszt / h i / g" : "Cost / h & / g", `${money2(costPerHour)}/h • ${costPerGram.toFixed(2)} ${cur}/g`)}
+            ${kpi(pl ? "Przepływ (g/h)" : "Throughput", `${f1(avgGph)} g/h`, "#38bdf8")}
+            ${kpi(pl ? "Czas i obciążenie" : "Time & Duty", `${f1(st.hours)} h (${f1(dutyPct)}%)`)}
+            ${kpi(pl ? "Prąd + Taryfa G12" : "Energy + Night", `${money(st.energy_cost)} (~−${money2(nightSavingsEst)} 🌙)`)}
+            ${kpi(pl ? "Wartość zapasu" : "Stock value", money(st.stock_value), "#4ade80")}
             ${kpi(pl ? "Odpad (płukanie)" : "Waste (purge)", `${kg(st.waste_g)} • ${f1(st.waste_pct)}%`, "#fbbf24")}
-            ${kpi(pl ? "Na nieudanych" : "On failed prints", kg(st.failed_g), "#f87171")}
-            ${kpi(pl ? "Suszenie (sesje)" : "Drying sessions", `${dryLogs.length}× (${dryHoursTot.toFixed(1)} h)`)}
+            ${kpi(pl ? "Suszenie" : "Drying", `${dryLogs.length}× (${dryHoursTot.toFixed(1)} h)`)}
           </div>
-          <div class="muted" style="margin-top:6px">${pl ? "Statusy" : "Statuses"}: ✅ ${st.completed} • ❌ ${st.failed} • ⏹ ${st.cancelled} • ${pl ? "dni z drukiem" : "active days"}: ${st.active_days} • ${pl ? "tempo" : "pace"}: ~${kg(st.per_week_g)}/${pl ? "tydz." : "week"}</div>
+          <div style="margin-top:9px">
+            <div class="row" style="font-size:0.7rem;margin-bottom:4px">
+              <span style="color:#4ade80">✅ ${st.completed} (${okPctM.toFixed(0)}%)</span>
+              <span style="color:#fbbf24">⏹ ${st.cancelled} (${canPctM.toFixed(0)}%)</span>
+              <span style="color:#f87171">❌ ${st.failed} (${failPctM.toFixed(0)}% • ${kg(st.failed_g)})</span>
+            </div>
+            <div style="display:flex;height:8px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.08)">
+              <div style="width:${okPctM}%;background:#22c55e"></div>
+              <div style="width:${canPctM}%;background:#f59e0b"></div>
+              <div style="width:${failPctM}%;background:#ef4444"></div>
+            </div>
+          </div>
+          <div class="muted" style="margin-top:7px">${pl ? "Dni z drukiem" : "Active days"}: <strong>${st.active_days}</strong> • ${pl ? "tempo" : "pace"}: ~<strong>${kg(st.per_week_g)}/${pl ? "tydz." : "wk"}</strong> • ${pl ? "śr." : "avg"}: ${Math.round(st.avg_grams)} g (${hm(st.avg_minutes)})</div>
+        </div>
+        <div class="card" style="border-color:rgba(56,189,248,0.3)">
+          <strong style="font-size:0.82rem">📈 ${pl ? "Porównanie 30 dni vs poprz. 30 dni (MoM)" : "30d vs Prev 30d Comparison (MoM)"}</strong>
+          <div class="grid2" style="margin-top:6px;font-size:0.74rem;gap:6px">
+            <div class="kpi"><div class="muted">Filament 30d</div><div style="font-weight:700;margin-top:2px">${kg(cur30G)}${deltaBadge(cur30G, prev30G)}</div><div class="muted" style="font-size:0.66rem">${pl ? "poprz." : "prev."} ${kg(prev30G)}</div></div>
+            <div class="kpi"><div class="muted">${pl ? "Wydruki 30d" : "30d Prints"}</div><div style="font-weight:700;margin-top:2px">${cur30N}×${deltaBadge(cur30N, prev30N)}</div><div class="muted" style="font-size:0.66rem">${pl ? "poprz." : "prev."} ${prev30N}×</div></div>
+            <div class="kpi"><div class="muted">${pl ? "Czas 30d" : "30d Time"}</div><div style="font-weight:700;margin-top:2px">${f1(cur30H)} h${deltaBadge(cur30H, prev30H)}</div><div class="muted" style="font-size:0.66rem">${pl ? "poprz." : "prev."} ${f1(prev30H)} h</div></div>
+            <div class="kpi"><div class="muted">${pl ? "Koszt 30d" : "30d Cost"}</div><div style="font-weight:700;margin-top:2px">${money(cur30C)}${deltaBadge(cur30C, prev30C)}</div><div class="muted" style="font-size:0.66rem">${pl ? "poprz." : "prev."} ${money(prev30C)}</div></div>
+          </div>
+          ${mon6.length ? `<div style="margin-top:9px">
+            <div class="muted" style="font-size:0.7rem;margin-bottom:4px">📊 ${pl ? "Trend miesięczny (ostatnie 6 mies.)" : "Monthly Trend (last 6 months)"}</div>
+            <div style="display:flex;align-items:flex-end;gap:5px;height:68px;padding-top:10px">
+              ${mon6.map(m => `<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px"><span style="font-size:0.58rem;color:var(--muted)">${kg(m.grams)}</span><div style="width:100%;height:${Math.max(3, Math.round((m.grams / mxMonG) * 44))}px;background:#00ae42;border-radius:3px 3px 0 0"></div><span style="font-size:0.6rem;color:var(--muted)">${escM(m.month.slice(2))}</span></div>`).join("")}
+            </div>
+          </div>` : ""}
         </div>
         <div class="card">
-          <strong style="font-size:0.82rem">🎨 ${pl ? "Najczęściej używane kolory / szpule" : "Most used colours / spools"}</strong>
+          <strong style="font-size:0.82rem">🎨 ${pl ? "Kolory, materiały i producenci" : "Colours, Materials & Brands"}</strong>
           ${topCols.map(c => { const ch = safeHex(c.hex); return `<div style="margin-top:6px"><div class="row" style="font-size:0.74rem;gap:6px"><span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="cc-dot" style="background:${ch};display:inline-block;vertical-align:middle"></span> ${escM(c.name)}</span><strong>${kg(c.grams)}</strong></div><div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:3px"><div style="height:100%;width:${(c.grams / maxCol * 100).toFixed(1)}%;background:${ch};border-radius:3px;border:1px solid rgba(255,255,255,.25)"></div></div></div>`; }).join("")}
           <div class="muted" style="margin-top:8px">${pl ? "Materiały (skuteczność)" : "Materials (success)"}: ${st.by_material.map(m => { const mr = matRel[m.material]; const pct = mr && mr.tot ? Math.round((mr.ok / mr.tot) * 100) : 100; return `${escM(m.material)} ${kg(m.grams)} (${pct}%)`; }).join(" • ")}</div>
+          ${brandListM.length ? `<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--border)">
+            <strong style="font-size:0.75rem">🏷️ ${pl ? "Ranking marek filamentu:" : "Brand Leaderboard:"}</strong>
+            ${brandListM.map(b => `<div class="row" style="font-size:0.72rem;margin-top:4px"><span><strong>${escM(b.brand)}</strong> (${b.active}/${b.total} • ~${Math.round(b.cSum / Math.max(1, b.total))} ${cur}/kg)</span><span>${kg(b.usedG)} • <strong style="color:#4ade80">${kg(b.remG)}</strong></span></div>`).join("")}
+          </div>` : ""}
         </div>
         <div class="card">
-          <strong style="font-size:0.82rem">📅 ${pl ? "Kiedy drukujesz" : "When you print"}</strong>
+          <strong style="font-size:0.82rem">🗓️ ${pl ? "Mapa 7×4 i rytm drukowania" : "7×4 Heatmap & Printing Rhythm"}</strong>
+          <div style="display:grid;grid-template-columns:28px repeat(4,1fr);gap:3px;margin-top:7px;font-size:0.65rem;align-items:center">
+            <div></div><div style="text-align:center" class="muted">0–6</div><div style="text-align:center" class="muted">6–12</div><div style="text-align:center" class="muted">12–18</div><div style="text-align:center" class="muted">18–24</div>
+            ${wd.map((dL, dI) => `<div style="font-weight:700;color:var(--muted)">${dL}</div>${[0, 1, 2, 3].map(bI => { const c = hm7x4[dI][bI]; const al = c > 0 ? (0.18 + 0.72 * (c / mxHm)).toFixed(2) : "0.05"; return `<div style="text-align:center;padding:4px 0;border-radius:5px;background:rgba(0,174,66,${al});color:${c > 0 ? '#fff' : 'var(--muted)'};font-weight:${c > 0 ? '700' : '400'}">${c > 0 ? c + '×' : '·'}</div>`; }).join("")}`).join("")}
+          </div>
           ${bars(st.by_weekday, wd, "#38bdf8")}
-          ${bars(hours6, ["0–6", "6–12", "12–18", "18–24"], "#a78bfa")}
-          <div class="muted" style="margin-top:6px">🔥 ${pl ? "Seria dni z drukiem" : "Printing streak"}: ${st.streak_now} • ${pl ? "rekord" : "best"}: ${st.streak_best}</div>
+          ${bars(hours6, ["0–6", "6–12", "12–18", "18–24"], "#f59e0b")}
+          <div class="muted" style="margin-top:6px">🔥 ${pl ? "Seria dni z drukiem" : "Printing streak"}: <strong>${st.streak_now}</strong> • ${pl ? "rekord" : "best"}: <strong>${st.streak_best}</strong></div>
         </div>
         <div class="card">
-          <strong style="font-size:0.82rem">🏆 ${pl ? "Rekordy w okresie" : "Records in the period"}</strong>
+          <strong style="font-size:0.82rem">🏆 ${pl ? "Rekordy warsztatu" : "Workshop Records"}</strong>
           ${st.longest ? `<div class="muted" style="margin-top:4px">⏱ ${pl ? "Najdłuższy" : "Longest"}: <strong>${escM(st.longest.title || "")}</strong> — ${hm(st.longest.duration_seconds / 60)}</div>` : ""}
           ${st.heaviest ? `<div class="muted">⚖️ ${pl ? "Najcięższy" : "Heaviest"}: <strong>${escM(st.heaviest.title || "")}</strong> — ${Math.round(st.heaviest.grams)} g</div>` : ""}
           ${mostExp && mostExp.cost > 0 ? `<div class="muted">💰 ${pl ? "Najdroższy" : "Most expensive"}: <strong>${escM(mostExp.title)}</strong> — ${money2(mostExp.cost)}</div>` : ""}
+          ${fastestRec ? `<div class="muted">⚡ ${pl ? "Najszybszy przepływ" : "Fastest throughput"}: <strong>${escM(fastestRec.title)}</strong> — ${f1(fastestRec.gph)} g/h</div>` : ""}
+          ${econRec ? `<div class="muted">🪙 ${pl ? "Najbardziej ekonomiczny" : "Most economical"}: <strong>${escM(econRec.title)}</strong> — ${econRec.cpg.toFixed(3)} ${cur}/g</div>` : ""}
           ${topRep.length ? `<div class="muted">🔁 ${pl ? "Najczęściej drukowane" : "Most repeated"}: ${topRep.map(r => `<strong>${escM(r.title)}</strong> (${r.count}×)`).join(", ")}</div>` : ""}
         </div>
         <div class="card">
-          <strong style="font-size:0.82rem">🧵 ${pl ? "Magazyn i zdrowie szpul" : "Inventory & Spool Health"}</strong>
-          <div class="muted" style="margin-top:4px">${st.spools_active} ${pl ? "szpul" : "spools"} • ${kg(st.stock_g)} ${pl ? "filamentu" : "of filament"} • ${pl ? "wartość" : "worth"} ~${money(st.stock_value)} • ♻️ refill: ${st.refill_spools}</div>
-          <div class="muted" style="margin-top:2px">${lowCnt > 0 ? `<span style="color:#fde68a">📉 ${lowCnt} ${pl ? "niski stan" : "low"}</span> • ` : ""}${wetCnt > 0 ? `<span style="color:#fca5a5">💧 ${wetCnt} ${pl ? "do suszenia" : "need drying"}</span> • ` : ""}${st.per_week_g > 0 ? `${pl ? "zapas na" : "runway"} ~<strong>${Math.round(st.stock_g / st.per_week_g)} ${pl ? "tyg." : "wks"}</strong>` : ""}</div>
+          <strong style="font-size:0.82rem">🧵 ${pl ? "Wycena magazynu i zdrowie szpul" : "Inventory Valuation & Spool Health"}</strong>
+          <div class="muted" style="margin-top:4px">${st.spools_active} ${pl ? "aktywnych" : "active"} • <strong>${kg(st.stock_g)}</strong> (~<strong>${money(st.stock_value)}</strong>) • ♻️ refill: ${st.refill_spools} • 📦 ${pl ? "wolne puste" : "empty shells"}: <strong>${reusableEmptyM}</strong></div>
+          <div class="muted" style="margin-top:3px">💳 ${pl ? "Zakupiono łącznie" : "Purchased"}: <strong>${money(purchasedValM)}</strong> • 🔥 ${pl ? "Zużyto" : "Consumed"}: <strong>${money(consumedValM)}</strong></div>
+          ${cheapestSpM ? `<div class="muted" style="margin-top:2px">💚 ${pl ? "Najtańsza" : "Cheapest"}: <strong>${escM(cheapestSpM.lbl)}</strong> (${Math.round(cheapestSpM.uc)} ${cur}/kg)</div>` : ""}
+          ${priciestSpM ? `<div class="muted">💎 ${pl ? "Najdroższa" : "Priciest"}: <strong>${escM(priciestSpM.lbl)}</strong> (${Math.round(priciestSpM.uc)} ${cur}/kg)</div>` : ""}
+          <div class="muted" style="margin-top:3px">${lowCnt > 0 ? `<span style="color:#fde68a">📉 ${lowCnt} ${pl ? "niski stan" : "low"}</span> • ` : ""}${wetCnt > 0 ? `<span style="color:#fca5a5">💧 ${wetCnt} ${pl ? "do suszenia" : "need drying"}</span> • ` : ""}${st.per_week_g > 0 ? `${pl ? "zapas na" : "runway"} ~<strong>${Math.round(st.stock_g / st.per_week_g)} ${pl ? "tyg." : "wks"}</strong>` : ""}</div>
         </div>`;
     }
 
@@ -11187,15 +11739,29 @@
             }).join("")}</div>`
           : (p.filament_type ? `<div class="muted" style="font-size:0.69rem;margin-top:2px">🧵 ${escM(p.filament_type)}</div>` : "");
         const needsQuickDeduct = !p.grams_deducted && !isPrintingJob;
-        const qdHtml = needsQuickDeduct ? `
+        const qdHtml = needsQuickDeduct ? (ok ? `
+          <details onclick="event.stopPropagation()" style="margin-top:5px">
+            <summary class="btn btn-sm" style="min-height:26px;padding:2px 8px;font-size:0.69rem;list-style:none;display:inline-flex">⚖️ ${pl ? "Odlicz ze szpuli" : "Deduct g"}</summary>
+            <div class="mob-qdeduct" style="margin-top:4px">
+              <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},25,false)">25%</button>
+              <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},50,false)">50%</button>
+              <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},75,false)">75%</button>
+              <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},100,false)">100%</button>
+              <button type="button" class="btn btn-sm btn-p" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},null,true)">${pl ? "Własne g" : "Custom g"}</button>
+            </div>
+          </details>` : `
           <div class="mob-qdeduct" onclick="event.stopPropagation()">
             <span>⚖️ ${pl ? "Ile wydrukowano?" : "How much printed?"}</span>
             <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},25,false)">25%</button>
             <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},50,false)">50%</button>
             <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},75,false)">75%</button>
-            ${ok ? `<button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},100,false)">100%</button>` : ""}
             <button type="button" class="btn btn-sm btn-p" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},null,true)">${pl ? "Własne g" : "Custom g"}</button>
-          </div>` : "";
+          </div>`) : "";
+        const actRowHtml = `<div class="chips" style="margin-top:6px" onclick="event.stopPropagation()">
+          <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 8px;font-size:0.7rem" onclick="requeuePrintMobile(${idx})">🔁 ${pl ? "Kolejka" : "Queue"}</button>
+          <button type="button" class="btn btn-sm btn-c" style="min-height:28px;padding:3px 8px;font-size:0.7rem" onclick="quoteFromFilteredPrint(${idx})">💰 ${pl ? "Wyceń" : "Quote"}</button>
+          <button type="button" class="btn btn-sm btn-d" style="min-height:28px;padding:3px 8px;font-size:0.7rem;margin-left:auto" onclick="deletePrintMobile(${idx})" title="${pl ? "Usuń wydruk" : "Delete print"}">🗑️</button>
+        </div>`;
         return `<div class="spool" style="cursor:pointer;flex-direction:column;align-items:stretch" onclick="openPrintDetailSheet(${idx})">
           <div style="display:flex;gap:10px;align-items:center">
             ${th ? `<img class="mthumb" style="width:46px;height:46px" loading="lazy" src="${escM(th)}" alt="" onerror="this.onerror=null;this.classList.add('hidden')" />` : `<div class="ring" style="${spoolRingStyle(p.filament_color || '#00ae42')}"></div>`}
@@ -11209,6 +11775,7 @@
             </div>
           </div>
           ${qdHtml}
+          ${actRowHtml}
         </div>`;
       }).join("");
 
@@ -11291,8 +11858,12 @@
         </div>` : ""}
         ${(() => { const cleanNotes = formatMobPrintNotes(p.notes, !!p.settings); return cleanNotes ? `<div class="muted" style="margin-bottom:8px;overflow-wrap:anywhere">${escM(cleanNotes)}</div>` : ""; })()}
         <div class="grid2" style="margin-top:8px">
-          <button class="btn btn-p" onclick="quoteFromFilteredPrint(-1)">${pl ? "Wyceń wydruk" : "Quote Print"}</button>
+          <button class="btn btn-p" onclick="quoteFromFilteredPrint(-1)">💰 ${pl ? "Wyceń wydruk" : "Quote Print"}</button>
           <button class="btn ${p.is_favorite ? 'btn-w' : ''}" onclick="togglePrintFavMobile(-1)">${p.is_favorite ? (pl ? '★ W ulubionych' : '★ Favorited') : (pl ? '☆ Dodaj do ulubionych' : '☆ Add to Favorites')}</button>
+        </div>
+        <div class="grid2" style="margin-top:6px">
+          <button type="button" class="btn btn-c" onclick="requeuePrintMobile(-1)">🔁 ${pl ? "Dodaj do kolejki" : "Add to Queue"}</button>
+          <button type="button" class="btn btn-d" onclick="deletePrintMobile(-1)">🗑️ ${pl ? "Usuń z historii" : "Delete Print"}</button>
         </div>
         ${/^https?:\/\//i.test(rawMw) ? `<button class="btn" style="width:100%;margin-top:6px" onclick='Bridge.openExternalUrl(${jsArgM(rawMw)})'>${pl ? "Otwórz stronę modelu (MakerWorld)" : "Open model page (MakerWorld)"}</button>` : ""}
       `;
@@ -11327,6 +11898,126 @@
       vibrateIfEnabled();
       renderPrintsHistoryList();
       openPrintDetailSheet(p);
+    }
+
+    function toggleMobManualPrintForm() {
+      const card = document.getElementById("mob-manual-print-card");
+      if (!card) return;
+      const pl = isMobPl();
+      const open = card.classList.toggle("hidden") === false;
+      if (open) {
+        const sel = document.getElementById("mob-man-p-spool");
+        if (sel) {
+          sel.innerHTML = `<option value="">${pl ? "— Bez szpuli / Ogólny —" : "— No spool / Generic —"}</option>` +
+            (store.spools || []).map(s => `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))} (${Math.round(Number(s.remaining_g || 0))}g)</option>`).join("");
+        }
+        document.getElementById("mob-man-p-title")?.focus();
+      }
+    }
+
+    async function submitMobManualPrint() {
+      const pl = isMobPl();
+      const title = (document.getElementById("mob-man-p-title")?.value || "").trim();
+      if (!title) { alert(pl ? "Podaj nazwę wydruku." : "Enter print title."); return; }
+      const grams = Math.max(0, parseFloat(document.getElementById("mob-man-p-grams")?.value || "0") || 0);
+      const mins = Math.max(0, parseFloat(document.getElementById("mob-man-p-mins")?.value || "0") || 0);
+      const spoolVal = document.getElementById("mob-man-p-spool")?.value || "";
+      const sid = spoolVal ? Number(spoolVal) : null;
+      const statusVal = document.getElementById("mob-man-p-status")?.value || "completed";
+      const deduct = Boolean(document.getElementById("mob-man-p-deduct")?.checked);
+
+      const sp = sid ? (store.spools || []).find(s => Number(s.id) === sid) : null;
+      if (deduct && sp && grams > 0) {
+        sp.weight_used = Number((Number(sp.weight_used || 0) + grams).toFixed(2));
+        const rem = Math.max(0, Number(sp.label_weight || 1000) - sp.weight_used);
+        sp.remaining_g = Number(rem.toFixed(1));
+        sp.remaining_grams = sp.remaining_g;
+      }
+      const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
+      const defKg = Number(store.settings?.default_cost_per_kg || 65);
+      const filCost = Number(((grams / 1000) * (sp?.cost_per_kg || defKg)).toFixed(2));
+      const tempId = _nextMobTempId();
+      const newP = {
+        id: tempId,
+        title,
+        status: statusVal,
+        source: "manual",
+        filament_grams: grams,
+        planned_grams: grams,
+        filament_type: sp ? `${sp.material || "PLA"} ${sp.subtype || ""}`.trim() : "PLA",
+        filament_color: sp ? (sp.color_hex || sp.hex || "#00AE42") : "#00AE42",
+        cost_pln: filCost,
+        total_cost_pln: filCost,
+        duration_seconds: Math.round(mins * 60),
+        grams_deducted: (deduct && sp && grams > 0) ? 1 : 0,
+        completed_at: nowIso
+      };
+      if (!Array.isArray(store.prints)) store.prints = [];
+      store.prints.unshift(newP);
+      persist();
+      const payload = { title, spool_id: sid, filament_grams: grams, duration_minutes: mins, status: statusVal, deduct_spool: deduct };
+      queueOrPushOp(
+        { kind: "print_manual", spool_id: sid, print_data: payload },
+        "POST",
+        "/api/prints/manual",
+        payload
+      ).then(r => {
+        if (r && r.ok && r.body) {
+          try {
+            const jb = JSON.parse(r.body);
+            if (jb.id > 0) { newP.id = Number(jb.id); persist(); }
+          } catch (_) {}
+        }
+      });
+      document.getElementById("mob-man-p-title").value = "";
+      document.getElementById("mob-manual-print-card")?.classList.add("hidden");
+      vibrateIfEnabled();
+      renderPrintsHistoryList();
+      renderSpoolsInventory();
+    }
+
+    function requeuePrintMobile(filteredIdx) {
+      const pl = isMobPl();
+      const p = (filteredIdx === -1 && _activePrintDetailObj) ? _activePrintDetailObj : lastFilteredPrints[filteredIdx];
+      if (!p) return;
+      pushJobToMobileQueue({
+        title: p.title || "Re-print",
+        platform: p.makerworld_url ? "makerworld" : "history",
+        external_url: p.makerworld_url || "",
+        file_path: "",
+        thumbnail_url: p.thumbnail_url || "",
+        estimated_grams: Math.max(1, Number(p.filament_grams || 25)),
+        estimated_seconds: Math.max(60, Number(p.duration_seconds || 1800)),
+        filament_type: String(p.filament_type || "PLA").split(/\s+/)[0] || "PLA",
+        client_name: "",
+        quoted_price_pln: 0,
+        night_auto_off: false,
+        notes: pl ? "Dodano z Historii Wydruków" : "Added from Print History"
+      });
+      closePrintDetailSheet();
+      alert(pl ? `📋 Dodano „${p.title}” do Kolejki Druku!` : `📋 Added "${p.title}" to Print Queue!`);
+    }
+
+    async function deletePrintMobile(filteredIdx) {
+      const pl = isMobPl();
+      const p = (filteredIdx === -1 && _activePrintDetailObj) ? _activePrintDetailObj : lastFilteredPrints[filteredIdx];
+      if (!p) return;
+      if (!confirm(pl ? `Usunąć wydruk „${p.title}” z historii?` : `Delete print "${p.title}" from history?`)) return;
+      const pid = Number(p.id || 0);
+      const ctid = p.cloud_task_id ? String(p.cloud_task_id) : null;
+      store.prints = (store.prints || []).filter(x => x !== p && !(pid > 0 && Number(x.id) === pid));
+      persist();
+      if (pid > 0 || ctid) {
+        await queueOrPushOp(
+          { kind: "print_del", print_id: pid > 0 ? pid : null, cloud_task_id: ctid, restore_grams: false },
+          pid > 0 ? "DELETE" : null,
+          pid > 0 ? `/api/prints/${encodeURIComponent(pid)}` : null,
+          null
+        );
+      }
+      closePrintDetailSheet();
+      vibrateIfEnabled();
+      renderPrintsHistoryList();
     }
 
     // --- Tab 5: Quote Calculator + Client Orders List & Status Cycle ---
@@ -11964,15 +12655,21 @@
         if (mHrs) mHrs.textContent = Number(store.printer.motogodziny || store.printer.total_motogodziny || 0).toFixed(1) + " h";
         const mList = document.getElementById("mob-maint-list");
         if (mList) {
+          const plM = isMobPl();
           mList.innerHTML = (store.maintenance || []).length
             ? (store.maintenance || []).map(it => {
                 const idNum = Number(it.id) || 0;
-                return `<div class="spool">
-                  <div style="flex:1">
-                    <strong>${escM(it.icon || "🔧")} ${escM(it.name)}</strong>
+                const dispName = translateMobMaintTitle(it.name, plM);
+                return `<div class="spool" style="flex-wrap:wrap;gap:8px">
+                  <div style="flex:1;min-width:140px">
+                    <strong>${escM(it.icon || "🔧")} ${escM(dispName)}</strong>
                     <div class="muted">${Number(it.hours_since || 0).toFixed(1)}h / ${escM(it.interval_hours)}h (${Number(it.pct_worn || 0).toFixed(0)}%)</div>
                   </div>
-                  <button class="btn btn-sm ${it.status === 'due' ? 'btn-p' : ''}" onclick="markMaintMobile(${idNum})">${escM(tM("btn_done"))}</button>
+                  <div style="display:flex;gap:5px;align-items:center">
+                    <button type="button" class="btn btn-sm ${it.status === 'due' ? 'btn-p' : ''}" onclick="markMaintMobile(${idNum})">${escM(tM("btn_done"))}</button>
+                    <button type="button" class="btn btn-sm" onclick="editMaintIntervalMobile(${idNum})" title="${plM ? 'Zmień interwał (h)' : 'Edit interval (h)'}">✏️</button>
+                    <button type="button" class="btn btn-sm btn-d" onclick="deleteMaintMobile(${idNum})" title="${plM ? 'Usuń zadanie' : 'Delete task'}">🗑️</button>
+                  </div>
                 </div>`;
               }).join("")
             : `<div class="muted">${escM(tM("maint_empty"))}</div>`;
@@ -12015,9 +12712,57 @@
       if (aiLogsBox && currentMobTab !== "ai") aiLogsBox.textContent = "—";
 
       const spec = getActivePrinterSpec();
-      setT("btn-mob-tts", store.tts_on ? "🔊 TTS: ON" : "🔇 TTS: OFF");
+      setT("btn-mob-tts", store.tts_on ? (pl ? "🔊 Głos: WŁ." : "🔊 Voice: ON") : (pl ? "🔇 Głos: WYŁ." : "🔇 Voice: OFF"));
       setT("pr-name", getActivePrinterShortName());
       setT("pr-spec-badge", `${spec.model} • ${spec.dimShort}`);
+
+      // Settings tabs, More drawer & 3D Picks full PL/EN localization
+      const setTabMap = pl
+        ? { fleet: "🖨️ Flota", alerts: "🔔 Alerty", rates: "💰 Stawki", backup: "💾 Kopie" }
+        : { fleet: "🖨️ Fleet", alerts: "🔔 Alerts", rates: "💰 Rates", backup: "💾 Backup" };
+      document.querySelectorAll("#mob-settings-tabs [data-mset-tab]").forEach(b => {
+        const k = b.dataset.msetTab;
+        if (setTabMap[k]) b.textContent = setTabMap[k];
+      });
+      setT("btn-cfg-scan-qr", pl ? "📷 Skanuj kod QR z ekranu PC (1-klik parowanie)" : "📷 Scan QR Code on PC Screen (1-Scan Auto-Pair)");
+      setT("hdr-cfg-fleet", pl ? "Flota drukarek 3D (Multi-Vendor)" : "Multi-Vendor 3D Printer Fleet");
+      setT("lbl-cfg-drv", pl ? "Ekosystem / Sterownik" : "Ecosystem / Driver");
+      setT("lbl-cfg-preset", pl ? "Szybki preset modelu" : "Quick Model Preset");
+      setT("btn-cfg-test-conn", pl ? "🔌 Testuj połączenie z drukarką" : "🔌 Test Printer Connection");
+      setT("lbl-cfg-conn-mode", pl ? "📡 Preferowany tryb połączenia" : "📡 Preferred Connection Mode");
+      setT("lbl-cfg-cloud-hdr", pl ? "☁️ Bambu Cloud (bezpośredni sync 4G/5G — bez PC)" : "☁️ Bambu Cloud (Direct 4G/5G Sync — no PC needed)");
+      setT("lbl-cfg-cloud-email", pl ? "E-mail Bambu" : "Bambu Email");
+      setT("lbl-cfg-cloud-pass", pl ? "Hasło" : "Password");
+      setT("lbl-cfg-cloud-region", pl ? "Region" : "Region");
+      setT("btn-cfg-cloud-login", pl ? "☁️ Zaloguj" : "☁️ Log in");
+      setT("lbl-cfg-cloud-adv", pl ? "Zaawansowane: UID / Token (uzupełniane logowaniem lub QR)" : "Advanced: UID / Token (auto-filled by login or PC QR)");
+      setT("more-drawer-title", pl ? "☰ Więcej modułów i narzędzi" : "☰ More Modules & Tools");
+      setT("more-guides-lbl", pl ? "Ściągawki i Kalkulatory" : "Studio Guides");
+      setT("more-gcode-lbl", pl ? "G-code i Profile Studio" : "G-code & Profile Studio");
+      setT("more-qr-lbl", pl ? "Sparuj PC (QR)" : "Pair PC QR");
+      setT("more-ai-scan-lbl", pl ? "Skan etykiety AI" : "AI Label Scan");
+      setT("mpill-foryou", pl ? "Dla Ciebie (250+)" : "For You (250+)");
+      setT("mpill-ch", pl ? "RPG MAX (156)" : "RPG MAX (156)");
+      setT("mpill-ideas", pl ? "Pomysły (260)" : "Blueprints (260)");
+      setT("lbl-mob-taste-hdr", pl ? "Profil Twojego Gustu i Kreator Druku" : "Your Taste Profile & Print Creator");
+      setT("lbl-mob-purpose", pl ? "Cel wydruku" : "Print Goal");
+      setT("lbl-mob-time", pl ? "Budżet czasu" : "Time Budget");
+      setT("rec-only-3mf", pl ? "Tylko .3mf" : ".3mf Only");
+      setT("btn-mob-shuffle-recs", pl ? "🎲 Losuj 150+ świeżych pomysłów" : "🎲 Shuffle Fresh 150+ Ideas");
+      const purpSel = document.getElementById("rec-purpose-sel");
+      if (purpSel) {
+        const purpLbls = pl
+          ? { all: "Wszystkie dopasowane (200+)", car_auto: "Auto i garaż", printer_upgrade: "Mody drukarki i AMS", workshop: "Warsztat i Gridfinity", mechanical: "Mechanika i przekładnie", kit_cards: "Modele do składania", gift: "Pomysły na prezent", sell_roi: "Szybki zarobek (ROI)", fun_flexi: "Gadżety EDC i DUMMY 13" }
+          : { all: "All Tailored Picks (200+)", car_auto: "Car & Garage", printer_upgrade: "Printer & AMS Mods", workshop: "Workshop & Gridfinity", mechanical: "Mechanical & Gears", kit_cards: "Kit Cards & Scale Models", gift: "Gift Ideas", sell_roi: "High-ROI Sellers", fun_flexi: "EDC Fidgets & DUMMY 13" };
+        Array.from(purpSel.options).forEach(o => { if (purpLbls[o.value]) o.textContent = purpLbls[o.value]; });
+      }
+      const timeSel = document.getElementById("rec-time-sel");
+      if (timeSel) {
+        const timeLbls = pl
+          ? { auto: "Auto (wg pory dnia)", sprint_45m: "Sprint < 45 min", evening_90m: "Wieczór (45–120 min)", afternoon_2h: "Projekt (1–3 godz.)", night_marathon: "Nocny maraton (4h+)" }
+          : { auto: "Auto (by time of day)", sprint_45m: "Sprint < 45 min", evening_90m: "Evening (45–120 min)", afternoon_2h: "Project (1–3 hrs)", night_marathon: "Overnight (4h+)" };
+        Array.from(timeSel.options).forEach(o => { if (timeLbls[o.value]) o.textContent = timeLbls[o.value]; });
+      }
 
       const pBanner = document.getElementById("pending-ops-banner");
       if (pBanner) {
@@ -12035,15 +12780,111 @@
       renderTabContent(activeTab);
     }
 
+    const MOB_MAINT_PL_MAP = {
+      "wash pei build plate": "Mycie płyty PEI ciepłą wodą z płynem",
+      "wash pei plate": "Mycie płyty PEI ciepłą wodą z płynem",
+      "lubricate x/y/z rails": "Smarowanie prowadnic X/Y/Z",
+      "lubricate x/y rails": "Smarowanie prowadnic X/Y",
+      "lubricate z lead screws": "Smarowanie śrub trapezowych Z",
+      "clean nozzle & silicone sock": "Czyszczenie dyszy i skarpety silikonowej",
+      "clean carbon rods (ipa)": "Czyszczenie prętów węglowych (IPA)",
+      "check belt tension & extruder": "Kontrola naciągu pasków i ekstrudera",
+      "check belt tension": "Kontrola naciągu pasków",
+      "clean filament cutter & wiper": "Czyszczenie nożyka filamentu i wycieraczki",
+      "inspect ptfe tubes": "Kontrola rurek PTFE (AMS / głowica)"
+    };
+
+    function translateMobMaintTitle(rawName, pl) {
+      const s = String(rawName || "").trim();
+      if (!pl || !s) return s;
+      const hit = MOB_MAINT_PL_MAP[s.toLowerCase()];
+      if (hit) return hit;
+      return s
+        .replace(/^Wash PEI Build Plate\b/i, "Mycie płyty PEI")
+        .replace(/^Lubricate\b/i, "Smarowanie:")
+        .replace(/^Clean\b/i, "Czyszczenie:")
+        .replace(/^Check\b/i, "Kontrola:");
+    }
+
     function markMaintMobile(maintId) {
       const it = (store.maintenance || []).find(x => Number(x.id) === Number(maintId));
-      const mName = it ? it.name : ("#" + maintId);
+      const mName = it ? translateMobMaintTitle(it.name, isMobPl()) : ("#" + maintId);
       if (it) { it.hours_since = 0; it.pct_worn = 0; it.status = "ok"; }
       persist();
       queueOrPushOp({ kind: "maint_done", maint_id: maintId, notes: "Mobile" }, "POST", `/api/maintenance/${encodeURIComponent(maintId)}/perform`, { notes: "Mobile" });
       vibrateIfEnabled();
       renderAll();
       Bridge.notifyUser("🛠️ SpoolPilot", `${tM("btn_done")}: ${mName}`);
+    }
+
+    function addMaintMobile() {
+      const pl = isMobPl();
+      const nameInp = document.getElementById("mob-maint-name");
+      const hrsInp = document.getElementById("mob-maint-hrs");
+      const name = (nameInp?.value || "").trim();
+      if (!name) { alert(pl ? "Podaj nazwę zadania serwisowego." : "Enter maintenance task name."); return; }
+      const intervalHours = Math.max(1, parseFloat(hrsInp?.value || "50") || 50);
+      if (!Array.isArray(store.maintenance)) store.maintenance = [];
+      const tempId = _nextMobTempId();
+      const itemObj = { id: tempId, name, description: "", interval_hours: intervalHours, icon: "🔧", hours_since: 0, pct_worn: 0, status: "ok", enabled: true };
+      store.maintenance.push(itemObj);
+      persist();
+      const body = { name, description: "", interval_hours: intervalHours, icon: "🔧" };
+      queueOrPushOp({ kind: "maint_add", maint_data: body }, "POST", "/api/maintenance", body)
+        .then(r => {
+          if (r && r.ok && r.body) {
+            try {
+              const jb = JSON.parse(r.body);
+              if (jb.id > 0) { itemObj.id = Number(jb.id); persist(); }
+            } catch (_) {}
+          }
+        });
+      if (nameInp) nameInp.value = "";
+      document.getElementById("mob-maint-add-fold")?.removeAttribute("open");
+      vibrateIfEnabled();
+      renderAll();
+    }
+
+    function editMaintIntervalMobile(maintId) {
+      const pl = isMobPl();
+      const it = (store.maintenance || []).find(x => Number(x.id) === Number(maintId));
+      if (!it) return;
+      const nextHrsRaw = prompt(pl ? `Nowy interwał serwisowy (godziny) dla „${translateMobMaintTitle(it.name, pl)}”:` : `New interval (hours) for "${it.name}":`, String(it.interval_hours || 50));
+      if (nextHrsRaw === null) return;
+      const nextHrs = Math.max(1, parseFloat(nextHrsRaw) || Number(it.interval_hours || 50));
+      it.interval_hours = nextHrs;
+      it.pct_worn = Math.min(999, Math.round((Number(it.hours_since || 0) / nextHrs) * 100));
+      it.status = it.pct_worn >= 100 ? "due" : "ok";
+      persist();
+      if (Number(maintId) > 0) {
+        queueOrPushOp(
+          { kind: "maint_patch", maint_id: Number(maintId), maint_data: { interval_hours: nextHrs } },
+          "PATCH",
+          `/api/maintenance/${encodeURIComponent(maintId)}`,
+          { interval_hours: nextHrs }
+        );
+      }
+      vibrateIfEnabled();
+      renderAll();
+    }
+
+    function deleteMaintMobile(maintId) {
+      const pl = isMobPl();
+      const it = (store.maintenance || []).find(x => Number(x.id) === Number(maintId));
+      if (!it) return;
+      if (!confirm(pl ? `Usunąć zadanie serwisowe „${translateMobMaintTitle(it.name, pl)}”?` : `Delete maintenance task "${it.name}"?`)) return;
+      store.maintenance = (store.maintenance || []).filter(x => Number(x.id) !== Number(maintId));
+      persist();
+      if (Number(maintId) > 0) {
+        queueOrPushOp(
+          { kind: "maint_del", maint_id: Number(maintId) },
+          "DELETE",
+          `/api/maintenance/${encodeURIComponent(maintId)}`,
+          null
+        );
+      }
+      vibrateIfEnabled();
+      renderAll();
     }
 
     function hasConfiguredMobileWorkshop() {
@@ -17149,7 +17990,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.60";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.61";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -17924,6 +18765,26 @@
         flushPendingOpsToPc().then(ok => { if (ok) pullSilentBundleFromPc(true); });
       }
     }, 45000);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      const gDrop = document.getElementById("mob-global-search-results");
+      if (gDrop && !gDrop.classList.contains("hidden")) {
+        if (typeof closeMobGlobalSearch === "function") closeMobGlobalSearch();
+        return;
+      }
+      const qrModal = document.getElementById("qr-scan-modal");
+      if (qrModal && !qrModal.classList.contains("hidden")) {
+        if (typeof closeQrScannerModal === "function") closeQrScannerModal();
+        else qrModal.classList.add("hidden");
+        return;
+      }
+      const openModals = Array.from(document.querySelectorAll(".modal-bg:not(.hidden)"));
+      if (openModals.length) {
+        const top = openModals[openModals.length - 1];
+        top.classList.add("hidden");
+        ev.preventDefault();
+      }
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") return;
       if (!live.online && !live.brokerConnected && String(store.printer?.driver_type || "bambu").toLowerCase() === "bambu" && String(store.printer?.serial_number || "").trim()) {

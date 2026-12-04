@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.60 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.61 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.60</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.61</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -33,6 +33,7 @@
         <div class="nav-group-label" data-i18n="nav.grp_workflow">3D Workflow</div>
         <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">Library &amp; Slicers</button>
         <button type="button" class="nav-tab" id="nav-btn-queue" onclick="jumpToPcQueue()"><span data-i18n="nav.queue">📋 Print Queue</span> <span id="nav-queue-count" class="tab-count">0</span></button>
+        <button type="button" class="nav-tab" id="nav-btn-gcode" onclick="jumpToPcGcodeStudio()" data-i18n-title="nav.gcode_studio_title" title="G-code &amp; 120 Nozzle Profile Studio"><span>⚙️</span> <span data-i18n="nav.gcode_studio">G-code Studio</span></button>
 
         <div class="nav-group-label" data-i18n="nav.grp_explore">Explore &amp; Community</div>
         <button class="nav-tab" data-tab="models" data-i18n="nav.models">Models &amp; Picks</button>
@@ -102,7 +103,7 @@
                 <span>🪟</span> <span data-i18n="topbar.minihud">Mini-HUD</span>
               </button>
               <button id="btn-toggle-tts" class="ui-menu-item" data-i18n-title="topbar.tts_title" title="Voice notification assistant (TTS)">
-                <span>🔊</span> <span id="tts-pill-lbl">Voice</span>
+                <span id="tts-pill-lbl">🔊 Voice</span>
               </button>
             </div>
           </details>
@@ -311,10 +312,13 @@
               <span id="ai-guard-frame-cap" class="ai-frame-cap" data-i18n="live.ai_frame_cap">Pojedyncza klatka inspekcyjna LAN</span>
             </div>
 
-            <details class="ai-logs-section ai-logs-fold" id="ai-logs-fold">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px">
+              <span class="muted-line" style="font-size:0.75rem" data-i18n="live.ai_logs_hdr">📋 Inspection Log &amp; Suspicious Frames</span>
+              <button type="button" class="link-btn" onclick="switchTab('settings');setPcSettingsCat('ai')" data-i18n="live.ai_sens_link">⚙️ Sensitivity / Auto-Pause</button>
+            </div>
+            <details class="ai-logs-section ai-logs-fold" id="ai-logs-fold" style="margin-top:4px">
               <summary class="ai-logs-hdr">
-                <span data-i18n="live.ai_logs_hdr">📋 Inspection Log &amp; Suspicious Frames</span>
-                <button type="button" class="link-btn" onclick="event.preventDefault();event.stopPropagation();switchTab('settings');setPcSettingsCat('ai')" data-i18n="live.ai_sens_link">⚙️ Sensitivity / Auto-Pause</button>
+                <span data-i18n="live.ai_logs_toggle">Show / Hide Frame History</span>
               </summary>
               <div id="ai-guard-logs-list" class="ai-logs-mini-list">
                 <div class="muted-line" style="font-size:0.76rem" data-i18n="live.ai_logs_empty">No saved alerts — frames are analyzed automatically from layer 2.</div>
@@ -864,6 +868,9 @@
                 <h2 data-i18n="studio.queue_title">📋 Print &amp; Client Queue Planner (with virtual spool gram reservation)</h2>
                 <div class="muted-line" data-i18n="studio.queue_sub">Each queued job reserves filament on its matched spool and can arm Night Auto-Off.</div>
               </div>
+              <div class="btn-row wrap">
+                <button type="button" class="btn btn-danger-ghost btn-sm" onclick="clearPcPrintQueue()" data-i18n="studio.queue_clear_btn">🧹 Clear Queue</button>
+              </div>
             </div>
             <form id="form-pc-queue-quick-add" class="queue-quick-add-bar" onsubmit="event.preventDefault(); submitPcQuickQueueJob();">
               <input type="text" id="inp-pc-q-title" class="input select-sm" style="flex:2 1 200px" required data-i18n-placeholder="studio.queue_quick_title_ph" placeholder="Job or model name (e.g. Bracket_v2.3mf)…" />
@@ -1046,6 +1053,7 @@
                   <option value="">All spools</option>
                 </select>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="loadPcGlobalDryingHistory()">🔄</button>
+                <button type="button" class="btn btn-danger-ghost btn-sm" onclick="clearPcDryingHistory()" data-i18n="spools.dry_clear_btn">🧹 Clear History</button>
               </div>
             </div>
             <div id="pc-drying-hist-list" class="logs-list"></div>
@@ -1065,9 +1073,30 @@
             <p class="muted-line" data-i18n="prints.sub">Print archives with MakerWorld links, camera snapshots, .3mf downloads &amp; quote calculator 💰.</p>
           </div>
           <div class="btn-row wrap">
+            <button type="button" id="btn-toggle-manual-print" class="btn btn-secondary btn-sm" onclick="togglePcManualPrintForm()" data-i18n="prints.add_manual_btn">➕ Log Manual Print</button>
             <button id="btn-import-full-cloud" class="btn btn-primary btn-sm" data-i18n="prints.import_cloud">☁️ Import Full Cloud History</button>
             <button type="button" id="btn-export-prints-csv" class="btn btn-secondary btn-sm" data-i18n="prints.export_csv">📄 Export CSV</button>
           </div>
+        </div>
+        <div id="pc-manual-print-card" class="card hidden" style="margin-bottom:12px;padding:12px 14px">
+          <form id="form-pc-manual-print" class="queue-quick-add-bar" onsubmit="event.preventDefault(); submitPcManualPrint();">
+            <input type="text" id="inp-man-p-title" class="input select-sm" style="flex:2 1 190px" required data-i18n-placeholder="prints.man_title_ph" placeholder="Model / job title…" />
+            <input type="number" id="inp-man-p-grams" class="input select-sm" style="width:105px" min="0" step="0.5" required data-i18n-placeholder="prints.man_grams_ph" placeholder="Grams (g)" />
+            <input type="number" id="inp-man-p-mins" class="input select-sm" style="width:105px" min="0" step="1" data-i18n-placeholder="prints.man_mins_ph" placeholder="Time (min)" />
+            <select id="sel-man-p-spool" class="input select-sm" style="flex:1 1 175px">
+              <option value="">— No spool / Generic —</option>
+            </select>
+            <select id="sel-man-p-status" class="input select-sm" style="width:130px">
+              <option value="completed" data-i18n="prints.status_completed">Completed</option>
+              <option value="cancelled" data-i18n="prints.status_cancelled">Cancelled</option>
+              <option value="failed" data-i18n="prints.status_failed_single">Failed</option>
+            </select>
+            <label class="filter-inline-lbl" style="cursor:pointer;user-select:none">
+              <input type="checkbox" id="chk-man-p-deduct" checked />
+              <span data-i18n="prints.man_deduct_lbl">Deduct from spool</span>
+            </label>
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="prints.man_save_btn">💾 Save Print</button>
+          </form>
         </div>
         <div class="filters-bar prints-filter-bar">
           <input type="search" id="prints-search" class="input" style="flex:1;min-width:180px" data-i18n-placeholder="prints.search_ph" placeholder="Search model, material…" />
@@ -1159,10 +1188,13 @@
                 <button type="button" class="subtab-pill" data-an-days="7" onclick="setPcAnalyticsPeriod(7)">7d</button>
                 <button type="button" class="subtab-pill" data-an-days="30" onclick="setPcAnalyticsPeriod(30)">30d</button>
                 <button type="button" class="subtab-pill" data-an-days="90" onclick="setPcAnalyticsPeriod(90)">90d</button>
+                <button type="button" class="subtab-pill" data-an-days="365" onclick="setPcAnalyticsPeriod(365)">365d</button>
                 <button type="button" class="subtab-pill active" data-an-days="0" onclick="setPcAnalyticsPeriod(0)">All</button>
               </div>
             </div>
             <div id="analytics-kpi-grid" class="waste-kpi-strip" style="margin-top:12px"></div>
+            <div id="analytics-outcomes-bar" style="margin-top:12px"></div>
+            <div id="analytics-mom-strip" style="margin-top:12px"></div>
           </div>
 
           <div id="analytics-shopping-list-card" class="card shopping-list-card hidden"></div>
@@ -1187,6 +1219,7 @@
                   <div class="muted-line" data-i18n="maint.materials_sub">Filament + electricity kWh</div>
                 </div>
               </div>
+              <div id="chart-monthly-bars" style="margin-bottom:12px"></div>
               <div id="chart-materials-list" class="logs-list" style="margin-bottom:14px"></div>
               <div id="chart-monthly-list" class="logs-list"></div>
             </div>
@@ -1194,20 +1227,22 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 id="pc-an-colors-title">🎨 Most Used Colors &amp; Filaments</h2>
-                  <div class="muted-line" id="pc-an-colors-sub">Full labels (material + subtype + color), grams and cost</div>
+                  <h2 id="pc-an-colors-title">🎨 Most Used Colors &amp; Brands</h2>
+                  <div class="muted-line" id="pc-an-colors-sub">Top colors, brand leaderboard, grams, avg price/kg &amp; stock value</div>
                 </div>
               </div>
               <div id="analytics-top-colors-list" class="logs-list"></div>
+              <div id="analytics-brands-box" style="margin-top:14px"></div>
             </div>
 
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 id="pc-an-rhythm-title">📅 Printing Rhythm, Streaks &amp; Records</h2>
-                  <div class="muted-line" id="pc-an-rhythm-sub">Weekday &amp; time-of-day distribution, longest/heaviest prints &amp; inventory health</div>
+                  <h2 id="pc-an-rhythm-title">📅 7×4 Heatmap, Streaks, Records &amp; Valuation</h2>
+                  <div class="muted-line" id="pc-an-rhythm-sub">Weekly × time-of-day matrix, throughput records &amp; full inventory valuation</div>
                 </div>
               </div>
+              <div id="analytics-heatmap-box" style="margin-bottom:12px"></div>
               <div id="analytics-rhythm-box"></div>
               <div id="analytics-records-box" style="margin-top:12px"></div>
               <div id="analytics-inventory-health-box" style="margin-top:12px"></div>
@@ -1357,7 +1392,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.60 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.61 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2079,21 +2114,23 @@
           <label><span data-i18n="modal.sp_rem_w">Pozostało netto (g)</span><input type="number" min="0" step="0.1" id="spool-remaining" class="input" value="1000" required /></label>
         </div>
         <div id="spool-quick-swatches" class="spool-quick-swatches"></div>
-        <div class="form-row two-col">
-          <label><span data-i18n="modal.sp_core_w">Empty spool weight — tare (g)</span><input type="number" min="0" step="0.1" id="spool-core-weight" class="input" value="250" /></label>
-          <label><span data-i18n="modal.sp_cost_kg">Price per 1 kg</span><input type="number" min="0" step="0.01" id="spool-cost" class="input" placeholder="Auto" /></label>
-        </div>
         <label class="checkbox-row box-check"><input type="checkbox" id="spool-is-refill" /> <span data-i18n="modal.sp_refill">♻️ Refill (filament only, no spool of its own)</span></label>
-        <details id="spool-cal-details" class="cal-fieldset">
-          <summary data-i18n="cal.section_title">Calibration Profile (Optional)</summary>
-          <div class="cal-grid-4">
-            <label><span data-i18n="cal.flow_ratio">Flow Ratio</span><input type="number" step="0.001" min="0.5" max="1.5" id="spool-flow-ratio" class="input" placeholder="0.98" /></label>
-            <label><span data-i18n="cal.pa_k">PA K-Factor</span><input type="number" step="0.001" min="0" max="2" id="spool-pa-k" class="input" placeholder="0.025" /></label>
-            <label><span data-i18n="cal.nozzle_temp">Nozzle (°C)</span><input type="number" step="1" min="150" max="500" id="spool-nozzle-temp" class="input" placeholder="220" /></label>
-            <label><span data-i18n="cal.bed_temp">Bed (°C)</span><input type="number" step="1" min="0" max="200" id="spool-bed-temp" class="input" placeholder="60" /></label>
+        <details id="spool-adv-details" class="cal-fieldset">
+          <summary data-i18n="spool.adv_opts_summary">⚙️ Advanced: Tare, Price/kg, Temps, Diameter, EAN &amp; Notes</summary>
+          <div style="display:grid;gap:10px;margin-top:10px">
+            <div class="form-row two-col">
+              <label><span data-i18n="modal.sp_core_w">Empty spool weight — tare (g)</span><input type="number" min="0" step="0.1" id="spool-core-weight" class="input" value="250" /></label>
+              <label><span data-i18n="modal.sp_cost_kg">Price per 1 kg</span><input type="number" min="0" step="0.01" id="spool-cost" class="input" placeholder="Auto" /></label>
+            </div>
+            <div class="cal-grid-4" id="spool-cal-details">
+              <label><span data-i18n="cal.flow_ratio">Flow Ratio</span><input type="number" step="0.001" min="0.5" max="1.5" id="spool-flow-ratio" class="input" placeholder="0.98" /></label>
+              <label><span data-i18n="cal.pa_k">PA K-Factor</span><input type="number" step="0.001" min="0" max="2" id="spool-pa-k" class="input" placeholder="0.025" /></label>
+              <label><span data-i18n="cal.nozzle_temp">Nozzle (°C)</span><input type="number" step="1" min="150" max="500" id="spool-nozzle-temp" class="input" placeholder="220" /></label>
+              <label><span data-i18n="cal.bed_temp">Bed (°C)</span><input type="number" step="1" min="0" max="200" id="spool-bed-temp" class="input" placeholder="60" /></label>
+            </div>
+            <label><span data-i18n="modal.notes">Notes</span><input type="text" id="spool-notes" class="input" /></label>
           </div>
         </details>
-        <label><span data-i18n="modal.notes">Notatki</span><input type="text" id="spool-notes" class="input" /></label>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-spool" data-i18n="modal.cancel">Anuluj</button>
           <button type="submit" class="btn btn-primary" data-i18n="modal.sp_save">Zapisz szpulę</button>

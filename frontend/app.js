@@ -19,7 +19,7 @@ const state = {
   skillTreesExpanded: false,
   challengesExpanded: false,
   ranksLadderExpanded: false,
-  curatedIdeasExpanded: false,
+  curatedIdeasExpanded: true,
   showAll85IdeasOverride: false,
   onboardingDismissed: false,
   cameraOpen: false,
@@ -998,9 +998,14 @@ function renderSavedPathsBanner(bannerEl, headingHtml, paths, extraHtml = "") {
 
 window.switchTab = function switchTab(tabName) {
   state.activeTab = tabName;
-  $$(".nav-tab[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName && !(tabName === "studio" && state._studioSub === "queue")));
+  $$(".nav-tab[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName && !(tabName === "studio" && (state._studioSub === "queue" || state._studioSub === "gcode"))));
   $("#nav-btn-queue")?.classList.toggle("active", tabName === "studio" && state._studioSub === "queue");
+  $("#nav-btn-gcode")?.classList.toggle("active", tabName === "studio" && state._studioSub === "gcode");
   $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  try {
+    window.scrollTo(0, 0);
+    document.querySelector(".main-content")?.scrollTo(0, 0);
+  } catch (_) {}
   if (tabName === "spools" && state._spoolsSub === "drying" && typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
   if (tabName === "prints") loadPrints();
   if (tabName === "studio") loadBambuStudioTab();
@@ -4205,8 +4210,11 @@ function ensureSpoolsToolbar(spools, lowThr) {
     : { all: "All", low: "⚠️ Low", ams: "🗄️ In AMS", with_spool: "🧵 With spool", refill: "♻️ Refill", wet: "💧 Needs drying", archived: "📦 Archived" };
   $$("#spools-toolbar [data-spool-filter]").forEach((btn) => {
     const f = btn.dataset.spoolFilter;
-    const n = f === "archived" ? null : (spools || []).filter(preds[f]).length;
-    btn.textContent = n === null ? labels[f] : `${labels[f]} (${n})`;
+    const archCnt = Array.isArray(state._archivedCache)
+      ? state._archivedCache.length
+      : Number(state.dashboard?.archived_spools_count ?? 0);
+    const n = f === "archived" ? archCnt : (spools || []).filter(preds[f]).length;
+    btn.textContent = `${labels[f]} (${n})`;
     btn.classList.toggle("active", v.filter === f);
     btn.setAttribute("aria-pressed", v.filter === f ? "true" : "false");
   });
@@ -4224,6 +4232,9 @@ async function renderArchivedSpools(box, countEl) {
   try {
     rows = (await api("/api/spools?include_archived=true")).filter((s) => s.archived);
     state._archivedCache = rows;
+    if (state.dashboard) state.dashboard.archived_spools_count = rows.length;
+    const archChip = document.querySelector('#spools-toolbar [data-spool-filter="archived"]');
+    if (archChip) archChip.textContent = `${pl ? "📦 Archiwum" : "📦 Archived"} (${rows.length})`;
   } catch (_) {}
   if (reqId !== state._archivedReq || getSpoolView().filter !== "archived") return;
   const v = getSpoolView();
@@ -4235,7 +4246,11 @@ async function renderArchivedSpools(box, countEl) {
     }</strong></div>`;
     return;
   }
-  box.innerHTML = list
+  const clearArchBarPc = `<div class="card" style="grid-column:1/-1;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-color:rgba(239,68,68,0.28);background:rgba(239,68,68,0.06)">
+    <span class="muted-line">${pl ? `Zarchiwizowane szpule: ${list.length} — możesz je przywrócić lub trwale usunąć.` : `Archived spools: ${list.length} — restore or permanently delete them.`}</span>
+    <button type="button" class="btn btn-danger-ghost btn-sm" onclick="clearAllArchivedSpoolsPc()">🧹 ${pl ? "Wyczyść archiwum" : "Clear Archive"}</button>
+  </div>`;
+  box.innerHTML = clearArchBarPc + list
     .map((sp) => {
       const isRef = Boolean(sp.is_refill);
       const refillToggleBtn = `<button type="button" class="slot-tag" style="cursor:pointer;border:1px solid ${isRef ? "rgba(16,185,129,.45)" : "rgba(59,130,246,.38)"};background:${isRef ? "rgba(16,185,129,.16)" : "rgba(59,130,246,.12)"};color:${isRef ? "#6ee7b7" : "#93c5fd"}" onclick="toggleSpoolRefill(${sp.id}, ${!isRef})" title="${pl ? "Kliknij, aby edytować czy ta szpula była Refillem czy ze szpulą (wpływa na liczbę wolnych pustych szpul!)" : "Click to edit whether this finished spool was a Refill or With spool (updates available reusable spool count!)"}">${isRef ? "♻️ Refill" : pl ? "🧵 Ze szpulą" : "🧵 With spool"}</button>`;
@@ -4256,6 +4271,7 @@ async function renderArchivedSpools(box, countEl) {
           <button class="btn btn-primary btn-sm" onclick="restoreSpool(${sp.id})">${pl ? "↩️ Przywróć do magazynu" : "↩️ Restore to inventory"}</button>
           <button class="btn btn-secondary btn-sm" onclick="duplicateSpool(${sp.id})">${pl ? "➕ Kup taką samą" : "➕ Add same again"}</button>
           <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
+          <button class="btn btn-danger-ghost btn-sm" onclick="deleteArchivedSpoolPermanently(${sp.id})">${pl ? "🗑️ Usuń trwale" : "🗑️ Delete permanently"}</button>
         </div>
       </div>`;
     })
@@ -4506,6 +4522,26 @@ window.loadPcGlobalDryingHistory = async () => {
   }
 };
 
+window.clearPcDryingHistory = async () => {
+  const pl = isPlLang();
+  const selVal = document.getElementById("pc-drying-spool-filter")?.value || "";
+  const msg = selVal
+    ? (pl ? `Wyczyścić historię suszenia szpuli #${selVal}?` : `Clear drying history for spool #${selVal}?`)
+    : (pl ? "Wyczyścić całą historię suszenia wszystkich szpul?" : "Clear entire drying history for all spools?");
+  if (!confirm(msg)) return;
+  try {
+    await api("/api/drying-logs/clear", {
+      method: "POST",
+      body: JSON.stringify(selVal ? { spool_id: Number(selVal) } : {}),
+    });
+    toast(pl ? "🧹 Wyczyszczono historię suszenia." : "🧹 Drying history cleared.");
+    await loadPcGlobalDryingHistory();
+    loadDashboard();
+  } catch (err) {
+    toast("⚠️ " + (err?.message || err), "error");
+  }
+};
+
 window.removeGlobalDryingLog = async (logId, spoolId) => {
   const pl = isPlLang();
   try {
@@ -4548,8 +4584,9 @@ window.setPcStudioSub = (sub) => {
     document.getElementById(`studio-pane-${key}`)?.classList.toggle("hidden", key !== target);
   });
   if (state.activeTab === "studio") {
-    document.querySelector('.nav-tab[data-tab="studio"]')?.classList.toggle("active", target !== "queue");
+    document.querySelector('.nav-tab[data-tab="studio"]')?.classList.toggle("active", target !== "queue" && target !== "gcode");
     document.getElementById("nav-btn-queue")?.classList.toggle("active", target === "queue");
+    document.getElementById("nav-btn-gcode")?.classList.toggle("active", target === "gcode");
   }
   if (target === "gcode" && typeof window.initGcodeStudioTab === "function") {
     window.initGcodeStudioTab();
@@ -4560,6 +4597,12 @@ window.jumpToPcQueue = () => {
   state._studioSub = "queue";
   window.switchTab("studio");
   window.setPcStudioSub("queue");
+};
+
+window.jumpToPcGcodeStudio = () => {
+  state._studioSub = "gcode";
+  window.switchTab("studio");
+  window.setPcStudioSub("gcode");
 };
 
 window.submitPcQuickQueueJob = async () => {
@@ -8372,7 +8415,16 @@ window.toggleStudioGuideCalcs = (forceOpen) => {
   if (!box) return;
   const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
   box.classList.toggle("hidden", !open);
-  if (open) renderStudioGuideCalcs();
+  if (open) {
+    $("#studio-cs-diag")?.classList.add("hidden");
+    renderStudioGuideCalcs();
+  }
+  $("#btn-studio-cs-calcs")?.classList.toggle("btn-primary", open);
+  $("#btn-studio-cs-calcs")?.classList.toggle("btn-secondary", !open);
+  if (open) {
+    $("#btn-studio-cs-diag")?.classList.remove("btn-primary");
+    $("#btn-studio-cs-diag")?.classList.add("btn-secondary");
+  }
 };
 
 window.toggleStudioPrintDoctor = (forceOpen) => {
@@ -8380,7 +8432,16 @@ window.toggleStudioPrintDoctor = (forceOpen) => {
   if (!box) return;
   const open = typeof forceOpen === "boolean" ? forceOpen : box.classList.contains("hidden");
   box.classList.toggle("hidden", !open);
-  if (open) renderStudioPrintDoctor();
+  if (open) {
+    $("#studio-cs-calcs")?.classList.add("hidden");
+    renderStudioPrintDoctor();
+  }
+  $("#btn-studio-cs-diag")?.classList.toggle("btn-primary", open);
+  $("#btn-studio-cs-diag")?.classList.toggle("btn-secondary", !open);
+  if (open) {
+    $("#btn-studio-cs-calcs")?.classList.remove("btn-primary");
+    $("#btn-studio-cs-calcs")?.classList.add("btn-secondary");
+  }
 };
 
 window.selectStudioDiagSymptom = (id) => {
@@ -8702,10 +8763,21 @@ window.renderStudioCheatSheets = () => {
       : sheets;
 
   const pillPool = q ? sheets : inGroup;
-  pillsEl.innerHTML = [
-    `<button type="button" class="cs-pill${activeCat === "all" ? " active" : ""}" onclick="setStudioCsCat('all')">${pl ? "Wszystkie w grupie" : "All in group"} (${pillPool.length})</button>`,
-    ...pillPool.map((s) => `<button type="button" class="cs-pill${activeCat === s.id ? " active" : ""}" onclick="setStudioCsCat('${s.id}')">${esc(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</button>`),
-  ].join("");
+  if (pillPool.length > 14) {
+    pillsEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%">
+      <span class="muted-line" style="font-size:0.78rem">${pl ? "Temat poradnika:" : "Guide topic:"}</span>
+      <select class="input select-sm" style="min-width:250px;max-width:420px" onchange="setStudioCsCat(this.value)">
+        <option value="all" ${activeCat === "all" ? "selected" : ""}>${pl ? "Wszystkie w grupie" : "All in group"} (${pillPool.length})</option>
+        ${pillPool.map((s) => `<option value="${esc(s.id)}" ${activeCat === s.id ? "selected" : ""}>${esc(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</option>`).join("")}
+      </select>
+      ${activeCat !== "all" ? `<button type="button" class="btn btn-ghost btn-sm" onclick="setStudioCsCat('all')">✕ ${pl ? "Pokaż wszystkie" : "Show all"}</button>` : ""}
+    </div>`;
+  } else {
+    pillsEl.innerHTML = [
+      `<button type="button" class="cs-pill${activeCat === "all" ? " active" : ""}" onclick="setStudioCsCat('all')">${pl ? "Wszystkie w grupie" : "All in group"} (${pillPool.length})</button>`,
+      ...pillPool.map((s) => `<button type="button" class="cs-pill${activeCat === s.id ? " active" : ""}" onclick="setStudioCsCat('${s.id}')">${esc(s.cat)}${savedSet.has(s.id) ? " ⭐" : ""}</button>`),
+    ].join("");
+  }
 
   const searchBase = q ? sheets : inGroup;
   const filtered = searchBase
@@ -8814,11 +8886,15 @@ async function loadBambuStudioTab() {
       qSpoolSel.innerHTML = spOpts.join("");
     }
 
+    state._lastQueueItems = qRes.items || [];
     $("#print-queue-list").innerHTML = qRes.items.length
       ? qRes.items
           .map(
-            (q) => `
-          <div class="log-item" style="${q.status === "done" ? "opacity:0.6" : ""}">
+            (q, qIdx) => {
+              const minsQ = Math.round(Number(q.estimated_seconds || 0) / 60);
+              const durQ = minsQ > 0 ? (minsQ >= 60 ? `${Math.floor(minsQ / 60)}h ${minsQ % 60}m` : `${minsQ}m`) : "";
+              return `
+          <div class="log-item" style="${q.status === "done" ? "opacity:0.62" : ""}">
             <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">
               ${q.thumbnail_url ? `<img src="${esc(q.thumbnail_url)}" class="print-thumb" style="width:44px;height:44px" />` : "📋"}
               <div style="min-width:0">
@@ -8828,17 +8904,23 @@ async function loadBambuStudioTab() {
                 ${q.spool_drying_due ? `<span class="dry-pill due">💧 ${esc(_t("banner.dry_filament"))}</span>` : ""}
                 <div class="muted-line">
                   ${q.estimated_grams > 0 ? `~<strong>${q.estimated_grams} g</strong> • ` : ""}
+                  ${durQ ? `⏱️ ${durQ} • ` : ""}
                   ${q.spool_label ? `${pl ? "Rezerwacja" : "Reserved"}: <strong>${esc(q.spool_label)}</strong> • ` : ""}
                   ${pl ? "Źródło" : "Source"}: ${esc(q.platform)}
                   ${safeUrl(q.external_url) ? `• <a href="${safeUrl(q.external_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Link ↗</a>` : ""}
                 </div>
               </div>
             </div>
-            <div class="btn-row">
-              ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Otwórz w Studio" : "🚀 Open in Studio"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
-              <button class="btn btn-danger-ghost btn-sm" onclick="removeQueueItem(${q.id})">🗑️</button>
+            <div class="btn-row wrap">
+              <button type="button" class="btn btn-ghost btn-sm" title="${pl ? "Przesuń wyżej" : "Move up"}" ${qIdx === 0 ? "disabled" : ""} onclick="movePcQueueItem(${q.id}, 'up')">⬆️</button>
+              <button type="button" class="btn btn-ghost btn-sm" title="${pl ? "Przesuń niżej" : "Move down"}" ${qIdx === qRes.items.length - 1 ? "disabled" : ""} onclick="movePcQueueItem(${q.id}, 'down')">⬇️</button>
+              <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Oznacz jako wydrukowane i odejmij gramy ze szpuli" : "Mark completed & deduct filament"}" onclick="completePcQueueItem(${q.id})">✅ ${pl ? "Wydrukowano" : "Done"}</button>
+              <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Edytuj pozycję kolejki" : "Edit queue item"}" onclick="editPcQueueItem(${q.id})">✏️</button>
+              ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Studio" : "🚀 Slicer"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
+              <button class="btn btn-danger-ghost btn-sm" title="${pl ? "Usuń z kolejki" : "Remove from queue"}" onclick="removeQueueItem(${q.id})">🗑️</button>
             </div>
-          </div>`
+          </div>`;
+            }
           )
           .join("")
       : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">📋</div><strong>${esc(_t("studio.queue_empty"))}</strong></div>`;
@@ -8846,6 +8928,157 @@ async function loadBambuStudioTab() {
     toast(`Bambu Studio: ${err.message}`, "error");
   }
 }
+
+window.movePcQueueItem = async (id, direction) => {
+  try {
+    await api(`/api/queue/${Number(id)}/move`, {
+      method: "POST",
+      body: JSON.stringify({ direction }),
+    });
+    await loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.completePcQueueItem = async (id) => {
+  const pl = isPlLang();
+  const q = (state._lastQueueItems || []).find((x) => Number(x.id) === Number(id));
+  const msg = pl
+    ? `Oznaczyć „${q?.title || "#" + id}” jako wydrukowane, zapisać w Historii Wydruków i odjąć ~${Number(q?.estimated_grams || 0).toFixed(0)} g ze szpuli?`
+    : `Mark "${q?.title || "#" + id}" completed, log to Print History, and deduct ~${Number(q?.estimated_grams || 0).toFixed(0)} g from spool?`;
+  if (!confirm(msg)) return;
+  try {
+    await api(`/api/queue/${Number(id)}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ deduct_spool: true, delete_from_queue: true }),
+    });
+    toast(pl ? "✅ Wydruk zapisany w historii, filament odjęty!" : "✅ Print logged & filament deducted!");
+    await loadDashboard();
+    await loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.editPcQueueItem = async (id) => {
+  const pl = isPlLang();
+  const q = (state._lastQueueItems || []).find((x) => Number(x.id) === Number(id));
+  if (!q) return;
+  const nextTitle = prompt(pl ? "Nazwa zadania w kolejce:" : "Queue job title:", q.title || "");
+  if (nextTitle === null) return;
+  const nextGramsRaw = prompt(pl ? "Szacowana waga (g):" : "Estimated weight (g):", String(q.estimated_grams || 0));
+  if (nextGramsRaw === null) return;
+  const curMins = Math.round(Number(q.estimated_seconds || 0) / 60);
+  const nextMinsRaw = prompt(pl ? "Szacowany czas (min):" : "Estimated time (min):", String(curMins));
+  if (nextMinsRaw === null) return;
+  const nextClient = prompt(pl ? "Klient / notatka:" : "Client / note:", q.client_name || "");
+  if (nextClient === null) return;
+  try {
+    await api(`/api/queue/${Number(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        title: nextTitle.trim() || q.title,
+        estimated_grams: Math.max(0, parseFloat(nextGramsRaw) || 0),
+        estimated_seconds: Math.max(0, Math.round((parseFloat(nextMinsRaw) || 0) * 60)),
+        client_name: nextClient.trim(),
+      }),
+    });
+    toast(pl ? "✏️ Zaktualizowano pozycję w kolejce." : "✏️ Queue item updated.");
+    await loadDashboard();
+    await loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.clearPcPrintQueue = async () => {
+  const pl = isPlLang();
+  if (!confirm(pl ? "Wyczyścić całą kolejkę wydruków?" : "Clear the entire print queue?")) return;
+  try {
+    await api("/api/queue/clear", { method: "POST", body: JSON.stringify({ mode: "all" }) });
+    toast(pl ? "🧹 Wyczyszczono kolejkę wydruków." : "🧹 Print queue cleared.");
+    await loadDashboard();
+    await loadBambuStudioTab();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.togglePcManualPrintForm = () => {
+  const card = $("#pc-manual-print-card");
+  if (!card) return;
+  const pl = isPlLang();
+  const isNowOpen = card.classList.toggle("hidden") === false;
+  if (isNowOpen) {
+    const sel = $("#sel-man-p-spool");
+    if (sel) {
+      const opts = [
+        `<option value="">${pl ? "— Bez szpuli / Ogólny —" : "— No spool / Generic —"}</option>`,
+        ...(state.dashboard?.spools || []).map((s) => {
+          const lbl = formatSpoolFilamentLabelPc(s) || `${s.material || "PLA"} ${s.color_name || ""}`.trim();
+          return `<option value="${Number(s.id)}">#${Number(s.id)} ${esc(lbl)} (${Math.round(s.remaining_g || 0)}g)</option>`;
+        }),
+      ];
+      sel.innerHTML = opts.join("");
+    }
+    $("#inp-man-p-title")?.focus();
+  }
+};
+
+window.submitPcManualPrint = async () => {
+  const pl = isPlLang();
+  const title = ($("#inp-man-p-title")?.value || "").trim();
+  if (!title) return;
+  const grams = Math.max(0, parseFloat($("#inp-man-p-grams")?.value || "0") || 0);
+  const mins = Math.max(0, parseFloat($("#inp-man-p-mins")?.value || "0") || 0);
+  const spoolVal = $("#sel-man-p-spool")?.value || "";
+  const statusVal = $("#sel-man-p-status")?.value || "completed";
+  const deduct = Boolean($("#chk-man-p-deduct")?.checked);
+  try {
+    await api("/api/prints/manual", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        spool_id: spoolVal ? Number(spoolVal) : null,
+        filament_grams: grams,
+        duration_minutes: mins,
+        status: statusVal,
+        deduct_spool: deduct,
+      }),
+    });
+    if ($("#inp-man-p-title")) $("#inp-man-p-title").value = "";
+    if ($("#inp-man-p-grams")) $("#inp-man-p-grams").value = "";
+    if ($("#inp-man-p-mins")) $("#inp-man-p-mins").value = "";
+    $("#pc-manual-print-card")?.classList.add("hidden");
+    toast(pl ? "✅ Dodano ręczny wydruk do historii!" : "✅ Manual print added to history!");
+    await loadDashboard();
+    await loadPrints();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.requeueHistoricalPrintPc = async (title, grams, seconds, filamentType, mwUrl) => {
+  const pl = isPlLang();
+  try {
+    await api("/api/queue", {
+      method: "POST",
+      body: JSON.stringify({
+        title: String(title || "Re-print"),
+        platform: mwUrl ? "makerworld" : "history",
+        external_url: String(mwUrl || ""),
+        estimated_grams: Math.max(0, Number(grams) || 0),
+        estimated_seconds: Math.max(0, Math.round(Number(seconds) || 0)),
+        filament_type: String(filamentType || "PLA").split(/\s+/)[0] || "PLA",
+      }),
+    });
+    toast(pl ? `📋 Dodano „${title}” ponownie do kolejki!` : `📋 Re-queued "${title}"!`);
+    await loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
 
 window.exportAllSlicersNow = async () => {
   if (state._slicerExporting) return;
@@ -9168,22 +9401,33 @@ async function loadPrints() {
             ${bdHtml || Number(p.purge_grams) > 0 ? `<div class="breakdown-chips">${bdHtml}${Number(p.purge_grams) > 0 ? `<span class="bd-chip" title="${isPlLang() ? "Płukanie przy zmianie koloru + wieża czyszcząca (wliczone w sumę)" : "Colour-change purge + prime tower (included in the total)"}">♻️ ${isPlLang() ? "odpad" : "waste"} ${Number(p.purge_grams).toFixed(1)} g</span>` : ""}</div>` : ""}
             ${printDetailsHtml(p)}
             ${p.grams_deducted && p.status !== "printing" ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:3px" onclick="openUsageCorrection(${Number(p.id)})">✏️ ${isPlLang() ? "Popraw zużycie" : "Correct usage"}</button>` : ""}
-            ${(p.status === "cancelled" || p.status === "failed" || p.status === "completed") && !p.grams_deducted ? `
+            ${(p.status === "cancelled" || p.status === "failed") && !p.grams_deducted ? `
               <div class="quick-deduct-pill">
                 <span>⚖️ ${esc(_t("prints.quick_deduct_q", "How much printed?"))} ${p.planned_grams > 0 ? `(${Number(p.planned_grams).toFixed(0)} g)` : ""}</span>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 25, false)">25%</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 50, false)">50%</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 75, false)">75%</button>
-                ${p.status === "completed" ? `<button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 100, false)">100%</button>` : ""}
                 <button type="button" class="btn btn-primary btn-sm" onclick="quickDeductPrint(${p.id}, null, true)">${esc(_t("prints.quick_deduct_custom", "Custom g"))}</button>
               </div>` : ""}
+            ${p.status === "completed" && !p.grams_deducted ? `
+              <details style="margin-top:4px;display:inline-block">
+                <summary class="btn btn-ghost btn-sm" style="list-style:none;display:inline-flex">⚖️ ${isPlLang() ? "Odlicz ze szpuli" : "Deduct from spool"}</summary>
+                <div class="quick-deduct-pill" style="margin-top:5px">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 25, false)">25%</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 50, false)">50%</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 75, false)">75%</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="quickDeductPrint(${p.id}, 100, false)">100%</button>
+                  <button type="button" class="btn btn-primary btn-sm" onclick="quickDeductPrint(${p.id}, null, true)">${esc(_t("prints.quick_deduct_custom", "Custom g"))}</button>
+                </div>
+              </details>` : ""}
           </div>
           <div class="print-row-metrics">
             <div class="print-row-grams">${p.filament_grams.toFixed(2)} g</div>
             <div class="print-row-cost">${fmtPln(p.total_cost_pln)}</div>
           </div>
-          <div class="btn-row">
+          <div class="btn-row wrap">
             ${(p.has_3mf || p.makerworld_url) ? `<button class="btn btn-primary btn-sm" onclick="reopenPrintInStudio(${Number(p.id)})">📐 Studio</button>` : ""}
+            <button type="button" class="btn btn-secondary btn-sm" title="${isPlLang() ? "Dodaj ponownie do kolejki wydruków" : "Add back to print queue"}" onclick='requeueHistoricalPrintPc(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)}, ${jsArg(p.filament_type || "PLA")}, ${jsArg(p.makerworld_url || "")})'>🔁 ${isPlLang() ? "Kolejka" : "Queue"}</button>
             <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)})'>${esc(_t("prints.quote_btn"))}</button>
             <button class="btn btn-ghost btn-sm" onclick="removePrint(${p.id})">🗑️</button>
           </div>
@@ -9540,8 +9784,8 @@ async function loadMaintenanceAndAnalytics() {
         .map((it) => {
           const barCls = it.status === "due" ? "crit" : it.status === "soon" ? "low" : "";
           const stTxt = it.status === "due" ? _t("maint.due_now", { hrs: Math.abs(it.hours_remaining).toFixed(1) }) : _t("maint.in_hours", { hrs: it.hours_remaining.toFixed(1) });
-          const itemName = pl ? it.name : trMaintItemName(it.name);
-          const itemDesc = pl ? it.description : trMaintItemDesc(it.description);
+          const itemName = pl ? trMaintItemNamePl(it.name) : trMaintItemName(it.name);
+          const itemDesc = pl ? trMaintItemDescPl(it.description) : trMaintItemDesc(it.description);
           return `
             <div class="spool-card ${it.status === "due" ? "spool-due" : ""}">
               <div style="display:flex;justify-content:space-between;gap:8px">
@@ -9550,26 +9794,42 @@ async function loadMaintenanceAndAnalytics() {
               </div>
               <div>
                 <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">
-                  <span>${esc(_t("maint.since_last"))} <strong>${it.hours_since.toFixed(1)}h</strong></span><span class="muted-line">${esc(stTxt)}</span>
+                  <span>${esc(_t("maint.since_last"))} <strong>${it.hours_since.toFixed(1)}h / ${Number(it.interval_hours || 50).toFixed(0)}h</strong></span><span class="muted-line">${esc(stTxt)}</span>
                 </div>
                 <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${Math.max(0, Math.min(100, Number(it.pct_worn) || 0))}%"></div></div>
               </div>
-              <button class="btn ${it.status === "due" ? "btn-primary" : "btn-secondary"} btn-sm" onclick="performMaint(${it.id})">${esc(_t("maint.perform_now"))}</button>
+              <div class="btn-row wrap">
+                <button class="btn ${it.status === "due" ? "btn-primary" : "btn-secondary"} btn-sm" style="flex:1" onclick="performMaint(${it.id})">${esc(_t("maint.perform_now"))}</button>
+                <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Zmień interwał (godziny)" : "Edit interval (hours)"}" onclick="editMaintIntervalPc(${it.id}, ${Number(it.interval_hours || 50)})">✏️</button>
+                <button type="button" class="btn btn-danger-ghost btn-sm" title="${pl ? "Usuń zadanie serwisowe" : "Delete maintenance task"}" onclick="deleteMaintItemPc(${it.id})">🗑️</button>
+              </div>
             </div>`;
         })
         .join("")
     : `<div class="empty-state-box" style="padding:20px"><div class="empty-state-icon">🛠️</div><strong>${pl ? "Harmonogram serwisowy pojawi się po dodaniu drukarki" : "Maintenance schedule appears once a printer is configured"}</strong></div>`;
 
   $("#maint-logs-list").innerHTML = maint.logs.slice(0, 12).map(
-    (l) => `<div class="log-item"><div><strong>✅ ${esc(pl ? l.item_name : trMaintItemName(l.item_name))}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
+    (l) => `<div class="log-item"><div><strong>✅ ${esc(pl ? trMaintItemNamePl(l.item_name) : trMaintItemName(l.item_name))}</strong>${l.notes ? ` — ${esc(l.notes)}` : ""}</div><div class="muted-line">${fmtDate(l.performed_at)} • ${Number(l.hours_at_maintenance).toFixed(1)} ${_t("unit.hours_short")}</div></div>`
   ).join("");
 
   const s = an.summary || {};
   const st = an.streaks || {};
   const drySt = an.drying_stats || {};
+  const eff = an.efficiency || {};
+  const mom = an.mom_comparison || {};
+  const out = an.outcomes || {};
+  const iv = an.inventory_valuation || {};
+  const broi = an.business_roi || {};
+  const curLbl = pl ? "zł" : "PLN";
   const kgFmt = (g) => {
     const n = Number(g || 0);
     return n >= 1000 ? `${(n / 1000).toFixed(2)} kg` : `${Math.round(n)} g`;
+  };
+  const fmtDelta = (d) => {
+    if (d === null || d === undefined || !Number.isFinite(Number(d))) return `<span class="muted-line" style="font-size:0.72rem;display:inline">—</span>`;
+    const num = Number(d);
+    const col = num > 0 ? "#38bdf8" : num < 0 ? "#4ade80" : "var(--text-muted)";
+    return `<span style="font-size:0.74rem;font-weight:700;color:${col}">${num > 0 ? "▲" : num < 0 ? "▼" : "•"}${Math.abs(num).toFixed(0)}%</span>`;
   };
   const trendBadge = st.trend_pct === null || st.trend_pct === undefined
     ? ""
@@ -9582,11 +9842,59 @@ async function loadMaintenanceAndAnalytics() {
       { l: pl ? "Zużyty filament" : "Filament used", v: `${kgFmt(s.total_grams)}${trendBadge}` },
       { l: pl ? "Łączny koszt (mat.+prąd)" : "Total cost (mat.+power)", v: `${fmtPln(s.combined_cost_pln || 0)}` },
       { l: pl ? "Średnio / wydruk" : "Avg / print", v: `${fmtPln(s.cost_per_print_pln || 0)} • ${Math.round(s.avg_grams_per_print || 0)} g` },
-      { l: pl ? "Koszt / godz. i / g" : "Cost / hour & / g", v: `${fmtPln(s.cost_per_hour_pln || 0)}/h • ${Number(s.cost_per_gram_pln || 0).toFixed(3)}/g` },
-      { l: pl ? "Czas druku / prąd" : "Print time / power", v: `${Number(s.total_hours || 0).toFixed(1)} h • ${Number(s.energy_kwh || 0).toFixed(2)} kWh` },
+      { l: pl ? "Koszt / godz. i / g" : "Cost / hour & / g", v: `${fmtPln(s.cost_per_hour_pln || 0)}/h • ${Number(s.cost_per_gram_pln || 0).toFixed(3)} ${curLbl}/g` },
+      { l: pl ? "Średnia prędkość druku" : "Avg throughput", v: `${Number(eff.grams_per_hour_avg || 0).toFixed(1)} g/h` },
+      { l: pl ? "Czas pracy / Obciążenie" : "Runtime / Duty cycle", v: `${Number(s.total_hours || 0).toFixed(1)} h (${Number(eff.duty_cycle_pct || 0).toFixed(1)}%)` },
+      { l: pl ? "Struktura kosztów (Mat./Prąd)" : "Cost split (Fil./Power)", v: `${Number(eff.fil_share_pct ?? 100).toFixed(0)}% / ${Number(eff.energy_share_pct ?? 0).toFixed(0)}% (${Number(s.energy_kwh || 0).toFixed(2)} kWh)` },
+      { l: pl ? "Wartość filamentu na półce" : "Active stock value", v: `${fmtPln(iv.total_remaining_value_pln ?? an.inventory_health?.total_stock_value_pln ?? 0)}` },
+      { l: pl ? "Potencjał taryfy nocnej G12" : "Est. night-tariff savings", v: `~${fmtPln(eff.est_night_tariff_savings_pln || 0)} (${Number(eff.night_prints_share_pct || 0).toFixed(0)}% 🌙)` },
       { l: pl ? "Tempo tygodniowe" : "Weekly pace", v: `~${kgFmt(st.grams_per_week || 0)}/${pl ? "tydz." : "wk"}` },
-      { l: pl ? "Suszenie (sesje)" : "Drying sessions", v: `${Number(drySt.total_sessions || 0)}× (${Number(drySt.total_hours || 0).toFixed(1)} h)` },
+      { l: pl ? "Suszenie / Spłata ROI" : "Drying / Printer ROI", v: `${Number(drySt.total_sessions || 0)}× (${Number(drySt.total_hours || 0).toFixed(1)}h) • ${Number(broi.printer_payoff_pct || 0).toFixed(0)}% ROI` },
     ].map((c) => `<div class="waste-kpi"><div class="waste-kpi-lbl">${esc(c.l)}</div><div class="waste-kpi-val">${c.v}</div></div>`).join("");
+  }
+
+  // Segmented Outcome & Reliability Bar
+  const outEl = $("#analytics-outcomes-bar");
+  if (outEl) {
+    const okPct = Number(out.ok_pct ?? s.success_rate_pct ?? 100);
+    const canPct = Number(out.cancel_pct ?? 0);
+    const failPct = Number(out.fail_pct ?? 0);
+    outEl.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.025);border:1px solid var(--border)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:0.78rem;margin-bottom:6px">
+        <strong>🎯 ${pl ? "Niezawodność wydruków i bilans strat" : "Print Outcomes & Waste Breakdown"}</strong>
+        <span>
+          <span style="color:#4ade80;font-weight:700">✅ ${pl ? "Ukończone" : "Completed"}: ${Number(out.ok_cnt ?? s.completed_count ?? 0)} (${okPct.toFixed(1)}%)</span> •
+          <span style="color:#fbbf24">⏹️ ${pl ? "Anulowane" : "Cancelled"}: ${Number(out.cancel_cnt ?? s.cancelled_count ?? 0)} (${canPct.toFixed(1)}%)</span> •
+          <span style="color:#f87171">❌ ${pl ? "Błędy" : "Failed"}: ${Number(out.fail_cnt ?? s.failed_count ?? 0)} (${failPct.toFixed(1)}%)</span>
+        </span>
+      </div>
+      <div style="display:flex;height:9px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,0.06)">
+        <div style="width:${okPct}%;background:#22c55e"></div>
+        <div style="width:${canPct}%;background:#f59e0b"></div>
+        <div style="width:${failPct}%;background:#ef4444"></div>
+      </div>
+      <div class="muted-line" style="margin-top:6px;font-size:0.74rem">
+        ♻️ ${pl ? "Płukanie wielokolorowe (Purge + wieża)" : "Multicolor purge + tower"}: <strong>${Number(out.completed_purge_grams ?? s.completed_purge_grams ?? 0).toFixed(1)} g</strong> •
+        🗑️ ${pl ? "Straty na przerwanych/błędnych" : "Failed/cancelled scrap"}: <strong>${Number(out.failed_scrap_grams ?? s.failed_scrap_grams ?? 0).toFixed(1)} g</strong> •
+        💸 ${pl ? "Łączny koszt odpadu" : "Total waste cost"}: <strong>${fmtPln(out.wasted_pln ?? s.total_waste_cost_pln ?? 0)}</strong>
+      </div>
+    </div>`;
+  }
+
+  // 30-Day Month-over-Month (MoM) Comparison Strip
+  const momEl = $("#analytics-mom-strip");
+  if (momEl) {
+    momEl.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.22)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <strong style="font-size:0.79rem">📈 ${pl ? "Porównanie 30 dni vs poprzednie 30 dni (MoM)" : "Last 30 Days vs Previous 30 Days (MoM)"}</strong>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;font-size:0.78rem">
+        <div><span class="muted-line">${pl ? "Filament 30d:" : "30d Filament:"}</span> <strong>${kgFmt(mom.cur_30d_grams || 0)}</strong> ${fmtDelta(mom.grams_delta_pct)} <span class="muted-line">(${pl ? "poprz." : "prev."} ${kgFmt(mom.prev_30d_grams || 0)})</span></div>
+        <div><span class="muted-line">${pl ? "Wydruki 30d:" : "30d Prints:"}</span> <strong>${Number(mom.cur_30d_prints || 0)}</strong> ${fmtDelta(mom.prints_delta_pct)} <span class="muted-line">(${pl ? "poprz." : "prev."} ${Number(mom.prev_30d_prints || 0)})</span></div>
+        <div><span class="muted-line">${pl ? "Czas druku 30d:" : "30d Print time:"}</span> <strong>${Number(mom.cur_30d_hours || 0).toFixed(1)} h</strong> ${fmtDelta(mom.hours_delta_pct)} <span class="muted-line">(${pl ? "poprz." : "prev."} ${Number(mom.prev_30d_hours || 0).toFixed(1)} h)</span></div>
+        <div><span class="muted-line">${pl ? "Koszt 30d:" : "30d Cost:"}</span> <strong>${fmtPln(mom.cur_30d_cost_pln || 0)}</strong> ${fmtDelta(mom.cost_delta_pct)} <span class="muted-line">(${pl ? "poprz." : "prev."} ${fmtPln(mom.prev_30d_cost_pln || 0)})</span></div>
+      </div>
+    </div>`;
   }
 
   // 30/60-day Material Restock Planner & Watch List (15-45d)
@@ -9670,12 +9978,46 @@ async function loadMaintenanceAndAnalytics() {
     return `<div class="bar-col"><div class="bar-val">${Math.round(Number(d.grams || 0))}g</div><div class="bar-fill" style="height:${hPct}%"></div><div class="bar-lbl">${esc(String(d.day || "").slice(5))}</div></div>`;
   }).join("");
 
+  // 6-Month Visual Dual-Bar Trend Chart
+  const monBarsEl = $("#chart-monthly-bars");
+  if (monBarsEl) {
+    const mon6 = (an.monthly || []).slice(0, 6).reverse();
+    if (mon6.length) {
+      const mxMG = Math.max(10, ...mon6.map((m) => Number(m.grams || 0)));
+      const mxMC = Math.max(5, ...mon6.map((m) => Number(m.filament_pln || 0) + Number(m.energy_pln || 0)));
+      monBarsEl.innerHTML = `<div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid var(--border)">
+        <div class="muted-line" style="font-size:0.73rem;margin-bottom:6px;display:flex;justify-content:space-between">
+          <span>📊 ${pl ? "Trend 6-miesięczny" : "6-Month Trend"}</span>
+          <span><span style="color:#00ae42">■</span> ${pl ? "Filament (g)" : "Grams"} &nbsp; <span style="color:#38bdf8">■</span> ${pl ? "Koszt" : "Cost"} (${curLbl})</span>
+        </div>
+        <div style="display:flex;align-items:flex-end;gap:10px;height:96px;padding-top:14px">
+          ${mon6.map((m) => {
+            const gV = Number(m.grams || 0);
+            const cV = Number(m.filament_pln || 0) + Number(m.energy_pln || 0);
+            const gh = Math.max(4, Math.round((gV / mxMG) * 64));
+            const ch = Math.max(4, Math.round((cV / mxMC) * 64));
+            return `<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px">
+              <div style="font-size:0.65rem;color:var(--text-muted);white-space:nowrap">${kgFmt(gV)}</div>
+              <div style="display:flex;align-items:flex-end;gap:3px;width:100%;max-width:44px;height:66px;justify-content:center">
+                <div title="${kgFmt(gV)}" style="flex:1;height:${gh}px;background:#00ae42;border-radius:3px 3px 0 0"></div>
+                <div title="${fmtPln(cV)}" style="flex:1;height:${ch}px;background:#38bdf8;border-radius:3px 3px 0 0"></div>
+              </div>
+              <div style="font-size:0.68rem;color:var(--text-muted)">${esc(String(m.month || "").slice(2))}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+    } else {
+      monBarsEl.innerHTML = "";
+    }
+  }
+
   $("#chart-materials-list").innerHTML = (an.by_material || []).map(
     (m) => `<div class="log-item"><div><strong>🧵 ${esc(m.material)}</strong> (${m.count} • <span style="color:#4ade80">${Number(m.success_rate_pct ?? 100).toFixed(0)}% OK</span>)</div><div><strong>${Number(m.grams || 0).toFixed(1)} g</strong> • <span style="color:#4ade80">${fmtPln(m.cost_pln || 0)}</span></div></div>`
   ).join("");
 
   $("#chart-monthly-list").innerHTML = (an.monthly || []).map(
-    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count} • ${Number(m.hours || 0).toFixed(1)}h)</div><strong>${fmtPln(Number(m.filament_pln || 0) + Number(m.energy_pln || 0))}</strong></div>`
+    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count}× • ${kgFmt(m.grams || 0)} • ${Number(m.hours || 0).toFixed(1)}h)</div><strong>${fmtPln(Number(m.filament_pln || 0) + Number(m.energy_pln || 0))}</strong></div>`
   ).join("");
 
   // Top Colors & Filaments Leaderboard (with full PLA Matte Ash Gray names)
@@ -9698,6 +10040,54 @@ async function loadMaintenanceAndAnalytics() {
       : `<div class="muted-line">${pl ? "Brak danych o kolorach w wybranym okresie." : "No color usage data in this period."}</div>`;
   }
 
+  // Brand Leaderboard
+  const brandsEl = $("#analytics-brands-box");
+  if (brandsEl) {
+    const brands = Array.isArray(an.by_brand) ? an.by_brand : [];
+    const mxBG = Math.max(1, ...brands.map((b) => Number(b.total_used_g || 0) + Number(b.remaining_g || 0)));
+    brandsEl.innerHTML = brands.length
+      ? `<div style="border-top:1px solid var(--border);padding-top:10px">
+          <div style="font-weight:700;font-size:0.84rem;margin-bottom:7px">🏷️ ${pl ? "Ranking producentów filamentu (zużycie + zapas)" : "Filament Brand Leaderboard (used + in stock)"}</div>
+          <div class="logs-list">${brands.slice(0, 8).map((b) => {
+            const uPct = Math.max(3, Math.round((Number(b.total_used_g || 0) / mxBG) * 100));
+            return `<div class="log-item" style="flex-direction:column;align-items:stretch;gap:4px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:0.8rem">
+                <span><strong>${esc(b.brand)}</strong> <span class="muted-line" style="display:inline">(${b.active_spools}/${b.spools_count} ${pl ? "szpul" : "spools"} • ~${fmtPln(b.avg_cost_per_kg)}/kg)</span></span>
+                <span><strong>${kgFmt(b.total_used_g)}</strong> ${pl ? "zużyto" : "used"} • <span style="color:#4ade80">${kgFmt(b.remaining_g)} (${fmtPln(b.stock_value_pln)})</span></span>
+              </div>
+              <div style="height:5px;border-radius:3px;background:rgba(255,255,255,0.07);overflow:hidden"><div style="height:100%;width:${uPct}%;background:#38bdf8;border-radius:3px"></div></div>
+            </div>`;
+          }).join("")}</div>
+        </div>`
+      : "";
+  }
+
+  // 7x4 Weekly x Time-of-Day Heatmap
+  const hmEl = $("#analytics-heatmap-box");
+  if (hmEl) {
+    const hm = Array.isArray(an.heatmap_7x4) && an.heatmap_7x4.length === 7 ? an.heatmap_7x4 : Array.from({ length: 7 }, () => [0, 0, 0, 0]);
+    const hmG = Array.isArray(an.heatmap_7x4_grams) && an.heatmap_7x4_grams.length === 7 ? an.heatmap_7x4_grams : Array.from({ length: 7 }, () => [0, 0, 0, 0]);
+    const mxCell = Math.max(1, ...hm.flat());
+    const wdShort = pl ? ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+    const slotHdrs = pl ? ["🌙 00–06", "🌅 06–12", "☀️ 12–18", "🌆 18–24"] : ["🌙 00–06", "🌅 06–12", "☀️ 12–18", "🌆 18–24"];
+    hmEl.innerHTML = `<div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid var(--border)">
+      <div style="font-size:0.76rem;font-weight:700;margin-bottom:6px">🗓️ ${pl ? "Mapa aktywności 7×4 (Dzień tygodnia × Pora dnia)" : "7×4 Activity Heatmap (Weekday × Time of Day)"}</div>
+      <div style="display:grid;grid-template-columns:36px repeat(4,1fr);gap:4px;font-size:0.7rem;align-items:center">
+        <div></div>
+        ${slotHdrs.map((h) => `<div style="text-align:center;color:var(--text-muted);font-size:0.66rem">${h}</div>`).join("")}
+        ${wdShort.map((dLbl, dIdx) => `
+          <div style="font-weight:700;color:var(--text-muted)">${dLbl}</div>
+          ${[0, 1, 2, 3].map((bIdx) => {
+            const cnt = Number(hm[dIdx]?.[bIdx] || 0);
+            const gCell = Number(hmG[dIdx]?.[bIdx] || 0);
+            const alpha = cnt > 0 ? (0.18 + 0.72 * (cnt / mxCell)).toFixed(2) : "0.04";
+            return `<div title="${dLbl} ${slotHdrs[bIdx]}: ${cnt}× (${Math.round(gCell)} g)" style="text-align:center;padding:5px 2px;border-radius:6px;background:rgba(0,174,66,${alpha});border:1px solid rgba(255,255,255,0.06);color:${cnt > 0 ? "#fff" : "var(--text-muted)"};font-weight:${cnt > 0 ? "700" : "400"}">${cnt > 0 ? `${cnt}×` : "·"}</div>`;
+          }).join("")}
+        `).join("")}
+      </div>
+    </div>`;
+  }
+
   // Printing Rhythm, Streaks, Records & Inventory Health
   const rhythmEl = $("#analytics-rhythm-box");
   if (rhythmEl) {
@@ -9712,7 +10102,7 @@ async function loadMaintenanceAndAnalytics() {
     rhythmEl.innerHTML = `
       <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:12px">
         <div><div class="muted-line" style="font-size:0.75rem">${pl ? "Dni tygodnia" : "Day of week"}</div>${miniBars(wdArr, wdLbls, "#38bdf8")}</div>
-        <div><div class="muted-line" style="font-size:0.75rem">${pl ? "Pora dnia" : "Time of day"}</div>${miniBars(hrArr, hrLbls, "#a78bfa")}</div>
+        <div><div class="muted-line" style="font-size:0.75rem">${pl ? "Pora dnia" : "Time of day"}</div>${miniBars(hrArr, hrLbls, "#f59e0b")}</div>
       </div>
       <div class="muted-line" style="margin-top:8px">🔥 ${pl ? "Aktualna seria" : "Current streak"}: <strong>${Number(st.current_days || 0)} ${pl ? "dni" : "d"}</strong> • ${pl ? "Rekord" : "Best"}: <strong>${Number(st.best_days || 0)} ${pl ? "dni" : "d"}</strong> • ${pl ? "Dni z drukiem" : "Active days"}: <strong>${Number(st.active_days || 0)}</strong></div>
     `;
@@ -9726,24 +10116,91 @@ async function loadMaintenanceAndAnalytics() {
     if (rec.longest) lines.push(`⏱️ ${pl ? "Najdłuższy" : "Longest"}: <strong>${esc(rec.longest.title)}</strong> (${fmtDuration(rec.longest.duration_seconds)})`);
     if (rec.heaviest) lines.push(`⚖️ ${pl ? "Najcięższy" : "Heaviest"}: <strong>${esc(rec.heaviest.title)}</strong> (${Number(rec.heaviest.grams).toFixed(1)} g)`);
     if (rec.most_expensive) lines.push(`💰 ${pl ? "Najdroższy" : "Most expensive"}: <strong>${esc(rec.most_expensive.title)}</strong> (${fmtPln(rec.most_expensive.total_cost_pln)})`);
+    if (rec.fastest_throughput) lines.push(`⚡ ${pl ? "Najszybszy przepływ" : "Fastest throughput"}: <strong>${esc(rec.fastest_throughput.title)}</strong> (${Number(rec.fastest_throughput.grams_per_hour).toFixed(1)} g/h)`);
+    if (rec.most_economical) lines.push(`🪙 ${pl ? "Najbardziej ekonomiczny" : "Most economical"}: <strong>${esc(rec.most_economical.title)}</strong> (${Number(rec.most_economical.cost_per_gram_pln).toFixed(3)} ${curLbl}/g)`);
     if (rep.length) lines.push(`🔁 ${pl ? "Najczęściej drukowane" : "Most repeated"}: ${rep.slice(0, 3).map((r) => `<strong>${esc(r.title)}</strong> (${r.count}×)`).join(", ")}`);
     recEl.innerHTML = lines.length
-      ? `<div style="padding:9px 11px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:0.8rem;display:grid;gap:4px"><strong>🏆 ${pl ? "Rekordy w okresie" : "Records"}</strong>${lines.map((x) => `<div>${x}</div>`).join("")}</div>`
+      ? `<div style="padding:9px 11px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:0.8rem;display:grid;gap:4px"><strong>🏆 ${pl ? "Rekordy warsztatu" : "Workshop Records"}</strong>${lines.map((x) => `<div>${x}</div>`).join("")}</div>`
       : "";
   }
 
   const invEl = $("#analytics-inventory-health-box");
   if (invEl) {
     const ih = an.inventory_health || {};
-    invEl.innerHTML = `<div style="padding:9px 11px;border-radius:10px;background:rgba(0,174,66,0.08);border:1px solid rgba(74,222,128,0.3);font-size:0.8rem">
-      <strong>🧵 ${pl ? "Kondycja magazynu" : "Inventory Health"}:</strong>
-      ${Number(ih.active_spools || 0)} ${pl ? "szpul" : "spools"} • <strong>${kgFmt(ih.total_stock_g || 0)}</strong> (~<strong>${fmtPln(ih.total_stock_value_pln || 0)}</strong>)
-      ${ih.runway_weeks ? ` • ⏳ ${pl ? "zapas na" : "runway"} ~<strong>${ih.runway_weeks} ${pl ? "tyg." : "wks"}</strong>` : ""}
-      ${ih.low_spools_count > 0 ? ` • <span style="color:#fde68a">📉 ${ih.low_spools_count} ${pl ? "niski stan" : "low"}</span>` : ""}
-      ${ih.wet_spools_count > 0 ? ` • <span style="color:#fca5a5">💧 ${ih.wet_spools_count} ${pl ? "do suszenia" : "need drying"}</span>` : ""}
+    const cheapTxt = iv.cheapest_spool ? `<div>💚 ${pl ? "Najtańsza szpula" : "Cheapest spool"}: <strong>${esc(iv.cheapest_spool.label)}</strong> (${fmtPln(iv.cheapest_spool.cost_per_kg)}/kg)</div>` : "";
+    const priceTxt = iv.priciest_spool ? `<div>💎 ${pl ? "Najdroższa szpula" : "Priciest spool"}: <strong>${esc(iv.priciest_spool.label)}</strong> (${fmtPln(iv.priciest_spool.cost_per_kg)}/kg)</div>` : "";
+    invEl.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:rgba(0,174,66,0.08);border:1px solid rgba(74,222,128,0.3);font-size:0.8rem;display:grid;gap:4px">
+      <div>
+        <strong>🧵 ${pl ? "Wycena i kondycja magazynu" : "Inventory Valuation & Health"}:</strong>
+        ${Number(ih.active_spools || 0)} ${pl ? "aktywnych" : "active"} (${Number(iv.archived_spools_count || 0)} ${pl ? "arch." : "arch."}) •
+        <strong>${kgFmt(ih.total_stock_g || 0)}</strong> (~<strong>${fmtPln(ih.total_stock_value_pln || 0)}</strong>)
+        ${ih.runway_weeks ? ` • ⏳ ${pl ? "zapas na" : "runway"} ~<strong>${ih.runway_weeks} ${pl ? "tyg." : "wks"}</strong>` : ""}
+      </div>
+      <div class="muted-line" style="font-size:0.75rem">
+        💳 ${pl ? "Wartość zakupiona łącznie" : "Total purchased"}: <strong>${fmtPln(iv.total_purchased_value_pln || 0)}</strong> •
+        🔥 ${pl ? "Przedrukowano" : "Consumed"}: <strong>${fmtPln(iv.consumed_value_pln || 0)}</strong> •
+        🏷️ ${pl ? "Śr. cena" : "Avg"}: <strong>${fmtPln(iv.avg_price_per_kg || 0)}/kg</strong> •
+        ♻️ ${pl ? "Wolne puste szpule" : "Reusable empty spools"}: <strong>${Number(iv.reusable_empty_spools || 0)}</strong>
+      </div>
+      ${cheapTxt}${priceTxt}
     </div>`;
   }
 }
+
+function trMaintItemNamePl(raw) {
+  const s = String(raw || "").trim();
+  const low = s.toLowerCase();
+  if (low.includes("wash pei") || (low.includes("pei") && low.includes("plate"))) return "Mycie płyty stołu PEI ciepłą wodą z płynem";
+  if (low.includes("lubricate") && low.includes("y")) return "Smarowanie prowadnic osi Y";
+  if (low.includes("lubricate") && low.includes("x")) return "Smarowanie prowadnicy / prętów osi X";
+  if (low.includes("lead") || (low.includes("lubricate") && low.includes("z"))) return "Czyszczenie i smarowanie śrub trapezowych Z";
+  if (low.includes("nozzle") || low.includes("hotend") || low.includes("silicone sock")) return "Przegląd dyszy, skarpety silikonowej i nożyka";
+  if (low.includes("extruder") || low.includes("belt")) return "Kontrola naciągu pasków i kół ekstrudera";
+  if (low.includes("carbon rod")) return "Czyszczenie prętów węglowych (IPA)";
+  if (low.includes("ptfe")) return "Kontrola rurek PTFE i rozdzielacza AMS";
+  if (low.includes("cutter") || low.includes("wiper")) return "Czyszczenie nożyka filamentu i wycieraczki";
+  return s;
+}
+
+function trMaintItemDescPl(raw) {
+  const s = String(raw || "").trim();
+  const low = s.toLowerCase();
+  if (low.includes("dish soap") || low.includes("warm water")) return "Umyj ciepłą wodą z płynem do naczyń dla pewnej adhezji pierwszej warstwy.";
+  if (low.includes("lubricant oil") || low.includes("wipe dust")) return "Przetrzyj kurz i nanieś cienką warstwę oleju smarującego.";
+  if (low.includes("grease")) return "Usuń stary smar ze śrub Z i nałóż świeży smar PTFE / litowy.";
+  if (low.includes("silicone sock") || low.includes("nozzle tip")) return "Sprawdź zużycie końcówki dyszy, skarpetę silikonową i ostrze obcinaka.";
+  if (low.includes("extruder gear") || low.includes("filament dust")) return "Przedmuchaj i oczyść radełka ekstrudera z pyłu filamentu.";
+  if (low.includes("ptfe tube")) return "Sprawdź zagięcia rurek PTFE i opory przesuwu filamentu.";
+  return s;
+}
+
+window.editMaintIntervalPc = async (itemId, curHours) => {
+  const pl = isPlLang();
+  const raw = prompt(pl ? "Nowy interwał serwisowy (w godzinach druku):" : "New maintenance interval (print hours):", String(curHours || 50));
+  if (raw === null) return;
+  const hrs = Math.max(1, parseFloat(raw) || Number(curHours || 50));
+  try {
+    await api(`/api/maintenance/${Number(itemId)}`, { method: "PATCH", body: JSON.stringify({ interval_hours: hrs }) });
+    toast(pl ? "✏️ Zaktualizowano interwał serwisowy." : "✏️ Maintenance interval updated.");
+    loadMaintenanceAndAnalytics();
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.deleteMaintItemPc = async (itemId) => {
+  const pl = isPlLang();
+  if (!confirm(pl ? "Usunąć to zadanie z harmonogramu serwisowego?" : "Delete this maintenance task?")) return;
+  try {
+    await api(`/api/maintenance/${Number(itemId)}`, { method: "DELETE" });
+    toast(pl ? "🗑️ Usunięto zadanie serwisowe." : "🗑️ Maintenance task deleted.");
+    loadMaintenanceAndAnalytics();
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
 
 function trMaintItemName(raw) {
   const s = String(raw || "");
@@ -10433,7 +10890,7 @@ async function openNewSpoolModal() {
   if ($("#spool-pa-k")) $("#spool-pa-k").value = "";
   if ($("#spool-nozzle-temp")) $("#spool-nozzle-temp").value = "";
   if ($("#spool-bed-temp")) $("#spool-bed-temp").value = "";
-  if ($("#spool-cal-details")) $("#spool-cal-details").open = false;
+  if ($("#spool-adv-details")) $("#spool-adv-details").open = false;
   if ($("#spool-is-refill")) $("#spool-is-refill").checked = false;
   openModal("modal-spool");
 }
@@ -10468,9 +10925,9 @@ window.openEditSpoolModal = async (spoolId) => {
   $("#spool-pa-k").value = sp.pa_k ?? "";
   $("#spool-nozzle-temp").value = (sp.nozzle_temp ?? sp.nozzle_temp_opt) ?? "";
   $("#spool-bed-temp").value = (sp.bed_temp ?? sp.bed_temp_opt) ?? "";
-  const calDet = $("#spool-cal-details");
+  const calDet = $("#spool-adv-details");
   if (calDet) {
-    calDet.open = Boolean(sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null);
+    calDet.open = Boolean(sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null || (sp.notes && String(sp.notes).trim()));
   }
   $("#spool-notes").value = sp.notes || "";
   openModal("modal-spool");
@@ -10740,6 +11197,44 @@ window.restoreSpool = async (spoolId, hadSlots = false) => {
     loadDashboard();
   } catch (err) {
     toast(err.message || "Restore error", "error");
+  }
+};
+
+window.deleteArchivedSpoolPermanently = async (spoolId) => {
+  const pl = isPlLang();
+  const sp = (state._archivedCache || []).find((s) => Number(s.id) === Number(spoolId));
+  const lbl = sp ? `#${sp.id} ${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim() : `#${spoolId}`;
+  if (!confirm(pl ? `Trwale usunąć szpulę ${lbl} z archiwum?\nTej operacji nie można cofnąć.` : `Permanently delete spool ${lbl} from archive?\nThis action cannot be undone.`)) {
+    return;
+  }
+  try {
+    await api(`/api/spools/${Number(spoolId)}?permanent=true`, { method: "DELETE" });
+    state._archivedCache = (state._archivedCache || []).filter((s) => Number(s.id) !== Number(spoolId));
+    toast(pl ? `🗑️ Trwale usunięto szpulę ${lbl} z archiwum.` : `🗑️ Permanently deleted spool ${lbl} from archive.`);
+    loadDashboard();
+  } catch (err) {
+    toast(err.message || "Delete error", "error");
+  }
+};
+
+window.clearAllArchivedSpoolsPc = async () => {
+  const pl = isPlLang();
+  const v = getSpoolView();
+  const targets = (state._archivedCache || []).filter((sp) => spoolMatchesQuery(sp, v.q));
+  if (!targets.length) return;
+  if (!confirm(pl ? `Trwale usunąć wszystkie widoczne szpule z archiwum (${targets.length} szt.)?\nTej operacji nie można cofnąć.` : `Permanently delete all visible archived spools (${targets.length})?\nThis cannot be undone.`)) {
+    return;
+  }
+  try {
+    for (const sp of targets) {
+      await api(`/api/spools/${Number(sp.id)}?permanent=true`, { method: "DELETE" });
+    }
+    const removedSet = new Set(targets.map((s) => Number(s.id)));
+    state._archivedCache = (state._archivedCache || []).filter((s) => !removedSet.has(Number(s.id)));
+    toast(pl ? `🧹 Trwale usunięto ${targets.length} szpul z archiwum.` : `🧹 Permanently deleted ${targets.length} archived spool(s).`);
+    loadDashboard();
+  } catch (err) {
+    toast(err.message || "Clear archive error", "error");
   }
 };
 
@@ -11362,10 +11857,15 @@ document.addEventListener("DOMContentLoaded", () => {
       "#roi-summary-line",
       "#client-orders-list",
       "#analytics-kpi-grid",
+      "#analytics-outcomes-bar",
+      "#analytics-mom-strip",
       "#analytics-restock-planner-card",
       "#analytics-waste-strip",
       "#analytics-shopping-list-card",
+      "#chart-monthly-bars",
       "#analytics-top-colors-list",
+      "#analytics-brands-box",
+      "#analytics-heatmap-box",
       "#analytics-rhythm-box",
       "#analytics-records-box",
       "#analytics-inventory-health-box",
@@ -13255,7 +13755,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.60";
+    const curVer = info?.current_version || "8.3.61";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

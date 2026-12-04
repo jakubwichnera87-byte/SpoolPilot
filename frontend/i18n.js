@@ -1708,10 +1708,10 @@
       "set.dl_sub": "SpoolPilot v8.3 unterstützt Bambu Lab, Klipper/Moonraker, PrusaLink & OctoPrint, 250+ KI-Vorschläge, AMS, Cloud-Backups & NFC.",
       "set.win_title": "Windows Desktop + System-Tray (v8.3)",
       "set.win_sub": "Native Desktop-App mit Live-Tray-Icon, Mini-HUD und Setup.exe-Installer.",
-      "set.win_btn": "SpoolPilot_Setup_v8.3.60.exe laden",
+      "set.win_btn": "SpoolPilot_Setup_v8.3.61.exe laden",
       "set.db_backup": "Datenbank-Backup (.db)",
       "set.apk_title": "SpoolPilot Android v8.3 (120Hz • 4 Widgets • AI Scanner • NFC)",
-      "set.apk_btn": "SpoolPilot-v8.3.60.apk laden",
+      "set.apk_btn": "SpoolPilot-v8.3.61.apk laden",
 
       "set.fleet_card_title": "🖨️ Bambu Lab Druckerflotte, AMS-System & Preissätze",
       "set.fleet_heading": "🖨️ Deine Bambu Lab Druckerflotte",
@@ -2151,10 +2151,10 @@
       "set.dl_sub": "SpoolPilot v8.3 soporta Bambu Lab, Klipper/Moonraker, PrusaLink y OctoPrint, 250+ recomendaciones IA, AMS, copias en la nube y NFC.",
       "set.win_title": "Windows Desktop + Bandeja del Sistema (v8.3)",
       "set.win_sub": "App nativa con icono de progreso en vivo, Mini-HUD e instalador Setup.exe.",
-      "set.win_btn": "Descargar SpoolPilot_Setup_v8.3.60.exe",
+      "set.win_btn": "Descargar SpoolPilot_Setup_v8.3.61.exe",
       "set.db_backup": "Copia de base (.db)",
       "set.apk_title": "SpoolPilot Android v8.3 (120Hz • 4 Widgets • Escáner IA • NFC)",
-      "set.apk_btn": "Descargar SpoolPilot-v8.3.60.apk",
+      "set.apk_btn": "Descargar SpoolPilot-v8.3.61.apk",
 
       "set.fleet_card_title": "🖨️ Flota de Impresoras Bambu Lab, Sistema AMS y Tarifas",
       "set.fleet_heading": "🖨️ Tu Flota de Impresoras Bambu Lab",
@@ -2594,10 +2594,10 @@
       "set.dl_sub": "SpoolPilot v8.3 prend en charge Bambu Lab, Klipper/Moonraker, PrusaLink & OctoPrint, 250+ suggestions IA, AMS, sauvegardes cloud & NFC.",
       "set.win_title": "Windows Desktop + Barre Système (v8.3)",
       "set.win_sub": "Application native avec icône temps réel, Mini-HUD et installateur Setup.exe.",
-      "set.win_btn": "Télécharger SpoolPilot_Setup_v8.3.60.exe",
+      "set.win_btn": "Télécharger SpoolPilot_Setup_v8.3.61.exe",
       "set.db_backup": "Sauvegarde base (.db)",
       "set.apk_title": "SpoolPilot Android v8.3 (120Hz • 4 Widgets • Scanner IA • NFC)",
-      "set.apk_btn": "Télécharger SpoolPilot-v8.3.60.apk",
+      "set.apk_btn": "Télécharger SpoolPilot-v8.3.61.apk",
 
       "set.fleet_card_title": "🖨️ Flotte d'Imprimantes Bambu Lab, Système AMS & Tarifs",
       "set.fleet_heading": "🖨️ Votre Flotte d'Imprimantes Bambu Lab",
@@ -3037,10 +3037,10 @@
       "set.dl_sub": "SpoolPilot v8.3 podporuje Bambu Lab, Klipper/Moonraker, PrusaLink a OctoPrint, 250+ AI doporučení, AMS, cloudové zálohy a NFC.",
       "set.win_title": "Windows Desktop + Oznamovací Oblast (v8.3)",
       "set.win_sub": "Nativní okenní aplikace s živou ikonou u hodin, Mini-HUD a instalátorem Setup.exe.",
-      "set.win_btn": "Stáhnout SpoolPilot_Setup_v8.3.60.exe",
+      "set.win_btn": "Stáhnout SpoolPilot_Setup_v8.3.61.exe",
       "set.db_backup": "Záloha databáze (.db)",
       "set.apk_title": "SpoolPilot Android v8.3 (120Hz • 4 Widgety • AI Skener • NFC)",
-      "set.apk_btn": "Stáhnout SpoolPilot-v8.3.60.apk",
+      "set.apk_btn": "Stáhnout SpoolPilot-v8.3.61.apk",
 
       "set.fleet_card_title": "🖨️ Flotila Tiskáren Bambu Lab, Systém AMS a Sazby",
       "set.fleet_heading": "🖨️ Vaše Flotila Tiskáren Bambu Lab",
@@ -3291,9 +3291,9 @@
 
   const V820_I18N = {
     en: {
-      "page.title": "SpoolPilot v8.3.60 — Universal 3D Printer & Filament Command Center",
-      "set.win_btn": "💿 Download SpoolPilot_Setup_v8.3.60.exe",
-      "set.apk_btn": "📲 Download SpoolPilot-v8.3.60.apk",
+      "page.title": "SpoolPilot v8.3.61 — Universal 3D Printer & Filament Command Center",
+      "set.win_btn": "💿 Download SpoolPilot_Setup_v8.3.61.exe",
+      "set.apk_btn": "📲 Download SpoolPilot-v8.3.61.apk",
       "spools.scan_label_btn": "📷 Scan Spool Label (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Multi-Color .3mf Pre-Flight Spool Check",
@@ -3320,9 +3320,9 @@
       "prints.quick_deduct_custom": "Custom g",
     },
     pl: {
-      "page.title": "SpoolPilot v8.3.60 — Uniwersalne Centrum Druku 3D i Filamentów",
-      "set.win_btn": "💿 Pobierz SpoolPilot_Setup_v8.3.60.exe",
-      "set.apk_btn": "📲 Pobierz SpoolPilot-v8.3.60.apk",
+      "page.title": "SpoolPilot v8.3.61 — Uniwersalne Centrum Druku 3D i Filamentów",
+      "set.win_btn": "💿 Pobierz SpoolPilot_Setup_v8.3.61.exe",
+      "set.apk_btn": "📲 Pobierz SpoolPilot-v8.3.61.apk",
       "spools.scan_label_btn": "📷 Skanuj etykietę (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Kontrola przed drukiem .3mf (Pre-Flight)",
@@ -3349,9 +3349,9 @@
       "prints.quick_deduct_custom": "Własne g",
     },
     de: {
-      "page.title": "SpoolPilot v8.3.60 — Universelle 3D-Druck- & Filament-Zentrale",
-      "set.win_btn": "💿 SpoolPilot_Setup_v8.3.60.exe herunterladen",
-      "set.apk_btn": "📲 SpoolPilot-v8.3.60.apk herunterladen",
+      "page.title": "SpoolPilot v8.3.61 — Universelle 3D-Druck- & Filament-Zentrale",
+      "set.win_btn": "💿 SpoolPilot_Setup_v8.3.61.exe herunterladen",
+      "set.apk_btn": "📲 SpoolPilot-v8.3.61.apk herunterladen",
       "spools.scan_label_btn": "📷 Etikett scannen (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Mehrfarben-.3mf Pre-Flight-Prüfung",
@@ -3378,9 +3378,9 @@
       "prints.quick_deduct_custom": "Eigene g",
     },
     es: {
-      "page.title": "SpoolPilot v8.3.60 — Centro Universal de Impresión 3D y Filamentos",
-      "set.win_btn": "💿 Descargar SpoolPilot_Setup_v8.3.60.exe",
-      "set.apk_btn": "📲 Descargar SpoolPilot-v8.3.60.apk",
+      "page.title": "SpoolPilot v8.3.61 — Centro Universal de Impresión 3D y Filamentos",
+      "set.win_btn": "💿 Descargar SpoolPilot_Setup_v8.3.61.exe",
+      "set.apk_btn": "📲 Descargar SpoolPilot-v8.3.61.apk",
       "spools.scan_label_btn": "📷 Escanear etiqueta (IA)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Comprobación Pre-Flight .3mf Multicolor",
@@ -3407,9 +3407,9 @@
       "prints.quick_deduct_custom": "Personalizado g",
     },
     fr: {
-      "page.title": "SpoolPilot v8.3.60 — Centre Universel d'Impression 3D & Filaments",
-      "set.win_btn": "💿 Télécharger SpoolPilot_Setup_v8.3.60.exe",
-      "set.apk_btn": "📲 Télécharger SpoolPilot-v8.3.60.apk",
+      "page.title": "SpoolPilot v8.3.61 — Centre Universel d'Impression 3D & Filaments",
+      "set.win_btn": "💿 Télécharger SpoolPilot_Setup_v8.3.61.exe",
+      "set.apk_btn": "📲 Télécharger SpoolPilot-v8.3.61.apk",
       "spools.scan_label_btn": "📷 Scanner étiquette (IA)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Contrôle Pre-Flight .3mf Multicouleur",
@@ -3436,9 +3436,9 @@
       "prints.quick_deduct_custom": "Perso g",
     },
     cs: {
-      "page.title": "SpoolPilot v8.3.60 — Univerzální Centrum 3D Tisku a Filamentů",
-      "set.win_btn": "💿 Stáhnout SpoolPilot_Setup_v8.3.60.exe",
-      "set.apk_btn": "📲 Stáhnout SpoolPilot-v8.3.60.apk",
+      "page.title": "SpoolPilot v8.3.61 — Univerzální Centrum 3D Tisku a Filamentů",
+      "set.win_btn": "💿 Stáhnout SpoolPilot_Setup_v8.3.61.exe",
+      "set.apk_btn": "📲 Stáhnout SpoolPilot-v8.3.61.apk",
       "spools.scan_label_btn": "📷 Skenovat štítek (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Vícebarevná kontrola .3mf (Pre-Flight)",
@@ -4329,6 +4329,40 @@
     const norm = raw === "ams" || raw === "standard" ? "ams_std" : raw === "external" ? "none" : raw;
     return t(`ams.${norm}`, amsType || "AMS");
   }
+
+  // v8.3.61 UX, CRUD, Sidebar G-code Studio & Deep Analytics translations
+  Object.assign(DICT.en, {
+    "nav.gcode_studio": "G-code Studio",
+    "nav.gcode_studio_title": "G-code & 120 Nozzle Profile Studio",
+    "live.ai_logs_toggle": "Show / Hide Frame History",
+    "studio.queue_clear_btn": "🧹 Clear Queue",
+    "spools.dry_clear_btn": "🧹 Clear History",
+    "spool.adv_opts_summary": "⚙️ Advanced: Tare, Price/kg, Temps, Diameter, EAN & Notes",
+    "prints.add_manual_btn": "➕ Log Manual Print",
+    "prints.man_title_ph": "Model / job title…",
+    "prints.man_grams_ph": "Grams (g)",
+    "prints.man_mins_ph": "Time (min)",
+    "prints.status_cancelled": "Cancelled",
+    "prints.status_failed_single": "Failed",
+    "prints.man_deduct_lbl": "Deduct from spool",
+    "prints.man_save_btn": "💾 Save Print",
+  });
+  Object.assign(DICT.pl, {
+    "nav.gcode_studio": "G-code Studio",
+    "nav.gcode_studio_title": "Studio G-code i 120 Profili Dyszy",
+    "live.ai_logs_toggle": "Pokaż / ukryj historię klatek",
+    "studio.queue_clear_btn": "🧹 Wyczyść kolejkę",
+    "spools.dry_clear_btn": "🧹 Wyczyść historię",
+    "spool.adv_opts_summary": "⚙️ Zaawansowane: tara, cena/kg, temperatury, średnica, kod EAN i notatki",
+    "prints.add_manual_btn": "➕ Dodaj wydruk ręcznie",
+    "prints.man_title_ph": "Nazwa modelu / wydruku…",
+    "prints.man_grams_ph": "Waga (g)",
+    "prints.man_mins_ph": "Czas (min)",
+    "prints.status_cancelled": "Anulowany",
+    "prints.status_failed_single": "Błąd",
+    "prints.man_deduct_lbl": "Odejmij ze szpuli",
+    "prints.man_save_btn": "💾 Zapisz wydruk",
+  });
 
   window.I18N_LANGS = LANG_META;
   window.t = t;
