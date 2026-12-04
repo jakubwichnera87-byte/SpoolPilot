@@ -4,6 +4,18 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.59] - 2026-12-04
+
+### Fixed
+- **Android G-code Studio Native RPC & Binary Downloads (`android/assets/www/gcode_studio_mobile.js`):**
+  - Routed JSON/GET/POST/DELETE calls in `apiPc()` through `callPcIfReachable` (`Bridge.httpRequestAsync`), adding Tailscale/DoH routing, pair-token auth, and instant (`~3 ms`) fallback when PC is off instead of raw `fetch()` TCP hangs.
+  - Added `AbortController` timeouts + `Authorization: Bearer` pair auth on multipart `.3mf`/`.gcode` uploads, and replaced `<a target="_blank">` links with native **`⬇️ Download`** and **`📤 Share`** buttons using `Bridge.downloadBinaryToDownloads(...)`.
+- **Android ↔ PC Two-Way Sync & Cloud Deduction Guards (`android/assets/www/index.html`):**
+  - Added `hasPendingOrderOps`, `hasPendingQueueOps`, and `hasPendingBookmarkOps` guards in `mergeBundleIntoStore()` so unflushed offline client orders, queue items, and model bookmarks are never overwritten during transient sync retries.
+  - Preserved mobile-ahead Bambu Cloud print gram deductions (`appliedMobileAheadPrints`) when merging bundles from a PC that has not imported that `cloud_task_id` yet, with zero double-deduction once PC catches up via Cloud or LAN MQTT.
+- **PC G-code Studio WebSocket & Localization Polish (`frontend/gcode_studio.js`):**
+  - Replaced `window.location.href = res.download_url` in ZIP export with a hidden `<a download>` click so `/ws` live telemetry never disconnects, and localized the duplicate-cleanup toast in Polish & English.
+
 ## [8.3.58] - 2026-12-04
 
 ### Fixed

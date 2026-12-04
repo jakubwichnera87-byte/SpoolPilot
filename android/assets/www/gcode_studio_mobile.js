@@ -302,6 +302,10 @@
   function resolvePcBase() {
     try {
       if (typeof getPreferredConnMode === "function" && getPreferredConnMode() === "standalone") return "";
+      if (typeof lastActiveConnMode !== "undefined" && (lastActiveConnMode === "standalone" || lastActiveConnMode === "lte")) {
+        const remOnly = typeof store !== "undefined" ? String(store?.remote_base_url || "").trim().replace(/\/+$/, "") : "";
+        if (!remOnly || lastActiveConnMode === "lte") return "";
+      }
       if (typeof getReachablePcBase === "function") return String(getReachablePcBase() || "").replace(/\/+$/, "");
     } catch (_) {}
     return "";
@@ -613,13 +617,75 @@
   window.mobGsStopMelody = stopMobAudio;
 
   async function apiPc(path, opts) {
+    const o = opts || {};
+    const method = String(o.method || "GET").toUpperCase();
+    const isFormData = typeof FormData !== "undefined" && o.body instanceof FormData;
+
+    // Route non-multipart requests through SpoolPilot's native Bridge/callPcIfReachable (supports Tailscale, DoH, fast timeout & pair auth!)
+    if (!isFormData && typeof callPcIfReachable === "function") {
+      let bodyObj = null;
+      if (o.body !== undefined && o.body !== null && method !== "GET" && method !== "HEAD") {
+        bodyObj = typeof o.body === "string" ? JSON.parse(o.body) : o.body;
+      }
+      const r = await callPcIfReachable(method, path, bodyObj, { force: method !== "GET" });
+      if (!r || !r.ok) {
+        let errDetail = r?.error || (r?.status ? `HTTP ${r.status}` : tr("Wymagane połączenie z PC (LAN / Tailscale).", "Requires PC connection (LAN / Tailscale)."));
+        if (r?.body) {
+          try {
+            const parsedErr = JSON.parse(r.body);
+            errDetail = parsedErr.detail || parsedErr.error || errDetail;
+          } catch (_) {}
+        }
+        throw new Error(typeof errDetail === "string" ? errDetail : JSON.stringify(errDetail));
+      }
+      if (typeof getReachablePcBase === "function") {
+        const liveBase = String(getReachablePcBase() || "").replace(/\/+$/, "");
+        if (liveBase) ms.pcBase = liveBase;
+      }
+      try { return JSON.parse(r.body || "{}"); } catch (_) { return {}; }
+    }
+
+    if (!ms.pcBase) {
+      const freshBase = resolvePcBase();
+      if (freshBase) ms.pcBase = freshBase;
+    }
     if (!ms.pcBase) throw new Error(tr("Wymagane połączenie z PC (LAN / Tailscale).", "Requires PC connection (LAN / Tailscale)."));
-    const res = await fetch(ms.pcBase + path, opts);
-    let data = {};
-    try { data = await res.json(); } catch (_) {}
-    if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
-    return data;
+
+    const headers = Object.assign({}, o.headers || {});
+    const pcTok = (typeof store !== "undefined" && store?.pc_pair_token) ? String(store.pc_pair_token).trim() : "";
+    if (pcTok && !headers["Authorization"]) headers["Authorization"] = "Bearer " + pcTok;
+
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, isFormData ? 30000 : 6000) : null;
+    try {
+      const res = await fetch(ms.pcBase + path, Object.assign({}, o, { headers, signal: ctrl ? ctrl.signal : undefined }));
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
+
+  window.mobGsDownloadFile = function (downloadUrl, filename, shareAfter) {
+    const base = ms.pcBase || resolvePcBase();
+    const fullUrl = String(downloadUrl || "").startsWith("http") ? String(downloadUrl) : (base + String(downloadUrl || ""));
+    const safeName = String(filename || "output.3mf").trim() || "output.3mf";
+    const mime = safeName.toLowerCase().endsWith(".gcode") ? "text/plain" : "application/octet-stream";
+    if (typeof Bridge !== "undefined" && typeof Bridge.downloadBinaryToDownloads === "function") {
+      Bridge.downloadBinaryToDownloads(fullUrl, safeName, mime, Boolean(shareAfter));
+      mobToast(shareAfter ? tr("Przygotowuję udostępnianie pliku…", "Preparing file to share…") : tr("Pobieranie do folderu Download/SpoolPilot…", "Downloading to Download/SpoolPilot…"));
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = fullUrl;
+    a.download = safeName;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 400);
+  };
 
   window.initMobGcodeStudio = async function (forceRefresh) {
     ensureMobileGsStyles();
@@ -926,9 +992,10 @@
       ${
         ms.lastApply && ms.online
           ? `<div style="margin-top:8px;padding:8px;border-radius:8px;background:rgba(0,174,66,0.1);border:1px solid rgba(0,174,66,0.35);font-size:0.78rem">
-              <div class="row" style="margin-bottom:4px;gap:6px;align-items:center">
+              <div class="row" style="margin-bottom:4px;gap:6px;align-items:center;flex-wrap:wrap">
                 <strong style="min-width:0;flex:1;word-break:break-all">✅ ${esc(ms.lastApply.output_filename)}</strong>
-                <a class="btn btn-p btn-sm" style="flex-shrink:0" href="${esc(ms.pcBase + ms.lastApply.download_url)}" target="_blank">⬇️ ${esc(tr("Pobierz", "Download"))}</a>
+                <button type="button" class="btn btn-p btn-sm" style="flex-shrink:0" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.lastApply.download_url))}, ${esc(JSON.stringify(ms.lastApply.output_filename))}, false)">⬇️ ${esc(tr("Pobierz", "Download"))}</button>
+                <button type="button" class="btn btn-sm" style="flex-shrink:0" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.lastApply.download_url))}, ${esc(JSON.stringify(ms.lastApply.output_filename))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button>
               </div>
               <div class="muted">${(ms.lastApply.changes || []).slice(0, 6).map(esc).join(" • ")}</div>
             </div>`
@@ -1880,7 +1947,7 @@
         <select id="mob-tt-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf z biblioteki PC", "Pick .3mf from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-tt-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsTempTower()">🌡️ ${esc(ms.online ? tr("Wygeneruj wieżę", "Generate Tower") : tr("Wygeneruj wieżę (wymaga PC)", "Generate Tower (requires PC)"))}</button>
-        ${ms.tempTowerRes && ms.online ? `<div style="margin-top:6px"><a class="btn btn-c btn-sm" style="max-width:100%;overflow:hidden;text-overflow:ellipsis;display:inline-block" href="${esc(ms.pcBase + ms.tempTowerRes.download_url)}" target="_blank">⬇️ ${esc(ms.tempTowerRes.output_filename)}</a></div>` : ""}
+        ${ms.tempTowerRes && ms.online ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-c btn-sm" style="max-width:100%;overflow:hidden;text-overflow:ellipsis" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, false)">⬇️ ${esc(ms.tempTowerRes.output_filename)}</button><button type="button" class="btn btn-sm" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button></div>` : ""}
       </div>
     `;
   }

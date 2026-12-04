@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.59] - 2026-12-04
+
+### Naprawiono
+- **Natywna komunikacja i pobieranie plików w G-code Studio na Androidzie (`android/assets/www/gcode_studio_mobile.js`):**
+  - Przekierowano zapytania JSON w `apiPc()` przez `callPcIfReachable` (`Bridge.httpRequestAsync`) z obsługą Tailscale VPN, DoH, tokenu parowania oraz błyskawicznym (`~3 ms`) przejściem w tryb offline przy wyłączonym PC zamiast 30–60 s zawieszenia na `fetch()`.
+  - Dodano timeouty `AbortController` i autoryzację `Bearer` przy wysyłaniu `.3mf`/`.gcode` oraz zastąpiono linki `<a target="_blank">` natywnymi przyciskami **`⬇️ Pobierz`** i **`📤 Udostępnij`** (`Bridge.downloadBinaryToDownloads`).
+- **Ochrona dwukierunkowej synchronizacji Android ↔ PC i odliczeń z chmury (`android/assets/www/index.html`):**
+  - Dodano blokady `hasPendingOrderOps`, `hasPendingQueueOps` i `hasPendingBookmarkOps` w `mergeBundleIntoStore()`, dzięki czemu niewysłane jeszcze offline zlecenia, elementy kolejki druku i zakładki modeli nie są nadpisywane przy odświeżeniu paczki z PC.
+  - Zachowano odjęte gramy z wydruków Bambu Cloud zsynchronizowanych wcześniej na telefonie (`appliedMobileAheadPrints`), gdy PC nie pobrał jeszcze danego `cloud_task_id` — bez podwójnego odejmowania po dosynchronizowaniu PC przez Cloud lub LAN MQTT.
+- **Poprawki G-code Studio na PC (`frontend/gcode_studio.js`):**
+  - Pobieranie eksportu ZIP profili nie zrywa już aktywnego połączenia WebSocket `/ws` (`<a download>` zamiast `window.location.href`), a komunikat po czyszczeniu duplikatów jest w pełni dwujęzyczny (PL/EN).
+
 ## [8.3.58] - 2026-12-04
 
 ### Naprawiono

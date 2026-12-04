@@ -1928,7 +1928,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.58",
+      getAppVersion: () => "8.3.59",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3915,7 +3915,10 @@
       const prevOrders = Array.isArray(store.orders) ? store.orders : [];
       const prevQueue = Array.isArray(store.queue) ? store.queue : [];
       const prevShopping = Array.isArray(store.shopping_items) ? store.shopping_items : [];
-      const hasPendingShopOps = prevPendingOps.some(op => op && String(op.kind || "").startsWith("shop_"));
+      const hasPendingShopOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("shop_"));
+      const hasPendingOrderOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("order_"));
+      const hasPendingQueueOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("queue_"));
+      const hasPendingBookmarkOps = !opts.fromRestore && prevPendingOps.some(op => op && String(op.kind || "").startsWith("bookmark_"));
 
       const prevSt = store.settings || {};
       const localCustomSettings = {
@@ -3944,7 +3947,7 @@
       // HIGH #8: Synchronize PC bookmarks (`bundle.bookmarks || bundle.saved_models`) mapping external_id -> id!
       const rawIncomingBm = Array.isArray(bundle.bookmarks) ? bundle.bookmarks : (Array.isArray(bundle.saved_models) ? bundle.saved_models : null);
       let mergedBookmarks = prevSavedModels;
-      if (rawIncomingBm !== null) {
+      if (rawIncomingBm !== null && !hasPendingBookmarkOps) {
         const normIncoming = rawIncomingBm.map(normalizeBookmarkEntry).filter(Boolean);
         if (opts.fromPc || opts.fromRestore || normIncoming.length > 0) {
           const seenBm = new Set(normIncoming.map(x => `${x.platform}:${x.id}`));
@@ -3982,6 +3985,7 @@
       const finalRem = bundle.remote_base_url || prevRem || "";
       const incomingPrintsList = (Array.isArray(bundle.prints) && (opts.fromPc || opts.fromRestore || bundle.prints.length)) ? bundle.prints : prevPrints;
       let mergedPrints = incomingPrintsList;
+      let appliedMobileAheadPrints = [];
       if (opts.fromPc && Array.isArray(bundle.prints) && Array.isArray(prevPrints) && prevPrints.length) {
         const pcTaskIds = new Set();
         const pcLanPrints = [];
@@ -4012,6 +4016,7 @@
           return true;
         });
         if (mobileAheadPrints.length > 0) {
+          appliedMobileAheadPrints = mobileAheadPrints;
           mergedPrints = [...mobileAheadPrints, ...bundle.prints];
           window._pcNeedsCloudNudge = true;
         }
@@ -4038,7 +4043,28 @@
       const spoolOpKinds = new Set(["spool_create", "spool_update", "spool_refill", "spool_restore", "spool_delete", "weigh"]);
       const hasPendingSpoolOps = !opts.fromRestore && prevPendingOps.some(op => op && spoolOpKinds.has(String(op.kind || "")));
       const hasPendingSpoolDel = !opts.fromRestore && prevPendingOps.some(op => op && op.kind === "spool_delete");
-      const mergedSpools = (!hasPendingSpoolOps && Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length)) ? bundle.spools : prevSpools;
+      let mergedSpools = (!hasPendingSpoolOps && Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length))
+        ? bundle.spools.map(s => (s && typeof s === "object") ? { ...s } : s)
+        : prevSpools;
+      // Preserve mobile-ahead Cloud print gram deductions on phone spools until PC imports the same cloud_task_id
+      // (zero loss if PC lacks Cloud/internet, and zero double-deduction once PC imports the task and mobileAheadPrints clears!)
+      if (!hasPendingSpoolOps && opts.fromPc && appliedMobileAheadPrints.length > 0) {
+        appliedMobileAheadPrints.forEach(mp => {
+          if (!mp || mp.source !== "cloud" || !mp.grams_deducted) return;
+          (mp.slot_breakdown || []).forEach(bd => {
+            const sid = Number(bd?.spool_id || 0);
+            const g = Number(bd?.grams || 0);
+            if (!(sid > 0 && g > 0)) return;
+            const targetSp = mergedSpools.find(s => s && Number(s.id) === sid);
+            if (targetSp) {
+              targetSp.weight_used = Number((Number(targetSp.weight_used || 0) + g).toFixed(2));
+              const lw = Math.max(50, Number(targetSp.label_weight || 1000));
+              targetSp.remaining_g = Number(Math.max(0, lw - targetSp.weight_used).toFixed(1));
+              targetSp.remaining_grams = targetSp.remaining_g;
+            }
+          });
+        });
+      }
       const mergedArchSpools = (!hasPendingSpoolOps && Array.isArray(bundle.archived_spools) && (opts.fromPc || opts.fromRestore || bundle.archived_spools.length)) ? bundle.archived_spools : (Array.isArray(store.archived_spools) ? store.archived_spools : []);
       const activeCloudIds = new Set(mergedSpools.map(s => Number(s?.cloud_spool_id || 0)).filter(Boolean));
       const incomingDelCloudIds = Array.isArray(bundle.deleted_cloud_spool_ids) ? bundle.deleted_cloud_spool_ids.map(Number).filter(Boolean) : [];
@@ -4059,8 +4085,8 @@
         spools: mergedSpools,
         archived_spools: mergedArchSpools,
         prints: mergedPrints,
-        orders: (Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
-        queue: (Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
+        orders: (!hasPendingOrderOps && Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
+        queue: (!hasPendingQueueOps && Array.isArray(bundle.queue) && (opts.fromPc || opts.fromRestore || bundle.queue.length)) ? bundle.queue : prevQueue,
         shopping_items: (!hasPendingShopOps && Array.isArray(bundle.shopping_items) && (opts.fromPc || opts.fromRestore || bundle.shopping_items.length)) ? bundle.shopping_items : prevShopping,
         drying_logs: (!prevPendingOps.some(op => op && (op.kind === "dry" || op.kind === "dryer_stop" || op.kind === "delete_drying_log")) && Array.isArray(bundle.drying_logs) && (opts.fromPc || opts.fromRestore || bundle.drying_logs.length)) ? bundle.drying_logs : (Array.isArray(store.drying_logs) ? store.drying_logs : []),
         spool_usage_logs: (Array.isArray(bundle.spool_usage_logs) && (opts.fromPc || opts.fromRestore || bundle.spool_usage_logs.length)) ? bundle.spool_usage_logs : (Array.isArray(store.spool_usage_logs) ? store.spool_usage_logs : []),
@@ -17027,7 +17053,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.58";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.59";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

@@ -2185,7 +2185,13 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ json_paths: paths }),
       });
-      window.location.href = res.download_url;
+      const a = document.createElement("a");
+      a.href = res.download_url;
+      a.download = "";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 400);
       showToast(tr(`Wyeksportowano ${res.count} profili do ZIP.`, `Exported ${res.count} profiles to ZIP.`));
     } catch (err) {
       showToast(err.message, "error");
@@ -2262,7 +2268,12 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scope: "all" }),
       });
-      showToast(res.message || tr("Wyczyszczono duplikaty.", "Duplicates cleaned."));
+      showToast(
+        tr(
+          `Usunięto ${res.removed_count ?? 0} duplikatów profili.`,
+          `Removed ${res.removed_count ?? 0} duplicate profile(s).`
+        )
+      );
       loadProfileManager();
     } catch (err) {
       showToast(err.message, "error");
