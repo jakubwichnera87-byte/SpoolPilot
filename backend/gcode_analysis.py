@@ -427,6 +427,31 @@ def settings_summary(analysis: GcodeAnalysis) -> dict[str, Any]:
     else:
         nozzle_temps = " / ".join(dict.fromkeys(raw_temps)) if raw_temps else raw_temps_str
 
+    def _pick_tool_float_str(setting_key: str, min_v: float, max_v: float, max_dec: int = 3) -> str:
+        raw_str = str(s.get(setting_key, "")).strip()
+        if not raw_str:
+            return ""
+        raw_parts = [x.strip().strip('"') for x in re.split(r"[,;]", raw_str) if x.strip()]
+        chosen = [raw_parts[t] for t in used_tools if 0 <= t < len(raw_parts)] if (used_tools and raw_parts) else raw_parts
+        formatted: list[str] = []
+        for item in chosen:
+            try:
+                fv = float(item)
+                if min_v <= fv <= max_v:
+                    txt = f"{fv:.{max_dec}f}".rstrip("0").rstrip(".")
+                    if "." not in txt and max_dec <= 3 and setting_key == "filament_flow_ratio":
+                        txt = f"{fv:.2f}"
+                    elif setting_key == "filament_flow_ratio" and len(txt.split(".")[-1]) < 2:
+                        txt = f"{fv:.2f}"
+                    if txt not in formatted:
+                        formatted.append(txt)
+            except ValueError:
+                pass
+        return " / ".join(formatted)
+
+    flow_ratios = _pick_tool_float_str("filament_flow_ratio", 0.50, 1.50, 3)
+    pa_summary = _pick_tool_float_str("pressure_advance", 0.0001, 2.0, 4)
+
     return {
         "print_profile": first("print_settings_id"),
         "printer_profile": first("printer_settings_id"),
@@ -444,6 +469,8 @@ def settings_summary(analysis: GcodeAnalysis) -> dict[str, Any]:
         "bed": first("curr_bed_type"),
         "nozzle": first("nozzle_diameter"),
         "nozzle_temps": nozzle_temps,
+        "flow_ratios": flow_ratios,
+        "pressure_advance": pa_summary,
         "seam": first("seam_position"),
         "ironing": first("ironing_type"),
         "sequence": first("print_sequence"),

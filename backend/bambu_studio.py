@@ -225,6 +225,7 @@ def inspect_3mf_with_spools(
                     "used_m": s.used_m,
                     "filament_type": s.filament_type or "PLA",
                     "color_hex": s.color_hex or "#CCCCCC",
+                    "sliced_flow_ratio": s.flow_ratio,
                 }
                 for s in parsed.slots
             ],
@@ -240,6 +241,7 @@ def inspect_3mf_with_spools(
     filament_cost_pln = 0.0
     all_sufficient = True
     any_drying_due = False
+    any_flow_mismatch = False
 
     def _avail_g(sp: dict[str, Any]) -> float:
         raw_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
@@ -286,6 +288,19 @@ def inspect_3mf_with_spools(
         if best_sp is None or (not enough and req_g > 0):
             all_sufficient = False
 
+        sp_flow: float | None = None
+        if best_sp is not None and best_sp.get("flow_ratio") is not None:
+            try:
+                f_sp = float(best_sp["flow_ratio"])
+                if math.isfinite(f_sp) and 0.50 <= f_sp <= 1.50:
+                    sp_flow = round(f_sp, 4)
+            except (ValueError, TypeError):
+                pass
+        sl_flow = rs.get("sliced_flow_ratio")
+        flow_mismatch = bool(sl_flow is not None and sp_flow is not None and abs(float(sl_flow) - sp_flow) >= 0.015)
+        if flow_mismatch:
+            any_flow_mismatch = True
+
         slot_checks.append(
             {
                 **rs,
@@ -296,6 +311,8 @@ def inspect_3mf_with_spools(
                     else "Brak pasującej szpuli"
                 ),
                 "matched_remaining_g": round(rem_g, 1),
+                "spool_flow_ratio": sp_flow,
+                "flow_mismatch": flow_mismatch,
                 "drying_due": dry_due,
                 "enough_filament": enough,
                 "cost_pln": scost,
@@ -315,6 +332,7 @@ def inspect_3mf_with_spools(
         "total_cost_pln": round(filament_cost_pln + energy_pln, 2),
         "can_print_now": all_sufficient if base["is_sliced"] else None,
         "drying_warning": any_drying_due,
+        "flow_warning": any_flow_mismatch,
     }
 
 
@@ -1078,6 +1096,22 @@ def export_spools_to_bambu_studio_presets(
         exported += 1
         written_names.append(profile_name)
         drying_meta = sp.get("drying") or {}
+        eff_inv_flow: float | None = None
+        if spool_flow_str:
+            eff_inv_flow = round(float(spool_flow_str), 4)
+        elif explicit_cali_flow:
+            try:
+                eff_inv_flow = round(float(explicit_cali_flow), 4)
+            except (ValueError, TypeError):
+                pass
+        eff_inv_pa: float | None = None
+        if raw_pa is not None:
+            try:
+                pv = float(raw_pa)
+                if math.isfinite(pv) and 0.0 <= pv <= 2.0:
+                    eff_inv_pa = round(pv, 4)
+            except (ValueError, TypeError):
+                pass
         inventory_records.append(
             {
                 "spool_id": sid,
@@ -1093,6 +1127,8 @@ def export_spools_to_bambu_studio_presets(
                 "color_hex": col_hex,
                 "remaining_g": round(max(0.0, _safe_num(sp.get("remaining_g"), 0.0)), 1),
                 "cost_per_kg_pln": cost_kg,
+                "flow_ratio": eff_inv_flow,
+                "pa_k": eff_inv_pa,
                 "assigned_slots": sp.get("assigned_slots") or [],
                 "needs_drying": bool(drying_meta.get("needs_drying") or drying_meta.get("is_due")),
             }
@@ -1225,7 +1261,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "SpoolPilot",
-            "version": "8.3.61",
+            "version": "8.3.62",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),
@@ -1248,6 +1284,177 @@ def export_spools_to_bambu_studio_presets(
         "target_folders": [str(f_dir) for _, f_dir, _ in targets],
         "inventory_files": inventory_paths,
         "profiles": written_names,
+    }
+
+
+def match_bambu_studio_calibrations_to_spools(
+    spools: list[dict[str, Any]],
+    appdata_override: Path | None = None,
+) -> dict[str, Any]:
+    """Reads `calis` from `BambuStudio.conf` and user `.json` filament presets, matching calibrated
+    `flow_ratio` and `pa_k` (`k` / `pressure_advance`) back onto active SpoolPilot spools.
+    """
+    conf = _read_studio_conf(appdata_override=appdata_override)
+    raw_calis = conf.get("calis") if isinstance(conf.get("calis"), list) else []
+    active = [s for s in spools if not s.get("archived")]
+    by_id = {int(s["id"]): s for s in active if s.get("id") is not None}
+
+    # Map AMS slot label (e.g. A1..D4 / tray_id 0..15) -> spool_id
+    slot_to_spool: dict[str, int] = {}
+    for sp in active:
+        sid = int(sp["id"])
+        for sl_entry in (sp.get("assigned_slots") or []):
+            if isinstance(sl_entry, dict):
+                a_id = sl_entry.get("ams_id")
+                s_id = sl_entry.get("slot_id")
+                if isinstance(a_id, int) and isinstance(s_id, int) and 0 <= a_id < 4 and 0 <= s_id < 4:
+                    slot_to_spool[f"{chr(ord('A') + a_id)}{s_id + 1}"] = sid
+                raw_lbl = str(sl_entry.get("label") or "").strip().upper().replace("AMS ", "")
+                if raw_lbl:
+                    slot_to_spool[raw_lbl] = sid
+            else:
+                s_up = str(sl_entry or "").strip().upper().replace("AMS ", "")
+                if s_up:
+                    slot_to_spool[s_up] = sid
+
+    matched_updates: dict[int, dict[str, Any]] = {}
+    total_entries = 0
+
+    def _tray_to_label(tray_raw: Any) -> str:
+        try:
+            t_int = int(tray_raw)
+        except (ValueError, TypeError):
+            return ""
+        if 0 <= t_int < 16:
+            ams_chr = chr(ord("A") + (t_int // 4))
+            return f"{ams_chr}{(t_int % 4) + 1}"
+        if t_int in (254, 255):
+            return "EXT"
+        return ""
+
+    for cal in raw_calis:
+        if not isinstance(cal, dict):
+            continue
+        flow_v: float | None = None
+        if cal.get("flow_ratio") is not None:
+            try:
+                fv = float(cal["flow_ratio"])
+                if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                    flow_v = round(fv, 4)
+            except (ValueError, TypeError):
+                pass
+        pa_v: float | None = None
+        for pk_key in ("k", "k_value", "pa_k", "pressure_advance"):
+            if cal.get(pk_key) is not None:
+                try:
+                    kv = float(cal[pk_key])
+                    if math.isfinite(kv) and 0.0 <= kv <= 2.0:
+                        pa_v = round(kv, 4)
+                        break
+                except (ValueError, TypeError):
+                    pass
+        if flow_v is None and pa_v is None:
+            continue
+
+        presets_list = cal.get("presets") if isinstance(cal.get("presets"), list) else [cal]
+        for pr_item in presets_list:
+            if not isinstance(pr_item, dict):
+                continue
+            total_entries += 1
+            fname = str(pr_item.get("name") or cal.get("name") or "").strip()
+            target_spools: list[int] = []
+
+            # 1. Exact SpoolPilot/BambuSpool #<id> match in preset name
+            m_id = _SPOOL_ID_STEM_RE.match(fname)
+            if m_id and int(m_id.group(1)) in by_id:
+                target_spools = [int(m_id.group(1))]
+
+            # 2. AMS tray_id match against assigned spool slot
+            if not target_spools:
+                sl_lbl = _tray_to_label(pr_item.get("tray_id") if pr_item.get("tray_id") is not None else cal.get("tray_id"))
+                if sl_lbl and sl_lbl in slot_to_spool:
+                    sp_cand = by_id[slot_to_spool[sl_lbl]]
+                    if not fname or _studio_materials_compatible(fname.replace("Bambu ", "").replace("Generic ", ""), str(sp_cand.get("material") or "")):
+                        target_spools = [int(sp_cand["id"])]
+
+            # 3. Brand + Material match when unambiguous or matching Bambu/Generic preset
+            if not target_spools and fname:
+                fn_clean = re.sub(r"\s*@.*$", "", fname).strip().upper()
+                cands = []
+                for sp in active:
+                    b_up = str(sp.get("brand") or "").strip().upper()
+                    m_up = _normalize_studio_material(str(sp.get("material") or "PLA"))
+                    sub_up = str(sp.get("subtype") or "").strip().upper()
+                    is_bambu = "BAMBU" in b_up
+                    if fn_clean == f"BAMBU {m_up} {sub_up}".strip() and is_bambu:
+                        cands.append(int(sp["id"]))
+                    elif fn_clean == f"BAMBU {m_up}" and is_bambu and (not sub_up or sub_up == "BASIC"):
+                        cands.append(int(sp["id"]))
+                    elif fn_clean == f"GENERIC {m_up}" and not is_bambu:
+                        cands.append(int(sp["id"]))
+                if len(cands) == 1:
+                    target_spools = cands
+
+            for sid in target_spools:
+                rec = matched_updates.setdefault(sid, {"spool_id": sid, "source_name": fname})
+                if flow_v is not None:
+                    rec["flow_ratio"] = flow_v
+                if pa_v is not None:
+                    rec["pa_k"] = pa_v
+
+    # Also check user filament `.json` files edited inside Bambu Studio (`BambuSpool #<id> *.json`)
+    targets = detect_bambu_studio_user_targets(appdata_override=appdata_override)
+    for _uid_str, f_dir, _acc_dir in targets:
+        if not f_dir.is_dir():
+            continue
+        for pattern in ("BambuSpool #*.json", "SpoolPilot #*.json"):
+            for jf in f_dir.glob(pattern):
+                m_sid = _SPOOL_ID_STEM_RE.match(jf.stem)
+                if not m_sid:
+                    continue
+                sid = int(m_sid.group(1))
+                if sid not in by_id or sid in matched_updates:
+                    continue
+                try:
+                    jdata = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                except Exception:
+                    continue
+                if not isinstance(jdata, dict):
+                    continue
+                fr_arr = jdata.get("filament_flow_ratio")
+                pa_arr = jdata.get("pressure_advance")
+                fr_v = None
+                pa_v = None
+                if isinstance(fr_arr, list) and fr_arr:
+                    try:
+                        fv = float(fr_arr[0])
+                        if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                            fr_v = round(fv, 4)
+                    except (ValueError, TypeError):
+                        pass
+                if isinstance(pa_arr, list) and pa_arr:
+                    try:
+                        kv = float(pa_arr[0])
+                        if math.isfinite(kv) and 0.0 <= kv <= 2.0:
+                            pa_v = round(kv, 4)
+                    except (ValueError, TypeError):
+                        pass
+                cur_sp = by_id[sid]
+                cur_fr = cur_sp.get("flow_ratio")
+                cur_pa = cur_sp.get("pa_k")
+                changed_fr = fr_v is not None and (cur_fr is None or abs(float(cur_fr) - fr_v) >= 0.0005)
+                changed_pa = pa_v is not None and (cur_pa is None or abs(float(cur_pa) - pa_v) >= 0.0001)
+                if changed_fr or changed_pa:
+                    total_entries += 1
+                    rec = matched_updates.setdefault(sid, {"spool_id": sid, "source_name": jf.stem})
+                    if changed_fr:
+                        rec["flow_ratio"] = fr_v
+                    if changed_pa:
+                        rec["pa_k"] = pa_v
+
+    return {
+        "total_calibrations_scanned": total_entries,
+        "matched": list(matched_updates.values()),
     }
 
 

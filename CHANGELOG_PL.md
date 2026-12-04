@@ -4,6 +4,24 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.62] - 2026-12-04
+
+### Dodano, Ulepszono i Naprawiono
+- **Uniwersalna Wyszukiwarka Omnibox 2.0 i Mega-Wyszukiwarka Modeli 3D 3.0 (`frontend/app.js`, `frontend/i18n.js`, `android/assets/www/index.html`, `backend/model_hub.py`):**
+  - Rozbudowano górny pasek wyszukiwania na **PC (`Ctrl+K`) i Androidzie** — indeksuje teraz ponad 50 funkcji/kalkulatorów/ustawień, wszystkie 52 poradniki ściągawki (w tym parametry jak `scarf`, `gyroid`), 12 usterek Print Doctor, presety G-code Studio **ORAZ żywe dane użytkownika** (szpule aktywne i zarchiwizowane po `#ID`, marce, materiale, kolorze, EAN, Flow Ratio i slocie AMS; historię wydruków, kolejkę druku, zlecenia klientów, bibliotekę 3D, zakładki i flotę drukarek).
+  - Dodano polską odmianę wyrazów (stemming), ponad 75 grup synonimów PL↔EN, **tolerancję literówek i przestawień liter Damerau-Levenshtein `<= 1`** (np. `kolejak`, `suszrka`), zróżnicowane grupowanie wyników oraz 1-klikowe przejście *„Szukaj modelu 3D w 6 bazach”*.
+  - W Mega-Wyszukiwarce Modeli 3D (PC + Android) dodano polski stemmer fleksyjny i leksykalne punktowanie trafności tytułu/tagów, dzięki czemu dokładne polskie zapytania zawsze wygrywają z niepowiązanym szumem.
+- **Spójny ekosystem `Flow Ratio` i `PA K-Factor` od A do Z (`backend/slicer_bridge.py`, `backend/threemf.py`, `backend/mesh_engine.py`, `backend/gcode_analysis.py`, `backend/preflight_and_spoolman.py`, `backend/bambu_studio.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Zastąpiono sztywne `0.98` w eksporcie do OrcaSlicer/Creality/PrusaSlicer domyślnymi wartościami dobranymi do materiału (`PLA: 0.98`, `PETG: 0.95`, `PETG HF: 0.94`, `TPU: 1.00`, `ABS/ASA: 0.95`, `PLA-CF/PC/PA-CF: 0.96`).
+  - Dodano wstrzykiwanie `filament_flow_ratio` i `pressure_advance` w Smart Plate `.3mf`, odczyt w analizatorze `.3mf`/G-code, **ostrzeżenie Pre-Flight o rozbieżności Flow Ratio** (`|Δ| >= 0.015`) oraz **1-klikowy import kalibracji Flow/PA K z `BambuStudio.conf`** (`POST /api/studio/import-calibrations`).
+  - Rozbudowano **Kalkulator Flow Ratio (PC + Android)** o 3 tryby (**Bambu/Orca Płytki Pass 1–2 `%`**, **OrcaSlicer YOLO `±0.0X`**, **Suwmiarka ścianka `mm`**), wybór szpuli, 3 miejsca po przecinku (`0.975`) oraz przycisk **`💾 Zapisz na szpuli`** (z automatycznym zerowaniem modyfikatora do Pass 2).
+- **G-code Studio: Płynne chłodzenie po wydruku po pierścieniu `15%` nad modelem (`backend/gcode_studio/engine.py`):**
+  - Naprawiono chłodzenie po wydruku dla dużych okrągłych modeli (np. drukowanych szpul), gdzie poprzednie 4 narożniki prostokąta obrysowego dmuchały w puste powietrze poza szpulą i zatrzymywały głowicę na 60 s w każdym punkcie.
+  - Zastąpiono je **ciągłym, 9-punktowym ruchem po pierścieniu odsuniętym o `15%` do wnętrza obrysu + środek** przy cichej prędkości `F900` (`15 mm/s`, 1–4 pełne okrążenia z krótkimi pauzami `2–8 s`) — również dla surowych plików `.gcode`, z zachowaniem wszystkich zabezpieczeń kolizyjnych Z-first i `by object` dla A1 / A1 Mini.
+- **Odporność synchronizacji offline i skrajnych przypadków (`backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Dodano automatyczną normalizację wpisów procentowych Flow (`97.5` -> `0.975`), obsługę `0.0 g` w wadze szpuli i odporność na uszkodzone pola w `POST /api/mobile/sync-ops`.
+  - Naprawiono nadpisywanie działającego adresu LAN/VPN w `mergeBundleIntoStore()` na Androidzie przy PC z wieloma kartami sieciowymi oraz podwójne szybkie przełączanie języka w Analityce PC.
+
 ## [8.3.61] - 2026-12-04
 
 ### Dodano, Ulepszono i Naprawiono

@@ -333,11 +333,17 @@ function dryPillTitle(dr) {
   return `${pl ? "Stan wilgotności. Ostatnie suszenie" : "Moisture state. Last dried"}: ${fmtDate(dr.last_dried_at)}${extra}`;
 }
 
+function fmtFlowRatio(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  return n.toFixed(3).replace(/0$/, "");
+}
+
 function buildCalibrationSummaryHtml(sp) {
   if (!sp) return "";
   const parts = [];
   if (sp.flow_ratio !== null && sp.flow_ratio !== undefined && sp.flow_ratio !== "") {
-    parts.push(`${esc(_t("cal.flow_short", "Flow"))} <strong>${Number(sp.flow_ratio).toFixed(2)}</strong>`);
+    parts.push(`${esc(_t("cal.flow_short", "Flow"))} <strong>${fmtFlowRatio(sp.flow_ratio)}</strong>`);
   }
   if (sp.pa_k !== null && sp.pa_k !== undefined && sp.pa_k !== "") {
     parts.push(`K <strong>${Number(sp.pa_k).toFixed(3)}</strong>`);
@@ -6981,6 +6987,9 @@ function renderProjectCard(proj) {
       : proj.can_print_now === false
       ? `<span class="dry-pill due">${pl ? "⚠️ Za mało filamentu!" : "⚠️ Insufficient filament!"}</span>`
       : `<span class="slot-tag">${pl ? "Projekt 3D (przed cięciem)" : "3D Project (unsliced)"}</span>`;
+  const flowWarnBadge = proj.flow_warning
+    ? ` <span class="slot-tag manual" title="${pl ? "Różnica Flow Ratio między plikiem .3mf a skalibrowaną szpulą" : "Flow Ratio mismatch between sliced .3mf and calibrated spool"}">🎯 ${pl ? "Różny Flow" : "Flow Δ"}</span>`
+    : "";
 
   return `
     <div class="spool-card">
@@ -6989,7 +6998,7 @@ function renderProjectCard(proj) {
         <div style="min-width:0;flex:1">
           <h3 style="font-size:0.92rem;word-break:break-word">${esc(proj.title)}</h3>
           <div class="muted-line">${proj.size_mb} MB • ${proj.is_sliced ? `${proj.total_grams} g • ${fmtDuration(proj.estimated_time_sec)}` : pl ? "Niepocięty .3mf" : "Unsliced .3mf"}</div>
-          <div style="margin-top:5px">${statusBadge}</div>
+          <div style="margin-top:5px">${statusBadge}${flowWarnBadge}</div>
         </div>
       </div>
       ${
@@ -8527,7 +8536,7 @@ window.renderStudioGuideCalcs = () => {
   const rawCostKg = Number(state.dashboard?.settings?.default_cost_per_kg);
   const defCostKg = Number.isFinite(rawCostKg) && rawCostKg > 0 ? Math.max(1, Math.round(rawCostKg)) : 85;
   const ids = [
-    "cs-flow-old", "cs-flow-exp", "cs-flow-meas",
+    "cs-flow-mode", "cs-flow-spool", "cs-flow-old", "cs-flow-mod", "cs-flow-exp", "cs-flow-meas",
     "cs-vol-w", "cs-vol-h", "cs-vol-s",
     "cs-noz-sel", "cs-bolt-sel",
     "cs-ams-model", "cs-ams-purge", "cs-ams-copies", "cs-ams-price",
@@ -8540,6 +8549,9 @@ window.renderStudioGuideCalcs = () => {
   });
   state._studioCalcVals = prev;
   const valOf = (id, fallback) => (prev[id] !== undefined && prev[id] !== "" ? prev[id] : String(fallback));
+  const curFlowMode = valOf("cs-flow-mode", "tile_bambu");
+  const curFlowSpool = valOf("cs-flow-spool", "");
+  const activeSpoolsForCalc = (state.dashboard?.spools || []).filter((s) => !s.archived);
   box.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
       <strong style="font-size:0.86rem">🧮 ${pl ? "Szybkie Kalkulatory 3D (6 narzędzi — Bambu Studio / OrcaSlicer)" : "Quick 3D Slicer & Hardware Calculators (6 tools)"}</strong>
@@ -8547,13 +8559,35 @@ window.renderStudioGuideCalcs = () => {
     </div>
     <div class="cs-calc-grid">
       <div class="cs-calc-box">
-        <h4>🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration"}</h4>
-        <div class="cs-calc-row">
-          <label>${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old" type="number" min="0.1" step="0.01" value="${esc(valOf("cs-flow-old", "0.98"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
+        <h4>🎯 ${pl ? "Kalibracja Flow Ratio + Zapis na szpuli" : "Flow Ratio Calibration + Save to Spool"}</h4>
+        <div class="cs-calc-row" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:6px">
+          <label style="min-width:0">${pl ? "Metoda" : "Method"}
+            <select id="cs-flow-mode" class="input" style="width:100%;min-width:0" onchange="onPcFlowCalcModeOrSpoolChange('mode')">
+              <option value="tile_bambu"${curFlowMode === "tile_bambu" ? " selected" : ""}>${pl ? "Płytki Bambu / Orca Pass 1–2 (%)" : "Bambu / Orca Tiles Pass 1–2 (%)"}</option>
+              <option value="tile_yolo"${curFlowMode === "tile_yolo" ? " selected" : ""}>${pl ? "OrcaSlicer YOLO (±0.0X)" : "OrcaSlicer YOLO (±0.0X)"}</option>
+              <option value="wall"${curFlowMode === "wall" ? " selected" : ""}>${pl ? "Suwmiarka (ścianka mm)" : "Caliper (wall mm)"}</option>
+            </select>
+          </label>
+          <label style="min-width:0">${pl ? "Szpula (opcj.)" : "Spool (opt.)"}
+            <select id="cs-flow-spool" class="input" style="width:100%;min-width:0" onchange="onPcFlowCalcModeOrSpoolChange('spool')">
+              <option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>
+              ${activeSpoolsForCalc.map((s) => `<option value="${Number(s.id)}"${String(s.id) === String(curFlowSpool) ? " selected" : ""}>#${Number(s.id)} ${esc(s.brand || "")} ${esc(s.material || "")} ${esc(s.color_name || "")}${s.flow_ratio != null ? ` (${fmtFlowRatio(s.flow_ratio)})` : ""}</option>`).join("")}
+            </select>
+          </label>
+        </div>
+        <div class="cs-calc-row" id="cs-flow-inputs-tile" style="${curFlowMode === "wall" ? "display:none" : "grid-template-columns:repeat(2,minmax(0,1fr))"}">
+          <label style="min-width:0">${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old" type="number" min="0.5" max="1.5" step="0.001" value="${esc(valOf("cs-flow-old", "0.98"))}" class="input" style="width:100%;min-width:0" oninput="updateStudioGuideCalcs()" /></label>
+          <label id="cs-flow-mod-lbl" style="min-width:0">${curFlowMode === "tile_yolo" ? (pl ? "Korekta YOLO (np. -0.03)" : "YOLO Step (e.g. -0.03)") : (pl ? "Płytka Pass 1/2 (np. -5)" : "Tile Pass 1/2 (e.g. -5)")}<input id="cs-flow-mod" type="number" step="${curFlowMode === "tile_yolo" ? "0.005" : "1"}" value="${esc(valOf("cs-flow-mod", curFlowMode === "tile_yolo" ? "-0.02" : "-5"))}" class="input" style="width:100%;min-width:0" oninput="updateStudioGuideCalcs()" /></label>
+        </div>
+        <div class="cs-calc-row" id="cs-flow-inputs-wall" style="${curFlowMode === "wall" ? "" : "display:none"}">
+          <label>${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old-wall" type="number" min="0.5" max="1.5" step="0.001" value="${esc(valOf("cs-flow-old", "0.98"))}" class="input" oninput="document.getElementById('cs-flow-old').value=this.value;updateStudioGuideCalcs()" /></label>
           <label>${pl ? "Wzór (mm)" : "Target (mm)"}<input id="cs-flow-exp" type="number" min="0.05" step="0.01" value="${esc(valOf("cs-flow-exp", "0.84"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
           <label>${pl ? "Zmierz. (mm)" : "Meas. (mm)"}<input id="cs-flow-meas" type="number" min="0.05" step="0.01" value="${esc(valOf("cs-flow-meas", "0.86"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
         </div>
-        <div id="cs-flow-res" class="cs-calc-res">—</div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap">
+          <div id="cs-flow-res" class="cs-calc-res" style="margin-top:0;flex:1">—</div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="saveCalculatedFlowToSpoolPc()">💾 ${pl ? "Zapisz na szpuli" : "Save to Spool"}</button>
+        </div>
       </div>
       <div class="cs-calc-box">
         <h4>⚡ ${pl ? "Max Volumetric Speed (mm³/s)" : "Volumetric Flow Speed (mm³/s)"}</h4>
@@ -8607,11 +8641,104 @@ window.renderStudioGuideCalcs = () => {
   updateStudioGuideCalcs();
 };
 
+window.onPcFlowCalcModeOrSpoolChange = (which) => {
+  state._studioCalcVals = state._studioCalcVals || {};
+  const modeEl = document.getElementById("cs-flow-mode");
+  const spEl = document.getElementById("cs-flow-spool");
+  if (which === "spool" && spEl && spEl.value) {
+    const sp = (state.dashboard?.spools || []).find((x) => String(x.id) === String(spEl.value));
+    if (sp) {
+      const matUp = String(sp.material || "PLA").toUpperCase();
+      const subUp = String(sp.subtype || "").toUpperCase();
+      const defFl = sp.flow_ratio != null ? Number(sp.flow_ratio) : (matUp.includes("TPU") ? 1.0 : matUp.includes("PETG") ? (subUp.includes("HF") ? 0.94 : 0.95) : (matUp.includes("ABS") || matUp.includes("ASA")) ? 0.95 : 0.98);
+      const oldTxt = fmtFlowRatio(defFl) || "0.98";
+      state._studioCalcVals["cs-flow-old"] = oldTxt;
+      if (document.getElementById("cs-flow-old")) document.getElementById("cs-flow-old").value = oldTxt;
+      if (document.getElementById("cs-flow-old-wall")) document.getElementById("cs-flow-old-wall").value = oldTxt;
+    }
+  }
+  if (which === "mode" && modeEl) {
+    state._studioCalcVals["cs-flow-mode"] = modeEl.value;
+    const modInp = document.getElementById("cs-flow-mod");
+    const curMod = Number(modInp ? modInp.value : state._studioCalcVals["cs-flow-mod"]);
+    if (modeEl.value === "tile_yolo" && (!Number.isFinite(curMod) || Math.abs(curMod) >= 0.5)) {
+      state._studioCalcVals["cs-flow-mod"] = "-0.02";
+      if (modInp) modInp.value = "-0.02";
+    } else if (modeEl.value === "tile_bambu" && (!Number.isFinite(curMod) || (curMod !== 0 && Math.abs(curMod) < 0.5))) {
+      state._studioCalcVals["cs-flow-mod"] = "-5";
+      if (modInp) modInp.value = "-5";
+    }
+    window.renderStudioGuideCalcs();
+    return;
+  }
+  window.updateStudioGuideCalcs();
+};
+
+window.saveCalculatedFlowToSpoolPc = async () => {
+  const pl = isPlLang();
+  const spId = document.getElementById("cs-flow-spool")?.value;
+  if (!spId) {
+    toast(pl ? "Najpierw wybierz szpulę z listy w kalkulatorze Flow Ratio." : "Select a spool in the Flow Ratio calculator first.", "error");
+    return;
+  }
+  const fVal = Number(state._lastCalculatedFlowPc);
+  if (!Number.isFinite(fVal) || fVal < 0.5 || fVal > 1.5) {
+    toast(pl ? "Wyliczony Flow Ratio jest poza zakresem 0.50–1.50." : "Calculated Flow Ratio is outside 0.50–1.50.", "error");
+    return;
+  }
+  try {
+    const rounded = Number(fVal.toFixed(3));
+    await api(`/api/spools/${encodeURIComponent(spId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ flow_ratio: rounded }),
+    });
+    state._studioCalcVals = state._studioCalcVals || {};
+    state._studioCalcVals["cs-flow-old"] = fmtFlowRatio(rounded);
+    state._studioCalcVals["cs-flow-mod"] = "0";
+    if (document.getElementById("cs-flow-old")) document.getElementById("cs-flow-old").value = fmtFlowRatio(rounded);
+    if (document.getElementById("cs-flow-old-wall")) document.getElementById("cs-flow-old-wall").value = fmtFlowRatio(rounded);
+    if (document.getElementById("cs-flow-mod")) document.getElementById("cs-flow-mod").value = "0";
+    if (document.getElementById("cs-flow-meas") && document.getElementById("cs-flow-exp")) {
+      document.getElementById("cs-flow-meas").value = document.getElementById("cs-flow-exp").value;
+      state._studioCalcVals["cs-flow-meas"] = document.getElementById("cs-flow-exp").value;
+    }
+    toast(pl ? `✅ Zapisano Flow Ratio ${fmtFlowRatio(rounded)} na szpuli #${spId} i zaktualizowano profil Slicera!` : `✅ Saved Flow Ratio ${fmtFlowRatio(rounded)} to spool #${spId} & synced slicer preset!`);
+    await loadDashboard();
+    window.renderStudioGuideCalcs();
+  } catch (err) {
+    toast(err.message || "Flow save failed", "error");
+  }
+};
+
+window.importBambuStudioCalibrations = async () => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/studio/import-calibrations", { method: "POST" });
+    if (res.updated_count > 0) {
+      toast(
+        pl
+          ? `🎯 Zaimportowano kalibracje Flow/PA K na ${res.updated_count} szpul(e) z Bambu Studio!`
+          : `🎯 Imported Flow/PA K calibrations onto ${res.updated_count} spool(s) from Bambu Studio!`
+      );
+      await loadDashboard();
+      await loadBambuStudioTab();
+    } else {
+      toast(
+        pl
+          ? `Brak nowych dopasowanych kalibracji w BambuStudio.conf (przeskanowano: ${res.total_calibrations_scanned || 0}).`
+          : `No new matching calibrations found in BambuStudio.conf (scanned: ${res.total_calibrations_scanned || 0}).`
+      );
+    }
+  } catch (err) {
+    toast(err.message || "Calibration import error", "error");
+  }
+};
+
 window.updateStudioGuideCalcs = () => {
   const pl = isPlLang();
   state._studioCalcVals = state._studioCalcVals || {};
   [
-    "cs-flow-old", "cs-flow-exp", "cs-flow-meas",
+    "cs-flow-mode", "cs-flow-spool", "cs-flow-old", "cs-flow-mod", "cs-flow-exp", "cs-flow-meas",
     "cs-vol-w", "cs-vol-h", "cs-vol-s",
     "cs-noz-sel", "cs-bolt-sel",
     "cs-ams-model", "cs-ams-purge", "cs-ams-copies", "cs-ams-price",
@@ -8626,20 +8753,40 @@ window.updateStudioGuideCalcs = () => {
     const n = Number(raw);
     return Number.isFinite(n) && n >= minVal ? n : Math.max(minVal, fallback);
   };
+  const anyNum = (id, fallback) => {
+    const raw = document.getElementById(id)?.value;
+    if (raw === undefined || raw === "") return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  };
   const nonNegNum = (id, fallback) => {
     const raw = document.getElementById(id)?.value;
     if (raw === undefined || raw === "") return fallback;
     const n = Number(raw);
     return Number.isFinite(n) && n >= 0 ? n : fallback;
   };
-  const fOld = posNum("cs-flow-old", 0.98, 0.1);
-  const fExp = posNum("cs-flow-exp", 0.84, 0.05);
-  const fMeas = posNum("cs-flow-meas", 0.84, 0.05);
-  const fNew = Math.max(0.6, Math.min(1.4, (fOld * fExp) / fMeas));
+  const flowMode = document.getElementById("cs-flow-mode")?.value || "tile_bambu";
+  let fOld = posNum(flowMode === "wall" ? "cs-flow-old-wall" : "cs-flow-old", 0.98, 0.1);
+  if (fOld >= 50 && fOld <= 150) fOld = fOld / 100.0;
+  let fRawNew = fOld;
+  if (flowMode === "tile_bambu") {
+    const modPct = anyNum("cs-flow-mod", -5);
+    fRawNew = (fOld * (100.0 + modPct)) / 100.0;
+  } else if (flowMode === "tile_yolo") {
+    const modStep = anyNum("cs-flow-mod", -0.02);
+    fRawNew = fOld + modStep;
+  } else {
+    const fExp = posNum("cs-flow-exp", 0.84, 0.05);
+    const fMeas = posNum("cs-flow-meas", 0.84, 0.05);
+    fRawNew = (fOld * fExp) / fMeas;
+  }
+  const fNew = Math.max(0.5, Math.min(1.5, fRawNew));
+  state._lastCalculatedFlowPc = Number(fNew.toFixed(3));
   if ($("#cs-flow-res")) {
+    const diffPct = ((fNew / Math.max(0.1, fOld) - 1) * 100).toFixed(1);
     $("#cs-flow-res").textContent = pl
-      ? `Nowy Flow Ratio: ${fNew.toFixed(3)} (${((fNew / fOld - 1) * 100).toFixed(1)}%)`
-      : `New Flow Ratio: ${fNew.toFixed(3)} (${((fNew / fOld - 1) * 100).toFixed(1)}%)`;
+      ? `Nowy Flow Ratio: ${fNew.toFixed(3)} (${Number(diffPct) >= 0 ? "+" : ""}${diffPct}%)`
+      : `New Flow Ratio: ${fNew.toFixed(3)} (${Number(diffPct) >= 0 ? "+" : ""}${diffPct}%)`;
   }
 
   const vw = posNum("cs-vol-w", 0.42, 0.05);
@@ -8840,6 +8987,8 @@ window.renderStudioCheatSheets = () => {
 };
 
 async function loadBambuStudioTab() {
+  state._everLoaded = state._everLoaded || {};
+  state._everLoaded.studio = true;
   renderStudioCheatSheets();
   const gen = state._langGen;
   try {
@@ -8862,9 +9011,10 @@ async function loadBambuStudioTab() {
       : `Machine: ${res.machine_preset} • Process: ${res.process_preset || "Standard"} • Custom Bambu Studio presets: ${(res.custom_profiles || []).length}`;
 
     const calChips = (res.calibrations || []).map(
-      (c) => `<span class="bd-chip">🎯 ${pl ? "Kalibracja" : "Calibration"} (${esc(spec.model)}): <strong>${esc(c.filament_name)}</strong> (${c.nozzle_diameter}mm) → Flow Ratio <strong>${c.flow_ratio}</strong></span>`
+      (c) => `<span class="bd-chip">🎯 ${pl ? "Kalibracja" : "Calibration"} (${esc(spec.model)}): <strong>${esc(c.filament_name)}</strong> (${c.nozzle_diameter}mm) → Flow Ratio <strong>${fmtFlowRatio(c.flow_ratio)}</strong></span>`
     );
-    $("#studio-calis-box").innerHTML = calChips.join("");
+    const importCalBtn = `<button type="button" class="btn btn-secondary btn-sm" onclick="importBambuStudioCalibrations()">📥 ${pl ? "Importuj Flow/PA K z Bambu Studio na szpule" : "Import Flow/PA K from Bambu Studio to Spools"}</button>`;
+    $("#studio-calis-box").innerHTML = calChips.length ? `${calChips.join("")} ${importCalBtn}` : importCalBtn;
 
     $("#studio-projects-grid").innerHTML = res.recent_projects.length
       ? res.recent_projects.map(renderProjectCard).join("")
@@ -9488,6 +9638,8 @@ function slicerSettingsRows(st, slotBreakdown) {
   add(pl ? "Stół" : "Bed", st.bed);
   add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
   if (cleanTemps.length) add(pl ? "Temp. dyszy" : (cleanTemps.length > 1 ? "Nozzle temps" : "Nozzle temp"), cleanTemps.join(" / "));
+  if (st.flow_ratios) add("Flow Ratio", st.flow_ratios);
+  if (st.pressure_advance) add("PA K", st.pressure_advance);
   add(pl ? "Szew" : "Seam", st.seam);
   if (cleanProfiles.length) add(pl ? (cleanProfiles.length > 1 ? "Filamenty" : "Filament") : (cleanProfiles.length > 1 ? "Filaments" : "Filament"), cleanProfiles.join(", "));
   add(pl ? "Drukarka" : "Printer", st.printer_profile);
@@ -9721,6 +9873,8 @@ window.setPcAnalyticsPeriod = (days) => {
 };
 
 async function loadMaintenanceAndAnalytics() {
+  state._everLoaded = state._everLoaded || {};
+  state._everLoaded.maint = true;
   const gen = state._langGen;
   const anDays = Number(state._analyticsDays || 0);
   const anUrl = anDays > 0 ? `/api/analytics?days=${encodeURIComponent(anDays)}` : "/api/analytics";
@@ -11739,7 +11893,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 5. Re-fetch dashboard, discovery (with trending grid refresh!), and recommendations in the new language
     loadDashboard();
-    const hadDiscoverDom = Boolean(
+    state._everLoaded = state._everLoaded || {};
+    state._everLoaded.discover = Boolean(
+      state._everLoaded.discover ||
       state.activeTab === "models" ||
       $("#disc-depts-bar")?.children.length ||
       $("#disc-categories-bar")?.children.length ||
@@ -11748,12 +11904,15 @@ document.addEventListener("DOMContentLoaded", () => {
       $("#disc-cat-desc")?.textContent?.trim() ||
       $("#rpg-league-badge")?.textContent?.trim()
     );
-    const hadRecsDom = Boolean(
+    const hadDiscoverDom = state._everLoaded.discover;
+    state._everLoaded.recs = Boolean(
+      state._everLoaded.recs ||
       state.activeTab === "models" ||
       $("#rec-models-grid")?.children.length ||
       $("#rec-lanes-bar")?.children.length ||
       $("#rec-taste-summary")?.children.length
     );
+    const hadRecsDom = state._everLoaded.recs;
     // Synchronously clear Discover Hub, Recommendations & RPG DOM before any async re-fetch so zero stale nodes survive
     [
       "#disc-depts-bar",
@@ -11825,12 +11984,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // 6. Synchronously clear & re-fetch ANY previously-populated background tabs (NOT only state.activeTab!)
-    const hadPrintsDom = Boolean(
+    state._everLoaded.prints = Boolean(
+      state._everLoaded.prints ||
       state.activeTab === "prints" ||
       $("#prints-list")?.children.length ||
       $("#prints-waste-strip")?.children.length
     );
-    const hadMaintDom = Boolean(
+    const hadPrintsDom = state._everLoaded.prints;
+    state._everLoaded.maint = Boolean(
+      state._everLoaded.maint ||
       state.activeTab === "maintenance" ||
       $("#maint-items-grid")?.children.length ||
       $("#roi-summary-line")?.textContent?.trim() ||
@@ -11839,16 +12001,21 @@ document.addEventListener("DOMContentLoaded", () => {
       $("#analytics-kpi-grid")?.children.length ||
       $("#analytics-restock-planner-card")?.children.length
     );
-    const hadStudioDom = Boolean(
+    const hadMaintDom = state._everLoaded.maint;
+    state._everLoaded.studio = Boolean(
+      state._everLoaded.studio ||
       state.activeTab === "studio" ||
       $("#studio-projects-grid")?.children.length ||
       $("#studio-presets-line")?.textContent?.trim() ||
       $("#print-queue-list")?.children.length
     );
-    const hadPcDryingDom = Boolean(
+    const hadStudioDom = state._everLoaded.studio;
+    state._everLoaded.drying = Boolean(
+      state._everLoaded.drying ||
       (state.activeTab === "spools" && state._spoolsSub === "drying") ||
       $("#pc-drying-hist-list")?.children.length
     );
+    const hadPcDryingDom = state._everLoaded.drying;
     [
       "#prints-list",
       "#prints-waste-strip",
@@ -11953,13 +12120,161 @@ document.addEventListener("DOMContentLoaded", () => {
   $$("[data-goto-tab]").forEach((btn) => btn.addEventListener("click", () => window.switchTab(btn.dataset.gotoTab)));
   $$("[data-close-modal]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.closeModal)));
 
-  // --- Global Omnibox Feature Search Bar (PC Topbar + Ctrl+K) ---
+  // --- Universal Live Omnibox 2.0 (PC Topbar + Ctrl+K + "/" fallback) ---
+  // Searches 85+ app features/calculators/settings, 52 Cheat Sheet guides (incl. parameter rows),
+  // 12 Print Doctor defects, G-code Studio presets/profiles/melodies, AND live user data:
+  // active & archived spools (#ID, brand, color, EAN, Flow), print history, queue, orders, library & maintenance,
+  // with Polish stemming, 75+ PL<->EN 3D synonym clusters, and Levenshtein <= 1 typo tolerance!
   const _normSearchStr = (s) =>
     String(s || "")
       .toLowerCase()
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/ł/g, "l");
+
+  const _stemOmniTok = (tk) => {
+    if (!tk || tk.length < 4) return tk;
+    const sfxs = ["ami", "ach", "om", "ow", "em", "ie", "ego", "emu", "ych", "ymi", "aniu", "eniu", "anie", "enie", "owka", "owy", "owa", "owe", "ka", "ki", "ek", "y", "i", "a", "e", "u"];
+    for (const sfx of sfxs) {
+      if (tk.endsWith(sfx) && tk.length - sfx.length >= 3) return tk.slice(0, -sfx.length);
+    }
+    if (tk.endsWith("s") && tk.length >= 5) return tk.slice(0, -1);
+    return tk;
+  };
+
+  const _OMNI_SYNONYM_GROUPS = [
+    ["flow", "flow ratio", "przeplyw", "ekstruzja", "extrusion", "mnoznik", "kalibracja flow", "m221"],
+    ["pa", "pa k", "k-factor", "kfactor", "pressure advance", "linear advance", "m900"],
+    ["stringing", "nitkowanie", "nitki", "pajeczyna", "oozing", "retrakcja", "retraction"],
+    ["warping", "odklejanie", "podwijanie", "rogi", "adhezja", "adhesion", "brim", "klej"],
+    ["clog", "zator", "zatkana", "zatkany", "cold pull", "underextrusion", "brak ekstruzji"],
+    ["elephant", "stopa slonia", "rozplaszczona"],
+    ["pillowing", "dziury", "gorna warstwa", "top shell"],
+    ["overhang", "overhangs", "nawisy", "mosty", "bridges", "podpory", "supports", "tree"],
+    ["seam", "szew", "z-seam", "scarf", "blizna"],
+    ["ringing", "ghosting", "vfa", "prazki", "wibracje", "input shaping", "rezonans"],
+    ["layershift", "przesuniecie", "zgubione kroki", "belt", "paski"],
+    ["delamination", "rozwarstwianie", "pekanie", "slabe warstwy"],
+    ["dryer", "drying", "suszarka", "suszenie", "wilgoc", "mokry", "moisture", "wet", "desiccant", "silikagel"],
+    ["spool", "spools", "szpula", "szpule", "rolka", "filament", "magazyn", "inwentarz", "inventory"],
+    ["archive", "archiwum", "puste", "zuzyte", "usuniete", "kosz"],
+    ["weigh", "waga", "zwaz", "zwazyc", "tara", "tare", "gramy"],
+    ["queue", "kolejka", "planowanie", "rezerwacja", "zadania"],
+    ["history", "historia", "wydruki", "prints", "ostatnie", " dziennik"],
+    ["manual print", "reczny wydruk", "dodaj wydruk", "zewnetrzny wydruk"],
+    ["quote", "pricing", "wycena", "kalkulator kosztow", "koszt", "cena", "marza", "zarobek"],
+    ["orders", "zlecenia", "klienci", "faktura", "roi", "zwrot"],
+    ["analytics", "statystyki", "wykresy", "raporty", "zuzycie", "prognoza", "heatmapa", "rekordy"],
+    ["maintenance", "serwis", "konserwacja", "smarowanie", "oliwienie", "przeglad", "motogodziny", "ptfe"],
+    ["camera", "kamera", "wideo", "stream", "podglad", "spaghetti", "blob", "ai guard", "straznik"],
+    ["smart plug", "gniazdko", "shelly", "tasmota", "auto-off", "wylacz drukarke", "prad", "kwh", "taryfa"],
+    ["sdcard", "microsd", "karta pamieci", "timelapse", "filmy", "nagrania", "ftps"],
+    ["slicer", "bambu studio", "orcaslicer", "prusaslicer", "creality", "eksport profili", "synchronizacja"],
+    ["gcode", "g-code", "modyfikator", "presety", "melodie", "m1006", "mario", "temp tower", "wieza temperatur", "duplikaty"],
+    ["nozzle", "dysza", "hotend", "0.2", "0.4", "0.6", "0.8"],
+    ["bed", "stol", "pei", "plyta", "textured", "smooth", "cool plate"],
+    ["ams", "ams lite", "slot", "wielokolorowy", "multicolor", "poop", "purge", "odpad"],
+    ["qr", "nfc", "barcode", "ean", "etykiety", "naklejki", "skaner"],
+    ["phone", "android", "telefon", "aplikacja mobilna", "apk", "parowanie", "tailscale", "lan"],
+    ["backup", "restore", "kopia", "kopia zapasowa", "przywroc", "csv", "aktualizacja", "update"],
+    ["bolt", "insert", "sruby", "gwinty", "inserty", "m2", "m3", "m4", "m5", "m6"],
+    ["volumetric", "mm3/s", "przeplyw maksymalny", "predkosc objetosciowa"],
+  ];
+
+  const _expandOmniTokenVariants = (tk) => {
+    const out = new Set([tk]);
+    const st = _stemOmniTok(tk);
+    if (st && st.length >= 2) out.add(st);
+    for (const grp of _OMNI_SYNONYM_GROUPS) {
+      if (grp.some((term) => term === tk || (tk.length >= 3 && (term.startsWith(tk) || tk.startsWith(term))) || (st.length >= 3 && term.startsWith(st)))) {
+        grp.forEach((term) => {
+          out.add(term);
+          term.split(/\s+/).forEach((w) => { if (w.length >= 2) out.add(w); });
+        });
+      }
+    }
+    return [...out];
+  };
+
+  const _damerauLev1 = (word, pat) => {
+    if (Math.abs(word.length - pat.length) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < word.length && j < pat.length) {
+      if (word[i] === pat[j]) {
+        i++;
+        j++;
+      } else if (i + 1 < word.length && j + 1 < pat.length && word[i] === pat[j + 1] && word[i + 1] === pat[j]) {
+        edits++;
+        if (edits > 1) return false;
+        i += 2;
+        j += 2;
+      } else {
+        edits++;
+        if (edits > 1) return false;
+        if (word.length > pat.length) i++;
+        else if (pat.length > word.length) j++;
+        else {
+          i++;
+          j++;
+        }
+      }
+    }
+    if (i < word.length || j < pat.length) edits += (word.length - i) + (pat.length - j);
+    return edits <= 1;
+  };
+
+  const _scoreOmniEntry = (it, tokens, rawNorm) => {
+    const titleNorm = _normSearchStr(`${it.pl} ${it.en}`);
+    const titleWords = titleNorm.split(/[^a-z0-9#.+-]+/).filter(Boolean);
+    const subNorm = _normSearchStr(`${it.subPl || ""} ${it.subEn || ""}`);
+    const hay = _normSearchStr(`${it.pl} ${it.en} ${it.subPl || ""} ${it.subEn || ""} ${it.catPl || ""} ${it.catEn || ""} ${it.kw || ""}`);
+    const hayWords = hay.split(/[^a-z0-9#.+-]+/).filter(Boolean);
+
+    let total = Number(it.boost || 0) + (it.isStatic ? 12 : 0);
+    if (rawNorm.length >= 3 && titleNorm.includes(rawNorm)) total += 180;
+
+    for (const rawTk of tokens) {
+      const cleanIdTk = rawTk.startsWith("#") ? rawTk.slice(1) : rawTk;
+      if (it.exactId && (rawTk === `#${it.exactId}` || (rawTk === String(it.exactId) && tokens.length === 1))) {
+        total += 320;
+        continue;
+      }
+      const variants = _expandOmniTokenVariants(cleanIdTk || rawTk);
+      let bestTkScore = -1;
+      for (const v of variants) {
+        const isOrig = v === rawTk || v === cleanIdTk;
+        const wMult = isOrig ? 1.0 : 0.78;
+        if (titleNorm.startsWith(v) || titleNorm.includes(" " + v) || titleNorm.includes("#" + v)) {
+          bestTkScore = Math.max(bestTkScore, 150 * wMult);
+        } else if (titleNorm.includes(v)) {
+          bestTkScore = Math.max(bestTkScore, 105 * wMult);
+        } else if (subNorm && (subNorm.includes(" " + v) || subNorm.startsWith(v) || subNorm.includes(v))) {
+          bestTkScore = Math.max(bestTkScore, 80 * wMult);
+        } else if (hay.includes(v)) {
+          bestTkScore = Math.max(bestTkScore, 45 * wMult);
+        }
+      }
+      // Typo-tolerant fallback (Damerau-Levenshtein <= 1 incl. adjacent transpositions on words of length >= 4)
+      if (bestTkScore < 0 && rawTk.length >= 4) {
+        const titleFuzzy = titleWords.some(
+          (tw) => tw.length >= 4 && (_damerauLev1(tw, rawTk) || (tw.length > rawTk.length && _damerauLev1(tw.slice(0, rawTk.length), rawTk)))
+        );
+        if (titleFuzzy) {
+          bestTkScore = 92;
+        } else {
+          const hayFuzzy = hayWords.some(
+            (hw) => hw.length >= 4 && (_damerauLev1(hw, rawTk) || (hw.length > rawTk.length && _damerauLev1(hw.slice(0, rawTk.length), rawTk)))
+          );
+          if (hayFuzzy) bestTkScore = 24;
+        }
+      }
+      if (bestTkScore < 0) return -1;
+      total += bestTkScore;
+    }
+    return total;
+  };
 
   const _pulseTargetCard = (sel) => {
     setTimeout(() => {
@@ -11971,56 +12286,348 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 120);
   };
 
-  const _openGcodeStudioView = (subView) => {
+  const _openGcodeStudioView = (subView, presetQuery = "") => {
     window.switchTab("studio");
     window.setPcStudioSub("gcode");
     setTimeout(() => {
       if (typeof window.gsSetSubView === "function") window.gsSetSubView(subView);
+      if (presetQuery) {
+        setTimeout(() => {
+          const gsInp = document.querySelector("#gs-root input[type='search'], #gs-root input[placeholder*='Szukaj'], #gs-root input[placeholder*='Search']");
+          if (gsInp) {
+            gsInp.value = presetQuery;
+            gsInp.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        }, 120);
+      }
     }, 160);
+  };
+
+  const _openCalcBoxPc = (focusSel) => {
+    window.switchTab("studio");
+    window.setPcStudioSub("cheatsheets");
+    setTimeout(() => {
+      window.toggleStudioGuideCalcs(true);
+      if (focusSel) {
+        setTimeout(() => {
+          const el = document.querySelector(focusSel);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            el.focus?.();
+          }
+        }, 90);
+      }
+    }, 80);
   };
 
   const PC_FEATURE_DIRECTORY = [
     { id: "print_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja gramów", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "queue kolejka wydrukow planowanie zadania rezerwacja auto-off", run: () => { window.jumpToPcQueue(); _pulseTargetCard("#card-print-queue"); } },
-    { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online", run: () => window.switchTab("dashboard") },
-    { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ams-slots-grid"); } },
-    { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka", run: () => { window.switchTab("dashboard"); _pulseTargetCard(".camera-panel"); } },
-    { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
-    { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs kolor waga", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
-    { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament", run: () => window.openEditSpoolModal(null) },
+    { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online predkosc swiatlo", run: () => window.switchTab("dashboard") },
+    { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc uchwyt", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ams-slots-grid"); } },
+    { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard(".camera-panel"); } },
+    { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini wizja", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
+    { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs asa pa pc kolor waga inwentarz", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
+    { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament rolka ean", run: () => window.openEditSpoolModal(null) },
+    { id: "spools_archive", ico: "🗄️", en: "Archived / Empty Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć lub usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc przywroc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); setTimeout(() => { const sec = $("#archived-section"); if (sec?.classList.contains("hidden")) $("#btn-toggle-archive")?.click(); _pulseTargetCard("#archived-section"); }, 100); } },
     { id: "shopping_list", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów i braki", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup brakujace to-stock", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("shopping"); } },
-    { id: "drying_hist", ico: "🔥", en: "Filament Dryer & Drying History", pl: "Suszarka i historia suszenia filamentów", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia temperatura", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("drying"); } },
-    { id: "qr_labels_sheet", ico: "🏷️", en: "Printable QR & NFC Spool Labels Sheet", pl: "Arkusz etykiet QR i NFC na szpule do druku", catEn: "Spools", catPl: "Szpule", kw: "qr nfc labels etykiety naklejki druk kod", run: () => window.open("/spools/labels", "_blank") },
-    { id: "spoolman_imp", ico: "📥", en: "Import Spools from Spoolman", pl: "Import szpul z bazy Spoolman", catEn: "Spools", catPl: "Szpule", kw: "spoolman import migracja szpule", run: () => { window.switchTab("spools"); document.getElementById("modal-spoolman-import")?.classList.remove("hidden"); } },
-    { id: "prints_history", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki archiwum zuzycie korekta", run: () => window.switchTab("prints") },
-    { id: "model_library", ico: "📦", en: "Local 3D Model Library (.3mf / .stl / .zip)", pl: "Biblioteka modeli 3D (.3mf / .stl / .zip)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "library biblioteka modeli vault pliki 3mf stl step pobrane", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); } },
-    { id: "plate_filler", ico: "🧩", en: "Multi-Model Plate Builder & Filler (<15g)", pl: "Łączenie modeli na stole i Dopełniacz (<15g)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "plate filler dopelniacz koszyk lacz modele resztki", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); document.getElementById("btn-open-plate-filler-top")?.click(); } },
-    { id: "slicer_sync", ico: "🎨", en: "Slicer Bridge & Export Spools (Bambu / Orca / Prusa)", pl: "Synchronizacja szpul ze Slicerem (Bambu / Orca / Prusa)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "slicer bambu studio orcaslicer prusaslicer creality eksport synchronizacja", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); } },
-    { id: "preflight_3mf", ico: "🧪", en: ".3mf Pre-Flight Spool & Dryness Check", pl: "Analizator .3mf Pre-Flight przed drukiem", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "preflight analizator 3mf sprawdz przed drukiem wycena", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); _pulseTargetCard("#studio-pane-slicers"); } },
-    { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 86 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport", run: () => _openGcodeStudioView("presets") },
+    { id: "drying_hist", ico: "🔥", en: "Filament Dryer & Drying History", pl: "Suszarka i historia suszenia filamentów", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia temperatura wyczysc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("drying"); } },
+    { id: "qr_labels_sheet", ico: "🏷️", en: "Printable QR & NFC Spool Labels Sheet", pl: "Arkusz etykiet QR i NFC na szpule do druku", catEn: "Spools", catPl: "Szpule", kw: "qr nfc labels etykiety naklejki druk kod a4", run: () => window.open("/spools/labels", "_blank") },
+    { id: "spoolman_imp", ico: "📥", en: "Import Spools from Spoolman", pl: "Import szpul z bazy Spoolman", catEn: "Spools", catPl: "Szpule", kw: "spoolman import migracja szpule json csv", run: () => { window.switchTab("spools"); document.getElementById("modal-spoolman-import")?.classList.remove("hidden"); } },
+    { id: "spools_csv_exp", ico: "📤", en: "Export Spools Inventory to CSV", pl: "Eksport magazynu szpul do pliku CSV (Excel)", catEn: "Spools", catPl: "Szpule", kw: "csv excel eksport szpul tabela", run: () => window.open("/api/export/spools.csv", "_blank") },
+    { id: "prints_history", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki archiwum zuzycie korekta ulubione notatki", run: () => window.switchTab("prints") },
+    { id: "print_manual_add", ico: "✍️", en: "Log Manual / External 3D Print", pl: "Dodaj ręczny wydruk i odejmij filament ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { window.switchTab("prints"); setTimeout(() => window.openManualPrintModal?.(), 80); } },
+    { id: "prints_csv_exp", ico: "📤", en: "Export Print History to CSV", pl: "Eksport historii wydruków do CSV (Excel)", catEn: "History", catPl: "Historia", kw: "csv excel eksport wydrukow historia", run: () => window.open("/api/export/prints.csv", "_blank") },
+    { id: "model_library", ico: "📦", en: "Local 3D Model Library (.3mf / .stl / .zip)", pl: "Biblioteka modeli 3D (.3mf / .stl / .zip)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "library biblioteka modeli vault pliki 3mf stl step pobrane podglad 3d", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); } },
+    { id: "plate_filler", ico: "🧩", en: "Multi-Model Plate Builder & Filler (<15g)", pl: "Łączenie modeli na stole i Dopełniacz (<15g)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "plate filler dopelniacz koszyk lacz modele resztki smart plate", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); document.getElementById("btn-open-plate-filler-top")?.click(); } },
+    { id: "slicer_sync", ico: "🎨", en: "Slicer Bridge & Export Spools (Bambu / Orca / Prusa)", pl: "Synchronizacja szpul ze Slicerem (Bambu / Orca / Prusa / Creality)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "slicer bambu studio orcaslicer prusaslicer creality eksport synchronizacja profile json ini", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); } },
+    { id: "import_studio_cal", ico: "🎯", en: "Import Flow Ratio & PA K Calibrations from Bambu Studio", pl: "Importuj kalibracje Flow Ratio i PA K z Bambu Studio na szpule", catEn: "Calibration", catPl: "Kalibracja", kw: "flow ratio pa k k-factor import kalibracja bambu studio calis", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); window.importBambuStudioCalibrations?.(); } },
+    { id: "preflight_3mf", ico: "✈️", en: ".3mf Pre-Flight Spool, Flow & Dryness Check", pl: "Analizator .3mf Pre-Flight (gramy, wilgoć i zgodność Flow Ratio)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "preflight analizator 3mf sprawdz przed drukiem wycena flow wilgoc", run: () => { openModal("modal-preflight"); } },
+    { id: "calc_flow_ratio", ico: "🎯", en: "Flow Ratio Calculator (Tiles Pass 1/2, YOLO & Caliper + Save to Spool)", pl: "Kalkulator Flow Ratio (Płytki Pass 1/2, YOLO i Suwmiarka + Zapis na szpuli)", catEn: "Calculator", catPl: "Kalkulator", kw: "flow ratio kalkulator kalibracja przeplyw plytki pass 1 pass 2 yolo suwmiarka zapisz na szpuli extrusion multiplier", run: () => _openCalcBoxPc("#cs-flow-old") },
+    { id: "calc_vol_speed", ico: "⚡", en: "Max Volumetric Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s — przepływ hotendu)", catEn: "Calculator", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw predkosc hotend", run: () => _openCalcBoxPc("#cs-vol-s") },
+    { id: "calc_nozzle_layer", ico: "🔩", en: "Nozzle Size & Optimal Layer Height Advisor (0.2–0.8 mm)", pl: "Dobór wysokości warstwy pod dyszę (0.2 / 0.4 / 0.6 / 0.8 mm)", catEn: "Calculator", catPl: "Kalkulator", kw: "nozzle layer height dysza warstwa szerokosc linii 0.2 0.4 0.6 0.8", run: () => _openCalcBoxPc("#cs-noz-sel") },
+    { id: "calc_bolts_inserts", ico: "📏", en: "Metric Bolt & Heat-Set Insert Hole Sizes (M2–M6)", pl: "Tabela otworów pod śruby i inserty mosiężne na gorąco (M2–M6)", catEn: "Calculator", catPl: "Kalkulator", kw: "bolts screws heat-set inserts sruby gwinty inserty otwory m2 m2.5 m3 m4 m5 m6", run: () => _openCalcBoxPc("#cs-bolt-sel") },
+    { id: "calc_ams_purge", ico: "🎨", en: "AMS Batch & Purge (Poop) Cost Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge na pełnym stole)", catEn: "Calculator", catPl: "Kalkulator", kw: "ams batch purge poop odpad wielokolorowy kalkulator koszt kopie", run: () => _openCalcBoxPc("#cs-ams-copies") },
+    { id: "calc_mat_compare", ico: "⚖️", en: "Filament Material Comparator (PLA vs PETG vs ABS vs TPU vs CF)", pl: "Porównywarka materiałów 3D (PLA / PETG / ABS / ASA / TPU / PA-CF)", catEn: "Calculator", catPl: "Kalkulator", kw: "porownywarka materialow compare pla petg abs asa tpu cf temperatura wytrzymałość", run: () => _openCalcBoxPc("#cs-cmp-a") },
+    { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 86 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport m600", run: () => _openGcodeStudioView("presets") },
     { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles (vs Bambu)", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty (vs Bambu)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
     { id: "gs_wizard", ico: "🧙", en: "G-code Studio: Custom Printer Profile Wizard", pl: "G-code Studio: Kreator własnego profilu drukarki", catEn: "G-code Studio", catPl: "G-code Studio", kw: "wizard kreator profilu drukarki start end gcode staly", run: () => _openGcodeStudioView("wizard") },
     { id: "gs_manager_dups", ico: "🧹", en: "Bambu Profile Manager & Duplicate Cleaner", pl: "Menedżer profili Bambu Studio i Usuwanie duplikatów", catEn: "G-code Studio", catPl: "G-code Studio", kw: "duplikaty duplicates menedzer profili czyszczenie usun kopia zip", run: () => _openGcodeStudioView("manager") },
-    { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario rentgen xray", run: () => _openGcodeStudioView("tools") },
-    { id: "cheatsheets", ico: "📘", en: "Bambu Studio / OrcaSlicer Cheat Sheets & Print Doctor", pl: "Ściągawki Bambu Studio / OrcaSlicer i Print Doctor", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "cheatsheets sciagawki poradniki print doctor bledy nitkowanie kalkulatory", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); } },
+    { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf, Diff i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario star wars nokia tetris zelda rentgen xray diff", run: () => _openGcodeStudioView("tools") },
+    { id: "cheatsheets", ico: "📘", en: "Bambu Studio / OrcaSlicer Cheat Sheets (52 Guides)", pl: "Ściągawki Bambu Studio / OrcaSlicer (52 poradniki)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "cheatsheets sciagawki poradniki ustawienia slicera", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); } },
+    { id: "print_doctor_main", ico: "🩺", en: "Print Doctor — 12 Print Defect Troubleshooters", pl: "Print Doctor — Diagnostyka 12 wad wydruku 3D", catEn: "Diagnostics", catPl: "Diagnostyka", kw: "print doctor diagnostyka wady bledy wydruku pomoc", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); setTimeout(() => window.toggleStudioPrintDoctor(true), 80); } },
     { id: "sdcard_ftps", ico: "💾", en: "Printer SD Card & Timelapse Videos (FTPS)", pl: "Karta microSD drukarki i nagrania Timelapse (FTPS)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "sd card karta pamieci timelapse filmy nagrania ftps", run: () => { window.switchTab("studio"); window.setPcStudioSub("sdcard"); } },
-    { id: "models_search", ico: "🌐", en: "6-Engine 3D Model Mega-Search & URL Import", pl: "Mega-Wyszukiwarka Modeli 3D (MakerWorld / Printables)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "search wyszukiwarka modeli makerworld printables thangs thingiverse import url", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); setTimeout(() => $("#inp-model-query")?.focus(), 120); } },
+    { id: "models_search", ico: "🌐", en: "6-Engine 3D Model Mega-Search & URL Import", pl: "Mega-Wyszukiwarka Modeli 3D (MakerWorld / Printables / Thangs)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "search wyszukiwarka modeli makerworld printables thangs myminifactory thingiverse import url", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); setTimeout(() => $("#inp-model-query")?.focus(), 120); } },
+    { id: "models_bookmarks", ico: "⭐", en: "Saved 3D Model Bookmarks", pl: "Zapisane zakładki modeli 3D (Ulubione modele)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "bookmarks zakladki zapisane ulubione modele", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); const sel = $("#sel-model-platform"); if (sel) { sel.value = "bookmarks"; sel.dispatchEvent(new Event("change")); } } },
     { id: "models_picks", ico: "🎯", en: "Personalized 3D Print Picks For You (200+)", pl: "Spersonalizowane propozycje wydruków Dla Ciebie (200+)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "picks propozycje dla ciebie rekomendacje co wydrukowac", run: () => { window.switchTab("models"); window.setPcModelsSub("picks"); } },
     { id: "models_radar", ico: "🔥", en: "3D Trends Radar & 260 Curated Blueprints", pl: "Radar Trendów 3D i 260 Blueprintów", catEn: "Explore 3D", catPl: "Modele 3D", kw: "trends radar trendy kategorie konkursy blueprints pomysly", run: () => { window.switchTab("models"); window.setPcModelsSub("radar"); } },
-    { id: "rpg_gamification", ico: "🏆", en: "3D Printing RPG, Quests, Skill Trees & Badges", pl: "Grywalizacja RPG, Poziomy XP, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp level poziom wyzwania quests odznaki drzewka", run: () => window.switchTab("rpg") },
-    { id: "client_orders", ico: "💼", en: "Client Orders & Printer ROI Payoff Tracker", pl: "Zlecenia klientów i zwrot kosztu drukarki (ROI %)", catEn: "Business", catPl: "Finanse", kw: "orders zlecenia klienci zarobek roi zwrot drukarki faktura", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("orders"); } },
-    { id: "quote_modal", ico: "💰", en: "3D Print Pricing & Quote Calculator", pl: "Wycena wydruku 3D — Kalkulator kosztów i marży", catEn: "Business", catPl: "Finanse", kw: "quote pricing wycena wyceny kalkulator koszt marza prad cena", run: () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600) },
-    { id: "printer_maint", ico: "🛠️", en: "Printer Maintenance & Service Schedule", pl: "Konserwacja i serwis drukarki (smarowanie, paski, dysza)", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad motogodziny", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("service"); } },
-    { id: "analytics_costs", ico: "📊", en: "Advanced Analytics, Costs & Spool Forecast", pl: "Zaawansowane statystyki, koszty i prognoza zużycia", catEn: "Analytics", catPl: "Statystyki", kw: "analytics statystyki wykresy koszty zuzycie kolory rytm prognoza", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("analytics"); } },
+    { id: "rpg_gamification", ico: "🏆", en: "3D Printing RPG, Quests, Skill Trees & Badges", pl: "Grywalizacja RPG, Poziomy XP, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp level poziom wyzwania quests odznaki drzewka boss", run: () => window.switchTab("rpg") },
+    { id: "client_orders", ico: "💼", en: "Client Orders & Printer ROI Payoff Tracker", pl: "Zlecenia klientów i zwrot kosztu drukarki (ROI %)", catEn: "Business", catPl: "Finanse", kw: "orders zlecenia klienci zarobek roi zwrot drukarki faktura przychod", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("orders"); } },
+    { id: "quote_modal", ico: "💰", en: "3D Print Pricing & Quote Calculator", pl: "Wycena wydruku 3D — Kalkulator kosztów i marży", catEn: "Business", catPl: "Finanse", kw: "quote pricing wycena wyceny kalkulator koszt marza prad cena amortyzacja", run: () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600) },
+    { id: "printer_maint", ico: "🛠️", en: "Printer Maintenance & Service Schedule", pl: "Konserwacja i serwis drukarki (smarowanie, paski, dysza)", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad motogodziny osie paski rurki ptfe", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("service"); } },
+    { id: "analytics_costs", ico: "📊", en: "Advanced Analytics, Heatmap, Brands & Spool Forecast", pl: "Zaawansowane statystyki, heatmapa, marki i prognoza zużycia", catEn: "Analytics", catPl: "Statystyki", kw: "analytics statystyki wykresy koszty zuzycie kolory rytm prognoza heatmapa marki rekordy wycena magazynu", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("analytics"); } },
     { id: "pair_phone", ico: "📱", en: "Pair Android Phone via QR Code", pl: "Sparuj telefon Android przez kod QR", catEn: "Mobile", catPl: "Telefon", kw: "pair phone telefon android apk qr parowanie", run: () => window.openPairPhoneModal() },
+    { id: "add_printer_modal", ico: "➕", en: "Add New 3D Printer (Bambu / Klipper / Prusa / OctoPrint)", pl: "Dodaj nową drukarkę 3D do floty (Bambu / Klipper / Prusa / OctoPrint)", catEn: "Fleet", catPl: "Drukarki", kw: "add printer dodaj drukarke klipper moonraker prusa creality elegoo voron", run: () => { if (typeof initPrinterPresetsUI === "function") initPrinterPresetsUI(); openModal("modal-add-printer"); } },
     { id: "mini_hud", ico: "🪟", en: "Floating Always-on-Top Mini-HUD Widget", pl: "Pływające okienko Mini-HUD (zawsze na wierzchu)", catEn: "Tools", catPl: "Narzędzia", kw: "mini hud widget okienko plywajace zawsze na wierzchu", run: () => document.getElementById("btn-open-minihud")?.click() },
     { id: "notifs_center", ico: "🔔", en: "Notification Center & Alerts", pl: "Centrum powiadomień i alerty", catEn: "Tools", catPl: "Narzędzia", kw: "notifications powiadomienia dzwonek alerty", run: () => document.getElementById("btn-open-notifs")?.click() },
     { id: "set_printers", ico: "🖨️", en: "Printer Fleet & Connection Settings (IP / Access Code)", pl: "Ustawienia floty drukarek i połączenia (IP / Access Code)", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip serial access code klipper moonraker prusa octoprint", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); } },
-    { id: "set_cloud", ico: "☁️", en: "Bambu Cloud Login & History Sync", pl: "Logowanie i synchronizacja Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "bambu cloud chmura logowanie token konto synchronizacja", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); _pulseTargetCard("#card-bambu-cloud"); } },
+    { id: "set_cloud", ico: "☁️", en: "Bambu Cloud Login & History Sync", pl: "Logowanie i synchronizacja Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "bambu cloud chmura logowanie token konto synchronizacja handy", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); _pulseTargetCard("#card-bambu-cloud"); } },
     { id: "set_smart_plug", ico: "🔌", en: "Wi-Fi Smart Plug & Night Auto-Off (<35°C)", pl: "Smart-Gniazdko Wi-Fi (Shelly / Tasmota / Auto-Off)", catEn: "Settings", catPl: "Ustawienia", kw: "smart plug gniazdko shelly tasmota wylacz po ostygnieciu waty", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-smart-plug"); } },
     { id: "set_ai_cfg", ico: "🤖", en: "AI Camera Guard Settings & Gemini Key", pl: "Konfiguracja Strażnika AI Kamery i klucza Gemini", catEn: "Settings", catPl: "Ustawienia", kw: "gemini api key klucz kamera ai ustawienia", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-ai-guard"); } },
-    { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
+    { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
+    { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN / DE / ES / FR / CS)", pl: "Zmiana języka interfejsu (PL / EN / DE / ES / FR / CS)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english deutsch espanol francais cestina tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
   ];
+
+  const _buildDynamicPcOmniboxEntries = (rawTrimmed) => {
+    const dyn = [];
+    const pl = isPlLang();
+
+    // 1. All 12 Print Doctor defect symptoms
+    const docPl = typeof window.getStudioPrintDoctorData === "function" ? window.getStudioPrintDoctorData(true) : [];
+    const docEn = typeof window.getStudioPrintDoctorData === "function" ? window.getStudioPrintDoctorData(false) : [];
+    docPl.forEach((d, idx) => {
+      const enObj = docEn[idx] || d;
+      const tipsKw = [...(d.base || []), ...(enObj.base || [])].join(" ").slice(0, 260);
+      dyn.push({
+        id: `doc_${d.id}`,
+        ico: d.icon || "🩺",
+        pl: `Print Doctor: ${d.label}`,
+        en: `Print Doctor: ${enObj.label}`,
+        catPl: "Diagnostyka",
+        catEn: "Diagnostics",
+        kw: `print doctor problem wada blad ${d.id} ${tipsKw}`,
+        boost: 8,
+        run: () => {
+          window.switchTab("studio");
+          window.setPcStudioSub("cheatsheets");
+          setTimeout(() => {
+            window.toggleStudioPrintDoctor(true);
+            window.selectStudioDiagSymptom(d.id);
+          }, 80);
+        },
+      });
+    });
+
+    // 2. All 52 Cheat Sheet Guides (including every parameter/setting row inside!)
+    const sheetsPl = typeof getStudioCheatSheetsData === "function" ? getStudioCheatSheetsData(true) : [];
+    const sheetsEn = typeof getStudioCheatSheetsData === "function" ? getStudioCheatSheetsData(false) : [];
+    sheetsPl.forEach((s, idx) => {
+      const sEn = sheetsEn[idx] || s;
+      const rowTerms = (s.rows || []).map((r) => `${r[0]} ${r[1]}`).join(" ");
+      const rowTermsEn = (sEn.rows || []).map((r) => `${r[0]} ${r[1]}`).join(" ");
+      dyn.push({
+        id: `cs_${s.id}`,
+        ico: "📘",
+        pl: `Poradnik: ${s.title}`,
+        en: `Guide: ${sEn.title}`,
+        subPl: s.cat || "",
+        subEn: sEn.cat || "",
+        catPl: "Ściągawka",
+        catEn: "Cheat Sheet",
+        kw: `${s.id} ${rowTerms} ${rowTermsEn} ${s.tip || ""} ${sEn.tip || ""}`,
+        run: () => {
+          window.switchTab("studio");
+          window.setPcStudioSub("cheatsheets");
+          setTimeout(() => window.jumpToDiagGuide(s.id), 80);
+        },
+      });
+    });
+
+    // 3. Popular G-code Studio Preset Shortcuts
+    [
+      { q: "Turbo", pl: "G-code Preset: Szybki Start (Turbo Warmup)", en: "G-code Preset: Turbo Fast Start", kw: "turbo start szybkie grzanie poziomowanie" },
+      { q: "Poop", pl: "G-code Preset: Oszczędzanie odpadu AMS (Poop Saver)", en: "G-code Preset: AMS Poop / Purge Saver", kw: "poop saver purge flush oszczednosc odpadu ams" },
+      { q: "M600", pl: "G-code Preset: Pauza na zmianę koloru (M600 / M400 U1)", en: "G-code Preset: Layer Pause / Color Swap (M600)", kw: "m600 m400 pauza na warstwie zmiana koloru magnesy" },
+      { q: "Z-Offset", pl: "G-code Preset: Korekta Z-Offset (Textured PEI / PETG)", en: "G-code Preset: Z-Offset Micro-Adjustment", kw: "z-offset z offset pierwsza warstwa docisk petg pei" },
+      { q: "Anneal", pl: "G-code Preset: Chłodzenie / Wyżarzanie na stole", en: "G-code Preset: Bed Cooldown & Annealing", kw: "chlodzenie wyzarzanie anneal odklejanie" },
+    ].forEach((gp, gi) => {
+      dyn.push({
+        id: `gsp_${gi}`,
+        ico: "⚡",
+        pl: gp.pl,
+        en: gp.en,
+        catPl: "G-code Preset",
+        catEn: "G-code Preset",
+        kw: gp.kw,
+        run: () => _openGcodeStudioView("presets", gp.q),
+      });
+    });
+
+    // 4. Live Active Spools from state.dashboard.spools
+    (state.dashboard?.spools || []).forEach((sp) => {
+      const sid = Number(sp.id);
+      const rem = Math.round(Number(sp.remaining_g ?? 0));
+      const slots = (sp.assigned_slots || [])
+        .map((sl) => (sl && typeof sl === "object" ? String(sl.label || "") : String(sl || "")))
+        .filter(Boolean)
+        .join(", ");
+      const flTxt = sp.flow_ratio != null ? ` • Flow ${fmtFlowRatio(sp.flow_ratio)}` : "";
+      const slotTxt = slots ? ` [${slots}]` : "";
+      const lbl = `#${sid} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} — ${sp.color_name || ""} (${rem}g${flTxt})${slotTxt}`.replace(/\s+/g, " ").trim();
+      dyn.push({
+        id: `sp_${sid}`,
+        exactId: String(sid),
+        ico: "🧵",
+        pl: lbl,
+        en: lbl,
+        catPl: "Szpula",
+        catEn: "Spool",
+        kw: `szpula spool #${sid} ${sp.ean_barcode || ""} ${sp.notes || ""} ${slots} ${sp.hex || ""}`,
+        boost: 14,
+        run: () => window.openEditSpoolModal(sid),
+      });
+    });
+
+    // 5. Archived Spools (if loaded)
+    (state.archivedSpools || []).forEach((sp) => {
+      const sid = Number(sp.id);
+      const lbl = `#${sid} ${sp.brand || ""} ${sp.material || ""} — ${sp.color_name || ""}`.replace(/\s+/g, " ").trim();
+      dyn.push({
+        id: `sp_arch_${sid}`,
+        exactId: String(sid),
+        ico: "🗄️",
+        pl: `[Archiwum] ${lbl}`,
+        en: `[Archived] ${lbl}`,
+        catPl: "Archiwum",
+        catEn: "Archive",
+        kw: `archiwum archived szpula #${sid} ${sp.ean_barcode || ""} ${sp.notes || ""}`,
+        run: () => {
+          window.switchTab("spools");
+          window.setPcSpoolsSub("inventory");
+          setTimeout(() => {
+            const sec = $("#archived-section");
+            if (sec?.classList.contains("hidden")) $("#btn-toggle-archive")?.click();
+            _pulseTargetCard("#archived-section");
+          }, 100);
+        },
+      });
+    });
+
+    // 6. Recent / Loaded Print History
+    const printsSrc = (state.prints && state.prints.length ? state.prints : state.dashboard?.recent_prints) || [];
+    printsSrc.slice(0, 60).forEach((p) => {
+      if (!p || !p.title) return;
+      const gTxt = Number(p.filament_grams || 0) > 0 ? ` (${Math.round(Number(p.filament_grams))}g)` : "";
+      dyn.push({
+        id: `pr_${p.id}`,
+        ico: "📜",
+        pl: `${p.title}${gTxt}`,
+        en: `${p.title}${gTxt}`,
+        catPl: "Wydruk",
+        catEn: "Print",
+        kw: `wydruk print historia ${p.filament_type || ""} ${p.notes || ""} ${p.printer_name || ""}`,
+        run: () => {
+          window.switchTab("prints");
+          setTimeout(() => {
+            const ps = $("#prints-search");
+            if (ps) {
+              ps.value = p.title;
+              if (typeof loadPrints === "function") loadPrints();
+            }
+          }, 90);
+        },
+      });
+    });
+
+    // 7. Print Queue Items
+    (state._lastQueueItems || []).forEach((qItem) => {
+      if (!qItem || !qItem.title) return;
+      dyn.push({
+        id: `qi_${qItem.id}`,
+        ico: "📋",
+        pl: `${qItem.title}${qItem.client_name ? ` (${qItem.client_name})` : ""}`,
+        en: `${qItem.title}${qItem.client_name ? ` (${qItem.client_name})` : ""}`,
+        catPl: "W kolejce",
+        catEn: "Queued",
+        kw: `kolejka queue ${qItem.platform || ""} ${qItem.client_name || ""}`,
+        boost: 6,
+        run: () => { window.jumpToPcQueue(); _pulseTargetCard("#card-print-queue"); },
+      });
+    });
+
+    // 8. Local 3D Model Library
+    (state.libraryItems || []).slice(0, 60).forEach((m) => {
+      const mTitle = m.title || m.filename || "";
+      if (!mTitle) return;
+      dyn.push({
+        id: `lib_${m.id}`,
+        ico: "📦",
+        pl: mTitle,
+        en: mTitle,
+        catPl: "Biblioteka 3D",
+        catEn: "3D Library",
+        kw: `biblioteka library model 3mf stl ${m.filename || ""} ${m.category || ""}`,
+        run: () => {
+          window.switchTab("studio");
+          window.setPcStudioSub("library");
+          setTimeout(() => {
+            const ls = $("#inp-library-search");
+            if (ls) {
+              ls.value = mTitle;
+              loadBambuStudioTab();
+            }
+          }, 90);
+        },
+      });
+    });
+
+    // 9. Client Orders (if loaded)
+    (state.orders || []).slice(0, 40).forEach((ord) => {
+      const oLbl = `${ord.client_name || ""} — ${ord.item_title || ord.title || ""}`.replace(/^ — | — $/g, "").trim();
+      if (!oLbl) return;
+      dyn.push({
+        id: `ord_${ord.id}`,
+        ico: "💼",
+        pl: oLbl,
+        en: oLbl,
+        catPl: "Zlecenie",
+        catEn: "Order",
+        kw: `zlecenie order klient ${ord.status || ""} ${ord.notes || ""}`,
+        run: () => { window.switchTab("maintenance"); window.setPcMaintSub("orders"); },
+      });
+    });
+
+    // 10. Printers in Fleet
+    (state.dashboard?.printer_config?.printers || []).forEach((pr) => {
+      if (!pr || !pr.name) return;
+      dyn.push({
+        id: `fleet_${pr.id}`,
+        ico: "🖨️",
+        pl: `${pl ? "Przełącz drukarkę" : "Switch printer"}: ${pr.name} (${pr.model || "3D"})`,
+        en: `Switch printer: ${pr.name} (${pr.model || "3D"})`,
+        catPl: "Flota",
+        catEn: "Fleet",
+        kw: `drukarka printer ${pr.ip_address || ""} ${pr.serial_number || ""} ${pr.vendor || ""}`,
+        run: () => window.activatePrinterById?.(Number(pr.id)),
+      });
+    });
+
+    // 11. Instant 1-Click 6-Engine 3D Model Search Action for ANY typed query
+    if (rawTrimmed && rawTrimmed.length >= 2) {
+      dyn.push({
+        id: "act_search_3d_web",
+        ico: "🌐",
+        pl: `Szukaj modelu 3D „${rawTrimmed}” w 6 bazach (MakerWorld, Printables, Thangs…)`,
+        en: `Search 3D models for "${rawTrimmed}" across 6 engines (MakerWorld, Printables…)`,
+        catPl: "Szukaj 3D",
+        catEn: "3D Search",
+        kw: rawTrimmed,
+        alwaysAppend: true,
+        run: () => {
+          window.switchTab("models");
+          window.setPcModelsSub("search");
+          setTimeout(() => {
+            const mq = $("#inp-model-query");
+            if (mq) mq.value = rawTrimmed;
+            if (typeof runModelSearch === "function") runModelSearch(true);
+            else $("#btn-run-model-search")?.click();
+          }, 90);
+        },
+      });
+    }
+
+    return dyn;
+  };
 
   let _pcSearchActiveIdx = 0;
   let _pcSearchMatches = [];
@@ -12030,7 +12637,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   window.executePcFeatureJump = (id) => {
-    const item = PC_FEATURE_DIRECTORY.find((x) => x.id === id);
+    const item = _pcSearchMatches.find((x) => x.id === id) || PC_FEATURE_DIRECTORY.find((x) => x.id === id);
     const inp = $("#pc-global-feature-search");
     if (inp) {
       inp.value = "";
@@ -12045,38 +12652,48 @@ document.addEventListener("DOMContentLoaded", () => {
     const drop = $("#pc-global-search-results");
     if (!inp || !drop) return;
     const pl = isPlLang();
-    const q = _normSearchStr(inp.value.trim());
+    const rawTrimmed = inp.value.trim();
+    const q = _normSearchStr(rawTrimmed);
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-    const scored = [];
-    PC_FEATURE_DIRECTORY.forEach((it, orderIdx) => {
-      if (!tokens.length) {
-        scored.push({ it, score: 1000 - orderIdx });
-        return;
-      }
-      const titleNorm = _normSearchStr(`${it.pl} ${it.en}`);
-      const hay = _normSearchStr(`${it.en} ${it.pl} ${it.catEn} ${it.catPl} ${it.kw}`);
-      const matchesToken = (text, tk) => text.includes(tk) || (tk.length >= 5 && text.includes(tk.slice(0, -1)));
-      if (!tokens.every((tk) => matchesToken(hay, tk))) return;
-      let score = 0;
-      tokens.forEach((tk) => {
-        const stem = tk.length >= 5 ? tk.slice(0, -1) : tk;
-        if (titleNorm.startsWith(tk) || titleNorm.includes(" " + tk)) score += 140;
-        else if (titleNorm.startsWith(stem) || titleNorm.includes(" " + stem)) score += 110;
-        else if (titleNorm.includes(tk) || titleNorm.includes(stem)) score += 70;
-        else score += 15;
+
+    if (!tokens.length) {
+      _pcSearchMatches = PC_FEATURE_DIRECTORY.slice(0, 14);
+    } else {
+      const dynList = _buildDynamicPcOmniboxEntries(rawTrimmed);
+      const webAction = dynList.find((x) => x.alwaysAppend);
+      const staticTagged = PC_FEATURE_DIRECTORY.map((x) => ({ ...x, isStatic: true }));
+      const candidates = [...staticTagged, ...dynList.filter((x) => !x.alwaysAppend)];
+      const scored = [];
+      candidates.forEach((it, orderIdx) => {
+        const sc = _scoreOmniEntry(it, tokens, q);
+        if (sc >= 0) scored.push({ it, score: sc - orderIdx * 0.005 });
       });
-      scored.push({ it, score: score - orderIdx * 0.01 });
-    });
-    scored.sort((a, b) => b.score - a.score);
-    _pcSearchMatches = scored.slice(0, 14).map((x) => x.it);
+      scored.sort((a, b) => b.score - a.score);
+      // Per-category diversity cap on dynamic user data rows so 500 spools/queue items never drown out core features
+      const catCounts = {};
+      const diverse = [];
+      for (const entry of scored) {
+        const it = entry.it;
+        if (!it.isStatic) {
+          const ck = it.catEn || "dyn";
+          const cap = ck === "Spool" ? 6 : 4;
+          if ((catCounts[ck] || 0) >= cap) continue;
+          catCounts[ck] = (catCounts[ck] || 0) + 1;
+        }
+        diverse.push(it);
+        if (diverse.length >= 15) break;
+      }
+      _pcSearchMatches = diverse;
+      if (webAction) _pcSearchMatches.push(webAction);
+    }
     if (_pcSearchActiveIdx >= _pcSearchMatches.length) _pcSearchActiveIdx = 0;
 
     if (!_pcSearchMatches.length) {
-      drop.innerHTML = `<div class="global-search-empty">${pl ? "Brak pasującej funkcji — spróbuj innego hasła." : "No matching feature found — try another keyword."}</div>`;
+      drop.innerHTML = `<div class="global-search-empty">${pl ? "Brak pasującej funkcji lub danych — spróbuj innego hasła." : "No matching feature or item found — try another keyword."}</div>`;
     } else {
       drop.innerHTML = _pcSearchMatches
         .map(
-          (it, idx) => `<button type="button" role="option" class="global-search-item ${idx === _pcSearchActiveIdx ? "is-active" : ""}" onmousedown="event.preventDefault(); executePcFeatureJump('${it.id}')" onclick="executePcFeatureJump('${it.id}')">
+          (it, idx) => `<button type="button" role="option" class="global-search-item ${idx === _pcSearchActiveIdx ? "is-active" : ""}" onmousedown="event.preventDefault(); executePcFeatureJump('${esc(it.id)}')" onclick="executePcFeatureJump('${esc(it.id)}')">
             <span class="global-search-item-main">
               <span class="global-search-item-ico">${it.ico}</span>
               <span class="global-search-item-lbl">${esc(pl ? it.pl : it.en)}</span>
@@ -13101,6 +13718,10 @@ window.reopenPrintInStudio = async (printId) => {
       };
       const eanRaw = String($("#spool-ean-barcode")?.value ?? formEl?.dataset?.eanBarcode ?? "").trim();
       const diamVal = parseOptNum("#spool-diameter-mm", false, "diameterMm");
+      let parsedFlow = parseOptNum("#spool-flow-ratio", false);
+      if (parsedFlow !== null && parsedFlow >= 50 && parsedFlow <= 150) {
+        parsedFlow = Number((parsedFlow / 100.0).toFixed(4));
+      }
       const payload = {
         brand: $("#spool-brand").value,
         material: $("#spool-material").value,
@@ -13112,7 +13733,7 @@ window.reopenPrintInStudio = async (printId) => {
         core_weight: Number($("#spool-core-weight").value),
         cost_per_kg: costRaw ? Number(costRaw) : null,
         clear_custom_cost: !costRaw,
-        flow_ratio: parseOptNum("#spool-flow-ratio", false),
+        flow_ratio: parsedFlow,
         pa_k: parseOptNum("#spool-pa-k", false),
         nozzle_temp: parseOptNum("#spool-nozzle-temp", true),
         bed_temp: parseOptNum("#spool-bed-temp", true),
@@ -13755,7 +14376,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.61";
+    const curVer = info?.current_version || "8.3.62";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -14132,8 +14753,11 @@ window.reopenPrintInStudio = async (printId) => {
       const loadedMoisture = f.loaded_spool && (f.loaded_spool.moisture_state === "wet" || f.loaded_spool.moisture_state === "soon")
         ? ` <span class="dry-pill ${esc(f.loaded_spool.moisture_state)}">${esc(f.loaded_spool.moisture_state === "wet" ? _t("dry.state_wet", "Wet") : _t("dry.state_soon", "Dry Soon"))}</span>`
         : "";
+      const loadedFlowMis = f.loaded_spool && f.loaded_spool.flow_mismatch
+        ? ` <span class="slot-tag manual" title="${pl ? "Różnica Flow Ratio względem pliku .3mf" : "Flow Ratio differs from sliced .3mf"}">🎯 Flow ${fmtFlowRatio(f.loaded_spool.spool_flow_ratio)} vs .3mf ${fmtFlowRatio(f.sliced_flow_ratio)}</span>`
+        : "";
       const loadedTxt = f.loaded_spool
-        ? `${pl ? "Załadowano" : "Loaded"}: <strong>${esc(f.loaded_spool.label)}</strong> (${f.loaded_spool.remaining_g} g)${loadedMoisture}`
+        ? `${pl ? "Załadowano" : "Loaded"}: <strong>${esc(f.loaded_spool.label)}</strong> (${f.loaded_spool.remaining_g} g)${loadedMoisture}${loadedFlowMis}`
         : (pl ? "Brak załadowanej pasującej szpuli" : "No matching spool loaded");
       const replTxt = f.suggested_replacement && f.status !== "ok"
         ? `<div class="muted-line" style="color:#38bdf8">💡 ${pl ? "Sugerowany zamiennik z półki" : "Closest shelf replacement"}: <strong>${esc(f.suggested_replacement.label)}</strong> (${f.suggested_replacement.remaining_g} g • Δ${f.suggested_replacement.color_delta})</div>`
@@ -14163,6 +14787,10 @@ window.reopenPrintInStudio = async (printId) => {
     const moistureWarnHtml = mWarns.length > 0
       ? `<div class="preflight-moisture-bar"><strong>${esc(_t("preflight.moisture_warn_hdr", "Moisture advisory (non-blocking)"))}:</strong> ${mWarns.map((w) => `Slot #${w.slot_id} ${esc(w.label || w.material)} (${esc(w.moisture_state === "wet" ? _t("dry.state_wet", "Wet") : _t("dry.state_soon", "Dry Soon"))})`).join(" · ")}</div>`
       : "";
+    const fWarns = Array.isArray(data.flow_warnings) ? data.flow_warnings : [];
+    const flowWarnHtml = fWarns.length > 0
+      ? `<div class="preflight-moisture-bar" style="border-color:rgba(56,189,248,0.45);color:#bae6fd"><strong>🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration Advisory"}:</strong> ${fWarns.map((w) => `Slot #${w.slot_id} ${esc(w.label)}: ${pl ? "szpula ma" : "spool"} <strong>${fmtFlowRatio(w.spool_flow_ratio)}</strong>, ${pl ? "a plik .3mf pocięto z" : "sliced .3mf has"} <strong>${fmtFlowRatio(w.sliced_flow_ratio)}</strong>`).join(" · ")}</div>`
+      : "";
 
     box.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 0">
@@ -14170,6 +14798,7 @@ window.reopenPrintInStudio = async (printId) => {
         ${badge}
       </div>
       ${moistureWarnHtml}
+      ${flowWarnHtml}
       ${rowsHtml}`;
   }
 

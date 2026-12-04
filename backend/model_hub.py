@@ -82,6 +82,32 @@ PL_TO_EN_PHRASES: list[tuple[str, str]] = [
     ("oslona wentylatora", "fan grill cover"),
     ("prowadnica filamentu", "filament guide"),
     ("czyścik filamentu", "filament dust filter cleaner"),
+    ("czyscik filamentu", "filament dust filter cleaner"),
+    ("stacja dokująca", "charging dock stand"),
+    ("stacja dokujaca", "charging dock stand"),
+    ("organizer do szuflady", "drawer organizer gridfinity"),
+    ("organizer szuflady", "drawer organizer"),
+    ("organizer na biurko", "desk organizer"),
+    ("organizer kabli", "cable management organizer"),
+    ("prowadnica kabli", "cable chain management"),
+    ("uchwyt na słuchawki", "headphone stand holder"),
+    ("uchwyt na sluchawki", "headphone stand holder"),
+    ("uchwyt na telefon", "phone stand holder"),
+    ("stojak na telefon", "phone stand"),
+    ("stojak na pada", "controller stand"),
+    ("uchwyt na pada", "controller mount holder"),
+    ("pojemnik na śrubki", "screw storage bin"),
+    ("pojemnik na srubki", "screw storage bin"),
+    ("zsyp na odpady", "bambu poop chute bin"),
+    ("pojemnik na poop", "bambu poop chute bin"),
+    ("płytka kalibracyjna", "calibration test plate"),
+    ("plytka kalibracyjna", "calibration test plate"),
+    ("test nawisów", "overhang test"),
+    ("test nitkowania", "stringing retraction test"),
+    ("otwieracz do butelek", "bottle opener"),
+    ("wyciskarka do pasty", "toothpaste squeezer"),
+    ("uchwyt ścienny", "wall mount bracket"),
+    ("uchwyt scienny", "wall mount bracket"),
 ]
 
 PL_TO_EN_WORDS: dict[str, str] = {
@@ -304,7 +330,126 @@ PL_TO_EN_WORDS: dict[str, str] = {
     "bizuteria": "jewelry stand",
     "pierścionek": "ring holder",
     "kolczyki": "earring stand",
+    "organizer": "organizer",
+    "organizery": "organizer",
+    "pad": "controller",
+    "pada": "controller",
+    "pady": "controller",
+    "kontroler": "controller",
+    "konsola": "console",
+    "odkurzacz": "vacuum adapter",
+    "przejściówka": "adapter",
+    "przejsciowka": "adapter",
+    "adapter": "adapter",
+    "złączka": "connector coupler",
+    "zlaczka": "connector coupler",
+    "statyw": "tripod mount",
+    "pokrętło": "knob",
+    "pokretlo": "knob",
+    "gałka": "knob",
+    "galka": "knob",
+    "uchwycik": "clip holder",
+    "etui": "case",
+    "pokrowiec": "case cover",
+    "magnes": "magnet",
+    "magnesy": "magnetic",
+    "śrubki": "screws",
+    "srubki": "screws",
+    "wkręty": "screws",
+    "podstawki": "coasters stands",
+    "kubek": "mug cup",
+    "butelka": "bottle",
+    "puszka": "can holder",
+    "karta": "card",
+    "karty": "cards",
+    "monety": "coin sorter",
+    "długopis": "pen holder",
+    "dlugopis": "pen holder",
+    "ołówek": "pencil",
+    "malina": "raspberry pi case",
+    "esp32": "esp32 case",
+    "arduino": "arduino case",
+    "litofan": "lithophane",
+    "zakładka": "bookmark",
+    "zakladka": "bookmark",
+    "breloki": "keychains",
+    "skrobaczka": "scraper",
+    "poop": "poop chute",
+    "zsyp": "poop chute",
 }
+
+_PL_ASCII_MAP = str.maketrans("ąćęłńóśźż", "acelnoszz")
+
+
+def _strip_pl_accents(s: str) -> str:
+    return s.lower().translate(_PL_ASCII_MAP)
+
+
+_PL_TO_EN_ASCII_WORDS: dict[str, str] = {_strip_pl_accents(k): v for k, v in PL_TO_EN_WORDS.items()}
+
+_PL_IRREGULAR_STEMS: dict[str, str] = {
+    "sluchawek": "headphones",
+    "pudelek": "box",
+    "pudelka": "box",
+    "doniczek": "planter pot",
+    "podkladek": "coaster pad",
+    "srubek": "screws",
+    "nakretek": "nut",
+    "narzedzi": "tools",
+    "narzedziowa": "toolbox",
+    "narzedziowe": "toolbox",
+    "narzedziowy": "toolbox",
+    "szuflad": "drawer",
+    "szufladzie": "drawer",
+    "kabli": "cable",
+    "przewodow": "cables",
+    "baterii": "battery",
+    "uchwytow": "holder",
+    "stojakow": "stand",
+    "pojemnikow": "container bin",
+    "haczykow": "hook",
+    "wieszakow": "hanger hook",
+    "kluczy": "key holder",
+    "lozysk": "bearing",
+    "zebatek": "gear",
+    "figurek": "miniature figure",
+    "zabawek": "toy",
+    "ksiazek": "book stand",
+    "okularow": "glasses",
+    "zegarkow": "watch stand",
+    "telefonow": "phone",
+    "glosnikow": "speaker",
+    "rowerowy": "bike mount",
+    "rowerowe": "bike",
+    "samochodowy": "car mount",
+    "kuchenny": "kitchen",
+    "kuchenne": "kitchen",
+    "lazienkowy": "bathroom",
+    "lazienkowe": "bathroom",
+    "biurkowy": "desk",
+    "scienne": "wall mount",
+}
+
+
+def _lookup_pl_word_stemmed(raw_tok: str) -> str | None:
+    low = raw_tok.lower()
+    if low in PL_TO_EN_WORDS:
+        return PL_TO_EN_WORDS[low]
+    asc = _strip_pl_accents(low)
+    if asc in _PL_TO_EN_ASCII_WORDS:
+        return _PL_TO_EN_ASCII_WORDS[asc]
+    if asc in _PL_IRREGULAR_STEMS:
+        return _PL_IRREGULAR_STEMS[asc]
+    if len(asc) >= 4:
+        for sfx in ("ami", "ach", "om", "ow", "em", "ie", "ego", "emu", "ych", "ymi", "ka", "ki", "ek", "owka", "owy", "owa", "owe", "y", "i", "a", "e", "u", "o"):
+            if asc.endswith(sfx) and len(asc) - len(sfx) >= 3:
+                stem = asc[: -len(sfx)]
+                for cand in (stem, stem + "a", stem + "o", stem + "ka", stem + "ek", stem + "ko"):
+                    if cand in _PL_TO_EN_ASCII_WORDS:
+                        return _PL_TO_EN_ASCII_WORDS[cand]
+                    if cand in _PL_IRREGULAR_STEMS:
+                        return _PL_IRREGULAR_STEMS[cand]
+    return None
 
 _PL_STOPWORDS = {"na", "do", "pod", "dla", "nad", "przy", "ze", "od", "po", "bez", "lub", "oraz", "w", "z", "i", "o"}
 _PL_DIACRITICS_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
@@ -405,8 +550,9 @@ async def expand_query_pl_en(query: str, bilingual: bool = True) -> str | None:
         clean_tok = tok.strip(",.;:!?()[]{}\"'")
         if not clean_tok:
             continue
-        if clean_tok in PL_TO_EN_WORDS:
-            out_tokens.append(PL_TO_EN_WORDS[clean_tok])
+        stemmed_en = _lookup_pl_word_stemmed(clean_tok)
+        if stemmed_en:
+            out_tokens.append(stemmed_en)
             matched_any_dict = True
         elif clean_tok in _PL_STOPWORDS and (matched_any_dict or _PL_DIACRITICS_RE.search(low_orig)):
             continue
@@ -1423,14 +1569,95 @@ def match_model_against_spools(
     _sync_unified_model_card_fields(item)
 
 
-def _compute_smart_score(item: dict[str, Any], rank_idx: int) -> float:
+_SEARCH_NOISE_TOKENS = {
+    "the", "for", "and", "with", "from", "into", "onto", "model", "models", "3d", "print", "printed", "printable",
+    "na", "do", "pod", "dla", "nad", "przy", "ze", "od", "po", "bez", "lub", "oraz",
+}
+
+
+def _extract_relevance_tokens(q_str: str | None) -> list[str]:
+    if not q_str:
+        return []
+    norm = _strip_pl_accents(q_str.lower())
+    toks = [t for t in re.split(r"[^a-z0-9]+", norm) if len(t) >= 2 and t not in _SEARCH_NOISE_TOKENS]
+    seen: list[str] = []
+    for t in toks:
+        if t not in seen:
+            seen.append(t)
+    return seen
+
+
+def _token_hits_hay(hay_norm: str, hay_words: set[str], tok: str) -> bool:
+    if tok in hay_words or tok in hay_norm:
+        return True
+    if len(tok) >= 4 and tok.endswith("s") and (tok[:-1] in hay_words or tok[:-1] in hay_norm):
+        return True
+    if len(tok) >= 5 and hay_norm.find(tok[: len(tok) - 1]) >= 0:
+        return True
+    return False
+
+
+def _compute_smart_score(
+    item: dict[str, Any],
+    rank_idx: int,
+    query_tokens: list[str] | None = None,
+    alt_tokens: list[str] | None = None,
+    phrases: list[str] | None = None,
+) -> float:
     dl = max(0, int(item.get("downloads") or 0))
     lk = max(0, int(item.get("likes") or 0))
-    pop = math.log1p(dl) * 11.0 + math.log1p(lk) * 9.5
-    rel_bonus = max(0.0, 55.0 - rank_idx * 1.8)
+    pop = math.log1p(dl) * 10.5 + math.log1p(lk) * 9.0
+    rel_bonus = max(0.0, 52.0 - rank_idx * 1.7)
     b_3mf = 14.0 if item.get("has_3mf") else 0.0
     b_spool = 12.0 if item.get("spool_match_status") == "ready" else (6.0 if item.get("spool_match_status") == "other_color" else 0.0)
-    return round(pop + rel_bonus + b_3mf + b_spool, 2)
+
+    lex_bonus = 0.0
+    q_toks = [t for t in (query_tokens or []) if t]
+    a_toks = [t for t in (alt_tokens or []) if t]
+    if q_toks or a_toks:
+        title_norm = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", _strip_pl_accents(str(item.get("title") or "")))).strip()
+        tags_raw = item.get("tags") if isinstance(item.get("tags"), list) else []
+        extra_norm = _strip_pl_accents(f"{' '.join(str(x) for x in tags_raw)} {item.get('category') or ''} {item.get('author') or ''}")
+        full_hay = f"{title_norm} {extra_norm}".strip()
+        title_words = set(title_norm.split()) if title_norm else set()
+        hay_words = set(re.split(r"[^a-z0-9]+", full_hay)) if full_hay else set()
+
+        # Check verbatim multi-word phrase match in title
+        phrase_hit = False
+        for ph in (phrases or []):
+            ph_norm = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", _strip_pl_accents(ph))).strip()
+            if len(ph_norm) >= 4 and ph_norm in title_norm:
+                lex_bonus += 72.0
+                phrase_hit = True
+                break
+
+        def _ratio_for(tok_list: list[str]) -> tuple[float, float]:
+            if not tok_list:
+                return 0.0, 0.0
+            t_hits = sum(1 for t in tok_list if _token_hits_hay(title_norm, title_words, t))
+            h_hits = sum(1 for t in tok_list if _token_hits_hay(full_hay, hay_words, t))
+            return t_hits / len(tok_list), h_hits / len(tok_list)
+
+        t_rat_q, h_rat_q = _ratio_for(q_toks)
+        t_rat_a, h_rat_a = _ratio_for(a_toks)
+        best_title_ratio = max(t_rat_q, t_rat_a)
+        best_hay_ratio = max(h_rat_q, h_rat_a)
+
+        if best_title_ratio >= 0.999:
+            lex_bonus += 58.0
+        elif best_title_ratio > 0:
+            lex_bonus += 44.0 * best_title_ratio
+        elif best_hay_ratio > 0:
+            lex_bonus += 24.0 * best_hay_ratio
+        elif not phrase_hit and not all(t.isdigit() for t in (q_toks or a_toks)):
+            lex_bonus -= 42.0
+
+        for first_t in (q_toks[:1] + a_toks[:1]):
+            if first_t and title_norm.startswith(first_t):
+                lex_bonus += 14.0
+                break
+
+    return round(pop + rel_bonus + b_3mf + b_spool + lex_bonus, 2)
 
 
 async def _run_engines_for_single_query(
@@ -1993,6 +2220,9 @@ async def search_similar_models(
         ordered_buckets.extend([lists[3], lists[4]])
     ordered_buckets.extend(lists[:3])
 
+    sim_q_tokens = _extract_relevance_tokens(q_final)
+    sim_alt_tokens = _extract_relevance_tokens(core_q)
+    sim_phrases = [p for p in (q_final, core_q) if p and " " in p.strip()]
     for b in ordered_buckets:
         if not isinstance(b, list):
             continue
@@ -2012,7 +2242,7 @@ async def search_similar_models(
                 cand, spools_list, default_cost_kg=default_cost_kg, energy_rate_kwh=energy_rate_kwh, avg_watts=avg_watts
             )
             cand["is_bookmarked"] = (plat, eid) in bm_set
-            cand["smart_score"] = _compute_smart_score(cand, idx)
+            cand["smart_score"] = _compute_smart_score(cand, idx, query_tokens=sim_q_tokens, alt_tokens=sim_alt_tokens, phrases=sim_phrases)
             enrich_model_pro_metadata(cand, spools_list, gamification_enabled=gamification_enabled)
             if has_real_author and clean_author.lower() in str(cand.get("author") or "").lower():
                 cand["same_author"] = True
@@ -2163,6 +2393,9 @@ async def search_all_3d_platforms(
     )
 
     # Enrich & filter items per platform
+    rel_primary_tokens = _extract_relevance_tokens(primary_q) if not is_all_time_top else []
+    rel_orig_tokens = _extract_relevance_tokens(orig_q) if (orig_q and not (mw_match or pr_match or gh_match)) else []
+    rel_phrases = [p for p in (en_q, orig_q) if p and not (mw_match or pr_match or gh_match) and len(p.strip()) >= 4]
     filtered_by_plat: dict[str, list[dict[str, Any]]] = {}
     for plat, plist in by_plat.items():
         kept: list[dict[str, Any]] = []
@@ -2175,7 +2408,13 @@ async def search_all_3d_platforms(
                 avg_watts=avg_watts,
             )
             item["is_bookmarked"] = (str(item.get("platform")), str(item.get("id"))) in bm_set
-            item["smart_score"] = _compute_smart_score(item, idx)
+            item["smart_score"] = _compute_smart_score(
+                item,
+                idx,
+                query_tokens=rel_primary_tokens,
+                alt_tokens=rel_orig_tokens,
+                phrases=rel_phrases,
+            )
             enrich_model_pro_metadata(
                 item,
                 spools_list,

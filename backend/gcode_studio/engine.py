@@ -3305,29 +3305,63 @@ def _apply_unified_post_cooling(
             lines.append(move_in.rstrip())
         lines.append("M106 P1 S255 ; part fan 100pct directly above model(s)")
         if not is_raw_gcode and cool_sec >= 50:
-            x_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0]))}}"
-            x_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0]))}}"
+            # Continuous inset-ring + cardinal + center sweep (15% inset from bounding edges):
+            # Unlike 4 outer bounding-box corners (which blow on empty air outside a round spool & freeze for 60s),
+            # this glides smoothly at F900 (15 mm/s) across all 8 perimeter sectors + center with short 6-10s pauses!
+            x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+            x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
             x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-            y_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] - 14.0))}}"
-            y_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] - 14.0))}}"
+            y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15 - 14.0))}}"
+            y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85 - 14.0))}}"
             y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
-            waypoints = [
+            ring_loop = [
+                (x_mid, y_in_min),
+                (x_in_max, y_in_min),
+                (x_in_max, y_mid),
+                (x_in_max, y_in_max),
+                (x_mid, y_in_max),
+                (x_in_min, y_in_max),
+                (x_in_min, y_mid),
+                (x_in_min, y_in_min),
                 (x_mid, y_mid),
-                (x_min, y_min),
-                (x_max, y_min),
-                (x_max, y_max),
-                (x_min, y_max),
             ]
-            step_sec = max(10, round(cool_sec / len(waypoints)))
-            rem_sec = cool_sec
-            for idx_w, (wx, wy) in enumerate(waypoints):
-                dwell = rem_sec if idx_w == len(waypoints) - 1 else min(step_sec, rem_sec)
+            n_passes = max(1, min(4, round(cool_sec / 75.0)))
+            all_steps = ring_loop * n_passes
+            # Account for gentle F900 (15mm/s) travel time (~3s/segment) so total cycle closely matches cool_sec
+            eff_dwell_budget = max(len(all_steps) * 2, cool_sec - len(all_steps) * 2)
+            base_dwell = max(2, eff_dwell_budget // len(all_steps))
+            rem_dwell = eff_dwell_budget
+            for idx_w, (wx, wy) in enumerate(all_steps):
+                dwell = rem_dwell if idx_w == len(all_steps) - 1 else min(base_dwell, rem_dwell)
                 if dwell <= 0:
                     break
-                if idx_w > 0:
-                    lines.append(f"G1 X{wx} Y{wy} F1800 ; gentle cooling sweep pass {idx_w}/{len(waypoints)-1}")
+                lines.append(f"G1 X{wx} Y{wy} F900 ; smooth continuous cooling sweep {idx_w + 1}/{len(all_steps)} (inset ring)")
                 lines.append(f"G4 S{dwell} ; active fan cooldown ({dwell}s, total {cool_sec}s, zero HMS errors)")
-                rem_sec -= dwell
+                rem_dwell -= dwell
+        elif is_raw_gcode and move_in and cool_sec >= 50:
+            # Smooth continuous ring sweep for raw .gcode files as well (centered over bed, clamped inside [bed_min..bed_max])
+            cx = float(env["center_x"])
+            cy = float(env["center_y"])
+            rad = round(min(48.0, (bed_max - bed_min) * 0.32), 1)
+            raw_ring = [
+                (cx, max(bed_min, cy - rad)),
+                (min(bed_max, cx + rad), cy),
+                (cx, min(bed_max, cy + rad)),
+                (max(bed_min, cx - rad), cy),
+                (cx, cy),
+            ]
+            n_passes = max(1, min(4, round(cool_sec / 65.0)))
+            all_raw = raw_ring * n_passes
+            eff_dwell = max(len(all_raw) * 2, cool_sec - len(all_raw) * 3)
+            base_dw = max(2, eff_dwell // len(all_raw))
+            rem_dw = eff_dwell
+            for idx_w, (wx, wy) in enumerate(all_raw):
+                dw = rem_dw if idx_w == len(all_raw) - 1 else min(base_dw, rem_dw)
+                if dw <= 0:
+                    break
+                lines.append(f"G1 X{wx:.1f} Y{wy:.1f} F900 ; smooth continuous cooling sweep {idx_w + 1}/{len(all_raw)}")
+                lines.append(f"G4 S{dw} ; active fan cooldown ({dw}s, total {cool_sec}s, zero HMS errors)")
+                rem_dw -= dw
         else:
             lines.append(f"G4 S{cool_sec} ; unified active cooldown ({cool_sec}s, zero HMS errors)")
         lines.append("M106 P1 S0 ; part fan off")

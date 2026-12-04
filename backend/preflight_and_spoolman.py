@@ -214,6 +214,7 @@ def run_preflight_check_3mf(
 
     results: list[dict[str, Any]] = []
     moisture_warnings: list[dict[str, Any]] = []
+    flow_warnings: list[dict[str, Any]] = []
     claimed_grams_by_spool: dict[int, float] = {}
     shortage_count = 0
     swap_needed_count = 0
@@ -223,6 +224,7 @@ def run_preflight_check_3mf(
         req_g = round(_finite_nonneg(f_slot.used_g), 2)
         req_mat = (f_slot.filament_type or "PLA").strip()
         req_hex = f_slot.color_hex or "#CCCCCC"
+        sliced_flow = f_slot.flow_ratio if f_slot.flow_ratio is not None else parsed.slot_flow_ratio.get(f_slot.slot_id)
 
         loaded = loaded_by_index.get(f_slot.slot_id)
         matched_loaded = loaded
@@ -264,6 +266,20 @@ def run_preflight_check_3mf(
             m_needs = bool(dr_meta.get("needs_drying") or dr_meta.get("is_due"))
             m_state = str(dr_meta.get("moisture_state") or ("wet" if m_needs else "dry"))
             d_label = str(dr_meta.get("label") or "")
+            raw_sp_flow = matched_loaded.get("flow_ratio")
+            sp_flow_val: float | None = None
+            if raw_sp_flow is not None:
+                try:
+                    fv_sp = float(raw_sp_flow)
+                    if math.isfinite(fv_sp) and 0.50 <= fv_sp <= 1.50:
+                        sp_flow_val = round(fv_sp, 4)
+                except (ValueError, TypeError):
+                    pass
+            flow_mismatch = bool(
+                sliced_flow is not None
+                and sp_flow_val is not None
+                and abs(float(sliced_flow) - sp_flow_val) >= 0.015
+            )
             loaded_info = {
                 "spool_id": lid,
                 "slot_number": matched_slot_num,
@@ -276,7 +292,21 @@ def run_preflight_check_3mf(
                 "moisture_state": m_state,
                 "needs_drying": m_needs,
                 "drying_label": d_label,
+                "spool_flow_ratio": sp_flow_val,
+                "sliced_flow_ratio": sliced_flow,
+                "flow_mismatch": flow_mismatch,
             }
+            if flow_mismatch:
+                flow_warnings.append(
+                    {
+                        "slot_id": f_slot.slot_id,
+                        "spool_id": lid,
+                        "label": loaded_info["label"],
+                        "sliced_flow_ratio": sliced_flow,
+                        "spool_flow_ratio": sp_flow_val,
+                        "delta": round(sp_flow_val - float(sliced_flow), 4),
+                    }
+                )
             if m_needs or m_state == "wet":
                 moisture_warnings.append(
                     {
@@ -330,6 +360,7 @@ def run_preflight_check_3mf(
                 "required_grams": req_g,
                 "material": req_mat,
                 "color_hex": req_hex,
+                "sliced_flow_ratio": sliced_flow,
                 "status": status,  # "ok" | "swap_needed" | "shortage"
                 "shortage_grams": shortage_g,
                 "loaded_spool": loaded_info,
@@ -360,6 +391,8 @@ def run_preflight_check_3mf(
         "shortage_count": shortage_count,
         "moisture_warning_count": len(moisture_warnings),
         "moisture_warnings": moisture_warnings,
+        "flow_warning_count": len(flow_warnings),
+        "flow_warnings": flow_warnings,
         "filaments": results,
     }
 

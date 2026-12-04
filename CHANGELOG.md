@@ -4,6 +4,23 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.62] - 2026-12-04
+
+### Added, Improved & Fixed
+- **Universal Live Omnibox 2.0 & 3D Mega-Search 3.0 (`frontend/app.js`, `frontend/i18n.js`, `android/assets/www/index.html`, `backend/model_hub.py`):**
+  - Upgraded the global top search bar on both **PC (`Ctrl+K`) and Android** to search 50+ app features/calculators/settings, all 52 Cheat Sheet guides (including parameter rows like `scarf`, `gyroid`), 12 Print Doctor defects, G-code Studio presets, **AND live user data** (active & archived spools by `#ID`, brand, material, color, EAN, Flow Ratio, AMS slot; print history, print queue, client orders, 3D library, bookmarks, and printer fleet) with Polish stemming, 75+ PL↔EN synonym groups, **Damerau-Levenshtein `<= 1` typo & transposition tolerance** (`kolejak`, `suszrka`), per-category diversity ranking, and a 1-click *"Search 3D model across 6 hubs"* action.
+  - Added Polish suffix stemming (`_lookup_pl_word_stemmed`) and lexical title/tag relevance scoring (`_compute_smart_score`) to the 3D Model Mega-Search engine on both PC and Android so exact Polish queries beat unrelated high-download noise.
+- **Unified End-to-End `Flow Ratio` & `PA K-Factor` Ecosystem (`backend/slicer_bridge.py`, `backend/threemf.py`, `backend/mesh_engine.py`, `backend/gcode_analysis.py`, `backend/preflight_and_spoolman.py`, `backend/bambu_studio.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Replaced hardcoded `0.98` fallback in OrcaSlicer/Creality/PrusaSlicer exports with material-accurate defaults (`PLA: 0.98`, `PETG: 0.95`, `PETG HF: 0.94`, `TPU: 1.00`, `ABS/ASA: 0.95`, `PLA-CF/PC/PA-CF: 0.96`).
+  - Added `filament_flow_ratio` & `pressure_advance` injection to Smart Plate `.3mf` generation, extraction in `.3mf`/G-code analysis, **Pre-Flight `.3mf` Flow Ratio mismatch warnings** (`|Δ| >= 0.015`), and **1-click Bambu Studio `BambuStudio.conf` Flow/PA K import** (`POST /api/studio/import-calibrations`).
+  - Upgraded the **Flow Ratio Calculator on both PC and Android** to 3 calibration modes (**Bambu/Orca Pass 1–2 `%`**, **OrcaSlicer YOLO `±0.0X`**, **Caliper Wall `mm`**) with spool picker, automatic Pass-2 modifier reset, 3-decimal spool badge formatting (`0.975`), and 1-click **`💾 Save to Spool`**.
+- **G-code Studio Continuous Inset-Ring Post-Print Cooling Sweep (`backend/gcode_studio/engine.py`):**
+  - Fixed uneven post-print cooling on large round models (such as printed spools) where the old 4-corner bounding-box waypoints hovered over empty PEI air and froze for 60 s per stop.
+  - Replaced it with a **continuous 9-point `15%`-inset ring + cardinal + center sweep** gliding smoothly at whisper-quiet `F900` (`15 mm/s`) across 1–4 full passes with short `2–8 s` pauses, and enabled the same smooth ring sweep for raw `.gcode` files while keeping all A1 Mini / A1 Z-first & `by object` collision guards intact.
+- **Offline Sync & Extreme Edge-Case Hardening (`backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Added percentage auto-normalization (`97.5` -> `0.975`), corrupt-field resilience, and `0.0 g` remaining boundary handling in `POST /api/mobile/sync-ops`.
+  - Fixed Android `mergeBundleIntoStore()` overwriting working LAN/VPN endpoints on multi-NIC PCs, fixed rapid double language switch state latching on PC Analytics, and verified zero JS errors & zero horizontal overflow across all 26 Android views.
+
 ## [8.3.61] - 2026-12-04
 
 ### Added, Improved & Fixed

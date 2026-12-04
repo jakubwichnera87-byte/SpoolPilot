@@ -1,8 +1,8 @@
-# 🟢 SpoolPilot v8.3.61 — Uniwersalne Centrum Dowodzenia Drukiem 3D i Filamentami
+# 🟢 SpoolPilot v8.3.62 — Uniwersalne Centrum Dowodzenia Drukiem 3D i Filamentami
 
 > 🌐 **Języki i historia zmian:** 🇬🇧 **[English README (Default)](README.md)** | **🇵🇱 Polski Przewodnik** | 📋 **[Historia zmian (PL)](CHANGELOG_PL.md)** | 📋 **[Changelog (EN)](CHANGELOG.md)** | 📖 **[Pełna Dokumentacja Techniczna PL](docs/DOKUMENTACJA_PL.md)**
 
-[![Wydanie Stable](https://img.shields.io/badge/stable-v8.3.61-00ae42?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
+[![Wydanie Stable](https://img.shields.io/badge/stable-v8.3.62-00ae42?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 [![Kanał Alpha](https://img.shields.io/badge/alpha-rolling-f59e0b?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/alpha-latest)
 [![Platformy](https://img.shields.io/badge/platforma-Windows%2011%20%7C%20Android%20%7C%20Stream%20Deck%20%7C%20Web-0ea5e9?style=for-the-badge)](#wtyczka-elgato-stream-deck)
 [![Sterowniki](https://img.shields.io/badge/Sterowniki-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#obsługiwane-drukarki-i-protokoły)
@@ -11,10 +11,11 @@
 **SpoolPilot** (dawniej *BambuSpool*) to otwartoźródłowe, działające lokalnie **Uniwersalne Centrum Dowodzenia Drukiem 3D i Magazynem Szpul** dla systemu **Windows 11**, przeglądarki **Web**, aplikacji mobilnej **Android** oraz kontrolerów **Elgato Stream Deck**.
 
 ### 📥 Pobieranie (Stable i Alpha)
-- **Stable (`v8.3.61` — zalecane):** [Pobierz najnowsze stabilne wydanie](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) — `SpoolPilot_Setup_v8.3.61.exe` (Windows), `SpoolPilot-v8.3.61.apk` (Android), `SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin` (Stream Deck).
+- **Stable (`v8.3.62` — zalecane):** [Pobierz najnowsze stabilne wydanie](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) — `SpoolPilot_Setup_v8.3.62.exe` (Windows), `SpoolPilot-v8.3.62.apk` (Android), `SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin` (Stream Deck).
 - **Alpha (wersja testowa rolling):** [Pobierz `alpha-latest`](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/alpha-latest) — eksperymentalne buildy z gałęzi `auto-alpha`. Kanał Stable/Alpha możesz przełączyć w każdej chwili w **Ustawienia → Aktualizacje**.
 
-### ✨ Najważniejsze nowości w linii v8.3.x (do v8.3.61)
+### ✨ Najważniejsze nowości w linii v8.3.x (do v8.3.62)
+- **Uniwersalna Wyszukiwarka Omnibox 2.0, pełny ekosystem Flow Ratio i płynne chłodzenie po pierścieniu (v8.3.62):** Górna wyszukiwarka (`Ctrl+K` na PC i Androidzie) przeszukuje 50+ funkcji, 52 poradniki, Print Doctor, presety G-code Studio **oraz żywe szpule/historię/kolejkę/zlecenia/bibliotekę** z tolerancją literówek i synonimami PL↔EN; pełna współpraca `Flow Ratio` i `PA K` obejmuje 3-trybowy kalkulator, 1-klikowy import z `BambuStudio.conf`, alerty rozbieżności Pre-Flight `.3mf` oraz domyślne Flow per materiał; chłodzenie po wydruku w G-code Studio płynnie krąży po pierścieniu odsuniętym o 15% nad realnym modelem.
 - **Czystszy, bardziej czytelny interfejs PC i Android (bez usuwania funkcji):** Jednowierszowy pasek górny na PC z kompaktowym menu **Narzędzia ▾**, rozdzielone podzakładki **Magazyn | Lista zakupów** na PC i Androidzie, uporządkowane karty szpul z menu `⋯`, filtr kategorii w Ustawieniach, kompaktowy nagłówek Androida oraz czytelne 2-kolumnowe kafelki KPI w Statystykach.
 - **Dokładne rozliczanie filamentu z G-code i korekta zużycia:** Bezpośredni odczyt G-code rozlicza faktycznie wytłoczone gramy dla każdej szpuli (także przy przerwanych wydrukach, pominiętych obiektach, przełączeniu zapasowej szpuli AMS i zmianie szpuli w trakcie druku), osobno zlicza odpady (*purge / prime tower*), a w Historii pozwala jednym kliknięciem poprawić zużycie (**✏️ Popraw zużycie**) lub wpisać pozostałe gramy bez wagi.
 - **Oś czasu zmian kolorów korygowana realnym tempem druku:** Harmonogram wszystkich zmian filamentu z dynamiczną korektą tempa (`±N% tempa`), odliczaniem do kolejnej zmiany, docelowym slotem AMS i godziną — na PC, w aplikacji Android i na ekranie blokady (także po LTE).
@@ -98,7 +99,7 @@ SpoolPilot zawiera **ponad 43 gotowe profile drukarek** w 60-sekundowym kreatorz
 ## 🎛️ Wtyczka Elgato Stream Deck
 
 SpoolPilot posiada oficjalną wtyczkę **Elgato Stream Deck SDK v2 (`com.spoolpilot.sdPlugin`)** dla **Windows i macOS**, obsługującą modele **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (pokrętła + ekran dotykowy Touch Strip)**, **Mobile** i **Pedal**:
-- **Instalacja w sekundę:** Pobierz `SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin` z [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) (lub zbuduj przez `python integrations/streamdeck/build_plugin.py`) i kliknij dwukrotnie.
+- **Instalacja w sekundę:** Pobierz `SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin` z [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) (lub zbuduj przez `python integrations/streamdeck/build_plugin.py`) i kliknij dwukrotnie.
 
 <p align="center">
   <img src="docs/screenshots/05_streamdeck_showcase.png" alt="SpoolPilot — Oficjalna wtyczka Elgato Stream Deck i Stream Deck+" width="100%" />
@@ -117,7 +118,7 @@ SpoolPilot posiada oficjalną wtyczkę **Elgato Stream Deck SDK v2 (`com.spoolpi
 
 ## 📱 Aplikacja Android (`120 Hz` • 4 widżety • parowanie 1 skanem QR)
 
-`SpoolPilot-v8.3.61.apk` paruje się jednym skanem QR z paska PC (`Narzędzia → 📱 Paruj telefon`), aktualizuje bezpośrednio wewnątrz aplikacji (stały klucz podpisujący), oferuje **4 widżety ekranu głównego** i działa w 3 trybach sieciowych:
+`SpoolPilot-v8.3.62.apk` paruje się jednym skanem QR z paska PC (`Narzędzia → 📱 Paruj telefon`), aktualizuje bezpośrednio wewnątrz aplikacji (stały klucz podpisujący), oferuje **4 widżety ekranu głównego** i działa w 3 trybach sieciowych:
 1. 🏠 **Domowe Wi-Fi LAN (`http://192.168.x.x:8090`)** — Błyskawiczna synchronizacja z PC, telemetria Bambu / Klipper / PrusaLink / OctoPrint, skanowanie QR/NFC, waga kuchenna, lista zakupów i statystyki offline.
 2. 🛡️ **Opcjonalny VPN Tailscale (`http://100.x.y.z:8090`)** — Pełny zdalny dostęp do domowego PC i kamery po 4G/5G bez otwierania portów na routerze.
 3. 🌍 **Samodzielne 4G/5G LTE** — Bezpośrednia telemetria Bambu Cloud + TLS MQTT, czuwanie w tle, powiadomienia na ekranie blokady z odliczaniem zmian kolorów, kolejka zmian offline i skaner etykiet AI w terenie.

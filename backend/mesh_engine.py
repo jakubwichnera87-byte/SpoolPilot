@@ -602,6 +602,20 @@ def build_smart_studio_3mf(
     fil_cols = []
     fil_costs = []
     fil_settings = []
+    fil_flows = []
+    fil_pas = []
+    fil_pa_en = []
+    any_custom_flow = False
+    any_custom_pa = False
+    default_flows_by_mat = {
+        "PLA": 0.98,
+        "PETG": 0.95,
+        "TPU": 1.00,
+        "ABS": 0.95,
+        "ASA": 0.95,
+        "PC": 0.96,
+        "PA": 0.98,
+    }
     for sp in chosen:
         mat = (sp.get("material") or "PLA").upper().strip().partition(" ")[0]
         preset = {
@@ -619,7 +633,35 @@ def build_smart_studio_3mf(
         fil_costs.append(str(round(max(0.0, float(raw_cost) if raw_cost is not None else 60.0), 2)))
         fil_settings.append(preset)
 
-    proj_cfg = {
+        mat_def_flow = 0.94 if mat == "PETG" else default_flows_by_mat.get(mat, 0.98)
+        raw_fr = sp.get("flow_ratio")
+        slot_fr = mat_def_flow
+        if raw_fr is not None:
+            try:
+                fv = float(raw_fr)
+                if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                    slot_fr = fv
+                    any_custom_flow = True
+            except (ValueError, TypeError):
+                pass
+        fil_flows.append(f"{slot_fr:.3f}")
+
+        raw_pa = sp.get("pa_k")
+        slot_pa = 0.02
+        pa_enabled = "0"
+        if raw_pa is not None:
+            try:
+                kv = float(raw_pa)
+                if math.isfinite(kv) and 0.0 <= kv <= 2.0:
+                    slot_pa = kv
+                    pa_enabled = "1"
+                    any_custom_pa = True
+            except (ValueError, TypeError):
+                pass
+        fil_pas.append(f"{slot_pa:.4f}")
+        fil_pa_en.append(pa_enabled)
+
+    proj_cfg: dict[str, Any] = {
         "printer_model": studio_machine,
         "printer_settings_id": studio_preset,
         "print_settings_id": f"0.20mm Standard {slicer_sfx}",
@@ -629,6 +671,11 @@ def build_smart_studio_3mf(
         "filament_cost": fil_costs,
         "filament_settings_id": fil_settings,
     }
+    if any_custom_flow:
+        proj_cfg["filament_flow_ratio"] = fil_flows
+    if any_custom_pa:
+        proj_cfg["enable_pressure_advance"] = fil_pa_en
+        proj_cfg["pressure_advance"] = fil_pas
 
     safe_out = re.sub(r'[^A-Za-z0-9._ -]', "_", output_name)
     if not safe_out.lower().endswith(".3mf"):

@@ -1449,7 +1449,7 @@
           <div id="se-cal-details" style="margin:4px 0 8px">
             <div class="muted" style="font-weight:700;margin-bottom:4px" data-i18n="cal_hdr">Calibration Profile (Optional)</div>
             <div class="grid2">
-              <label class="muted"><span data-i18n="cal_flow">Flow Ratio</span><input id="se-flow-ratio" type="number" step="0.005" min="0.5" max="1.5" placeholder="0.98" class="inp" /></label>
+              <label class="muted"><span data-i18n="cal_flow">Flow Ratio</span><input id="se-flow-ratio" type="number" step="0.001" min="0.5" max="1.5" placeholder="0.98" class="inp" /></label>
               <label class="muted"><span data-i18n="cal_pa_k">PA K-Factor</span><input id="se-pa-k" type="number" step="0.001" min="0" max="2" placeholder="0.025" class="inp" /></label>
             </div>
             <div class="grid2">
@@ -2125,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.61",
+      getAppVersion: () => "8.3.62",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2354,10 +2354,26 @@
       [/bateri[ae]|akumulator/gi, "battery dispenser case"],
       [/kuchni[ai]|kuchenny/gi, "kitchen holder"],
       [/[łl]azienk[ai]|mydelniczka/gi, "bathroom holder"],
-      [/samoch[óo]d|auto/gi, "car mount accessory"],
-      [/obudowa/gi, "case enclosure"],
-      [/lejek/gi, "funnel"],
-      [/n[óo][żz]ki|wibracj[ei]/gi, "anti vibration feet"]
+      [/samoch[óo]d\w*|auto/gi, "car mount accessory"],
+      [/obudow[ayię]*/gi, "case enclosure"],
+      [/lejek|lejk[ia]/gi, "funnel"],
+      [/n[óo][żz]ki|wibracj[ei]/gi, "anti vibration feet"],
+      [/uchwyt[yówom]*/gi, "holder mount"],
+      [/stojak[iówom]*/gi, "stand holder"],
+      [/pude[łl]k[aoe]|pude[łl]ek/gi, "box case"],
+      [/pojemnik[iówom]*/gi, "container bin"],
+      [/szuflad[ayzie]*/gi, "drawer organizer"],
+      [/s[łl]uchawek|s[łl]uchawki/gi, "headphone stand"],
+      [/[śs]rubek|[śs]rubki|nakr[ęe]tek/gi, "screw organizer"],
+      [/doniczk[ai]|doniczek/gi, "planter pot"],
+      [/podk[łl]adk[ai]|podk[łl]adek/gi, "coaster pad"],
+      [/haczyk[iów]*|wieszak[iów]*/gi, "hook hanger"],
+      [/narz[ęe]dzi\w*/gi, "tool holder organizer"],
+      [/kabl[ie]|przewod[yów]*/gi, "cable management clip"],
+      [/pada|kontroler\w*/gi, "controller stand"],
+      [/odkurzacz\w*/gi, "vacuum adapter"],
+      [/przej[śs]ci[óo]wk\w*|adapter\w*/gi, "adapter"],
+      [/zsyp|poop/gi, "bambu poop chute"]
     ];
 
     function expandQueryPlToEn(rawQ) {
@@ -4227,8 +4243,8 @@
       const prevPairedGemini = String(store.paired_gemini_api_key || "").trim();
       const incomingIsPureSeed = isSanitizedSeedBundle(bundle);
       const cleanIncomingLan = (incomingIsPureSeed || bundle.lan_base_url === "http://192.168.1.100:8090") ? "" : (bundle.lan_base_url || "");
-      const finalLan = cleanIncomingLan || prevLan || "";
-      const finalRem = bundle.remote_base_url || prevRem || "";
+      const finalLan = (opts.fromPc && prevLan) ? prevLan : (cleanIncomingLan || prevLan || "");
+      const finalRem = (opts.fromPc && prevRem) ? prevRem : (bundle.remote_base_url || prevRem || "");
       const incomingPrintsList = (Array.isArray(bundle.prints) && (opts.fromPc || opts.fromRestore || bundle.prints.length)) ? bundle.prints : prevPrints;
       let mergedPrints = incomingPrintsList;
       let appliedMobileAheadPrints = [];
@@ -6070,13 +6086,15 @@
       if (!box) return;
       const pl = isMobPl();
       const prevVals = {};
-      ["mcs-flow-old", "mcs-flow-exp", "mcs-flow-meas", "mcs-vol-w", "mcs-vol-h", "mcs-vol-s", "mcs-noz-sel", "mcs-bolt-sel", "mcs-ams-model", "mcs-ams-purge", "mcs-ams-copies", "mcs-ams-price", "mcs-cmp-a", "mcs-cmp-b"].forEach(id => {
+      ["mcs-flow-mode", "mcs-flow-spool", "mcs-flow-old", "mcs-flow-mod", "mcs-flow-exp", "mcs-flow-meas", "mcs-vol-w", "mcs-vol-h", "mcs-vol-s", "mcs-noz-sel", "mcs-bolt-sel", "mcs-ams-model", "mcs-ams-purge", "mcs-ams-copies", "mcs-ams-price", "mcs-cmp-a", "mcs-cmp-b"].forEach(id => {
         const el = document.getElementById(id);
         if (el && el.value !== "") prevVals[id] = el.value;
       });
       const defKgCost = Math.max(5, Math.round(Number(store.settings?.default_cost_per_kg || 85)));
       const boltKeys = Object.keys(MOB_STUDIO_BOLT_TABLE || {});
       const matKeys = Object.keys(MOB_STUDIO_MATERIAL_COMPARE || {});
+      const curMobFlowMode = prevVals["mcs-flow-mode"] || "tile_bambu";
+      const activeMobSpools = (store.spools || []).filter(s => !s.archived);
       box.innerHTML = `
         <div class="row" style="margin-bottom:6px">
           <strong style="font-size:0.82rem;flex:1">🧮 ${pl ? "Kalkulatory 3D (6 narzędzi — 100% offline)" : "3D Slicer Calculators (6 tools — 100% offline)"}</strong>
@@ -6084,13 +6102,31 @@
         </div>
         <div style="display:flex;flex-direction:column;gap:8px">
           <div style="background:var(--elev);border-radius:9px;padding:7px">
-            <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration"}</div>
-            <div class="grid3" style="gap:4px">
-              <label class="muted" style="font-size:0.64rem">${pl ? "Stary" : "Old"}<input id="mcs-flow-old" type="number" min="0.1" step="0.01" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+            <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">🎯 ${pl ? "Kalibracja Flow Ratio + Zapis na szpuli" : "Flow Ratio Calibration + Save to Spool"}</div>
+            <div class="grid2" style="gap:4px;margin-bottom:4px">
+              <select id="mcs-flow-mode" class="inp" style="margin:0;padding:5px;font-size:0.71rem" onchange="onMobFlowCalcChange('mode')">
+                <option value="tile_bambu"${curMobFlowMode === "tile_bambu" ? " selected" : ""}>${pl ? "Płytki Bambu/Orca (%)" : "Bambu/Orca Tiles (%)"}</option>
+                <option value="tile_yolo"${curMobFlowMode === "tile_yolo" ? " selected" : ""}>${pl ? "Orca YOLO (±0.0X)" : "Orca YOLO (±0.0X)"}</option>
+                <option value="wall"${curMobFlowMode === "wall" ? " selected" : ""}>${pl ? "Suwmiarka (mm)" : "Caliper (mm)"}</option>
+              </select>
+              <select id="mcs-flow-spool" class="inp" style="margin:0;padding:5px;font-size:0.71rem" onchange="onMobFlowCalcChange('spool')">
+                <option value="">${pl ? "— Szpula (opcj.) —" : "— Spool (opt.) —"}</option>
+                ${activeMobSpools.map(s => `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(s.brand || "")} ${escM(s.material || "")} ${escM(s.color_name || "")}${s.flow_ratio != null ? ` (${fmtMobFlow(s.flow_ratio)})` : ""}</option>`).join("")}
+              </select>
+            </div>
+            <div id="mcs-flow-row-tile" class="grid2" style="gap:4px;${curMobFlowMode === "wall" ? "display:none" : ""}">
+              <label class="muted" style="font-size:0.64rem">${pl ? "Stary Flow" : "Old Flow"}<input id="mcs-flow-old" type="number" min="0.5" max="1.5" step="0.001" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${curMobFlowMode === "tile_yolo" ? (pl ? "Krok YOLO" : "YOLO Step") : (pl ? "Płytka (np. -5)" : "Tile (e.g. -5)")}<input id="mcs-flow-mod" type="number" step="${curMobFlowMode === "tile_yolo" ? "0.005" : "1"}" value="${curMobFlowMode === "tile_yolo" ? "-0.02" : "-5"}" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+            </div>
+            <div id="mcs-flow-row-wall" class="grid3" style="gap:4px;${curMobFlowMode === "wall" ? "" : "display:none"}">
+              <label class="muted" style="font-size:0.64rem">${pl ? "Stary" : "Old"}<input id="mcs-flow-old-wall" type="number" min="0.5" max="1.5" step="0.001" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="document.getElementById('mcs-flow-old').value=this.value;updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${pl ? "Wzór mm" : "Target"}<input id="mcs-flow-exp" type="number" min="0.05" step="0.01" value="0.84" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${pl ? "Pomiar" : "Meas."}<input id="mcs-flow-meas" type="number" min="0.05" step="0.01" value="0.86" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
             </div>
-            <div id="mcs-flow-res" class="badge ok" style="margin-top:5px;display:block;text-align:center">—</div>
+            <div style="display:flex;align-items:center;gap:6px;margin-top:5px">
+              <div id="mcs-flow-res" class="badge ok" style="flex:1;text-align:center">—</div>
+              <button type="button" class="btn btn-sm btn-p" onclick="saveCalculatedFlowToSpoolMob()">💾 ${pl ? "Zapisz" : "Save"}</button>
+            </div>
           </div>
           <div style="background:var(--elev);border-radius:9px;padding:7px">
             <div style="font-size:0.74rem;font-weight:800;margin-bottom:4px">⚡ ${pl ? "Max Volumetric Speed (mm³/s)" : "Volumetric Flow (mm³/s)"}</div>
@@ -6150,6 +6186,79 @@
       updateMobGuideCalcs();
     };
 
+    let _mobLastCalcFlow = 0.98;
+
+    window.onMobFlowCalcChange = function(which) {
+      const mEl = document.getElementById("mcs-flow-mode");
+      const sEl = document.getElementById("mcs-flow-spool");
+      if (which === "spool" && sEl && sEl.value) {
+        const sp = (store.spools || []).find(x => String(x.id) === String(sEl.value));
+        if (sp) {
+          const matUp = String(sp.material || "PLA").toUpperCase();
+          const subUp = String(sp.subtype || "").toUpperCase();
+          const defFl = sp.flow_ratio != null ? Number(sp.flow_ratio) : (matUp.includes("TPU") ? 1.0 : matUp.includes("PETG") ? (subUp.includes("HF") ? 0.94 : 0.95) : (matUp.includes("ABS") || matUp.includes("ASA")) ? 0.95 : 0.98);
+          const txt = fmtMobFlow(defFl) || "0.98";
+          if (document.getElementById("mcs-flow-old")) document.getElementById("mcs-flow-old").value = txt;
+          if (document.getElementById("mcs-flow-old-wall")) document.getElementById("mcs-flow-old-wall").value = txt;
+        }
+        updateMobGuideCalcs();
+        return;
+      }
+      if (which === "mode" && mEl) {
+        const modInp = document.getElementById("mcs-flow-mod");
+        if (modInp) {
+          const curM = Number(modInp.value);
+          if (mEl.value === "tile_yolo" && (!Number.isFinite(curM) || Math.abs(curM) >= 0.5)) modInp.value = "-0.02";
+          else if (mEl.value === "tile_bambu" && (!Number.isFinite(curM) || (curM !== 0 && Math.abs(curM) < 0.5))) modInp.value = "-5";
+        }
+        renderMobGuideCalcs();
+        return;
+      }
+      updateMobGuideCalcs();
+    };
+
+    window.saveCalculatedFlowToSpoolMob = async function() {
+      const pl = isMobPl();
+      const sid = document.getElementById("mcs-flow-spool")?.value;
+      if (!sid) {
+        showMobToast(pl ? "Wybierz szpulę z listy powyżej." : "Select a spool from the list above.");
+        return;
+      }
+      const fVal = Number(_mobLastCalcFlow);
+      if (!Number.isFinite(fVal) || fVal < 0.5 || fVal > 1.5) return;
+      const rounded = Number(fVal.toFixed(3));
+      const idx = (store.spools || []).findIndex(s => String(s.id) === String(sid));
+      if (idx >= 0) {
+        store.spools[idx] = { ...store.spools[idx], flow_ratio: rounded };
+      }
+      const numId = Number(sid);
+      let syncedDirect = false;
+      if (Number.isFinite(numId) && numId > 0) {
+        const res = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(numId)}`, { flow_ratio: rounded }, { force: true });
+        if (res && res.ok) syncedDirect = true;
+      }
+      if (!syncedDirect) {
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        store.pending_ops.push({
+          op_id: makeMobOpId(),
+          ts: new Date().toISOString(),
+          kind: "spool_update",
+          spool_id: numId,
+          spool_data: { flow_ratio: rounded }
+        });
+      }
+      persist(true);
+      renderAll();
+      if (document.getElementById("mcs-flow-old")) document.getElementById("mcs-flow-old").value = fmtMobFlow(rounded);
+      if (document.getElementById("mcs-flow-old-wall")) document.getElementById("mcs-flow-old-wall").value = fmtMobFlow(rounded);
+      if (document.getElementById("mcs-flow-mod")) document.getElementById("mcs-flow-mod").value = "0";
+      if (document.getElementById("mcs-flow-meas") && document.getElementById("mcs-flow-exp")) {
+        document.getElementById("mcs-flow-meas").value = document.getElementById("mcs-flow-exp").value;
+      }
+      renderMobGuideCalcs();
+      showMobToast(pl ? `✅ Zapisano Flow ${fmtMobFlow(rounded)} na szpuli #${sid}!` : `✅ Saved Flow ${fmtMobFlow(rounded)} to spool #${sid}!`);
+    };
+
     window.updateMobGuideCalcs = function() {
       const pl = isMobPl();
       const posNum = (id, def, minV) => {
@@ -6157,12 +6266,31 @@
         const n = raw === "" || raw === undefined || raw === null ? NaN : Number(raw);
         return Number.isFinite(n) && n >= minV ? n : def;
       };
-      const fOld = posNum("mcs-flow-old", 0.98, 0.1);
-      const fExp = posNum("mcs-flow-exp", 0.84, 0.05);
-      const fMeas = posNum("mcs-flow-meas", 0.84, 0.05);
-      const fNew = Math.max(0.6, Math.min(1.4, (fOld * fExp) / fMeas));
+      const anyNum = (id, def) => {
+        const raw = document.getElementById(id)?.value;
+        const n = raw === "" || raw === undefined || raw === null ? NaN : Number(raw);
+        return Number.isFinite(n) ? n : def;
+      };
+      const fMode = document.getElementById("mcs-flow-mode")?.value || "tile_bambu";
+      let fOld = posNum(fMode === "wall" ? "mcs-flow-old-wall" : "mcs-flow-old", 0.98, 0.1);
+      if (fOld >= 50 && fOld <= 150) fOld = fOld / 100.0;
+      let fRaw = fOld;
+      if (fMode === "tile_bambu") {
+        const mod = anyNum("mcs-flow-mod", -5);
+        fRaw = (fOld * (100.0 + mod)) / 100.0;
+      } else if (fMode === "tile_yolo") {
+        const mod = anyNum("mcs-flow-mod", -0.02);
+        fRaw = fOld + mod;
+      } else {
+        const fExp = posNum("mcs-flow-exp", 0.84, 0.05);
+        const fMeas = posNum("mcs-flow-meas", 0.84, 0.05);
+        fRaw = (fOld * fExp) / fMeas;
+      }
+      const fNew = Math.max(0.5, Math.min(1.5, fRaw));
+      _mobLastCalcFlow = Number(fNew.toFixed(3));
       const fEl = document.getElementById("mcs-flow-res");
-      if (fEl) fEl.textContent = pl ? `Nowy Flow: ${fNew.toFixed(3)}` : `New Flow: ${fNew.toFixed(3)}`;
+      const dPct = ((fNew / Math.max(0.1, fOld) - 1) * 100).toFixed(1);
+      if (fEl) fEl.textContent = pl ? `Nowy Flow: ${fNew.toFixed(3)} (${Number(dPct) >= 0 ? "+" : ""}${dPct}%)` : `New Flow: ${fNew.toFixed(3)} (${Number(dPct) >= 0 ? "+" : ""}${dPct}%)`;
 
       const vw = posNum("mcs-vol-w", 0.42, 0.1);
       const vh = posNum("mcs-vol-h", 0.2, 0.04);
@@ -7082,10 +7210,16 @@
       return new Date(hasTz ? raw : `${raw}Z`).getTime();
     }
 
+    function fmtMobFlow(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return "";
+      return n.toFixed(3).replace(/0$/, "");
+    }
+
     function buildMobCalLine(sp) {
       if (!sp) return "";
       const parts = [];
-      if (sp.flow_ratio !== null && sp.flow_ratio !== undefined && sp.flow_ratio !== "") parts.push(`Flow ${Number(sp.flow_ratio).toFixed(2)}`);
+      if (sp.flow_ratio !== null && sp.flow_ratio !== undefined && sp.flow_ratio !== "") parts.push(`Flow ${fmtMobFlow(sp.flow_ratio)}`);
       if (sp.pa_k !== null && sp.pa_k !== undefined && sp.pa_k !== "") parts.push(`K ${Number(sp.pa_k).toFixed(3)}`);
       const noz = sp.nozzle_temp ?? sp.nozzle_temp_opt;
       const bed = sp.bed_temp ?? sp.bed_temp_opt;
@@ -9879,10 +10013,25 @@
         const n = Number(raw);
         return Number.isFinite(n) ? (isInt ? Math.round(n) : n) : null;
       };
-      const flowRatio = parseOptCal("se-flow-ratio", false);
+      let flowRatio = parseOptCal("se-flow-ratio", false);
+      if (flowRatio !== null && flowRatio >= 50 && flowRatio <= 150) {
+        flowRatio = Number((flowRatio / 100.0).toFixed(4));
+      }
+      if (flowRatio !== null && (flowRatio < 0.5 || flowRatio > 1.5)) {
+        throw new Error(isMobPl() ? "Flow Ratio musi być w zakresie 0.50–1.50 (np. 0.98)." : "Flow Ratio must be between 0.50 and 1.50 (e.g. 0.98).");
+      }
       const paK = parseOptCal("se-pa-k", false);
+      if (paK !== null && (paK < 0 || paK > 2.0)) {
+        throw new Error(isMobPl() ? "PA K-Factor musi być w zakresie 0.000–2.000 (np. 0.024)." : "PA K-Factor must be between 0.000 and 2.000 (e.g. 0.024).");
+      }
       const nozzleTemp = parseOptCal("se-nozzle-temp", true);
+      if (nozzleTemp !== null && (nozzleTemp < 150 || nozzleTemp > 500)) {
+        throw new Error(isMobPl() ? "Temperatura dyszy musi być w zakresie 150–500°C." : "Nozzle temperature must be between 150 and 500°C.");
+      }
       const bedTemp = parseOptCal("se-bed-temp", true);
+      if (bedTemp !== null && (bedTemp < 0 || bedTemp > 200)) {
+        throw new Error(isMobPl() ? "Temperatura stołu musi być w zakresie 0–200°C." : "Bed temperature must be between 0 and 200°C.");
+      }
       const eanBarcode = (document.getElementById("se-ean")?.value || "").trim();
       const notes = document.getElementById("se-notes").value.trim();
       return {
@@ -10037,6 +10186,8 @@
         vibrateIfEnabled();
         closeSpoolEditorModal();
         renderAll();
+      } catch (err) {
+        showMobToast(err?.message || String(err || "Save error"), "err");
       } finally {
         _spoolSaving = false;
         saveBtns.forEach(b => { b.disabled = false; });
@@ -13185,6 +13336,8 @@
       add(pl ? "Stół" : "Bed", st.bed);
       add(pl ? "Dysza" : "Nozzle", st.nozzle ? `${st.nozzle} mm` : "");
       if (cleanTemps.length) add(pl ? "Temp." : (cleanTemps.length > 1 ? "Temps" : "Temp"), cleanTemps.join(" / "));
+      if (st.flow_ratios) add("Flow", st.flow_ratios);
+      if (st.pressure_advance) add("PA K", st.pressure_advance);
       add(pl ? "Szew" : "Seam", st.seam);
       if (cleanProfiles.length) add(pl ? (cleanProfiles.length > 1 ? "Filamenty" : "Filament") : (cleanProfiles.length > 1 ? "Filaments" : "Filament"), cleanProfiles.join(", "));
       return out;
@@ -15655,6 +15808,23 @@
       if (mobProFilters.canInspect) list = list.filter(it => it.platform === "makerworld" || it.platform === "printables" || it.can_inspect);
       if (mobProFilters.openLicense) list = list.filter(it => it.platform !== "myminifactory" || !/paid/i.test(it.license || ""));
 
+      const rawSearchInput = (document.getElementById("m-query")?.value || "").trim();
+      const expSearchInput = expandQueryPlToEn(rawSearchInput).finalQ || rawSearchInput;
+      const mobRelTokens = expSearchInput
+        ? expSearchInput.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l").split(/[^a-z0-9]+/).filter(t => t.length >= 2 && !["the", "for", "and", "with", "3d", "model", "print"].includes(t))
+        : [];
+      const computeMobLexBonus = (item) => {
+        if (!mobRelTokens.length) return 0;
+        const tl = String(item.title || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
+        let hits = 0;
+        for (const tk of mobRelTokens) {
+          if (tl.includes(tk) || (tk.length >= 4 && tk.endsWith("s") && tl.includes(tk.slice(0, -1)))) hits++;
+        }
+        if (hits === mobRelTokens.length) return 140;
+        if (hits > 0) return (hits / mobRelTokens.length) * 95;
+        return -60;
+      };
+
       const sweetM = taste.sweet_spot_minutes || 65;
       list.sort((a, b) => {
         const gA = getModelGrams(a) || 45, gB = getModelGrams(b) || 45;
@@ -15692,7 +15862,7 @@
           case "smart":
           case "smart_match":
           default:
-            return (Number(b.smart_score || 0) - Number(a.smart_score || 0)) || (popB - popA);
+            return ((Number(b.smart_score || 0) + computeMobLexBonus(b)) - (Number(a.smart_score || 0) + computeMobLexBonus(a))) || (popB - popA);
         }
       });
 
@@ -17990,7 +18160,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.61";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.62";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -18575,61 +18745,367 @@
     ensurePrintersList();
     document.getElementById("q-kg").value = Number(store.settings?.default_cost_per_kg || 65);
 
-    // --- Global 1-Tap Feature Search Bar (Android Top Window Omnibox) ---
+    // --- Universal Live Omnibox 2.0 (Android Top Window Omnibox) ---
     const _mobNormStr = (s) =>
       String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
+
+    const _mobStemTok = (tk) => {
+      if (!tk || tk.length < 4) return tk;
+      const sfxs = ["ami", "ach", "om", "ow", "em", "ie", "ego", "emu", "ych", "ymi", "aniu", "eniu", "anie", "enie", "owka", "owy", "owa", "owe", "ka", "ki", "ek", "y", "i", "a", "e", "u"];
+      for (const sfx of sfxs) {
+        if (tk.endsWith(sfx) && tk.length - sfx.length >= 3) return tk.slice(0, -sfx.length);
+      }
+      if (tk.endsWith("s") && tk.length >= 5) return tk.slice(0, -1);
+      return tk;
+    };
+
+    const _MOB_OMNI_SYNONYMS = [
+      ["flow", "flow ratio", "przeplyw", "ekstruzja", "extrusion", "kalibracja flow", "m221"],
+      ["pa", "pa k", "k-factor", "pressure advance", "linear advance"],
+      ["stringing", "nitkowanie", "nitki", "oozing", "retrakcja", "retraction"],
+      ["warping", "odklejanie", "podwijanie", "rogi", "adhezja", "brim"],
+      ["clog", "zator", "zatkana", "cold pull", "brak ekstruzji"],
+      ["elephant", "stopa slonia"],
+      ["pillowing", "dziury", "gorna warstwa"],
+      ["overhang", "nawisy", "mosty", "bridges", "podpory", "supports"],
+      ["seam", "szew", "scarf"],
+      ["ringing", "ghosting", "vfa", "wibracje", "rezonans"],
+      ["layershift", "przesuniecie", "paski", "belt"],
+      ["dryer", "drying", "suszarka", "suszenie", "wilgoc", "mokry", "moisture"],
+      ["spool", "spools", "szpula", "szpule", "filament", "magazyn", "rolka"],
+      ["archive", "archiwum", "puste", "usun trwale", "kosz"],
+      ["weigh", "waga", "zwaz", "tara", "gramy"],
+      ["queue", "kolejka", "planowanie", "rezerwacja"],
+      ["history", "historia", "wydruki", "prints", "reczny wydruk"],
+      ["quote", "wycena", "kalkulator kosztow", "koszt", "cena", "marza", "zlecenia", "roi"],
+      ["stats", "analytics", "statystyki", "wykresy", "prognoza", "heatmapa", "rekordy"],
+      ["maintenance", "serwis", "konserwacja", "smarowanie", "przeglad", "ptfe"],
+      ["camera", "kamera", "spaghetti", "blob", "ai", "straznik"],
+      ["smart plug", "gniazdko", "shelly", "tasmota", "auto-off", "prad"],
+      ["sdcard", "microsd", "karta pamieci", "timelapse", "ftps"],
+      ["gcode", "g-code", "presety", "melodie", "m1006", "mario", "wieza temperatur", "duplikaty"],
+      ["qr", "nfc", "ean", "skaner", "parowanie", "tailscale", "lan", "wifi", "lte"],
+      ["backup", "restore", "kopia", "apk", "aktualizacja", "jezyk", "language"],
+      ["bolt", "insert", "sruby", "inserty", "m3", "m4"],
+    ];
+
+    const _mobExpandVariants = (tk) => {
+      const out = new Set([tk]);
+      const st = _mobStemTok(tk);
+      if (st && st.length >= 2) out.add(st);
+      for (const grp of _MOB_OMNI_SYNONYMS) {
+        if (grp.some((term) => term === tk || (tk.length >= 3 && (term.startsWith(tk) || tk.startsWith(term))) || (st.length >= 3 && term.startsWith(st)))) {
+          grp.forEach((term) => {
+            out.add(term);
+            term.split(/\s+/).forEach((w) => { if (w.length >= 2) out.add(w); });
+          });
+        }
+      }
+      return [...out];
+    };
+
+    const _mobDamerau1 = (w, p) => {
+      if (Math.abs(w.length - p.length) > 1) return false;
+      let i = 0, j = 0, ed = 0;
+      while (i < w.length && j < p.length) {
+        if (w[i] === p[j]) { i++; j++; }
+        else if (i + 1 < w.length && j + 1 < p.length && w[i] === p[j + 1] && w[i + 1] === p[j]) {
+          if (++ed > 1) return false;
+          i += 2; j += 2;
+        } else {
+          if (++ed > 1) return false;
+          if (w.length > p.length) i++;
+          else if (p.length > w.length) j++;
+          else { i++; j++; }
+        }
+      }
+      if (i < w.length || j < p.length) ed += (w.length - i) + (p.length - j);
+      return ed <= 1;
+    };
+
+    const _scoreMobOmni = (it, tokens, rawNorm) => {
+      const titleNorm = _mobNormStr(`${it.pl} ${it.en}`);
+      const titleWords = titleNorm.split(/[^a-z0-9#.+-]+/).filter(Boolean);
+      const hay = _mobNormStr(`${it.pl} ${it.en} ${it.catPl || ""} ${it.catEn || ""} ${it.kw || ""}`);
+      const hayWords = hay.split(/[^a-z0-9#.+-]+/).filter(Boolean);
+      let total = Number(it.boost || 0) + (it.isStatic ? 12 : 0);
+      if (rawNorm.length >= 3 && titleNorm.includes(rawNorm)) total += 180;
+      for (const rawTk of tokens) {
+        const cleanId = rawTk.startsWith("#") ? rawTk.slice(1) : rawTk;
+        if (it.exactId && (rawTk === `#${it.exactId}` || (rawTk === String(it.exactId) && tokens.length === 1))) {
+          total += 320;
+          continue;
+        }
+        const vars = _mobExpandVariants(cleanId || rawTk);
+        let best = -1;
+        for (const v of vars) {
+          const mult = (v === rawTk || v === cleanId) ? 1.0 : 0.78;
+          if (titleNorm.startsWith(v) || titleNorm.includes(" " + v) || titleNorm.includes("#" + v)) best = Math.max(best, 150 * mult);
+          else if (titleNorm.includes(v)) best = Math.max(best, 105 * mult);
+          else if (hay.includes(v)) best = Math.max(best, 45 * mult);
+        }
+        if (best < 0 && rawTk.length >= 4) {
+          if (titleWords.some(tw => tw.length >= 4 && (_mobDamerau1(tw, rawTk) || (tw.length > rawTk.length && _mobDamerau1(tw.slice(0, rawTk.length), rawTk))))) best = 92;
+          else if (hayWords.some(hw => hw.length >= 4 && (_mobDamerau1(hw, rawTk) || (hw.length > rawTk.length && _mobDamerau1(hw.slice(0, rawTk.length), rawTk))))) best = 24;
+        }
+        if (best < 0) return -1;
+        total += best;
+      }
+      return total;
+    };
 
     const _closeAllMobOverlaysForJump = () => {
       try { closeMoreDrawer(); } catch (_) {}
       document.querySelectorAll(".modal-bg:not(.hidden)").forEach((m) => m.classList.add("hidden"));
     };
 
+    const _openMobCalcFocus = (focusId) => {
+      _closeAllMobOverlaysForJump();
+      mobTab("guides");
+      setTimeout(() => {
+        toggleMobGuideCalcs(true);
+        if (focusId) setTimeout(() => document.getElementById(focusId)?.scrollIntoView({ behavior: "smooth", block: "center" }), 90);
+      }, 80);
+    };
+
     const MOB_FEATURE_DIRECTORY = [
-      { id: "m_live", ico: "📡", en: "Live Printer Dashboard & Status", pl: "Pulpit i status drukarki na żywo", catEn: "Live", catPl: "Start", kw: "dashboard pulpit live status temperatura postep online", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); } },
+      { id: "m_live", ico: "📡", en: "Live Printer Dashboard & Status", pl: "Pulpit i status drukarki na żywo", catEn: "Live", catPl: "Start", kw: "dashboard pulpit live status temperatura postep online predkosc swiatlo", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); } },
       { id: "m_ams", ico: "🎛️", en: "AMS Slots & External Spool", pl: "Sloty AMS i Szpula zewnętrzna", catEn: "Live", catPl: "Start", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); setTimeout(() => document.getElementById("ams-slots-card")?.scrollIntoView({ behavior: "smooth" }), 80); } },
-      { id: "m_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja szpul", catEn: "Queue", catPl: "Kolejka", kw: "queue kolejka wydrukow zadania planowanie auto-off", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); } },
-      { id: "m_spools", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu kolor waga", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); } },
-      { id: "m_spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula", run: () => { _closeAllMobOverlaysForJump(); openSpoolEditorModal(null); } },
+      { id: "m_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja szpul", catEn: "Queue", catPl: "Kolejka", kw: "queue kolejka wydrukow zadania planowanie auto-off wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); } },
+      { id: "m_spools", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs kolor waga", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); } },
+      { id: "m_spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula rolka ean", run: () => { _closeAllMobOverlaysForJump(); openSpoolEditorModal(null); } },
+      { id: "m_spool_arch", ico: "🗄️", en: "Archived Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć / usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); setSpoolFilter("archived"); } },
       { id: "m_ai_label", ico: "📷", en: "AI Spool Box / Label Scanner", pl: "Skaner etykiet szpul AI z aparatu", catEn: "AI", catPl: "AI", kw: "ai scan label skaner etykiet pudelko aparat zdjecie", run: () => { _closeAllMobOverlaysForJump(); openMobileLabelScanner(); } },
       { id: "m_shop", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("shop"); } },
-      { id: "m_dry", ico: "🔥", en: "Filament Dryer Timer & Drying History", pl: "Suszarka i historia suszenia szpul", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("dry"); } },
-      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets (.3mf / .gcode)", pl: "G-code Studio: 86 Presetów (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
+      { id: "m_dry", ico: "🔥", en: "Filament Dryer Timer & Drying History", pl: "Suszarka i historia suszenia szpul", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("dry"); } },
+      { id: "m_calc_flow", ico: "🎯", en: "Flow Ratio Calculator (Tiles, YOLO & Caliper + Save to Spool)", pl: "Kalkulator Flow Ratio (Płytki, YOLO i Suwmiarka + Zapis na szpuli)", catEn: "Calc", catPl: "Kalkulator", kw: "flow ratio kalkulator kalibracja przeplyw plytki pass yolo suwmiarka zapisz", run: () => _openMobCalcFocus("mcs-flow-old") },
+      { id: "m_calc_vol", ico: "⚡", en: "Volumetric Flow Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s)", catEn: "Calc", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw hotend", run: () => _openMobCalcFocus("mcs-vol-s") },
+      { id: "m_calc_bolts", ico: "📏", en: "Metric Bolts & Heat-Set Inserts (M2–M6)", pl: "Tabela otworów pod śruby i inserty M2–M6", catEn: "Calc", catPl: "Kalkulator", kw: "bolts inserts sruby gwinty inserty m2 m3 m4 m5 m6", run: () => _openMobCalcFocus("mcs-bolt-sel") },
+      { id: "m_calc_ams", ico: "🎨", en: "AMS Batch & Purge (Poop) Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge)", catEn: "Calc", catPl: "Kalkulator", kw: "ams purge poop odpad kalkulator koszt kopie", run: () => _openMobCalcFocus("mcs-ams-copies") },
+      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets (.3mf / .gcode)", pl: "G-code Studio: 86 Presetów (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
       { id: "m_gs_nozzles", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty", catEn: "G-code", catPl: "G-code", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("nozzles"); } },
-      { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario nokia glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
+      { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
       { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard", pl: "G-code Studio: Kreator profilu drukarki", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
       { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
       { id: "m_lib", ico: "🧊", en: "PC 3D Model Library (.3mf / .stl)", pl: "Biblioteka modeli 3D z PC (.3mf / .stl)", catEn: "Library", catPl: "Biblioteka", kw: "library biblioteka modeli pliki 3mf stl", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("lib"); } },
       { id: "m_sd", ico: "💾", en: "Printer microSD Card & Timelapse", pl: "Karta microSD drukarki i Timelapse", catEn: "Library", catPl: "Biblioteka", kw: "sd card karta pamieci timelapse filmy nagrania", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("sd"); } },
-      { id: "m_hist", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
-      { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
-      { id: "m_stats", ico: "📊", en: "Printing Statistics & Material Breakdown", pl: "Statystyki druku, kolory i koszty", catEn: "Stats", catPl: "Statystyki", kw: "stats statystyki wykresy koszty kolory materialy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("stats"); } },
-      { id: "m_quote", ico: "💰", en: "Print Quote Calculator, Orders & ROI", pl: "Wycena wydruku, Zlecenia i ROI drukarki", catEn: "Business", catPl: "Wycena", kw: "quote wycena wyceny kalkulator zlecenia klienci roi zarobek", run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); } },
+      { id: "m_hist", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta ulubione", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
+      { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => window.openMobManualPrintModal?.(), 80); } },
+      { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad paski ptfe", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
+      { id: "m_stats", ico: "📊", en: "Deep Printing Statistics, Heatmap & Valuation", pl: "Statystyki druku, heatmapa, marki i wycena magazynu", catEn: "Stats", catPl: "Statystyki", kw: "stats statystyki wykresy koszty kolory materialy heatmapa rekordy marki", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("stats"); } },
+      { id: "m_quote", ico: "💰", en: "Print Quote Calculator, Orders & ROI", pl: "Wycena wydruku, Zlecenia i ROI drukarki", catEn: "Business", catPl: "Wycena", kw: "quote wycena wyceny kalkulator zlecenia klienci roi zarobek marza", run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); } },
       { id: "m_picks", ico: "🎯", en: "3D Print Picks For You (250+)", pl: "Propozycje wydruków Dla Ciebie (250+)", catEn: "3D Picks", catPl: "Modele 3D", kw: "foryou propozycje dla ciebie rekomendacje", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("foryou"); } },
       { id: "m_search3d", ico: "🌐", en: "Search 3D Models (MakerWorld / Printables)", pl: "Wyszukiwarka modeli 3D (MakerWorld / Printables)", catEn: "3D Picks", catPl: "Modele 3D", kw: "search wyszukaj modele makerworld printables zakladki", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); } },
+      { id: "m_bookmarks", ico: "⭐", en: "Saved 3D Model Bookmarks", pl: "Zapisane zakładki modeli 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "bookmarks zakladki ulubione zapisane modele", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); selectSearchEngine("bookmarks"); } },
       { id: "m_ideas", ico: "💡", en: "260 Curated 3D Blueprints & Trends", pl: "260 Pomysłów / Blueprintów i Trendy 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "ideas blueprints pomysly trendy kategorie", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ideas"); } },
       { id: "m_rpg", ico: "🏆", en: "3D Printing RPG, Quests & Badges", pl: "Grywalizacja RPG, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp wyzwania quests odznaki poziomy", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ch"); } },
-      { id: "m_cam_ai", ico: "🛡️", en: "Live Camera, AI Spaghetti Guard & Smart Plug", pl: "Kamera na żywo, Strażnik AI i Smart-Gniazdko", catEn: "AI / Cam", catPl: "AI / Kam", kw: "camera kamera ai spaghetti guard smart plug gniazdko", run: () => { _closeAllMobOverlaysForJump(); mobTab("ai"); } },
+      { id: "m_cam_ai", ico: "🛡️", en: "Live Camera, AI Spaghetti Guard & Smart Plug", pl: "Kamera na żywo, Strażnik AI i Smart-Gniazdko", catEn: "AI / Cam", catPl: "AI / Kam", kw: "camera kamera ai spaghetti guard smart plug gniazdko shelly tasmota", run: () => { _closeAllMobOverlaysForJump(); mobTab("ai"); } },
       { id: "m_guides", ico: "📘", en: "Bambu Studio / OrcaSlicer Guides (52 Categories)", pl: "Ściągawki Bambu Studio / OrcaSlicer (52 kat.)", catEn: "Guides", catPl: "Poradniki", kw: "guides sciagawki poradniki ustawienia tpu petg pla", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); } },
-      { id: "m_doctor", ico: "🩺", en: "Print Doctor & Filament Calculators", pl: "Print Doctor (Diagnostyka) i Kalkulatory", catEn: "Guides", catPl: "Poradniki", kw: "print doctor diagnostyka bledy nitkowanie kalkulatory", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); setTimeout(() => { if (document.getElementById("mob-cs-diag")?.classList.contains("hidden")) toggleMobPrintDoctor(); }, 80); } },
+      { id: "m_doctor", ico: "🩺", en: "Print Doctor & Defect Diagnostics (12)", pl: "Print Doctor — Diagnostyka 12 wad wydruku", catEn: "Guides", catPl: "Diagnostyka", kw: "print doctor diagnostyka bledy nitkowanie wady", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); setTimeout(() => toggleMobPrintDoctor(true), 80); } },
       { id: "m_qr_pair", ico: "📷", en: "Scan QR Code (Pair PC or Open Spool)", pl: "Skanuj kod QR (Parowanie z PC lub Szpula)", catEn: "QR / NFC", catPl: "QR / NFC", kw: "qr nfc paruj pc skaner kod", run: () => { _closeAllMobOverlaysForJump(); openQrScannerModal(); } },
       { id: "m_conn_mode", ico: "🛜", en: "Connection Mode (Wi-Fi LAN / Tailscale / Cloud)", pl: "Tryb połączenia (Wi-Fi LAN / Tailscale / Chmura)", catEn: "Network", catPl: "Sieć", kw: "wifi lan tailscale vpn lte chmura tryb polaczenia", run: () => { _closeAllMobOverlaysForJump(); openConnModeModal(); } },
       { id: "m_cloud_sync", ico: "☁️", en: "Sync Bambu Cloud & PC Now", pl: "Synchronizuj teraz Bambu Cloud i PC", catEn: "Sync", catPl: "Sync", kw: "sync synchronizuj bambu cloud chmura pc", run: () => { _closeAllMobOverlaysForJump(); syncBambuCloudNow(false, true); } },
-      { id: "m_set_fleet", ico: "🖨️", en: "Settings: Printer Fleet, PC Server & Bambu Cloud", pl: "Ustawienia: Drukarki, Serwer PC i Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip access code serwer pc chmura", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("fleet"); } },
-      { id: "m_set_alerts", ico: "🔔", en: "Settings: Lock-Screen Bar, Cooldown & Alerts", pl: "Ustawienia: Pasek blokady, chłodzenie stołu i alerty", catEn: "Settings", catPl: "Ustawienia", kw: "alerts powiadomienia pasek ekranu blokady chlodzenie stolu", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("alerts"); } },
-      { id: "m_set_backup", ico: "💾", en: "Settings: Backups, Restore & App Updates", pl: "Ustawienia: Kopie zapasowe i aktualizacje APK", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc aktualizacja apk", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); } },
+      { id: "m_set_fleet", ico: "🖨️", en: "Settings: Printer Fleet, PC Server & Bambu Cloud", pl: "Ustawienia: Drukarki, Serwer PC i Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip access code serwer pc chmura jezyk", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("fleet"); } },
+      { id: "m_set_alerts", ico: "🔔", en: "Settings: Lock-Screen Bar, Cooldown & Alerts", pl: "Ustawienia: Pasek blokady, chłodzenie stołu i alerty", catEn: "Settings", catPl: "Ustawienia", kw: "alerts powiadomienia pasek ekranu blokady chlodzenie stolu taryfa prad", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("alerts"); } },
+      { id: "m_set_backup", ico: "💾", en: "Settings: Backups, Restore & App Updates", pl: "Ustawienia: Kopie zapasowe i aktualizacje APK", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc aktualizacja apk json", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); } },
     ];
+
+    const _buildDynamicMobOmniboxEntries = (rawTrimmed) => {
+      const dyn = [];
+      // 1. All 12 Print Doctor defects
+      (MOB_PRINT_DOCTOR_PL || []).forEach((d, idx) => {
+        const dEn = (MOB_PRINT_DOCTOR_EN || [])[idx] || d;
+        dyn.push({
+          id: `mdoc_${d.id}`,
+          ico: d.icon || "🩺",
+          pl: `Print Doctor: ${d.label}`,
+          en: `Print Doctor: ${dEn.label}`,
+          catPl: "Diagnostyka",
+          catEn: "Doctor",
+          kw: `print doctor wada problem ${d.id} ${(d.base || []).join(" ").slice(0, 180)}`,
+          boost: 8,
+          run: () => {
+            _closeAllMobOverlaysForJump();
+            mobTab("guides");
+            setTimeout(() => { toggleMobPrintDoctor(true); selectMobDiagSymptom(d.id); }, 80);
+          }
+        });
+      });
+
+      // 2. All 52 Cheat Sheet guides
+      const gPl = typeof getMobCheatSheetsData === "function" ? getMobCheatSheetsData(true) : [];
+      const gEn = typeof getMobCheatSheetsData === "function" ? getMobCheatSheetsData(false) : [];
+      gPl.forEach((s, idx) => {
+        const sEn = gEn[idx] || s;
+        const rowsTxt = (s.items || []).map(r => `${r[0]} ${r[1]}`).join(" ");
+        const rowsEn = (sEn.items || []).map(r => `${r[0]} ${r[1]}`).join(" ");
+        dyn.push({
+          id: `mcs_${s.id}`,
+          ico: "📘",
+          pl: `Poradnik: ${s.title}`,
+          en: `Guide: ${sEn.title}`,
+          catPl: "Ściągawka",
+          catEn: "Guide",
+          kw: `${s.id} ${rowsTxt} ${rowsEn} ${s.tip || ""}`,
+          run: () => {
+            _closeAllMobOverlaysForJump();
+            mobTab("guides");
+            setTimeout(() => jumpToMobDiagGuide(s.id), 80);
+          }
+        });
+      });
+
+      // 3. Active Spools
+      (store.spools || []).filter(s => s && !s.archived).forEach(sp => {
+        const sid = sp.id;
+        const rem = Math.round(Math.max(0, sp.remaining_g !== undefined ? Number(sp.remaining_g) : (Number(sp.label_weight || 1000) - Number(sp.weight_used || 0))));
+        const fl = sp.flow_ratio != null ? ` • Flow ${fmtMobFlow(sp.flow_ratio)}` : "";
+        const lbl = `#${sid} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} — ${sp.color_name || ""} (${rem}g${fl})`.replace(/\s+/g, " ").trim();
+        dyn.push({
+          id: `msp_${sid}`,
+          exactId: String(sid),
+          ico: "🧵",
+          pl: lbl,
+          en: lbl,
+          catPl: "Szpula",
+          catEn: "Spool",
+          kw: `szpula spool #${sid} ${sp.ean_barcode || ""} ${sp.notes || ""} ${sp.hex || ""}`,
+          boost: 14,
+          run: () => { _closeAllMobOverlaysForJump(); openSpoolEditorModal(sid); }
+        });
+      });
+
+      // 4. Archived Spools
+      (store.archived_spools || []).forEach(sp => {
+        if (!sp) return;
+        const sid = sp.id;
+        const lbl = `#${sid} ${sp.brand || ""} ${sp.material || ""} — ${sp.color_name || ""}`.replace(/\s+/g, " ").trim();
+        dyn.push({
+          id: `mspa_${sid}`,
+          exactId: String(sid),
+          ico: "🗄️",
+          pl: `[Archiwum] ${lbl}`,
+          en: `[Archived] ${lbl}`,
+          catPl: "Archiwum",
+          catEn: "Archive",
+          kw: `archiwum archived #${sid} ${sp.ean_barcode || ""}`,
+          run: () => {
+            _closeAllMobOverlaysForJump();
+            mobTab("spools");
+            setMobSpoolsSub("inv");
+            setSpoolFilter("archived");
+          }
+        });
+      });
+
+      // 5. Print History
+      (store.prints || []).slice(0, 50).forEach(p => {
+        if (!p || !p.title) return;
+        const gTxt = Number(p.filament_grams || 0) > 0 ? ` (${Math.round(Number(p.filament_grams))}g)` : "";
+        dyn.push({
+          id: `mpr_${p.id}`,
+          ico: "📜",
+          pl: `${p.title}${gTxt}`,
+          en: `${p.title}${gTxt}`,
+          catPl: "Wydruk",
+          catEn: "Print",
+          kw: `wydruk print historia ${p.filament_type || ""} ${p.notes || ""}`,
+          run: () => {
+            _closeAllMobOverlaysForJump();
+            mobTab("cfg");
+            setMobHistSub("prints");
+            setTimeout(() => {
+              const hs = document.getElementById("h-search");
+              if (hs) { hs.value = p.title; renderHistory(); }
+            }, 80);
+          }
+        });
+      });
+
+      // 6. Print Queue
+      (store.queue || []).forEach(qIt => {
+        if (!qIt || !qIt.title) return;
+        dyn.push({
+          id: `mq_${qIt.id}`,
+          ico: "📋",
+          pl: `${qIt.title}${qIt.client_name ? ` (${qIt.client_name})` : ""}`,
+          en: `${qIt.title}${qIt.client_name ? ` (${qIt.client_name})` : ""}`,
+          catPl: "Kolejka",
+          catEn: "Queue",
+          kw: `kolejka queue ${qIt.platform || ""} ${qIt.client_name || ""}`,
+          boost: 6,
+          run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); }
+        });
+      });
+
+      // 7. Client Orders & Saved Bookmarks
+      (store.orders || []).slice(0, 35).forEach(ord => {
+        const lbl = `${ord.client_name || ""} — ${ord.item_title || ord.title || ""}`.replace(/^ — | — $/g, "").trim();
+        if (!lbl) return;
+        dyn.push({
+          id: `mord_${ord.id}`,
+          ico: "💼",
+          pl: lbl,
+          en: lbl,
+          catPl: "Zlecenie",
+          catEn: "Order",
+          kw: `zlecenie order klient ${ord.notes || ""}`,
+          run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); }
+        });
+      });
+      (store.saved_models || []).slice(0, 35).forEach((bm, bi) => {
+        if (!bm || !bm.title) return;
+        dyn.push({
+          id: `mbm_${bi}`,
+          ico: "⭐",
+          pl: bm.title,
+          en: bm.title,
+          catPl: "Zakładka 3D",
+          catEn: "Bookmark",
+          kw: `zakladka bookmark ${bm.platform || ""}`,
+          run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); selectSearchEngine("bookmarks"); }
+        });
+      });
+
+      // 8. 1-Tap Search 3D Models Action
+      if (rawTrimmed && rawTrimmed.length >= 2) {
+        dyn.push({
+          id: "m_act_web3d",
+          ico: "🌐",
+          pl: `Szukaj modelu 3D „${rawTrimmed}” w 6 bazach…`,
+          en: `Search 3D models for "${rawTrimmed}"…`,
+          catPl: "Modele 3D",
+          catEn: "3D Search",
+          kw: rawTrimmed,
+          alwaysAppend: true,
+          run: () => {
+            _closeAllMobOverlaysForJump();
+            mobTab("search");
+            setMobDiscoverSub("search");
+            setTimeout(() => {
+              const mq = document.getElementById("m-query");
+              if (mq) mq.value = rawTrimmed;
+              searchModelsMobile(true);
+            }, 80);
+          }
+        });
+      }
+      return dyn;
+    };
+
+    let _mobSearchMatches = [];
 
     window.syncMobGlobalSearchPlaceholder = function () {
       const inp = document.getElementById("mob-global-feature-search");
       if (!inp) return;
       const lg = getMobLang();
       const phMap = {
-        pl: "Szukaj funkcji aplikacji (np. Kolejka, Suszarka, G-code, QR)…",
-        en: "Search any feature, tool, or setting…",
-        de: "Funktion, Werkzeug oder Einstellung suchen…",
-        es: "Buscar cualquier función o herramienta…",
-        fr: "Rechercher une fonction ou un outil…",
-        cs: "Hledat libovolnou funkci nebo nástroj…",
+        pl: "Szukaj funkcji, szpuli #ID, poradnika, wydruku lub modelu 3D…",
+        en: "Search any feature, spool #ID, guide, print, or 3D model…",
+        de: "Funktion, Spule #ID, Anleitung oder 3D-Modell suchen…",
+        es: "Buscar función, bobina #ID, guía o modelo 3D…",
+        fr: "Rechercher fonction, bobine #ID, guide ou modèle 3D…",
+        cs: "Hledat funkci, cívku #ID, návod nebo 3D model…",
       };
       inp.placeholder = phMap[lg] || phMap.en;
     };
@@ -18642,7 +19118,7 @@
     };
 
     window.executeMobFeatureJump = function (id) {
-      const item = MOB_FEATURE_DIRECTORY.find((x) => x.id === id);
+      const item = _mobSearchMatches.find((x) => x.id === id) || MOB_FEATURE_DIRECTORY.find((x) => x.id === id);
       window.clearMobGlobalSearch();
       const inp = document.getElementById("mob-global-feature-search");
       if (inp) inp.blur();
@@ -18657,37 +19133,46 @@
       const pl = isMobPl();
       const raw = inp.value || "";
       clr?.classList.toggle("hidden", !raw.length);
-      const q = _mobNormStr(raw.trim());
+      const rawTrimmed = raw.trim();
+      const q = _mobNormStr(rawTrimmed);
       const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-      const scored = [];
-      MOB_FEATURE_DIRECTORY.forEach((it, orderIdx) => {
-        if (!tokens.length) {
-          scored.push({ it, score: 1000 - orderIdx });
-          return;
-        }
-        const titleNorm = _mobNormStr(`${it.pl} ${it.en}`);
-        const hay = _mobNormStr(`${it.en} ${it.pl} ${it.catEn} ${it.catPl} ${it.kw}`);
-        const matchesToken = (text, tk) => text.includes(tk) || (tk.length >= 5 && text.includes(tk.slice(0, -1)));
-        if (!tokens.every((tk) => matchesToken(hay, tk))) return;
-        let score = 0;
-        tokens.forEach((tk) => {
-          const stem = tk.length >= 5 ? tk.slice(0, -1) : tk;
-          if (titleNorm.startsWith(tk) || titleNorm.includes(" " + tk)) score += 140;
-          else if (titleNorm.startsWith(stem) || titleNorm.includes(" " + stem)) score += 110;
-          else if (titleNorm.includes(tk) || titleNorm.includes(stem)) score += 70;
-          else score += 15;
-        });
-        scored.push({ it, score: score - orderIdx * 0.01 });
-      });
-      scored.sort((a, b) => b.score - a.score);
-      const matches = scored.slice(0, 12).map((x) => x.it);
 
-      if (!matches.length) {
-        drop.innerHTML = `<div class="muted" style="padding:12px;text-align:center">${pl ? "Brak pasującej funkcji." : "No matching feature found."}</div>`;
+      if (!tokens.length) {
+        _mobSearchMatches = MOB_FEATURE_DIRECTORY.slice(0, 12);
       } else {
-        drop.innerHTML = matches
+        const dynList = _buildDynamicMobOmniboxEntries(rawTrimmed);
+        const webAct = dynList.find(x => x.alwaysAppend);
+        const staticTagged = MOB_FEATURE_DIRECTORY.map(x => ({ ...x, isStatic: true }));
+        const cands = [...staticTagged, ...dynList.filter(x => !x.alwaysAppend)];
+        const scored = [];
+        cands.forEach((it, orderIdx) => {
+          const sc = _scoreMobOmni(it, tokens, q);
+          if (sc >= 0) scored.push({ it, score: sc - orderIdx * 0.005 });
+        });
+        scored.sort((a, b) => b.score - a.score);
+        const catCounts = {};
+        const diverse = [];
+        for (const entry of scored) {
+          const it = entry.it;
+          if (!it.isStatic) {
+            const ck = it.catEn || "dyn";
+            const cap = ck === "Spool" ? 5 : 3;
+            if ((catCounts[ck] || 0) >= cap) continue;
+            catCounts[ck] = (catCounts[ck] || 0) + 1;
+          }
+          diverse.push(it);
+          if (diverse.length >= 13) break;
+        }
+        _mobSearchMatches = diverse;
+        if (webAct) _mobSearchMatches.push(webAct);
+      }
+
+      if (!_mobSearchMatches.length) {
+        drop.innerHTML = `<div class="muted" style="padding:12px;text-align:center">${pl ? "Brak pasującej funkcji lub elementu." : "No matching feature or item found."}</div>`;
+      } else {
+        drop.innerHTML = _mobSearchMatches
           .map(
-            (it) => `<button type="button" class="mob-gsearch-item" onmousedown="event.preventDefault(); executeMobFeatureJump('${it.id}')" onclick="executeMobFeatureJump('${it.id}')">
+            (it) => `<button type="button" class="mob-gsearch-item" onmousedown="event.preventDefault(); executeMobFeatureJump('${escM(it.id)}')" onclick="executeMobFeatureJump('${escM(it.id)}')">
               <span style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
                 <span style="font-size:0.98rem;flex-shrink:0">${it.ico}</span>
                 <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escM(pl ? it.pl : it.en)}</span>

@@ -22,6 +22,8 @@ class FilamentSlotEstimate:
     used_m: float = 0.0
     filament_type: str = ""
     color_hex: str = ""  # #RRGGBB
+    flow_ratio: float | None = None
+    pa_k: float | None = None
 
 
 @dataclass
@@ -35,6 +37,8 @@ class Parsed3MF:
     slots: list[FilamentSlotEstimate] = field(default_factory=list)
     layer_mm_by_slot: dict[int, dict[int, float]] = field(default_factory=dict)
     slot_density: dict[int, float] = field(default_factory=dict)
+    slot_flow_ratio: dict[int, float] = field(default_factory=dict)
+    slot_pa_k: dict[int, float] = field(default_factory=dict)
     thumbnail_bytes: bytes | None = None
 
 
@@ -194,7 +198,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     clamped_purge = min(total_purge_g, out.total_grams) if out.total_grams > 0 else total_purge_g
                     out.purge_grams = round(clamped_purge, 2) if math.isfinite(clamped_purge) else 0.0
 
-            # 2. Extract density per slot from project_settings.config (for partial-layer math)
+            # 2. Extract density, flow_ratio & pressure_advance per slot from project_settings.config
             if "Metadata/project_settings.config" in names:
                 try:
                     raw_proj = _read_zip_member_capped(zf, "Metadata/project_settings.config", 16 * 1024 * 1024)
@@ -206,6 +210,24 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                                 dv = float(d)
                                 if math.isfinite(dv) and dv > 0:
                                     out.slot_density[idx + 1] = dv
+                            except (ValueError, TypeError):
+                                pass
+                    flow_list = proj.get("filament_flow_ratio") or []
+                    if isinstance(flow_list, list):
+                        for idx, fr in enumerate(flow_list):
+                            try:
+                                fv = float(fr)
+                                if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                                    out.slot_flow_ratio[idx + 1] = round(fv, 4)
+                            except (ValueError, TypeError):
+                                pass
+                    pa_list = proj.get("pressure_advance") or []
+                    if isinstance(pa_list, list):
+                        for idx, pk in enumerate(pa_list):
+                            try:
+                                kv = float(pk)
+                                if math.isfinite(kv) and 0.0 <= kv <= 2.0:
+                                    out.slot_pa_k[idx + 1] = round(kv, 4)
                             except (ValueError, TypeError):
                                 pass
                 except Exception:
@@ -249,7 +271,39 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                 gcode_entry = wanted_gcode if wanted_gcode in gcode_candidates else sorted(gcode_candidates)[0]
                 try:
                     with zf.open(gcode_entry) as gf:
-                        header_bytes = gf.read(65536).decode("utf-8", errors="ignore")
+                        head_raw = gf.read(65536)
+                        tail_buf = head_raw
+                        total_gc_b = len(head_raw)
+                        if (not out.slot_flow_ratio or not out.slot_pa_k) and len(head_raw) == 65536:
+                            while total_gc_b < 96 * 1024 * 1024:
+                                chunk = gf.read(65536)
+                                if not chunk:
+                                    break
+                                total_gc_b += len(chunk)
+                                tail_buf = (tail_buf + chunk)[-65536:]
+                        header_bytes = head_raw.decode("utf-8", errors="ignore")
+                        tail_text = tail_buf.decode("utf-8", errors="ignore") if tail_buf is not head_raw else header_bytes
+                    cfg_blob = header_bytes + ("\n" + tail_text if tail_text is not header_bytes else "")
+                    if not out.slot_flow_ratio:
+                        m_fr = re.search(r";\s*filament_flow_ratio\s*=\s*([^\r\n]+)", cfg_blob, re.IGNORECASE)
+                        if m_fr:
+                            for idx_f, tok in enumerate(re.split(r"[,;\s]+", m_fr.group(1).strip())):
+                                try:
+                                    fv = float(tok.strip().strip('"'))
+                                    if math.isfinite(fv) and 0.50 <= fv <= 1.50:
+                                        out.slot_flow_ratio[idx_f + 1] = round(fv, 4)
+                                except ValueError:
+                                    pass
+                    if not out.slot_pa_k:
+                        m_pa = re.search(r";\s*pressure_advance\s*=\s*([^\r\n]+)", cfg_blob, re.IGNORECASE)
+                        if m_pa:
+                            for idx_p, tok in enumerate(re.split(r"[,;\s]+", m_pa.group(1).strip())):
+                                try:
+                                    kv = float(tok.strip().strip('"'))
+                                    if math.isfinite(kv) and 0.0 <= kv <= 2.0:
+                                        out.slot_pa_k[idx_p + 1] = round(kv, 4)
+                                except ValueError:
+                                    pass
                     m_layers = re.search(r";\s*total\s+layer\s+number[:\s]+(\d+)", header_bytes, re.IGNORECASE)
                     if m_layers:
                         out.total_layers = int(m_layers.group(1))
@@ -297,6 +351,12 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                             out.purge_grams = round(min(g_purge, out.total_grams) if out.total_grams > 0 else g_purge, 2)
                 except Exception:
                     pass
+
+            for sl_obj in out.slots:
+                if sl_obj.slot_id in out.slot_flow_ratio:
+                    sl_obj.flow_ratio = out.slot_flow_ratio[sl_obj.slot_id]
+                if sl_obj.slot_id in out.slot_pa_k:
+                    sl_obj.pa_k = out.slot_pa_k[sl_obj.slot_id]
 
             # 5. Extract best thumbnail PNG
             p_idx = out.plate_index or effective_wanted_plate or 1
