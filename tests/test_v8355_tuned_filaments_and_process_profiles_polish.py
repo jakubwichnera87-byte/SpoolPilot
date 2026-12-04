@@ -26,10 +26,12 @@ def test_all_24_filaments_have_calibrated_plate_temps_and_volumetric_caps() -> N
 
     for pid, spec in FILAMENT_PRESET_SPECS.items():
         ov = spec["filament_ov"]
-        # Smooth PEI + SuperTack/Cool explicit temps present on all 24 filaments
+        # Smooth PEI + SuperTack + Cool Plate explicit temps present on all 24 filaments
         for key in (
             "hot_plate_temp",
             "hot_plate_temp_initial_layer",
+            "supertack_plate_temp",
+            "supertack_plate_temp_initial_layer",
             "cool_plate_temp",
             "cool_plate_temp_initial_layer",
         ):
@@ -38,14 +40,24 @@ def test_all_24_filaments_have_calibrated_plate_temps_and_volumetric_caps() -> N
         if "petg" not in pid and "tpu" not in pid:
             # No PLA should drop below 60°C on Textured PEI (prevents open-frame warp shock)
             assert _num(ov["textured_plate_temp"]) >= 60.0, f"{pid} textured_plate_temp too low"
-            assert ov["hot_plate_temp"] == ["60"]
-            assert ov["cool_plate_temp"] == ["45"]
+            assert ov["hot_plate_temp"] == (["65"] if "glow" in pid else ["60"])
+            if "silk" in pid:
+                assert ov["supertack_plate_temp"] == ["0"]
+                assert ov["cool_plate_temp"] == ["35"]
+            elif "pla_cf" in pid:
+                assert ov["supertack_plate_temp"] == ["50"]
+                assert ov["cool_plate_temp"] == ["45"]
+            else:
+                assert ov["supertack_plate_temp"] == ["45"]
+                assert ov["cool_plate_temp"] == ["35"]
         elif "petg" in pid:
             assert ov["hot_plate_temp"] == ["70"]
-            assert ov["cool_plate_temp"] == ["65"]
+            assert ov["supertack_plate_temp"] == ["70"]
+            assert ov["cool_plate_temp"] == ["0"]
         else:
-            assert ov["hot_plate_temp"] == ["35"]
-            assert ov["cool_plate_temp"] == ["35"]
+            assert ov["hot_plate_temp"] == ["30"]
+            assert ov["supertack_plate_temp"] == ["0"]
+            assert ov["cool_plate_temp"] == ["30"]
 
     # Calibrated volumetric speeds (real A1/A1 mini hotend ceiling)
     assert _num(FILAMENT_PRESET_SPECS["pla_basic_fast_sport"]["filament_ov"]["filament_max_volumetric_speed"]) == 24.0

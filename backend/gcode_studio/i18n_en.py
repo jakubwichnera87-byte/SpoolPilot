@@ -444,8 +444,8 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "tuned_petg_basic": {
         "name": "PETG Basic [2/4]: Daily Tuned (14 mm³/s)",
-        "short_desc": "Everyday sweet spot: 245→250°C, 14 mm³/s, slow-down 6s / 25 mm/s, overhangs 80%, Spiral Lift.",
-        "watch_out": "Great daily profile; avoid fast bridges (>90 mm/s); add +0.02 Z-Offset if layer 1 drags.",
+        "short_desc": "Renewed PETG Basic V3.0: 245→250°C, 14 mm³/s, slow-down 6s / 25 mm/s, overhangs 80%, Spiral Lift.",
+        "watch_out": "Great daily profile (renewed PETG Basic V3.0); avoid fast bridges (>90 mm/s); add +0.02 Z-Offset if layer 1 drags.",
     },
     "petg_basic_strong": {
         "name": "PETG Basic [3/4]: Heavy-Duty Strong (12 mm³/s, 258°C)",

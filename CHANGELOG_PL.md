@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.56] - 2026-12-03
+
+### Dodano i Ulepszono
+- **Porównanie z oficjalną specyfikacją Bambu Studio w aplikacjach (PC + Android) i odświeżone PETG Basic V3.0 (`backend/gcode_studio/official_bambu_specs.py`, `backend/gcode_studio/engine.py`, `backend/gcode_studio/router.py`, `frontend/gcode_studio.js`, `frontend/styles.css`, `android/assets/www/gcode_studio_mobile.js`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8356_official_bambu_comparison_ui.py`):**
+  - Pobrano pełne, oficjalne drzewa dziedziczenia prosto z `bambulab/BambuStudio` (`master @ 0fb12db`, `2026-12-03`) dla wszystkich **14 bazowych filamentów** (wszystkie 24 profile) i **29 bazowych profili procesowych** (wszystkie 120 profili dysz) wraz z oficjalnymi kartami TDS — w tym dla **odświeżonego Bambu PETG Basic V3.0** (`75 MPa XY / 56 MPa Z`, `245°C`, `13 mm³/s`, `overhang fan 50%`, `Spiral Lift`).
+  - Dodano interaktywne tabele porównawcze **`📊 vs Bambu`** bezpośrednio w aplikacjach **PC** i **Android** (online i offline, PL i EN) na każdej karcie filamentu, w rozwiniętym opisie presetu filamentu oraz na każdym ze 120 profili dysz, a także pełną **tabelę porównawczą wszystkich 24 filamentów** u góry zakładki *Filamenty*.
+  - Wyrównano `supertack_plate_temp` i `cool_plate_temp` we wszystkich 24 filamentach do oficjalnych reguł płyt Bambu Studio (`cool_plate_temp: 0` dla PETG, `supertack_plate_temp: 0` dla PLA Silk i TPU 95A).
+
 ## [8.3.55] - 2026-12-03
 
 ### Ulepszono i Skalibrowano
