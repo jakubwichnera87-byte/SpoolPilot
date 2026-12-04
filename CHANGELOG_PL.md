@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.60] - 2026-12-04
+
+### Dodano i Ulepszono
+- **Globalna wyszukiwarka funkcji na szczycie okna (PC + Android) (`frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`):**
+  - Dodano pasek wyszukiwania wszystkich funkcji aplikacji na samej górze okna na **Windows PC (`Ctrl+K`) oraz Androidzie** (40+ zindeksowanych modułów, podzakładek, narzędzi G-code Studio, kalkulatorów, ustawień i okien modalnych z obsługą odmian i polskich znaków oraz przejściem jednym kliknięciem).
+- **Dedykowana Kolejka wydruków w menu bocznym na PC + szybkie dodawanie (`frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`):**
+  - Dodano bezpośrednią pozycję **`📋 Kolejka wydruków`** w lewym pasku bocznym z licznikiem zadań (`#nav-btn-queue`), osobną podzakładkę `#studio-pane-queue` na samej górze widoku oraz pasek szybkiego ręcznego dodawania zadania do kolejki (nazwa, gramy, czas, rezerwacja szpuli, klient, Auto-Off).
+
 ## [8.3.59] - 2026-12-04
 
 ### Naprawiono

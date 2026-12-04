@@ -998,7 +998,8 @@ function renderSavedPathsBanner(bannerEl, headingHtml, paths, extraHtml = "") {
 
 window.switchTab = function switchTab(tabName) {
   state.activeTab = tabName;
-  $$(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
+  $$(".nav-tab[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName && !(tabName === "studio" && state._studioSub === "queue")));
+  $("#nav-btn-queue")?.classList.toggle("active", tabName === "studio" && state._studioSub === "queue");
   $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
   if (tabName === "spools" && state._spoolsSub === "drying" && typeof loadPcGlobalDryingHistory === "function") loadPcGlobalDryingHistory();
   if (tabName === "prints") loadPrints();
@@ -2328,6 +2329,9 @@ function renderDashboard(data) {
 
   $("#nav-spools-count").textContent = data.spools.length;
   $("#nav-prints-count").textContent = data.stats.total_prints;
+  const qCntInit = Number(data.queue_count ?? data.stats?.queue_count ?? 0) || 0;
+  if ($("#nav-queue-count")) $("#nav-queue-count").textContent = String(qCntInit);
+  if ($("#studio-queue-sub-cnt")) $("#studio-queue-sub-cnt").textContent = String(qCntInit);
   if (data.lan_base_url) {
     $("#apk-lan-url").textContent = data.lan_base_url;
     if ($("#apk-qr-img") && !$("#apk-qr-img").dataset.loaded) {
@@ -4534,7 +4538,7 @@ window.setPcModelsSub = (sub) => {
 };
 
 window.setPcStudioSub = (sub) => {
-  const allowed = ["library", "slicers", "gcode", "cheatsheets", "sdcard"];
+  const allowed = ["library", "queue", "slicers", "gcode", "cheatsheets", "sdcard"];
   const target = allowed.includes(sub) ? sub : "library";
   state._studioSub = target;
   document.querySelectorAll("#studio-subtabs [data-studio-sub]").forEach((b) => {
@@ -4543,8 +4547,54 @@ window.setPcStudioSub = (sub) => {
   allowed.forEach((key) => {
     document.getElementById(`studio-pane-${key}`)?.classList.toggle("hidden", key !== target);
   });
+  if (state.activeTab === "studio") {
+    document.querySelector('.nav-tab[data-tab="studio"]')?.classList.toggle("active", target !== "queue");
+    document.getElementById("nav-btn-queue")?.classList.toggle("active", target === "queue");
+  }
   if (target === "gcode" && typeof window.initGcodeStudioTab === "function") {
     window.initGcodeStudioTab();
+  }
+};
+
+window.jumpToPcQueue = () => {
+  state._studioSub = "queue";
+  window.switchTab("studio");
+  window.setPcStudioSub("queue");
+};
+
+window.submitPcQuickQueueJob = async () => {
+  const pl = isPlLang();
+  const title = ($("#inp-pc-q-title")?.value || "").trim();
+  if (!title) return;
+  const grams = Math.max(0, parseFloat($("#inp-pc-q-grams")?.value || "0") || 0);
+  const mins = Math.max(0, parseFloat($("#inp-pc-q-mins")?.value || "0") || 0);
+  const spoolRaw = $("#sel-pc-q-spool")?.value || "";
+  const clientName = ($("#inp-pc-q-client")?.value || "").trim();
+  const nightOff = Boolean($("#chk-pc-q-night")?.checked);
+  try {
+    const qPayload = {
+      title,
+      platform: "manual",
+      estimated_grams: grams,
+      estimated_seconds: Math.round(mins * 60),
+      client_name: clientName,
+      night_auto_off: nightOff,
+    };
+    if (spoolRaw) qPayload.spool_id = Number(spoolRaw);
+    await api("/api/queue", {
+      method: "POST",
+      body: JSON.stringify(qPayload),
+    });
+    if ($("#inp-pc-q-title")) $("#inp-pc-q-title").value = "";
+    if ($("#inp-pc-q-grams")) $("#inp-pc-q-grams").value = "";
+    if ($("#inp-pc-q-mins")) $("#inp-pc-q-mins").value = "";
+    if ($("#inp-pc-q-client")) $("#inp-pc-q-client").value = "";
+    if ($("#chk-pc-q-night")) $("#chk-pc-q-night").checked = false;
+    toast(pl ? "📋 Dodano zadanie do Kolejki wydruków!" : "📋 Added job to Print Queue!");
+    await loadBambuStudioTab();
+    loadDashboard();
+  } catch (err) {
+    toast(err.message || String(err), "error");
   }
 };
 
@@ -8748,6 +8798,22 @@ async function loadBambuStudioTab() {
       ? res.recent_projects.map(renderProjectCard).join("")
       : `<p class="muted-line">${pl ? "Brak ostatnich plików .3mf." : "No recent .3mf projects found."}</p>`;
 
+    const activeQueuedCount = (qRes.items || []).filter((q) => q.status !== "done").length;
+    if ($("#nav-queue-count")) $("#nav-queue-count").textContent = String(activeQueuedCount);
+    if ($("#studio-queue-sub-cnt")) $("#studio-queue-sub-cnt").textContent = String(activeQueuedCount);
+    const qSpoolSel = $("#sel-pc-q-spool");
+    if (qSpoolSel) {
+      const prevSel = qSpoolSel.value;
+      const spOpts = [
+        `<option value="">${pl ? "— Auto / Szpula (opcj.) —" : "— Auto / Spool (opt.) —"}</option>`,
+        ...(state.dashboard?.spools || []).map((s) => {
+          const lbl = formatSpoolFilamentLabelPc(s) || `${s.material || "PLA"} ${s.color_name || ""}`.trim();
+          return `<option value="${Number(s.id)}" ${String(s.id) === String(prevSel) ? "selected" : ""}>#${Number(s.id)} ${esc(lbl)} (${Math.round(s.free_after_queue_g ?? s.remaining_g ?? 0)}g)</option>`;
+        }),
+      ];
+      qSpoolSel.innerHTML = spOpts.join("");
+    }
+
     $("#print-queue-list").innerHTML = qRes.items.length
       ? qRes.items
           .map(
@@ -11377,13 +11443,202 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pid) window.activatePrinterById(pid);
   });
 
-  $$(".nav-tab").forEach((btn) => btn.addEventListener("click", () => window.switchTab(btn.dataset.tab)));
+  $$(".nav-tab[data-tab]").forEach((btn) => btn.addEventListener("click", () => {
+    if (btn.dataset.tab === "studio" && state._studioSub === "queue") {
+      state._studioSub = "library";
+      window.setPcStudioSub("library");
+    }
+    window.switchTab(btn.dataset.tab);
+  }));
   $$("[data-goto-tab]").forEach((btn) => btn.addEventListener("click", () => window.switchTab(btn.dataset.gotoTab)));
   $$("[data-close-modal]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.closeModal)));
 
-  // Global keyboard shortcuts: Escape closes topmost open modal; Ctrl+K / Cmd+K jumps to 6-Engine 3D Search
+  // --- Global Omnibox Feature Search Bar (PC Topbar + Ctrl+K) ---
+  const _normSearchStr = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/ł/g, "l");
+
+  const _pulseTargetCard = (sel) => {
+    setTimeout(() => {
+      const el = typeof sel === "string" ? document.querySelector(sel) : sel;
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.classList.add("feature-jump-highlight");
+      setTimeout(() => el.classList.remove("feature-jump-highlight"), 1600);
+    }, 120);
+  };
+
+  const _openGcodeStudioView = (subView) => {
+    window.switchTab("studio");
+    window.setPcStudioSub("gcode");
+    setTimeout(() => {
+      if (typeof window.gsSetSubView === "function") window.gsSetSubView(subView);
+    }, 160);
+  };
+
+  const PC_FEATURE_DIRECTORY = [
+    { id: "print_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja gramów", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "queue kolejka wydrukow planowanie zadania rezerwacja auto-off", run: () => { window.jumpToPcQueue(); _pulseTargetCard("#card-print-queue"); } },
+    { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online", run: () => window.switchTab("dashboard") },
+    { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ams-slots-grid"); } },
+    { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka", run: () => { window.switchTab("dashboard"); _pulseTargetCard(".camera-panel"); } },
+    { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
+    { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs kolor waga", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
+    { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament", run: () => window.openEditSpoolModal(null) },
+    { id: "shopping_list", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów i braki", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup brakujace to-stock", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("shopping"); } },
+    { id: "drying_hist", ico: "🔥", en: "Filament Dryer & Drying History", pl: "Suszarka i historia suszenia filamentów", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia temperatura", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("drying"); } },
+    { id: "qr_labels_sheet", ico: "🏷️", en: "Printable QR & NFC Spool Labels Sheet", pl: "Arkusz etykiet QR i NFC na szpule do druku", catEn: "Spools", catPl: "Szpule", kw: "qr nfc labels etykiety naklejki druk kod", run: () => window.open("/spools/labels", "_blank") },
+    { id: "spoolman_imp", ico: "📥", en: "Import Spools from Spoolman", pl: "Import szpul z bazy Spoolman", catEn: "Spools", catPl: "Szpule", kw: "spoolman import migracja szpule", run: () => { window.switchTab("spools"); document.getElementById("modal-spoolman-import")?.classList.remove("hidden"); } },
+    { id: "prints_history", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki archiwum zuzycie korekta", run: () => window.switchTab("prints") },
+    { id: "model_library", ico: "📦", en: "Local 3D Model Library (.3mf / .stl / .zip)", pl: "Biblioteka modeli 3D (.3mf / .stl / .zip)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "library biblioteka modeli vault pliki 3mf stl step pobrane", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); } },
+    { id: "plate_filler", ico: "🧩", en: "Multi-Model Plate Builder & Filler (<15g)", pl: "Łączenie modeli na stole i Dopełniacz (<15g)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "plate filler dopelniacz koszyk lacz modele resztki", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); document.getElementById("btn-open-plate-filler-top")?.click(); } },
+    { id: "slicer_sync", ico: "🎨", en: "Slicer Bridge & Export Spools (Bambu / Orca / Prusa)", pl: "Synchronizacja szpul ze Slicerem (Bambu / Orca / Prusa)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "slicer bambu studio orcaslicer prusaslicer creality eksport synchronizacja", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); } },
+    { id: "preflight_3mf", ico: "🧪", en: ".3mf Pre-Flight Spool & Dryness Check", pl: "Analizator .3mf Pre-Flight przed drukiem", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "preflight analizator 3mf sprawdz przed drukiem wycena", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); _pulseTargetCard("#studio-pane-slicers"); } },
+    { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 86 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport", run: () => _openGcodeStudioView("presets") },
+    { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles (vs Bambu)", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty (vs Bambu)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
+    { id: "gs_wizard", ico: "🧙", en: "G-code Studio: Custom Printer Profile Wizard", pl: "G-code Studio: Kreator własnego profilu drukarki", catEn: "G-code Studio", catPl: "G-code Studio", kw: "wizard kreator profilu drukarki start end gcode staly", run: () => _openGcodeStudioView("wizard") },
+    { id: "gs_manager_dups", ico: "🧹", en: "Bambu Profile Manager & Duplicate Cleaner", pl: "Menedżer profili Bambu Studio i Usuwanie duplikatów", catEn: "G-code Studio", catPl: "G-code Studio", kw: "duplikaty duplicates menedzer profili czyszczenie usun kopia zip", run: () => _openGcodeStudioView("manager") },
+    { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario rentgen xray", run: () => _openGcodeStudioView("tools") },
+    { id: "cheatsheets", ico: "📘", en: "Bambu Studio / OrcaSlicer Cheat Sheets & Print Doctor", pl: "Ściągawki Bambu Studio / OrcaSlicer i Print Doctor", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "cheatsheets sciagawki poradniki print doctor bledy nitkowanie kalkulatory", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); } },
+    { id: "sdcard_ftps", ico: "💾", en: "Printer SD Card & Timelapse Videos (FTPS)", pl: "Karta microSD drukarki i nagrania Timelapse (FTPS)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "sd card karta pamieci timelapse filmy nagrania ftps", run: () => { window.switchTab("studio"); window.setPcStudioSub("sdcard"); } },
+    { id: "models_search", ico: "🌐", en: "6-Engine 3D Model Mega-Search & URL Import", pl: "Mega-Wyszukiwarka Modeli 3D (MakerWorld / Printables)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "search wyszukiwarka modeli makerworld printables thangs thingiverse import url", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); setTimeout(() => $("#inp-model-query")?.focus(), 120); } },
+    { id: "models_picks", ico: "🎯", en: "Personalized 3D Print Picks For You (200+)", pl: "Spersonalizowane propozycje wydruków Dla Ciebie (200+)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "picks propozycje dla ciebie rekomendacje co wydrukowac", run: () => { window.switchTab("models"); window.setPcModelsSub("picks"); } },
+    { id: "models_radar", ico: "🔥", en: "3D Trends Radar & 260 Curated Blueprints", pl: "Radar Trendów 3D i 260 Blueprintów", catEn: "Explore 3D", catPl: "Modele 3D", kw: "trends radar trendy kategorie konkursy blueprints pomysly", run: () => { window.switchTab("models"); window.setPcModelsSub("radar"); } },
+    { id: "rpg_gamification", ico: "🏆", en: "3D Printing RPG, Quests, Skill Trees & Badges", pl: "Grywalizacja RPG, Poziomy XP, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp level poziom wyzwania quests odznaki drzewka", run: () => window.switchTab("rpg") },
+    { id: "client_orders", ico: "💼", en: "Client Orders & Printer ROI Payoff Tracker", pl: "Zlecenia klientów i zwrot kosztu drukarki (ROI %)", catEn: "Business", catPl: "Finanse", kw: "orders zlecenia klienci zarobek roi zwrot drukarki faktura", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("orders"); } },
+    { id: "quote_modal", ico: "💰", en: "3D Print Pricing & Quote Calculator", pl: "Wycena wydruku 3D — Kalkulator kosztów i marży", catEn: "Business", catPl: "Finanse", kw: "quote pricing wycena wyceny kalkulator koszt marza prad cena", run: () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600) },
+    { id: "printer_maint", ico: "🛠️", en: "Printer Maintenance & Service Schedule", pl: "Konserwacja i serwis drukarki (smarowanie, paski, dysza)", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad motogodziny", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("service"); } },
+    { id: "analytics_costs", ico: "📊", en: "Advanced Analytics, Costs & Spool Forecast", pl: "Zaawansowane statystyki, koszty i prognoza zużycia", catEn: "Analytics", catPl: "Statystyki", kw: "analytics statystyki wykresy koszty zuzycie kolory rytm prognoza", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("analytics"); } },
+    { id: "pair_phone", ico: "📱", en: "Pair Android Phone via QR Code", pl: "Sparuj telefon Android przez kod QR", catEn: "Mobile", catPl: "Telefon", kw: "pair phone telefon android apk qr parowanie", run: () => window.openPairPhoneModal() },
+    { id: "mini_hud", ico: "🪟", en: "Floating Always-on-Top Mini-HUD Widget", pl: "Pływające okienko Mini-HUD (zawsze na wierzchu)", catEn: "Tools", catPl: "Narzędzia", kw: "mini hud widget okienko plywajace zawsze na wierzchu", run: () => document.getElementById("btn-open-minihud")?.click() },
+    { id: "notifs_center", ico: "🔔", en: "Notification Center & Alerts", pl: "Centrum powiadomień i alerty", catEn: "Tools", catPl: "Narzędzia", kw: "notifications powiadomienia dzwonek alerty", run: () => document.getElementById("btn-open-notifs")?.click() },
+    { id: "set_printers", ico: "🖨️", en: "Printer Fleet & Connection Settings (IP / Access Code)", pl: "Ustawienia floty drukarek i połączenia (IP / Access Code)", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip serial access code klipper moonraker prusa octoprint", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); } },
+    { id: "set_cloud", ico: "☁️", en: "Bambu Cloud Login & History Sync", pl: "Logowanie i synchronizacja Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "bambu cloud chmura logowanie token konto synchronizacja", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); _pulseTargetCard("#card-bambu-cloud"); } },
+    { id: "set_smart_plug", ico: "🔌", en: "Wi-Fi Smart Plug & Night Auto-Off (<35°C)", pl: "Smart-Gniazdko Wi-Fi (Shelly / Tasmota / Auto-Off)", catEn: "Settings", catPl: "Ustawienia", kw: "smart plug gniazdko shelly tasmota wylacz po ostygnieciu waty", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-smart-plug"); } },
+    { id: "set_ai_cfg", ico: "🤖", en: "AI Camera Guard Settings & Gemini Key", pl: "Konfiguracja Strażnika AI Kamery i klucza Gemini", catEn: "Settings", catPl: "Ustawienia", kw: "gemini api key klucz kamera ai ustawienia", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-ai-guard"); } },
+    { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
+    { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
+  ];
+
+  let _pcSearchActiveIdx = 0;
+  let _pcSearchMatches = [];
+
+  const closePcGlobalSearch = () => {
+    $("#pc-global-search-results")?.classList.add("hidden");
+  };
+
+  window.executePcFeatureJump = (id) => {
+    const item = PC_FEATURE_DIRECTORY.find((x) => x.id === id);
+    const inp = $("#pc-global-feature-search");
+    if (inp) {
+      inp.value = "";
+      inp.blur();
+    }
+    closePcGlobalSearch();
+    if (item && typeof item.run === "function") item.run();
+  };
+
+  const renderPcGlobalSearchDropdown = () => {
+    const inp = $("#pc-global-feature-search");
+    const drop = $("#pc-global-search-results");
+    if (!inp || !drop) return;
+    const pl = isPlLang();
+    const q = _normSearchStr(inp.value.trim());
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const scored = [];
+    PC_FEATURE_DIRECTORY.forEach((it, orderIdx) => {
+      if (!tokens.length) {
+        scored.push({ it, score: 1000 - orderIdx });
+        return;
+      }
+      const titleNorm = _normSearchStr(`${it.pl} ${it.en}`);
+      const hay = _normSearchStr(`${it.en} ${it.pl} ${it.catEn} ${it.catPl} ${it.kw}`);
+      const matchesToken = (text, tk) => text.includes(tk) || (tk.length >= 5 && text.includes(tk.slice(0, -1)));
+      if (!tokens.every((tk) => matchesToken(hay, tk))) return;
+      let score = 0;
+      tokens.forEach((tk) => {
+        const stem = tk.length >= 5 ? tk.slice(0, -1) : tk;
+        if (titleNorm.startsWith(tk) || titleNorm.includes(" " + tk)) score += 140;
+        else if (titleNorm.startsWith(stem) || titleNorm.includes(" " + stem)) score += 110;
+        else if (titleNorm.includes(tk) || titleNorm.includes(stem)) score += 70;
+        else score += 15;
+      });
+      scored.push({ it, score: score - orderIdx * 0.01 });
+    });
+    scored.sort((a, b) => b.score - a.score);
+    _pcSearchMatches = scored.slice(0, 14).map((x) => x.it);
+    if (_pcSearchActiveIdx >= _pcSearchMatches.length) _pcSearchActiveIdx = 0;
+
+    if (!_pcSearchMatches.length) {
+      drop.innerHTML = `<div class="global-search-empty">${pl ? "Brak pasującej funkcji — spróbuj innego hasła." : "No matching feature found — try another keyword."}</div>`;
+    } else {
+      drop.innerHTML = _pcSearchMatches
+        .map(
+          (it, idx) => `<button type="button" role="option" class="global-search-item ${idx === _pcSearchActiveIdx ? "is-active" : ""}" onmousedown="event.preventDefault(); executePcFeatureJump('${it.id}')" onclick="executePcFeatureJump('${it.id}')">
+            <span class="global-search-item-main">
+              <span class="global-search-item-ico">${it.ico}</span>
+              <span class="global-search-item-lbl">${esc(pl ? it.pl : it.en)}</span>
+            </span>
+            <span class="global-search-item-cat">${esc(pl ? it.catPl : it.catEn)}</span>
+          </button>`
+        )
+        .join("");
+    }
+    drop.classList.remove("hidden");
+  };
+
+  const gInp = $("#pc-global-feature-search");
+  if (gInp) {
+    gInp.addEventListener("focus", () => {
+      _pcSearchActiveIdx = 0;
+      renderPcGlobalSearchDropdown();
+    });
+    gInp.addEventListener("input", () => {
+      _pcSearchActiveIdx = 0;
+      renderPcGlobalSearchDropdown();
+    });
+    gInp.addEventListener("keydown", (ev) => {
+      const drop = $("#pc-global-search-results");
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (drop?.classList.contains("hidden")) renderPcGlobalSearchDropdown();
+        else if (_pcSearchMatches.length) {
+          _pcSearchActiveIdx = (_pcSearchActiveIdx + 1) % _pcSearchMatches.length;
+          renderPcGlobalSearchDropdown();
+        }
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (_pcSearchMatches.length) {
+          _pcSearchActiveIdx = (_pcSearchActiveIdx - 1 + _pcSearchMatches.length) % _pcSearchMatches.length;
+          renderPcGlobalSearchDropdown();
+        }
+      } else if (ev.key === "Enter") {
+        if (_pcSearchMatches.length) {
+          ev.preventDefault();
+          window.executePcFeatureJump(_pcSearchMatches[_pcSearchActiveIdx]?.id || _pcSearchMatches[0].id);
+        }
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        closePcGlobalSearch();
+        gInp.blur();
+      }
+    });
+    gInp.addEventListener("blur", () => setTimeout(closePcGlobalSearch, 150));
+  }
+  document.addEventListener("mousedown", (ev) => {
+    const wrap = $("#pc-global-search-wrap");
+    if (wrap && !wrap.contains(ev.target)) closePcGlobalSearch();
+  });
+
+  // Global keyboard shortcuts: Escape closes search/modal; Ctrl+K / Cmd+K opens Global Feature Search Omnibox
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
+      if (!$("#pc-global-search-results")?.classList.contains("hidden")) {
+        closePcGlobalSearch();
+        return;
+      }
       const openModals = $$(".modal-backdrop:not(.hidden)");
       if (openModals.length) {
         const topModal = openModals[openModals.length - 1];
@@ -11399,7 +11654,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const activeTab = $(".nav-tab.active")?.dataset?.tab || "";
         if (activeTab === "models" && typeof window.setPcModelsSub === "function") window.setPcModelsSub("search");
         if (activeTab === "spools" && typeof window.setPcSpoolsSub === "function") window.setPcSpoolsSub("inventory");
-        const target = { spools: "#spools-search", prints: "#prints-search", models: "#inp-model-query" }[activeTab];
+        const target = { spools: "#spools-search", prints: "#prints-search", models: "#inp-model-query" }[activeTab] || "#pc-global-feature-search";
         const inp = target ? $(target) : null;
         if (inp) {
           ev.preventDefault();
@@ -11411,12 +11666,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
-      window.switchTab("models");
-      if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("search");
-      const searchInp = $("#inp-model-query");
-      if (searchInp) {
-        searchInp.focus();
-        searchInp.select();
+      const omni = $("#pc-global-feature-search");
+      if (omni) {
+        omni.focus();
+        omni.select();
+        renderPcGlobalSearchDropdown();
       }
     }
   });
@@ -13001,7 +13255,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.59";
+    const curVer = info?.current_version || "8.3.60";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

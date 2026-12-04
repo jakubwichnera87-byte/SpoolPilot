@@ -263,6 +263,83 @@
     .card.mob-live-online { border-color: rgba(34, 197, 94, 0.42); }
     .card.mob-live-offline { border-color: rgba(239, 68, 68, 0.45); background: linear-gradient(145deg, rgba(32, 20, 24, 0.94), rgba(15, 18, 24, 0.96)); }
     .card.mob-live-offline .kpi { opacity: 0.65; }
+    .mob-gsearch-bar {
+      position: sticky;
+      top: 48px;
+      z-index: 88;
+      background: #0b0f15;
+      padding: 6px 10px 7px;
+      border-bottom: 1px solid rgba(148,163,184,0.14);
+      display: flex;
+      align-items: center;
+    }
+    .mob-gsearch-ico {
+      position: absolute;
+      left: 20px;
+      font-size: 0.8rem;
+      opacity: 0.72;
+      pointer-events: none;
+    }
+    .mob-gsearch-inp {
+      width: 100%;
+      background: #131a24;
+      border: 1px solid rgba(148,163,184,0.22);
+      color: #f1f5f9;
+      border-radius: 999px;
+      padding: 7px 32px 7px 32px;
+      font-size: 0.79rem;
+    }
+    .mob-gsearch-clr {
+      position: absolute;
+      right: 18px;
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      font-size: 0.85rem;
+      padding: 4px 6px;
+      cursor: pointer;
+    }
+    .mob-gsearch-drop {
+      position: absolute;
+      top: calc(100% + 2px);
+      left: 10px;
+      right: 10px;
+      max-height: 62vh;
+      overflow-y: auto;
+      background: #0f151e;
+      border: 1px solid rgba(56,189,248,0.35);
+      border-radius: 12px;
+      box-shadow: 0 16px 38px rgba(0,0,0,0.72);
+      padding: 5px;
+      z-index: 950;
+    }
+    .mob-gsearch-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: #f1f5f9;
+      text-align: left;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .mob-gsearch-item:active, .mob-gsearch-item:hover {
+      background: rgba(56,189,248,0.16);
+    }
+    .mob-gsearch-cat {
+      font-size: 0.66rem;
+      color: #94a3b8;
+      background: rgba(255,255,255,0.06);
+      border-radius: 999px;
+      padding: 2px 7px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body>
@@ -281,6 +358,22 @@
       <button class="btn btn-sm" onclick="openSettingsModal()" title="Settings &amp; Backups">⚙️</button>
       <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)" title="Sync">🔄</button>
     </div>
+  </div>
+  <!-- GLOBAL 1-TAP FEATURE SEARCH BAR AT TOP OF WINDOW -->
+  <div class="mob-gsearch-bar" id="mob-global-search-wrap">
+    <span class="mob-gsearch-ico" aria-hidden="true">🔍</span>
+    <input
+      type="search"
+      id="mob-global-feature-search"
+      class="mob-gsearch-inp"
+      autocomplete="off"
+      spellcheck="false"
+      placeholder="Search any feature, tool, or setting…"
+      onfocus="renderMobGlobalSearch()"
+      oninput="renderMobGlobalSearch()"
+    />
+    <button type="button" id="mob-global-search-clear" class="mob-gsearch-clr hidden" onclick="clearMobGlobalSearch()" aria-label="Clear">✕</button>
+    <div id="mob-global-search-results" class="mob-gsearch-drop hidden" role="listbox"></div>
   </div>
   <!-- v8.2.0 IN-APP APK AUTO-UPDATER BANNER -->
   <div id="mob-update-banner" class="mob-upd-banner hidden">
@@ -1928,7 +2021,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.59",
+      getAppVersion: () => "8.3.60",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3161,6 +3254,9 @@
       document.querySelectorAll("[data-i18n-label]").forEach(el => {
         el.label = tM(el.getAttribute("data-i18n-label"));
       });
+      if (typeof window.syncMobGlobalSearchPlaceholder === "function") {
+        window.syncMobGlobalSearchPlaceholder();
+      }
       if (live.stageCode !== -1) {
         const tr = translateStageCode(live.stageCode);
         if (tr) live.stage = tr;
@@ -17053,7 +17149,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.59";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.60";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -17637,7 +17733,141 @@
 
     ensurePrintersList();
     document.getElementById("q-kg").value = Number(store.settings?.default_cost_per_kg || 65);
+
+    // --- Global 1-Tap Feature Search Bar (Android Top Window Omnibox) ---
+    const _mobNormStr = (s) =>
+      String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
+
+    const _closeAllMobOverlaysForJump = () => {
+      try { closeMoreDrawer(); } catch (_) {}
+      document.querySelectorAll(".modal-bg:not(.hidden)").forEach((m) => m.classList.add("hidden"));
+    };
+
+    const MOB_FEATURE_DIRECTORY = [
+      { id: "m_live", ico: "📡", en: "Live Printer Dashboard & Status", pl: "Pulpit i status drukarki na żywo", catEn: "Live", catPl: "Start", kw: "dashboard pulpit live status temperatura postep online", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); } },
+      { id: "m_ams", ico: "🎛️", en: "AMS Slots & External Spool", pl: "Sloty AMS i Szpula zewnętrzna", catEn: "Live", catPl: "Start", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); setTimeout(() => document.getElementById("ams-slots-card")?.scrollIntoView({ behavior: "smooth" }), 80); } },
+      { id: "m_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja szpul", catEn: "Queue", catPl: "Kolejka", kw: "queue kolejka wydrukow zadania planowanie auto-off", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); } },
+      { id: "m_spools", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu kolor waga", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); } },
+      { id: "m_spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula", run: () => { _closeAllMobOverlaysForJump(); openSpoolEditorModal(null); } },
+      { id: "m_ai_label", ico: "📷", en: "AI Spool Box / Label Scanner", pl: "Skaner etykiet szpul AI z aparatu", catEn: "AI", catPl: "AI", kw: "ai scan label skaner etykiet pudelko aparat zdjecie", run: () => { _closeAllMobOverlaysForJump(); openMobileLabelScanner(); } },
+      { id: "m_shop", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("shop"); } },
+      { id: "m_dry", ico: "🔥", en: "Filament Dryer Timer & Drying History", pl: "Suszarka i historia suszenia szpul", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("dry"); } },
+      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets (.3mf / .gcode)", pl: "G-code Studio: 86 Presetów (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
+      { id: "m_gs_nozzles", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty", catEn: "G-code", catPl: "G-code", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("nozzles"); } },
+      { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario nokia glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
+      { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard", pl: "G-code Studio: Kreator profilu drukarki", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
+      { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
+      { id: "m_lib", ico: "🧊", en: "PC 3D Model Library (.3mf / .stl)", pl: "Biblioteka modeli 3D z PC (.3mf / .stl)", catEn: "Library", catPl: "Biblioteka", kw: "library biblioteka modeli pliki 3mf stl", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("lib"); } },
+      { id: "m_sd", ico: "💾", en: "Printer microSD Card & Timelapse", pl: "Karta microSD drukarki i Timelapse", catEn: "Library", catPl: "Biblioteka", kw: "sd card karta pamieci timelapse filmy nagrania", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("sd"); } },
+      { id: "m_hist", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
+      { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
+      { id: "m_stats", ico: "📊", en: "Printing Statistics & Material Breakdown", pl: "Statystyki druku, kolory i koszty", catEn: "Stats", catPl: "Statystyki", kw: "stats statystyki wykresy koszty kolory materialy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("stats"); } },
+      { id: "m_quote", ico: "💰", en: "Print Quote Calculator, Orders & ROI", pl: "Wycena wydruku, Zlecenia i ROI drukarki", catEn: "Business", catPl: "Wycena", kw: "quote wycena wyceny kalkulator zlecenia klienci roi zarobek", run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); } },
+      { id: "m_picks", ico: "🎯", en: "3D Print Picks For You (250+)", pl: "Propozycje wydruków Dla Ciebie (250+)", catEn: "3D Picks", catPl: "Modele 3D", kw: "foryou propozycje dla ciebie rekomendacje", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("foryou"); } },
+      { id: "m_search3d", ico: "🌐", en: "Search 3D Models (MakerWorld / Printables)", pl: "Wyszukiwarka modeli 3D (MakerWorld / Printables)", catEn: "3D Picks", catPl: "Modele 3D", kw: "search wyszukaj modele makerworld printables zakladki", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); } },
+      { id: "m_ideas", ico: "💡", en: "260 Curated 3D Blueprints & Trends", pl: "260 Pomysłów / Blueprintów i Trendy 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "ideas blueprints pomysly trendy kategorie", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ideas"); } },
+      { id: "m_rpg", ico: "🏆", en: "3D Printing RPG, Quests & Badges", pl: "Grywalizacja RPG, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp wyzwania quests odznaki poziomy", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ch"); } },
+      { id: "m_cam_ai", ico: "🛡️", en: "Live Camera, AI Spaghetti Guard & Smart Plug", pl: "Kamera na żywo, Strażnik AI i Smart-Gniazdko", catEn: "AI / Cam", catPl: "AI / Kam", kw: "camera kamera ai spaghetti guard smart plug gniazdko", run: () => { _closeAllMobOverlaysForJump(); mobTab("ai"); } },
+      { id: "m_guides", ico: "📘", en: "Bambu Studio / OrcaSlicer Guides (52 Categories)", pl: "Ściągawki Bambu Studio / OrcaSlicer (52 kat.)", catEn: "Guides", catPl: "Poradniki", kw: "guides sciagawki poradniki ustawienia tpu petg pla", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); } },
+      { id: "m_doctor", ico: "🩺", en: "Print Doctor & Filament Calculators", pl: "Print Doctor (Diagnostyka) i Kalkulatory", catEn: "Guides", catPl: "Poradniki", kw: "print doctor diagnostyka bledy nitkowanie kalkulatory", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); setTimeout(() => { if (document.getElementById("mob-cs-diag")?.classList.contains("hidden")) toggleMobPrintDoctor(); }, 80); } },
+      { id: "m_qr_pair", ico: "📷", en: "Scan QR Code (Pair PC or Open Spool)", pl: "Skanuj kod QR (Parowanie z PC lub Szpula)", catEn: "QR / NFC", catPl: "QR / NFC", kw: "qr nfc paruj pc skaner kod", run: () => { _closeAllMobOverlaysForJump(); openQrScannerModal(); } },
+      { id: "m_conn_mode", ico: "🛜", en: "Connection Mode (Wi-Fi LAN / Tailscale / Cloud)", pl: "Tryb połączenia (Wi-Fi LAN / Tailscale / Chmura)", catEn: "Network", catPl: "Sieć", kw: "wifi lan tailscale vpn lte chmura tryb polaczenia", run: () => { _closeAllMobOverlaysForJump(); openConnModeModal(); } },
+      { id: "m_cloud_sync", ico: "☁️", en: "Sync Bambu Cloud & PC Now", pl: "Synchronizuj teraz Bambu Cloud i PC", catEn: "Sync", catPl: "Sync", kw: "sync synchronizuj bambu cloud chmura pc", run: () => { _closeAllMobOverlaysForJump(); syncBambuCloudNow(false, true); } },
+      { id: "m_set_fleet", ico: "🖨️", en: "Settings: Printer Fleet, PC Server & Bambu Cloud", pl: "Ustawienia: Drukarki, Serwer PC i Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip access code serwer pc chmura", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("fleet"); } },
+      { id: "m_set_alerts", ico: "🔔", en: "Settings: Lock-Screen Bar, Cooldown & Alerts", pl: "Ustawienia: Pasek blokady, chłodzenie stołu i alerty", catEn: "Settings", catPl: "Ustawienia", kw: "alerts powiadomienia pasek ekranu blokady chlodzenie stolu", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("alerts"); } },
+      { id: "m_set_backup", ico: "💾", en: "Settings: Backups, Restore & App Updates", pl: "Ustawienia: Kopie zapasowe i aktualizacje APK", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc aktualizacja apk", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); } },
+    ];
+
+    window.syncMobGlobalSearchPlaceholder = function () {
+      const inp = document.getElementById("mob-global-feature-search");
+      if (!inp) return;
+      const lg = getMobLang();
+      const phMap = {
+        pl: "Szukaj funkcji aplikacji (np. Kolejka, Suszarka, G-code, QR)…",
+        en: "Search any feature, tool, or setting…",
+        de: "Funktion, Werkzeug oder Einstellung suchen…",
+        es: "Buscar cualquier función o herramienta…",
+        fr: "Rechercher une fonction ou un outil…",
+        cs: "Hledat libovolnou funkci nebo nástroj…",
+      };
+      inp.placeholder = phMap[lg] || phMap.en;
+    };
+
+    window.clearMobGlobalSearch = function () {
+      const inp = document.getElementById("mob-global-feature-search");
+      if (inp) inp.value = "";
+      document.getElementById("mob-global-search-clear")?.classList.add("hidden");
+      document.getElementById("mob-global-search-results")?.classList.add("hidden");
+    };
+
+    window.executeMobFeatureJump = function (id) {
+      const item = MOB_FEATURE_DIRECTORY.find((x) => x.id === id);
+      window.clearMobGlobalSearch();
+      const inp = document.getElementById("mob-global-feature-search");
+      if (inp) inp.blur();
+      if (item && typeof item.run === "function") item.run();
+    };
+
+    window.renderMobGlobalSearch = function () {
+      const inp = document.getElementById("mob-global-feature-search");
+      const drop = document.getElementById("mob-global-search-results");
+      const clr = document.getElementById("mob-global-search-clear");
+      if (!inp || !drop) return;
+      const pl = isMobPl();
+      const raw = inp.value || "";
+      clr?.classList.toggle("hidden", !raw.length);
+      const q = _mobNormStr(raw.trim());
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const scored = [];
+      MOB_FEATURE_DIRECTORY.forEach((it, orderIdx) => {
+        if (!tokens.length) {
+          scored.push({ it, score: 1000 - orderIdx });
+          return;
+        }
+        const titleNorm = _mobNormStr(`${it.pl} ${it.en}`);
+        const hay = _mobNormStr(`${it.en} ${it.pl} ${it.catEn} ${it.catPl} ${it.kw}`);
+        const matchesToken = (text, tk) => text.includes(tk) || (tk.length >= 5 && text.includes(tk.slice(0, -1)));
+        if (!tokens.every((tk) => matchesToken(hay, tk))) return;
+        let score = 0;
+        tokens.forEach((tk) => {
+          const stem = tk.length >= 5 ? tk.slice(0, -1) : tk;
+          if (titleNorm.startsWith(tk) || titleNorm.includes(" " + tk)) score += 140;
+          else if (titleNorm.startsWith(stem) || titleNorm.includes(" " + stem)) score += 110;
+          else if (titleNorm.includes(tk) || titleNorm.includes(stem)) score += 70;
+          else score += 15;
+        });
+        scored.push({ it, score: score - orderIdx * 0.01 });
+      });
+      scored.sort((a, b) => b.score - a.score);
+      const matches = scored.slice(0, 12).map((x) => x.it);
+
+      if (!matches.length) {
+        drop.innerHTML = `<div class="muted" style="padding:12px;text-align:center">${pl ? "Brak pasującej funkcji." : "No matching feature found."}</div>`;
+      } else {
+        drop.innerHTML = matches
+          .map(
+            (it) => `<button type="button" class="mob-gsearch-item" onmousedown="event.preventDefault(); executeMobFeatureJump('${it.id}')" onclick="executeMobFeatureJump('${it.id}')">
+              <span style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                <span style="font-size:0.98rem;flex-shrink:0">${it.ico}</span>
+                <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escM(pl ? it.pl : it.en)}</span>
+              </span>
+              <span class="mob-gsearch-cat">${escM(pl ? it.catPl : it.catEn)}</span>
+            </button>`
+          )
+          .join("");
+      }
+      drop.classList.remove("hidden");
+    };
+
+    document.addEventListener("pointerdown", (ev) => {
+      const wrap = document.getElementById("mob-global-search-wrap");
+      if (wrap && !wrap.contains(ev.target)) {
+        document.getElementById("mob-global-search-results")?.classList.add("hidden");
+      }
+    });
+
     applyMobLang(getMobLang());
+    window.syncMobGlobalSearchPlaceholder();
     connectMqttAuto();
     setTimeout(() => {
       runAutoDailyBackupIfEnabled();

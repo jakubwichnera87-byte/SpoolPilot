@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.60] - 2026-12-04
+
+### Added & Improved
+- **Global 1-Click Feature Search Omnibox (`frontend/index.html`, `frontend/app.js`, `frontend/styles.css`, `android/assets/www/index.html`):**
+  - Added a persistent top-of-window Global Feature Search Bar on **both Windows PC (`Ctrl+K`) and Android** indexing 40+ features, sub-tabs, calculators, G-code Studio tools, settings, and modals in Polish & English (diacritic- and inflection-insensitive, title-ranked) with instant 1-click navigation.
+- **Dedicated PC Print Queue Navigation & Quick-Add Form (`frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`):**
+  - Added a dedicated **`📋 Print Queue`** sidebar shortcut with a live queued-job counter (`#nav-btn-queue`), a standalone `#studio-pane-queue` sub-tab, and an inline quick-add job bar (`#form-pc-queue-quick-add`) supporting grams, duration, spool reservation, client note, and Night Auto-Off.
+
 ## [8.3.59] - 2026-12-04
 
 ### Fixed
