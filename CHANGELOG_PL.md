@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.55] - 2026-12-03
+
+### Ulepszono i Skalibrowano
+- **Kalibracja 24 Dostrojonych Filamentów i 120 Profili Procesowych Dysz pod realia A1 / A1 mini (`backend/gcode_studio/engine.py`, `backend/gcode_studio/nozzle_profiles.py`, `backend/gcode_studio/i18n_en.py`, `android/assets/www/gcode_studio_offline.js`, `tests/test_v8355_tuned_filaments_and_process_profiles_polish.py`):**
+  - Odblokowano obsługę dyszy `0.2 mm` (`A1 mini 0.2 nozzle` i `A1 0.2 nozzle`) dla wszystkich 19 czystych filamentów PLA/PETG, przy twardym zablokowaniu dyszy `0.2 mm` dla 5 filamentów zatykających/ściernych/elastycznych (`PLA Wood/Marble`, `PLA-CF`, `PLA Glow`, `PETG-CF`, `TPU 95A`).
+  - Podniesiono `textured_plate_temp` dla PLA z `58°C` → `62°C` (zero podwijania rogów na otwartej ramie A1) oraz dodano jawne temperatury Smooth PEI (`hot_plate_temp*`) i SuperTack/Cool (`cool_plate_temp*`) dla wszystkich 24 filamentów.
+  - Skalibrowano maksymalne przepływy objętościowe pod realny hotend A1/A1 mini (`PLA Basic Szybki 26→24`, `PLA Basic Turbo 28→25`, `PLA Matte Szybki 25→23`, `PETG HF Szybki 23→21 mm³/s`), podniesiono `PLA Wood/Marble` na `220°C`, dodano `close_fan_the_first_x_layers: ["3"]` w `PETG HF`, jawny Wipe w `PETG Translucent` oraz poprawiono schemat listowy `process_ov` w `PLA Silk`.
+  - Dodano `_normalize_tuned_catalog()` przycinający prędkości wszystkich 120 profili dysz do realnych limitów topienia (`0.2≤7.5`, `0.4≤26`, `0.6≤30`, `0.8≤32 mm³/s`) i przyspieszeń bed-slingera (`default≤7500`, `travel_short≤8000`, `outer_wall≤5000 mm/s²`), obniżono `infill_wall_overlap` do `15%` na profilach codziennych/jakościowych/draft (zostawiając `25%` na konstrukcyjnych), zwiększono liczbę górnych warstw `0.8mm Turbo Draft` z 2 do 3 (`1.68 mm`) i zachowano zweryfikowany w źródłach Bambu Studio parametr `ensure_vertical_shell_thickness: "enabled"`.
+
 ## [8.3.54] - 2026-12-03
 
 ### Ulepszono i Utwardzono

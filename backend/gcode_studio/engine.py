@@ -881,12 +881,12 @@ PRESETS: List[Preset] = [
         name="PLA Basic [2/4]: Codzienny Tuned (23 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🟢",
-        short_desc="Złoty środek: 225°C, 23 mm³/s, flow 0.98, nawiew 50–100%, stół 65→58°C.",
+        short_desc="Złoty środek: 225°C, 23 mm³/s, flow 0.98, nawiew 50–100%, stół 65→62°C.",
         details=(
             "CO ROBI:\n"
             "• Najlepszy codzienny profil Bambu PLA Basic dla A1/A1 mini: 225°C, bezpieczne 23 mm³/s, flow 0.98.\n"
             "• Chłodzenie 50–100% (nawisy od 25%), szybsze małe detale (slow_down 4s / 45 mm/s).\n"
-            "• Stół 65°C na 1. warstwie i 58°C dalej — mocne trzymanie bez 'stopy słonia'.\n\n"
+            "• Stół 65°C na 1. warstwie i 62°C dalej (Textured PEI) + skalibrowane Smooth PEI (60°C) i SuperTack/Cool (45°C) — zero odwijania rogów na otwartej ramie A1.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Na bardzo cienkich iglicach/antenkach (warstwa <3s) może lekko podtapiać czubek — tam lepiej użyć 'Ultra Bezpieczny'.\n"
             "• Jeśli drukujesz tanim niemarkowym PLA z bardzo niską temp. topnienia, sprawdź czy nie nitkuje przy 225°C."
@@ -898,15 +898,15 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="pla_basic_fast_sport",
-        name="PLA Basic [3/4]: Szybki / Mniej Bezpieczny (26 mm³/s)",
+        name="PLA Basic [3/4]: Szybki / Mniej Bezpieczny (24 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🟠",
-        short_desc="232°C, podbite 26 mm³/s, nawiew 70–100%, slow_down 3s/60 mm/s — wyraźnie szybszy druk.",
+        short_desc="232°C, podbite 24 mm³/s, nawiew 70–100%, slow_down 3s/60 mm/s — wyraźnie szybszy druk.",
         details=(
             "CO ROBI:\n"
-            "• Wyciąga wysoki przepływ 26 mm³/s przy podbitej temperaturze 232°C, żeby standardowy hotend A1 mini nadążył z topieniem.\n"
+            "• Wyciąga wysoki, realny dla A1/A1 mini przepływ 24 mm³/s przy podbitej temperaturze 232°C, żeby standardowy hotend nadążył z topieniem.\n"
             "• Podnosi chłodzenie do 70–100% (nawisy od 20%) i przyspiesza małe warstwy (3s / 60 mm/s).\n"
-            "• Świetny do szybkich prototypów, pudełek i grubych warstw 0.24–0.32 mm.\n\n"
+            "• Świetny do szybkich prototypów, pudełek i grubych warstw 0.24–0.28 mm.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Blisko granicy topienia dyszy 0.4 mm — stosuj TYLKO oryginalne Bambu PLA Basic lub PLA High-Speed!\n"
             "• Tanie/zwykłe PLA albo wilgotna szpula mogą zacząć przeskakiwać (klikać) na ekstruderze.\n"
@@ -919,15 +919,15 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="pla_basic_turbo_limit",
-        name="PLA Basic [4/4]: Turbo Limit / Speed (28 mm³/s)",
+        name="PLA Basic [4/4]: Turbo Limit / Speed (25 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🔴",
-        short_desc="238°C, absolutny limit 28 mm³/s, nawiew 80–100%, slow_down 2s/80 mm/s (SpeedBenchy).",
+        short_desc="238°C, realny limit hotendu 25 mm³/s, nawiew 80–100%, slow_down 2s/80 mm/s (SpeedBenchy).",
         details=(
             "CO ROBI:\n"
-            "• Maksymalny jeszcze fizycznie realny przepływ dla zwykłej dyszy 0.4 mm w A1 mini: 28 mm³/s @ 238°C.\n"
+            "• Realna górna granica topienia zwykłej dyszy 0.4 mm w A1/A1 mini: 25 mm³/s @ 238°C bez klikania ekstrudera.\n"
             "• Minimalne spowalnianie detali (2s / 80 mm/s) i agresywne chłodzenie 80–100%.\n"
-            "• Stworzony do SpeedBenchy, szybkich przymiarek i testów na warstwach 0.28–0.36 mm.\n\n"
+            "• Stworzony do SpeedBenchy, szybkich przymiarek i testów na warstwach 0.24–0.28 mm.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• NA GRANICY ZATKANIA / POŚLIZGU EKSTRUDERA! Nie puszczaj długich wielogodzinnych wydruków bez nadzoru!\n"
             "• Jeśli usłyszysz klikanie ekstrudera lub zobaczysz matowe, poszarpane niedolania — natychmiast zmniejsz prędkość na ekranie do 50% (Silent).\n"
@@ -1002,22 +1002,22 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="pla_matte_fast_risk",
-        name="PLA Matte [4/4]: Szybki / Mniej Bezpieczny (25 mm³/s)",
+        name="PLA Matte [4/4]: Szybki / Mniej Bezpieczny (23 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🟠",
-        short_desc="235°C, podbite 25 mm³/s, nawiew 65–100%, slow_down 3s/55 mm/s — szybkie pudełka z Matte.",
+        short_desc="235°C, podbite 23 mm³/s, nawiew 65–100%, slow_down 3s/55 mm/s — szybkie pudełka z Matte.",
         details=(
             "CO ROBI:\n"
-            "• Podnosi limit PLA Matte do 25 mm³/s @ 235°C i przyspiesza detale (3s / 55 mm/s).\n"
-            "• Skraca czas druku dużych prostych brył (np. pojemniki Gridfinity) o ok. 15–20%.\n\n"
+            "• Podnosi limit PLA Matte do realnego 23 mm³/s @ 235°C i przyspiesza detale (3s / 55 mm/s).\n"
+            "• Skraca czas druku dużych prostych brył (np. pojemniki Gridfinity) o ok. 12–18% bez zatykania dyszy.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• PLA Matte zawiera mineralne wypełniacze matujące — powyżej 24–25 mm³/s ZNACZNIE łatwiej o częściowe przytkanie dyszy lub matowe niedolania niż w PLA Basic!\n"
+            "• PLA Matte zawiera mineralne wypełniacze matujące — powyżej 23 mm³/s ZNACZNIE łatwiej o częściowe przytkanie dyszy lub matowe niedolania niż w PLA Basic!\n"
             "• Gwałtowne skoki prędkości stworzą widoczne poziome 'pasy połysku' na ściankach.\n"
             "• Stosuj wyłącznie na suchy, oryginalny Bambu PLA Matte i proste modele bez gęstych retrakcji."
         ),
         badge="🟠 Mniej bezpieczny",
         supports_gcode=False,
-        watch_out="Wypełniacze Matte łatwo przytykają dyszę powyżej 25 mm³/s! Możliwe pasy połysku — tylko proste bryły i sucha szpula.",
+        watch_out="Wypełniacze Matte łatwo przytykają dyszę powyżej 23 mm³/s! Możliwe pasy połysku — tylko proste bryły i sucha szpula.",
         sub_group="PLA Matte",
     ),
 
@@ -1112,11 +1112,11 @@ PRESETS: List[Preset] = [
         name="PETG HF [1/2]: Codzienny Tuned (19.5 mm³/s)",
         category="Filamenty (Tuned)",
         icon="💧",
-        short_desc="240→248°C, stół 75→72°C, bezpieczne 19.5 mm³/s, Spiral Lift + Wipe 1.5 mm.",
+        short_desc="240→248°C, stół 72→70°C, bezpieczne 19.5 mm³/s, 3 warstwy bez nawiewu, Spiral Lift + Wipe 1.5 mm.",
         details=(
             "CO ROBI:\n"
             "• Naprawia zbyt chłodną 1. warstwę fabrycznego PETG HF (230→240°C) przy bezpiecznym 19.5 mm³/s @ 248°C.\n"
-            "• Włącza Spiral Lift + Wipe 1.5 mm + retrakcję 0.6 mm przeciw nitkowaniu, podnosi min. prędkość detali z 10 do 30 mm/s.\n\n"
+            "• Wyłącza nawiew na pierwszych 3 warstwach, włącza Spiral Lift + Wipe 1.5 mm + retrakcję 0.6 mm przeciw nitkowaniu, podnosi min. prędkość detali z 10 do 30 mm/s.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Bambu PETG HF chłonie wilgoć SZYBCIEJ niż zwykłe PETG! Przed drukiem warto wysuszyć szpulę (65°C / 6–8h), inaczej pojawią się dziurki i chropowate ścianki."
         ),
@@ -1127,21 +1127,21 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="petg_hf_fast_risk",
-        name="PETG HF [2/2]: Szybki / Mniej Bezpieczny (23 mm³/s)",
+        name="PETG HF [2/2]: Szybki / Mniej Bezpieczny (21 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🟠",
-        short_desc="245→258°C, wysokie 23 mm³/s, nawiew 35–65% (nawisy 95%), slow_down 4s/40 mm/s.",
+        short_desc="245→258°C, podbite 21 mm³/s, nawiew 35–65% (nawisy 95%), slow_down 4s/40 mm/s.",
         details=(
             "CO ROBI:\n"
-            "• Wykorzystuje pełen potencjał formuły High-Flow: 23 mm³/s @ 258°C — prędkość bliska PLA przy wytrzymałości PETG!\n"
-            "• Podnosi chłodzenie do 35–65% (nawisy 95%) i przyspiesza detale (4s / 40 mm/s).\n\n"
+            "• Wykorzystuje pełen stabilny potencjał formuły High-Flow na A1/A1 mini: 21 mm³/s @ 258°C — prędkość bliska PLA przy wytrzymałości PETG!\n"
+            "• Wyłącza nawiew na pierwszych 3 warstwach, podnosi chłodzenie do 35–65% (nawisy 95%) i przyspiesza detale (4s / 40 mm/s).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• ABSOLUTNIE wymaga wysuszonego PETG HF — wilgotny filament przy 23 mm³/s i 258°C pieni się, strzela i robi dziury w pokładach!\n"
+            "• ABSOLUTNIE wymaga wysuszonego PETG HF — wilgotny filament przy 21 mm³/s i 258°C pieni się, strzela i robi dziury w pokładach!\n"
             "• Wyższa temp. i prędkość mogą lekko pogorszyć dokładność wymiarową ciasnych gwintów oraz zwiększyć połysk."
         ),
         badge="🟠 Mniej bezpieczny",
         supports_gcode=False,
-        watch_out="WYŁĄCZNIE idealnie suchy PETG HF! Wilgotna szpula przy 23 mm³/s i 258°C pieni się i zostawia dziury.",
+        watch_out="WYŁĄCZNIE idealnie suchy PETG HF! Wilgotna szpula przy 21 mm³/s i 258°C pieni się i zostawia dziury.",
         sub_group="PETG HF",
     ),
 
@@ -1203,17 +1203,18 @@ PRESETS: List[Preset] = [
         name="PLA Wood / Marble (Anty-zator, 14 mm³/s)",
         category="Filamenty (Tuned)",
         icon="🪵",
-        short_desc="215°C, bezpieczne 14 mm³/s, krótka retrakcja 0.5 mm — zero zatykania włóknami.",
+        short_desc="220°C, bezpieczne 14 mm³/s, krótka retrakcja 0.5 mm — zero zatykania włóknami (dysza ≥0.4 mm).",
         details=(
             "CO ROBI:\n"
-            "• Obniża flow do 14 mm³/s i skraca retrakcję do 0.5 mm (z Wipe 1 mm), żeby drobiny drewna/marmuru nie czopowały dyszy 0.4 mm.\n\n"
+            "• Obniża flow do 14 mm³/s przy 220°C i skraca retrakcję do 0.5 mm (z Wipe 1 mm), żeby drobiny drewna/marmuru nie czopowały dyszy 0.4 mm.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• Nie zostawiaj gorącej dyszy (215°C) w bezruchu z PLA Wood — włókna drzewne potrafią się przypalić i zatkać dyszę!\n"
+            "• NIGDY nie drukuj PLA Wood/Marble przez dyszę 0.2 mm (natychmiastowe zatkanie) — profil celowo obsługuje tylko 0.4/0.6/0.8 mm!\n"
+            "• Nie zostawiaj gorącej dyszy (220°C) w bezruchu z PLA Wood — włókna drzewne potrafią się przypalić i zatkać dyszę!\n"
             "• Po długim druku z Wood/Marble przepłucz dyszę zwykłym PLA Basic."
         ),
         badge="🟡 Ostrożnie",
         supports_gcode=False,
-        watch_out="Nie trzymaj dyszy długo nagrzanej w bezruchu (włókna się przypalają); po druku przepłucz zwykłym PLA.",
+        watch_out="Tylko dysza ≥0.4 mm! Nie trzymaj dyszy długo nagrzanej w bezruchu (włókna się przypalają); po druku przepłucz zwykłym PLA.",
         sub_group="Inne",
     ),
     Preset(
@@ -1364,10 +1365,10 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "parent_name": "Bambu PLA Basic @BBL A1M",
         "fallback_bid": "GFSA00_02",
         "risk": "safe",
-        "log": "[PLA Basic: Codzienny Tuned] 225°C, bezpieczne 23 mm³/s, nawiew 50–100%, stół 65→58°C",
+        "log": "[PLA Basic: Codzienny Tuned] 225°C, bezpieczne 23 mm³/s, nawiew 50–100%, stół 65→62°C",
         "filament_ov": {
             "nozzle_temperature": ["225"], "nozzle_temperature_initial_layer": ["225"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["23"],
             "fan_min_speed": ["50"], "fan_max_speed": ["100"], "fan_cooling_layer_time": ["45"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["25%"],
@@ -1375,30 +1376,30 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         },
     },
     "pla_basic_fast_sport": {
-        "bambu_name": "Bambu PLA Basic @BBL A1M - 3 Szybki Mniej Bezp (26)",
+        "bambu_name": "Bambu PLA Basic @BBL A1M - 3 Szybki Mniej Bezp (24)",
         "parent_name": "Bambu PLA Basic @BBL A1M",
         "fallback_bid": "GFSA00_02",
         "risk": "risky",
-        "log": "[PLA Basic: Szybki 26 mm³/s] 232°C, 26 mm³/s, nawiew 70–100%, slow_down 3s/60 mm/s (tylko suche PLA Basic/HS!)",
+        "log": "[PLA Basic: Szybki 24 mm³/s] 232°C, 24 mm³/s, nawiew 70–100%, slow_down 3s/60 mm/s (tylko suche PLA Basic/HS!)",
         "filament_ov": {
             "nozzle_temperature": ["232"], "nozzle_temperature_initial_layer": ["230"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
-            "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["26"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
+            "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["24"],
             "fan_min_speed": ["70"], "fan_max_speed": ["100"], "fan_cooling_layer_time": ["35"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["20%"],
             "slow_down_layer_time": ["3"], "slow_down_min_speed": ["60"],
         },
     },
     "pla_basic_turbo_limit": {
-        "bambu_name": "Bambu PLA Basic @BBL A1M - 4 Turbo Limit (28)",
+        "bambu_name": "Bambu PLA Basic @BBL A1M - 4 Turbo Limit (25)",
         "parent_name": "Bambu PLA Basic @BBL A1M",
         "fallback_bid": "GFSA00_02",
         "risk": "limit",
-        "log": "[PLA Basic: Turbo Limit 28 mm³/s] 238°C, 28 mm³/s, nawiew 80–100%, slow_down 2s/80 mm/s (LIMIT DYSZY!)",
+        "log": "[PLA Basic: Turbo Limit 25 mm³/s] 238°C, 25 mm³/s, nawiew 80–100%, slow_down 2s/80 mm/s (LIMIT DYSZY!)",
         "filament_ov": {
             "nozzle_temperature": ["238"], "nozzle_temperature_initial_layer": ["235"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
-            "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["28"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
+            "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["25"],
             "fan_min_speed": ["80"], "fan_max_speed": ["100"], "fan_cooling_layer_time": ["30"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["20%"],
             "slow_down_layer_time": ["2"], "slow_down_min_speed": ["80"],
@@ -1414,7 +1415,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[PLA Matte: Bezpieczny Mat] 215°C, 16 mm³/s, flow 0.97, nawiew 55–100% (głęboki mat)",
         "filament_ov": {
             "nozzle_temperature": ["215"], "nozzle_temperature_initial_layer": ["220"],
-            "textured_plate_temp": ["60"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.97"], "filament_max_volumetric_speed": ["16"],
             "fan_min_speed": ["55"], "fan_max_speed": ["100"], "fan_cooling_layer_time": ["50"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["25%"],
@@ -1429,7 +1430,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[PLA Matte: Codzienny Tuned] 225°C, flow 0.97, bezpieczne 22 mm³/s, nawiew 45–90%",
         "filament_ov": {
             "nozzle_temperature": ["225"], "nozzle_temperature_initial_layer": ["225"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.97"], "filament_max_volumetric_speed": ["22"],
             "fan_min_speed": ["45"], "fan_max_speed": ["90"], "fan_cooling_layer_time": ["40"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["25%"],
@@ -1444,7 +1445,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[PLA Matte: Mocne Warstwy Z] 232°C, 20 mm³/s, flow 0.98, nawiew 30–65% (lekka satyna)",
         "filament_ov": {
             "nozzle_temperature": ["232"], "nozzle_temperature_initial_layer": ["230"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["20"],
             "fan_min_speed": ["30"], "fan_max_speed": ["65"], "fan_cooling_layer_time": ["35"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["25%"],
@@ -1452,15 +1453,15 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         },
     },
     "pla_matte_fast_risk": {
-        "bambu_name": "Bambu PLA Matte @BBL A1M - 4 Szybki Mniej Bezp (25)",
+        "bambu_name": "Bambu PLA Matte @BBL A1M - 4 Szybki Mniej Bezp (23)",
         "parent_name": "Bambu PLA Matte @BBL A1M",
         "fallback_bid": "GFSA01_02",
         "risk": "risky",
-        "log": "[PLA Matte: Szybki 25 mm³/s] 235°C, 25 mm³/s, flow 0.97, nawiew 65–100% (uwaga na wypełniacze!)",
+        "log": "[PLA Matte: Szybki 23 mm³/s] 235°C, 23 mm³/s, flow 0.97, nawiew 65–100% (uwaga na wypełniacze!)",
         "filament_ov": {
             "nozzle_temperature": ["235"], "nozzle_temperature_initial_layer": ["230"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
-            "filament_flow_ratio": ["0.97"], "filament_max_volumetric_speed": ["25"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
+            "filament_flow_ratio": ["0.97"], "filament_max_volumetric_speed": ["23"],
             "fan_min_speed": ["65"], "fan_max_speed": ["100"], "fan_cooling_layer_time": ["35"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["20%"],
             "slow_down_layer_time": ["3"], "slow_down_min_speed": ["55"],
@@ -1547,30 +1548,32 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "parent_name": "Bambu PETG HF @BBL A1M",
         "fallback_bid": "GFSG02_06",
         "risk": "safe",
-        "log": "[PETG HF: Codzienny Tuned] 240→248°C, stół 72→70°C, 19.5 mm³/s, Spiral Lift + Wipe 1.5 mm",
+        "log": "[PETG HF: Codzienny Tuned] 240→248°C, stół 72→70°C, 19.5 mm³/s, 3 warstwy bez nawiewu, Spiral Lift + Wipe 1.5 mm",
         "filament_ov": {
             "nozzle_temperature": ["248"], "nozzle_temperature_initial_layer": ["240"],
             "textured_plate_temp": ["70"], "textured_plate_temp_initial_layer": ["72"],
             "filament_flow_ratio": ["0.94"], "filament_max_volumetric_speed": ["19.5"],
             "fan_min_speed": ["25"], "fan_max_speed": ["50"], "fan_cooling_layer_time": ["20"],
             "overhang_fan_speed": ["90"], "overhang_fan_threshold": ["25%"],
+            "close_fan_the_first_x_layers": ["3"],
             "slow_down_layer_time": ["5"], "slow_down_min_speed": ["30"],
             "filament_retraction_length": ["0.6"], "filament_wipe": ["1"],
             "filament_wipe_distance": ["1.5"], "filament_z_hop_types": ["Spiral Lift"],
         },
     },
     "petg_hf_fast_risk": {
-        "bambu_name": "Bambu PETG HF @BBL A1M - 2 Szybki Mniej Bezp (23)",
+        "bambu_name": "Bambu PETG HF @BBL A1M - 2 Szybki Mniej Bezp (21)",
         "parent_name": "Bambu PETG HF @BBL A1M",
         "fallback_bid": "GFSG02_06",
         "risk": "risky",
-        "log": "[PETG HF: Szybki 23 mm³/s] 245→258°C, stół 72→70°C, 23 mm³/s, nawiew 35–65%",
+        "log": "[PETG HF: Szybki 21 mm³/s] 245→258°C, stół 72→70°C, 21 mm³/s, nawiew 35–65%",
         "filament_ov": {
             "nozzle_temperature": ["258"], "nozzle_temperature_initial_layer": ["245"],
             "textured_plate_temp": ["70"], "textured_plate_temp_initial_layer": ["72"],
-            "filament_flow_ratio": ["0.94"], "filament_max_volumetric_speed": ["23"],
+            "filament_flow_ratio": ["0.94"], "filament_max_volumetric_speed": ["21"],
             "fan_min_speed": ["35"], "fan_max_speed": ["65"], "fan_cooling_layer_time": ["20"],
             "overhang_fan_speed": ["95"], "overhang_fan_threshold": ["25%"],
+            "close_fan_the_first_x_layers": ["3"],
             "slow_down_layer_time": ["4"], "slow_down_min_speed": ["40"],
             "filament_retraction_length": ["0.6"], "filament_wipe": ["1"],
             "filament_wipe_distance": ["1.5"], "filament_z_hop_types": ["Spiral Lift"],
@@ -1585,13 +1588,13 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "risk": "safe",
         "log": "[PLA Silk Tuned] 230°C, 12 mm³/s, ściany zewn. 55 mm/s (lustrzany połysk)",
         "process_ov": {
-            "outer_wall_speed": "55",
-            "top_surface_speed": "75",
-            "outer_wall_acceleration": "3000",
+            "outer_wall_speed": ["55"],
+            "top_surface_speed": ["75"],
+            "outer_wall_acceleration": ["3000"],
         },
         "filament_ov": {
             "nozzle_temperature": ["230"], "nozzle_temperature_initial_layer": ["230"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["12"],
             "fan_min_speed": ["60"], "fan_max_speed": ["100"], "overhang_fan_speed": ["100"],
             "overhang_fan_threshold": ["25%"], "slow_down_layer_time": ["5"], "slow_down_min_speed": ["30"],
@@ -1605,7 +1608,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[Generic PLA HS] 220°C, bezpieczne 18 mm³/s, nawiew 50–100%, slow_down 4s/40 mm/s",
         "filament_ov": {
             "nozzle_temperature": ["220"], "nozzle_temperature_initial_layer": ["220"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["18"],
             "fan_min_speed": ["50"], "fan_max_speed": ["100"], "fan_cooling_layer_time": ["45"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["25%"],
@@ -1620,7 +1623,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[PLA Tough / PLA+] 225°C, 21 mm³/s, nawiew 40–80% (mocne warstwy Z)",
         "filament_ov": {
             "nozzle_temperature": ["225"], "nozzle_temperature_initial_layer": ["225"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["21"],
             "fan_min_speed": ["40"], "fan_max_speed": ["80"], "fan_cooling_layer_time": ["35"],
             "overhang_fan_speed": ["100"], "overhang_fan_threshold": ["25%"],
@@ -1632,10 +1635,10 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "parent_name": "Bambu PLA Wood @BBL A1M",
         "fallback_bid": "GFSA16_02",
         "risk": "caution",
-        "log": "[PLA Wood/Marble] 215°C, bezpieczne 14 mm³/s, krótka retrakcja 0.5 mm (anty-zator)",
+        "log": "[PLA Wood/Marble] 220°C, bezpieczne 14 mm³/s, krótka retrakcja 0.5 mm (anty-zator, dysza ≥0.4 mm)",
         "filament_ov": {
-            "nozzle_temperature": ["215"], "nozzle_temperature_initial_layer": ["220"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "nozzle_temperature": ["220"], "nozzle_temperature_initial_layer": ["220"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["14"],
             "fan_min_speed": ["50"], "fan_max_speed": ["90"], "overhang_fan_speed": ["100"],
             "overhang_fan_threshold": ["25%"], "slow_down_layer_time": ["5"], "slow_down_min_speed": ["35"],
@@ -1650,7 +1653,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[PLA-CF Karbon] 230°C, 15 mm³/s, flow 0.97, nawiew 50–80% (dysza hartowana!)",
         "filament_ov": {
             "nozzle_temperature": ["230"], "nozzle_temperature_initial_layer": ["230"],
-            "textured_plate_temp": ["60"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.97"], "filament_max_volumetric_speed": ["15"],
             "fan_min_speed": ["50"], "fan_max_speed": ["80"], "overhang_fan_speed": ["100"],
             "overhang_fan_threshold": ["25%"], "slow_down_layer_time": ["5"], "slow_down_min_speed": ["35"],
@@ -1664,7 +1667,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "log": "[PLA Glow] 225°C, 16 mm³/s, nawiew 50–100% (dysza hartowana!)",
         "filament_ov": {
             "nozzle_temperature": ["225"], "nozzle_temperature_initial_layer": ["225"],
-            "textured_plate_temp": ["58"], "textured_plate_temp_initial_layer": ["65"],
+            "textured_plate_temp": ["62"], "textured_plate_temp_initial_layer": ["65"],
             "filament_flow_ratio": ["0.98"], "filament_max_volumetric_speed": ["16"],
             "fan_min_speed": ["50"], "fan_max_speed": ["100"], "overhang_fan_speed": ["100"],
             "overhang_fan_threshold": ["25%"], "slow_down_layer_time": ["5"], "slow_down_min_speed": ["35"],
@@ -1675,7 +1678,7 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "parent_name": "Bambu PETG Translucent @BBL A1M",
         "fallback_bid": "GFSG01_02",
         "risk": "caution",
-        "log": "[PETG Translucent] 255→250°C, stół 72→70°C, 6 mm³/s, flow 1.01, nawiew 10–25%",
+        "log": "[PETG Translucent] 255→250°C, stół 72→70°C, 6 mm³/s, flow 1.01, nawiew 10–25%, Wipe 1.2 mm",
         "filament_ov": {
             "nozzle_temperature": ["250"], "nozzle_temperature_initial_layer": ["255"],
             "textured_plate_temp": ["70"], "textured_plate_temp_initial_layer": ["72"],
@@ -1683,7 +1686,8 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "fan_min_speed": ["10"], "fan_max_speed": ["25"], "overhang_fan_speed": ["60"],
             "overhang_fan_threshold": ["25%"], "close_fan_the_first_x_layers": ["3"],
             "slow_down_layer_time": ["6"], "slow_down_min_speed": ["15"],
-            "filament_retraction_length": ["0.4"], "filament_z_hop_types": ["Spiral Lift"],
+            "filament_retraction_length": ["0.4"], "filament_wipe": ["1"],
+            "filament_wipe_distance": ["1.2"], "filament_z_hop_types": ["Spiral Lift"],
         },
     },
     "tuned_generic_petg": {
@@ -2294,7 +2298,7 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "bambu_name": "0.28mm [4/5] Turbo Draft (Quick Fit Check) @BBL A1M",
         "parent_name": "0.28mm Extra Draft @BBL A1M",
         "fallback_bid": "GP048",
-        "desc": "Najszybszy jeszcze szczelny profil na dyszę 0.4 mm: 0.28 mm, 2 ściany 0.46 mm, Lightning 12%, 3 górne, 230 mm/s, przysp. 9500.",
+        "desc": "Najszybszy jeszcze szczelny profil na dyszę 0.4 mm: 0.28 mm, 2 ściany 0.46 mm, Lightning 12%, 3 górne, 190 mm/s (limit 26 mm³/s), przysp. 7500.",
         "watch_out": "Wyłącznie do błyskawicznych przymiarek z PLA Basic/HS — na PETG użyj [1/5] lub 0.20mm [3/7].",
         "process_ov": {
             "layer_height": "0.28", "initial_layer_print_height": "0.28",
@@ -2302,10 +2306,10 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "top_shell_layers": "3", "top_shell_thickness": "0.84", "bottom_shell_layers": "2",
             "sparse_infill_density": "12%", "sparse_infill_pattern": "lightning",
             "wall_generator": "arachne", "elefant_foot_compensation": "0.1",
-            "outer_wall_speed": ["230"], "inner_wall_speed": ["310"], "sparse_infill_speed": ["320"],
-            "top_surface_speed": ["200"], "bridge_speed": ["85"], "initial_layer_speed": ["65"],
-            "default_acceleration": ["9500"], "outer_wall_acceleration": ["7000"],
-            "travel_short_distance_acceleration": ["9500"], "infill_wall_overlap": "25%",
+            "outer_wall_speed": ["190"], "inner_wall_speed": ["190"], "sparse_infill_speed": ["190"],
+            "top_surface_speed": ["180"], "bridge_speed": ["80"], "initial_layer_speed": ["65"],
+            "default_acceleration": ["7500"], "outer_wall_acceleration": ["5000"],
+            "travel_short_distance_acceleration": ["8000"], "infill_wall_overlap": "15%",
             "ensure_vertical_shell_thickness": "enabled",
         },
     },
@@ -2338,6 +2342,133 @@ try:
     PROCESS_PRESET_SPECS.update(_EXTRA_NOZZLE_SPECS)
 except Exception:
     pass
+
+
+# Filaments that MUST NOT be exposed to 0.2 mm nozzles (fibers/wood/glow/abrasives/flexible TPU)
+_NO_02_NOZZLE_FILAMENTS = frozenset({
+    "tuned_pla_wood_marble",
+    "tuned_pla_cf",
+    "tuned_pla_glow",
+    "tuned_petg_cf",
+    "tuned_tpu_95a",
+})
+
+
+def _normalize_tuned_catalog() -> None:
+    """Normalizes all 24 filament specs & 120 nozzle process specs to real A1/A1 mini hardware limits.
+
+    - Ensures PLA textured_plate_temp >= 60°C (62°C default) to avoid open-frame warp shock.
+    - Adds explicit Smooth PEI (hot_plate_temp*) and SuperTack/Cool (cool_plate_temp*) temps to all 24 filaments.
+    - Caps process speeds to real hotend volumetric flow limits per nozzle (0.2<=7.5, 0.4<=26, 0.6<=30, 0.8<=32 mm³/s).
+    - Caps bed-slinger accelerations (default<=7500, travel_short<=8000, outer_wall<=5000 mm/s²).
+    - Sets infill_wall_overlap to 15% on quality/daily/draft profiles (no bleed-through) while keeping 25% on structural.
+    """
+    # 1. Filament plate temperatures (Textured PEI + Smooth PEI + SuperTack/Cool Plate)
+    for pid, fspec in FILAMENT_PRESET_SPECS.items():
+        fov = fspec.get("filament_ov")
+        if not isinstance(fov, dict):
+            continue
+        pl = pid.lower()
+        if "tpu" in pl:
+            fov.setdefault("hot_plate_temp", ["35"])
+            fov.setdefault("hot_plate_temp_initial_layer", ["35"])
+            fov.setdefault("cool_plate_temp", ["35"])
+            fov.setdefault("cool_plate_temp_initial_layer", ["35"])
+        elif "petg" in pl:
+            fov.setdefault("hot_plate_temp", ["70"])
+            fov.setdefault("hot_plate_temp_initial_layer", ["70"])
+            fov.setdefault("cool_plate_temp", ["65"])
+            fov.setdefault("cool_plate_temp_initial_layer", ["65"])
+        else:
+            tex = fov.get("textured_plate_temp")
+            if isinstance(tex, list) and tex:
+                try:
+                    if float(tex[0]) < 60:
+                        fov["textured_plate_temp"] = ["62"]
+                except (TypeError, ValueError):
+                    pass
+            fov.setdefault("hot_plate_temp", ["60"])
+            fov.setdefault("hot_plate_temp_initial_layer", ["60"])
+            fov.setdefault("cool_plate_temp", ["45"])
+            fov.setdefault("cool_plate_temp_initial_layer", ["45"])
+
+    # 2. Process speeds, volumetric ceilings, bed-slinger accels, and infill-wall overlap
+    nozzle_max_flow = {"0.2": 7.5, "0.4": 26.0, "0.6": 30.0, "0.8": 32.0}
+    nozzle_def_width = {"0.2": 0.22, "0.4": 0.44, "0.6": 0.65, "0.8": 0.85}
+    accel_caps = {
+        "default_acceleration": 7500,
+        "travel_short_distance_acceleration": 8000,
+        "outer_wall_acceleration": 5000,
+    }
+    structural_tokens = (
+        "strong", "strength", "armor", "bracket", "heavy", "mount",
+        "mech", "gear", "petg", "tough", "struct", "func", "tpu", "enclosure",
+    )
+
+    def _read_num(val: Any) -> Optional[float]:
+        raw = val[0] if isinstance(val, list) and val else val
+        try:
+            return float(str(raw).replace("%", "").strip())
+        except (TypeError, ValueError):
+            return None
+
+    def _write_int(container: Dict[str, Any], key: str, value: int) -> None:
+        container[key] = [str(value)] if isinstance(container.get(key), list) else str(value)
+
+    for pid, pspec in PROCESS_PRESET_SPECS.items():
+        pov = pspec.get("process_ov")
+        if not isinstance(pov, dict):
+            continue
+        nozzle = str(pspec.get("nozzle", "0.4"))
+        lh = _read_num(pov.get("layer_height")) or 0.20
+        max_flow = nozzle_max_flow.get(nozzle, 26.0)
+        def_w = nozzle_def_width.get(nozzle, 0.44)
+
+        w_outer = _read_num(pov.get("outer_wall_line_width")) or _read_num(pov.get("line_width")) or def_w
+        w_inner = _read_num(pov.get("inner_wall_line_width")) or _read_num(pov.get("line_width")) or def_w
+        w_infill = _read_num(pov.get("sparse_infill_line_width")) or w_inner
+
+        for skey, width in (
+            ("sparse_infill_speed", w_infill),
+            ("internal_solid_infill_speed", w_inner),
+            ("inner_wall_speed", w_inner),
+            ("outer_wall_speed", w_outer),
+            ("top_surface_speed", w_outer),
+        ):
+            if skey not in pov:
+                continue
+            cur = _read_num(pov[skey])
+            if cur is None:
+                continue
+            cap = int((max_flow / max(lh * width, 1e-6)) // 5) * 5
+            cap = max(20, cap)
+            if cur > cap:
+                _write_int(pov, skey, cap)
+
+        # Keep outer wall <= inner wall speed after volumetric clamping for uniform sheen
+        if "outer_wall_speed" in pov and "inner_wall_speed" in pov:
+            o_spd = _read_num(pov["outer_wall_speed"])
+            i_spd = _read_num(pov["inner_wall_speed"])
+            if o_spd is not None and i_spd is not None and o_spd > i_spd:
+                _write_int(pov, "outer_wall_speed", int(i_spd))
+
+        # Bed-slinger acceleration caps
+        for akey, acap in accel_caps.items():
+            if akey not in pov:
+                continue
+            cur_a = _read_num(pov[akey])
+            if cur_a is not None and cur_a > acap:
+                _write_int(pov, akey, acap)
+
+        # Infill-wall overlap: 25% on structural profiles, 15% on visual/daily/draft profiles
+        if "infill_wall_overlap" in pov:
+            tag = f"{pid} {pspec.get('bambu_name', '')}".lower()
+            is_structural = any(tok in tag for tok in structural_tokens)
+            if not is_structural:
+                pov["infill_wall_overlap"] = "15%"
+
+
+_normalize_tuned_catalog()
 
 
 # ---------------------------------------------------------------------------
@@ -5836,10 +5967,20 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
     """Writes selected FILAMENT_PRESET_SPECS into Bambu Studio user filament directories safely preserving cloud setting_id."""
     import time
 
-    compat_a1 = [
+    compat_a1_no02 = [
         "Bambu Lab A1 mini 0.4 nozzle",
         "Bambu Lab A1 mini 0.6 nozzle",
         "Bambu Lab A1 mini 0.8 nozzle",
+        "Bambu Lab A1 0.4 nozzle",
+        "Bambu Lab A1 0.6 nozzle",
+        "Bambu Lab A1 0.8 nozzle",
+    ]
+    compat_a1_all = [
+        "Bambu Lab A1 mini 0.2 nozzle",
+        "Bambu Lab A1 mini 0.4 nozzle",
+        "Bambu Lab A1 mini 0.6 nozzle",
+        "Bambu Lab A1 mini 0.8 nozzle",
+        "Bambu Lab A1 0.2 nozzle",
         "Bambu Lab A1 0.4 nozzle",
         "Bambu Lab A1 0.6 nozzle",
         "Bambu Lab A1 0.8 nozzle",
@@ -5881,8 +6022,9 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
                         break
                     except Exception:
                         pass
+            compat_printers = compat_a1_no02 if pid in _NO_02_NOZZLE_FILAMENTS else compat_a1_all
             data: Dict[str, Any] = {
-                "compatible_printers": compat_a1,
+                "compatible_printers": list(compat_printers),
                 "filament_settings_id": [name],
                 "from": "User",
                 "inherits": parent_name,

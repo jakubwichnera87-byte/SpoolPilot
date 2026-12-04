@@ -404,18 +404,18 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "tuned_pla_basic": {
         "name": "PLA Basic [2/4]: Daily Tuned (23 mm³/s)",
-        "short_desc": "Everyday sweet spot: 225°C, 23 mm³/s, flow 0.98, fan 50–100%, bed 65→58°C.",
+        "short_desc": "Everyday sweet spot: 225°C, 23 mm³/s, flow 0.98, fan 50–100%, bed 65→62°C.",
         "watch_out": "100% safe daily driver; for tiny spikes (<3s/layer) prefer Ultra Safe.",
     },
     "pla_basic_fast_sport": {
-        "name": "PLA Basic [3/4]: Fast / Less Safe (26 mm³/s)",
-        "short_desc": "232°C, boosted 26 mm³/s, fan 70–100%, slow-down 3s / 60 mm/s — noticeably faster.",
+        "name": "PLA Basic [3/4]: Fast / Less Safe (24 mm³/s)",
+        "short_desc": "232°C, boosted 24 mm³/s, fan 70–100%, slow-down 3s / 60 mm/s — noticeably faster.",
         "watch_out": "Near 0.4 mm nozzle limit! Dry Bambu PLA Basic/HS only — budget PLA may click.",
     },
     "pla_basic_turbo_limit": {
-        "name": "PLA Basic [4/4]: Turbo Limit / Speed (28 mm³/s)",
-        "short_desc": "238°C, absolute 28 mm³/s ceiling, fan 80–100%, slow-down 2s / 80 mm/s (SpeedBenchy).",
-        "watch_out": "NOZZLE LIMIT! Watch the print (clicking = drop to 50%). Short dry PLA Basic tests only!",
+        "name": "PLA Basic [4/4]: Turbo Limit / Speed (25 mm³/s)",
+        "short_desc": "238°C, calibrated 25 mm³/s ceiling, fan 80–100%, slow-down 2s / 80 mm/s (SpeedBenchy).",
+        "watch_out": "HOTEND LIMIT! Watch the print on 0.4 mm (best on 0.6/0.8 mm). Dry PLA Basic only!",
     },
     "pla_matte_safe_matte": {
         "name": "PLA Matte [1/4]: Safe / Pure Matte (16 mm³/s)",
@@ -433,9 +433,9 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "watch_out": "Finish turns slightly satin; steep unsupported overhangs soften slightly due to lower fan.",
     },
     "pla_matte_fast_risk": {
-        "name": "PLA Matte [4/4]: Fast / Less Safe (25 mm³/s)",
-        "short_desc": "235°C, boosted 25 mm³/s, fan 65–100%, slow-down 3s / 55 mm/s — fast Matte boxes.",
-        "watch_out": "Matte fillers can clog above 25 mm³/s! Gloss bands possible — simple shapes & dry spool only.",
+        "name": "PLA Matte [4/4]: Fast / Less Safe (23 mm³/s)",
+        "short_desc": "235°C, boosted 23 mm³/s, fan 65–100%, slow-down 3s / 55 mm/s — fast Matte boxes.",
+        "watch_out": "Matte fillers can lose sheen above 23 mm³/s on 0.4 mm! Simple shapes & dry spool only.",
     },
     "petg_basic_ultra_safe": {
         "name": "PETG Basic [1/4]: Ultra Safe / Zero Stringing (11 mm³/s)",
@@ -459,13 +459,13 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "tuned_petg_hf": {
         "name": "PETG HF [1/2]: Daily Tuned (19.5 mm³/s)",
-        "short_desc": "240→248°C, bed 75→72°C, safe 19.5 mm³/s, Spiral Lift + 1.5 mm Wipe.",
+        "short_desc": "240→248°C, bed 72→70°C, safe 19.5 mm³/s, 3-layer fan off, Spiral Lift + 1.5 mm Wipe.",
         "watch_out": "PETG HF absorbs moisture very quickly — always dry the spool to avoid bubbles & rough walls.",
     },
     "petg_hf_fast_risk": {
-        "name": "PETG HF [2/2]: Fast / Less Safe (23 mm³/s)",
-        "short_desc": "245→258°C, high 23 mm³/s, fan 35–65% (overhangs 95%), slow-down 4s / 40 mm/s.",
-        "watch_out": "BONE-DRY PETG HF ONLY! Moist filament at 23 mm³/s & 258°C foams and leaves pinholes.",
+        "name": "PETG HF [2/2]: Fast / Less Safe (21 mm³/s)",
+        "short_desc": "245→258°C, calibrated 21 mm³/s, fan 35–65% (overhangs 95%), slow-down 4s / 40 mm/s.",
+        "watch_out": "BONE-DRY PETG HF ONLY! Moist filament at 21 mm³/s & 258°C foams and leaves pinholes.",
     },
     "tuned_pla_silk": {
         "name": "PLA Silk / Silk+ (Mirror Gloss, 12 mm³/s)",
@@ -484,8 +484,8 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "tuned_pla_wood_marble": {
         "name": "PLA Wood / Marble (Anti-Clog, 14 mm³/s)",
-        "short_desc": "215°C, safe 14 mm³/s, short 0.5 mm retraction — prevents fiber clogs.",
-        "watch_out": "Don't leave nozzle idle while hot (wood fibers char); flush with regular PLA afterward.",
+        "short_desc": "220°C, safe 14 mm³/s, short 0.5 mm retraction — prevents fiber clogs (0.4 mm+ nozzle).",
+        "watch_out": "Do NOT use on 0.2 mm nozzle! Don't leave nozzle idle while hot; flush with regular PLA afterward.",
     },
     "tuned_pla_cf": {
         "name": "PLA-CF Carbon Fiber (Smooth Matte, 15 mm³/s)",
@@ -549,7 +549,7 @@ PROCESS_EN: Dict[str, Dict[str, str]] = {
     "proc_028_1_solid_fast": {"desc": "Thick yet solid 0.28 mm layer (70% nozzle): 3 walls 0.46 mm, Gyroid 15%, 3 top layers (0.84 mm), 160 mm/s.", "watch_out": "Very strong and quick for large simple geometry (stands, brackets, big boxes)."},
     "proc_028_2_strong_brackets": {"desc": "Fastest profile for thick brackets & mounts: 4 walls 0.46 mm (1.84 mm!), Gyroid 25%, 4 top layers, 145 mm/s.", "watch_out": "Thicker layers fuse harder thermally — great for functional PLA+ & PETG parts!"},
     "proc_028_3_proto_sealed": {"desc": "2 walls 0.46 mm (no gaps on overhangs!), Lightning 15%, 3 top layers, 200 mm/s — ~50% faster than 0.20 mm!", "watch_out": "Visible layer lines (for fit checks & prototypes); not for heavy mechanical loads."},
-    "proc_028_4_turbo_draft": {"desc": "Fastest sealed 0.4 mm profile: 0.28 mm, 2 walls 0.46 mm, Lightning 12%, 3 top layers, 230 mm/s, 9500 accel.", "watch_out": "Quick fit-check prototypes in PLA Basic/HS only — for PETG use [1/5] or 0.20mm [3/7]."},
+    "proc_028_4_turbo_draft": {"desc": "Fastest sealed 0.4 mm profile: 0.28 mm, 2 walls 0.46 mm, Lightning 12%, 3 top layers, 190 mm/s (26 mm³/s cap), 7500 accel.", "watch_out": "Quick fit-check prototypes in PLA Basic/HS only — for PETG use [1/5] or 0.20mm [3/7]."},
     "proc_028_5_vase_mode": {"desc": "Seamless Vase Mode (spiral_mode=1): one THICK watertight 0.65 mm wall, 4 bottom layers, 0% infill, smooth 80 mm/s!", "watch_out": "Single-perimeter vase models ONLY (no separate pillars or closed roofs)!"},
     # --- 0.2 mm (30) ---
     "proc_n02_006_1_miniatures": {"desc": "Near-resin quality: 0.06 mm, Scarf Seam, 4 walls 0.20 mm, 10 top layers (0.60 mm), 40 mm/s, 2000 accel.", "watch_out": "Very long print time; pure PLA Basic/Matte only (NEVER CF/Wood/Glow on 0.2 mm nozzle!)."},
@@ -641,7 +641,7 @@ PROCESS_EN: Dict[str, Dict[str, str]] = {
     "proc_n08_056_1_solid_fast": {"desc": "Max safe layer height for 0.8 mm (70%): 2 walls 0.86 mm, Gyroid 15%, 3 top layers (1.68 mm), 60 mm/s.", "watch_out": "Set PLA Basic to 230°C for smooth, strong melting on such a wide bead!"},
     "proc_n08_056_2_mega_brackets": {"desc": "Mega-strong large brackets in record time: 3 walls 0.86 mm (~2.6 mm!), Gyroid 25%, 3 top layers, 52 mm/s.", "watch_out": "0.56 mm layers + 3 walls yield extreme resistance to snapping."},
     "proc_n08_056_3_proto_sealed": {"desc": "Blazing-fast big prototype: 2 walls 0.86 mm, Lightning 12%, 3 top layers, 75 mm/s.", "watch_out": "Watertight and 3× faster than 0.20 mm on a 0.4 mm nozzle — ideal for size fit checks!"},
-    "proc_n08_056_4_turbo_draft": {"desc": "Absolute speed record for A1 mini: 0.56 mm, 2 walls 0.86 mm, Lightning 10%, 2 top layers, 90 mm/s.", "watch_out": "Rapid fit-check prototypes in PLA Basic/HS @ 230–235°C only."},
+    "proc_n08_056_4_turbo_draft": {"desc": "Absolute speed record for A1 mini: 0.56 mm, 2 walls 0.86 mm, Lightning 10%, 3 top layers (1.68 mm), ~65 mm/s flow-balanced.", "watch_out": "Rapid fit-check prototypes in PLA Basic/HS @ 230–235°C only."},
     "proc_n08_056_5_planters": {"desc": "Stylish thick ceramic-textured planters & lampshades: 2 walls 0.88 mm (1.76 mm), 3 bottoms, 55 mm/s, aligned seam.", "watch_out": "Bold 0.56 mm ribbing looks genuinely designer on PLA Matte pots and lamps!"},
     "proc_n08_056_6_vase_mode": {"desc": "Armored Vase Mode (spiral_mode=1): one MASSIVE 1.10 mm watertight seamless wall, 3 bottom layers, 35 mm/s!", "watch_out": "Single-perimeter pots, vases & shades ONLY — 100% watertight and prints in minutes!"},
 }
