@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.58] - 2026-12-04
+
+### Fixed
+- **Android Standalone Printer Online Detection with PC Off (`android/src/app/bambuspool/PrintProgressService.java`, `MainActivity.java`, `android/assets/www/index.html`):**
+  - Replays the live `connected` state immediately in `PrintProgressService.onUiAttached()` so returning to the app never stays stuck on a stale `🔴 Offline` badge when the printer powered on in the background.
+  - Wakes sleeping MQTT backoff immediately and drops offline Cloud MQTT sessions on Home Wi-Fi to retry direct LAN MQTT right away instead of waiting 60–75 s.
+  - Capped foreground MQTT retry backoff at `10 s` (keeping `60 s` in background), shortened Home Wi-Fi Cloud-offline → LAN retry to `25 s` (from `75 s`) and offline `pushall` probes to `20 s` (from `45 s`), and added a `visibilitychange` fallback in mobile WebView.
+
 ## [8.3.57] - 2026-12-04
 
 ### Added & Improved

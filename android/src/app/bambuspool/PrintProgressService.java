@@ -162,6 +162,8 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private volatile long lastWakeRetryMs = 0L;
+
     public static void onUiAttached() {
         PrintProgressService svc = instance;
         if (svc == null) return;
@@ -176,6 +178,49 @@ public class PrintProgressService extends Service {
                 svc.detachForeground(true);
                 svc.cancelProgressNotif();
             }
+        }
+        svc.wakeOrRetryIfOffline();
+    }
+
+    public static boolean wakeOrRetryIfOfflineStatic() {
+        PrintProgressService svc = instance;
+        if (svc == null || !svc.running) return false;
+        svc.wakeOrRetryIfOffline();
+        return true;
+    }
+
+    private void wakeOrRetryIfOffline() {
+        if (!running) return;
+        if (printerOnline) {
+            String mode = (activeConnModeLabel != null && !activeConnModeLabel.isEmpty()) ? activeConnModeLabel : "MQTT";
+            notifyUiStatus("connected", mode);
+            if (!serial.isEmpty()) publishRequestAsync(serial, PUSHALL_PAYLOAD);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if ((now - lastWakeRetryMs) < 2500L) return;
+        lastWakeRetryMs = now;
+        mqttFailStreak = 0;
+        final SSLSocket s = mqttSocket;
+        if (s == null || s.isClosed()) {
+            // Worker is sleeping in backoffLock.wait(...) — wake immediately so LAN is retried right away.
+            wakeBackoff();
+            return;
+        }
+        if (isCloudModeSession && MqttHelper.isOnWifiOrVpn(this)) {
+            // Hanging on Cloud MQTT in printer_offline state on Home Wi-Fi: drop Cloud socket on a background
+            // thread so runPersistentLoop() immediately tries direct LAN MQTT instead of waiting.
+            Thread closer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try { s.close(); } catch (Exception ignored) {}
+                }
+            }, "bambuspool-lan-retry");
+            closer.setDaemon(true);
+            closer.start();
+            wakeBackoff();
+        } else if (!serial.isEmpty()) {
+            publishRequestAsync(serial, PUSHALL_PAYLOAD);
         }
     }
 
@@ -759,7 +804,8 @@ public class PrintProgressService extends Service {
             }
 
             if (isCurrentWorker()) {
-                long delayMs = mqttFailStreak <= 1 ? 4500L : Math.min(60000L, 4500L * (1L << Math.min(mqttFailStreak - 1, 4)));
+                long maxBackoffMs = (uiListener != null) ? 10_000L : 60_000L;
+                long delayMs = mqttFailStreak <= 1 ? 4500L : Math.min(maxBackoffMs, 4500L * (1L << Math.min(mqttFailStreak - 1, 4)));
                 synchronized (backoffLock) {
                     if (isCurrentWorker()) {
                         try { backoffLock.wait(delayMs); } catch (InterruptedException ie) { break; }
@@ -878,15 +924,15 @@ public class PrintProgressService extends Service {
                                         offlineSinceMs = now;
                                         markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
-                                    // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~75s
-                                    if ((now - lastProbeSentMs) >= 45_000L) {
+                                    // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~25s
+                                    if ((now - lastProbeSentMs) >= 20_000L) {
                                         lastProbeSentMs = now;
                                         synchronized (out) {
                                             out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
                                             out.flush();
                                         }
                                     }
-                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 75_000L) {
+                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 25_000L) {
                                         try { activeSock.close(); } catch (Exception ignored) {}
                                         break;
                                     }
@@ -905,15 +951,15 @@ public class PrintProgressService extends Service {
                                         markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
                                 } else {
-                                    // Printer went offline mid-session: keep re-probing PUSHALL every 45s & retry LAN every 75s on Wi-Fi!
-                                    if ((now - lastProbeSentMs) >= 45_000L) {
+                                    // Printer went offline mid-session: keep re-probing PUSHALL every 20s & retry LAN every 25s on Wi-Fi!
+                                    if ((now - lastProbeSentMs) >= 20_000L) {
                                         lastProbeSentMs = now;
                                         synchronized (out) {
                                             out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
                                             out.flush();
                                         }
                                     }
-                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 75_000L) {
+                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 25_000L) {
                                         try { activeSock.close(); } catch (Exception ignored) {}
                                         break;
                                     }

@@ -428,7 +428,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             if (!PrintProgressService.isServiceRunning()) {
                 startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
             } else {
-                PrintProgressService.requestPushAllStatic();
+                PrintProgressService.wakeOrRetryIfOfflineStatic();
             }
         }
     }
@@ -1642,7 +1642,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.57";
+            return "8.3.58";
         }
 
         @JavascriptInterface

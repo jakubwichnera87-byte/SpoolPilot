@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.58] - 2026-12-04
+
+### Naprawiono
+- **Wykrywanie włączonej drukarki na Androidzie bez włączonego PC (`android/src/app/bambuspool/PrintProgressService.java`, `MainActivity.java`, `android/assets/www/index.html`):**
+  - `PrintProgressService.onUiAttached()` i `MainActivity.onStart()` natychmiast odtwarzają aktualny stan `Online` w WebView (jeśli drukarka włączyła się, gdy aplikacja była w tle) oraz natychmiast budzą uśpiony backoff MQTT lub przerywają sesję Cloud MQTT w trybie `printer_offline` na domowym Wi-Fi, by od razu połączyć się po LAN.
+  - Ograniczono backoff ponownych prób przy otwartej aplikacji do `10 s` (w tle nadal oszczędne `60 s`), skrócono powrót z Cloud-offline na LAN na Wi-Fi z `75 s` do `25 s` oraz sondowanie `pushall` z `45 s` do `20 s`, a także dodano fallback w `visibilitychange` w WebView.
+
 ## [8.3.57] - 2026-12-04
 
 ### Dodano i Ulepszono
