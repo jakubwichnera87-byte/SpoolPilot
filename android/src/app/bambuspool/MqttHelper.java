@@ -139,18 +139,57 @@ public final class MqttHelper {
         }
     }
 
+    public static Network findWifiOrEthernetNetwork(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            Network active = cm.getActiveNetwork();
+            if (active != null) {
+                NetworkCapabilities ac = cm.getNetworkCapabilities(active);
+                if (ac != null && !ac.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        && (ac.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            || ac.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                    return active;
+                }
+            }
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        && (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                    return n;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public static boolean isOnWifiOrVpn(Context ctx) {
         if (ctx == null) return true;
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return true;
             Network net = cm.getActiveNetwork();
-            if (net == null) return false;
-            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-            if (caps == null) return false;
-            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+            if (net != null) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))) {
+                    return true;
+                }
+            }
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN))) {
+                    return true;
+                }
+            }
+            return false;
         } catch (Exception e) {
             return true;
         }
@@ -266,6 +305,7 @@ public final class MqttHelper {
         if (cleanHost.isEmpty()) {
             throw new UnknownHostException("Empty host");
         }
+        boolean isPrivateLan = isPrivateLanHost(cleanHost);
         boolean isLocalOrVpn = isDirectOverlayOrLanHost(cleanHost);
         // Printers on the LAN / Tailscale use self-signed certificates, so only they get the permissive factory.
         // Bambu Cloud (MQTT with the account token as password) has a publicly trusted certificate: validate the
@@ -277,15 +317,36 @@ public final class MqttHelper {
         SSLSocketFactory factory = validate ? (SSLSocketFactory) SSLSocketFactory.getDefault() : buildPermissiveSslFactory();
         boolean isIpLiteral = cleanHost.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$");
         String targetIp = isIpLiteral ? cleanHost : resolveHostSmart(ctx, cleanHost, false);
-        Network bestNet = isLocalOrVpn ? null : findBestValidatedInternetNetwork(ctx);
+        Network wifiNet = isPrivateLan ? findWifiOrEthernetNetwork(ctx) : null;
+        Network bestNet = isLocalOrVpn ? wifiNet : findBestValidatedInternetNetwork(ctx);
         Socket raw = null;
         SSLSocket ssl = null;
         try {
-            raw = (bestNet != null) ? bestNet.getSocketFactory().createSocket() : new Socket();
-            raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
+            if (bestNet != null) {
+                try {
+                    raw = bestNet.getSocketFactory().createSocket();
+                    raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
+                } catch (Exception netBindErr) {
+                    if (raw != null) {
+                        try { raw.close(); } catch (Exception ignored) {}
+                        raw = null;
+                    }
+                    if (isPrivateLan) {
+                        // Fallback to OS default routing (e.g. Tailscale VPN subnet router reaching 192.168.x.x)
+                        raw = new Socket();
+                        raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
+                    } else {
+                        throw netBindErr;
+                    }
+                }
+            } else {
+                raw = new Socket();
+                raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
+            }
             ssl = (SSLSocket) factory.createSocket(raw, cleanHost, port, true);
-            ssl.setSoTimeout(40000);
+            ssl.setSoTimeout(Math.max(timeoutMs, 10000));
             ssl.startHandshake();
+            ssl.setSoTimeout(40000);
             if (validate && !javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(cleanHost, ssl.getSession())) {
                 throw new javax.net.ssl.SSLPeerUnverifiedException("Certificate does not match host " + cleanHost);
             }
@@ -343,7 +404,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.62\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.63\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -612,11 +673,20 @@ public final class MqttHelper {
             try {
                 File tmp = new File(ctx.getFilesDir(), "bambuspool_mobile_store.tmp");
                 File dst = new File(ctx.getFilesDir(), "bambuspool_mobile_store.json");
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
                 try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                    fos.write(json.getBytes(StandardCharsets.UTF_8));
+                    fos.write(bytes);
                     fos.flush();
                 }
-                return tmp.renameTo(dst);
+                if (tmp.renameTo(dst)) {
+                    return true;
+                }
+                try (FileOutputStream fos2 = new FileOutputStream(dst)) {
+                    fos2.write(bytes);
+                    fos2.flush();
+                }
+                try { tmp.delete(); } catch (Exception ignored) {}
+                return true;
             } catch (Exception e) {
                 return false;
             }

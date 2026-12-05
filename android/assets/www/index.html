@@ -2125,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.62",
+      getAppVersion: () => "8.3.63",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2195,6 +2195,7 @@
       speakPolish: () => {},
       speakText: () => {},
       startMqtt: () => {},
+      getMqttDiagnostic: () => "",
       previewLockScreenBar: () => alert(isMobPl() ? "Pasek ekranu blokady działa w zainstalowanej aplikacji Android APK." : "The lock-screen progress bar works in the installed Android APK."),
       stopLockScreenBar: () => {},
       sendMqttCommand: () => false,
@@ -6558,7 +6559,11 @@
         const errLine = __lastPcErrorDetail
           ? `<div style="margin-top:6px;color:#fca5a5">⚠️ ${escM(__lastPcErrorDetail)}<br><span class="muted">${pl ? "Sprawdź czy SpoolPilot działa na PC i czy Zapora Windows przepuszcza port 8090." : "Verify SpoolPilot is running on PC and Windows Firewall allows port 8090."}</span></div>`
           : "";
-        diag.innerHTML = `<div><strong>${activeTxt}</strong></div><div style="margin-top:4px">🏠 LAN PC: ${lanLine}</div><div>🛡️ Tailscale: ${remLine}</div>${errLine}`;
+        const mqttDiag = (typeof Bridge.getMqttDiagnostic === "function" ? String(Bridge.getMqttDiagnostic() || "").trim() : "");
+        const prIp = String(store.printer?.ip_address || "").trim();
+        const prCodeOk = Boolean(String(store.printer?.access_code || "").trim());
+        const prLine = `<div>🖨️ ${pl ? "Drukarka" : "Printer"}: <strong>${live.online ? "🟢 Online" : "🔴 Offline"}</strong>${prIp ? ` • <code>${escM(prIp)}</code>` : ""}${String(store.printer?.driver_type || "bambu").toLowerCase() === "bambu" ? ` • ${prCodeOk ? "🔑 Code OK" : (pl ? "⚠️ Brak Access Code" : "⚠️ Missing Access Code")}` : ""}</div>${mqttDiag ? `<div class="muted" style="margin-top:3px;font-size:0.72rem;word-break:break-word">📡 ${escM(mqttDiag)}</div>` : ""}`;
+        diag.innerHTML = `<div><strong>${activeTxt}</strong></div><div style="margin-top:4px">${prLine}</div><div style="margin-top:4px">🏠 LAN PC: ${lanLine}</div><div>🛡️ Tailscale: ${remLine}</div>${errLine}`;
       }
       const rcBtn = document.getElementById("cm-btn-reconnect");
       const prBtn = document.getElementById("cm-btn-pair");
@@ -6593,6 +6598,8 @@
       if (diag) diag.innerHTML = `<div class="muted">⏳ ${pl ? "Łączenie..." : "Connecting..."}</div>`;
       if (pref === "standalone") {
         lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
+        connectMqttAuto();
+        pollDirectMultiVendorLan();
         updateNetworkBadge();
         renderConnModeModalState();
         if (store.cloud?.token) syncBambuCloudNow(false, false);
@@ -6610,6 +6617,8 @@
           }
         } catch (_) {}
       }
+      connectMqttAuto();
+      pollDirectMultiVendorLan();
       updateNetworkBadge();
       renderConnModeModalState();
     };
@@ -16869,11 +16878,34 @@
       } catch (_) {}
     };
 
+    window.onNativeAccessCodeRefreshed = (sn, newCode) => {
+      try {
+        const cleanCode = String(newCode || "").trim();
+        const cleanSn = String(sn || "").trim();
+        if (!cleanCode) return;
+        if (!store.printer) store.printer = {};
+        if (!cleanSn || !store.printer.serial_number || String(store.printer.serial_number).trim().toUpperCase() === cleanSn.toUpperCase()) {
+          store.printer.access_code = cleanCode;
+          const codeInp = document.getElementById("cfg-code");
+          if (codeInp) codeInp.value = cleanCode;
+        }
+        if (Array.isArray(store.printers_list)) {
+          store.printers_list.forEach(p => {
+            if (p && cleanSn && String(p.serial_number || "").trim().toUpperCase() === cleanSn.toUpperCase()) {
+              p.access_code = cleanCode;
+            }
+          });
+        }
+        persist(true);
+      } catch (_) {}
+    };
+
     function connectMqttAuto() {
       if (String(store.printer?.driver_type || "bambu").toLowerCase() !== "bambu") {
         try { if (typeof Bridge !== "undefined" && Bridge.stopMqtt) Bridge.stopMqtt(); } catch (_) {}
         return;
       }
+      if (__persistDirty) flushPersistNow();
       Bridge.startMqtt(store.printer.ip_address || "", 8883, "bblp", store.printer.access_code || "", store.printer.serial_number || "", "Auto");
     }
 
@@ -17435,6 +17467,36 @@
         if (prefRes && prefRes.ok) {
           const p = JSON.parse(prefRes.body || "{}");
           if (p.uid) uid = String(p.uid);
+        }
+      } catch (_) {}
+      try {
+        const bindRes = await httpAsync("GET", `${baseHost}/v1/iot-service/api/user/bind`, "", accessToken);
+        if (bindRes && bindRes.ok) {
+          const b = JSON.parse(bindRes.body || "{}");
+          const devs = Array.isArray(b.devices) ? b.devices : [];
+          if (devs.length) {
+            if (!store.printer) store.printer = {};
+            const curSn = String(store.printer.serial_number || "").trim().toUpperCase();
+            const matched = (curSn && devs.find(d => String(d?.dev_id || "").trim().toUpperCase() === curSn)) || devs[0];
+            if (matched) {
+              const devSn = String(matched.dev_id || "").trim();
+              const devCode = String(matched.dev_access_code || "").trim();
+              if (!store.printer.serial_number && devSn) store.printer.serial_number = devSn;
+              if (devCode) store.printer.access_code = devCode;
+              if (!store.printer.name && matched.name) store.printer.name = String(matched.name).trim();
+              const snEl = document.getElementById("cfg-sn");
+              const codeEl = document.getElementById("cfg-code");
+              if (snEl && !snEl.value && store.printer.serial_number) snEl.value = store.printer.serial_number;
+              if (codeEl && devCode) codeEl.value = devCode;
+              if (Array.isArray(store.printers_list)) {
+                store.printers_list.forEach(p => {
+                  if (p && devSn && String(p.serial_number || "").trim().toUpperCase() === devSn.toUpperCase() && devCode) {
+                    p.access_code = devCode;
+                  }
+                });
+              }
+            }
+          }
         }
       } catch (_) {}
       if (!store.cloud) store.cloud = {};
@@ -18160,7 +18222,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.62";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.63";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

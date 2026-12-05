@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.63] - 2026-12-05
+
+### Fixed
+- **Android Wi-Fi Standalone Direct Printer Connection with PC Off (`android/src/app/bambuspool/MqttHelper.java`, `PrintProgressService.java`, `MainActivity.java`, `android/assets/www/index.html`):**
+  - Bound private LAN MQTT & HTTP sockets (`192.168.x.x` / `10.x.x.x` / `172.16–31.x.x`) to the active Wi-Fi/Ethernet `Network` first (with OS default fallback for Tailscale subnet routers), and scanned `getAllNetworks()` in `isOnWifiOrVpn()` so dual Wi-Fi + Mobile Data / VPN phones never route printer LAN packets out the wrong interface.
+  - Raised direct LAN MQTT TCP connect timeout from `1.8 s` to `4.5 s` for Bambu A1 / A1 Mini ESP32 Wi-Fi wakeups, forwarded live `(ip, access_code, serial)` via `Intent` extras from `MainActivity.startMqtt()` so stale disk state never blocks connection, preserved already-online MQTT sessions instead of tearing them down on reconnect, and added `startService()` fallback if Android 12–15 FGS quota blocks `startForegroundService()`.
+  - Added automatic Bambu Cloud LAN `access_code` refresh (`/v1/iot-service/api/user/bind`) when missing or rotated (`auth_failed`), prevented Cloud MQTT from dropping its socket every 25 s when LAN isn't configured or failed auth, wired `forceReconnectMobileNow()` / Standalone mode to trigger `connectMqttAuto()` & `pollDirectMultiVendorLan()`, and surfaced live MQTT connection diagnostics in the Connection Mode modal.
+
 ## [8.3.62] - 2026-12-04
 
 ### Added, Improved & Fixed

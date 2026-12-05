@@ -15,10 +15,12 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.DataInputStream;
 import java.io.OutputStream;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
@@ -46,9 +48,15 @@ public class PrintProgressService extends Service {
     public static final String ACTION_CLEAR_FINISHED = "app.bambuspool.CLEAR_FINISHED";
     public static final String ACTION_STOP = "app.bambuspool.STOP_SERVICE";
 
+    public static final String EXTRA_HOST = "app.bambuspool.EXTRA_HOST";
+    public static final String EXTRA_PORT = "app.bambuspool.EXTRA_PORT";
+    public static final String EXTRA_PASS = "app.bambuspool.EXTRA_PASS";
+    public static final String EXTRA_SERIAL = "app.bambuspool.EXTRA_SERIAL";
+
     public interface UiTelemetryListener {
         void onStatus(String status, String modeLabel);
         void onMqttPayload(String rawJson);
+        void onAccessCodeRefreshed(String serial, String newAccessCode);
     }
 
     private static volatile UiTelemetryListener uiListener;
@@ -84,6 +92,17 @@ public class PrintProgressService extends Service {
     private volatile boolean isCloudModeSession = false;
     private volatile long brokerConnectedSinceMs = 0L;
     private volatile String activeConnModeLabel = "";
+    private volatile String overrideIp = "";
+    private volatile String overrideCode = "";
+    private volatile String overrideSerial = "";
+    private volatile String activeIp = "";
+    private volatile String activeCode = "";
+    private volatile String lastRawTelemetryJson = "";
+    private volatile String lastConnDiag = "";
+    private volatile long lastCloudCodeRefreshMs = 0L;
+    private volatile boolean lastLanAuthFailed = false;
+    private volatile boolean lastSessionWasAuthFailed = false;
+    private volatile String lastSessionError = "";
 
     // Stale-data watchdog: the printer can disappear after a print (smart plug auto-off, sleep, Wi-Fi drop, or a
     // cloud MQTT session that stays connected with no printer messages). Without fresh data the last state
@@ -189,12 +208,26 @@ public class PrintProgressService extends Service {
         return true;
     }
 
+    public static String getLastConnDiagStatic() {
+        PrintProgressService svc = instance;
+        return (svc != null && svc.lastConnDiag != null) ? svc.lastConnDiag : "";
+    }
+
+    private void replayOnlineStateToUi() {
+        String mode = (activeConnModeLabel != null && !activeConnModeLabel.isEmpty()) ? activeConnModeLabel : "MQTT";
+        notifyUiStatus("connected", mode);
+        String cachedJson = lastRawTelemetryJson;
+        UiTelemetryListener l = uiListener;
+        if (l != null && cachedJson != null && !cachedJson.isEmpty()) {
+            try { l.onMqttPayload(cachedJson); } catch (Exception ignored) {}
+        }
+        if (!serial.isEmpty()) publishRequestAsync(serial, PUSHALL_PAYLOAD);
+    }
+
     private void wakeOrRetryIfOffline() {
         if (!running) return;
         if (printerOnline) {
-            String mode = (activeConnModeLabel != null && !activeConnModeLabel.isEmpty()) ? activeConnModeLabel : "MQTT";
-            notifyUiStatus("connected", mode);
-            if (!serial.isEmpty()) publishRequestAsync(serial, PUSHALL_PAYLOAD);
+            replayOnlineStateToUi();
             return;
         }
         long now = System.currentTimeMillis();
@@ -547,12 +580,44 @@ public class PrintProgressService extends Service {
             return START_STICKY;
         }
 
-        if (ACTION_START_OR_RECONNECT.equals(act) || !running) {
+        if (ACTION_START_OR_RECONNECT.equals(act)) {
+            String exHost = intent != null ? intent.getStringExtra(EXTRA_HOST) : null;
+            String exPass = intent != null ? intent.getStringExtra(EXTRA_PASS) : null;
+            String exSerial = intent != null ? intent.getStringExtra(EXTRA_SERIAL) : null;
+            String nextHost = exHost != null ? exHost.trim() : "";
+            String nextPass = exPass != null ? exPass.trim() : "";
+            String nextSn = exSerial != null ? exSerial.trim() : "";
+            boolean credsChanged = false;
+            if (!nextHost.isEmpty() && !nextHost.equals(activeIp)) credsChanged = true;
+            if (!nextPass.isEmpty() && !nextPass.equals(activeCode)) credsChanged = true;
+            if (!nextSn.isEmpty() && !nextSn.equals(serial)) credsChanged = true;
+            if (!nextHost.isEmpty()) overrideIp = nextHost;
+            if (!nextPass.isEmpty()) {
+                overrideCode = nextPass;
+                lastLanAuthFailed = false;
+            }
+            if (!nextSn.isEmpty()) overrideSerial = nextSn;
+
+            // Keep an already-live, online MQTT socket alive when JS re-invokes connectMqttAuto() on open/resume!
+            if (running && printerOnline && !credsChanged && mqttSocket != null && !mqttSocket.isClosed()) {
+                replayOnlineStateToUi();
+                return START_STICKY;
+            }
+            startMqttBackground();
+        } else if (!running) {
             startMqttBackground();
         } else if (!serial.isEmpty()) {
             publishRequestAsync(serial, PUSHALL_PAYLOAD);
         }
         return START_STICKY;
+    }
+
+    public void onTimeout(int startId) {
+        detachForeground(true);
+    }
+
+    public void onTimeout(int startId, int fgsType) {
+        detachForeground(true);
     }
 
     @Override
@@ -728,11 +793,17 @@ public class PrintProgressService extends Service {
                 String ip = MqttHelper.optStr(pr, "ip_address", "").trim();
                 String code = MqttHelper.optStr(pr, "access_code", "").trim();
                 String nextSerial = MqttHelper.optStr(pr, "serial_number", "").trim();
+                if (ip.isEmpty() && !overrideIp.isEmpty()) ip = overrideIp;
+                if (code.isEmpty() && !overrideCode.isEmpty()) code = overrideCode;
+                if (nextSerial.isEmpty() && !overrideSerial.isEmpty()) nextSerial = overrideSerial;
+                activeIp = ip;
+                activeCode = code;
                 String nextPrName = MqttHelper.optStr(pr, "name", "").trim();
                 printerName = !nextPrName.isEmpty() ? nextPrName : "Bambu Lab 3D";
                 if (!nextSerial.equals(serial)) {
                     boolean hadPrevSerial = !serial.isEmpty();
                     serial = nextSerial;
+                    lastLanAuthFailed = false;
                     // Only wipe cached live telemetry on a real printer switch; preserve last-known widget snapshot on cold start/reboot!
                     if (hadPrevSerial) {
                         gcodeState = "IDLE";
@@ -749,6 +820,7 @@ public class PrintProgressService extends Service {
                         lastPrinterDataMs = 0L;
                         finishSeenMs = 0L;
                         printerDataStale = false;
+                        lastRawTelemetryJson = "";
                         ccSched = null;
                         ccLoadedMs = 0L;
                         persistSnapshotAndUpdateWidget();
@@ -761,6 +833,7 @@ public class PrintProgressService extends Service {
                 if (region.isEmpty()) region = "global";
 
                 if (serial.isEmpty()) {
+                    lastConnDiag = "Missing printer serial_number";
                     notifyUiStatus("disconnected", "Waiting for printer setup");
                     if (!previewForced) {
                         detachForeground(true);
@@ -775,15 +848,62 @@ public class PrintProgressService extends Service {
                     continue;
                 }
 
-                boolean connectedOk = false;
-                if (!ip.isEmpty() && !code.isEmpty() && MqttHelper.canAttemptHost(this, ip)) {
-                    connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 1800);
+                // Auto-fetch missing LAN Access Code from Bambu Cloud when on Wi-Fi with IP + Cloud token
+                if (!ip.isEmpty() && code.isEmpty() && !token.isEmpty()) {
+                    String fetchedCode = refreshAccessCodeFromCloudIfNeeded(token, region, serial, false);
+                    if (!fetchedCode.isEmpty()) {
+                        code = fetchedCode;
+                        activeCode = fetchedCode;
+                        overrideCode = fetchedCode;
+                        lastLanAuthFailed = false;
+                    }
                 }
-                if (!connectedOk && isCurrentWorker() && !token.isEmpty() && !uid.isEmpty()) {
+
+                boolean hasCloudFallback = !token.isEmpty() && !uid.isEmpty();
+                boolean connectedOk = false;
+                String lanDiag = "";
+
+                if (!ip.isEmpty() && !code.isEmpty() && MqttHelper.canAttemptHost(this, ip)) {
+                    connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, hasCloudFallback, false);
+                    if (!connectedOk && lastSessionWasAuthFailed && !token.isEmpty() && isCurrentWorker()) {
+                        String refreshed = refreshAccessCodeFromCloudIfNeeded(token, region, serial, true);
+                        if (!refreshed.isEmpty() && !refreshed.equals(code)) {
+                            code = refreshed;
+                            activeCode = refreshed;
+                            overrideCode = refreshed;
+                            lastLanAuthFailed = false;
+                            connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, hasCloudFallback, false);
+                        }
+                    }
+                    if (!connectedOk) {
+                        lastLanAuthFailed = lastSessionWasAuthFailed;
+                        lanDiag = "LAN " + ip + ":8883 -> " + (lastSessionWasAuthFailed ? "auth_failed (check Access Code)" : (lastSessionError.isEmpty() ? "unreachable" : lastSessionError));
+                    } else {
+                        lastLanAuthFailed = false;
+                    }
+                } else if (ip.isEmpty()) {
+                    lanDiag = "LAN skipped (no printer IP)";
+                } else if (code.isEmpty()) {
+                    lanDiag = "LAN skipped (no Access Code)";
+                } else {
+                    lanDiag = "LAN skipped (not on Wi-Fi/VPN)";
+                }
+
+                if (!connectedOk && isCurrentWorker() && hasCloudFallback) {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
                     String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud (Away)";
-                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 7000);
+                    boolean canRetryLan = !ip.isEmpty() && !code.isEmpty() && !lastLanAuthFailed && MqttHelper.canAttemptHost(this, ip);
+                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, canRetryLan);
+                    if (!connectedOk) {
+                        String clDiag = "Cloud " + cloudHost + " -> " + (lastSessionWasAuthFailed ? "auth_failed (re-login Bambu Cloud)" : (lastSessionError.isEmpty() ? "unreachable" : lastSessionError));
+                        lastConnDiag = lanDiag.isEmpty() ? clDiag : (lanDiag + " | " + clDiag);
+                    }
+                } else if (!connectedOk) {
+                    lastConnDiag = lanDiag.isEmpty() ? "No LAN/Cloud credentials" : (lanDiag + " | Cloud not logged in");
+                    if (isCurrentWorker()) {
+                        notifyUiStatus(lastLanAuthFailed ? "auth_failed" : "disconnected", lastConnDiag);
+                    }
                 }
                 if (connectedOk) {
                     mqttFailStreak = 0;
@@ -846,10 +966,66 @@ public class PrintProgressService extends Service {
         }
     }
 
-    private boolean connectAndReadOnce(String host, int port, String user, String pass, String sn, String modeLabel, int timeoutMs) {
+    private String refreshAccessCodeFromCloudIfNeeded(String token, String region, String targetSn, boolean force) {
+        if (token == null || token.isEmpty() || targetSn == null || targetSn.isEmpty()) return "";
+        long now = System.currentTimeMillis();
+        long minInterval = force ? 60_000L : 300_000L;
+        if ((now - lastCloudCodeRefreshMs) < minInterval) return "";
+        lastCloudCodeRefreshMs = now;
+        try {
+            String host = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
+                    ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+            MqttHelper.HttpsRawResult res = MqttHelper.httpsViaDirectIpSni(
+                this, "GET", new URL(host + "/v1/iot-service/api/user/bind"), "", token, false
+            );
+            if (res == null || res.status < 200 || res.status >= 300 || res.body == null || res.body.isEmpty()) {
+                return "";
+            }
+            JSONObject root = new JSONObject(res.body);
+            JSONArray devs = root.optJSONArray("devices");
+            if (devs == null) return "";
+            for (int i = 0; i < devs.length(); i++) {
+                JSONObject d = devs.optJSONObject(i);
+                if (d == null) continue;
+                String devId = MqttHelper.optStr(d, "dev_id", "").trim();
+                if (targetSn.equalsIgnoreCase(devId)) {
+                    String newCode = MqttHelper.optStr(d, "dev_access_code", "").trim();
+                    if (!newCode.isEmpty()) {
+                        try {
+                            JSONObject stObj = new JSONObject(MqttHelper.loadStoreRaw(this));
+                            JSONObject prObj = stObj.optJSONObject("printer");
+                            if (prObj != null) {
+                                prObj.put("access_code", newCode);
+                            }
+                            JSONArray plist = stObj.optJSONArray("printers_list");
+                            if (plist != null) {
+                                for (int j = 0; j < plist.length(); j++) {
+                                    JSONObject pItem = plist.optJSONObject(j);
+                                    if (pItem != null && targetSn.equalsIgnoreCase(MqttHelper.optStr(pItem, "serial_number", "").trim())) {
+                                        pItem.put("access_code", newCode);
+                                    }
+                                }
+                            }
+                            MqttHelper.saveStoreRaw(this, stObj.toString());
+                        } catch (Exception ignored) {}
+                        UiTelemetryListener l = uiListener;
+                        if (l != null) {
+                            try { l.onAccessCodeRefreshed(targetSn, newCode); } catch (Exception ignored) {}
+                        }
+                        return newCode;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private boolean connectAndReadOnce(String host, int port, String user, String pass, String sn, String modeLabel, int timeoutMs, boolean suppressOfflineOnFail, final boolean canRetryLan) {
         SSLSocket sock = null;
         final int myGen = workerGen;
         final boolean isCloudBroker = host != null && host.toLowerCase(Locale.ROOT).contains("bambulab.com");
+        lastSessionWasAuthFailed = false;
+        lastSessionError = "";
         try {
             sock = MqttHelper.connectTlsWithSni(this, host, port, timeoutMs);
             if (!isCurrentWorker() || myGen != workerGen) {
@@ -869,7 +1045,9 @@ public class PrintProgressService extends Service {
             byte[] connack = new byte[rem1];
             in.readFully(connack);
             if ((h1 & 0xF0) != 0x20 || rem1 < 2 || connack[1] != 0) {
-                if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("auth_failed", modeLabel);
+                lastSessionWasAuthFailed = true;
+                lastSessionError = "CONNACK rc=" + (rem1 >= 2 ? (connack[1] & 0xFF) : -1);
+                if (!suppressOfflineOnFail && isCurrentWorker() && myGen == workerGen) notifyUiStatus("auth_failed", modeLabel);
                 return false;
             }
 
@@ -883,6 +1061,7 @@ public class PrintProgressService extends Service {
             isCloudModeSession = isCloudBroker;
             brokerConnectedSinceMs = sessionConnectMs;
             activeConnModeLabel = modeLabel;
+            lastConnDiag = "Connected via " + modeLabel + " (" + host + ":" + port + ")";
 
             if (!isCloudBroker) {
                 // Direct LAN MQTT connects to the printer itself, proving it is powered ON.
@@ -924,7 +1103,7 @@ public class PrintProgressService extends Service {
                                         offlineSinceMs = now;
                                         markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
-                                    // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~25s
+                                    // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~25s ONLY if LAN is configured & valid
                                     if ((now - lastProbeSentMs) >= 20_000L) {
                                         lastProbeSentMs = now;
                                         synchronized (out) {
@@ -932,7 +1111,7 @@ public class PrintProgressService extends Service {
                                             out.flush();
                                         }
                                     }
-                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 25_000L) {
+                                    if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 25_000L) {
                                         try { activeSock.close(); } catch (Exception ignored) {}
                                         break;
                                     }
@@ -951,7 +1130,7 @@ public class PrintProgressService extends Service {
                                         markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
                                 } else {
-                                    // Printer went offline mid-session: keep re-probing PUSHALL every 20s & retry LAN every 25s on Wi-Fi!
+                                    // Printer went offline mid-session: keep re-probing PUSHALL every 20s & retry LAN every 25s on Wi-Fi if LAN is valid!
                                     if ((now - lastProbeSentMs) >= 20_000L) {
                                         lastProbeSentMs = now;
                                         synchronized (out) {
@@ -959,7 +1138,7 @@ public class PrintProgressService extends Service {
                                             out.flush();
                                         }
                                     }
-                                    if (MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 25_000L) {
+                                    if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 25_000L) {
                                         try { activeSock.close(); } catch (Exception ignored) {}
                                         break;
                                     }
@@ -1007,8 +1186,13 @@ public class PrintProgressService extends Service {
             }
             return true;
         } catch (Exception e) {
-            // Do not call stopSelf() here: allow runPersistentLoop() to try Cloud MQTT fallback cleanly.
-            markPrinterOfflineInternal(modeLabel, false, myGen, false);
+            String errMsg = e.getMessage();
+            lastSessionError = (errMsg != null && !errMsg.trim().isEmpty())
+                    ? (e.getClass().getSimpleName() + ": " + errMsg.trim())
+                    : e.getClass().getSimpleName();
+            if (!suppressOfflineOnFail) {
+                markPrinterOfflineInternal(modeLabel, false, myGen, false);
+            }
             return false;
         } finally {
             if (myGen == workerGen) {
@@ -1062,6 +1246,9 @@ public class PrintProgressService extends Service {
     }
 
     private void handleIncomingTelemetry(String jsonStr) {
+        if (jsonStr != null && !jsonStr.isEmpty()) {
+            lastRawTelemetryJson = jsonStr;
+        }
         UiTelemetryListener l = uiListener;
         if (l != null) {
             try { l.onMqttPayload(jsonStr); } catch (Exception ignored) {}

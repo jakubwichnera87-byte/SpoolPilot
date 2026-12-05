@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.63] - 2026-12-05
+
+### Naprawiono
+- **Łączenie drukarki w trybie Wi-Fi Standalone na Androidzie przy wyłączonej aplikacji PC (`android/src/app/bambuspool/MqttHelper.java`, `PrintProgressService.java`, `MainActivity.java`, `android/assets/www/index.html`):**
+  - Przypisano gniazda lokalnego LAN (`192.168.x.x` / `10.x.x.x` / `172.16–31.x.x`) w pierwszej kolejności do interfejsu Wi-Fi/Ethernet (z fallbackiem na trasę domyślną dla Tailscale) oraz rozszerzono `isOnWifiOrVpn()` o sprawdzanie wszystkich aktywnych sieci (`getAllNetworks()`), dzięki czemu telefony z równoczesnym Wi-Fi + LTE/VPN nie gubią pakietów do drukarki.
+  - Zwiększono timeout połączenia LAN MQTT z `1.8 s` do `4.5 s` (stabilne wybudzanie Wi-Fi drukarek Bambu A1 / A1 Mini), przekazano aktualne dane drukarki (`ip`, `access_code`, `serial`) bezpośrednio w `Intent` extras z `startMqtt()`, zachowano aktywną sesję MQTT zamiast jej zrywania przy otwieraniu aplikacji oraz dodano fallback `startService()` przy ograniczeniach FGS na Android 12–15.
+  - Dodano automatyczne pobieranie/odświeżanie LAN `access_code` z Bambu Cloud (`/v1/iot-service/api/user/bind`) gdy brakuje kodu lub został zrotowany (`auth_failed`), wyeliminowano 25-sekundową pętlę rozłączania Cloud MQTT gdy LAN nie ma poprawnego kodu, podpięto `connectMqttAuto()` i `pollDirectMultiVendorLan()` pod przycisk **`⚡ Połącz ponownie`** / tryb **Standalone** oraz dodano czytelną diagnostykę statusu MQTT w oknie trybu połączenia.
+
 ## [8.3.62] - 2026-12-04
 
 ### Dodano, Ulepszono i Naprawiono

@@ -1052,15 +1052,25 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     private void startProgressServiceInternal(String action) {
+        Intent svc = new Intent(MainActivity.this, PrintProgressService.class);
+        svc.setAction(action);
+        startProgressServiceIntent(svc);
+    }
+
+    private void startProgressServiceIntent(Intent svc) {
+        if (svc == null) return;
         try {
-            Intent svc = new Intent(MainActivity.this, PrintProgressService.class);
-            svc.setAction(action);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(svc);
             } else {
                 startService(svc);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception fgsErr) {
+            // Android 12-15 FGS quota / OEM fallback: when Activity is open, startService() still runs live MQTT!
+            try {
+                startService(svc);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void triggerShortVibration() {
@@ -1522,6 +1532,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         sendToJs("window.onNativeMqttMessage && window.onNativeMqttMessage(" + jsQuote(rawJson) + ")");
     }
 
+    @Override
+    public void onAccessCodeRefreshed(String serial, String newAccessCode) {
+        sendToJs("window.onNativeAccessCodeRefreshed && window.onNativeAccessCodeRefreshed(" + jsQuote(serial) + ", " + jsQuote(newAccessCode) + ")");
+    }
+
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
@@ -1642,7 +1657,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.62";
+            return "8.3.63";
         }
 
         @JavascriptInterface
@@ -1732,33 +1747,70 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 boolean isLan = MqttHelper.isPrivateLanHost(host);
                 boolean isTailscale = MqttHelper.isTailscaleOrVpnHost(host);
                 isLocalOrVpn = isLan || isTailscale;
-                // Route LAN and Tailscale VPN (100.x.y.z / *.ts.net) via default OS routing table so tun0 works seamlessly!
-                android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
-                conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
-                conn.setRequestMethod(method);
-                conn.setConnectTimeout(isLan ? 1500 : (isTailscale ? 4500 : 8000));
-                conn.setReadTimeout(isLan ? 18000 : 18000);
-                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
-                conn.setRequestProperty("Accept", "application/json");
-                if (bearerToken != null && !bearerToken.isEmpty()) {
-                    if (bearerToken.regionMatches(true, 0, "X-Api-Key:", 0, 10)) {
-                        String apiKeyVal = bearerToken.substring(10).trim();
-                        if (!apiKeyVal.isEmpty()) {
-                            conn.setRequestProperty("X-Api-Key", apiKeyVal);
+                // Prefer Wi-Fi/Ethernet for private LAN hosts (192.168.x.x) when VPN/Cellular is also active;
+                // keep default OS routing for Tailscale (100.x / *.ts.net) and fallback if LAN is routed via VPN!
+                android.net.Network wifiNet = isLan ? MqttHelper.findWifiOrEthernetNetwork(MainActivity.this) : null;
+                android.net.Network bestNet = isLocalOrVpn ? wifiNet : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                int cTimeout = isLan ? 2200 : (isTailscale ? 4500 : 8000);
+                int code;
+                try {
+                    conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
+                    conn.setRequestMethod(method);
+                    conn.setConnectTimeout(cTimeout);
+                    conn.setReadTimeout(18000);
+                    conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                    conn.setRequestProperty("Accept", "application/json");
+                    if (bearerToken != null && !bearerToken.isEmpty()) {
+                        if (bearerToken.regionMatches(true, 0, "X-Api-Key:", 0, 10)) {
+                            String apiKeyVal = bearerToken.substring(10).trim();
+                            if (!apiKeyVal.isEmpty()) {
+                                conn.setRequestProperty("X-Api-Key", apiKeyVal);
+                            }
+                        } else {
+                            conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
                         }
+                    }
+                    if (bodyJson != null && !bodyJson.isEmpty()) {
+                        conn.setDoOutput(true);
+                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+                            os.flush();
+                        }
+                    }
+                    code = conn.getResponseCode();
+                } catch (Exception lanBindErr) {
+                    if (isLan && wifiNet != null) {
+                        if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+                        conn = (HttpURLConnection) parsedUrl.openConnection();
+                        conn.setRequestMethod(method);
+                        conn.setConnectTimeout(cTimeout);
+                        conn.setReadTimeout(18000);
+                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                        conn.setRequestProperty("Accept", "application/json");
+                        if (bearerToken != null && !bearerToken.isEmpty()) {
+                            if (bearerToken.regionMatches(true, 0, "X-Api-Key:", 0, 10)) {
+                                String apiKeyVal = bearerToken.substring(10).trim();
+                                if (!apiKeyVal.isEmpty()) {
+                                    conn.setRequestProperty("X-Api-Key", apiKeyVal);
+                                }
+                            } else {
+                                conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+                            }
+                        }
+                        if (bodyJson != null && !bodyJson.isEmpty()) {
+                            conn.setDoOutput(true);
+                            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                            try (OutputStream os = conn.getOutputStream()) {
+                                os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
+                                os.flush();
+                            }
+                        }
+                        code = conn.getResponseCode();
                     } else {
-                        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+                        throw lanBindErr;
                     }
                 }
-                if (bodyJson != null && !bodyJson.isEmpty()) {
-                    conn.setDoOutput(true);
-                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                    try (OutputStream os = conn.getOutputStream()) {
-                        os.write(bodyJson.getBytes(StandardCharsets.UTF_8));
-                        os.flush();
-                    }
-                }
-                int code = conn.getResponseCode();
                 InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
                 StringBuilder sb = new StringBuilder();
                 if (is != null) {
@@ -2108,7 +2160,18 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 stopMqtt();
                 return;
             }
-            startProgressServiceInternal(PrintProgressService.ACTION_START_OR_RECONNECT);
+            Intent svc = new Intent(MainActivity.this, PrintProgressService.class);
+            svc.setAction(PrintProgressService.ACTION_START_OR_RECONNECT);
+            if (host != null && !host.trim().isEmpty()) svc.putExtra(PrintProgressService.EXTRA_HOST, host.trim());
+            if (port > 0) svc.putExtra(PrintProgressService.EXTRA_PORT, port);
+            if (pass != null && !pass.trim().isEmpty()) svc.putExtra(PrintProgressService.EXTRA_PASS, pass.trim());
+            if (serial != null && !serial.trim().isEmpty()) svc.putExtra(PrintProgressService.EXTRA_SERIAL, serial.trim());
+            startProgressServiceIntent(svc);
+        }
+
+        @JavascriptInterface
+        public String getMqttDiagnostic() {
+            return PrintProgressService.getLastConnDiagStatic();
         }
 
         @JavascriptInterface
