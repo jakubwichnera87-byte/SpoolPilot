@@ -17,14 +17,14 @@ _PL_DIACRITIC_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
 
 def test_all_24_filaments_and_120_processes_have_official_bambu_comparisons() -> None:
     assert obs.OFFICIAL_BAMBU_SOURCE["repo"] == "bambulab/BambuStudio"
-    assert len(obs.OFFICIAL_BAMBU_FILAMENT_SPECS) == 14
-    assert len(obs.OFFICIAL_BAMBU_FILAMENT_TDS) == 14
+    assert len(obs.OFFICIAL_BAMBU_FILAMENT_SPECS) == 17
+    assert len(obs.OFFICIAL_BAMBU_FILAMENT_TDS) == 17
     assert len(obs.OFFICIAL_BAMBU_PROCESS_SPECS) == 29
 
     payload = build_offline_payload()
     assert payload["official_bambu_source"]["commit"] == obs.OFFICIAL_BAMBU_SOURCE["commit"]
-    assert len(payload["filament_profiles"]) == 24
-    assert len(payload["process_profiles"]) == 120
+    assert len(payload["filament_profiles"]) == 27
+    assert len(payload["process_profiles"]) == 121
 
     # Verify renewed PETG Basic V3.0 official data is accurate
     petg_basic = next(f for f in payload["filament_profiles"] if f["id"] == "tuned_petg_basic")

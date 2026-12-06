@@ -1336,13 +1336,13 @@
 
     const endLines = [
       `; ===== SpoolPilot Offline End Preview (${isA1Full ? "A1 256mm" : "A1 mini 180mm"}) =====`,
-      `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.5mm + <150C snap)" : "OFF"}`,
+      `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.8mm safe total + 140C snap)" : "OFF"}`,
       `; AMS Unload: ${c.ams_unload_end !== false ? "ON" : "OFF"} | End Bed: ${anyCool ? "off (overridden by cooling)" : (c.end_bed_mode || "off")}`,
       `; Active Cooling: ${c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +10mm, guard <=${safeCeil}mm)` : "OFF"} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
       `; Auto-Eject: ${c.auto_eject ? "ON (height/by-object guarded)" : "OFF"}`,
       "",
     ];
-    if (c.anti_ooze_tip) endLines.push("G92 E0\nG1 E-4.5 F1800 ; Pre-cut anti-ooze retract");
+    if (c.anti_ooze_tip) endLines.push("G92 E0\nG1 E-1.8 F3600 ; Snap retract before lift\nM83\nG1 E-3.0 F600 ; Safe pressure-relief retract (-4.8mm total, stays in meltzone)");
     if (!anyCool && c.end_bed_mode === "warm_55") endLines.push("M140 S55 ; Keep bed warm 55C");
     else if (!anyCool && c.end_bed_mode === "warm_70") endLines.push("M140 S70 ; Keep bed warm 70C");
     else endLines.push("M140 S0 ; Bed heater off");
@@ -1599,7 +1599,7 @@
           ${mobChk("parallel_preheat", tr("Równoległe grzanie stołu i dyszy", "Parallel Bed & Nozzle Preheat"), tr("Grzeje stół i dyszę jednocześnie zamiast po kolei (~45 s krótszy start).", "Heats bed & nozzle together instead of sequentially (~45s faster start)."))}
           ${mobChk("vibration_sweep", tr("Test rezonansu silników (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test wibracji przed drukiem — można wyłączyć, gdy drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
           ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
-          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -12 mm przed cięciem, schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Pulls -12 mm before cut, cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
+          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
           ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
           ${mobChk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temp. stołu poniżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C below (e.g. 35°C), then auto-parks & disables steppers."))}
           ${mobChk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu poniżej). Działa bez SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode below). Works standalone; mutually exclusive with Live LAN MQTT."))}

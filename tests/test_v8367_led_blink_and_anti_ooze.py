@@ -1,6 +1,6 @@
-"""v8.3.67 regression tests for:
+"""v8.3.67+ regression tests for:
 1) Real 3x LED blink after print via LAN MQTT (`blink_chamber_light`) on A1/A1 mini/P1S + M960/M400 on X1C.
-2) Upgraded Anti-Ooze Clean Tip (-12 mm @ F600 pre-cut meltzone pull, -8 mm no-AMS-unload hot pull,
+2) Safe Anti-Ooze Clean Tip (-3.0 mm @ F600 pre-cut & no-AMS pressure-relief pull, -4.8 mm total inside meltzone,
    real M109 S140 nozzle solidification before 3x wiper snap, and broad Bambu Studio 2026 Stage-1 regex).
 """
 
@@ -37,9 +37,10 @@ def test_anti_ooze_a1_mini_a1_full_no_ams_and_corexy():
     out_m, _ = _apply_anti_ooze_clean_tip(a1m_end, base_printer="Bambu Lab A1 mini 0.4 nozzle")
     assert "G1 E-1.8 F3600" in out_m
     assert "G1 E-0.8 F2400" not in out_m
-    assert "G1 E-12.0 F600" in out_m
-    # Pre-cut evacuation happens BEFORE M620 S255
-    assert out_m.index("G1 E-12.0 F600") < out_m.index("M620 S255")
+    assert "G1 E-3.0 F600" in out_m
+    assert "E-12" not in out_m and "E-8" not in out_m
+    # Pre-cut pressure relief happens BEFORE M620 S255
+    assert out_m.index("G1 E-3.0 F600") < out_m.index("M620 S255")
     # Real cooling via M109 S140 happens AFTER M621 S255 and BEFORE wiper snaps
     assert "M109 S140" in out_m
     assert out_m.index("M621 S255") < out_m.index("M109 S140") < out_m.index("G1 X0 F30000")
@@ -51,13 +52,14 @@ def test_anti_ooze_a1_mini_a1_full_no_ams_and_corexy():
     assert "G1 X-28.5 F30000" in out_a1
     assert "M109 S140" in out_a1
 
-    # 3. AMS unload disabled (no M620 S255 / M621 S255): hot -8mm pull & M109 S140 injected BEFORE factory M104 S0!
+    # 3. AMS unload disabled (no M620 S255 / M621 S255): safe -3.0mm pull & M109 S140 injected BEFORE factory M104 S0!
     no_ams_end = "G92 E0\nG1 E-0.8 F1800\nM104 S0\nM140 S0\nM18\n"
     out_no_ams, _ = _apply_anti_ooze_clean_tip(no_ams_end, base_printer="Bambu Lab A1 mini 0.4 nozzle")
-    assert "G1 E-8.0 F600" in out_no_ams
+    assert "G1 E-3.0 F600" in out_no_ams
+    assert "E-8" not in out_no_ams and "E-12" not in out_no_ams
     assert "M109 S140" in out_no_ams
-    # Hot retract & cool-down must run BEFORE the first M104 S0 turns heater off prematurely
-    assert out_no_ams.index("\nG1 E-8.0 F600") < out_no_ams.index("\nM109 S140") < out_no_ams.index("\nM104 S0")
+    # Safe retract & cool-down must run BEFORE the first M104 S0 turns heater off prematurely
+    assert out_no_ams.index("\nG1 E-3.0 F600") < out_no_ams.index("\nM109 S140") < out_no_ams.index("\nM104 S0")
 
     # 4. CoreXY P1S: Stage 1 retract only, zero negative-X A1 chute moves
     out_p1s, _ = _apply_anti_ooze_clean_tip(a1m_end, base_printer="Bambu Lab P1S 0.4 nozzle")

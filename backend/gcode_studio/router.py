@@ -223,12 +223,12 @@ CATEGORIES_ORDER = [
     "⭐ Moje Zestawy",
 ]
 
-FILAMENT_SUBGROUPS = ["Wszystkie", "PLA Basic", "PLA Matte", "PETG Basic", "PETG HF", "Inne"]
+FILAMENT_SUBGROUPS = ["Wszystkie", "PLA Basic", "PLA Matte", "PETG Basic", "PETG HF", "TPU", "Inne"]
 
 
 @router.get("/catalog")
 async def get_gcode_studio_catalog() -> dict[str, Any]:
-    """Full catalog of presets, 120 nozzle process profiles, 24 tuned filaments, 12 melodies, wizard & Bambu status."""
+    """Full catalog of presets, 121 nozzle process profiles, 27 tuned filaments, 12 melodies, wizard & Bambu status."""
     presets_out = [
         i18n_en.enrich_preset_en(
             {

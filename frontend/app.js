@@ -12427,7 +12427,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "calc_ams_purge", ico: "🎨", en: "AMS Batch & Purge (Poop) Cost Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge na pełnym stole)", catEn: "Calculator", catPl: "Kalkulator", kw: "ams batch purge poop odpad wielokolorowy kalkulator koszt kopie", run: () => _openCalcBoxPc("#cs-ams-copies") },
     { id: "calc_mat_compare", ico: "⚖️", en: "Filament Material Comparator (PLA vs PETG vs ABS vs TPU vs CF)", pl: "Porównywarka materiałów 3D (PLA / PETG / ABS / ASA / TPU / PA-CF)", catEn: "Calculator", catPl: "Kalkulator", kw: "porownywarka materialow compare pla petg abs asa tpu cf temperatura wytrzymałość", run: () => _openCalcBoxPc("#cs-cmp-a") },
     { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 86 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport m600", run: () => _openGcodeStudioView("presets") },
-    { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles (vs Bambu)", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty (vs Bambu)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
+    { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 121 Nozzle & 27 Filament Profiles (Bambu TPU / PLA / PETG)", pl: "G-code Studio: 121 Profili dysz i 27 Filamentów (Bambu TPU / PLA / PETG)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned tpu ams 95a 90a porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
     { id: "gs_wizard", ico: "🧙", en: "G-code Studio: Custom Printer Profile Wizard", pl: "G-code Studio: Kreator własnego profilu drukarki", catEn: "G-code Studio", catPl: "G-code Studio", kw: "wizard kreator profilu drukarki start end gcode staly", run: () => _openGcodeStudioView("wizard") },
     { id: "gs_manager_dups", ico: "🧹", en: "Bambu Profile Manager & Duplicate Cleaner", pl: "Menedżer profili Bambu Studio i Usuwanie duplikatów", catEn: "G-code Studio", catPl: "G-code Studio", kw: "duplikaty duplicates menedzer profili czyszczenie usun kopia zip", run: () => _openGcodeStudioView("manager") },
     { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf, Diff i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario star wars nokia tetris zelda rentgen xray diff", run: () => _openGcodeStudioView("tools") },
@@ -14470,7 +14470,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.73";
+    const curVer = info?.current_version || "8.3.74";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

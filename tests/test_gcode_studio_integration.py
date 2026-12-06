@@ -108,12 +108,13 @@ def test_gcode_studio_catalog_combos_apply_melodies_wizard_profiles_and_tools(tm
         assert r_cat.status_code == 200
         cat = r_cat.json()
         assert cat["ok"] is True
-        assert len(cat["presets"]) == 94
-        assert len(cat["process_profiles"]) == 120
-        assert len(cat["filament_profiles"]) == 24
+        assert len(cat["presets"]) == 97
+        assert len(cat["process_profiles"]) == 121
+        assert len(cat["filament_profiles"]) == 27
         assert len(cat["melodies"]) == 12
         for n in ("0.2", "0.4", "0.6", "0.8"):
-            assert sum(1 for p in cat["process_profiles"] if p["nozzle"] == n) == 30
+            expected_n = 31 if n == "0.4" else 30
+            assert sum(1 for p in cat["process_profiles"] if p["nozzle"] == n) == expected_n
 
         # 2. Custom Combos CRUD (stored in isolated SPOOLPILOT_DATA_DIR)
         r_cs = client.post(
@@ -249,9 +250,9 @@ def test_android_offline_bundle_parity():
     assert bundle_js.startswith("window.GCODE_STUDIO_OFFLINE = ")
     raw_json = bundle_js[len("window.GCODE_STUDIO_OFFLINE = ") :].strip().rstrip(";")
     data = json.loads(raw_json)
-    assert len(data["presets"]) == 94
-    assert len(data["process_profiles"]) == 120
-    assert len(data["filament_profiles"]) == 24
+    assert len(data["presets"]) == 97
+    assert len(data["process_profiles"]) == 121
+    assert len(data["filament_profiles"]) == 27
     assert len(data["melodies"]) == 12
     assert (REPO_ROOT / "android" / "assets" / "www" / "gcode_studio_mobile.js").is_file()
     android_html = (REPO_ROOT / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
@@ -282,7 +283,7 @@ def test_latest_hardware_safety_guards_present_print_auto_eject_anti_ooze_and_co
     assert "max_layer_z < 120.0" in ej_g and 'print_sequence != "by object"' in ej_g and "G4 S420" in ej_g
 
     ao_g, _ = _apply_anti_ooze_clean_tip(end_sample)
-    assert "G1 E-12.0 F600" in ao_g and "M109 S140" in ao_g and 'print_sequence == "by object"' in ao_g
+    assert "G1 E-3.0 F600" in ao_g and "E-12" not in ao_g and "M109 S140" in ao_g and 'print_sequence == "by object"' in ao_g
 
     cfg = WizardConfig(wait_bed_cool=True, wait_bed_cool_temp="39", wait_bed_cool_sec=210)
     res = build_wizard_gcodes(cfg)
