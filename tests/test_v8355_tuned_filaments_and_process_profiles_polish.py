@@ -22,11 +22,11 @@ def _num(val: Any) -> float:
 
 
 def test_all_24_filaments_have_calibrated_plate_temps_and_volumetric_caps() -> None:
-    assert len(FILAMENT_PRESET_SPECS) == 24
+    assert len(FILAMENT_PRESET_SPECS) == 27
 
     for pid, spec in FILAMENT_PRESET_SPECS.items():
         ov = spec["filament_ov"]
-        # Smooth PEI + SuperTack + Cool Plate explicit temps present on all 24 filaments
+        # Smooth PEI + SuperTack + Cool Plate explicit temps present on all 27 filaments
         for key in (
             "hot_plate_temp",
             "hot_plate_temp_initial_layer",
@@ -92,7 +92,7 @@ def test_filament_writer_enables_02mm_nozzle_only_for_19_clean_filaments(tmp_pat
 
     all_ids = list(FILAMENT_PRESET_SPECS.keys())
     installed = _write_filament_profiles_to_bambu(all_ids)
-    assert len(installed) == 24
+    assert len(installed) == 27
 
     fdir = user_dir / "filament"
     clean_with_02 = 0
@@ -112,12 +112,12 @@ def test_filament_writer_enables_02mm_nozzle_only_for_19_clean_filaments(tmp_pat
             assert "Bambu Lab A1 0.2 nozzle" in compat, f"{pid} should support 0.2 nozzle"
             clean_with_02 += 1
 
-    assert excluded_without_02 == 5
+    assert excluded_without_02 == 8
     assert clean_with_02 == 19
 
 
 def test_all_120_process_profiles_respect_flow_accel_overlap_and_official_evst() -> None:
-    assert len(PROCESS_PRESET_SPECS) == 120
+    assert len(PROCESS_PRESET_SPECS) == 121
 
     caps = {"0.2": 7.5, "0.4": 26.0, "0.6": 30.0, "0.8": 32.0}
     defw = {"0.2": 0.22, "0.4": 0.44, "0.6": 0.65, "0.8": 0.85}

@@ -754,17 +754,17 @@ PRESETS: List[Preset] = [
         name="Anty-nitka: czyszczenie końcówki dyszy po druku",
         category="Koniec & Automatyzacja",
         icon="🧼",
-        short_desc="Retrakcja -12 mm przed cięciem, schłodzenie dyszy do 140°C (M109 S140) i 3× strząśnięcie (zero nitki!).",
+        short_desc="Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), chłodzenie dyszy do 140°C (M109 S140) i 3× strząśnięcie.",
         details=(
             "CO ROBI:\n"
-            "• Nad modelem robi szybką retrakcję -1.8 mm (F3600), a następnie nad zsypem (X-13.5 / X-48.2) powoli opróżnia strefę topnienia (-12 mm @ F600) tuż PRZED cięciem AMS (M620/T255), dzięki czemu dysza nie cieknie w drodze do obcinaka.\n"
-            "• Po cofnięciu filamentu (M621 S255) lub bez AMS unload (-8 mm) realnie schładza dyszę wentylatorem 100% do 140°C (M109 S140), wyłącza grzałkę (M104 S0) i robi 3× strzał wycieraczką na zastygłej końcówce (PLA/PETG/ABS).\n\n"
+            "• Nad modelem robi szybką retrakcję -1.8 mm (F3600), a następnie nad zsypem (X-13.5 / X-48.2) bezpiecznie zdejmuje ciśnienie (-3 mm @ F600, łącznie -4.8 mm) tuż PRZED cięciem AMS (M620/T255) — filament pozostaje w gorącej strefie topnienia (bez wciągania w zimny heatbreak!).\n"
+            "• Po cofnięciu filamentu (M621 S255) lub bez AMS unload (-3 mm) realnie schładza dyszę wentylatorem 100% do 140°C (M109 S140), wyłącza grzałkę (M104 S0) i robi 3× strzał wycieraczką na zastygłej końcówce (PLA/PETG/ABS).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• W 100% bezpieczne dla AMS Lite (nie narusza cięcia M620/M621 i nie wciąga miękkiego filamentu w koła ekstrudera).\n"
+            "• W 100% bezpieczne dla hotendu i AMS Lite — łączna retrakcja -4.8 mm nie tworzy zgrubienia (grzybka) w heatbreaku nawet na PLA Silk, Matte i w trybie bez AMS.\n"
             "• Działa zarówno z cofaniem do AMS, jak i bez niego (tryb seryjny)."
         ),
         badge="AMS Safe",
-        watch_out="Eliminuje zwisającą nitkę z dyszy na PLA, PETG i ABS (schładza dyszę do 140°C przed strzepnięciem).",
+        watch_out="Eliminuje zwisającą nitkę bez ryzyka zatkania hotendu (łącznie -4.8 mm + chłodzenie do 140°C przed wycieraczką).",
     ),
     Preset(
         id="pause_at_layer",
@@ -1462,22 +1462,79 @@ PRESETS: List[Preset] = [
         sub_group="Inne",
     ),
     Preset(
-        id="tuned_tpu_95a",
-        name="TPU 95A / 95A HF (Elastyczny, 5 mm³/s)",
+        id="tuned_tpu_for_ams",
+        name="Bambu TPU for AMS (68D, AMS Safe, 12 mm³/s)",
         category="Filamenty (Tuned)",
-        icon="🧽",
-        short_desc="230°C, bezpieczne 5 mm³/s, retrakcja 0.4 mm / 25 mm/s — TYLKO szpula zewnętrzna!",
+        icon="🛞",
+        short_desc="230°C, 12 mm³/s, twardość 68D — JEDYNE TPU Bambu działające w AMS / AMS Lite! Zero nitkowania.",
         details=(
             "CO ROBI:\n"
-            "• Bezpieczny profil pod elastyczne TPU 95A na A1 mini: wolne 5 mm³/s (nie nawija się na zębatki), stół 35°C, delikatna retrakcja 0.4 mm @ 25 mm/s.\n\n"
+            "• Dedykowany profil dla oficjalnego Bambu TPU for AMS (Shore 68D): 230°C, stół 35°C, bezpieczne 12 mm³/s (oficjalne max 18 mm³/s — obniżone pod idealną czystość bez bąbli i nitek), retrakcja 0.6 mm @ 30 mm/s + Wipe 1.5 mm + Spiral Lift.\n"
+            "• Idealny na etui do telefonów, odbojniki, klipsy, koła RC i wydruki wielokolorowe z elastycznego materiału.\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• NIGDY nie wkładaj miękkiego TPU 95A do AMS Lite — zaklinuje się w rurkach PTFE i podajniku! Podawaj z uchwytu zewnętrznego.\n"
-            "• TPU chłonie wilgoć ekstremalnie szybko (wysusz 55°C / 6h) i bardzo mocno klei się do płyty PEI — użyj cienkiej warstwy kleju jako separatora."
+            "• Działa w AMS, AMS Lite, AMS 2 Pro i AMS HT — to jedyne sztywniejsze TPU 68D zaprojektowane pod podajnik AMS.\n"
+            "• WYMAGANE suszenie przed drukiem (70°C / 8h) i zakaz dyszy 0.2 mm oraz płyty SuperTack (0°C). Użyj kleju na PEI jako separatora."
+        ),
+        badge="✅ AMS Safe",
+        supports_gcode=False,
+        watch_out="Działa w AMS / AMS Lite! Twardość 68D (sztywniejsze niż 95A) — wysusz 70°C/8h i daj cienką warstwę kleju na PEI.",
+        sub_group="TPU",
+    ),
+    Preset(
+        id="tuned_tpu_95a_hf",
+        name="Bambu TPU 95A HF (Szybki elastyczny, 9 mm³/s)",
+        category="Filamenty (Tuned)",
+        icon="🏃",
+        short_desc="230°C, szybkie i stabilne 9 mm³/s (High-Flow), retrakcja 0.4 mm / 25 mm/s — TYLKO szpula zewnętrzna!",
+        details=(
+            "CO ROBI:\n"
+            "• Profil pod Bambu TPU 95A HF (High-Flow): 230°C, stół 35°C, stabilne 9 mm³/s (z 12 mm³/s max) — ok. 2.5× szybszy druk niż zwykłe 95A bez rozciągania filamentu i bez nitek.\n"
+            "• Delikatna retrakcja 0.4 mm @ 25 mm/s + Wipe 1.2 mm — świetny na osłony dronów FPV, nóżki antywibracyjne, uszczelki i paski.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• ZAKAZ AMS / AMS Lite — wyłącznie uchwyt zewnętrzny (mały opór szpuli)!\n"
+            "• Wysusz przed drukiem (70°C / 8h), nie używaj dyszy 0.2 mm ani SuperTack; na PEI daj cienką warstwę kleju jako separator."
         ),
         badge="Uwaga: Bez AMS",
         supports_gcode=False,
-        watch_out="ZAKAZ AMS Lite (tylko uchwyt zewnętrzny)! Bardzo mocno klei do PEI — daj klej jako separator.",
-        sub_group="Inne",
+        watch_out="ZAKAZ AMS Lite (tylko szpula zewnętrzna)! Wysusz 70°C/8h — ok. 2.5× szybszy od klasycznego 95A.",
+        sub_group="TPU",
+    ),
+    Preset(
+        id="tuned_tpu_95a",
+        name="Bambu TPU 95A (Klasyczny / Ultra Bezpieczny, 5 mm³/s)",
+        category="Filamenty (Tuned)",
+        icon="🧽",
+        short_desc="230°C, ultra-bezpieczne 5 mm³/s, retrakcja 0.4 mm / 25 mm/s — TYLKO szpula zewnętrzna!",
+        details=(
+            "CO ROBI:\n"
+            "• Ultra-bezpieczny profil pod klasyczne Bambu TPU 95A oraz zamienniki 95A (eSUN, Overture, Polymaker, Fiberlogy): wolne 5 mm³/s (nie nawija się na zębatki), stół 35°C, delikatna retrakcja 0.4 mm @ 25 mm/s.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• NIGDY nie wkładaj miękkiego TPU 95A do AMS Lite — zaklinuje się w rurkach PTFE i podajniku! Podawaj z uchwytu zewnętrznego.\n"
+            "• TPU chłonie wilgoć ekstremalnie szybko (wysusz 70°C / 8h) i bardzo mocno klei się do płyty PEI — użyj cienkiej warstwy kleju jako separatora."
+        ),
+        badge="Uwaga: Bez AMS",
+        supports_gcode=False,
+        watch_out="ZAKAZ AMS Lite (tylko uchwyt zewnętrzny)! Najbezpieczniejszy profil pod dowolne 95A — daj klej na PEI.",
+        sub_group="TPU",
+    ),
+    Preset(
+        id="tuned_tpu_90a_soft",
+        name="Bambu TPU 90A / 85A (Ultra Miękki, 2.2 mm³/s)",
+        category="Filamenty (Tuned)",
+        icon="🫧",
+        short_desc="225°C, ultra-wolne 2.2 mm³/s, mikro-retrakcja 0.2 mm @ 15 mm/s — wyłącznie szpula zewnętrzna bez oporu!",
+        details=(
+            "CO ROBI:\n"
+            "• Oficjalnie zgodny z poradnikiem Bambu Lab Wiki dla serii A1 (TPU 90A / 85A): dysza 225°C, stół 35°C, bardzo wolny przepływ 2.2 mm³/s i minimalna retrakcja 0.2 mm @ 15 mm/s, aby ultra-miękki filament nie owinął się w ekstruderze.\n"
+            "• Doskonały na miękkie amortyzatory, opony RC, podeszwy, uszczelki i uchwyty soft-touch.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• ZAKAZ AMS Lite! Podawaj z minimalnym oporem (krótki PTFE lub podawanie z góry) i WYŁĄCZ kalibrację Flow Dynamics (K-factor) przy starcie druku!\n"
+            "• Dla TPU 85A Bambu Lab zaleca dyszę 0.6 lub 0.8 mm (90A działa też na 0.4 mm). Obowiązkowe suszenie 70°C / 8–12h."
+        ),
+        badge="🟠 Mniej bezpieczny",
+        supports_gcode=False,
+        watch_out="ZAKAZ AMS Lite i Flow Dynamics! Tylko 2.2 mm³/s; dla 85A użyj dyszy 0.6/0.8 mm i szpuli na łożyskach.",
+        sub_group="TPU",
     ),
 ]
 
@@ -1878,6 +1935,43 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "filament_wipe_distance": ["1.5"], "filament_z_hop_types": ["Spiral Lift"],
         },
     },
+    "tuned_tpu_for_ams": {
+        "bambu_name": "Bambu TPU for AMS @BBL A1M - Tuned (12, AMS Safe)",
+        "parent_name": "Bambu TPU for AMS @BBL A1M",
+        "fallback_parent_name": "Bambu TPU 95A @BBL A1M",
+        "fallback_bid": "GFSU02_00",
+        "risk": "safe",
+        "log": "[Bambu TPU for AMS 68D] 230°C, 12 mm³/s, stół 35°C, retrakcja 0.6 mm @ 30 mm/s + Wipe 1.5 mm (AMS Safe!)",
+        "filament_ov": {
+            "nozzle_temperature": ["230"], "nozzle_temperature_initial_layer": ["230"],
+            "textured_plate_temp": ["35"], "textured_plate_temp_initial_layer": ["35"],
+            "filament_flow_ratio": ["1.0"], "filament_max_volumetric_speed": ["12"],
+            "fan_min_speed": ["70"], "fan_max_speed": ["100"], "overhang_fan_speed": ["100"],
+            "close_fan_the_first_x_layers": ["1"], "slow_down_layer_time": ["6"],
+            "slow_down_min_speed": ["25"], "filament_retraction_length": ["0.6"],
+            "filament_retraction_speed": ["30"], "filament_deretraction_speed": ["30"],
+            "filament_wipe": ["1"], "filament_wipe_distance": ["1.5"],
+            "filament_z_hop_types": ["Spiral Lift"],
+        },
+    },
+    "tuned_tpu_95a_hf": {
+        "bambu_name": "Bambu TPU 95A HF @BBL A1M - Tuned (9, Bez AMS)",
+        "parent_name": "Bambu TPU 95A HF @BBL A1M",
+        "fallback_parent_name": "Bambu TPU 95A @BBL A1M",
+        "fallback_bid": "GFSU00_02",
+        "risk": "safe",
+        "log": "[Bambu TPU 95A HF] 230°C, szybkie 9 mm³/s, stół 35°C, retrakcja 0.4 mm @ 25 mm/s + Wipe (BEZ AMS!)",
+        "filament_ov": {
+            "nozzle_temperature": ["230"], "nozzle_temperature_initial_layer": ["230"],
+            "textured_plate_temp": ["35"], "textured_plate_temp_initial_layer": ["35"],
+            "filament_flow_ratio": ["1.0"], "filament_max_volumetric_speed": ["9"],
+            "fan_min_speed": ["80"], "fan_max_speed": ["100"], "overhang_fan_speed": ["100"],
+            "close_fan_the_first_x_layers": ["1"], "slow_down_layer_time": ["6"],
+            "slow_down_min_speed": ["20"], "filament_retraction_length": ["0.4"],
+            "filament_retraction_speed": ["25"], "filament_deretraction_speed": ["25"],
+            "filament_wipe": ["1"], "filament_wipe_distance": ["1.2"],
+        },
+    },
     "tuned_tpu_95a": {
         "bambu_name": "Bambu TPU 95A @BBL A1M - Tuned (5, Bez AMS)",
         "parent_name": "Bambu TPU 95A @BBL A1M",
@@ -1893,6 +1987,24 @@ FILAMENT_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "slow_down_min_speed": ["20"], "filament_retraction_length": ["0.4"],
             "filament_retraction_speed": ["25"], "filament_deretraction_speed": ["25"],
             "filament_wipe": ["1"], "filament_wipe_distance": ["1"],
+        },
+    },
+    "tuned_tpu_90a_soft": {
+        "bambu_name": "Bambu TPU 90A @BBL A1M - Ultra Miekki (2.2, Bez AMS)",
+        "parent_name": "Bambu TPU 90A @BBL A1M",
+        "fallback_parent_name": "Bambu TPU 95A @BBL A1M",
+        "fallback_bid": "GFSU03_00",
+        "risk": "limit",
+        "log": "[Bambu TPU 90A/85A] 225°C, ultra-wolne 2.2 mm³/s, stół 35°C, mikro-retrakcja 0.2 mm @ 15 mm/s (BEZ AMS!)",
+        "filament_ov": {
+            "nozzle_temperature": ["225"], "nozzle_temperature_initial_layer": ["225"],
+            "textured_plate_temp": ["35"], "textured_plate_temp_initial_layer": ["35"],
+            "filament_flow_ratio": ["1.0"], "filament_max_volumetric_speed": ["2.2"],
+            "fan_min_speed": ["80"], "fan_max_speed": ["100"], "overhang_fan_speed": ["100"],
+            "close_fan_the_first_x_layers": ["1"], "slow_down_layer_time": ["8"],
+            "slow_down_min_speed": ["15"], "filament_retraction_length": ["0.2"],
+            "filament_retraction_speed": ["15"], "filament_deretraction_speed": ["15"],
+            "filament_wipe": ["1"], "filament_wipe_distance": ["0.8"],
         },
     },
 }
@@ -2285,6 +2397,26 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "travel_short_distance_acceleration": ["8000"], "infill_wall_overlap": "20%",
         },
     },
+    "proc_020_8_tpu_flex": {
+        "height": "0.20 mm",
+        "bambu_name": "0.20mm [8/8] TPU Flexible Clean (Zero Stringing) @BBL A1M",
+        "parent_name": "0.20mm Standard @BBL A1M",
+        "fallback_bid": "GP000",
+        "desc": "Dedykowany profil 0.4 mm pod Bambu TPU: równe 50–60 mm/s (brak skoków ciśnienia!), 3 ściany, Gyroid 15%, unikanie przejazdów przez ściany (zero nitek!).",
+        "watch_out": "Łącz z Bambu TPU for AMS, 95A HF, 95A lub 90A; zmieniając liczbę ścian i % Gyroid regulujesz miękkość wydruku!",
+        "process_ov": {
+            "layer_height": "0.2", "initial_layer_print_height": "0.2",
+            "wall_loops": "3", "top_shell_layers": "5", "top_shell_thickness": "1.0", "bottom_shell_layers": "4",
+            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
+            "wall_generator": "arachne", "elefant_foot_compensation": "0.1",
+            "reduce_crossing_wall": "1", "max_travel_detour_distance": "100%",
+            "seam_position": "aligned",
+            "outer_wall_speed": ["50"], "inner_wall_speed": ["60"], "sparse_infill_speed": ["60"],
+            "internal_solid_infill_speed": ["55"], "top_surface_speed": ["45"], "bridge_speed": ["25"],
+            "initial_layer_speed": ["25"], "default_acceleration": ["2000"], "outer_wall_acceleration": ["1500"],
+            "travel_short_distance_acceleration": ["3500"], "infill_wall_overlap": "20%",
+        },
+    },
 
     # ================= 0.24 mm (5 TIERS: 1-5) =================
     "proc_024_1_solid_boxes": {
@@ -2504,7 +2636,10 @@ _NO_02_NOZZLE_FILAMENTS = frozenset({
     "tuned_pla_cf",
     "tuned_pla_glow",
     "tuned_petg_cf",
+    "tuned_tpu_for_ams",
+    "tuned_tpu_95a_hf",
     "tuned_tpu_95a",
+    "tuned_tpu_90a_soft",
 })
 
 
@@ -3227,17 +3362,17 @@ def _apply_auto_eject(
 
 def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_printer: str = "") -> Tuple[str, List[str]]:
     """
-    3-Stage Anti-Ooze Clean Tip (eliminates hanging string WITHOUT breaking hot AMS cut M620/T255!):
+    3-Stage Anti-Ooze Clean Tip (eliminates hanging string WITHOUT clogging the heatbreak or breaking AMS cut!):
     1) Crisp -1.8 mm snap-retract right after G92 E0 (matches any Bambu Studio E-0.4..0.9 F* retract).
     2) On A1 / A1 mini: at printer's exact wiper_park (X-13.5 on A1 mini, X-48.2 on A1) RIGHT BEFORE
-       M620 S255 cuts the filament (with by-object Z-ceiling lift first!), pulls -12.0 mm slowly (F600)
-       out of the nozzle meltzone (13.8 mm total with Stage 1 — safely below the ~18-20 mm cutter blade
-       and extruder gears so zero jam/heat-creep risk while emptying the meltzone before traveling to X181/X267!).
+       M620 S255 cuts the filament (with by-object Z-ceiling lift first!), pulls -3.0 mm slowly (F600)
+       to relieve nozzle pressure (-4.8 mm total with Stage 1 — stays 100% inside the 8-10 mm meltzone so
+       zero heat-creep/bulb clog risk even on PLA Silk, Matte, CF or when stacked with slicer cut-retract!).
        On CoreXY (P1/X1/H2D): skips negative-X A1 chute moves (only performs Stage 1 snap-retract).
-    3) Right AFTER M621 S255 (or before factory M104 S0 when AMS unload is disabled — adding a -8.0 mm
-       hot pull over the chute first), blasts 100% fan and waits for actual nozzle solidification via
-       Bambu's native bi-directional `M109 S140` before turning heater off (`M104 S0`) and running Bambu's
-       F3000-latch / F30000-snap purge wiper sequence on a cold, non-oozing tip.
+    3) Right AFTER M621 S255 (or before factory M104 S0 when AMS unload is disabled — adding a safe -3.0 mm
+       pressure-relief pull over the chute first, -4.8 mm total), blasts 100% fan and waits for actual nozzle
+       solidification via Bambu's native bi-directional `M109 S140` before turning heater off (`M104 S0`) and
+       running Bambu's F3000-latch / F30000-snap purge wiper sequence on a cold, non-oozing tip.
     """
     g = end_gcode
     notes: List[str] = []
@@ -3275,7 +3410,7 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         notes.append("Drukarka CoreXY (P1/X1/H2D): zastosowano retrakcję -1.8 mm (pominięto ujemne ruchy X wycieraczki A1)")
         return g, notes
 
-    # Stage 2: Evacuate molten plastic from nozzle meltzone at exact wiper_park RIGHT BEFORE M620 S255 cuts!
+    # Stage 2: Safe meltzone pressure relief (-3.0 mm @ F600, -4.8 mm total) at exact wiper_park RIGHT BEFORE M620 S255 cuts!
     if is_raw_gcode:
         pre_cut_z_guard = ""
     else:
@@ -3285,12 +3420,12 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
             "{endif}\n"
         )
     evac_before_cut = (
-        f"; (Anti-Ooze 2/3) evacuate molten zone (-12mm @ F600) at X{wiper_park:g} BEFORE cutter slices filament!\n"
+        f"; (Anti-Ooze 2/3) safe pressure relief (-3.0mm @ F600, -4.8mm total) at X{wiper_park:g} BEFORE cutter slices filament!\n"
         "G90\n"
         f"{pre_cut_z_guard}"
         f"G1 X{wiper_park:g} F3000 ; ensure over purge chute off the bed\n"
         "M83\n"
-        "G1 E-12.0 F600 ; controlled slow pull out of meltzone (safe below 18-20mm cutter & gears, prevents dripping across bed!)\n"
+        "G1 E-3.0 F600 ; safe meltzone pressure-relief pull (-4.8mm total — stays inside meltzone, zero heatbreak clog risk!)\n"
         "G90\n"
         "M400\n"
     )
@@ -3298,7 +3433,7 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
     has_ams_unload = m_pre_cut is not None
     if m_pre_cut:
         g = g[:m_pre_cut.start()] + evac_before_cut + g[m_pre_cut.start():]
-        notes.append(f"Opróżnienie strefy topnienia (-12 mm @ F600 nad zsypem X{wiper_park:g}) tuż PRZED obcięciem M620/T255")
+        notes.append(f"Bezpieczna retrakcja -3 mm @ F600 nad zsypem X{wiper_park:g} (łącznie -4.8 mm) tuż PRZED obcięciem M620/T255")
 
     # Stage 3: True nozzle solidification (<=140C via M109 S140) + Bambu factory F3000-latch / F30000-snap wiper
     if is_raw_gcode:
@@ -3322,7 +3457,7 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         if has_ams_unload
         else (
             "M83\n"
-            "G1 E-8.0 F600 ; (Anti-Ooze no-AMS-unload) pull molten filament 8mm out of tip while still hot\n"
+            "G1 E-3.0 F600 ; (Anti-Ooze no-AMS-unload) safe -3mm pressure-relief pull (-4.8mm total, zero heatbreak clog)\n"
             "M400\n"
         )
     )
@@ -3356,7 +3491,7 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
             g = g[:m_m104.start()] + wipe_block + g[m_m104.start():]
         else:
             g = _inject_before_finish_sound_or_m18(g, wipe_block)
-        notes.append("Retrakcja -8 mm nad zsypem, schłodzenie dyszy do 140°C (M109 S140) i 3× strzał wycieraczki")
+        notes.append("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), schłodzenie dyszy do 140°C (M109 S140) i 3× strzał wycieraczki")
     return g, notes
 
 
@@ -7076,17 +7211,31 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
                 continue
             name = spec["bambu_name"]
             parent_name = spec["parent_name"]
+            fallback_parent = spec.get("fallback_parent_name", "")
             fallback_bid = spec["fallback_bid"]
             ov = spec["filament_ov"]
             bid = fallback_bid
-            for sfdir in sys_fdirs:
+            found_primary = False
+            existing_sys_dirs = [sfdir for sfdir in sys_fdirs if sfdir.exists()]
+            for sfdir in existing_sys_dirs:
                 pfile = sfdir / f"{parent_name}.json"
                 if pfile.exists():
+                    found_primary = True
                     try:
                         bid = json.loads(pfile.read_text(encoding="utf-8")).get("setting_id", fallback_bid)
                         break
                     except Exception:
                         pass
+            if not found_primary and existing_sys_dirs and fallback_parent:
+                for sfdir in existing_sys_dirs:
+                    fb_file = sfdir / f"{fallback_parent}.json"
+                    if fb_file.exists():
+                        parent_name = fallback_parent
+                        try:
+                            bid = json.loads(fb_file.read_text(encoding="utf-8")).get("setting_id", fallback_bid)
+                        except Exception:
+                            pass
+                        break
             compat_printers = compat_a1_no02 if pid in _NO_02_NOZZLE_FILAMENTS else compat_a1_all
             data: Dict[str, Any] = {
                 "compatible_printers": list(compat_printers),

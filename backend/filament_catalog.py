@@ -224,6 +224,21 @@ CATALOG_ADDITIONS: list[tuple[str, str, str, str]] = [
     ("Bambu Lab", "TPU 95A HF", "Red", "#EC0000"),
     ("Bambu Lab", "TPU 95A HF", "Blue", "#5EA9FD"),
     ("Bambu Lab", "TPU 95A HF", "Neon Green", "#90FF1A"),
+    # TPU for AMS (68D — AMS/AMS Lite compatible)
+    ("Bambu Lab", "TPU for AMS", "Black", "#18181B"),
+    ("Bambu Lab", "TPU for AMS", "White", "#F8FAFC"),
+    ("Bambu Lab", "TPU for AMS", "Gray", "#8C929A"),
+    ("Bambu Lab", "TPU for AMS", "Red", "#DC2626"),
+    ("Bambu Lab", "TPU for AMS", "Blue", "#2563EB"),
+    ("Bambu Lab", "TPU for AMS", "Yellow", "#EAB308"),
+    ("Bambu Lab", "TPU for AMS", "Neon Green", "#84CC16"),
+    # TPU 90A & 85A (Ultra-Soft — external spool only)
+    ("Bambu Lab", "TPU 90A", "Black", "#18181B"),
+    ("Bambu Lab", "TPU 90A", "White", "#F8FAFC"),
+    ("Bambu Lab", "TPU 90A", "Quicksand", "#C2B280"),
+    ("Bambu Lab", "TPU 85A", "Black", "#18181B"),
+    ("Bambu Lab", "TPU 85A", "White", "#F8FAFC"),
+    ("Bambu Lab", "TPU 85A", "Flesh", "#E5B89B"),
     # Engineering & Support
     ("Bambu Lab", "PAHT-CF", "Black", "#18181B"),
     ("Bambu Lab", "PAHT-CF", "Natural", "#D4CFC7"),

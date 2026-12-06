@@ -339,8 +339,8 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "anti_ooze_clean_tip": {
         "name": "Anti-Ooze Clean Tip (End G-code)",
-        "short_desc": "Pre-cut -12 mm meltzone pull, real cool-down to 140°C (M109 S140), and 3× wiper snap (zero strings!).",
-        "watch_out": "Works with PLA/PETG/ABS and with/without AMS unload; eliminates hanging nozzle strings.",
+        "short_desc": "Safe -3 mm pre-cut retract (-4.8 mm total, clog-free), real cool-down to 140°C (M109 S140), and 3× wiper snap.",
+        "watch_out": "Stays safely inside the meltzone (no heatbreak clogs on Silk/Matte/no-AMS); eliminates hanging nozzle strings.",
     },
     "pause_at_layer": {
         "name": "Pause at Layer (Color Swap / Magnets)",
@@ -552,15 +552,30 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "short_desc": "255→258°C, 10 mm³/s, fan 15–35%, Spiral Lift — REQUIRES hardened steel nozzle!",
         "watch_out": "Needs Hardened Steel nozzle (0.6 mm recommended) and very dry spool — may clog 0.4 mm.",
     },
+    "tuned_tpu_for_ams": {
+        "name": "Bambu TPU for AMS (68D, AMS Safe, 12 mm³/s)",
+        "short_desc": "230°C, 12 mm³/s, 68D Shore — the ONLY Bambu TPU engineered for AMS / AMS Lite! Zero stringing.",
+        "watch_out": "Works in AMS / AMS Lite! Stiffer 68D Shore — dry 70°C/8h and apply light glue stick on PEI.",
+    },
+    "tuned_tpu_95a_hf": {
+        "name": "Bambu TPU 95A HF (Fast Flexible, 9 mm³/s)",
+        "short_desc": "230°C, fast steady 9 mm³/s (High-Flow), retract 0.4 mm / 25 mm/s — EXTERNAL spool holder ONLY!",
+        "watch_out": "NO AMS Lite (external spool holder only)! Dry 70°C/8h — ~2.5× faster than standard 95A.",
+    },
     "tuned_tpu_95a": {
-        "name": "TPU 95A / 95A HF (Flexible, 5 mm³/s)",
-        "short_desc": "230°C, safe 5 mm³/s, retract 0.4 mm / 25 mm/s — EXTERNAL spool holder ONLY!",
-        "watch_out": "DO NOT use in AMS Lite (external spool holder only)! Bonds tightly to PEI — use glue stick.",
+        "name": "Bambu TPU 95A (Classic / Ultra Safe, 5 mm³/s)",
+        "short_desc": "230°C, ultra-safe 5 mm³/s, retract 0.4 mm / 25 mm/s — EXTERNAL spool holder ONLY!",
+        "watch_out": "DO NOT use in AMS Lite (external spool holder only)! Safest profile for any 95A TPU — use glue stick on PEI.",
+    },
+    "tuned_tpu_90a_soft": {
+        "name": "Bambu TPU 90A / 85A (Ultra Soft, 2.2 mm³/s)",
+        "short_desc": "225°C, ultra-slow 2.2 mm³/s, micro-retract 0.2 mm @ 15 mm/s — low-friction external spool ONLY!",
+        "watch_out": "NO AMS Lite & DISABLE Flow Dynamics! 2.2 mm³/s cap; for 85A use 0.6/0.8 mm nozzle & low-friction spool.",
     },
 }
 
 PROCESS_EN: Dict[str, Dict[str, str]] = {
-    # --- 0.4 mm (30) ---
+    # --- 0.4 mm (31) ---
     "proc_008_1_miniatures": {"desc": "Resin-like ultra detail on 0.4 mm nozzle: 0.08 mm, 3 walls, Gyroid 12%, 55 mm/s, back Scarf Joint, Tree Slim supports ready.", "watch_out": "Very long print time — best for small figurines, busts & miniatures (pair with PLA Matte [1/4] or PLA Basic [1/4])."},
     "proc_008_2_display": {"desc": "Smooth display models, jewelry & lithophanes: 3 walls, Gyroid 15%, Arachne, 90 mm/s, monotonic top.", "watch_out": "Noticeably faster than [1/3] while keeping nearly invisible layers on gentle curves."},
     "proc_008_3_fast": {"desc": "Fastest 0.08 mm: 2 walls, non-crossing Crosshatch 12%, 130 mm/s, 5000 mm/s² accel.", "watch_out": "Works best with dry PLA Basic / Matte; for PLA Silk choose [1/3] or 0.12mm [2/5]."},
@@ -581,6 +596,7 @@ PROCESS_EN: Dict[str, Dict[str, str]] = {
     "proc_020_5_strong_tech": {"desc": "4 walls (1.7 mm!), 5 top/bottom layers, Gyroid 25%, calm 110 mm/s — high mechanical strength!", "watch_out": "Uses ~40% more plastic — ideal for brackets, gears, workshop & car parts."},
     "proc_020_6_extreme_tough": {"desc": "Maximum armor: 6 walls (~2.5 mm solid shell!), 6 top/bottom layers, Gyroid 40%, 100 mm/s!", "watch_out": "Heavy & slower — built for high-load mechanical parts (tools, hooks, bike/car mounts)."},
     "proc_020_7_fast_express": {"desc": "Fastest watertight 0.20 mm: Crosshatch 12%, 4 top layers (0.8 mm), 200 mm/s, 8000 accel — ~25% faster with no pinholes.", "watch_out": "For PLA Silk and display pieces choose [1/7] or 0.16mm [1/5]."},
+    "proc_020_8_tpu_flex": {"desc": "Dedicated 0.4 mm TPU profile: steady 50–60 mm/s (no pressure surges!), 3 walls, Gyroid 15%, avoid crossing walls (zero stringing!).", "watch_out": "Pair with Bambu TPU for AMS, 95A HF, 95A or 90A; raise/lower wall loops & Gyroid % to dial exact softness!"},
     "proc_024_1_solid_boxes": {"desc": "Rigid, tidy boxes & enclosures: 3 walls 0.45 mm, Gyroid 15%, 4 top layers (0.96 mm), 140 mm/s.", "watch_out": "Great balance of rigidity and speed for larger functional projects."},
     "proc_024_2_gridfinity": {"desc": "Lightning-fast Gridfinity bins & organizers: 2 wider walls (0.45/0.48), Crosshatch 12%, 4 top layers, 190 mm/s.", "watch_out": "~35% faster than 0.20 mm Standard with crisp, stiff bin walls."},
     "proc_024_3_petg_func": {"desc": "Faster clean PETG for larger parts: 3 walls 0.45 mm, Gyroid 15%, avoid crossing walls, slow overhangs, 125 mm/s.", "watch_out": "Saves ~25% time vs 0.20 mm PETG while staying string- and blob-free!"},

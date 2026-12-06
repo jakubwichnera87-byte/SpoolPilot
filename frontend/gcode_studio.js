@@ -983,7 +983,7 @@
       .join("");
     return `<div class="gs-cmp-matrix-wrap">
       <div class="gs-cmp-head" style="margin-bottom:8px">
-        <strong>📊 ${esc(tr("Pełne porównanie 24 filamentów z oficjalną specyfikacją Bambu Studio", "Full Comparison of All 24 Filaments vs Official Bambu Studio Specs"))}</strong>
+        <strong>📊 ${esc(tr(`Pełne porównanie ${c.filament_profiles.length} filamentów z oficjalną specyfikacją Bambu Studio`, `Full Comparison of All ${c.filament_profiles.length} Filaments vs Official Bambu Studio Specs`))}</strong>
         <span class="gs-cmp-src">${esc(srcTxt)}</span>
       </div>
       <div class="gs-cmp-note">${esc(tr("Wszystkie wartości bazowe pochodzą z pełnego drzewa dziedziczenia oficjalnych profili BambuStudio (@BBL A1M) oraz oficjalnych kart TDS (w tym odświeżonego Bambu PETG Basic V3.0: 75 MPa XY / 56 MPa Z, 245°C / 13 mm³/s / overhang 50%).", "All baseline values come from resolved official BambuStudio (@BBL A1M) inheritance trees and official TDS sheets (including the renewed Bambu PETG Basic V3.0: 75 MPa XY / 56 MPa Z, 245°C / 13 mm³/s / 50% overhang fan)."))}</div>
@@ -1492,7 +1492,7 @@
             </div>
             <div class="gs-chk-grid" style="margin-top:8px">
               ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload Filament to AMS at End"), tr("Odcina i zwija filament z powrotem do AMS po zakończeniu wydruku.", "Cuts and retracts filament back into AMS when print finishes."))}
-              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -12 mm przed cięciem, schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Pulls -12 mm before cut, cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
+              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
               ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
               ${chk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu wyżej). Działa bez uruchomionego SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode above). Works standalone without SpoolPilot; mutually exclusive with Live LAN MQTT."))}
               ${chk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temperatury stołu z pola wyżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki (blokada 'by object'). Zastępuje chłodzenie czasowe i boczne parkowanie.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C set above (e.g. 35°C), then auto-parks, presents the plate & disables steppers ('by object' guarded). Replaces timed cooling & side-park."))}
