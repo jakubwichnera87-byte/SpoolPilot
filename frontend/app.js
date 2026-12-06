@@ -2649,7 +2649,7 @@ function renderDashboard(data) {
     if ($("#chk-notif-printer-offline")) $("#chk-notif-printer-offline").checked = s.notify_printer_offline !== false;
     if ($("#chk-notif-printer-online")) $("#chk-notif-printer-online").checked = s.notify_printer_online !== false;
     $("#inp-bed-cooled-temp").value = s.bed_cooled_temp_c;
-    $("#inp-dry-days-petg").value = s.dry_days_petg_tpu;
+    $("#inp-dry-days-petg").value = s.dry_days_petg_abs ?? s.dry_days_petg_tpu;
     $("#inp-dry-days-pla").value = s.dry_days_pla;
     if ($("#chk-quiet-hours")) $("#chk-quiet-hours").checked = Boolean(s.quiet_hours_enabled);
     if ($("#inp-quiet-start")) $("#inp-quiet-start").value = s.quiet_hours_start || "23:00";
@@ -5480,11 +5480,11 @@ window.jumpToRecHubTheme = (themeId) => {
     edc_fidgets: "fun_flexi",
     flexi_art: "fun_flexi",
   };
-  window.switchTab("models");
-  if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("picks");
   const purp = themeToPurpose[themeId] || "all";
   if ($("#sel-rec-purpose")) $("#sel-rec-purpose").value = purp;
   state.recActiveLane = "all";
+  window.switchTab("models");
+  if (typeof window.setPcModelsSub === "function") window.setPcModelsSub("picks");
   loadPersonalizedRecommendations(1, false);
   setTimeout(() => $("#rec-hub-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
 };
@@ -5952,7 +5952,8 @@ function getRecLaneShortLabels() {
 }
 
 async function loadPersonalizedRecommendations(page = 1, append = false) {
-  if (state.recLoading) return;
+  if (append && state.recLoading) return;
+  const reqSeq = (state._recReqSeq = (state._recReqSeq || 0) + 1);
   state.recLoading = true;
   const gen = state._langGen;
 
@@ -5992,7 +5993,7 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
 
   try {
     const res = await api(`/api/recommendations?${qs.toString()}`);
-    if (gen !== state._langGen) return;
+    if (gen !== state._langGen || reqSeq !== state._recReqSeq) return;
     state.recData = res;
     state.recPage = page;
     state.recHasMore = Boolean(res.has_more);
@@ -6040,6 +6041,7 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
       state.recLanes = incomingLanes.map((ln) => ({ ...ln, items: [...(ln.items || [])] }));
     }
 
+    if (gen !== state._langGen || reqSeq !== state._recReqSeq) return;
     if (res.gamification) {
       if (state.dashboard) state.dashboard.gamification = res.gamification;
       renderRpgGamificationCard(res.gamification, state.discoverData?.low_spool_tip || "");
@@ -6051,14 +6053,14 @@ async function loadPersonalizedRecommendations(page = 1, append = false) {
 
     renderRecommendationsView();
   } catch (err) {
-    if (gen !== state._langGen) return;
+    if (gen !== state._langGen || reqSeq !== state._recReqSeq) return;
     if (!append && grid) {
       grid.innerHTML = `<div class="card" style="grid-column:1 / -1"><p class="muted-line">${isPlLang() ? "Błąd silnika rekomendacji" : "Recommendation engine error"}: ${esc(err.message)}</p></div>`;
     } else {
       toast(err.message, "error");
     }
   } finally {
-    if (gen === state._langGen) {
+    if (gen === state._langGen && reqSeq === state._recReqSeq) {
       state.recLoading = false;
       if (shuffleBtn) shuffleBtn.disabled = false;
       if (loadMoreBtn) loadMoreBtn.disabled = false;
@@ -6320,7 +6322,8 @@ window.undoDismissSingleModel = async (modelKey) => {
     });
     state.recDismissedCount = Number(res.dismissed_count || 0);
     toast(isPlLang() ? "Przywrócono ukryty model." : "Hidden model restored.");
-    await loadPersonalizedRecommendations(state.recPage || 1, false);
+    await loadPersonalizedRecommendations(1, false);
+    if (state.dashHeroLoadedOnce) fetchDashboardLiveHeroPicks(false);
   } catch (err) {
     toast(err.message, "error");
   }
@@ -7315,6 +7318,7 @@ window.deleteLibraryModel = async (id) => {
 
 /* Interactive 360° 3D Mesh Viewer on Active Bambu Lab Printer Build Plate (180³ / 256³ / 350×320×325 mm) */
 window.open3DViewer = async (modelId) => {
+  const reqSeq = (viewer3dState._reqSeq = (viewer3dState._reqSeq || 0) + 1);
   clear3DViewerCanvas();
   openModal("modal-3d-viewer");
   viewer3dState.modelId = modelId;
@@ -7330,6 +7334,7 @@ window.open3DViewer = async (modelId) => {
   }
   try {
     const res = await api(`/api/library/${modelId}/mesh`);
+    if (reqSeq !== viewer3dState._reqSeq || $("#modal-3d-viewer")?.classList.contains("hidden")) return;
     if (!res.ok || !res.triangles || !res.triangles.length) {
       clear3DViewerCanvas();
       $("#viewer3d-title").textContent = "—";
@@ -7354,6 +7359,7 @@ window.open3DViewer = async (modelId) => {
     $("#viewer3d-meta").textContent = _t("viewer.meta", { tris: res.total_triangles.toLocaleString(loc) });
     start3DRenderLoop();
   } catch (err) {
+    if (reqSeq !== viewer3dState._reqSeq) return;
     clear3DViewerCanvas();
     $("#viewer3d-title").textContent = "—";
     toast(err.message, "error");
@@ -9405,6 +9411,7 @@ window.openQuoteModal = async (title = "", grams = 50, durationSec = 3600) => {
 };
 
 async function recalculateQuoteLive() {
+  const reqSeq = (state._quoteReqSeq = (state._quoteReqSeq || 0) + 1);
   try {
     const numOr = (sel, fallback, minVal = 0) => {
       const raw = ($(sel)?.value ?? "").trim();
@@ -9427,6 +9434,7 @@ async function recalculateQuoteLive() {
         vat_pct: numOr("#qt-vat", 0, 0),
       }),
     });
+    if (reqSeq !== state._quoteReqSeq) return false;
     state.lastQuoteResult = res;
     state.lastQuoteShareText = res.share_text;
     const pl = isPlLang();
@@ -9451,7 +9459,13 @@ async function recalculateQuoteLive() {
         <span>${pl ? "Ryzyko + obróbka" : "Risk + labor"}: <strong>${fmtPln(b.risk_buffer_pln + b.labor_pln)}</strong></span>
       </div>
     `;
-  } catch (_) {}
+    return true;
+  } catch (_) {
+    if (reqSeq === state._quoteReqSeq) {
+      state.lastQuoteResult = null;
+    }
+    return false;
+  }
 }
 
 /* QR / NFC Modal & Android QR Pairing Modal */
@@ -9958,11 +9972,12 @@ window.setPcAnalyticsPeriod = (days) => {
 async function loadMaintenanceAndAnalytics() {
   state._everLoaded = state._everLoaded || {};
   state._everLoaded.maint = true;
+  const reqSeq = (state._maintReqSeq = (state._maintReqSeq || 0) + 1);
   const gen = state._langGen;
   const anDays = Number(state._analyticsDays || 0);
   const anUrl = anDays > 0 ? `/api/analytics?days=${encodeURIComponent(anDays)}` : "/api/analytics";
   const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api(anUrl), api("/api/orders")]);
-  if (gen !== state._langGen) return;
+  if (gen !== state._langGen || reqSeq !== state._maintReqSeq) return;
   state.orders = ord?.items || [];
   const spec = resolvePrinterSpec();
   const pl = isPlLang();
@@ -10058,7 +10073,8 @@ async function loadMaintenanceAndAnalytics() {
   const out = an.outcomes || {};
   const iv = an.inventory_valuation || {};
   const broi = an.business_roi || {};
-  const curLbl = pl ? "zł" : "PLN";
+  const curCode = String(state.dashboard?.settings?.currency || "PLN").toUpperCase();
+  const curLbl = curCode === "USD" ? "$" : curCode === "GBP" ? "£" : curCode === "EUR" ? "€" : curCode === "CZK" ? "Kč" : (pl ? "zł" : "PLN");
   const kgFmt = (g) => {
     const n = Number(g || 0);
     return n >= 1000 ? `${(n / 1000).toFixed(2)} kg` : `${Math.round(n)} g`;
@@ -10444,7 +10460,7 @@ function trMaintItemName(raw) {
   const s = String(raw || "");
   if (s.includes("Smarowanie") && s.includes("Y")) return "Lubricate Y-axis guide rails";
   if (s.includes("Smarowanie") && s.includes("X")) return "Lubricate X-axis rail / rods";
-  if (s.includes("śruby") || s.includes("Z")) return "Clean & grease Z-axis leadscrews";
+  if (s.includes("śruby") || (s.includes("osi Z") && /smar|czyszcz/i.test(s))) return "Clean & grease Z-axis leadscrews";
   if (s.includes("PEI") || s.includes("płyty")) return "Wash PEI build plate with dish soap";
   if (s.includes("dyszy") || s.includes("Hotend") || s.includes("głowicy")) return "Inspect hotend, silicone sock & cutter";
   if (s.includes("ekstrudera")) return "Clean extruder gears & filament sensor";
@@ -11449,16 +11465,23 @@ window.finishSpool = async (spoolId) => {
       undo.addEventListener("click", async () => {
         undo.disabled = true;
         try {
-          const patchBody = { archived: 0 };
-          if (res && typeof res.previous_weight_used_g === "number") {
-            patchBody.weight_used = res.previous_weight_used_g;
+          if (res && res.undo_snapshot) {
+            await api(`/api/spools/${spoolId}/undo-finish`, {
+              method: "POST",
+              body: JSON.stringify(res.undo_snapshot),
+            });
+          } else {
+            const patchBody = { archived: 0 };
+            if (res && typeof res.previous_weight_used_g === "number") {
+              patchBody.weight_used = res.previous_weight_used_g;
+            }
+            await api(`/api/spools/${spoolId}`, { method: "PATCH", body: JSON.stringify(patchBody) });
           }
-          await api(`/api/spools/${spoolId}`, { method: "PATCH", body: JSON.stringify(patchBody) });
           state._archivedCache = (state._archivedCache || []).filter((s) => s.id !== spoolId);
           toast(
             hadSlots
-              ? (pl ? "Przywrócono szpulę i poprzednią wagę. Przypisz ją ponownie do slotu AMS." : "Spool & previous weight restored. Reassign it to its AMS slot.")
-              : (pl ? "Przywrócono szpulę i poprzednią wagę." : "Spool & previous weight restored.")
+              ? (pl ? "Przywrócono szpulę, wagę i stan kalibracji. Przypisz ją ponownie do slotu AMS." : "Spool, weight & calibration state restored. Reassign it to its AMS slot.")
+              : (pl ? "Przywrócono szpulę, wagę i stan kalibracji." : "Spool, weight & calibration state restored.")
           );
           await loadDashboard();
         } catch (err) {
@@ -11858,13 +11881,13 @@ window.runLanPrinterAutoDiscovery = async (customTargets = null) => {
   }
 };
 
-function toggleWizardDriverFields(drvRaw) {
+function toggleWizardDriverFields(drvRaw, preservePort = false) {
   const drv = String(drvRaw || "bambu").toLowerCase();
   const isBambu = drv === "bambu";
   $("#wiz-bambu-fields")?.classList.toggle("hidden", !isBambu);
   $("#wiz-rest-fields")?.classList.toggle("hidden", isBambu);
   const portInp = $("#add-pr-port");
-  if (portInp && !portInp.dataset.userEdited) {
+  if (!preservePort && portInp && !portInp.dataset.userEdited) {
     portInp.value = drv === "bambu" ? "8883" : drv === "moonraker" ? "7125" : drv === "octoprint" ? "5000" : "80";
   }
   renderWizardSetupGuide(drv);
@@ -11958,7 +11981,7 @@ function applyWizardPreset(presetId) {
     if ($("#add-pr-ams-type")) $("#add-pr-ams-type").value = p.default_ams || PRINTER_MODEL_SPECS[mod]?.default_ams || "ams_lite";
     if ($("#add-pr-ams-count")) $("#add-pr-ams-count").value = (p.default_ams || "ams_lite") === "none" ? "0" : "1";
   }
-  toggleWizardDriverFields(drv);
+  toggleWizardDriverFields(drv, true);
 }
 
 async function runPrinterConnectionTest(payload, resultBoxId) {
@@ -12286,7 +12309,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("#sel-active-printer")?.addEventListener("change", (e) => {
     if (e.target.value === "add_new") {
-      e.target.value = String(state.dashboard?.printer_config?.active_printer_id || "");
+      e.target.value = String(state.dashboard?.printer_config?.id || "");
       if (typeof initPrinterPresetsUI === "function") initPrinterPresetsUI();
       openModal("modal-add-printer");
       return;
@@ -12512,7 +12535,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard(".camera-panel"); } },
     { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini wizja", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
     { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs asa pa pc kolor waga inwentarz", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
-    { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament rolka ean", run: () => window.openEditSpoolModal(null) },
+    { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament rolka ean", run: () => openNewSpoolModal() },
     { id: "spools_archive", ico: "🗄️", en: "Archived / Empty Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć lub usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc przywroc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); setTimeout(() => { $("#spools-toolbar [data-spool-filter='archived']")?.click(); _pulseTargetCard("#spools-grid"); }, 100); } },
     { id: "shopping_list", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów i braki", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup brakujace to-stock", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("shopping"); } },
     { id: "drying_hist", ico: "🔥", en: "Filament Dryer & Drying History", pl: "Suszarka i historia suszenia filamentów", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia temperatura wyczysc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("drying"); } },
@@ -12772,7 +12795,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // 10. Printers in Fleet
-    (state.dashboard?.printer_config?.printers || []).forEach((pr) => {
+    (state.dashboard?.printers_list || []).forEach((pr) => {
       if (!pr || !pr.name) return;
       dyn.push({
         id: `fleet_${pr.id}`,
@@ -13029,7 +13052,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Topbar Quote Calculator
   $("#btn-open-quote-top").addEventListener("click", () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600));
-  $("#form-quote").addEventListener("input", recalculateQuoteLive);
+  let _quoteDebounceTimer = null;
+  $("#form-quote").addEventListener("input", () => {
+    clearTimeout(_quoteDebounceTimer);
+    _quoteDebounceTimer = setTimeout(() => { recalculateQuoteLive(); }, 120);
+  });
   $("#btn-copy-quote").addEventListener("click", async () => {
     await copyTextSafe(state.lastQuoteShareText || "", isPlLang() ? "Skopiowano gotową wycenę do schowka." : "Copied print quote to clipboard.");
   });
@@ -13059,10 +13086,13 @@ document.addEventListener("DOMContentLoaded", () => {
     state._orderSaving = true;
     if (btn) btn.disabled = true;
     try {
-      await recalculateQuoteLive();
-      const r = state.lastQuoteResult;
-      if (!r) return;
       const pl = isPlLang();
+      const okCalc = await recalculateQuoteLive();
+      const r = state.lastQuoteResult;
+      if (!okCalc || !r) {
+        toast(pl ? "⚠️ Nie udało się przeliczyć wyceny — sprawdź pola i spróbuj ponownie." : "⚠️ Could not calculate quote — check inputs and retry.", "error");
+        return;
+      }
       const useCommercial = confirm(
         pl
           ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
@@ -13078,14 +13108,18 @@ document.addEventListener("DOMContentLoaded", () => {
       const vatNote = useCommercial && vatPct > 0
         ? (pl ? `Netto (brutto z VAT ${vatPct}%: ${Number(r.client_total_pln || 0).toFixed(2)})` : `Net (gross incl. ${vatPct}% VAT: ${Number(r.client_total_pln || 0).toFixed(2)})`)
         : "";
+      const rawGramsStr = ($("#qt-grams")?.value ?? "").trim();
+      const clampedUnitG = rawGramsStr !== "" && Number.isFinite(Number(rawGramsStr)) ? Math.max(0.5, Number(rawGramsStr)) : 10;
+      const rawMinsStr = ($("#qt-minutes")?.value ?? "").trim();
+      const clampedUnitMin = rawMinsStr !== "" && Number.isFinite(Number(rawMinsStr)) ? Math.max(1, Number(rawMinsStr)) : 30;
       await api("/api/orders", {
         method: "POST",
         body: JSON.stringify({
           client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
           title: $("#qt-title").value,
           quantity: orderQty,
-          grams_total: Number($("#qt-grams").value || 0) * orderQty,
-          print_seconds: Math.round(Number($("#qt-minutes").value || 30) * 60 * orderQty),
+          grams_total: clampedUnitG * orderQty,
+          print_seconds: Math.round(clampedUnitMin * 60 * orderQty),
           cost_self_pln: selfCost,
           price_charged_pln: charged,
           notes: vatNote,
@@ -13861,6 +13895,7 @@ window.reopenPrintInStudio = async (printId) => {
         notify_printer_offline: Boolean($("#chk-notif-printer-offline")?.checked ?? true),
         notify_printer_online: Boolean($("#chk-notif-printer-online")?.checked ?? true),
         bed_cooled_temp_c: Number($("#inp-bed-cooled-temp").value),
+        dry_days_petg_abs: Number($("#inp-dry-days-petg").value),
         dry_days_petg_tpu: Number($("#inp-dry-days-petg").value),
         dry_days_pla: Number($("#inp-dry-days-pla").value),
         quiet_hours_enabled: Boolean($("#chk-quiet-hours")?.checked),
@@ -14608,7 +14643,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.77";
+    const curVer = info?.current_version || "8.3.78";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

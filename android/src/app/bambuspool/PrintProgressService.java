@@ -123,6 +123,7 @@ public class PrintProgressService extends Service {
         }
     };
     private volatile String lastState = "IDLE";
+    private volatile String lastNonOfflineState = "IDLE";
     private final java.util.concurrent.atomic.AtomicInteger alertSeq = new java.util.concurrent.atomic.AtomicInteger(2000);
     private volatile long lastUiNotifMs = 0;
 
@@ -798,8 +799,8 @@ public class PrintProgressService extends Service {
                 String nextSerial = MqttHelper.optStr(pr, "serial_number", "").trim();
                 if (nextSerial.isEmpty() && !overrideSerial.isEmpty()) nextSerial = overrideSerial;
                 boolean sameAsOverride = overrideSerial.isEmpty() || nextSerial.equals(overrideSerial);
-                if (ip.isEmpty() && sameAsOverride && !overrideIp.isEmpty()) ip = overrideIp;
-                if (code.isEmpty() && sameAsOverride && !overrideCode.isEmpty()) code = overrideCode;
+                if (sameAsOverride && !overrideIp.isEmpty()) ip = overrideIp;
+                if (sameAsOverride && !overrideCode.isEmpty()) code = overrideCode;
                 activeIp = ip;
                 activeCode = code;
                 String nextPrName = MqttHelper.optStr(pr, "name", "").trim();
@@ -807,6 +808,7 @@ public class PrintProgressService extends Service {
                 if (!nextSerial.equals(serial)) {
                     boolean hadPrevSerial = !serial.isEmpty();
                     serial = nextSerial;
+                    lastNonOfflineState = "IDLE";
                     lastLanAuthFailed = false;
                     lastCloudCodeRefreshMs = 0L;
                     if (!sameAsOverride) {
@@ -962,7 +964,6 @@ public class PrintProgressService extends Service {
         nozzleTemp = 0.0;
         bedTemp = 0.0;
         etaMin = 0;
-        bedCooldownArmed = false;
         persistSnapshotAndUpdateWidget();
         if (idleWatching && inForeground) {
             try { promoteForeground(buildWatchNotification()); } catch (Exception ignored) {}
@@ -1330,7 +1331,8 @@ public class PrintProgressService extends Service {
                     if (!ns.equals(lastState)) {
                         stateJustChanged = true;
                     }
-                    boolean wasActivePrint = "RUNNING".equals(lastState) || "PREPARE".equals(lastState) || "PAUSE".equals(lastState);
+                    String prevEffectiveState = "OFFLINE".equals(lastState) ? lastNonOfflineState : lastState;
+                    boolean wasActivePrint = "RUNNING".equals(prevEffectiveState) || "PREPARE".equals(prevEffectiveState) || "PAUSE".equals(prevEffectiveState);
                     gcodeState = ns;
                     if ("RUNNING".equals(ns) || "PREPARE".equals(ns) || "PAUSE".equals(ns)) {
                         if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
@@ -1372,6 +1374,9 @@ public class PrintProgressService extends Service {
                         bedCooldownArmed = false;
                     }
                     lastState = ns;
+                    if (!"OFFLINE".equals(ns)) {
+                        lastNonOfflineState = ns;
+                    }
                     changed = true;
                 }
             }

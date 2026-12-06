@@ -245,19 +245,19 @@ def compute_segmented_used_g(
     # ties broken by highest used_at_skip so sequential skips at the same progress never move backward).
     anchor = valid_snaps[-1]
     prog_at_skip = float(anchor["skip_progress"])
-    used_at_skip = max(float(anchor["used_at_skip"]), floor_g)
-    remaining_after_skip = max(0.0, eff_total - used_at_skip)
+    anchor_used = float(anchor["used_at_skip"])
+    remaining_after_skip = max(0.0, eff_total - anchor_used)
 
     if prog_at_skip >= 100.0:
-        used = used_at_skip + (remaining_after_skip if pct >= 100.0 else 0.0)
+        used = anchor_used + (remaining_after_skip if pct >= 100.0 else 0.0)
     elif pct <= prog_at_skip:
-        used = used_at_skip
+        used = anchor_used
     else:
         delta_frac = max(0.0, min(1.0, (pct - prog_at_skip) / (100.0 - prog_at_skip)))
-        used = used_at_skip + remaining_after_skip * delta_frac
+        used = anchor_used + remaining_after_skip * delta_frac
 
     used = max(used, floor_g)
-    cap = max(eff_total, used_at_skip, floor_g)
+    cap = max(eff_total, anchor_used, floor_g)
     return (min(used, cap) if cap > 0.0 else 0.0), "segmented"
 
 

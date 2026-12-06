@@ -1286,7 +1286,11 @@
           <div class="muted"><span data-i18n="lbl_calc_net">Calculated net</span>: <strong id="sm-weigh-net-out" style="color:#4ade80;font-size:0.92rem">0 g</strong></div>
           <button class="btn btn-p" onclick="submitSpoolWeighForm()" data-i18n="btn_save_weight">Save Weight</button>
         </div>
-        <button id="sm-btn-finish" type="button" class="btn btn-w" style="width:100%;margin-top:8px" onclick="mobFinishSpool(activeSpoolModalId)" data-i18n="btn_finish_spool">🏁 Spool Empty (0 g → Archive & Learn)</button>
+        <button id="sm-btn-finish" type="button" class="btn btn-w" style="width:100%;margin-top:8px" onclick="mobFinishSpool(activeSpoolModalId)" data-i18n="btn_finish_spool">🏁 Spool Empty (0 g → Archive &amp; Learn)</button>
+        <div id="sm-waste-cal-pill" onclick="closeSpoolSheet();openSettingsModal('alerts')" role="button" tabindex="0" style="margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.22);display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:0.74rem">
+          <span id="sm-waste-cal-pill-txt" class="muted" style="color:#bae6fd">🎯 Loss: 2.0% • Waiting for weigh-in</span>
+          <span style="color:#7dd3fc;font-weight:700;white-space:nowrap">⚙️</span>
+        </div>
       </div>
 
       <!-- MINI-FORM: DRYING & 3-DAY SNOOZE -->
@@ -1591,6 +1595,27 @@
         <label class="muted" style="display:block"><span data-i18n="lbl_reorder_days">Spool delivery lead time (days for "Order by")</span>
           <input id="st-reorder-days" type="number" min="1" max="30" step="1" value="5" class="inp" />
         </label>
+        <!-- SELF-LEARNING FILAMENT ACCURACY & CALIBRATION PANEL -->
+        <div id="st-waste-cal-card" class="card" style="margin:8px 0;padding:10px;background:var(--card);border-color:rgba(56,189,248,0.28)">
+          <div class="row" style="margin-bottom:6px;gap:6px">
+            <strong style="font-size:0.84rem" data-i18n="hdr_waste_cal">🎯 Filament Accuracy &amp; Self-Calibration</strong>
+            <span id="st-waste-cal-badge" class="badge info">2.0%</span>
+          </div>
+          <div id="st-waste-cal-status" style="font-size:0.8rem;font-weight:700;color:#e0f2fe;margin-bottom:2px">Waiting for weigh-in or empty spool (≥150 g)</div>
+          <div id="st-waste-cal-meta" class="muted" style="font-size:0.71rem;margin-bottom:8px">EMA auto-learning (min 150 g sample, ±15% outlier guard, 0–6% range)</div>
+          <div class="grid2">
+            <label class="muted"><span data-i18n="lbl_waste_mult">Filament waste factor (%)</span>
+              <input id="st-waste-mult-pct" type="number" min="0" max="15" step="0.1" value="2.0" class="inp" style="margin-bottom:4px" />
+            </label>
+            <label class="muted"><span data-i18n="lbl_print_overhead">Per-print overhead (g)</span>
+              <input id="st-per-print-overhead" type="number" min="0" max="25" step="0.1" value="1.5" class="inp" style="margin-bottom:4px" />
+            </label>
+          </div>
+          <label class="chk-row" style="background:var(--elev);margin-top:4px;margin-bottom:0">
+            <span data-i18n="lbl_auto_cal_waste">🎯 Auto-calibrate waste factor on weigh-in / empty spool (≥150 g)</span>
+            <input type="checkbox" id="st-auto-cal-waste" checked />
+          </label>
+        </div>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_gamif_on">Enable gamification (RPG, ranks, challenges &amp; +XP badges)</span><input type="checkbox" id="st-gamif-on" checked /></label>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_haptic">Haptic vibration on actions &amp; NFC scan</span><input type="checkbox" id="st-haptic" /></label>
         <label class="chk-row" style="background:var(--card)"><span><span data-i18n="lbl_bg_watch">Watch the printer with the app closed</span><br><small class="muted" data-i18n="lbl_bg_watch_hint" style="font-size:0.68rem;opacity:.75">Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert.</small></span><input type="checkbox" id="st-bg-watch" checked /></label>
@@ -2133,7 +2158,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.77",
+      getAppVersion: () => "8.3.78",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2842,7 +2867,11 @@
         maint_add_hdr: "➕ Dodaj zadanie serwisowe", maint_lbl_name: "Nazwa zadania", maint_ph_name: "np. Smarowanie prowadnic X/Y",
         maint_lbl_interval: "Interwał (godz.)", maint_btn_add: "➕ Dodaj zadanie",
         q_adv_sum: "Stawki, odpad AMS, marża i taryfa nocna",
-        se_adv_sum: "⚙️ Opcje zaawansowane: tara, cena/kg, kalibracja, notatki"
+        se_adv_sum: "⚙️ Opcje zaawansowane: tara, cena/kg, kalibracja, notatki",
+        hdr_waste_cal: "🎯 Dokładność i samokalibracja filamentu",
+        lbl_waste_mult: "Współczynnik strat filamentu (%)",
+        lbl_print_overhead: "Narzut startowy na wydruk (g)",
+        lbl_auto_cal_waste: "🎯 Samokalibruj współczynnik strat przy ważeniu / pustej szpuli (próbka ≥150 g)"
       },
       en: {
         hdr_sub: "Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE",
@@ -2992,7 +3021,11 @@
         maint_add_hdr: "➕ Add Maintenance Task", maint_lbl_name: "Task Name", maint_ph_name: "e.g. Lubricate X/Y rails",
         maint_lbl_interval: "Interval (hours)", maint_btn_add: "➕ Add Task",
         q_adv_sum: "Pricing, Waste, Margin & Night Tariff",
-        se_adv_sum: "⚙️ Advanced: Tare, Price/kg, Calibration & Notes"
+        se_adv_sum: "⚙️ Advanced: Tare, Price/kg, Calibration & Notes",
+        hdr_waste_cal: "🎯 Filament Accuracy & Self-Calibration",
+        lbl_waste_mult: "Filament waste factor (%)",
+        lbl_print_overhead: "Per-print overhead (g)",
+        lbl_auto_cal_waste: "🎯 Auto-calibrate waste factor on weigh-in / empty spool (≥150 g)"
       },
       de: {
         hdr_sub: "360°-Ökosystem (WLAN + 4G/5G LTE + Multi-AMS + NFC)",
@@ -3238,6 +3271,12 @@
         bed_cooled_temp_c: 35,
         low_spool_grams: 150,
         low_spool_threshold_g: 150,
+        per_print_overhead_g: 1.5,
+        waste_multiplier_pct: 2.0,
+        auto_calibrate_waste_factor: true,
+        waste_calibration_samples: 0,
+        waste_last_drift_g: 0,
+        waste_last_calibrated_at: "",
         dry_days_pa_tpu: 3,
         dry_days_petg_abs: 7,
         dry_days_petg_tpu: 14,
@@ -3976,6 +4015,8 @@
         const failedOps = [];
         const idMap = {};
         const shopIdMap = {};
+        const queueIdMap = {};
+        const orderIdMap = {};
         const remapOpWithIdMap = (opObj) => {
           if (!opObj) return;
           if (Object.keys(idMap).length) {
@@ -4023,14 +4064,90 @@
               });
             }
           }
+          if (Object.keys(queueIdMap).length) {
+            if (opObj.queue_id != null && queueIdMap[String(opObj.queue_id)]) {
+              opObj.queue_id = Number(queueIdMap[String(opObj.queue_id)]);
+            }
+            if (typeof opObj._path === "string" && opObj._path.includes("/api/queue/")) {
+              opObj._path = opObj._path.replace(/(\/api\/queue\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
+                return queueIdMap[String(oldId)] ? `${pfx}${queueIdMap[String(oldId)]}` : full;
+              });
+            }
+          }
+          if (Object.keys(orderIdMap).length) {
+            if (opObj.order_id != null && orderIdMap[String(opObj.order_id)]) {
+              opObj.order_id = Number(orderIdMap[String(opObj.order_id)]);
+            }
+            if (typeof opObj._path === "string" && opObj._path.includes("/api/orders/")) {
+              opObj._path = opObj._path.replace(/(\/api\/orders\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
+                return orderIdMap[String(oldId)] ? `${pfx}${orderIdMap[String(oldId)]}` : full;
+              });
+            }
+          }
+        };
+
+        const applyBatchIdMap = (newMap) => {
+          Object.assign(idMap, newMap || {});
+          Object.keys(newMap || {}).forEach(tmpK => {
+            const realId = Number(newMap[tmpK]);
+            const tmpId = Number(tmpK);
+            if (realId > 0 && tmpId !== realId) {
+              (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
+              (store.archived_spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
+              (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
+              (store.drying_logs || []).forEach(l => { if (l && Number(l.spool_id) === tmpId) l.spool_id = realId; });
+              (store.shopping_items || []).forEach(si => { if (si && Number(si.source_spool_id) === tmpId) si.source_spool_id = realId; });
+              if (store.printer && Number(store.printer.mounted_spool_id) === tmpId) {
+                store.printer.mounted_spool_id = realId;
+              }
+              (store.printers_list || []).forEach(pr => {
+                if (pr && Number(pr.mounted_spool_id) === tmpId) pr.mounted_spool_id = realId;
+                if (pr && Array.isArray(pr.slots)) {
+                  pr.slots.forEach(sl => { if (sl && Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
+                }
+              });
+            }
+          });
         };
 
         let batchFailed = false;
+        let batchNetworkOffline = false;
         if (batchOps.length) {
           const rb = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: batchOps }, { force });
+          const rbStatus = Number(rb?.status || 0);
           if (!rb || !rb.ok) {
-            batchFailed = true;
-            failedOps.push(...batchOps);
+            if (rb && (rbStatus === 400 || rbStatus === 422) && batchOps.length > 0) {
+              // Isolate poisoned ops one-by-one so a single HTTP 400/422 never deadlocks all queued ops forever
+              for (const singleOp of batchOps) {
+                remapOpWithIdMap(singleOp);
+                const rs = await callPcIfReachable("POST", "/api/mobile/sync-ops", { ops: [singleOp] }, { force });
+                const rsStatus = Number(rs?.status || 0);
+                if (rs && rs.ok) {
+                  try {
+                    const ps = JSON.parse(rs.body || "{}");
+                    applyBatchIdMap(ps.id_map || {});
+                    const retryOne = new Set([
+                      ...(Array.isArray(ps.failed_op_ids) ? ps.failed_op_ids : []),
+                      ...(Array.isArray(ps.unapplied_op_ids) ? ps.unapplied_op_ids : []),
+                    ].map(String));
+                    if (retryOne.has(String(singleOp.op_id))) {
+                      singleOp._retries = Number(singleOp._retries || 0) + 1;
+                      if (singleOp._retries <= 20) failedOps.push(singleOp);
+                    }
+                  } catch (_) {}
+                } else if (rs && (rsStatus === 400 || rsStatus === 422)) {
+                  console.warn("Dropping invalid sync op (HTTP " + rsStatus + "):", singleOp.kind, singleOp.op_id);
+                } else {
+                  batchFailed = true;
+                  if (!rs || rs.away || rs.backoff || !rsStatus) batchNetworkOffline = true;
+                  failedOps.push(singleOp);
+                }
+              }
+            } else {
+              batchFailed = true;
+              if (!rb || rb.away || rb.backoff || !rbStatus) batchNetworkOffline = true;
+              failedOps.push(...batchOps);
+            }
           } else {
             try {
               const parsed = JSON.parse(rb.body || "{}");
@@ -4055,27 +4172,7 @@
                   }
                 });
               }
-              Object.assign(idMap, parsed.id_map || {});
-              Object.keys(idMap).forEach(tmpK => {
-                const realId = Number(idMap[tmpK]);
-                const tmpId = Number(tmpK);
-                if (realId > 0 && tmpId !== realId) {
-                  (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
-                  (store.archived_spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
-                  (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
-                  (store.drying_logs || []).forEach(l => { if (l && Number(l.spool_id) === tmpId) l.spool_id = realId; });
-                  (store.shopping_items || []).forEach(si => { if (si && Number(si.source_spool_id) === tmpId) si.source_spool_id = realId; });
-                  if (store.printer && Number(store.printer.mounted_spool_id) === tmpId) {
-                    store.printer.mounted_spool_id = realId;
-                  }
-                  (store.printers_list || []).forEach(pr => {
-                    if (pr && Number(pr.mounted_spool_id) === tmpId) pr.mounted_spool_id = realId;
-                    if (pr && Array.isArray(pr.slots)) {
-                      pr.slots.forEach(sl => { if (sl && Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
-                    }
-                  });
-                }
-              });
+              applyBatchIdMap(parsed.id_map || {});
             } catch (_) {}
           }
         }
@@ -4099,21 +4196,27 @@
           if (unmappedTempId !== null) {
             // Only keep waiting if its matching spool_create is still pending; otherwise drop orphaned op
             if (pendingTempCreates.has(unmappedTempId)) {
-              cop._retries = Number(cop._retries || 0) + 1;
-              if (cop._retries <= 20) failedOps.push(cop);
+              if (!batchNetworkOffline) {
+                cop._retries = Number(cop._retries || 0) + 1;
+              }
+              if (Number(cop._retries || 0) <= 20) failedOps.push(cop);
             }
             continue;
           }
-          // Skip unmapped negative shopping-list path if its shop_add failed
-          const mShopNeg = String(p).match(/\/api\/shopping-list\/(-\d+)\b/);
-          if (mShopNeg) {
-            cop._retries = Number(cop._retries || 0) + 1;
-            if (cop._retries <= 20) failedOps.push(cop);
+          // Skip unmapped negative shopping/queue/order path if its parent create hasn't succeeded yet
+          const mChildNeg = String(p).match(/\/api\/(shopping-list|queue|orders)\/(-\d+)\b/);
+          if (mChildNeg) {
+            if (!batchNetworkOffline) {
+              cop._retries = Number(cop._retries || 0) + 1;
+            }
+            if (Number(cop._retries || 0) <= 20) failedOps.push(cop);
             continue;
           }
           if (batchFailed) {
-            cop._retries = Number(cop._retries || 0) + 1;
-            if (cop._retries <= 20) failedOps.push(cop);
+            if (!batchNetworkOffline) {
+              cop._retries = Number(cop._retries || 0) + 1;
+            }
+            if (Number(cop._retries || 0) <= 20) failedOps.push(cop);
             continue;
           }
           const bodyObj = cop._payload !== undefined
@@ -4122,19 +4225,26 @@
               ? (() => { try { return JSON.parse(cop._body); } catch (_) { return null; } })()
               : (cop._body || null));
           const rc = await callPcIfReachable(m, p, bodyObj, { force });
+          const rcStatus = Number(rc?.status || 0);
           if (rc && rc.ok) {
             // Remap negative temp IDs on local queue/orders/shopping lists so subsequent edits sync cleanly
             try {
               const parsed = JSON.parse(rc.body || "{}");
               const realId = Number(parsed?.id || parsed?.item?.id || parsed?.order?.id || 0);
               if (realId > 0) {
-                if (cop._temp_queue_id != null && Array.isArray(store.queue)) {
-                  const qi = store.queue.find(x => Number(x.id) === Number(cop._temp_queue_id));
-                  if (qi) qi.id = realId;
+                if (cop._temp_queue_id != null) {
+                  queueIdMap[String(cop._temp_queue_id)] = realId;
+                  if (Array.isArray(store.queue)) {
+                    const qi = store.queue.find(x => Number(x.id) === Number(cop._temp_queue_id));
+                    if (qi) qi.id = realId;
+                  }
                 }
-                if (cop._temp_order_id != null && Array.isArray(store.orders)) {
-                  const oi = store.orders.find(x => Number(x.id) === Number(cop._temp_order_id));
-                  if (oi) oi.id = realId;
+                if (cop._temp_order_id != null) {
+                  orderIdMap[String(cop._temp_order_id)] = realId;
+                  if (Array.isArray(store.orders)) {
+                    const oi = store.orders.find(x => Number(x.id) === Number(cop._temp_order_id));
+                    if (oi) oi.id = realId;
+                  }
                 }
                 if (cop._temp_shop_id != null) {
                   shopIdMap[String(cop._temp_shop_id)] = realId;
@@ -4145,7 +4255,10 @@
                 }
               }
             } catch (_) {}
-          } else if (!rc || (rc.status !== 404 && rc.status !== 400 && rc.status !== 422)) {
+          } else if (!rc || rc.away || rc.backoff || !rcStatus) {
+            // PC offline / away on LTE / network timeout — preserve op indefinitely without burning retry budget!
+            failedOps.push(cop);
+          } else if (rcStatus !== 404 && rcStatus !== 400 && rcStatus !== 422) {
             cop._retries = Number(cop._retries || 0) + 1;
             if (cop._retries <= 20) failedOps.push(cop);
           }
@@ -4153,7 +4266,7 @@
         // Preserve any new ops pushed while flush was in-flight, and remap temp IDs
         const newlyAdded = (store.pending_ops || []).filter(o => o.op_id && !queuedIds.has(o.op_id));
         const combined = [...failedOps, ...newlyAdded];
-        if (Object.keys(idMap).length || Object.keys(shopIdMap).length) {
+        if (Object.keys(idMap).length || Object.keys(shopIdMap).length || Object.keys(queueIdMap).length || Object.keys(orderIdMap).length) {
           combined.forEach(op => remapOpWithIdMap(op));
         }
         store.pending_ops = combined;
@@ -4279,6 +4392,12 @@
         dry_days_petg_abs: prevSt.dry_days_petg_abs ?? 7,
         low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 150,
         low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 150,
+        per_print_overhead_g: prevSt.per_print_overhead_g ?? 1.5,
+        waste_multiplier_pct: prevSt.waste_multiplier_pct ?? 2.0,
+        auto_calibrate_waste_factor: prevSt.auto_calibrate_waste_factor ?? true,
+        waste_calibration_samples: prevSt.waste_calibration_samples ?? 0,
+        waste_last_drift_g: prevSt.waste_last_drift_g ?? 0,
+        waste_last_calibrated_at: prevSt.waste_last_calibrated_at || "",
         extra_reusable_spools: prevSt.extra_reusable_spools ?? "0",
         energy_night_rate_kwh: prevSt.energy_night_rate_kwh ?? prevSt.night_energy_cost_per_kwh ?? 0.72,
         night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.72,
@@ -4486,6 +4605,17 @@
         store.settings.gamification_enabled = String(store.settings.gamification_enabled).toLowerCase() !== "false" && store.settings.gamification_enabled !== false && store.settings.gamification_enabled !== 0;
       }
       store.settings.reorder_lead_days = Math.max(1, Math.min(30, Number(store.settings.reorder_lead_days ?? 5) || 5));
+      store.settings.per_print_overhead_g = Math.max(0, Math.min(25, Number(store.settings.per_print_overhead_g ?? 1.5)));
+      if (!Number.isFinite(store.settings.per_print_overhead_g)) store.settings.per_print_overhead_g = 1.5;
+      store.settings.waste_multiplier_pct = Math.max(0, Math.min(15, Number(store.settings.waste_multiplier_pct ?? 2.0)));
+      if (!Number.isFinite(store.settings.waste_multiplier_pct)) store.settings.waste_multiplier_pct = 2.0;
+      store.settings.auto_calibrate_waste_factor = store.settings.auto_calibrate_waste_factor !== false
+        && String(store.settings.auto_calibrate_waste_factor).toLowerCase() !== "false"
+        && store.settings.auto_calibrate_waste_factor !== 0;
+      store.settings.waste_calibration_samples = Math.max(0, Math.round(Number(store.settings.waste_calibration_samples || 0) || 0));
+      store.settings.waste_last_drift_g = Number.isFinite(Number(store.settings.waste_last_drift_g)) ? Number(store.settings.waste_last_drift_g) : 0;
+      store.settings.waste_last_calibrated_at = String(store.settings.waste_last_calibrated_at || "");
+      if (typeof refreshMobWasteCalibrationUi === "function") refreshMobWasteCalibrationUi();
       if ((!bundle.settings?.language || opts.isSeed || bundle.sanitized_seed) && prevLang) store.settings.language = prevLang;
       ensureMobLocalColorCatalogSync();
     ensurePrintersList();
@@ -4554,8 +4684,9 @@
         online: false, brokerConnected: false, lastSeenMs: 0, connStatus: "connecting",
         state: "OFFLINE", stage: tM("remote_mon"), stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
         noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
-        fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, mode: tM("connecting"), amsUnits: {}
+        fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, active_bed_cooling: false, mode: tM("connecting"), amsUnits: {}
       };
+      window._mobDirectBedCooling = false;
       _directLanFailStreak = 0;
       plateClearedByUser = false;
       prevStateForTransition = "OFFLINE";
@@ -4775,12 +4906,15 @@
       store.job_settings = null;
       store.printer_info = {};
       live = {
-        state: "IDLE", stage: tM("remote_mon"), stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
+        online: false, brokerConnected: false, lastSeenMs: 0, connStatus: "connecting",
+        state: "OFFLINE", stage: tM("remote_mon"), stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
         noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
-        fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, mode: tM("connecting"), amsUnits: {}
+        fan: 0, wifiSignal: "", hmsAlerts: [], job: "", cover: "", light: false, active_bed_cooling: false, mode: tM("connecting"), amsUnits: {}
       };
+      window._mobDirectBedCooling = false;
+      _directLanFailStreak = 0;
       plateClearedByUser = false;
-      prevStateForTransition = "IDLE";
+      prevStateForTransition = "OFFLINE";
       bedWatchArmed = false;
       store.has_configured_printer = true;
       persist(true);
@@ -7050,6 +7184,7 @@
       const sp = q.spool_id ? (store.spools || []).find(s => Number(s.id) === Number(q.spool_id)) : null;
       if (sp && grams > 0) {
         sp.weight_used = Number((Number(sp.weight_used || 0) + grams).toFixed(2));
+        sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + grams).toFixed(2));
         const rem = Math.max(0, Number(sp.label_weight || 1000) - sp.weight_used);
         sp.remaining_g = Number(rem.toFixed(1));
         sp.remaining_grams = sp.remaining_g;
@@ -8115,11 +8250,27 @@
         store.deleted_cloud_spool_ids = store.deleted_cloud_spool_ids.filter(cid => Number(cid) !== cloudId);
       }
       let cancelledPendingDelete = false;
+      let cancelledPendingFinish = false;
       if (!_flushPendingOpsPromise && Array.isArray(store.pending_ops)) {
+        const hadPendingFinish = store.pending_ops.some(op => op && op.kind === "spool_finish" && Number(op.spool_id) === idNum);
         const beforeLen = store.pending_ops.length;
-        store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "spool_delete" && Number(op.spool_id) === idNum));
+        store.pending_ops = store.pending_ops.filter(
+          op => !(op && (op.kind === "spool_delete" || op.kind === "spool_finish") && Number(op.spool_id) === idNum)
+        );
         cancelledPendingDelete = store.pending_ops.length !== beforeLen;
+        cancelledPendingFinish = hadPendingFinish && cancelledPendingDelete;
       }
+      if (cancelledPendingFinish && typeof sp._prev_weight_used === "number") {
+        sp.weight_used = sp._prev_weight_used;
+        const lw = Math.max(50, Number(sp.label_weight || 1000));
+        sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
+        sp.remaining_grams = sp.remaining_g;
+        if (typeof sp._prev_grams_since_weigh === "number") {
+          sp.grams_used_since_last_weigh = sp._prev_grams_since_weigh;
+        }
+      }
+      delete sp._prev_weight_used;
+      delete sp._prev_grams_since_weigh;
       persist(true);
       vibrateIfEnabled();
       renderSpoolsInventory();
@@ -9542,13 +9693,18 @@
       const next = Math.max(0, Math.min(99, cur + Number(delta || 0)));
       store.settings.extra_reusable_spools = String(next);
       const patch = { extra_reusable_spools: String(next) };
-      const existingStOp = (store.pending_ops || []).find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object");
+      const existingStOp = !_flushPendingOpsPromise
+        ? (store.pending_ops || []).find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object")
+        : null;
       if (existingStOp) {
         existingStOp._payload = { ...existingStOp._payload, ...patch };
+        existingStOp.op_id = makeMobOpId();
+        existingStOp.ts = new Date().toISOString();
         existingStOp._ts = Date.now();
         persist(true);
         flushPendingOpsToPc();
       } else if (typeof queueOrPushOp === "function") {
+        persist(true);
         queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", patch);
       } else {
         persist(true);
@@ -10377,6 +10533,120 @@
       renderAll();
     }
 
+    // --- Self-Learning Filament Waste Factor Calibration (100% parity with backend/gcode_analysis.py) ---
+    function computeSelfCalibratedWastePctMob(currentWastePct, expectedRemainingG, measuredRemainingG, gramsUsedSinceLastWeigh) {
+      const minPct = 0.0, maxPct = 6.0, minSampleG = 150.0, maxOutlierPct = 15.0, emaAlpha = 0.30;
+      const curPct = Math.max(minPct, Math.min(maxPct, Number(currentWastePct || 0) || 0));
+      const sampleG = Math.max(0, Number(gramsUsedSinceLastWeigh || 0) || 0);
+      const driftG = Number(expectedRemainingG || 0) - Number(measuredRemainingG || 0);
+      if (sampleG < minSampleG) {
+        return {
+          updated: false,
+          reason: "sample_too_small",
+          old_waste_pct: Number(curPct.toFixed(2)),
+          new_waste_pct: Number(curPct.toFixed(2)),
+          drift_g: Number(driftG.toFixed(1)),
+          observed_extra_pct: 0,
+          sample_grams: Number(sampleG.toFixed(1))
+        };
+      }
+      const observedExtraPct = (driftG / sampleG) * 100.0;
+      if (Math.abs(observedExtraPct) > maxOutlierPct) {
+        return {
+          updated: false,
+          reason: "outlier",
+          old_waste_pct: Number(curPct.toFixed(2)),
+          new_waste_pct: Number(curPct.toFixed(2)),
+          drift_g: Number(driftG.toFixed(1)),
+          observed_extra_pct: Number(observedExtraPct.toFixed(2)),
+          sample_grams: Number(sampleG.toFixed(1))
+        };
+      }
+      const impliedTarget = Math.max(minPct, Math.min(maxPct, curPct + observedExtraPct));
+      const newPct = Number(Math.max(minPct, Math.min(maxPct, (1.0 - emaAlpha) * curPct + emaAlpha * impliedTarget)).toFixed(2));
+      return {
+        updated: true,
+        reason: "calibrated",
+        old_waste_pct: Number(curPct.toFixed(2)),
+        new_waste_pct: newPct,
+        drift_g: Number(driftG.toFixed(1)),
+        observed_extra_pct: Number(observedExtraPct.toFixed(2)),
+        sample_grams: Number(sampleG.toFixed(1))
+      };
+    }
+
+    function applyWasteCalibrationToStore(wc) {
+      if (!wc || !wc.updated) return;
+      const st = store.settings || (store.settings = {});
+      st.waste_multiplier_pct = Number(wc.new_waste_pct);
+      st.waste_calibration_samples = Math.max(0, Math.round(Number(st.waste_calibration_samples || 0) || 0)) + 1;
+      st.waste_last_drift_g = Number(wc.drift_g || 0);
+      st.waste_last_calibrated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
+      persist();
+      refreshMobWasteCalibrationUi();
+    }
+
+    function refreshMobWasteCalibrationUi() {
+      const st = store.settings || {};
+      const pl = isMobPl();
+      const wastePct = Number.isFinite(Number(st.waste_multiplier_pct)) ? Number(st.waste_multiplier_pct) : 2.0;
+      const overheadG = Number.isFinite(Number(st.per_print_overhead_g)) ? Number(st.per_print_overhead_g) : 1.5;
+      const autoOn = st.auto_calibrate_waste_factor !== false
+        && String(st.auto_calibrate_waste_factor).toLowerCase() !== "false"
+        && st.auto_calibrate_waste_factor !== 0;
+      const calN = Math.max(0, Math.round(Number(st.waste_calibration_samples || 0) || 0));
+      const lastD = Number.isFinite(Number(st.waste_last_drift_g)) ? Number(st.waste_last_drift_g) : 0;
+      const lastAt = String(st.waste_last_calibrated_at || "").trim();
+      const driftTxt = `${lastD >= 0 ? "+" : ""}${lastD.toFixed(1)} g`;
+
+      const badgeEl = document.getElementById("st-waste-cal-badge");
+      if (badgeEl) {
+        badgeEl.textContent = `${wastePct.toFixed(1)}% • +${overheadG.toFixed(1)} g`;
+      }
+      const statusEl = document.getElementById("st-waste-cal-status");
+      if (statusEl) {
+        if (!autoOn) {
+          statusEl.textContent = pl
+            ? `⏸️ Samokalibracja wyłączona (stałe straty: ${wastePct.toFixed(1)}%)`
+            : `⏸️ Self-calibration paused (fixed loss: ${wastePct.toFixed(1)}%)`;
+        } else if (calN > 0) {
+          statusEl.textContent = pl
+            ? `🧠 ${calN} ${calN === 1 ? "kalibracja" : (calN < 5 ? "kalibracje" : "kalibracji")} • ostatni dryf: ${driftTxt}`
+            : `🧠 ${calN} calibration${calN === 1 ? "" : "s"} • last drift: ${driftTxt}`;
+        } else {
+          statusEl.textContent = pl
+            ? "⏳ Czeka na ważenie lub pustą szpulę (próbka ≥150 g)"
+            : "⏳ Waiting for weigh-in or empty spool (≥150 g sample)";
+        }
+      }
+      const metaEl = document.getElementById("st-waste-cal-meta");
+      if (metaEl) {
+        const ruleTxt = pl
+          ? "Algorytm EMA (próbka ≥150 g, filtr anomalii ±15%, zakres 0–6%)"
+          : "EMA auto-learning (min 150 g sample, ±15% outlier guard, 0–6% range)";
+        if (calN > 0 && lastAt) {
+          const shortDate = lastAt.slice(0, 16).replace("T", " ");
+          metaEl.textContent = pl
+            ? `Ostatnia kalibracja: ${shortDate} UTC • ${ruleTxt}`
+            : `Last calibrated: ${shortDate} UTC • ${ruleTxt}`;
+        } else {
+          metaEl.textContent = ruleTxt;
+        }
+      }
+      const pillTxt = document.getElementById("sm-waste-cal-pill-txt");
+      if (pillTxt) {
+        if (calN > 0) {
+          pillTxt.textContent = pl
+            ? `🧠 Straty: ${wastePct.toFixed(1)}% (+${overheadG.toFixed(1)} g) • ${calN} kal. (dryf ${driftTxt})`
+            : `🧠 Loss: ${wastePct.toFixed(1)}% (+${overheadG.toFixed(1)} g) • ${calN} cal. (drift ${driftTxt})`;
+        } else {
+          pillTxt.textContent = pl
+            ? `🧠 Straty: ${wastePct.toFixed(1)}% (+${overheadG.toFixed(1)} g) • Czeka na próbkę ≥150 g`
+            : `🧠 Loss: ${wastePct.toFixed(1)}% (+${overheadG.toFixed(1)} g) • Waiting for ≥150 g sample`;
+        }
+      }
+    }
+
     async function mobFinishSpool(spoolId) {
       const idStr = String(spoolId || "").trim();
       if (!idStr) return;
@@ -10385,11 +10655,16 @@
       const targetSp = (store.spools || []).find(s => String(s.id) === idStr);
       if (!targetSp) return;
       const labelW = Math.max(1, Number(targetSp.label_weight || 1000));
-      const remG = Math.max(0, labelW - Number(targetSp.weight_used || 0));
+      const prevUsedW = Number(targetSp.weight_used || 0);
+      const expectedRawRemG = labelW - prevUsedW;
+      const remG = Math.max(0, expectedRawRemG);
+      const rawSinceWeigh = Number(targetSp.grams_used_since_last_weigh || 0);
+      const hasLastWeigh = Boolean(targetSp.last_weighed_at);
+      const sinceWeighG = (hasLastWeigh || rawSinceWeigh > 0) ? rawSinceWeigh : prevUsedW;
       const title = `${targetSp.brand || ""} ${targetSp.material || ""} ${targetSp.color_name || ""}`.trim() || `#${idStr}`;
       const msg = pl
-        ? `Oznaczyć szpulę „${title}” jako pustą (0 g)?\n\n• Zapisze 0 g (było ${remG.toFixed(1)} g) i przeniesie do Archiwum.\n• Po połączeniu z PC automatycznie skalibruje współczynnik strat!`
-        : `Mark spool "${title}" as empty (0 g)?\n\n• Sets 0 g (was ${remG.toFixed(1)} g) and moves to Archive.\n• Automatically self-calibrates your waste factor on PC!`;
+        ? `Oznaczyć szpulę „${title}” jako pustą (0 g)?\n\n• Zapisze 0 g (było ${remG.toFixed(1)} g) i przeniesie do Archiwum.\n• Jeśli wydrukowano ≥150 g, SpoolPilot automatycznie skalibruje współczynnik strat!`
+        : `Mark spool "${title}" as empty (0 g)?\n\n• Sets 0 g (was ${remG.toFixed(1)} g) and moves to Archive.\n• If ≥150 g was tracked, SpoolPilot automatically self-calibrates your waste factor!`;
       if (!confirm(msg)) return;
 
       const cloudId = _resolveCloudIdForArchive(targetSp);
@@ -10401,14 +10676,16 @@
       const archivedCopy = {
         ...targetSp,
         cloud_spool_id: cloudId || targetSp.cloud_spool_id || null,
-        weight_used: Number(labelW.toFixed(2)),
+        _prev_weight_used: prevUsedW,
+        _prev_grams_since_weigh: rawSinceWeigh,
+        weight_used: Number(Math.max(labelW, prevUsedW).toFixed(2)),
         remaining_g: 0,
         remaining_grams: 0,
         grams_used_since_last_weigh: 0,
         archived: true
       };
       store.spools = (store.spools || []).filter(s => String(s.id) !== idStr);
-      if (Number.isFinite(idNum) && idNum > 0) {
+      if (Number.isFinite(idNum) && idNum !== 0) {
         if (!Array.isArray(store.archived_spools)) store.archived_spools = [];
         store.archived_spools = store.archived_spools.filter(s => String(s.id) !== idStr);
         store.archived_spools.unshift(archivedCopy);
@@ -10456,6 +10733,7 @@
       renderAll();
 
       let calMsg = "";
+      let pcResponded = false;
       if (Number.isFinite(idNum) && idNum > 0) {
         try {
           const res = await queueOrPushOp(
@@ -10464,18 +10742,37 @@
             `/api/spools/${encodeURIComponent(idStr)}/finish`,
             null
           );
-          let bodyObj = res;
-          if (res && typeof res.body === "string") {
-            try { bodyObj = JSON.parse(res.body || "{}"); } catch (_) {}
-          }
-          const wc = bodyObj?.waste_calibration;
-          if (wc && wc.updated) {
-            calMsg = pl
-              ? ` • 🧠 Straty: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`
-              : ` • 🧠 Loss: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`;
+          if (res && res.ok) {
+            pcResponded = true;
+            let bodyObj = res;
+            if (typeof res.body === "string") {
+              try { bodyObj = JSON.parse(res.body || "{}"); } catch (_) {}
+            }
+            const wc = bodyObj?.waste_calibration;
+            if (wc && wc.updated) {
+              applyWasteCalibrationToStore(wc);
+              calMsg = pl
+                ? ` • 🧠 Straty: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`
+                : ` • 🧠 Loss: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`;
+            }
           }
         } catch (e) {
           console.warn("mobFinishSpool sync", e);
+        }
+      }
+      // Offline / standalone local EMA self-calibration (reconciled authoritatively when PC reconnects)
+      if (!pcResponded && store.settings?.auto_calibrate_waste_factor !== false) {
+        const localWc = computeSelfCalibratedWastePctMob(
+          store.settings?.waste_multiplier_pct ?? 2.0,
+          expectedRawRemG,
+          0.0,
+          sinceWeighG
+        );
+        if (localWc.updated) {
+          applyWasteCalibrationToStore(localWc);
+          calMsg = pl
+            ? ` • 🧠 Straty: ${localWc.old_waste_pct}% → ${localWc.new_waste_pct}%`
+            : ` • 🧠 Loss: ${localWc.old_waste_pct}% → ${localWc.new_waste_pct}%`;
         }
       }
       const shellMsg = !targetSp.is_refill ? (pl ? " • +1 pusta szpula" : " • +1 empty spool") : "";
@@ -10710,6 +11007,7 @@
       const refInp = document.getElementById("sm-is-refill");
       if (refInp) refInp.checked = Boolean(sp.is_refill);
       updateLiveWeighNet();
+      refreshMobWasteCalibrationUi();
 
       // Populate drying inputs, active dryer bar & per-spool drying history
       const dr = evalDrying(sp);
@@ -10774,10 +11072,31 @@
     async function submitSpoolWeighForm() {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
-      const gross = Math.max(0, Number(document.getElementById("sm-weigh-gross").value || 0));
-      const tare = Math.max(0, Number(document.getElementById("sm-weigh-tare").value ?? 250));
-      const labelW = Math.max(50, Number(sp.label_weight || 1000));
+      const rawGross = String(document.getElementById("sm-weigh-gross")?.value ?? "").trim();
+      const rawTare = String(document.getElementById("sm-weigh-tare")?.value ?? "").trim();
+      const parsedGross = rawGross !== "" ? Number(rawGross) : NaN;
+      if (!Number.isFinite(parsedGross) || parsedGross < 0) {
+        showMobToast(isMobPl() ? "⚠️ Podaj poprawną wagę brutto (g)." : "⚠️ Enter a valid gross weight (g).", "err");
+        return;
+      }
+      const fallbackTare = Number.isFinite(Number(sp.core_weight)) ? Number(sp.core_weight) : 250;
+      const parsedTare = rawTare !== "" ? Number(rawTare) : fallbackTare;
+      if (!Number.isFinite(parsedTare) || parsedTare < 0) {
+        showMobToast(isMobPl() ? "⚠️ Podaj poprawną tarę pustej szpuli (g)." : "⚠️ Enter a valid spool tare (g).", "err");
+        return;
+      }
+      const gross = Math.max(0, parsedGross);
+      const tare = Math.max(0, parsedTare);
+      const prevLabelW = Math.max(50, Number(sp.label_weight || 1000));
+      const prevUsedW = Number(sp.weight_used || 0);
+      const expectedRawRemG = prevLabelW - prevUsedW;
+      const rawSinceWeigh = Number(sp.grams_used_since_last_weigh || 0);
+      const hasLastWeigh = Boolean(sp.last_weighed_at);
+      const sinceWeighG = (hasLastWeigh || rawSinceWeigh > 0) ? rawSinceWeigh : prevUsedW;
+
       const net = Math.max(0, gross - tare);
+      const labelW = net > prevLabelW ? Number(net.toFixed(1)) : prevLabelW;
+      sp.label_weight = labelW;
       sp.core_weight = tare;
       sp.weight_used = Number(Math.max(0, labelW - net).toFixed(2));
       sp.remaining_g = Number(net.toFixed(1));
@@ -10792,16 +11111,33 @@
         { gross_weight_g: gross, core_weight_g: tare }
       );
       let calNote = "";
+      let pcCalHandled = false;
       if (weighRes && weighRes.ok && weighRes.body) {
+        pcCalHandled = true;
         try {
           const parsedW = JSON.parse(weighRes.body);
           if (parsedW?.waste_calibration?.updated) {
             const wc = parsedW.waste_calibration;
+            applyWasteCalibrationToStore(wc);
             calNote = isMobPl()
               ? ` • 🎯 Straty: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}%`
               : ` • 🎯 Waste: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}%`;
           }
         } catch (_) {}
+      }
+      if (!pcCalHandled && store.settings?.auto_calibrate_waste_factor !== false) {
+        const localWc = computeSelfCalibratedWastePctMob(
+          store.settings?.waste_multiplier_pct ?? 2.0,
+          expectedRawRemG,
+          net,
+          sinceWeighG
+        );
+        if (localWc.updated) {
+          applyWasteCalibrationToStore(localWc);
+          calNote = isMobPl()
+            ? ` • 🎯 Straty: ${Number(localWc.old_waste_pct).toFixed(1)}% → ${Number(localWc.new_waste_pct).toFixed(1)}%`
+            : ` • 🎯 Waste: ${Number(localWc.old_waste_pct).toFixed(1)}% → ${Number(localWc.new_waste_pct).toFixed(1)}%`;
+        }
       }
       if (!weighRes || !weighRes.ok) {
         pushSpoolWeightToBambuCloud(sp, { force: true });
@@ -12015,6 +12351,7 @@
           totalCost = Number((totalCost + cPart).toFixed(2));
           if (sp && gPart > 0) {
             sp.weight_used = Number((Number(sp.weight_used || 0) + gPart).toFixed(2));
+            sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + gPart).toFixed(2));
             const lw = Math.max(50, Number(sp.label_weight || 1000));
             sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
             sp.remaining_grams = sp.remaining_g;
@@ -12042,6 +12379,7 @@
         p.grams_deducted = true;
         if (targetG > 0) {
           targetSpool.weight_used = Number((Number(targetSpool.weight_used || 0) + targetG).toFixed(2));
+          targetSpool.grams_used_since_last_weigh = Number((Number(targetSpool.grams_used_since_last_weigh || 0) + targetG).toFixed(2));
           const lw = Math.max(50, Number(targetSpool.label_weight || 1000));
           targetSpool.remaining_g = Number(Math.max(0, lw - targetSpool.weight_used).toFixed(1));
           targetSpool.remaining_grams = targetSpool.remaining_g;
@@ -12329,6 +12667,7 @@
       const sp = sid ? (store.spools || []).find(s => Number(s.id) === sid) : null;
       if (deduct && sp && grams > 0) {
         sp.weight_used = Number((Number(sp.weight_used || 0) + grams).toFixed(2));
+        sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + grams).toFixed(2));
         const rem = Math.max(0, Number(sp.label_weight || 1000) - sp.weight_used);
         sp.remaining_g = Number(rem.toFixed(1));
         sp.remaining_grams = sp.remaining_g;
@@ -12357,7 +12696,7 @@
       persist();
       const payload = { title, spool_id: sid, filament_grams: grams, duration_minutes: mins, status: statusVal, deduct_spool: deduct };
       queueOrPushOp(
-        { kind: "print_manual", spool_id: sid, print_data: payload },
+        { kind: "print_manual", _temp_print_id: tempId, spool_id: sid, print_data: payload },
         "POST",
         "/api/prints/manual",
         payload
@@ -12405,7 +12744,14 @@
       if (!confirm(pl ? `Usunąć wydruk „${p.title}” z historii?` : `Delete print "${p.title}" from history?`)) return;
       const pid = Number(p.id || 0);
       const ctid = p.cloud_task_id ? String(p.cloud_task_id) : null;
-      store.prints = (store.prints || []).filter(x => x !== p && !(pid > 0 && Number(x.id) === pid));
+      if (ctid) {
+        if (!Array.isArray(store.deleted_cloud_task_ids)) store.deleted_cloud_task_ids = [];
+        if (!store.deleted_cloud_task_ids.includes(ctid)) store.deleted_cloud_task_ids.push(ctid);
+      }
+      if (pid < 0 && !_flushPendingOpsPromise && Array.isArray(store.pending_ops)) {
+        store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "print_manual" && Number(op._temp_print_id) === pid));
+      }
+      store.prints = (store.prints || []).filter(x => x !== p && !(pid !== 0 && Number(x.id) === pid));
       persist();
       if (pid > 0 || ctid) {
         await queueOrPushOp(
@@ -12807,6 +13153,17 @@
       document.getElementById("st-low-spool").value = st.low_spool_threshold_g ?? st.low_spool_grams ?? 150;
       const reoInp = document.getElementById("st-reorder-days");
       if (reoInp) reoInp.value = Math.max(1, Number(st.reorder_lead_days ?? 5) || 5);
+      const wasteMultEl = document.getElementById("st-waste-mult-pct");
+      if (wasteMultEl) wasteMultEl.value = Number.isFinite(Number(st.waste_multiplier_pct)) ? Number(st.waste_multiplier_pct) : 2.0;
+      const overheadEl = document.getElementById("st-per-print-overhead");
+      if (overheadEl) overheadEl.value = Number.isFinite(Number(st.per_print_overhead_g)) ? Number(st.per_print_overhead_g) : 1.5;
+      const autoCalEl = document.getElementById("st-auto-cal-waste");
+      if (autoCalEl) {
+        autoCalEl.checked = st.auto_calibrate_waste_factor !== false
+          && String(st.auto_calibrate_waste_factor).toLowerCase() !== "false"
+          && st.auto_calibrate_waste_factor !== 0;
+      }
+      refreshMobWasteCalibrationUi();
       const gamInp = document.getElementById("st-gamif-on");
       if (gamInp) gamInp.checked = isMobGamifEnabled();
       document.getElementById("st-dry-petg").value = st.dry_days_petg_tpu ?? 14;
@@ -12922,6 +13279,14 @@
       s.low_spool_grams = Math.max(20, Number(document.getElementById("st-low-spool").value || 150));
       s.low_spool_threshold_g = s.low_spool_grams;
       s.reorder_lead_days = Math.max(1, Math.min(30, Number(document.getElementById("st-reorder-days")?.value || 5)));
+      const rawWasteMult = document.getElementById("st-waste-mult-pct")?.value;
+      const parsedWasteMult = rawWasteMult !== undefined && String(rawWasteMult).trim() !== "" ? Number(rawWasteMult) : 2.0;
+      s.waste_multiplier_pct = Math.max(0, Math.min(15, Number.isFinite(parsedWasteMult) ? parsedWasteMult : 2.0));
+      const rawOverhead = document.getElementById("st-per-print-overhead")?.value;
+      const parsedOverhead = rawOverhead !== undefined && String(rawOverhead).trim() !== "" ? Number(rawOverhead) : 1.5;
+      s.per_print_overhead_g = Math.max(0, Math.min(25, Number.isFinite(parsedOverhead) ? parsedOverhead : 1.5));
+      const autoCalInp = document.getElementById("st-auto-cal-waste");
+      s.auto_calibrate_waste_factor = autoCalInp ? Boolean(autoCalInp.checked) : true;
       s.gamification_enabled = document.getElementById("st-gamif-on") ? Boolean(document.getElementById("st-gamif-on").checked) : true;
       const rawDryPetg = document.getElementById("st-dry-petg").value;
       const rawDryPla = document.getElementById("st-dry-pla").value;
@@ -12944,12 +13309,16 @@
 
       document.getElementById("q-kg").value = s.default_cost_per_kg;
       applyMobGamifVisibility();
+      refreshMobWasteCalibrationUi();
 
       const stPatchPayload = {
         default_cost_per_kg: s.default_cost_per_kg,
         currency: s.currency,
         gamification_enabled: s.gamification_enabled,
         reorder_lead_days: s.reorder_lead_days,
+        per_print_overhead_g: s.per_print_overhead_g,
+        waste_multiplier_pct: s.waste_multiplier_pct,
+        auto_calibrate_waste_factor: s.auto_calibrate_waste_factor,
         energy_cost_per_kwh: s.energy_cost_per_kwh,
         energy_night_rate_kwh: s.energy_night_rate_kwh,
         printer_avg_watts: s.printer_avg_watts,
@@ -12959,6 +13328,7 @@
         bed_cooled_temp_c: s.bed_cooled_temp_c,
         low_spool_threshold_g: s.low_spool_threshold_g,
         quiet_hours_enabled: s.quiet_hours_enabled,
+        dry_days_petg_abs: s.dry_days_petg_tpu,
         dry_days_petg_tpu: s.dry_days_petg_tpu,
         dry_days_pla: s.dry_days_pla,
         studio_inject_ams_spools: s.studio_inject_ams_spools,
@@ -16735,6 +17105,9 @@
           const lsMs = Date.parse(rawLs.includes("T") ? rawLs : rawLs.replace(" ", "T") + "Z");
           if (!Number.isNaN(lsMs) && lsMs > (live.lastSeenMs || 0)) live.lastSeenMs = lsMs;
         }
+        const prevPcCooling = Boolean(live.active_bed_cooling);
+        const nextPcCooling = dpOnline ? Boolean(dp.active_bed_cooling) : false;
+        live.active_bed_cooling = nextPcCooling;
         if (drv !== "bambu" || !directBambuFresh) {
           live.online = dpOnline;
           live.brokerConnected = Boolean(dp.broker_connected);
@@ -16765,6 +17138,8 @@
               ? (drv === "bambu" ? "PC • LAN MQTT" : `PC • ${drv.toUpperCase()} REST`)
               : (dp.cloud_mqtt_connected ? "PC • Cloud MQTT" : (pl ? "PC • Online" : "PC • Online"));
           }
+          renderLive();
+        } else if (prevPcCooling !== nextPcCooling) {
           renderLive();
         }
       }
@@ -17239,9 +17614,9 @@
 
     async function mobCoolBedNow() {
       const pl = isMobPl();
-      const live = getActiveLiveState ? getActiveLiveState() : (store.live || {});
-      const gstate = String(live.state || live.gcode_state || "").toUpperCase();
-      const isCooling = Boolean(live.active_bed_cooling || window._mobDirectBedCooling);
+      const curLive = (typeof live === "object" && live) ? live : {};
+      const gstate = String(curLive.state || curLive.gcode_state || "").toUpperCase();
+      const isCooling = Boolean(curLive.active_bed_cooling || window._mobDirectBedCooling);
       if (!isCooling && ["RUNNING", "PREPARE", "PAUSE", "SLICING"].includes(gstate)) {
         showMobToast(pl ? "⚠️ Nie można chłodzić stołu w trakcie druku." : "⚠️ Cannot cool bed while printing.", "err");
         return;
@@ -17260,13 +17635,13 @@
           if (data.stopped) {
             window._mobDirectBedCooling = false;
             bedWatchArmed = false;
-            if (store.live) store.live.active_bed_cooling = false;
+            if (typeof live === "object" && live) live.active_bed_cooling = false;
             showMobToast(pl ? "⏹️ Zatrzymano chłodzenie stołu." : "⏹️ Bed cooling stopped.", "ok");
           } else if (data.already_cool) {
             showMobToast(pl ? `✅ Stół jest już chłodny (≤${targetC}°C)!` : `✅ Bed is already cool (≤${targetC}°C)!`, "ok");
           } else if (data.ok !== false) {
             bedWatchArmed = true;
-            if (store.live) store.live.active_bed_cooling = true;
+            if (typeof live === "object" && live) live.active_bed_cooling = true;
             showMobToast(pl ? `❄️💨 Chłodzenie stołu WŁĄCZONE (do ≤${targetC}°C)!` : `❄️💨 Active bed cooling ON (until ≤${targetC}°C)!`, "ok");
           } else {
             showMobToast(data.error || (pl ? "⚠️ Nie udało się uruchomić chłodzenia." : "⚠️ Could not start bed cooling."), "err");
@@ -17600,6 +17975,7 @@
               const fallbackLabel = formatSlotDisplayTitle({ ams_id: coords.amsId, slot_id: coords.slotId });
               if (sp) {
                 sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
+                sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + w).toFixed(2));
                 const lw = Math.max(50, Number(sp.label_weight || 1000));
                 sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
                 sp.remaining_grams = sp.remaining_g;
@@ -17639,6 +18015,7 @@
             }
             if (extSp) {
               extSp.weight_used = Number((Number(extSp.weight_used || 0) + grams).toFixed(2));
+              extSp.grams_used_since_last_weigh = Number((Number(extSp.grams_used_since_last_weigh || 0) + grams).toFixed(2));
               const lw = Math.max(50, Number(extSp.label_weight || 1000));
               extSp.remaining_g = Number(Math.max(0, lw - extSp.weight_used).toFixed(1));
               extSp.remaining_grams = extSp.remaining_g;
@@ -18617,7 +18994,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.77";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.78";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

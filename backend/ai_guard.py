@@ -764,12 +764,14 @@ class AICameraGuard:
         ):
             prev_bytes = self._prev_frame_bytes
             prev_age_sec = int(round(now_cap_mono - self._prev_frame_mono))
-        self._prev_frame_bytes = frame
-        self._prev_frame_mono = now_cap_mono
-        self._prev_frame_job = job_now
+        is_dark_frame = bool(cv_res.get("dark_frame"))
+        if not is_dark_frame:
+            self._prev_frame_bytes = frame
+            self._prev_frame_mono = now_cap_mono
+            self._prev_frame_job = job_now
 
         gemini_key = (settings.get("gemini_api_key") or "").strip()
-        if gemini_key:
+        if gemini_key and not is_dark_frame:
             job_part_pl = f" Model: {job_now}." if job_now else ""
             job_part_en = f" Job: {job_now}." if job_now else ""
             layer_txt = (

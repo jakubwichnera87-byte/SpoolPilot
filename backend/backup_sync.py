@@ -981,7 +981,7 @@ def _restore_db_sync(
                     allowed_media_roots = [(data_root / "thumbnails").resolve(), (data_root / "photos").resolve()]
                     max_media_single = 25 * 1024 * 1024
                     max_media_total = 200 * 1024 * 1024
-                    max_media_files = 500
+                    max_media_files = 800
                     media_bytes_acc = 0
                     for mname in names:
                         if len(zip_media_blobs) >= max_media_files or media_bytes_acc >= max_media_total:
@@ -1194,6 +1194,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             conn.execute("DELETE FROM slot_assignments")
             conn.execute("DELETE FROM printers")
             valid_printers = [p for p in printers_in if isinstance(p, dict)]
+            # Insert printers with explicit positive IDs first so auto-increment never collides with later explicit IDs
+            valid_printers.sort(key=lambda p: (0 if (_opt_int(p.get("id")) or 0) > 0 else 1))
             active_idx = next((i for i, p in enumerate(valid_printers) if p.get("is_active")), 0)
             used_serials: set[str] = set()
             used_printer_ids: set[int] = set()
@@ -1257,9 +1259,11 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 pass
             conn.execute("DELETE FROM spools")
             pending_slot_assigns: list[tuple[int, int, int, int, int]] = []
-            for sp in spools_in:
-                if not isinstance(sp, dict):
-                    continue
+            ordered_spools = [s for s in spools_in if isinstance(s, dict)]
+            # Insert spools with explicit positive IDs first so auto-increment never collides with later explicit IDs
+            ordered_spools.sort(key=lambda s: (0 if (_opt_int(s.get("id")) or 0) > 0 else 1))
+            used_spool_ids: set[int] = set()
+            for sp in ordered_spools:
                 raw_rgba = str(sp.get("rgba") or sp.get("color_hex") or sp.get("hex") or "00AE42FF").lstrip("#").upper()
                 if len(raw_rgba) == 6:
                     raw_rgba += "FF"
@@ -1283,18 +1287,21 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 dry_until = sp.get("drying_until") or dry_obj.get("drying_until")
                 dry_target_t = sp.get("drying_target_temp") if sp.get("drying_target_temp") is not None else dry_obj.get("drying_target_temp")
                 sp_id_val = _opt_int(sp.get("id"))
-                if sp_id_val is not None and sp_id_val <= 0:
+                if sp_id_val is not None and (sp_id_val <= 0 or sp_id_val in used_spool_ids):
                     sp_id_val = None
+                if sp_id_val is not None:
+                    used_spool_ids.add(sp_id_val)
                 cur_sp = conn.execute(
                     """
                     INSERT INTO spools (
                         id, brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
+                        grams_used_since_last_weigh, last_weighed_at,
                         cost_per_kg, is_rfid, tag_uid, tray_uuid, client_uuid, ean_barcode, is_refill,
                         nozzle_temp_min, nozzle_temp_max, nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
                         notes, archived, last_used_at, last_dried_at, last_dried_hours, last_dried_temp, dry_interval_days,
                         drying_snoozed_until, drying_started_at, drying_until, drying_target_temp,
-                        cloud_spool_id, spoolman_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        cloud_spool_id, spoolman_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         sp_id_val,
@@ -1306,6 +1313,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         lw,
                         _opt_float(sp.get("core_weight"), 250.0),
                         wu,
+                        max(0.0, _opt_float(sp.get("grams_used_since_last_weigh"), 0.0) or 0.0),
+                        sp.get("last_weighed_at"),
                         _opt_float(sp.get("cost_per_kg")),
                         1 if sp.get("is_rfid") else 0,
                         str(sp.get("tag_uid") or "") or None,
@@ -1333,6 +1342,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         _opt_int(dry_target_t),
                         _opt_int(sp.get("cloud_spool_id")),
                         _opt_int(sp.get("spoolman_id")),
+                        sp.get("created_at"),
                     ),
                 )
                 real_sid = sp_id_val if sp_id_val else int(cur_sp.lastrowid or 0)
@@ -1431,6 +1441,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     except Exception:
                         pass
 
+        print_id_map: dict[int, int] = {}
+        synthesized_print_ids: set[int] = set()
         if prints_in:
             if not spools_in:
                 try:
@@ -1459,18 +1471,21 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 cur_pr = conn.execute(
                     """
                     INSERT INTO prints (
-                        printer_id, cloud_task_id, subtask_id, title, status, source,
-                        filament_grams, planned_grams, purge_grams, filament_type, filament_color,
-                        cost_pln, duration_seconds, energy_kwh, energy_cost_pln,
-                        started_at, completed_at, notes, is_favorite,
-                        grams_deducted, slot_breakdown_json, makerworld_url
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        printer_id, cloud_task_id, subtask_id, title, filename, plate_index, designer,
+                        status, source, filament_grams, planned_grams, purge_grams, filament_type, filament_color,
+                        cost_pln, duration_seconds, layer_height, total_layers, energy_kwh, energy_cost_pln,
+                        thumbnail_file, photo_file, started_at, completed_at, notes, is_favorite,
+                        grams_deducted, slot_breakdown_json, makerworld_url, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         _opt_int(pr.get("printer_id")),
                         ctid,
                         str(pr["subtask_id"]) if pr.get("subtask_id") else None,
                         str(pr.get("title") or "3D Print"),
+                        str(pr.get("filename") or ""),
+                        _opt_int(pr.get("plate_index")),
+                        str(pr.get("designer") or "") or None,
                         st_str,
                         str(pr.get("source") or "import"),
                         _opt_float(pr.get("filament_grams"), 0.0) or 0.0,
@@ -1480,8 +1495,12 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         str(pr.get("filament_color") or ""),
                         _opt_float(pr.get("cost_pln"), 0.0) or 0.0,
                         _opt_int(pr.get("duration_seconds"), 0) or 0,
+                        _opt_float(pr.get("layer_height")),
+                        _opt_int(pr.get("total_layers")),
                         _opt_float(pr.get("energy_kwh"), 0.0) or 0.0,
                         _opt_float(pr.get("energy_cost_pln"), 0.0) or 0.0,
+                        str(pr.get("thumbnail_file") or "") or None,
+                        str(pr.get("photo_file") or "") or None,
                         pr.get("started_at"),
                         pr.get("completed_at"),
                         str(pr.get("notes") or ""),
@@ -1489,9 +1508,13 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         gd_val,
                         str(sb_raw) if sb_raw is not None else None,
                         str(pr.get("makerworld_url") or "") or None,
+                        pr.get("created_at"),
                     ),
                 )
                 new_print_id = int(cur_pr.lastrowid or 0)
+                old_print_id = _opt_int(pr.get("id"))
+                if old_print_id is not None and new_print_id > 0:
+                    print_id_map[old_print_id] = new_print_id
                 if gd_val == 1 and new_print_id > 0 and sb_raw:
                     try:
                         bd_list = json.loads(str(sb_raw)) if isinstance(sb_raw, str) else sb_raw
@@ -1499,12 +1522,14 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         bd_list = []
                     log_ts = pr.get("completed_at") or pr.get("started_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                     if isinstance(bd_list, list):
+                        synth_any = False
                         for b_item in bd_list:
                             if not isinstance(b_item, dict):
                                 continue
                             b_sid = _opt_int(b_item.get("spool_id"))
                             b_g = _opt_float(b_item.get("grams"), 0.0) or 0.0
                             if b_sid and b_sid in existing_spool_ids and b_g > 0:
+                                synth_any = True
                                 conn.execute(
                                     """
                                     INSERT INTO spool_usage_logs (
@@ -1522,9 +1547,13 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                                         log_ts,
                                     ),
                                 )
+                        if synth_any:
+                            synthesized_print_ids.add(new_print_id)
+                            if old_print_id is not None:
+                                synthesized_print_ids.add(old_print_id)
                 imported_prints += 1
 
-        # Restore explicit spool_usage_logs (e.g., manual quick deductions without a print row)
+        # Restore explicit spool_usage_logs (both standalone & print-linked rows not already synthesized above)
         usage_logs_in = parsed.get("spool_usage_logs")
         if isinstance(usage_logs_in, list) and usage_logs_in:
             valid_sp_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
@@ -1535,17 +1564,19 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 ul_g = _opt_float(ul.get("grams_used"), 0.0) or 0.0
                 if not ul_sid or ul_sid not in valid_sp_ids or ul_g <= 0:
                     continue
-                # Skip if already synthesized from prints above
-                if _opt_int(ul.get("print_id")) is not None and prints_in:
+                old_ul_pid = _opt_int(ul.get("print_id"))
+                if old_ul_pid is not None and old_ul_pid in synthesized_print_ids:
                     continue
+                mapped_pid = print_id_map.get(old_ul_pid) if old_ul_pid is not None else None
                 conn.execute(
                     """
                     INSERT INTO spool_usage_logs (
                         spool_id, print_id, printer_id, print_title, grams_used, cost_pln, status, source, created_at
-                    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         ul_sid,
+                        mapped_pid,
                         _opt_int(ul.get("printer_id")),
                         str(ul.get("print_title") or "Manual deduction"),
                         round(ul_g, 2),

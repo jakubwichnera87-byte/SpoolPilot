@@ -342,6 +342,12 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && parsed.cfg && typeof parsed.cfg === "object") {
+          if (parsed.overrides && typeof parsed.overrides === "object" && !Array.isArray(parsed.overrides)) {
+            ms.wizOverrides = Object.assign({}, parsed.overrides);
+          }
+          if (typeof parsed.manualEdit === "boolean") {
+            ms.wizManualEdit = parsed.manualEdit;
+          }
           return Object.assign({}, defaultCfg || {}, parsed.cfg);
         }
       }
@@ -580,7 +586,8 @@
 
   // --- Authentic 3-Voice Bambu M1006 G-code builder (100% parity with melodies.py) ---
   function buildM1006Offline(notes, volumePct) {
-    const vp = Math.max(0, Math.min(100, Math.round(Number(volumePct) || 100)));
+    const rawVp = (volumePct != null && volumePct !== "" && Number.isFinite(Number(volumePct))) ? Number(volumePct) : 100;
+    const vp = Math.max(0, Math.min(100, Math.round(rawVp)));
     const lines = ["M17", "M400 S1", "M1006 S1"];
     (notes || []).forEach((n) => {
       const note = Number(n[0] || 0);
@@ -603,11 +610,13 @@
   function playMobNotes(notes, volumePct) {
     stopMobAudio();
     if (!Array.isArray(notes) || !notes.length) return;
+    const rawVp = (volumePct != null && volumePct !== "" && Number.isFinite(Number(volumePct))) ? Number(volumePct) : 100;
+    if (rawVp <= 0) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return mobToast(tr("Brak obsługi Web Audio API.", "Web Audio API unavailable."), true);
     if (!_ctx) _ctx = new AC();
     if (_ctx.state === "suspended") _ctx.resume();
-    const volScale = Math.max(0.05, Math.min(1, (Number(volumePct) || 100) / 100));
+    const volScale = Math.max(0.05, Math.min(1, rawVp / 100));
     let t = _ctx.currentTime + 0.03;
     notes.forEach((tuple) => {
       const note = Number(tuple[0] || 0);
@@ -1332,13 +1341,14 @@
     const coolSec = c.wait_bed_cool
       ? (Number(c.wait_bed_cool_sec || 0) > 0 ? Number(c.wait_bed_cool_sec) : (defaultSecMap[coolMode] || 300))
       : (c.slow_anneal_cooldown ? 180 : 0);
-    const anyCool = !!(c.wait_bed_cool || c.slow_anneal_cooldown);
+    const coolTargetC = Math.max(20, Math.min(65, Math.round(Number(c.cool_target_temp || 35))));
+    const anyCool = !!(c.wait_bed_cool || c.slow_anneal_cooldown || c.cool_park_center);
 
     const endLines = [
       `; ===== SpoolPilot Offline End Preview (${isA1Full ? "A1 256mm" : "A1 mini 180mm"}) =====`,
       `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.8mm safe total + 140C snap)" : "OFF"}`,
       `; AMS Unload: ${c.ams_unload_end !== false ? "ON" : "OFF"} | End Bed: ${anyCool ? "off (overridden by cooling)" : (c.end_bed_mode || "off")}`,
-      `; Active Cooling: ${c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +10mm, guard <=${safeCeil}mm)` : "OFF"} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
+      `; Active Cooling: ${c.cool_park_center ? `LIVE LAN MQTT (target <=${coolTargetC}C @ +10mm)` : (c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +10mm, guard <=${safeCeil}mm)` : "OFF")} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
       `; Auto-Eject: ${c.auto_eject ? "ON (height/by-object guarded)" : "OFF"}`,
       "",
     ];
@@ -1350,7 +1360,19 @@
     if (c.slow_anneal_cooldown) {
       endLines.push("M106 P1 S0 ; Fan off during 55C anti-warp hold\nM140 S55\nG4 S120 ; 2 min stress relief\nM140 S0");
     }
-    if (coolSec > 0) {
+    if (c.cool_park_center) {
+      endLines.push(
+        `; SPOOLPILOT_COOL_TARGET=${coolTargetC}`,
+        `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
+        `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+15mm)`,
+        `G1 X{first_layer_center_no_wipe_tower[0]} Y{first_layer_center_no_wipe_tower[1]} F6000 ; Center over model`,
+        `G1 Z{min(max_layer_z + 10.0, ${maxZ}.0)} F1200 ; Hover +10mm — SpoolPilot LAN MQTT sweeps fan 100% until <=${coolTargetC}C`,
+        `M106 P1 S255`,
+        `{else}`,
+        `G90\nG1 Z${maxZ} F1200 ; Tall/by-object: park at full ceiling\nG1 X${parkX} F6000\nM106 P1 S255`,
+        `{endif}`
+      );
+    } else if (coolSec > 0) {
       endLines.push(
         `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
         `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+15mm)`,

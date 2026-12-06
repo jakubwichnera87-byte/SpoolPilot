@@ -1467,18 +1467,24 @@ async def sync_cloud_tasks(
                         sp_id = entry.get("spool_id")
                         g_used = float(entry.get("grams") or 0.0)
                         if sp_id and g_used > 0:
-                            spools_deducted_any = True
-                            await conn.execute(
-                                """
-                                UPDATE spools
-                                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
-                                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
-                                    last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN ? ELSE last_used_at END,
-                                    updated_at = CASE WHEN updated_at IS NULL OR updated_at < ? THEN ? ELSE updated_at END
-                                WHERE id = ?
-                                """,
-                                (g_used, g_used, dt_end_iso, dt_end_iso, dt_end_iso, dt_end_iso, sp_id),
-                            )
+                            # If user physically weighed the spool AFTER this print finished, don't double-charge it
+                            cur_lw = await conn.execute("SELECT last_weighed_at FROM spools WHERE id = ?", (sp_id,))
+                            row_lw = await cur_lw.fetchone()
+                            last_w_at = str(row_lw["last_weighed_at"] or "").strip() if row_lw else ""
+                            weighed_after_print = bool(last_w_at and dt_end_iso and last_w_at > dt_end_iso)
+                            if not weighed_after_print:
+                                spools_deducted_any = True
+                                await conn.execute(
+                                    """
+                                    UPDATE spools
+                                    SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                        grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
+                                        last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN ? ELSE last_used_at END,
+                                        updated_at = CASE WHEN updated_at IS NULL OR updated_at < ? THEN ? ELSE updated_at END
+                                    WHERE id = ?
+                                    """,
+                                    (g_used, g_used, dt_end_iso, dt_end_iso, dt_end_iso, dt_end_iso, sp_id),
+                                )
                             await conn.execute(
                                 """
                                 INSERT INTO spool_usage_logs (

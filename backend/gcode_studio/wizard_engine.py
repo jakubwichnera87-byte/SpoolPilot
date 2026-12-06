@@ -615,7 +615,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
                 if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
                     exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
             if cfg.slow_anneal_cooldown:
-                prior_cool_sec += 480
+                prior_cool_sec = max(prior_cool_sec, 180)
             if exp_sec is not None:
                 prior_cool_sec = max(prior_cool_sec, exp_sec)
             elif t_cool is not None:

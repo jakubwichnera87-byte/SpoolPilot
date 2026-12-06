@@ -30,6 +30,7 @@ DRYING_PRESETS: dict[str, dict[str, Any]] = {
     "PA-CF": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
     "PA": {"temp_c": 80, "hours": 12.0, "hygroscopic": True, "tier": "high"},
     "TPU": {"temp_c": 70, "hours": 8.0, "hygroscopic": True, "tier": "high"},
+    "TPE": {"temp_c": 65, "hours": 8.0, "hygroscopic": True, "tier": "high"},
     "PVA": {"temp_c": 75, "hours": 10.0, "hygroscopic": True, "tier": "high"},
     "BVOH": {"temp_c": 70, "hours": 8.0, "hygroscopic": True, "tier": "high"},
     "PETG": {"temp_c": 65, "hours": 8.0, "hygroscopic": True, "tier": "medium"},
@@ -47,7 +48,11 @@ _DRYING_PATTERNS: list[tuple[str, re.Pattern[str], dict[str, Any]]] = [
         re.compile(
             r"(?:^|[^A-Z0-9])PA(?:\d+)?(?:[^A-Z0-9]|$)"
             if prefix == "PA"
-            else (r"(?:^|[^A-Z0-9])" + re.escape(prefix) + r"(?:[^A-Z0-9]|$)")
+            else (
+                r"(?:^|[^A-Z0-9])TPU(?:\d{2}[AD])?(?:[^A-Z0-9]|$)"
+                if prefix == "TPU"
+                else (r"(?:^|[^A-Z0-9])" + re.escape(prefix) + r"(?:[^A-Z0-9]|$)")
+            )
         ),
         info,
     )

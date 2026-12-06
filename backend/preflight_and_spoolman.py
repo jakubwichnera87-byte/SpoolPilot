@@ -206,6 +206,7 @@ def run_preflight_check_3mf(
         if sp and sp.get("id"):
             if sl.get("is_external"):
                 ext_loaded_sp = sp
+                continue
             loaded_by_index[idx + 1] = sp
     if 1 not in loaded_by_index and len(parsed.slots) == 1:
         if mounted_spool_id and int(mounted_spool_id) in spools_by_id:
@@ -322,7 +323,7 @@ def run_preflight_check_3mf(
                 "sliced_flow_ratio": sliced_flow,
                 "flow_mismatch": flow_mismatch,
             }
-            if l_risk["level"] in ("risk", "shortage"):
+            if l_mat_ok and l_risk["level"] in ("risk", "shortage"):
                 risk_warnings.append(
                     {
                         "slot_id": f_slot.slot_id,
@@ -335,7 +336,7 @@ def run_preflight_check_3mf(
                         "shortfall_g": l_risk["shortfall_g"],
                     }
                 )
-            if flow_mismatch:
+            if l_mat_ok and flow_mismatch:
                 flow_warnings.append(
                     {
                         "slot_id": f_slot.slot_id,
@@ -346,7 +347,7 @@ def run_preflight_check_3mf(
                         "delta": round(sp_flow_val - float(sliced_flow), 4),
                     }
                 )
-            if m_needs or m_state == "wet":
+            if l_mat_ok and (m_needs or m_state == "wet"):
                 moisture_warnings.append(
                     {
                         "slot_id": f_slot.slot_id,
@@ -360,12 +361,12 @@ def run_preflight_check_3mf(
 
         replacement = _pick_best_replacement_spool(req_mat, req_hex, req_g, spools, exclude_ids, claimed_grams_by_spool)
 
-        if loaded_info and not matched_from_other_slot and loaded_info["material_match"] and loaded_info["remaining_g"] >= req_g:
+        if loaded_info and not matched_from_other_slot and loaded_info["material_match"] and l_rem >= req_g:
             status = "ok"
             shortage_g = 0.0
             ok_count += 1
             claimed_grams_by_spool[loaded_info["spool_id"]] = claimed_grams_by_spool.get(loaded_info["spool_id"], 0.0) + req_g
-        elif loaded_info and matched_from_other_slot and loaded_info["material_match"] and loaded_info["remaining_g"] >= req_g:
+        elif loaded_info and matched_from_other_slot and loaded_info["material_match"] and l_rem >= req_g:
             status = "swap_needed"
             shortage_g = 0.0
             swap_needed_count += 1

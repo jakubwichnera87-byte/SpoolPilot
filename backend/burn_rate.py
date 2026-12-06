@@ -120,23 +120,32 @@ async def enrich_spools_with_burn_rate(
             for r in await cur_q.fetchall()
         }
 
-    # 1. Direct 30-day spool_usage_logs per spool (includes quick-deducted grams on cancelled prints)
+    # 1. Direct 30-day spool_usage_logs per spool (all spools incl. archived, excluding empty_spool reconciliation)
     cur_ul = await conn.execute(
         """
-        SELECT spool_id,
-               COALESCE(SUM(grams_used), 0) AS grams_30d,
+        SELECT ul.spool_id,
+               COALESCE(NULLIF(s.material, ''), 'PLA') AS mat,
+               COALESCE(SUM(ul.grams_used), 0) AS grams_30d,
                COUNT(*) AS prints_30d
-        FROM spool_usage_logs
-        WHERE spool_id IS NOT NULL
-          AND grams_used > 0
-          AND created_at >= datetime('now', '-30 days')
-        GROUP BY spool_id
+        FROM spool_usage_logs ul
+        LEFT JOIN spools s ON s.id = ul.spool_id
+        WHERE ul.spool_id IS NOT NULL
+          AND ul.grams_used > 0
+          AND COALESCE(ul.source, '') != 'empty_spool'
+          AND ul.created_at >= datetime('now', '-30 days')
+        GROUP BY ul.spool_id
         """
     )
-    direct_30d: dict[int, tuple[float, int]] = {
-        int(r["spool_id"]): (float(r["grams_30d"] or 0.0), int(r["prints_30d"] or 0))
-        for r in await cur_ul.fetchall()
-    }
+    direct_30d: dict[int, tuple[float, int]] = {}
+    direct_by_mat: dict[str, float] = {}
+    for r in await cur_ul.fetchall():
+        sid_r = int(r["spool_id"])
+        g_r = float(r["grams_30d"] or 0.0)
+        p_r = int(r["prints_30d"] or 0)
+        direct_30d[sid_r] = (g_r, p_r)
+        if g_r > 0.01:
+            fam_r = _norm_mat(r["mat"])
+            direct_by_mat[fam_r] = direct_by_mat.get(fam_r, 0.0) + g_r
 
     # 2. Fallback 30-day material history from `prints`
     cur_pr = await conn.execute(
@@ -158,17 +167,14 @@ async def enrich_spools_with_burn_rate(
         acc[0] += float(r["grams_30d"] or 0.0)
         acc[1] += int(r["prints_30d"] or 0)
 
-    # Count directly attributed 30-day grams per material family and weights of *unattributed* participating spools
+    # Count weights of *unattributed* participating active spools
     active_spools = [s for s in spools if not s.get("archived")]
-    direct_by_mat: dict[str, float] = {}
     unattrib_weights: dict[str, float] = {}
     for sp in active_spools:
         fam = _norm_mat(sp.get("material"))
         sid_a = int(sp["id"])
         g_dir, _ = direct_30d.get(sid_a, (0.0, 0))
-        if g_dir > 0.01:
-            direct_by_mat[fam] = direct_by_mat.get(fam, 0.0) + g_dir
-        elif bool(sp.get("assigned_slots")) or float(sp.get("weight_used") or 0) > 0:
+        if g_dir <= 0.01 and (bool(sp.get("assigned_slots")) or float(sp.get("weight_used") or 0) > 0):
             w = 1.6 if sp.get("assigned_slots") else 1.0
             unattrib_weights[fam] = unattrib_weights.get(fam, 0.0) + w
 

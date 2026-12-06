@@ -417,12 +417,13 @@ def compute_partial_slot_grams(
                             if not line:
                                 continue
                             if line.startswith(";"):
+                                comment = line[1:].lstrip()
                                 if "layer num/total_layer_" in line:
                                     m = layer_re.search(line)
                                     if m and m.group(1):
                                         current_layer = int(m.group(1))
-                                elif line.startswith(("; LAYER_CHANGE", "; CHANGE_LAYER")):
-                                    # Bambu Studio / Orca write "; CHANGE_LAYER" (PrusaSlicer "; LAYER_CHANGE"). Without
+                                elif comment.startswith(("LAYER_CHANGE", "CHANGE_LAYER")):
+                                    # Bambu Studio / Orca / PrusaSlicer emit "; CHANGE_LAYER" or ";LAYER_CHANGE". Without
                                     # it the layer stayed 0, every line counted as "before the stop" and every failed or
                                     # cancelled print was charged its FULL estimate.
                                     current_layer += 1
@@ -519,17 +520,18 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
             # "M73 P12 R150" = progress / minutes left, "M73 L3" = layer (Bambu). NOT "M73.2 R1.0" (time-magnitude reset).
             m73_r_re = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
             m73_l_re = re.compile(r"^M73\s+(?:.*\s)?L(\d+)")
-            layer_re = re.compile(r";\s*layer\s+num/total_layer_num:\s*(\d+)")
+            layer_re = re.compile(r";\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
             with zf.open(entry) as fh:
                 for raw_line in fh:
                     line = raw_line.decode("ascii", errors="ignore").strip()
                     if not line:
                         continue
                     if line.startswith(";"):
+                        comment = line[1:].lstrip()
                         m = layer_re.search(line)
                         if m:
                             cur_layer = int(m.group(1))
-                        elif line.startswith(("; CHANGE_LAYER", "; LAYER_CHANGE")):
+                        elif comment.startswith(("CHANGE_LAYER", "LAYER_CHANGE")):
                             cur_layer += 1
                         continue
                     code = line.split(";", 1)[0].strip()

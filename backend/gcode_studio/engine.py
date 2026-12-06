@@ -3502,9 +3502,23 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
     """
     bp = (base_printer or "").lower()
     eg = end_gcode or ""
-    # 1. Bambu Lab CoreXY FIRST (P1/X1/P2/H2 256x256x250, parks at X128 Y250) — NEVER classify as bed-slinger A1!
+    # 0. Bambu Lab H2D / H2D Laser (350x320x325 mm CoreXY) — MUST precede generic 250mm CoreXY bucket!
+    if "h2" in bp:
+        return {
+            "is_corexy": True,
+            "max_z": 325.0,
+            "bed_min": 15.0,
+            "bed_max": 305.0,
+            "center_x": 175.0,
+            "center_y": 146.0,
+            "park_x": 175.0,
+            "park_y": 310.0,
+            "wiper_park": 65.0,
+            "wiper_snap": 100.0,
+        }
+    # 1. Bambu Lab CoreXY FIRST (P1/X1/P2 256x256x250, parks at X128 Y250) — NEVER classify as bed-slinger A1!
     is_corexy = (
-        any(k in bp for k in ("x1", "p1", "p2", "h2"))
+        any(k in bp for k in ("x1", "p1", "p2"))
         or (not bp and ("G1 Z250" in eg or "G1 X128 Y250" in eg) and "G1 X-13" not in eg and "G1 X-48" not in eg)
     )
     if is_corexy:
@@ -4013,7 +4027,7 @@ def _estimate_preset_cooling_seconds(preset_ids: List[str]) -> int:
     """Computes effective active cooldown duration (seconds) contributed by cooling presets."""
     total = 0
     if "slow_anneal_cooldown" in preset_ids:
-        total += 480
+        total = max(total, 180)
     if "wait_bed_cool_39" in preset_ids:
         total = max(total, _bed_cool_seconds_for_target(39))
     if "post_print_fan_cool_90s" in preset_ids:
@@ -4846,7 +4860,7 @@ def apply_presets_to_gcode(
             log.extend([f"[Heat Soak 2 min] {n}" for n in notes])
 
         elif pid == "no_prime_line":
-            text, notes = _apply_to_start_section(text, _apply_no_prime_line)
+            text, notes = _apply_to_start_section(text, lambda s: _apply_no_prime_line(s, is_raw_gcode=True))
             log.extend([f"[No Prime Line] {n}" for n in notes])
 
         elif pid == "disable_timelapse":
@@ -6497,11 +6511,41 @@ def delete_user_bambu_profile(json_path: str) -> str:
             ip.unlink(missing_ok=True)
 
     if kind == "machine":
-        remove_bambu_profile_bed_type(profile_name)
-        if profile_name != stem:
-            remove_bambu_profile_bed_type(stem)
+        still_exists = False
+        for udir_chk, _ in _get_all_bambu_user_dirs():
+            mdir_chk = udir_chk / "machine"
+            if not mdir_chk.is_dir():
+                continue
+            for jf_chk in mdir_chk.glob("*.json"):
+                if _is_cloud_delete_tombstone(jf_chk):
+                    continue
+                try:
+                    d_chk = json.loads(jf_chk.read_text(encoding="utf-8", errors="ignore"))
+                    if str(d_chk.get("name") or jf_chk.stem).strip() == profile_name:
+                        still_exists = True
+                        break
+                except Exception:
+                    continue
+            if still_exists:
+                break
+        if not still_exists:
+            remove_bambu_profile_bed_type(profile_name)
+            if profile_name != stem:
+                remove_bambu_profile_bed_type(stem)
 
     return "queued_cloud_delete" if any_cloud_queued else "deleted_local"
+
+
+def _is_cloud_delete_tombstone(json_path: Path) -> bool:
+    """Return True if a Bambu Studio profile .json has a sidecar .info marked sync_info = delete."""
+    try:
+        info_path = json_path.with_suffix(".info")
+        if not info_path.is_file():
+            return False
+        raw = info_path.read_text(encoding="utf-8", errors="ignore")
+        return bool(re.search(r"^\s*sync_info\s*=\s*delete\s*$", raw, flags=re.IGNORECASE | re.MULTILINE))
+    except OSError:
+        return False
 
 
 _WIN_RESERVED_NAMES = {
@@ -6873,6 +6917,8 @@ def find_duplicate_bambuspools() -> Tuple[List[Path], List[Path]]:
         groups: Dict[str, List[Path]] = {}
         for pattern in ("BambuSpool #*.json", "SpoolPilot #*.json"):
             for p in fdir.glob(pattern):
+                if _is_cloud_delete_tombstone(p):
+                    continue
                 m = _CANONICAL_SPOOL_RE.match(p.name)
                 if m:
                     groups.setdefault(m.group(1), []).append(p)
@@ -6981,6 +7027,8 @@ def find_all_duplicate_profiles() -> Dict[str, Any]:
                 continue
             by_name: Dict[str, List[Tuple[str, Path]]] = {}
             for jf in sorted(kdir.glob("*.json")):
+                if _is_cloud_delete_tombstone(jf):
+                    continue
                 try:
                     d = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
                     nm = str(d.get("name") or jf.stem).strip()

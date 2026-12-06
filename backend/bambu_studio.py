@@ -243,7 +243,8 @@ def inspect_3mf_with_spools(
     any_flow_mismatch = False
 
     def _avail_g(sp: dict[str, Any]) -> float:
-        raw_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
+        raw_v = sp.get("free_after_queue_g")
+        raw_av = float((raw_v if raw_v is not None else sp.get("remaining_g")) or 0.0)
         return max(0.0, raw_av - allocated_by_spool.get(int(sp["id"]), 0.0))
 
     for rs in base["raw_slots"]:
@@ -1319,7 +1320,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "SpoolPilot",
-            "version": "8.3.77",
+            "version": "8.3.78",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),

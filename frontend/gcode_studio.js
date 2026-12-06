@@ -983,7 +983,7 @@
       .join("");
     return `<div class="gs-cmp-matrix-wrap">
       <div class="gs-cmp-head" style="margin-bottom:8px">
-        <strong>📊 ${esc(tr(`Pełne porównanie ${c.filament_profiles.length} filamentów z oficjalną specyfikacją Bambu Studio`, `Full Comparison of All ${c.filament_profiles.length} Filaments vs Official Bambu Studio Specs`))}</strong>
+        <strong>📊 ${esc(tr(`Pełne porównanie ${items.length} filamentów z oficjalną specyfikacją Bambu Studio`, `Full Comparison of All ${items.length} Filaments vs Official Bambu Studio Specs`))}</strong>
         <span class="gs-cmp-src">${esc(srcTxt)}</span>
       </div>
       <div class="gs-cmp-note">${esc(tr("Wszystkie wartości bazowe pochodzą z pełnego drzewa dziedziczenia oficjalnych profili BambuStudio (@BBL A1M) oraz oficjalnych kart TDS (w tym odświeżonego Bambu PETG Basic V3.0: 75 MPa XY / 56 MPa Z, 245°C / 13 mm³/s / overhang 50%).", "All baseline values come from resolved official BambuStudio (@BBL A1M) inheritance trees and official TDS sheets (including the renewed Bambu PETG Basic V3.0: 75 MPa XY / 56 MPa Z, 245°C / 13 mm³/s / 50% overhang fan)."))}</div>

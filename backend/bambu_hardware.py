@@ -500,6 +500,7 @@ def get_printer_spec(model_str: str | None) -> dict[str, Any]:
         ("h2d", "H2D"),
         ("a1 mini", "A1 Mini"),
         ("a1mini", "A1 Mini"),
+        ("a1m", "A1 Mini"),
         ("x1e", "X1E"),
         ("x1c", "X1C"),
         ("x1 carbon", "X1C"),

@@ -1039,8 +1039,9 @@ class PrinterHub:
             self._notif_prefs = await get_all_settings(conn)
             self._prefs_loaded_mono = time.monotonic()
             target_c = _safe_float_pref(self._notif_prefs, "bed_cooled_temp_c", 35.0)
-            self._bed_cooldown_target_c = target_c
-            self.state["bed_cooldown_target"] = target_c
+            eff_target_c = self._bed_cooldown_target_override if self._bed_cooldown_target_override is not None else target_c
+            self._bed_cooldown_target_c = eff_target_c
+            self.state["bed_cooldown_target"] = eff_target_c
             self.state["prints_since_pei_wash"] = max(
                 0, int(_safe_float_pref(self._notif_prefs, "prints_since_pei_wash", 0.0))
             )
@@ -2715,7 +2716,8 @@ class PrinterHub:
             self.state["state_pl"] = self._state_label(new_state)
             if new_state in ("FINISH", "IDLE", "FAILED"):
                 self.state["remaining_minutes"] = 0
-                self.state["cooling_fan_pct"] = 0
+                if not self._active_cool_fan_on and "cooling_fan_speed" not in pr:
+                    self.state["cooling_fan_pct"] = 0
             if new_state == "IDLE":
                 self.state["stage_pl"] = "Gotowa do druku" if self._is_pl() else "Ready to print"
                 self.state["finish_ready_to_clear"] = False
@@ -2785,18 +2787,23 @@ class PrinterHub:
             self.state["current_layer"] = 0
             self.state["total_layers"] = 0
             self.state["remaining_minutes"] = 0
-            self.state["cooling_fan_pct"] = 0
+            if not self._active_cool_fan_on:
+                self.state["cooling_fan_pct"] = 0
             self.state["subtask_name"] = ""
             self.state["finish_ready_to_clear"] = False
         elif self.state["gcode_state"] in ("FINISH", "IDLE", "FAILED"):
             self.state["remaining_minutes"] = 0
             if self.state["gcode_state"] == "FINISH":
                 prefs_now = await self._get_prefs()
-                target_c_now = _safe_float_pref(prefs_now, "bed_cooled_temp_c", 35.0)
+                target_c_now = (
+                    self._bed_cooldown_target_override
+                    if self._bed_cooldown_target_override is not None
+                    else _safe_float_pref(prefs_now, "bed_cooled_temp_c", 35.0)
+                )
                 auto_clr = (prefs_now.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
                 if self.state.get("subtask_name"):
                     self.state["last_finished_title"] = self.state["subtask_name"]
-                if float(self.state.get("bed_temp") or 0.0) <= target_c_now:
+                if not self._bed_cooldown_armed and float(self.state.get("bed_temp") or 0.0) <= target_c_now:
                     self.state["stage_pl"] = (
                         "Wydruk gotowy — zdejmij ze stołu" if self._is_pl() else "Print ready — remove from build plate"
                     )
@@ -3968,6 +3975,8 @@ class PrinterHub:
                     """
                     UPDATE prints
                     SET status = ?,
+                        planned_grams = CASE WHEN COALESCE(grams_deducted, 0) = 0 AND COALESCE(planned_grams, 0.0) <= 0 THEN COALESCE(filament_grams, 0.0) ELSE planned_grams END,
+                        filament_grams = CASE WHEN COALESCE(grams_deducted, 0) = 0 THEN 0.0 ELSE filament_grams END,
                         duration_seconds = CASE WHEN COALESCE(duration_seconds, 0) < 60 AND ? > 0 THEN ? ELSE duration_seconds END,
                         completed_at = COALESCE(completed_at, ?)
                     WHERE id = ? AND status IN ('printing', 'finalizing')
@@ -4035,9 +4044,15 @@ class PrinterHub:
                         broadcast_ws_cb=self.broadcast_raw,
                     )
         elif new_state in terminal_states:
-            if self._initial_state_seen and self._active_session is not None and not self._active_session.finalized:
+            if self._active_session is not None and not self._active_session.finalized:
+                if not self._initial_state_seen:
+                    self._active_session.late_finalize = True
+                    if new_state == "FINISH":
+                        self._active_session.max_progress = max(self._active_session.max_progress, 100)
                 outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and self._active_session.max_progress >= 99)) else "failed"
                 await self._queue_finalize_print_session(outcome)
+                if not self._initial_state_seen:
+                    await self._reconcile_orphaned_printing_rows(new_state)
             elif not self._initial_state_seen:
                 if new_state in ("FINISH", "FAILED") and await self._has_orphan_print_for_current_job():
                     # The print ended while SpoolPilot was not watching (PC restart, app closed, other printer

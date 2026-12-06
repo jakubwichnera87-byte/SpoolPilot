@@ -965,6 +965,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             pendingCameraCaptureUri = camUri;
             if (camUri != null) {
                 camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+                camIntent.setClipData(ClipData.newRawUri("camera_capture", camUri));
                 camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
             launchChildForResult(camIntent, REQ_LABEL_CAMERA);
@@ -1657,7 +1658,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.77";
+            return "8.3.78";
         }
 
         @JavascriptInterface
@@ -1935,23 +1936,42 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         }
                         boolean isLan = MqttHelper.isPrivateLanHost(host);
                         boolean isLocalOrVpn = MqttHelper.isDirectOverlayOrLanHost(host);
-                        android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
-                        conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
-                        conn.setRequestMethod("GET");
-                        conn.setConnectTimeout(isLan ? 3000 : 10000);
-                        conn.setReadTimeout(isLan ? 30000 : 45000);
-                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                        android.net.Network wifiNet = isLan ? MqttHelper.findWifiOrEthernetNetwork(MainActivity.this) : null;
+                        android.net.Network bestNet = isLocalOrVpn ? wifiNet : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                        String pairTok = "";
                         if (isLocalOrVpn) {
                             try {
                                 JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
-                                String pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
+                                pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
+                            } catch (Exception ignored) {}
+                        }
+                        int code;
+                        try {
+                            conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(parsedUrl) : parsedUrl.openConnection());
+                            conn.setRequestMethod("GET");
+                            conn.setConnectTimeout(isLan ? 3000 : 10000);
+                            conn.setReadTimeout(isLan ? 30000 : 45000);
+                            conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                            if (!pairTok.isEmpty()) {
+                                conn.setRequestProperty("Authorization", "Bearer " + pairTok);
+                            }
+                            code = conn.getResponseCode();
+                        } catch (Exception lanBindErr) {
+                            if (isLan && wifiNet != null) {
+                                if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+                                conn = (HttpURLConnection) parsedUrl.openConnection();
+                                conn.setRequestMethod("GET");
+                                conn.setConnectTimeout(3000);
+                                conn.setReadTimeout(30000);
+                                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
                                 if (!pairTok.isEmpty()) {
                                     conn.setRequestProperty("Authorization", "Bearer " + pairTok);
                                 }
-                            } catch (Exception ignored) {}
+                                code = conn.getResponseCode();
+                            } else {
+                                throw lanBindErr;
+                            }
                         }
-
-                        int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
                             String errMsg = "HTTP " + code + " while downloading " + fileName;
                             postLocalNotification("Download error", errMsg);
@@ -2019,26 +2039,46 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                                 updateProgressToJs("error", 0, "untrusted host " + host);
                                 return;
                             }
+                            boolean isLanHost = MqttHelper.isPrivateLanHost(host);
                             boolean isLocalOrVpn = MqttHelper.isDirectOverlayOrLanHost(host);
-                            android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
-                            if (conn != null) {
-                                try { conn.disconnect(); } catch (Exception ignored) {}
-                            }
-                            conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(u) : u.openConnection());
-                            conn.setInstanceFollowRedirects(false);
-                            conn.setConnectTimeout(15000);
-                            conn.setReadTimeout(60000);
-                            conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                            android.net.Network wifiNet = isLanHost ? MqttHelper.findWifiOrEthernetNetwork(MainActivity.this) : null;
+                            android.net.Network bestNet = isLocalOrVpn ? wifiNet : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                            String pairTokUpd = "";
                             if (isLocalOrVpn) {
                                 try {
                                     JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
-                                    String pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
-                                    if (!pairTok.isEmpty()) {
-                                        conn.setRequestProperty("Authorization", "Bearer " + pairTok);
-                                    }
+                                    pairTokUpd = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
                                 } catch (Exception ignored) {}
                             }
-                            code = conn.getResponseCode();
+                            if (conn != null) {
+                                try { conn.disconnect(); } catch (Exception ignored) {}
+                            }
+                            try {
+                                conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(u) : u.openConnection());
+                                conn.setInstanceFollowRedirects(false);
+                                conn.setConnectTimeout(15000);
+                                conn.setReadTimeout(60000);
+                                conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                                if (!pairTokUpd.isEmpty()) {
+                                    conn.setRequestProperty("Authorization", "Bearer " + pairTokUpd);
+                                }
+                                code = conn.getResponseCode();
+                            } catch (Exception lanUpdErr) {
+                                if (isLanHost && wifiNet != null) {
+                                    if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+                                    conn = (HttpURLConnection) u.openConnection();
+                                    conn.setInstanceFollowRedirects(false);
+                                    conn.setConnectTimeout(15000);
+                                    conn.setReadTimeout(60000);
+                                    conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                                    if (!pairTokUpd.isEmpty()) {
+                                        conn.setRequestProperty("Authorization", "Bearer " + pairTokUpd);
+                                    }
+                                    code = conn.getResponseCode();
+                                } else {
+                                    throw lanUpdErr;
+                                }
+                            }
                             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                                 String loc = conn.getHeaderField("Location");
                                 if (loc == null || loc.trim().isEmpty()) break;
