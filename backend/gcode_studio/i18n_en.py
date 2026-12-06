@@ -388,9 +388,9 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "watch_out": "Reduces thermal stress on thick PETG parts (~5 min gentle cooldown, zero HMS errors).",
     },
     "cool_park_center_mqtt": {
-        "name": "❄️ Park Over Bed Center (Live LAN MQTT Cooling to Target °C)",
-        "short_desc": "Lifts Z+15 mm, centers part-cooling fan directly over print/bed ('by object' guarded) and engages SpoolPilot live LAN MQTT fan shutoff at exact bed target °C!",
-        "watch_out": "Guarded against 'by object' and max Z ceiling (+15 mm). Overrides side-park (Present Print / Showcase) so airflow blows straight onto the part & plate.",
+        "name": "❄️💨 Live Sweep +10 mm Over Model to Target °C (LAN MQTT)",
+        "short_desc": "Hovers +10 mm above the model with 100% fan and continuously sweeps over the part via LAN MQTT until bed cools to exact target °C, then parks & presents the plate!",
+        "watch_out": "Guarded against 'by object' and max Z ceiling (max_z - 5 mm). Automatically parks toolhead aside, presents the bed, and disables steppers once cooled.",
     },
     "end_lamp_blink_signal": {
         "name": "Visual Alert: 3× LED Blink on Finish",

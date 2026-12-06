@@ -822,20 +822,21 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="cool_park_center_mqtt",
-        name="❄️ Parkuj nad środkiem stołu (Chłodzenie LAN MQTT do zadanej °C)",
+        name="❄️💨 Omiataj +10 mm nad modelem do zadanej °C (LAN MQTT)",
         category="Koniec & Automatyzacja",
         icon="❄️",
-        short_desc="Podnosi Z+15 mm, ustawia nawiew dokładnie nad środkiem stołu (z blokadą 'by object') i odpala chłodzenie LAN MQTT aż do dokładnej temperatury stołu!",
+        short_desc="Ustawia nawiew 100% dokładnie +10 mm nad modelem i jeździ nad nim przez LAN MQTT aż stół ostygnie do zadanej °C, potem sam odjeżdża i wysuwa stół!",
         details=(
             "CO ROBI:\n"
-            "• Zamiast parkować głowicę z boku nad zsypem (gdzie nawiew dmucha w powietrze), najpierw podnosi oś Z bezpiecznie o +15 mm ponad najwyższą warstwę, a potem ustawia dyszę nad środkiem stołu (A1 mini: X90 Y76, A1/CoreXY: X128 Y114 — z korektą 14 mm na kanał wentylatora).\n"
-            "• Włącza nadmuch 100% (M106 P1 S255), a SpoolPilot po zakończeniu wydruku pilnuje na żywo temperatury stołu przez LAN MQTT i sam wyłącza wentylator (M106 P1 S0) dokładnie w chwili osiągnięcia zadanej temperatury (np. 35°C) + wysyła powiadomienie!\n\n"
+            "• Najpierw bezpiecznie podnosi oś Z (+15 mm), centruje kanał wentylatora nad wydrukiem (z korektą -14 mm), schodzi na +10 mm (1 cm) nad najwyższą warstwę i włącza nadmuch 100% (M106 P1 S255).\n"
+            "• Zostawia włączone silniki i przekazuje do SpoolPilot dokładny obrys wydruku — SpoolPilot po LAN MQTT płynnie omiata nawiewem nad całym modelem (F900) aż stół osiągnie dokładnie zadaną temperaturę (np. 35°C)!\n"
+            "• Po ostygnięciu SpoolPilot sam wyłącza wentylator (M106 P1 S0), podnosi Z, odjeżdża głowicą na bok, wysuwa stół do przodu do zdjęcia modelu, wyłącza silniki (M18) i wysyła powiadomienie!\n\n"
             "🛡️ BEZPIECZEŃSTWO KOLIZJI:\n"
-            "• W 100% zablokowane przy druku 'by object' (print_sequence != \"by object\") oraz gdy model + 15 mm przekracza maksymalną wysokość drukarki (180 mm A1 mini / 256 mm A1 / 250 mm CoreXY).\n"
-            "• Twardy bezpiecznik 25 minut w SpoolPilot automatycznie wyłączy wentylator, jeśli w pokoju jest cieplej niż cel."
+            "• W 100% zablokowane przy druku 'by object' (print_sequence != \"by object\") oraz przy modelach powyżej sufitu bezpieczeństwa (max_z - 5 mm: 175 mm A1 mini / 251 mm A1 / 245 mm CoreXY) — wtedy wyłącza silniki M18 i chłodzi bezpiecznie samym wentylatorem.\n"
+            "• Pętla omiatania NIGDY nie rusza osi Z w dół i ma twardy bezpiecznik 25 minut."
         ),
         badge="AMS Safe",
-        watch_out="Zabezpieczone blokadą 'by object' i limitem Z+15 mm. Wyłącza boczne parkowanie (Prezentacja / Showcase), aby nadmuch dmuchał prosto na wydruk i stół.",
+        watch_out="Omiata +10 mm nad modelem do dokładnej °C stołu (blokada 'by object' i sufitu Z). Po ostygnięciu sam wysuwa stół i wyłącza silniki.",
     ),
     Preset(
         id="end_lamp_blink_signal",
@@ -3615,57 +3616,111 @@ def _apply_cool_park_center(
     base_printer: str = "",
     raw_max_z: Optional[float] = None,
 ) -> Tuple[str, List[str]]:
-    """Parks the toolhead safely over the bed center (Z + 15 mm, blocked when print_sequence == 'by object'
-    or model + 15 mm exceeds printer max_z) and turns the part-cooling fan ON (100%) so airflow blows
-    straight onto the print & build plate while SpoolPilot LAN MQTT monitors live bed_temp and turns
-    the fan OFF automatically once bed_temp <= target_c."""
+    """Hovers +10 mm above the printed model (after lifting Z + 15 mm FIRST, strictly guarded against
+    print_sequence == 'by object' and max_layer_z > max_z - 5 mm), keeps steppers energized (defers M18),
+    and emits evaluated `; (Preset) MQTT_COOL_SWEEP_SAFE ...` bounds so SpoolPilot LAN MQTT continuously
+    sweeps 100% airflow over the exact model footprint until bed_temp <= target_c, then lifts Z, parks
+    aside, presents the build plate, and disables steppers (M18)."""
     env = _detect_printer_envelope(end_gcode, base_printer)
     cx = env["center_x"]
     cy = env["center_y"]
     max_z = env["max_z"]
+    safe_ceiling = max_z - 5.0
+    bed_min = env["bed_min"]
+    bed_max = env["bed_max"]
+    park_x = env["park_x"]
+    park_y = env["park_y"]
     fan_cmds = (
-        "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT turns OFF at exact target bed temp\n"
+        "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
         "M106 P2 S255 ; 100% aux fan ON (CoreXY)\n"
         "M106 P3 S255 ; 100% chamber fan ON (CoreXY)\n"
         if env["is_corexy"]
-        else "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT turns OFF at exact target bed temp\n"
+        else "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
     )
     if is_raw_gcode:
-        if raw_max_z is not None and (raw_max_z + 15.0) <= max_z:
+        if raw_max_z is not None and raw_max_z <= safe_ceiling:
             z_safe = f"{min(raw_max_z + 15.0, max_z):.2f}"
+            z_hover = f"{min(raw_max_z + 10.0, max_z):.2f}"
+            z_up = f"{min(raw_max_z + 80.0, max_z):.2f}"
+            rad = round(min(48.0, (bed_max - bed_min) * 0.32), 1)
+            x_min = max(bed_min, cx - rad)
+            x_max = min(bed_max, cx + rad)
+            y_min = max(bed_min, cy - rad)
+            y_max = min(bed_max, cy + rad)
             block = (
                 "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
                 "M400\n"
+                "M104 S0 ; hotend off\n"
                 "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
+                f"; (Preset) MQTT_COOL_SWEEP_SAFE XMIN={x_min:.1f} XMAX={x_max:.1f} XMID={cx:.1f} "
+                f"YMIN={y_min:.1f} YMAX={y_max:.1f} YMID={cy:.1f} ZUP={z_up} PARKX={park_x:g} PARKY={park_y:g}\n"
                 "G90\n"
-                f"G1 Z{z_safe} F1200 ; safe Z+15mm clearance above print BEFORE moving over bed\n"
+                f"G1 Z{z_safe} F1200 ; lift Z FIRST (+15mm above model) before any XY move\n"
                 f"G1 X{cx:g} Y{cy:g} F6000 ; center part-cooling fan duct directly over print/bed\n"
+                f"G1 Z{z_hover} F1200 ; settle safely +10mm (1cm) above tallest layer\n"
                 f"{fan_cmds}"
             )
-            note = f"Parkowanie nad środkiem stołu (X{cx:g} Y{cy:g}, Z{z_safe} mm) + nawiew 100% (chłodzenie LAN MQTT)"
-        else:
-            block = (
-                "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
-                "M400\n"
-                "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
-                f"{fan_cmds}"
+            out = _inject_before_finish_sound_or_m18(end_gcode, block)
+            # Keep steppers energized so SpoolPilot LAN MQTT can sweep XY safely & park when cooled
+            out = re.sub(
+                r"^(\s*M18\b[^\n]*)$",
+                r"; \1 ; deferred to SpoolPilot LAN MQTT post-cool park",
+                out,
+                flags=re.M,
             )
-            note = "Włączono nawiew 100% pod chłodzenie LAN MQTT (pominięto wjazd nad stół — 'by object' lub model zbyt wysoki)"
+            note = f"Omiatanie +10 mm nad modelem (Z{z_hover} mm, X{cx:g} Y{cy:g}) + nawiew 100% do zadanej °C (LAN MQTT)"
+            return out, [note]
+
+        block = (
+            "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+            "M400\n"
+            "M104 S0 ; hotend off\n"
+            "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
+            f"{fan_cmds}"
+        )
+        note = "Włączono nawiew 100% pod chłodzenie LAN MQTT (pominięto omiatanie — 'by object' lub model zbyt wysoki)"
         return _inject_before_finish_sound_or_m18(end_gcode, block), [note]
+
+    cond = f'max_layer_z <= {safe_ceiling:.1f} && print_sequence != "by object"'
+    x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+    x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
+    x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+    y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15 - 14.0))}}"
+    y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85 - 14.0))}}"
+    y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
+    z_up_expr = f"{{min(max_layer_z + 80.0, {max_z:.1f})}}"
 
     block = (
         "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
         "M400\n"
+        "M104 S0 ; hotend off\n"
         "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
-        f'{{if print_sequence != "by object" && (max_layer_z + 15.0) <= {max_z:.1f}}}\n'
+        f"{{if {cond}}}\n"
+        f"; (Preset) MQTT_COOL_SWEEP_SAFE XMIN={x_in_min} XMAX={x_in_max} XMID={x_mid} "
+        f"YMIN={y_in_min} YMAX={y_in_max} YMID={y_mid} ZUP={z_up_expr} PARKX={park_x:g} PARKY={park_y:g}\n"
         "G90\n"
-        f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; safe Z+15mm clearance above print BEFORE moving over bed\n"
-        f"G1 X{cx:g} Y{cy:g} F6000 ; center part-cooling fan duct directly over print/bed\n"
+        f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over model\n"
+        f"G1 X{x_mid} Y{y_mid} F6000 ; center part-cooling fan duct (behind nozzle) over print\n"
+        f"G1 Z{{min(max_layer_z + 10.0, {max_z:.1f})}} F1200 ; settle safely +10mm (1cm) above tallest layer\n"
         "{endif}\n"
         f"{fan_cmds}"
     )
-    return _inject_before_finish_sound_or_m18(end_gcode, block), [
-        f"Parkowanie nad środkiem stołu (X{cx:g} Y{cy:g}, Z+15 mm, blokada 'by object') + nawiew 100% (chłodzenie LAN MQTT)"
+    out = _inject_before_finish_sound_or_m18(end_gcode, block)
+    # Guard trailing M18 so steppers stay energized ONLY when live MQTT sweep is safe (tall / by-object still run M18!)
+    out = re.sub(
+        r"^(\s*M18\b[^\n]*)$",
+        (
+            f"{{if {cond}}}\n"
+            "; Keep steppers energized at Z+10mm for SpoolPilot LAN MQTT live cooling sweep (M18 sent after cooldown)\n"
+            "{else}\n"
+            r"\1"
+            "\n{endif}"
+        ),
+        out,
+        flags=re.M,
+    )
+    return out, [
+        f"Omiatanie +10 mm nad modelem do zadanej °C (LAN MQTT, blokada 'by object' i Z≤{safe_ceiling:g} mm) + auto-parkowanie po ostygnięciu"
     ]
 
 

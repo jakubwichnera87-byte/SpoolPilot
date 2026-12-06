@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.69] - 2026-12-06
+
+### Added & Improved
+- **Live +10 mm Overhead Fan Sweep Over Model Until Exact Target Bed °C (`backend/gcode_studio/engine.py`, `backend/gcode_analysis.py`, `backend/printer_hub.py`, `frontend/*`, `android/assets/www/gcode_studio_offline.js`):**
+  - Upgraded `_apply_cool_park_center()` (`cool_park_center_mqtt` / Wizard `cool_park_center`) to lift `Z + 15 mm`, center over the printed model (`first_layer_center_no_wipe_tower`, `-14 mm` Y duct offset), settle to `+10 mm` above the tallest layer, keep steppers energized (`M18` guarded inside `{else}`), and emit evaluated `MQTT_COOL_SWEEP_SAFE` footprint bounds strictly inside `{if max_layer_z <= max_z - 5 && print_sequence != "by object"}`.
+  - Added `PrinterHub._run_active_cool_sweep_loop()` (smooth 9-point inset-ring X/Y-only sweep at `F900` clamped to `[bed_min..bed_max]`, never moving Z) and `_finish_active_cool_and_park()` (atomic `M106 S0` + Z-lift + park aside + present build plate forward + `M18`) triggered when `bed_temp <= bed_cooled_temp_c`, on 25-minute timeout, on manual Cancel/Clear Plate, or immediately on already-cooled plates; starting a new print cancels the loop without emitting G-code.
+
 ## [8.3.68] - 2026-12-06
 
 ### Added

@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.69] - 2026-12-06
+
+### Dodano i Ulepszono
+- **Ruchome omiatanie +10 mm nad modelem do dokładnej zadanej °C stołu przez LAN MQTT (`backend/gcode_studio/engine.py`, `backend/gcode_analysis.py`, `backend/printer_hub.py`, `frontend/*`, `android/assets/www/gcode_studio_offline.js`):**
+  - Rozbudowano `_apply_cool_park_center()` (`cool_park_center_mqtt` / Kreator `cool_park_center`): podnosi `Z + 15 mm`, centruje kanał nawiewu nad wydrukiem (`first_layer_center_no_wipe_tower`, korekta `-14 mm` Y), schodzi na `+10 mm` nad najwyższą warstwę, utrzymuje włączone silniki (`M18` wyłącznie w `{else}`) i zapisuje wyliczony obrys modelu `MQTT_COOL_SWEEP_SAFE` ściśle wewnątrz warunku `{if max_layer_z <= max_z - 5 && print_sequence != "by object"}`.
+  - Dodano `PrinterHub._run_active_cool_sweep_loop()` (płynne 9-punktowe omiatanie wyłącznie w osiach X/Y z `F900`, ograniczone do `[bed_min..bed_max]`, nigdy nie rusza Z) oraz `_finish_active_cool_and_park()` (atomowe `M106 S0` + podniesienie Z + parkowanie z boku + wysunięcie stołu do przodu + `M18`) uruchamiane w chwili osiągnięcia `bed_temp <= bed_cooled_temp_c`, po limicie 25 min, po kliknięciu Anuluj/Zdejmij wydruk lub od razu na już chłodnej płycie; start nowego wydruku przerywa pętlę bez wysyłania G-code.
+
 ## [8.3.68] - 2026-12-06
 
 ### Dodano

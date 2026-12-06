@@ -455,6 +455,8 @@ class PrinterHub:
         self._active_cool_fan_on: bool = False
         self._active_cool_started_mono: float | None = None
         self._active_cool_reconfirm_task: asyncio.Task | None = None
+        self._active_cool_sweep_task: asyncio.Task | None = None
+        self._active_cool_sweep_cfg: dict[str, float] | None = None
         self._cleared_subtask: str = ""
         self.on_spools_updated_cb: Any = None
 
@@ -546,6 +548,7 @@ class PrinterHub:
             "bed_cooldown_waiting": False,
             "bed_cooldown_target": 35.0,
             "active_bed_cooling": False,
+            "active_bed_sweep": False,
             "plate_cleared": False,
             "finish_ready_to_clear": False,
             "last_finished_title": "",
@@ -820,8 +823,10 @@ class PrinterHub:
             self._bed_cooldown_armed = False
             self._bed_cooldown_title = ""
             self._cancel_active_cool_reconfirm()
+            self._cancel_active_cool_sweep()
             self._active_cool_fan_on = False
             self._active_cool_started_mono = None
+            self._active_cool_sweep_cfg = None
             self._cleared_subtask = ""
             self._active_mqtt_mode = ""
             self._last_rx_mono = 0.0
@@ -877,6 +882,7 @@ class PrinterHub:
                     "ams_units_info": {},
                     "bed_cooldown_waiting": False,
                     "active_bed_cooling": False,
+                    "active_bed_sweep": False,
                     "plate_cleared": False,
                     "finish_ready_to_clear": False,
                     "last_finished_title": "",
@@ -1055,15 +1061,157 @@ class PrinterHub:
             await self.refresh_prefs()
         return self._notif_prefs
 
+    SWEEP_STEP_INTERVAL_SEC: float = 4.0
+
     def _cancel_active_cool_reconfirm(self) -> None:
         task = getattr(self, "_active_cool_reconfirm_task", None)
         if task is not None and not task.done():
             task.cancel()
         self._active_cool_reconfirm_task = None
 
+    def _cancel_active_cool_sweep(self) -> None:
+        task = getattr(self, "_active_cool_sweep_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._active_cool_sweep_task = None
+
     def _is_enclosed_bambu(self) -> bool:
         model = str(self.state.get("model") or "").lower()
         return any(k in model for k in ("x1", "p1", "p2", "h2"))
+
+    def _bed_xy_bounds(self) -> tuple[float, float, float]:
+        """Returns safe (bed_min, bed_max, max_z) for the active Bambu printer."""
+        model = str(self.state.get("model") or "").lower()
+        if any(k in model for k in ("x1", "p1", "p2", "h2")):
+            return 15.0, 241.0, 250.0
+        if "a1" in model and "mini" not in model and "a1m" not in model:
+            return 15.0, 241.0, 256.0
+        return 15.0, 165.0, 180.0
+
+    def _build_sweep_waypoints(self, sweep: dict[str, float]) -> list[tuple[float, float]]:
+        """Builds a smooth 9-point inset-ring XY loop over the printed model (clamped inside [bed_min..bed_max]).
+        Never includes Z coordinates so the head stays safely locked at +10 mm above the tallest layer."""
+        bed_min, bed_max, _max_z = self._bed_xy_bounds()
+
+        def _cl(v: float) -> float:
+            return round(max(bed_min, min(bed_max, float(v))), 1)
+
+        x_mid = _cl(sweep.get("xmid", (bed_min + bed_max) / 2.0))
+        y_mid = _cl(sweep.get("ymid", (bed_min + bed_max) / 2.0))
+        x_min = _cl(sweep.get("xmin", x_mid))
+        x_max = _cl(sweep.get("xmax", x_mid))
+        y_min = _cl(sweep.get("ymin", y_mid))
+        y_max = _cl(sweep.get("ymax", y_mid))
+        if x_min > x_max:
+            x_min, x_max = x_max, x_min
+        if y_min > y_max:
+            y_min, y_max = y_max, y_min
+        # Ensure tiny parts (<16 mm wide) still get a gentle +-12 mm micro-sweep across the part & PEI bed
+        if (x_max - x_min) < 16.0:
+            x_min = _cl(x_mid - 12.0)
+            x_max = _cl(x_mid + 12.0)
+        if (y_max - y_min) < 16.0:
+            y_min = _cl(y_mid - 12.0)
+            y_max = _cl(y_mid + 12.0)
+
+        ring = [
+            (x_mid, y_min),
+            (x_max, y_min),
+            (x_max, y_mid),
+            (x_max, y_max),
+            (x_mid, y_max),
+            (x_min, y_max),
+            (x_min, y_mid),
+            (x_min, y_min),
+            (x_mid, y_mid),
+        ]
+        dedup: list[tuple[float, float]] = []
+        for pt in ring:
+            if not dedup or dedup[-1] != pt:
+                dedup.append(pt)
+        return dedup or [(x_mid, y_mid)]
+
+    async def _run_active_cool_sweep_loop(self, sweep: dict[str, float]) -> None:
+        """Continuously glides the part-cooling fan +10 mm over the model in X/Y only (`F900`)
+        until `bed_temp <= target_c`, timeout, cancel, or a new print starts. NEVER moves Z!"""
+        waypoints = self._build_sweep_waypoints(sweep)
+        idx = 0
+        try:
+            while self._active_cool_fan_on and self._bed_cooldown_armed:
+                gstate = str(self.state.get("gcode_state") or "").upper()
+                if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+                    return
+                bed_c = float(self.state.get("bed_temp") or 0.0)
+                if 1.0 < bed_c <= float(self._bed_cooldown_target_c or 35.0):
+                    return
+                wx, wy = waypoints[idx % len(waypoints)]
+                idx += 1
+                self._publish_command(
+                    {
+                        "print": {
+                            "sequence_id": self._next_seq(),
+                            "command": "gcode_line",
+                            "param": f"G90\nG1 X{wx:.1f} Y{wy:.1f} F900\n",
+                        }
+                    }
+                )
+                await asyncio.sleep(max(0.01, float(self.SWEEP_STEP_INTERVAL_SEC)))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Active cooling sweep loop stopped: %s", exc)
+
+    async def _finish_active_cool_and_park(self, park_head: bool = True) -> bool:
+        """Stops active cooling sweep & fan(s). If a +10 mm overhead sweep was active, atomically
+        lifts Z FIRST, parks toolhead aside, presents the build plate forward, and disables steppers (M18)."""
+        self._cancel_active_cool_reconfirm()
+        self._cancel_active_cool_sweep()
+        sweep = self._active_cool_sweep_cfg
+        self._active_cool_sweep_cfg = None
+        self.state["active_bed_sweep"] = False
+
+        gstate = str(self.state.get("gcode_state") or "").upper()
+        if (
+            park_head
+            and sweep is not None
+            and str(self.state.get("driver_type") or "bambu").lower() == "bambu"
+            and gstate not in ("RUNNING", "PREPARE", "PAUSE", "SLICING")
+        ):
+            _bmin, _bmax, max_z = self._bed_xy_bounds()
+            z_up = max(15.0, min(max_z, float(sweep.get("zup", max_z))))
+            park_x = float(sweep.get("parkx", -13.0))
+            park_y = float(sweep.get("parky", 180.0))
+            fan_off = "M106 P1 S0\nM106 P2 S0\nM106 P3 S0\n" if self._is_enclosed_bambu() else "M106 P1 S0\n"
+            gcode = (
+                "M400\n"
+                f"{fan_off}"
+                "G90\n"
+                f"G1 Z{z_up:.1f} F1200\n"
+                f"G1 X{park_x:g} F6000\n"
+                f"G1 X{park_x:g} Y{park_y:g} F6000\n"
+                "M18\n"
+            )
+            ok = self._publish_command(
+                {
+                    "print": {
+                        "sequence_id": self._next_seq(),
+                        "command": "gcode_line",
+                        "param": gcode,
+                    }
+                }
+            )
+            self._active_cool_fan_on = False
+            self._active_cool_started_mono = None
+            self.state["active_bed_cooling"] = False
+            self.state["cooling_fan_pct"] = 0
+            await self.broadcast("state")
+            return ok
+
+        ok = await self.set_cooling_fans(False)
+        self._active_cool_fan_on = False
+        self._active_cool_started_mono = None
+        self.state["active_bed_cooling"] = False
+        return ok
 
     async def set_cooling_fans(self, on: bool) -> bool:
         """Turns Bambu cooling fan(s) ON (100%) or OFF (0%) over LAN MQTT (`gcode_line`).
@@ -1097,6 +1245,9 @@ class PrinterHub:
             if not on:
                 self._active_cool_started_mono = None
                 self._cancel_active_cool_reconfirm()
+                self._cancel_active_cool_sweep()
+                self._active_cool_sweep_cfg = None
+                self.state["active_bed_sweep"] = False
             await self.broadcast("state")
         return ok
 
@@ -1118,17 +1269,38 @@ class PrinterHub:
         except Exception as exc:
             logger.debug("Active cooling fan reconfirm skipped: %s", exc)
 
-    async def _engage_active_bed_cooling(self, target_c: float, bed_c: float, reconfirm: bool = True) -> bool:
+    async def _engage_active_bed_cooling(
+        self,
+        target_c: float,
+        bed_c: float,
+        reconfirm: bool = True,
+        sweep: dict[str, float] | None = None,
+    ) -> bool:
         if bed_c <= target_c:
             return False
         ok = await self.set_cooling_fans(True)
         if ok:
             self._active_cool_started_mono = time.monotonic()
-            self.state["stage_pl"] = (
-                f"❄️ Aktywne chłodzenie stołu: {bed_c:.0f}°C → {target_c:.0f}°C"
-                if self._is_pl()
-                else f"❄️ Active bed cooling: {bed_c:.0f}°C → {target_c:.0f}°C"
-            )
+            has_sweep = bool(sweep)
+            self._active_cool_sweep_cfg = dict(sweep) if has_sweep else None
+            self.state["active_bed_sweep"] = has_sweep
+            if has_sweep:
+                self.state["stage_pl"] = (
+                    f"❄️💨 Omiatanie +10 mm nad modelem: {bed_c:.0f}°C → {target_c:.0f}°C"
+                    if self._is_pl()
+                    else f"❄️💨 Sweeping +10 mm over model: {bed_c:.0f}°C → {target_c:.0f}°C"
+                )
+                self._cancel_active_cool_sweep()
+                try:
+                    self._active_cool_sweep_task = asyncio.create_task(self._run_active_cool_sweep_loop(dict(sweep)))
+                except Exception as exc:
+                    logger.debug("Could not schedule active cool sweep loop: %s", exc)
+            else:
+                self.state["stage_pl"] = (
+                    f"❄️ Aktywne chłodzenie stołu: {bed_c:.0f}°C → {target_c:.0f}°C"
+                    if self._is_pl()
+                    else f"❄️ Active bed cooling: {bed_c:.0f}°C → {target_c:.0f}°C"
+                )
             if reconfirm:
                 self._cancel_active_cool_reconfirm()
                 try:
@@ -1158,16 +1330,15 @@ class PrinterHub:
                 await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=False)
         else:
             self._bed_cooldown_armed = False
-            self._cancel_active_cool_reconfirm()
-            if self._active_cool_fan_on:
-                await self.set_cooling_fans(False)
-                self._active_cool_fan_on = False
-                self._active_cool_started_mono = None
-                self.state["active_bed_cooling"] = False
+            if self._active_cool_fan_on or self._active_cool_sweep_cfg is not None:
+                await self._finish_active_cool_and_park(park_head=True)
                 if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
                     self.state["stage_pl"] = (
                         "Wydruk zakończony" if self._is_pl() else "Print finished"
                     )
+            else:
+                self._cancel_active_cool_reconfirm()
+                self._cancel_active_cool_sweep()
         self.state["bed_cooldown_waiting"] = self._bed_cooldown_armed
         self.state["bed_cooldown_target"] = target_c
         await self.broadcast("state")
@@ -1176,6 +1347,7 @@ class PrinterHub:
             "target_c": target_c,
             "current_bed_c": self.state["bed_temp"],
             "active_bed_cooling": bool(self.state.get("active_bed_cooling")),
+            "active_bed_sweep": bool(self.state.get("active_bed_sweep")),
         }
 
     async def acknowledge_plate_cleared(self, washed_pei: bool = False) -> dict[str, Any]:
@@ -1185,13 +1357,17 @@ class PrinterHub:
             self.state["last_finished_title"] = cur_sub
         self._cleared_subtask = cur_sub
         self._bed_cooldown_armed = False
-        self._cancel_active_cool_reconfirm()
-        if self._active_cool_fan_on:
-            await self.set_cooling_fans(False)
+        if self._active_cool_fan_on or self._active_cool_sweep_cfg is not None:
+            await self._finish_active_cool_and_park(park_head=True)
+        else:
+            self._cancel_active_cool_reconfirm()
+            self._cancel_active_cool_sweep()
         self._active_cool_fan_on = False
         self._active_cool_started_mono = None
+        self._active_cool_sweep_cfg = None
         self.state["bed_cooldown_waiting"] = False
         self.state["active_bed_cooling"] = False
+        self.state["active_bed_sweep"] = False
         self.state["plate_cleared"] = True
         self.state["finish_ready_to_clear"] = False
         self.state["gcode_state"] = "IDLE"
@@ -2543,13 +2719,16 @@ class PrinterHub:
 
     async def _check_bed_cooldown(self) -> None:
         if self._bed_cooldown_armed and self.state["gcode_state"] in ("RUNNING", "PREPARE"):
-            # New print started — clear active cooling state WITHOUT sending M106 S0 mid-print!
+            # New print started — cancel sweep & clear active cooling state WITHOUT sending G1/M106/M18 mid-print!
             self._bed_cooldown_armed = False
             self._cancel_active_cool_reconfirm()
+            self._cancel_active_cool_sweep()
             self._active_cool_fan_on = False
             self._active_cool_started_mono = None
+            self._active_cool_sweep_cfg = None
             self.state["bed_cooldown_waiting"] = False
             self.state["active_bed_cooling"] = False
+            self.state["active_bed_sweep"] = False
             return
 
         if not self._bed_cooldown_armed:
@@ -2564,14 +2743,14 @@ class PrinterHub:
         bed_c = float(self.state.get("bed_temp") or 0.0)
         if 1.0 < bed_c <= target_c:
             was_active_fan = bool(self._active_cool_fan_on)
+            was_sweep = self._active_cool_sweep_cfg is not None
             self._bed_cooldown_armed = False
-            self._cancel_active_cool_reconfirm()
             self.state["bed_cooldown_waiting"] = False
-            if was_active_fan:
-                await self.set_cooling_fans(False)
-                self._active_cool_fan_on = False
-                self._active_cool_started_mono = None
-                self.state["active_bed_cooling"] = False
+            if was_active_fan or was_sweep:
+                await self._finish_active_cool_and_park(park_head=True)
+            else:
+                self._cancel_active_cool_reconfirm()
+                self._cancel_active_cool_sweep()
             if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
                 self.state["stage_pl"] = (
                     "Wydruk gotowy — zdejmij ze stołu" if is_pl else "Print ready — remove from build plate"
@@ -2581,11 +2760,20 @@ class PrinterHub:
                 ).lower() == "true"
             if (prefs.get("notify_bed_cooled") or "true").lower() == "true":
                 job = self._bed_cooldown_title or self.state.get("last_finished_title") or ("ostatni wydruk" if is_pl else "finished print")
-                fan_suffix = (
-                    (" Wentylator chłodzący został automatycznie wyłączony." if is_pl else " Cooling fan was turned off automatically.")
-                    if was_active_fan
-                    else ""
-                )
+                if was_sweep:
+                    fan_suffix = (
+                        " Wentylator wyłączony, głowica zaparkowana z boku, stół wysunięty."
+                        if is_pl
+                        else " Cooling fan off, toolhead parked aside, build plate presented."
+                    )
+                elif was_active_fan:
+                    fan_suffix = (
+                        " Wentylator chłodzący został automatycznie wyłączony."
+                        if is_pl
+                        else " Cooling fan was turned off automatically."
+                    )
+                else:
+                    fan_suffix = ""
                 await emit_notification(
                     category="bed_cooled",
                     severity="success",
@@ -2610,12 +2798,8 @@ class PrinterHub:
             and (time.monotonic() - self._active_cool_started_mono) >= 1500.0
         ):
             self._bed_cooldown_armed = False
-            self._cancel_active_cool_reconfirm()
-            await self.set_cooling_fans(False)
-            self._active_cool_fan_on = False
-            self._active_cool_started_mono = None
             self.state["bed_cooldown_waiting"] = False
-            self.state["active_bed_cooling"] = False
+            await self._finish_active_cool_and_park(park_head=True)
             if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
                 self.state["stage_pl"] = (
                     "Wydruk gotowy — limit czasu chłodzenia" if is_pl else "Print ready — cooling timeout reached"
@@ -2638,11 +2822,18 @@ class PrinterHub:
             return
 
         if self._active_cool_fan_on and bed_c > target_c:
-            self.state["stage_pl"] = (
-                f"❄️ Aktywne chłodzenie stołu: {bed_c:.0f}°C → {target_c:.0f}°C"
-                if is_pl
-                else f"❄️ Active bed cooling: {bed_c:.0f}°C → {target_c:.0f}°C"
-            )
+            if self._active_cool_sweep_cfg is not None:
+                self.state["stage_pl"] = (
+                    f"❄️💨 Omiatanie +10 mm nad modelem: {bed_c:.0f}°C → {target_c:.0f}°C"
+                    if is_pl
+                    else f"❄️💨 Sweeping +10 mm over model: {bed_c:.0f}°C → {target_c:.0f}°C"
+                )
+            else:
+                self.state["stage_pl"] = (
+                    f"❄️ Aktywne chłodzenie stołu: {bed_c:.0f}°C → {target_c:.0f}°C"
+                    if is_pl
+                    else f"❄️ Active bed cooling: {bed_c:.0f}°C → {target_c:.0f}°C"
+                )
 
     async def _maybe_record_ams_humidity(
         self,
@@ -3768,10 +3959,13 @@ class PrinterHub:
                     else:
                         self._bed_cooldown_armed = False
                         self._cancel_active_cool_reconfirm()
+                        self._cancel_active_cool_sweep()
                         self._active_cool_fan_on = False
                         self._active_cool_started_mono = None
+                        self._active_cool_sweep_cfg = None
                         self.state["bed_cooldown_waiting"] = False
                         self.state["active_bed_cooling"] = False
+                        self.state["active_bed_sweep"] = False
                         self.state["stage_pl"] = (
                             "Wydruk gotowy — zdejmij ze stołu"
                             if is_pl
@@ -4021,10 +4215,13 @@ class PrinterHub:
             self._sync_skipped_state(sess)
         self._bed_cooldown_armed = False
         self._cancel_active_cool_reconfirm()
+        self._cancel_active_cool_sweep()
         self._active_cool_fan_on = False
         self._active_cool_started_mono = None
+        self._active_cool_sweep_cfg = None
         self.state["bed_cooldown_waiting"] = False
         self.state["active_bed_cooling"] = False
+        self.state["active_bed_sweep"] = False
         logger.info("Started tracking print session #%s (%s): '%s'", existing_id, drv_type, sess.subtask_name or sess.gcode_file)
 
         if not attaching_mid_print:
@@ -4982,6 +5179,7 @@ class PrinterHub:
         bed_c = float(self.state.get("bed_temp") or 0.0)
         currency = str(prefs.get("currency") or "PLN").strip()
         bed_note = ""
+        sweep_cfg = getattr(getattr(sess, "gcode", None), "mqtt_cool_sweep", None)
         if live_same_printer_idle and bed_c > target_c:
             self._bed_cooldown_armed = True
             self._bed_cooldown_target_c = target_c
@@ -4994,12 +5192,21 @@ class PrinterHub:
                 and (
                     (prefs.get("active_fan_until_bed_cooled") or "false").lower() == "true"
                     or bool(getattr(getattr(sess, "gcode", None), "wants_mqtt_bed_cool", False))
+                    or bool(sweep_cfg)
                 )
             )
             engaged_fan = False
             if wants_active_cool:
-                engaged_fan = await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=True)
-            if engaged_fan:
+                engaged_fan = await self._engage_active_bed_cooling(
+                    target_c, bed_c, reconfirm=True, sweep=sweep_cfg
+                )
+            if engaged_fan and sweep_cfg:
+                bed_note = (
+                    f" Aktywne omiatanie +10 mm nad modelem (100%) aż stół ostygnie z {bed_c:.0f}°C do {target_c:.0f}°C."
+                    if is_pl
+                    else f" Live +10 mm fan sweep (100%) over model until bed cools from {bed_c:.0f}°C to {target_c:.0f}°C."
+                )
+            elif engaged_fan:
                 bed_note = (
                     f" Aktywne chłodzenie wentylatorem (100%) aż stół ostygnie z {bed_c:.0f}°C do {target_c:.0f}°C."
                     if is_pl
@@ -5013,11 +5220,19 @@ class PrinterHub:
                 )
         elif live_same_printer_idle and self.state.get("gcode_state") == "FINISH":
             self._bed_cooldown_armed = False
-            self._cancel_active_cool_reconfirm()
-            self._active_cool_fan_on = False
-            self._active_cool_started_mono = None
             self.state["bed_cooldown_waiting"] = False
-            self.state["active_bed_cooling"] = False
+            if outcome == "completed" and sweep_cfg:
+                # Bed already at/below target_c (e.g. Cool Plate) — immediately stop fan, park head aside & present plate!
+                self._active_cool_sweep_cfg = dict(sweep_cfg)
+                await self._finish_active_cool_and_park(park_head=True)
+            else:
+                self._cancel_active_cool_reconfirm()
+                self._cancel_active_cool_sweep()
+                self._active_cool_fan_on = False
+                self._active_cool_started_mono = None
+                self._active_cool_sweep_cfg = None
+                self.state["active_bed_cooling"] = False
+                self.state["active_bed_sweep"] = False
             self.state["stage_pl"] = (
                 "Wydruk gotowy — zdejmij ze stołu" if is_pl else "Print ready — remove from build plate"
             )
