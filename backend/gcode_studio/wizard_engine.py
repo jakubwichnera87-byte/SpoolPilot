@@ -27,6 +27,7 @@ from .engine import (
     _apply_anti_ooze_clean_tip,
     _apply_auto_eject,
     _apply_bed_heat_soak,
+    _apply_cool_park_center,
     _apply_disable_abl,
     _apply_disable_ams_unload_end,
     _apply_disable_clump_detect,
@@ -115,6 +116,7 @@ class WizardConfig:
     wait_bed_cool_sec: int = 0          # 0 = auto from wait_bed_cool_temp, >0 = explicit fan blow seconds
     post_fan_cool_90s: bool = False
     slow_anneal_cooldown: bool = False
+    cool_park_center: bool = False
     end_lamp_blink: bool = False
     end_showcase_pose: bool = False
     present_print: bool = True
@@ -569,10 +571,10 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         changes.append("Anty-nitka: czyszczenie końcówki dyszy na szczotce po druku")
 
     has_any_cool = bool(cfg.wait_bed_cool or cfg.slow_anneal_cooldown or cfg.post_fan_cool_90s)
-    if cfg.end_bed_mode == "warm_55" and not has_any_cool and not cfg.auto_eject:
+    if cfg.end_bed_mode == "warm_55" and not has_any_cool and not cfg.cool_park_center and not cfg.auto_eject:
         end_g, _ = _apply_keep_bed_warm(end_g, 55)
         changes.append("Stół po druku: 55°C")
-    elif cfg.end_bed_mode == "warm_70" and not has_any_cool and not cfg.auto_eject:
+    elif cfg.end_bed_mode == "warm_70" and not has_any_cool and not cfg.cool_park_center and not cfg.auto_eject:
         end_g, _ = _apply_keep_bed_warm(end_g, 70)
         changes.append("Stół po druku: 70°C")
 
@@ -616,7 +618,10 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         end_g, _ = _apply_end_lamp_blink(end_g, 3)
         changes.append("Sygnał wizualny: 3× mrugnięcie LED (MQTT A1/A1 mini/P1S + M960 X1C)")
 
-    if cfg.end_showcase_pose:
+    if cfg.cool_park_center and not cfg.auto_eject:
+        end_g, cp_notes = _apply_cool_park_center(end_g, is_raw_gcode=False, base_printer=cfg.base_printer)
+        changes.extend(cp_notes)
+    elif cfg.end_showcase_pose:
         end_g, _ = _apply_end_showcase_pose(end_g, base_printer=cfg.base_printer)
         changes.append("Poza Foto / Podgląd (Y180 + lampka ON)")
     elif cfg.present_print:
@@ -1017,6 +1022,7 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
             cfg.wait_bed_cool_temp = "90s"
             cfg.wait_bed_cool_sec = 0
         cfg.post_fan_cool_90s = False
+        cfg.cool_park_center = ("Park Center Over Bed for Live MQTT Bed Cooling" in eg)
         cfg.end_lamp_blink = ("LED blink" in eg)
         cfg.end_showcase_pose = ("Showcase Pose" in eg)
         cfg.present_print = ("(Preset) Present print" in eg)

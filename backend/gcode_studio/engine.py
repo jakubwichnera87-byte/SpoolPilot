@@ -821,6 +821,23 @@ PRESETS: List[Preset] = [
         watch_out="Redukuje naprężenia i wyginanie grubych modeli z PETG Basic (~5 min spokojnego studzenia, zero błędów HMS).",
     ),
     Preset(
+        id="cool_park_center_mqtt",
+        name="❄️ Parkuj nad środkiem stołu (Chłodzenie LAN MQTT do zadanej °C)",
+        category="Koniec & Automatyzacja",
+        icon="❄️",
+        short_desc="Podnosi Z+15 mm, ustawia nawiew dokładnie nad środkiem stołu (z blokadą 'by object') i odpala chłodzenie LAN MQTT aż do dokładnej temperatury stołu!",
+        details=(
+            "CO ROBI:\n"
+            "• Zamiast parkować głowicę z boku nad zsypem (gdzie nawiew dmucha w powietrze), najpierw podnosi oś Z bezpiecznie o +15 mm ponad najwyższą warstwę, a potem ustawia dyszę nad środkiem stołu (A1 mini: X90 Y76, A1/CoreXY: X128 Y114 — z korektą 14 mm na kanał wentylatora).\n"
+            "• Włącza nadmuch 100% (M106 P1 S255), a SpoolPilot po zakończeniu wydruku pilnuje na żywo temperatury stołu przez LAN MQTT i sam wyłącza wentylator (M106 P1 S0) dokładnie w chwili osiągnięcia zadanej temperatury (np. 35°C) + wysyła powiadomienie!\n\n"
+            "🛡️ BEZPIECZEŃSTWO KOLIZJI:\n"
+            "• W 100% zablokowane przy druku 'by object' (print_sequence != \"by object\") oraz gdy model + 15 mm przekracza maksymalną wysokość drukarki (180 mm A1 mini / 256 mm A1 / 250 mm CoreXY).\n"
+            "• Twardy bezpiecznik 25 minut w SpoolPilot automatycznie wyłączy wentylator, jeśli w pokoju jest cieplej niż cel."
+        ),
+        badge="AMS Safe",
+        watch_out="Zabezpieczone blokadą 'by object' i limitem Z+15 mm. Wyłącza boczne parkowanie (Prezentacja / Showcase), aby nadmuch dmuchał prosto na wydruk i stół.",
+    ),
+    Preset(
         id="end_lamp_blink_signal",
         name="Sygnał wizualny: 3× mrugnięcie LED",
         category="Koniec & Automatyzacja",
@@ -3592,6 +3609,66 @@ def _apply_end_showcase_pose(end_gcode: str, base_printer: str = "") -> Tuple[st
     ]
 
 
+def _apply_cool_park_center(
+    end_gcode: str,
+    is_raw_gcode: bool = False,
+    base_printer: str = "",
+    raw_max_z: Optional[float] = None,
+) -> Tuple[str, List[str]]:
+    """Parks the toolhead safely over the bed center (Z + 15 mm, blocked when print_sequence == 'by object'
+    or model + 15 mm exceeds printer max_z) and turns the part-cooling fan ON (100%) so airflow blows
+    straight onto the print & build plate while SpoolPilot LAN MQTT monitors live bed_temp and turns
+    the fan OFF automatically once bed_temp <= target_c."""
+    env = _detect_printer_envelope(end_gcode, base_printer)
+    cx = env["center_x"]
+    cy = env["center_y"]
+    max_z = env["max_z"]
+    fan_cmds = (
+        "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT turns OFF at exact target bed temp\n"
+        "M106 P2 S255 ; 100% aux fan ON (CoreXY)\n"
+        "M106 P3 S255 ; 100% chamber fan ON (CoreXY)\n"
+        if env["is_corexy"]
+        else "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT turns OFF at exact target bed temp\n"
+    )
+    if is_raw_gcode:
+        if raw_max_z is not None and (raw_max_z + 15.0) <= max_z:
+            z_safe = f"{min(raw_max_z + 15.0, max_z):.2f}"
+            block = (
+                "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+                "M400\n"
+                "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
+                "G90\n"
+                f"G1 Z{z_safe} F1200 ; safe Z+15mm clearance above print BEFORE moving over bed\n"
+                f"G1 X{cx:g} Y{cy:g} F6000 ; center part-cooling fan duct directly over print/bed\n"
+                f"{fan_cmds}"
+            )
+            note = f"Parkowanie nad środkiem stołu (X{cx:g} Y{cy:g}, Z{z_safe} mm) + nawiew 100% (chłodzenie LAN MQTT)"
+        else:
+            block = (
+                "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+                "M400\n"
+                "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
+                f"{fan_cmds}"
+            )
+            note = "Włączono nawiew 100% pod chłodzenie LAN MQTT (pominięto wjazd nad stół — 'by object' lub model zbyt wysoki)"
+        return _inject_before_finish_sound_or_m18(end_gcode, block), [note]
+
+    block = (
+        "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+        "M400\n"
+        "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
+        f'{{if print_sequence != "by object" && (max_layer_z + 15.0) <= {max_z:.1f}}}\n'
+        "G90\n"
+        f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; safe Z+15mm clearance above print BEFORE moving over bed\n"
+        f"G1 X{cx:g} Y{cy:g} F6000 ; center part-cooling fan duct directly over print/bed\n"
+        "{endif}\n"
+        f"{fan_cmds}"
+    )
+    return _inject_before_finish_sound_or_m18(end_gcode, block), [
+        f"Parkowanie nad środkiem stołu (X{cx:g} Y{cy:g}, Z+15 mm, blokada 'by object') + nawiew 100% (chłodzenie LAN MQTT)"
+    ]
+
+
 def _merge_diff_list(existing_str: str, new_keys: Any) -> str:
     s = set(x for x in existing_str.split(";") if x)
     s.update(new_keys)
@@ -3644,6 +3721,7 @@ def apply_presets_to_3mf(
         timelapse_gcode = cfg.get("time_lapse_gcode", "")
         has_cool_preset = any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"))
         has_auto_eject = "auto_eject_cool" in preset_ids
+        has_cool_park_center = ("cool_park_center_mqtt" in preset_ids) and not has_auto_eject
 
         for pid in preset_ids:
             if pid == "daily_driver_start":
@@ -3951,15 +4029,18 @@ def apply_presets_to_3mf(
                 log.append("[Temp Boost] Podbicie temperatury dyszy o +10°C")
 
             elif pid == "keep_bed_warm":
-                if has_auto_eject or has_cool_preset:
+                if has_auto_eject or has_cool_preset or has_cool_park_center:
                     log.append("[Ciepły stół] Pominięto — konflikt z aktywnym chłodzeniem lub Auto-Eject (bezpieczeństwo termiczne)")
                 else:
                     end_gcode, notes = _apply_keep_bed_warm(end_gcode, 55)
                     log.extend([f"[Ciepły stół] {n}" for n in notes])
 
             elif pid == "present_print":
-                end_gcode, notes = _apply_present_print(end_gcode, base_printer=base_printer)
-                log.extend([f"[Prezentacja] {n}" for n in notes])
+                if has_cool_park_center:
+                    log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+                else:
+                    end_gcode, notes = _apply_present_print(end_gcode, base_printer=base_printer)
+                    log.extend([f"[Prezentacja] {n}" for n in notes])
 
             elif pid == "auto_eject_cool":
                 pass  # Deferred until AFTER unified post-print cooling so Auto-Eject NEVER pushes hot!
@@ -3982,7 +4063,7 @@ def apply_presets_to_3mf(
                 end_gcode, note = _replace_melody(end_gcode, MELODY_PRESET_MAP[pid])
                 log.append(f"[Melodia] {note}")
 
-            elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"):
+            elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown", "cool_park_center_mqtt"):
                 pass  # Unified after loop so multiple cooling presets NEVER bounce up-down twice!
 
             elif pid == "end_lamp_blink_signal":
@@ -3990,8 +4071,11 @@ def apply_presets_to_3mf(
                 log.extend([f"[Mruganie Lampką] {n}" for n in notes])
 
             elif pid == "end_showcase_pose":
-                end_gcode, notes = _apply_end_showcase_pose(end_gcode, base_printer=base_printer)
-                log.extend([f"[Poza Foto] {n}" for n in notes])
+                if has_cool_park_center:
+                    log.append("[Poza Foto] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+                else:
+                    end_gcode, notes = _apply_end_showcase_pose(end_gcode, base_printer=base_printer)
+                    log.extend([f"[Poza Foto] {n}" for n in notes])
 
             elif pid in FILAMENT_PRESET_SPECS:
                 spec = FILAMENT_PRESET_SPECS[pid]
@@ -4000,7 +4084,7 @@ def apply_presets_to_3mf(
                 filament_ov.update(spec["filament_ov"])
                 log.append(spec["log"])
 
-        # Apply unified single-motion post-print cooling FIRST, then Auto-Eject AFTER cooling!
+        # Apply unified single-motion post-print cooling FIRST, then Center-Park MQTT or Auto-Eject!
         if has_cool_preset:
             end_gcode, cnotes = _apply_unified_post_cooling(
                 end_gcode,
@@ -4010,6 +4094,12 @@ def apply_presets_to_3mf(
                 base_printer=base_printer,
             )
             log.extend([f"[Chłodzenie] {n}" for n in cnotes])
+
+        if has_cool_park_center:
+            end_gcode, cnotes = _apply_cool_park_center(end_gcode, is_raw_gcode=False, base_printer=base_printer)
+            log.extend([f"[Chłodzenie LAN MQTT] {n}" for n in cnotes])
+        elif "cool_park_center_mqtt" in preset_ids and has_auto_eject:
+            log.append("[Chłodzenie LAN MQTT] Pominięto parkowanie na środku — konflikt z Auto-Eject")
 
         if has_auto_eject:
             prior_cool = _estimate_preset_cooling_seconds(preset_ids) if has_cool_preset else 0
@@ -4243,6 +4333,7 @@ def apply_presets_to_gcode(
     base_printer = m_pr.group(1).strip() if m_pr else ""
     has_cool_preset = any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"))
     has_auto_eject = "auto_eject_cool" in preset_ids
+    has_cool_park_center = ("cool_park_center_mqtt" in preset_ids) and not has_auto_eject
 
     def _split_config_block(gcode_txt: str) -> Tuple[str, str]:
         cidx = gcode_txt.find("; CONFIG_BLOCK_START")
@@ -4461,15 +4552,18 @@ def apply_presets_to_gcode(
             log.append(f"[Temp Boost] Podbita temperatura (+10°C) w {cnt} komendach")
 
         elif pid == "keep_bed_warm":
-            if has_auto_eject or has_cool_preset:
+            if has_auto_eject or has_cool_preset or has_cool_park_center:
                 log.append("[Ciepły stół] Pominięto — konflikt z aktywnym chłodzeniem lub Auto-Eject (bezpieczeństwo termiczne)")
             else:
                 text, notes = _apply_to_end_section(text, lambda s: _apply_keep_bed_warm(s, 55))
                 log.extend([f"[Ciepły stół] {n}" for n in notes])
 
         elif pid == "present_print":
-            text, notes = _apply_to_end_section(text, lambda s: _apply_present_print(s, base_printer=base_printer))
-            log.extend([f"[Prezentacja] {n}" for n in notes])
+            if has_cool_park_center:
+                log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+            else:
+                text, notes = _apply_to_end_section(text, lambda s: _apply_present_print(s, base_printer=base_printer))
+                log.extend([f"[Prezentacja] {n}" for n in notes])
 
         elif pid == "auto_eject_cool":
             pass  # Deferred until AFTER unified post-print cooling!
@@ -4499,10 +4593,13 @@ def apply_presets_to_gcode(
                 text = exec_part + cfg_part
             log.append(f"[Melodia] {note}")
 
-        elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"):
+        elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown", "cool_park_center_mqtt"):
             pass  # Unified below
 
         elif pid in ("end_lamp_blink_signal", "end_showcase_pose"):
+            if pid == "end_showcase_pose" and has_cool_park_center:
+                log.append("[Poza Foto] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+                continue
             exec_part, cfg_part = _split_config_block(text)
             idx = exec_part.rfind("MACHINE_END_GCODE_START")
             head, tail = (exec_part[:idx], exec_part[idx:]) if idx != -1 else ("", exec_part)
@@ -4518,7 +4615,7 @@ def apply_presets_to_gcode(
             if p and not p.supports_gcode:
                 log.append(f"[{p.name}] Pominięto — ten preset działa tylko na projektach .3mf (wymaga cięcia)")
 
-    raw_max_z = _extract_safe_raw_max_z(text) if (has_cool_preset or has_auto_eject) else None
+    raw_max_z = _extract_safe_raw_max_z(text) if (has_cool_preset or has_auto_eject or has_cool_park_center) else None
     if has_cool_preset:
         exec_part, cfg_part = _split_config_block(text)
         idx = exec_part.rfind("MACHINE_END_GCODE_START")
@@ -4534,6 +4631,20 @@ def apply_presets_to_gcode(
         )
         text = head + tail + cfg_part
         log.extend([f"[Chłodzenie] {n}" for n in cnotes])
+
+    if has_cool_park_center:
+        text, cnotes = _apply_to_end_section(
+            text,
+            lambda s: _apply_cool_park_center(
+                s,
+                is_raw_gcode=True,
+                base_printer=base_printer,
+                raw_max_z=raw_max_z,
+            ),
+        )
+        log.extend([f"[Chłodzenie LAN MQTT] {n}" for n in cnotes])
+    elif "cool_park_center_mqtt" in preset_ids and has_auto_eject:
+        log.append("[Chłodzenie LAN MQTT] Pominięto parkowanie na środku — konflikt z Auto-Eject")
 
     if has_auto_eject:
         prior_cool = _estimate_preset_cooling_seconds(preset_ids) if has_cool_preset else 0
@@ -4867,27 +4978,33 @@ def save_as_bambu_printer_profile(
             end_gcode, notes = _apply_disable_ams_unload_end(end_gcode)
             log.extend([f"[Bez cofania AMS] {n}" for n in notes])
         elif pid == "keep_bed_warm":
-            if "auto_eject_cool" in preset_ids or any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown")):
+            if "auto_eject_cool" in preset_ids or "cool_park_center_mqtt" in preset_ids or any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown")):
                 log.append("[Ciepły stół] Pominięto — konflikt z aktywnym chłodzeniem lub Auto-Eject")
             else:
                 end_gcode, notes = _apply_keep_bed_warm(end_gcode, 55)
                 log.extend([f"[Ciepły stół] {n}" for n in notes])
         elif pid == "present_print":
-            end_gcode, notes = _apply_present_print(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
-            log.extend([f"[Prezentacja] {n}" for n in notes])
+            if "cool_park_center_mqtt" in preset_ids and "auto_eject_cool" not in preset_ids:
+                log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+            else:
+                end_gcode, notes = _apply_present_print(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
+                log.extend([f"[Prezentacja] {n}" for n in notes])
         elif pid == "auto_eject_cool":
             pass  # Deferred until AFTER unified post-print cooling!
         elif pid == "anti_ooze_clean_tip":
             end_gcode, notes = _apply_anti_ooze_clean_tip(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
             log.extend([f"[Anty-nitka] {n}" for n in notes])
-        elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"):
+        elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown", "cool_park_center_mqtt"):
             pass  # Unified after loop!
         elif pid == "end_lamp_blink_signal":
             end_gcode, notes = _apply_end_lamp_blink(end_gcode, 3)
             log.extend([f"[Mruganie Lampką] {n}" for n in notes])
         elif pid == "end_showcase_pose":
-            end_gcode, notes = _apply_end_showcase_pose(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
-            log.extend([f"[Poza Foto] {n}" for n in notes])
+            if "cool_park_center_mqtt" in preset_ids and "auto_eject_cool" not in preset_ids:
+                log.append("[Poza Foto] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+            else:
+                end_gcode, notes = _apply_end_showcase_pose(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
+                log.extend([f"[Poza Foto] {n}" for n in notes])
         elif pid in MELODY_PRESET_MAP:
             end_gcode, note = _replace_melody(end_gcode, MELODY_PRESET_MAP[pid])
             log.append(f"[Melodia] {note}")
@@ -4919,6 +5036,16 @@ def save_as_bambu_printer_profile(
             base_printer="Bambu Lab A1 mini 0.4 nozzle",
         )
         log.extend([f"[Chłodzenie] {n}" for n in cnotes])
+
+    if "cool_park_center_mqtt" in preset_ids and "auto_eject_cool" not in preset_ids:
+        end_gcode, cnotes = _apply_cool_park_center(
+            end_gcode,
+            is_raw_gcode=False,
+            base_printer="Bambu Lab A1 mini 0.4 nozzle",
+        )
+        log.extend([f"[Chłodzenie LAN MQTT] {n}" for n in cnotes])
+    elif "cool_park_center_mqtt" in preset_ids and "auto_eject_cool" in preset_ids:
+        log.append("[Chłodzenie LAN MQTT] Pominięto parkowanie na środku — konflikt z Auto-Eject")
 
     if "auto_eject_cool" in preset_ids:
         prior_cool = _estimate_preset_cooling_seconds(preset_ids) if has_cool else 0
