@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.73] - 2026-12-06
+
+### Added
+- **Android Mobile Wizard Parity — Z-Hop Settings & Live LAN MQTT Cooling (`android/assets/www/gcode_studio_mobile.js`, `android/assets/www/index.html`):**
+  - Added the full **🔼 Z-Hop & Nozzle Clearance (Extruder)** section to Android G-code Studio → **Wizard** (`☰ More → G-code & Profile Studio → Wizard`) with 7 one-click situation chips, all 4 Bambu Studio controls (`z_hop`, `z_hop_types`, `retract_lift_above`, `retract_lift_below`), and an inline mode guide.
+  - Added **❄️💨 Live Cooling to Exact °C (LAN MQTT)** + **🎯 Live LAN MQTT Target Bed Temp (°C)** (`cool_park_center`, `cool_target_temp`) with automatic mutual exclusion in Android's Wizard, plus updated Android Quick Search keywords (`Z-Hop`, `94 Presets`).
+
 ## [8.3.72] - 2026-12-06
 
 ### Added

@@ -263,6 +263,31 @@
         "39": tr("❄️ ~39°C — Optymalne PLA / PETG (5 min / 300 s)", "❄️ ~39°C — Optimal PLA / PETG (5 min / 300s)"),
         "35": tr("❄️ ~35°C — Zimny stół, łatwe odklejanie (7 min / 420 s)", "❄️ ~35°C — Cool Bed, easiest release (7 min / 420s)"),
       },
+      z_hop_height: {
+        factory: tr("🛡️ Fabryczny Bambu (dziedzicz 0.4 mm)", "🛡️ Bambu Factory (inherit 0.4 mm)"),
+        "0": tr("⬇️ 0 mm — Wyłączony (płaskie PLA)", "⬇️ 0 mm — Disabled (flat PLA)"),
+        "0.2": tr("🔬 0.2 mm — Niski (dysza 0.2 mm / miniatury)", "🔬 0.2 mm — Low (0.2 mm nozzle / minis)"),
+        "0.4": tr("🌀 0.4 mm — Standard (PLA / PETG)", "🌀 0.4 mm — Standard (PLA / PETG)"),
+        "0.6": tr("🌊 0.6 mm — Bezpieczny (nawisy / infill)", "🌊 0.6 mm — Safe (overhangs / infill)"),
+        "0.8": tr("🏗️ 0.8 mm — Wysoki (wieże / podpory)", "🏗️ 0.8 mm — High (tall towers / supports)"),
+        "1": tr("🏔️ 1.0 mm — Bardzo wysoki (dysze 0.6–0.8)", "🏔️ 1.0 mm — Extra High (0.6–0.8 nozzle)"),
+        "1.2": tr("🚀 1.2 mm — Max prześwit (ekstremalne nawisy)", "🚀 1.2 mm — Max Clearance (extreme)"),
+      },
+      z_hop_type: {
+        factory: tr("🛡️ Fabryczny Bambu (dziedzicz)", "🛡️ Bambu Factory (inherit)"),
+        "Auto Lift": tr("🤖 Auto Lift — Automatyczny", "🤖 Auto Lift — Automatic"),
+        "Spiral Lift": tr("🌀 Spiral Lift — Spiralny (anty-nitka)", "🌀 Spiral Lift — Spiral (anti-string)"),
+        "Slope Lift": tr("📐 Slope Lift — Skośny (gładkie szwy)", "📐 Slope Lift — Sloped (smooth seams)"),
+        "Normal Lift": tr("⬆️ Normal Lift — Pionowy (podpory)", "⬆️ Normal Lift — Vertical (supports)"),
+      },
+      z_hop_above: {
+        "0": tr("0 mm — Od 1. warstwy (zawsze)", "0 mm — From layer 1 (always)"),
+        "0.16": tr("0.16 mm — Pomiń 1. warstwę (0.2 mm)", "0.16 mm — Skip layer 1 (0.2 mm)"),
+        "0.2": tr("0.2 mm — Pomiń 1. warstwę (zalecane)", "0.2 mm — Skip layer 1 (recommended)"),
+        "0.4": tr("0.4 mm — Od 3. warstwy", "0.4 mm — From layer 3"),
+        "0.6": tr("0.6 mm — Powyżej 0.6 mm", "0.6 mm — Above 0.6 mm"),
+        "1": tr("1.0 mm — Powyżej 1.0 mm", "1.0 mm — Above 1.0 mm"),
+      },
     };
     return (map[field] && map[field][v]) || trLabel(v);
   }
@@ -812,8 +837,11 @@
               ${paramPresets
                 .map((p) => {
                   const val = ms.presetParams[p.requires_param] != null ? ms.presetParams[p.requires_param] : p.default_param;
+                  const hint = p.requires_param === "zhop_mm"
+                    ? "mm, 0.0–2.0"
+                    : (p.requires_param === "pause_layer" ? tr("nr warstwy", "layer #") : p.requires_param);
                   return `<label style="display:block;font-size:0.74rem;margin-bottom:4px">
-                    <span class="muted">${esc(pickText(p, "name"))} (${esc(p.requires_param)})</span>
+                    <span class="muted">${esc(pickText(p, "name"))} (${esc(hint)})</span>
                     <input type="text" class="inp" value="${esc(val)}" oninput="mobGsSetParam('${esc(p.requires_param)}', this.value)" style="margin-top:2px" />
                   </label>`;
                 })
@@ -1523,15 +1551,58 @@
           ${optHtml(["100%", "50%", "124%", "166%"], cfg.layer2_speed || "100%", "layer2_speed")}
         </select>
 
+        <div class="mob-gs-field-lbl" style="font-weight:700;color:#eef4fb;margin-top:6px;margin-bottom:6px">🔼 ${esc(tr("Z-Hop & Unikanie kolizji dyszy (Ekstruder)", "Z-Hop & Nozzle Clearance (Extruder)"))}</div>
+        <div class="mob-gs-chips" style="margin-bottom:8px">
+          <button type="button" class="mob-gs-chip ${(cfg.z_hop_height || "factory") === "factory" && (cfg.z_hop_type || "factory") === "factory" ? "act" : ""}" onclick="mobGsWizZhopPreset('factory')">🛡️ ${esc(tr("Fabryczny", "Factory"))}</button>
+          <button type="button" class="mob-gs-chip ${cfg.z_hop_height === "0.4" && cfg.z_hop_type === "Spiral Lift" ? "act" : ""}" onclick="mobGsWizZhopPreset('spiral_04')">🌀 ${esc(tr("PETG / Anty-nitka (0.4)", "PETG / Anti-String (0.4)"))}</button>
+          <button type="button" class="mob-gs-chip ${cfg.z_hop_height === "0.4" && cfg.z_hop_type === "Slope Lift" ? "act" : ""}" onclick="mobGsWizZhopPreset('slope_04')">📐 ${esc(tr("PLA Silk / Szwy (0.4)", "PLA Silk / Seams (0.4)"))}</button>
+          <button type="button" class="mob-gs-chip ${cfg.z_hop_height === "0.6" && cfg.z_hop_type === "Spiral Lift" ? "act" : ""}" onclick="mobGsWizZhopPreset('overhang_06')">🌊 ${esc(tr("Nawisy / Infill (0.6)", "Overhangs (0.6)"))}</button>
+          <button type="button" class="mob-gs-chip ${cfg.z_hop_height === "0.8" && cfg.z_hop_type === "Normal Lift" ? "act" : ""}" onclick="mobGsWizZhopPreset('safe_08')">🏗️ ${esc(tr("Wysokie / Podpory (0.8)", "Tall / Supports (0.8)"))}</button>
+          <button type="button" class="mob-gs-chip ${cfg.z_hop_height === "0.2" && cfg.z_hop_type === "Spiral Lift" ? "act" : ""}" onclick="mobGsWizZhopPreset('mini_02')">🔬 ${esc(tr("Miniatury / 0.2 mm", "Minis / 0.2 mm"))}</button>
+          <button type="button" class="mob-gs-chip ${cfg.z_hop_height === "0" ? "act" : ""}" onclick="mobGsWizZhopPreset('off')">⬇️ ${esc(tr("Wyłączony (0 mm)", "Off (0 mm)"))}</button>
+        </div>
+        <div class="grid2" style="gap:6px;margin-bottom:6px">
+          <div>
+            <label class="mob-gs-field-lbl">${esc(tr("Wysokość Z-Hop", "Z-Hop Height"))}</label>
+            <select class="inp" style="margin:0" onchange="mobGsWizSet('z_hop_height', this.value, true)">
+              ${optHtml(["factory", "0", "0.2", "0.4", "0.6", "0.8", "1", "1.2"], String(cfg.z_hop_height ?? "factory"), "z_hop_height")}
+            </select>
+          </div>
+          <div style="opacity:${String(cfg.z_hop_height ?? "factory") === "0" ? "0.5" : "1"}">
+            <label class="mob-gs-field-lbl">${esc(tr("Typ Z-Hop", "Z-Hop Type"))}</label>
+            <select class="inp" style="margin:0" ${String(cfg.z_hop_height ?? "factory") === "0" ? "disabled" : ""} onchange="mobGsWizSet('z_hop_type', this.value, true)">
+              ${optHtml(["factory", "Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift"], String(cfg.z_hop_type ?? "factory"), "z_hop_type")}
+            </select>
+          </div>
+          <div style="opacity:${String(cfg.z_hop_height ?? "factory") === "0" ? "0.5" : "1"}">
+            <label class="mob-gs-field-lbl">${esc(tr("Podnoś Z powyżej", "Only Lift Above"))}</label>
+            <select class="inp" style="margin:0" ${String(cfg.z_hop_height ?? "factory") === "0" ? "disabled" : ""} onchange="mobGsWizSet('z_hop_above', this.value, true)">
+              ${optHtml(["0", "0.16", "0.2", "0.4", "0.6", "1"], String(cfg.z_hop_above ?? "0"), "z_hop_above")}
+            </select>
+          </div>
+          <div style="opacity:${String(cfg.z_hop_height ?? "factory") === "0" ? "0.5" : "1"}">
+            <label class="mob-gs-field-lbl">${esc(tr("Podnoś poniżej (mm, 0=brak)", "Lift Below (mm, 0=none)"))}</label>
+            <input type="number" class="inp" min="0" max="350" step="1" style="margin:0" ${String(cfg.z_hop_height ?? "factory") === "0" ? "disabled" : ""} value="${Number(cfg.z_hop_below || 0)}" oninput="mobGsWizSet('z_hop_below', String(Math.max(0, Math.min(350, Number(this.value || 0)))))" />
+          </div>
+        </div>
+        <div class="muted" style="font-size:0.71rem;line-height:1.45;margin-bottom:10px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.04)">
+          <b>💡 ${esc(tr("Który tryb do czego?", "Which mode for what?"))}</b><br />
+          • <b>Spiral (0.4)</b> — ${esc(tr("PETG, PLA, figurki (zrywa nitki)", "PETG, PLA, minis (breaks strings)"))}.<br />
+          • <b>Slope (0.4)</b> — ${esc(tr("PLA Silk / gładkie szwy", "PLA Silk / smooth seams"))}.<br />
+          • <b>Normal (0.8)</b> — ${esc(tr("wysokie wieże i podpory drzewiaste", "tall towers & tree supports"))}.<br />
+          • <b>0 mm / 0.2 mm</b> — ${esc(tr("0 mm płaskie PLA; 0.2 mm dysza 0.2 / detale", "0 mm flat PLA; 0.2 mm nozzle / minis"))}.
+        </div>
+
         <div class="mob-gs-field-lbl" style="font-weight:700;color:#eef4fb;margin-bottom:6px">🚀 ${esc(tr("Start, czujniki i zakończenie druku", "Start, Sensors & End Behavior"))}</div>
         <div class="mob-gs-chk-list">
           ${mobChk("ams_load", tr("Ładowanie filamentu z AMS", "AMS Filament Loading"), tr("Zachowuje automatyczne pobranie szpuli z AMS na starcie (wyłącz tylko bez AMS).", "Keeps automatic AMS spool loading at start (disable only without AMS)."))}
           ${mobChk("parallel_preheat", tr("Równoległe grzanie stołu i dyszy", "Parallel Bed & Nozzle Preheat"), tr("Grzeje stół i dyszę jednocześnie zamiast po kolei (~45 s krótszy start).", "Heats bed & nozzle together instead of sequentially (~45s faster start)."))}
           ${mobChk("vibration_sweep", tr("Test rezonansu silników (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test wibracji przed drukiem — można wyłączyć, gdy drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
           ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
-          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -4.5 mm przed cięciem i strzepuje nitkę na chłodnej dyszy (<150°C).", "Retracts -4.5 mm before cut & snaps tip cool (<150°C) to stop oozing."))}
+          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -12 mm przed cięciem, schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Pulls -12 mm before cut, cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
           ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
-          ${mobChk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +10 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz poniżej.", "Lifts +10 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode below."))}
+          ${mobChk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temp. stołu poniżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C below (e.g. 35°C), then auto-parks & disables steppers."))}
+          ${mobChk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu poniżej). Działa bez SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode below). Works standalone; mutually exclusive with Live LAN MQTT."))}
           ${mobChk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
           ${mobChk("auto_eject", tr("Auto-Eject — miękki zrzut M17 Y0.3 (⚠️ eksperymentalne)", "Auto-Eject — Soft-Torque M17 Y0.3 (⚠️ experimental)"), tr("Obniża moc silnika Y do 30% (odpuści przy oporze!), zsuwa mały model PLA, podnosi Z i bazuje Y (G28 Y). Blokuje tył płyty!", "Drops Y-motor to 30% torque (stalls gently if stuck!), pushes small PLA part off, lifts Z & re-homes Y (G28 Y). Back-clearance guarded!"))}
           ${mobChk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk, gdy wykryje zablokowaną lub splątaną szpulę filamentu.", "Pauses print automatically if a tangled or jammed spool is detected."))}
@@ -1569,15 +1640,20 @@
           </div>
         </div>
 
-        <div style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "0.55" : "1"}">
-          <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? ` (${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})` : ""}</label>
-          <select id="mob-wiz-end-bed" class="inp" style="margin-bottom:8px" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "disabled" : ""} onchange="mobGsWizSet('end_bed_mode', this.value, true)">
+        <div style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? "0.55" : "1"}">
+          <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? ` (${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})` : ""}</label>
+          <select id="mob-wiz-end-bed" class="inp" style="margin-bottom:8px" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? "disabled" : ""} onchange="mobGsWizSet('end_bed_mode', this.value, true)">
             ${optHtml(["off", "warm_55", "warm_70"], cfg.end_bed_mode || "off", "end_bed_mode")}
           </select>
         </div>
 
+        <div style="opacity:${cfg.cool_park_center ? "1" : "0.5"}">
+          <label class="mob-gs-field-lbl">🎯 ${esc(tr("Docelowa temp. stołu LAN MQTT (°C)", "Live LAN MQTT Target Bed Temp (°C)"))}</label>
+          <input id="mob-wiz-mqtt-target" type="number" class="inp" style="margin-bottom:8px" min="20" max="65" step="1" ${cfg.cool_park_center ? "" : "disabled"} value="${Number(cfg.cool_target_temp || 35)}" oninput="mobGsWizSet('cool_target_temp', Math.max(20, Math.min(65, Number(this.value || 35))))" />
+        </div>
+
         <div style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
-          <label class="mob-gs-field-lbl">❄️ ${esc(tr("Tryb / czas chłodzenia (wymaga włączenia opcji powyżej)", "Cooling Mode / Duration (requires toggle above)"))}</label>
+          <label class="mob-gs-field-lbl">❄️ ${esc(tr("Tryb chłodzenia CZASOWEGO (offline)", "Timed Cooling Mode (Offline)"))}</label>
           <select id="mob-wiz-cool-temp" class="inp" style="margin-bottom:8px" ${cfg.wait_bed_cool ? "" : "disabled"} onchange="mobGsWizSet('wait_bed_cool_temp', this.value, true)">
             ${optHtml(["90s", "45", "42", "39", "35"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}
           </select>
@@ -1630,9 +1706,42 @@
     renderMobGcodeStudio();
     mobGsRefreshWizard();
   };
+  window.mobGsWizZhopPreset = function (presetKey) {
+    if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
+    const presets = {
+      factory:     { z_hop_height: "factory", z_hop_type: "factory",     z_hop_above: "0",    z_hop_below: "0" },
+      spiral_04:   { z_hop_height: "0.4",     z_hop_type: "Spiral Lift", z_hop_above: "0.2",  z_hop_below: "0" },
+      slope_04:    { z_hop_height: "0.4",     z_hop_type: "Slope Lift",  z_hop_above: "0.2",  z_hop_below: "0" },
+      overhang_06: { z_hop_height: "0.6",     z_hop_type: "Spiral Lift", z_hop_above: "0.2",  z_hop_below: "0" },
+      safe_08:     { z_hop_height: "0.8",     z_hop_type: "Normal Lift", z_hop_above: "0.2",  z_hop_below: "0" },
+      mini_02:     { z_hop_height: "0.2",     z_hop_type: "Spiral Lift", z_hop_above: "0.16", z_hop_below: "0" },
+      off:         { z_hop_height: "0",       z_hop_type: "Auto Lift",   z_hop_above: "0",    z_hop_below: "0" },
+    };
+    const p = presets[presetKey];
+    if (!p) return;
+    Object.assign(ms.wizCfg, p);
+    saveMobWizDraft();
+    if (!ms.online) {
+      ms.wizPreview = buildMobOfflineWizPreview(ms.wizCfg);
+      renderMobGcodeStudio();
+    } else {
+      renderMobGcodeStudio();
+      mobGsRefreshWizard();
+    }
+  };
   window.mobGsWizSet = function (k, v, refresh) {
     if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
     ms.wizCfg[k] = v;
+    if (k === "cool_park_center" && v) {
+      ms.wizCfg.wait_bed_cool = false;
+      ms.wizCfg.post_fan_cool_90s = false;
+      ms.wizCfg.end_showcase_pose = false;
+      ms.wizCfg.present_print = false;
+    } else if (k === "wait_bed_cool" && v) {
+      ms.wizCfg.cool_park_center = false;
+    } else if ((k === "present_print" || k === "end_showcase_pose") && v) {
+      ms.wizCfg.cool_park_center = false;
+    }
     if (k === "wait_bed_cool" || k === "wait_bed_cool_temp" || k === "wait_bed_cool_sec") {
       ms.wizCfg.post_fan_cool_90s = false;
     }
