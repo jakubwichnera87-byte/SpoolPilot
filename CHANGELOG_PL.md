@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.72] - 2026-12-06
+
+### Dodano
+- **Ustawienia Z-Hop i 7 presetów pod różne sytuacje w G-code Studio (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_offline.js`):**
+  - Dodano 7 gotowych presetów Z-Hop pod konkretne zastosowania (`zhop_off` 0 mm płaskie PLA, `zhop_spiral_04` anty-nitka PETG/PLA, `zhop_slope_04` PLA Silk/gładkie szwy, `zhop_overhang_06` anty-szorowanie po infillu/nawisach + omijanie ścian, `zhop_safe_08` wysokie modele i podpory drzewiaste, `zhop_miniatures_02` dysza 0.2 mm/miniatury, `zhop_custom` własna wysokość mm) działających na projektach `.3mf` oraz przy zapisie profili drukarki Bambu Studio.
+  - Dodano sekcję **🔼 Z-Hop & Unikanie kolizji dyszy (Ekstruder)** w Kreatorze Stałego G-code z 7 szybkimi przyciskami sytuacyjnymi, pełnymi ustawieniami Bambu Studio (`z_hop`, `z_hop_types`, `retract_lift_above`, `retract_lift_below`), ściągą „Który tryb do czego?” oraz wczytywaniem ustawień z istniejących profili JSON.
+
 ## [8.3.71] - 2026-12-06
 
 ### Dodano

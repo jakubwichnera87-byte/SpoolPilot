@@ -108,7 +108,7 @@ def test_gcode_studio_catalog_combos_apply_melodies_wizard_profiles_and_tools(tm
         assert r_cat.status_code == 200
         cat = r_cat.json()
         assert cat["ok"] is True
-        assert len(cat["presets"]) == 87
+        assert len(cat["presets"]) == 94
         assert len(cat["process_profiles"]) == 120
         assert len(cat["filament_profiles"]) == 24
         assert len(cat["melodies"]) == 12
@@ -249,7 +249,7 @@ def test_android_offline_bundle_parity():
     assert bundle_js.startswith("window.GCODE_STUDIO_OFFLINE = ")
     raw_json = bundle_js[len("window.GCODE_STUDIO_OFFLINE = ") :].strip().rstrip(";")
     data = json.loads(raw_json)
-    assert len(data["presets"]) == 87
+    assert len(data["presets"]) == 94
     assert len(data["process_profiles"]) == 120
     assert len(data["filament_profiles"]) == 24
     assert len(data["melodies"]) == 12

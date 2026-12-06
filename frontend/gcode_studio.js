@@ -167,6 +167,31 @@
         "39": tr("❄️ ~39°C — Optymalne PLA / PETG (5 min / 300 s)", "❄️ ~39°C — Optimal PLA / PETG (5 min / 300s)"),
         "35": tr("❄️ ~35°C — Zimny stół, łatwe odklejanie (7 min / 420 s)", "❄️ ~35°C — Cool Bed, easiest release (7 min / 420s)"),
       },
+      z_hop_height: {
+        factory: tr("🛡️ Fabryczny Bambu (dziedzicz 0.4 mm z bazy)", "🛡️ Bambu Factory (inherit 0.4 mm from base)"),
+        "0": tr("⬇️ 0 mm — Wyłączony (płaskie PLA, max ostrość)", "⬇️ 0 mm — Disabled (flat PLA, crisp seams)"),
+        "0.2": tr("🔬 0.2 mm — Niski (dysza 0.2 mm / miniatury)", "🔬 0.2 mm — Low (0.2 mm nozzle / miniatures)"),
+        "0.4": tr("🌀 0.4 mm — Standard (uniwersalny PLA / PETG)", "🌀 0.4 mm — Standard (all-round PLA / PETG)"),
+        "0.6": tr("🌊 0.6 mm — Bezpieczny (nawisy / szorowanie po infillu)", "🌊 0.6 mm — Safe (overhangs / infill scrape)"),
+        "0.8": tr("🏗️ 0.8 mm — Wysoki (wysokie wieże / podpory drzewiaste)", "🏗️ 0.8 mm — High (tall towers / tree supports)"),
+        "1": tr("🏔️ 1.0 mm — Bardzo wysoki (duże dysze 0.6–0.8 / wysoki model)", "🏔️ 1.0 mm — Extra High (0.6–0.8 nozzle / tall part)"),
+        "1.2": tr("🚀 1.2 mm — Maksymalny prześwit (ekstremalne nawisy)", "🚀 1.2 mm — Max Clearance (extreme overhangs)"),
+      },
+      z_hop_type: {
+        factory: tr("🛡️ Fabryczny Bambu (dziedzicz z bazy)", "🛡️ Bambu Factory (inherit from base)"),
+        "Auto Lift": tr("🤖 Auto Lift — Automatyczny (domyślny Bambu)", "🤖 Auto Lift — Automatic (Bambu default)"),
+        "Spiral Lift": tr("🌀 Spiral Lift — Spiralny (zrywa nitki: PETG / PLA)", "🌀 Spiral Lift — Spiral (breaks strings: PETG / PLA)"),
+        "Slope Lift": tr("📐 Slope Lift — Skośny (płynne szwy: PLA Silk)", "📐 Slope Lift — Sloped (smooth seams: PLA Silk)"),
+        "Normal Lift": tr("⬆️ Normal Lift — Pionowy (najbezpieczniejszy nad podporami)", "⬆️ Normal Lift — Vertical (safest over supports)"),
+      },
+      z_hop_above: {
+        "0": tr("0 mm — Od 1. warstwy (zawsze)", "0 mm — From layer 1 (always)"),
+        "0.16": tr("0.16 mm — Pomiń 1. warstwę (dysza 0.2 mm)", "0.16 mm — Skip layer 1 (0.2 mm nozzle)"),
+        "0.2": tr("0.2 mm — Pomiń 1. warstwę (czysty spód — zalecane)", "0.2 mm — Skip layer 1 (clean bottom — recommended)"),
+        "0.4": tr("0.4 mm — Dopiero od 3. warstwy", "0.4 mm — Start from layer 3"),
+        "0.6": tr("0.6 mm — Powyżej 0.6 mm", "0.6 mm — Above 0.6 mm"),
+        "1": tr("1.0 mm — Powyżej 1.0 mm", "1.0 mm — Above 1.0 mm"),
+      },
     };
     return (map[field] && map[field][v]) || trLabel(v);
   }
@@ -462,8 +487,11 @@
               ${paramPresets
                 .map((p) => {
                   const val = gs.presetParams[p.requires_param] != null ? gs.presetParams[p.requires_param] : p.default_param;
+                  const hint = p.requires_param === "zhop_mm"
+                    ? tr("mm, 0.0–2.0", "mm, 0.0–2.0")
+                    : (p.requires_param === "pause_layer" ? tr("nr warstwy", "layer #") : p.requires_param);
                   return `<label class="gs-field">
-                    <span>${esc(pickText(p, "name"))} (${esc(p.requires_param)})</span>
+                    <span>${esc(pickText(p, "name"))} (${esc(hint)})</span>
                     <input type="text" class="input select-sm" value="${esc(val)}" oninput="gsSetParam('${esc(p.requires_param)}', this.value)" />
                   </label>`;
                 })
@@ -1379,6 +1407,50 @@
           </details>
 
           <details class="gs-accordion" open>
+            <summary>🔼 ${esc(tr("Z-Hop & Unikanie kolizji dyszy (Ekstruder)", "Z-Hop & Nozzle Clearance (Extruder)"))}</summary>
+            <div class="gs-cat-pills sub" style="margin-bottom:10px">
+              <button type="button" class="gs-pill ${(cfg.z_hop_height || "factory") === "factory" && (cfg.z_hop_type || "factory") === "factory" ? "active" : ""}" onclick="gsWizApplyZhopPreset('factory')">🛡️ ${esc(tr("Fabryczny", "Factory"))}</button>
+              <button type="button" class="gs-pill ${cfg.z_hop_height === "0.4" && cfg.z_hop_type === "Spiral Lift" ? "active" : ""}" onclick="gsWizApplyZhopPreset('spiral_04')">🌀 ${esc(tr("PETG / Anty-nitka (0.4)", "PETG / Anti-String (0.4)"))}</button>
+              <button type="button" class="gs-pill ${cfg.z_hop_height === "0.4" && cfg.z_hop_type === "Slope Lift" ? "active" : ""}" onclick="gsWizApplyZhopPreset('slope_04')">📐 ${esc(tr("PLA Silk / Gładkie szwy (0.4)", "PLA Silk / Smooth Seams (0.4)"))}</button>
+              <button type="button" class="gs-pill ${cfg.z_hop_height === "0.6" && cfg.z_hop_type === "Spiral Lift" ? "active" : ""}" onclick="gsWizApplyZhopPreset('overhang_06')">🌊 ${esc(tr("Nawisy / Szorowanie (0.6)", "Overhangs / Scrape (0.6)"))}</button>
+              <button type="button" class="gs-pill ${cfg.z_hop_height === "0.8" && cfg.z_hop_type === "Normal Lift" ? "active" : ""}" onclick="gsWizApplyZhopPreset('safe_08')">🏗️ ${esc(tr("Wysokie / Podpory (0.8)", "Tall / Supports (0.8)"))}</button>
+              <button type="button" class="gs-pill ${cfg.z_hop_height === "0.2" && cfg.z_hop_type === "Spiral Lift" ? "active" : ""}" onclick="gsWizApplyZhopPreset('mini_02')">🔬 ${esc(tr("Miniatury / 0.2 mm", "Miniatures / 0.2 mm"))}</button>
+              <button type="button" class="gs-pill ${cfg.z_hop_height === "0" ? "active" : ""}" onclick="gsWizApplyZhopPreset('off')">⬇️ ${esc(tr("Wyłączony (0 mm)", "Off (0 mm)"))}</button>
+            </div>
+            <div class="gs-form-grid">
+              <label class="gs-field">
+                <span>${esc(tr("Wysokość Z-Hop (z_hop)", "Z-Hop Height (z_hop)"))}</span>
+                <select id="gs-wiz-zhop-h" class="input select-sm" onchange="gsWizSet('z_hop_height', this.value)">
+                  ${optList(["factory", "0", "0.2", "0.4", "0.6", "0.8", "1", "1.2"], String(cfg.z_hop_height ?? "factory"), "z_hop_height")}
+                </select>
+              </label>
+              <label class="gs-field" id="gs-wiz-zhop-type-wrap" style="opacity:${String(cfg.z_hop_height ?? "factory") === "0" ? "0.5" : "1"}">
+                <span>${esc(tr("Typ Z-Hop (z_hop_types)", "Z-Hop Type (z_hop_types)"))}</span>
+                <select id="gs-wiz-zhop-type" class="input select-sm" ${String(cfg.z_hop_height ?? "factory") === "0" ? "disabled" : ""} onchange="gsWizSet('z_hop_type', this.value)">
+                  ${optList(["factory", "Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift"], String(cfg.z_hop_type ?? "factory"), "z_hop_type")}
+                </select>
+              </label>
+              <label class="gs-field" id="gs-wiz-zhop-above-wrap" style="opacity:${String(cfg.z_hop_height ?? "factory") === "0" ? "0.5" : "1"}">
+                <span>${esc(tr("Podnoś Z tylko powyżej (retract_lift_above)", "Only Lift Z Above (retract_lift_above)"))}</span>
+                <select id="gs-wiz-zhop-above" class="input select-sm" ${String(cfg.z_hop_height ?? "factory") === "0" ? "disabled" : ""} onchange="gsWizSet('z_hop_above', this.value)">
+                  ${optList(["0", "0.16", "0.2", "0.4", "0.6", "1"], String(cfg.z_hop_above ?? "0"), "z_hop_above")}
+                </select>
+              </label>
+              <label class="gs-field" id="gs-wiz-zhop-below-wrap" style="opacity:${String(cfg.z_hop_height ?? "factory") === "0" ? "0.5" : "1"}">
+                <span>${esc(tr("Podnoś Z tylko poniżej (mm, 0 = bez limitu)", "Only Lift Z Below (mm, 0 = no limit)"))}</span>
+                <input id="gs-wiz-zhop-below" type="number" class="input select-sm" min="0" max="350" step="1" ${String(cfg.z_hop_height ?? "factory") === "0" ? "disabled" : ""} value="${Number(cfg.z_hop_below || 0)}" oninput="gsWizSet('z_hop_below', String(Math.max(0, Math.min(350, Number(this.value || 0)))))" />
+              </label>
+            </div>
+            <div class="muted-line" style="margin-top:8px;font-size:0.78rem;line-height:1.5">
+              <strong>💡 ${esc(tr("Który tryb Z-Hop do czego?", "Which Z-Hop mode for what?"))}</strong><br />
+              • <b>Spiral Lift (0.4 mm)</b> — ${esc(tr("PETG, PLA z wieloma przejazdami, figurki (spirala ukręca i zrywa nitki)", "PETG, multi-island PLA, figurines (spiral twists off strings)"))}.<br />
+              • <b>Slope Lift (0.4 mm)</b> — ${esc(tr("PLA Silk / Glossy, modele ozdobne (płynny skośny podjazd = brak kropek na szwie)", "PLA Silk / Glossy, decorative shells (angled ramp = cleaner seams)"))}.<br />
+              • <b>Normal Lift (0.8 mm)</b> — ${esc(tr("wysokie/wąskie wieże i podpory drzewiaste (pionowy skok chroni przed strąceniem)", "tall/thin towers & tree supports (vertical lift prevents knock-overs)"))}.<br />
+              • <b>0 mm (OFF) / 0.2 mm</b> — ${esc(tr("0 mm do płaskich modeli PLA; 0.2 mm Spiral pod dyszę 0.2 mm i miniatury", "0 mm for flat PLA; 0.2 mm Spiral for 0.2 mm nozzle & miniatures"))}.
+            </div>
+          </details>
+
+          <details class="gs-accordion" open>
             <summary>🎵 ${esc(tr("Melodie Start / Koniec & Zakończenie druku", "Melodies & End G-code"))}</summary>
             <div class="gs-form-grid">
               <label class="gs-field">
@@ -1518,6 +1590,19 @@
       if (eb) eb.disabled = anyCool;
       if (ebw) ebw.style.opacity = anyCool ? "0.55" : "1";
     }
+    if (key === "z_hop_height") {
+      const zOff = String(val) === "0";
+      for (const [id, wid] of [
+        ["gs-wiz-zhop-type", "gs-wiz-zhop-type-wrap"],
+        ["gs-wiz-zhop-above", "gs-wiz-zhop-above-wrap"],
+        ["gs-wiz-zhop-below", "gs-wiz-zhop-below-wrap"],
+      ]) {
+        const el = document.getElementById(id);
+        const wr = document.getElementById(wid);
+        if (el) el.disabled = zOff;
+        if (wr) wr.style.opacity = zOff ? "0.5" : "1";
+      }
+    }
     if (key === "start_melody") gs.wizConfig.start_sound = val !== "Cisza (Mute)";
     if (key === "end_melody") gs.wizConfig.end_sound = val !== "Cisza (Mute)";
     if (key === "start_melody_volume") {
@@ -1529,6 +1614,23 @@
       if (el) el.textContent = `${val}%`;
     }
     scheduleWizardPreview();
+  };
+  window.gsWizApplyZhopPreset = function (presetKey) {
+    if (!gs.wizConfig) return;
+    const presets = {
+      factory:     { z_hop_height: "factory", z_hop_type: "factory",     z_hop_above: "0",    z_hop_below: "0" },
+      spiral_04:   { z_hop_height: "0.4",     z_hop_type: "Spiral Lift", z_hop_above: "0.2",  z_hop_below: "0" },
+      slope_04:    { z_hop_height: "0.4",     z_hop_type: "Slope Lift",  z_hop_above: "0.2",  z_hop_below: "0" },
+      overhang_06: { z_hop_height: "0.6",     z_hop_type: "Spiral Lift", z_hop_above: "0.2",  z_hop_below: "0" },
+      safe_08:     { z_hop_height: "0.8",     z_hop_type: "Normal Lift", z_hop_above: "0.2",  z_hop_below: "0" },
+      mini_02:     { z_hop_height: "0.2",     z_hop_type: "Spiral Lift", z_hop_above: "0.16", z_hop_below: "0" },
+      off:         { z_hop_height: "0",       z_hop_type: "Auto Lift",   z_hop_above: "0",    z_hop_below: "0" },
+    };
+    const p = presets[presetKey];
+    if (!p) return;
+    Object.assign(gs.wizConfig, p);
+    renderGcodeStudio();
+    refreshWizardPreview();
   };
   window.gsWizToggleManual = function (en) {
     gs.wizManualEdit = !!en;

@@ -287,6 +287,41 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "short_desc": "Raises nozzle temperature by +10°C for stronger layer bonding and higher flow.",
         "watch_out": "Boosts Z-strength and melt flow, though fine details may show slightly more stringing.",
     },
+    "zhop_off": {
+        "name": "Z-Hop OFF (0 mm — Flat PLA / Max Crispness)",
+        "short_desc": "Disables Z-hop (z_hop=0) for faster travel and zero Z-pause stringing on simple flat PLA prints.",
+        "watch_out": "Best for flat, stable PLA parts — avoid on tall thin towers, curled overhangs, or tree supports.",
+    },
+    "zhop_spiral_04": {
+        "name": "Z-Hop Spiral 0.4 mm (Anti-String: PETG / PLA / Figurines)",
+        "short_desc": "Spiral Lift 0.4 mm (above 0.2 mm) — twists and breaks ooze strings cleanly on PETG and multi-island prints.",
+        "watch_out": "Best all-round anti-stringing Z-hop for PETG & PLA; skips layer 1 (above 0.2 mm) for a clean bottom.",
+    },
+    "zhop_slope_04": {
+        "name": "Z-Hop Slope 0.4 mm (Fast & Smooth: PLA Silk / Aesthetics)",
+        "short_desc": "Slope Lift 0.4 mm (above 0.2 mm) — smooth angled lift without seam blobs, ideal for PLA Silk and decorative shells.",
+        "watch_out": "Fast sloped lift for clean outer seams on PLA Silk; use Normal 0.8 mm for tall thin towers.",
+    },
+    "zhop_overhang_06": {
+        "name": "Z-Hop Overhangs & Infill 0.6 mm (Anti-Scrape)",
+        "short_desc": "Spiral Lift 0.6 mm + avoid crossing walls — eliminates nozzle scraping over Grid infill and curled overhangs.",
+        "watch_out": "Stops nozzle grinding on infill and curled edges (+ enables reduce_crossing_wall).",
+    },
+    "zhop_safe_08": {
+        "name": "Z-Hop High 0.8 mm (Tall / Thin Parts & Tree Supports)",
+        "short_desc": "Vertical Normal Lift 0.8 mm + avoid crossing walls — prevents the nozzle from knocking over tall parts or supports.",
+        "watch_out": "Maximum collision clearance for tall narrow parts & tree supports; keep filament dry to avoid wisps.",
+    },
+    "zhop_miniatures_02": {
+        "name": "Z-Hop Miniatures / 0.2 mm Nozzle (0.2 mm Spiral)",
+        "short_desc": "Delicate Spiral Lift 0.2 mm (above 0.16 mm) — precision clearance for 0.2 mm nozzles, RPG minis, and fine text.",
+        "watch_out": "Tailored for 0.2 mm nozzles & fine ≤0.12 mm layers (use 0.4–0.6 mm for thicker ≥0.24 mm layers).",
+    },
+    "zhop_custom": {
+        "name": "Z-Hop Custom Height (mm)",
+        "short_desc": "Enter your exact custom Z-hop height (0.0 – 2.0 mm) in the parameter panel.",
+        "watch_out": "Safe range 0.0–2.0 mm; enter the exact height in mm in the sidebar parameter box after selecting.",
+    },
     "keep_bed_warm": {
         "name": "Keep Bed Warm After Print (55°C)",
         "short_desc": "Keeps bed at 55°C after finishing for instant back-to-back printing.",
