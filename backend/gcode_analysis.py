@@ -87,6 +87,7 @@ class GcodeAnalysis:
     objects: dict[int, str] = field(default_factory=dict)
     wants_led_blink: bool = False
     wants_mqtt_bed_cool: bool = False
+    mqtt_bed_cool_target_c: float | None = None
     mqtt_cool_sweep: dict[str, float] | None = None
 
     # --- queries ------------------------------------------------------------------------------------------------
@@ -475,10 +476,18 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             out.wants_led_blink = True
                         elif "Park Center Over Bed for Live MQTT Bed Cooling" in line:
                             out.wants_mqtt_bed_cool = True
+                            mt = re.search(r"\bTARGET=(\d+(?:\.\d+)?)", line)
+                            if mt:
+                                try:
+                                    tv = float(mt.group(1))
+                                    if 20.0 <= tv <= 65.0:
+                                        out.mqtt_bed_cool_target_c = tv
+                                except ValueError:
+                                    pass
                         elif "MQTT_COOL_SWEEP_SAFE" in line and "{" not in line:
                             out.wants_mqtt_bed_cool = True
                             kv: dict[str, float] = {}
-                            for km in re.finditer(r"\b(XMIN|XMAX|XMID|YMIN|YMAX|YMID|ZUP|PARKX|PARKY)=(-?\d+(?:\.\d+)?)", line):
+                            for km in re.finditer(r"\b(XMIN|XMAX|XMID|YMIN|YMAX|YMID|ZUP|PARKX|PARKY|TARGET)=(-?\d+(?:\.\d+)?)", line):
                                 try:
                                     kv[km.group(1).lower()] = float(km.group(2))
                                 except ValueError:
@@ -486,6 +495,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             req_keys = ("xmin", "xmax", "xmid", "ymin", "ymax", "ymid", "zup", "parkx", "parky")
                             if all(k in kv for k in req_keys):
                                 out.mqtt_cool_sweep = kv
+                            if "target" in kv and 20.0 <= kv["target"] <= 65.0:
+                                out.mqtt_bed_cool_target_c = kv["target"]
                         elif line.startswith("; FEATURE:"):
                             in_tower = "prime tower" in line.lower() or "wipe tower" in line.lower()
                         elif "start printing object" in line:

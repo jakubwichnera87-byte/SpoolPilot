@@ -1319,7 +1319,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "SpoolPilot",
-            "version": "8.3.70",
+            "version": "8.3.71",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),

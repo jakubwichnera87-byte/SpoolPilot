@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.71] - 2026-12-06
+
+### Dodano
+- **Bezpośrednie ustawianie docelowej temperatury stołu dla chłodzenia LIVE LAN MQTT (`frontend/gcode_studio.js`, `frontend/index.html`, `frontend/app.js`, `backend/gcode_studio/*`, `backend/gcode_analysis.py`, `backend/printer_hub.py`):**
+  - Dodano pole **🎯 Docelowa temp. stołu LAN MQTT (°C)** (`cool_target_temp`, `20–65 °C`) bezpośrednio w Kreatorze G-code Studio — zapisywane per profil jako `TARGET=<temp>` w znaczniku End G-code i automatycznie respektowane przez `PrinterHub` (np. osobno 35°C pod PLA i 40°C pod PETG).
+  - Dodano pole `≤ [35] °C` od razu obok przełącznika aktywnego chłodzenia w **Ustawienia → Warsztat** (zsynchronizowane 1:1 z `bed_cooled_temp_c`).
+
 ## [8.3.70] - 2026-12-06
 
 ### Naprawiono

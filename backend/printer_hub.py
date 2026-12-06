@@ -451,6 +451,7 @@ class PrinterHub:
         # Bed cooldown & plate clearance state
         self._bed_cooldown_armed: bool = False
         self._bed_cooldown_target_c: float = 35.0
+        self._bed_cooldown_target_override: float | None = None
         self._bed_cooldown_title: str = ""
         self._active_cool_fan_on: bool = False
         self._active_cool_started_mono: float | None = None
@@ -1319,6 +1320,7 @@ class PrinterHub:
         bed_c = float(self.state.get("bed_temp") or 0.0)
         if arm:
             self._bed_cooldown_armed = True
+            self._bed_cooldown_target_override = None
             self._bed_cooldown_title = title or self.state.get("subtask_name") or ""
             use_fan = (
                 bool(active_fan)
@@ -1330,6 +1332,7 @@ class PrinterHub:
                 await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=False)
         else:
             self._bed_cooldown_armed = False
+            self._bed_cooldown_target_override = None
             if self._active_cool_fan_on or self._active_cool_sweep_cfg is not None:
                 await self._finish_active_cool_and_park(park_head=True)
                 if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
@@ -1357,6 +1360,7 @@ class PrinterHub:
             self.state["last_finished_title"] = cur_sub
         self._cleared_subtask = cur_sub
         self._bed_cooldown_armed = False
+        self._bed_cooldown_target_override = None
         if self._active_cool_fan_on or self._active_cool_sweep_cfg is not None:
             await self._finish_active_cool_and_park(park_head=True)
         else:
@@ -2721,6 +2725,7 @@ class PrinterHub:
         if self._bed_cooldown_armed and self.state["gcode_state"] in ("RUNNING", "PREPARE"):
             # New print started — cancel sweep & clear active cooling state WITHOUT sending G1/M106/M18 mid-print!
             self._bed_cooldown_armed = False
+            self._bed_cooldown_target_override = None
             self._cancel_active_cool_reconfirm()
             self._cancel_active_cool_sweep()
             self._active_cool_fan_on = False
@@ -2736,7 +2741,11 @@ class PrinterHub:
 
         prefs = await self._get_prefs()
         is_pl = self._is_pl()
-        target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
+        target_c = (
+            float(self._bed_cooldown_target_override)
+            if self._bed_cooldown_target_override is not None
+            else _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
+        )
         self._bed_cooldown_target_c = target_c
         self.state["bed_cooldown_target"] = target_c
 
@@ -2745,6 +2754,7 @@ class PrinterHub:
             was_active_fan = bool(self._active_cool_fan_on)
             was_sweep = self._active_cool_sweep_cfg is not None
             self._bed_cooldown_armed = False
+            self._bed_cooldown_target_override = None
             self.state["bed_cooldown_waiting"] = False
             if was_active_fan or was_sweep:
                 await self._finish_active_cool_and_park(park_head=True)
@@ -2798,6 +2808,7 @@ class PrinterHub:
             and (time.monotonic() - self._active_cool_started_mono) >= 1500.0
         ):
             self._bed_cooldown_armed = False
+            self._bed_cooldown_target_override = None
             self.state["bed_cooldown_waiting"] = False
             await self._finish_active_cool_and_park(park_head=True)
             if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
@@ -4214,6 +4225,7 @@ class PrinterHub:
         if restored_skipped:
             self._sync_skipped_state(sess)
         self._bed_cooldown_armed = False
+        self._bed_cooldown_target_override = None
         self._cancel_active_cool_reconfirm()
         self._cancel_active_cool_sweep()
         self._active_cool_fan_on = False
@@ -5175,6 +5187,12 @@ class PrinterHub:
                 logger.debug("Unknown-grams notification failed: %s", exc)
 
         target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
+        gcode_target = getattr(getattr(sess, "gcode", None), "mqtt_bed_cool_target_c", None)
+        if gcode_target is not None and 20.0 <= float(gcode_target) <= 65.0:
+            target_c = float(gcode_target)
+            self._bed_cooldown_target_override = target_c
+        else:
+            self._bed_cooldown_target_override = None
         auto_clear = (prefs.get("auto_clear_finished_after_cooldown") or "true").lower() == "true"
         bed_c = float(self.state.get("bed_temp") or 0.0)
         currency = str(prefs.get("currency") or "PLN").strip()

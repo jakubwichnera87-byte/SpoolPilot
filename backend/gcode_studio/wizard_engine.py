@@ -117,6 +117,7 @@ class WizardConfig:
     post_fan_cool_90s: bool = False
     slow_anneal_cooldown: bool = False
     cool_park_center: bool = False
+    cool_target_temp: int = 35
     end_lamp_blink: bool = False
     end_showcase_pose: bool = False
     present_print: bool = True
@@ -631,7 +632,12 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         changes.append("Sygnał wizualny: 3× mrugnięcie LED (MQTT A1/A1 mini/P1S + M960 X1C)")
 
     if use_live_mqtt_sweep:
-        end_g, cp_notes = _apply_cool_park_center(end_g, is_raw_gcode=False, base_printer=cfg.base_printer)
+        end_g, cp_notes = _apply_cool_park_center(
+            end_g,
+            is_raw_gcode=False,
+            base_printer=cfg.base_printer,
+            target_temp=cfg.cool_target_temp,
+        )
         changes.extend(cp_notes)
     elif cfg.end_showcase_pose:
         end_g, _ = _apply_end_showcase_pose(end_g, base_printer=cfg.base_printer)
@@ -1035,6 +1041,11 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
             cfg.wait_bed_cool_sec = 0
         cfg.post_fan_cool_90s = False
         cfg.cool_park_center = ("Park Center Over Bed for Live MQTT Bed Cooling" in eg)
+        m_mqtt_t = re.search(r"Park Center Over Bed for Live MQTT Bed Cooling[^\n]*\bTARGET=(\d+)", eg)
+        if not m_mqtt_t:
+            m_mqtt_t = re.search(r"MQTT_COOL_SWEEP_SAFE[^\n]*\bTARGET=(\d+)", eg)
+        if m_mqtt_t:
+            cfg.cool_target_temp = max(20, min(65, int(m_mqtt_t.group(1))))
         cfg.end_lamp_blink = ("LED blink" in eg)
         cfg.end_showcase_pose = ("Showcase Pose" in eg)
         cfg.present_print = ("(Preset) Present print" in eg)
