@@ -101,7 +101,13 @@ from .bambu_studio import (
 )
 from .burn_rate import enrich_spools_with_burn_rate
 from .camera_stream import camera_broadcaster
-from .gcode_analysis import compute_segmented_used_g
+from .gcode_analysis import (
+    apply_filament_loss_factor,
+    classify_runout_risk,
+    compute_drift_margin_g,
+    compute_segmented_used_g,
+    compute_self_calibrated_waste_pct,
+)
 from .categories_catalog import (
     get_blueprints_localized,
     get_categories_48_localized,
@@ -658,7 +664,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.65", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.66", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -1490,6 +1496,18 @@ def _serialize_spool(
         # Bambu "Refill" (filament only, goes on a reusable spool) vs a spool sold with its own plastic spool
         "is_refill": bool(row["is_refill"]) if "is_refill" in row_keys and row["is_refill"] is not None else False,
         "last_used_at": row["last_used_at"],
+        "last_weighed_at": row["last_weighed_at"] if "last_weighed_at" in row_keys else None,
+        "grams_used_since_last_weigh": round(
+            float(row["grams_used_since_last_weigh"] or 0.0)
+            if ("grams_used_since_last_weigh" in row_keys and (row["last_weighed_at"] or float(row["grams_used_since_last_weigh"] or 0.0) > 0.0))
+            else used_w,
+            1,
+        ),
+        "drift_margin_g": compute_drift_margin_g(
+            float(row["grams_used_since_last_weigh"] or 0.0)
+            if ("grams_used_since_last_weigh" in row_keys and (row["last_weighed_at"] or float(row["grams_used_since_last_weigh"] or 0.0) > 0.0))
+            else used_w
+        ),
         "assigned_slots": assigned,
         "drying": drying_info,
     }
@@ -1880,6 +1898,7 @@ def _compute_active_print_filament(
     spools: list[dict[str, Any]],
     recent_prints: list[dict[str, Any]] | None = None,
     lang: str = "en",
+    settings: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Computes read-only live spool & gram usage summary for the narrow Live Status Bar (PC, Mini-HUD & Android)."""
     is_pl = str(lang or "en").strip().lower() == "pl"
@@ -1981,7 +2000,17 @@ def _compute_active_print_filament(
     ga_live = getattr(sess, "gcode", None) if sess is not None else None
     skipped_map = getattr(sess, "skipped_objects", None) if sess is not None else None
     skip_snapshots = list(getattr(sess, "skipped_snapshots", None) or []) if sess is not None else list(pr_state.get("skipped_snapshots") or [])
-    original_est_g = est_g
+    waste_mult_pct = max(0.0, _float_set(settings, "waste_multiplier_pct", 2.0)) if settings is not None else 0.0
+    overhead_g = max(0.0, _float_set(settings, "per_print_overhead_g", 1.5)) if settings is not None else 0.0
+    apply_loss = bool(settings is not None and live_g <= 0.0 and (waste_mult_pct > 0.0 or overhead_g > 0.0))
+
+    raw_original_est_g = est_g
+    original_est_g = (
+        apply_filament_loss_factor(raw_original_est_g, waste_mult_pct, overhead_g, add_overhead=True)
+        if (apply_loss and raw_original_est_g > 0.0)
+        else raw_original_est_g
+    )
+    est_g = original_est_g
     skipped_saved_g = 0.0
     single_t0_live = bool(
         ga_live is not None
@@ -1993,22 +2022,49 @@ def _compute_active_print_filament(
         [0] if single_t0_live else ([sid - 1 for sid in mapped_sids] if mapped_sids else ([live_sid - 1] if live_sid is not None else []))
     )
     tools_live = active_tools_live if active_tools_live else (ga_live.tools() if ga_live is not None else [])
-    if is_printing and ga_live is not None and skipped_map and est_g > 0.0 and tools_live:
+    if is_printing and ga_live is not None and skipped_map and raw_original_est_g > 0.0 and tools_live:
         tot_adj = sum(ga_live.tool_total_mm(t_adj) for t_adj in tools_live)
         if tot_adj > 0:
             adj_mm = sum(ga_live.counted_mm(t_adj, None, skipped_map) for t_adj in tools_live)
-            est_g = round(original_est_g * min(1.0, adj_mm / tot_adj), 1)
+            raw_adj_g = raw_original_est_g * min(1.0, adj_mm / tot_adj)
+            est_g = round(
+                apply_filament_loss_factor(raw_adj_g, waste_mult_pct, overhead_g, add_overhead=True)
+                if apply_loss
+                else raw_adj_g,
+                1,
+            )
             skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
-    elif is_printing and ga_live is None and skip_snapshots and est_g > 0.0:
+    elif is_printing and ga_live is None and skip_snapshots and raw_original_est_g > 0.0:
         snap_saved = sum(max(0.0, float(s.get("saved_grams") or 0.0)) for s in skip_snapshots if isinstance(s, dict))
         if snap_saved > 0.0:
-            est_g = round(max(0.0, original_est_g - snap_saved), 1)
+            raw_adj_g = max(0.0, raw_original_est_g - snap_saved)
+            est_g = round(
+                apply_filament_loss_factor(raw_adj_g, waste_mult_pct, overhead_g, add_overhead=True)
+                if apply_loss
+                else raw_adj_g,
+                1,
+            )
             skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
 
     # NOTE: grams are written to the spool only when the print ends, so during a print the DB
     # value (`remaining_g`) is the "before print" state. We derive the live value ourselves.
     rem_now = round(float(sp.get("remaining_g") or 0.0), 1) if sp else 0.0
-    after_g = round(max(0.0, rem_now - est_g), 1) if sp else 0.0
+    after_raw_g = (rem_now - est_g) if sp else 0.0
+    after_g = round(max(0.0, after_raw_g), 1) if sp else 0.0
+
+    since_weigh_g = 0.0
+    if sp:
+        raw_sw = sp.get("grams_used_since_last_weigh")
+        if raw_sw is not None and (sp.get("last_weighed_at") or float(raw_sw or 0.0) > 0.0):
+            since_weigh_g = max(0.0, float(raw_sw or 0.0))
+        else:
+            since_weigh_g = max(0.0, float(sp.get("weight_used") or 0.0))
+    drift_margin_g = compute_drift_margin_g(since_weigh_g)
+    risk_info = classify_runout_risk(after_raw_g, drift_margin_g) if (sp and is_printing and est_g > 0.0) else {
+        "level": "safe",
+        "drift_margin_g": drift_margin_g,
+        "shortfall_g": 0.0,
+    }
 
     pct_now_f = max(0.0, min(100.0, float(pr_state.get("progress_pct") or 0)))
     mono_key = f"spool:{sp.get('id')}" if (sp and sp.get("id") is not None) else "default"
@@ -2024,14 +2080,20 @@ def _compute_active_print_filament(
     if is_printing:
         if live_g > 0.0:
             used_so_far_g, used_source = live_g, "printer"  # exact telemetry (Moonraker/PrusaLink/OctoPrint)
-        elif ga_live is not None and tools_live and original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
+        elif ga_live is not None and tools_live and raw_original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
             # Exact from the G-code: finished layers (including skipped objects up to their skip_layer)
             # plus half of the current active layer (excluding objects already skipped before this layer).
             tot_l = sum(ga_live.tool_total_mm(t_l) for t_l in tools_live)
             if tot_l > 0:
                 done_mm = sum(ga_live.counted_mm(t_l, cur_layer_live - 1, skipped_map) for t_l in tools_live)
                 done_mm += 0.5 * sum(ga_live.counted_mm_in_layer(t_l, cur_layer_live, skipped_map) for t_l in tools_live)
-                used_so_far_g, used_source = original_est_g * min(1.0, done_mm / tot_l), "gcode"
+                raw_done_g = raw_original_est_g * min(1.0, done_mm / tot_l)
+                used_so_far_g = (
+                    apply_filament_loss_factor(raw_done_g, waste_mult_pct, overhead_g, add_overhead=True)
+                    if apply_loss
+                    else raw_done_g
+                )
+                used_source = "gcode"
         if used_source == "none" and (est_g > 0.0 or prev_max_used > 0.0) and (pct_now_f > 0.0 or skip_snapshots or prev_max_used > 0.0):
             used_so_far_g, used_source = compute_segmented_used_g(
                 est_g,
@@ -2055,10 +2117,9 @@ def _compute_active_print_filament(
     used_so_far_g = round(used_so_far_g, 1)
     to_use_g = round(max(0.0, est_g - used_so_far_g), 1) if (is_printing and est_g > 0.0) else 0.0
     spool_live_g = round(max(0.0, rem_now - used_so_far_g), 1) if sp else 0.0
-    # "Will this spool last?": planned grams for this spool minus what it had before the print. A few grams of
-    # tolerance, because inventory weights are themselves estimates (tare, manual entries).
-    shortfall_g = round(est_g - rem_now, 1) if (sp and is_printing and est_g > 0.0) else 0.0
-    shortfall_g = shortfall_g if shortfall_g >= 5.0 else 0.0
+    # 3-state runout risk ("safe" | "risk" | "shortage"): shortfall_g reports positive deficit when after_raw_g < 0.
+    shortfall_g = round(max(0.0, est_g - rem_now), 1) if (sp and is_printing and est_g > 0.0 and after_raw_g < 0.0) else 0.0
+    runout_risk = str(risk_info["level"])
 
     # Print end time: printer-reported remaining minutes; fallback to sliced 3MF duration x (1 - progress).
     rem_min = max(0, int(pr_state.get("remaining_minutes") or 0))
@@ -2095,6 +2156,7 @@ def _compute_active_print_filament(
         "live_used_g": round(live_g, 2),
         "live_used_mm": round(float(pr_state.get("filament_used_mm") or 0.0), 1),
         "estimated_total_g": round(est_g, 1),
+        "raw_estimated_total_g": round(raw_original_est_g, 1),
         "after_print_g": after_g,
         "is_approx_estimate": is_estimated,
         # Spool state in three explicit moments (grams are committed to the DB only at print end)
@@ -2106,6 +2168,11 @@ def _compute_active_print_filament(
         "used_anchor_pct": round(pct_now_f, 1),
         "to_use_g": to_use_g,
         "shortfall_g": shortfall_g,
+        "runout_risk": runout_risk,  # "safe" | "risk" | "shortage"
+        "drift_margin_g": drift_margin_g,
+        "grams_used_since_last_weigh": round(since_weigh_g, 1),
+        "waste_multiplier_pct": round(waste_mult_pct, 2),
+        "per_print_overhead_g": round(overhead_g, 2),
         "skipped_objects_count": skipped_cnt,
         "skipped_object_names": skipped_names,
         "skipped_saved_g": skipped_saved_g,
@@ -2535,7 +2602,7 @@ async def get_dashboard(request: Request, lang: str = ""):
             for pr_item in printers_list:
                 if isinstance(pr_item, dict):
                     pr_item["access_code"] = ""
-        active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints, lang=ui_lang)
+        active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints, lang=ui_lang, settings=settings)
         printer_live_out = {**hub.state, "active_print_filament": active_print_filament}
 
         sync_info = get_last_sync_info()
@@ -2633,6 +2700,12 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
                 "notify_low_spool": _bool_set(settings, "notify_low_spool", True),
+                "per_print_overhead_g": _float_set(settings, "per_print_overhead_g", 1.5),
+                "waste_multiplier_pct": _float_set(settings, "waste_multiplier_pct", 2.0),
+                "auto_calibrate_waste_factor": _bool_set(settings, "auto_calibrate_waste_factor", True),
+                "waste_calibration_samples": _int_set(settings, "waste_calibration_samples", 0),
+                "waste_last_calibrated_at": settings.get("waste_last_calibrated_at") or "",
+                "waste_last_drift_g": _float_set(settings, "waste_last_drift_g", 0.0),
                 "extra_reusable_spools": _int_set(settings, "extra_reusable_spools", 0),
                 "watch_windows_downloads": _bool_set(settings, "watch_windows_downloads", True),
                 "auto_open_caught_in_studio": _bool_set(settings, "auto_open_caught_in_studio", False),
@@ -4395,6 +4468,12 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
 
         core_w = float(payload.core_weight_g) if payload.core_weight_g is not None else _core_weight_or_default(row["core_weight"])
         label_w = float(row["label_weight"] or 1000.0)
+        prev_used_w = float(row["weight_used"] or 0.0)
+        expected_remaining = max(0.0, label_w - prev_used_w)
+        row_keys = set(row.keys())
+        raw_since_weigh = float(row["grams_used_since_last_weigh"] or 0.0) if "grams_used_since_last_weigh" in row_keys else 0.0
+        has_last_weigh = bool(row["last_weighed_at"]) if "last_weighed_at" in row_keys else False
+        since_weigh_g = raw_since_weigh if (has_last_weigh or raw_since_weigh > 0.0) else prev_used_w
 
         if payload.gross_weight_g is not None:
             remaining = max(0.0, float(payload.gross_weight_g) - core_w)
@@ -4407,10 +4486,36 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
             label_w = round(remaining, 1)
         used_w = round(max(0.0, label_w - remaining), 2)
 
+        waste_cal: dict[str, Any] | None = None
+        if _bool_set(settings, "auto_calibrate_waste_factor", True):
+            cur_waste_pct = _float_set(settings, "waste_multiplier_pct", 2.0)
+            waste_cal = compute_self_calibrated_waste_pct(
+                cur_waste_pct,
+                expected_remaining_g=expected_remaining,
+                measured_remaining_g=remaining,
+                grams_used_since_last_weigh=since_weigh_g,
+            )
+            if waste_cal.get("updated"):
+                new_samples = _int_set(settings, "waste_calibration_samples", 0) + 1
+                cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                await set_setting(conn, "waste_multiplier_pct", f"{waste_cal['new_waste_pct']:.2f}")
+                await set_setting(conn, "waste_calibration_samples", str(new_samples))
+                await set_setting(conn, "waste_last_calibrated_at", cal_ts)
+                await set_setting(conn, "waste_last_drift_g", f"{waste_cal['drift_g']:.1f}")
+                settings["waste_multiplier_pct"] = f"{waste_cal['new_waste_pct']:.2f}"
+                settings["waste_calibration_samples"] = str(new_samples)
+                settings["waste_last_calibrated_at"] = cal_ts
+                settings["waste_last_drift_g"] = f"{waste_cal['drift_g']:.1f}"
+
         await conn.execute(
             """
             UPDATE spools
-            SET core_weight = ?, label_weight = ?, weight_used = ?, updated_at = datetime('now')
+            SET core_weight = ?,
+                label_weight = ?,
+                weight_used = ?,
+                grams_used_since_last_weigh = 0.0,
+                last_weighed_at = datetime('now'),
+                updated_at = datetime('now')
             WHERE id = ?
             """,
             (core_w, label_w, used_w, spool_id),
@@ -4420,7 +4525,10 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
         _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
-        return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
+        out_sp = _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
+        if waste_cal is not None:
+            out_sp["waste_calibration"] = waste_cal
+        return out_sp
     finally:
         await conn.close()
 
@@ -5275,11 +5383,12 @@ async def _insert_manual_print_record(conn: Any, payload: ManualPrintCreateReque
             """
             UPDATE spools
             SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
                 last_used_at = ?,
                 updated_at = datetime('now')
             WHERE id = ?
             """,
-            (grams, now_iso, sid),
+            (grams, grams, now_iso, sid),
         )
         await conn.execute(
             """
@@ -5506,11 +5615,12 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
                 """
                 UPDATE spools
                 SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
                     last_used_at = ?,
                     updated_at = datetime('now')
                 WHERE id = ?
                 """,
-                (g_used_d, now_iso, sp_id_d),
+                (g_used_d, g_used_d, now_iso, sp_id_d),
             )
             await conn.execute(
                 """
@@ -6121,8 +6231,8 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                 if abs(delta) < 0.005:
                     continue
                 await conn.execute(
-                    "UPDATE spools SET weight_used = MAX(0, ROUND(COALESCE(weight_used, 0.0) + ?, 2)), updated_at = datetime('now') WHERE id = ?",
-                    (delta, sid),
+                    "UPDATE spools SET weight_used = MAX(0, ROUND(COALESCE(weight_used, 0.0) + ?, 2)), grams_used_since_last_weigh = MAX(0, ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2)), updated_at = datetime('now') WHERE id = ?",
+                    (delta, delta, sid),
                 )
                 changed[sid] = delta
         await conn.execute("DELETE FROM spool_usage_logs WHERE print_id = ?", (print_id,))
@@ -6265,8 +6375,8 @@ async def delete_print(print_id: int, restore_grams: bool = False):
             for sid_r, g_val in restore_pairs:
                 restored_any = True
                 await conn.execute(
-                    "UPDATE spools SET weight_used = MAX(0, ROUND(weight_used - ?, 2)), updated_at = datetime('now') WHERE id = ?",
-                    (g_val, sid_r),
+                    "UPDATE spools SET weight_used = MAX(0, ROUND(weight_used - ?, 2)), grams_used_since_last_weigh = MAX(0, ROUND(COALESCE(grams_used_since_last_weigh, 0.0) - ?, 2)), updated_at = datetime('now') WHERE id = ?",
+                    (g_val, g_val, sid_r),
                 )
         await conn.commit()
         _remove_print_owned_files(int(print_id), row_ct["archive_3mf_path"])
@@ -7417,7 +7527,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
         lib_enriched = [_enrich_library_item(li, active_spools, settings, printer_spec=active_printer_cfg["spec"]) for li in lib_items]
         gamif_on = _bool_set(settings, "gamification_enabled", True)
         ui_lang = (lang or settings.get("language") or "en").strip()
-        active_print_filament = _compute_active_print_filament(hub.state, slots, active_spools, prints, lang=ui_lang)
+        active_print_filament = _compute_active_print_filament(hub.state, slots, active_spools, prints, lang=ui_lang, settings=settings)
         cur_ai_logs = await conn.execute("SELECT * FROM ai_guard_logs ORDER BY id DESC LIMIT 6")
         ai_guard_logs_recent = [
             {**dict(r), "photo_url": f"/photos/{r['photo_file']}" if r["photo_file"] else None}
@@ -7503,6 +7613,12 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
                 "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
+                "per_print_overhead_g": _float_set(settings, "per_print_overhead_g", 1.5),
+                "waste_multiplier_pct": _float_set(settings, "waste_multiplier_pct", 2.0),
+                "auto_calibrate_waste_factor": _bool_set(settings, "auto_calibrate_waste_factor", True),
+                "waste_calibration_samples": _int_set(settings, "waste_calibration_samples", 0),
+                "waste_last_calibrated_at": settings.get("waste_last_calibrated_at") or "",
+                "waste_last_drift_g": _float_set(settings, "waste_last_drift_g", 0.0),
                 "extra_reusable_spools": _int_set(settings, "extra_reusable_spools", 0),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
@@ -7674,7 +7790,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -7776,10 +7892,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.66.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -7813,24 +7929,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.65.apk",
+        filename="SpoolPilot-v8.3.66.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.65.exe",
+        filename="SpoolPilot_Setup_v8.3.66.exe",
         media_type="application/octet-stream",
     )
 
@@ -8809,6 +8925,9 @@ async def patch_settings(payload: dict[str, Any]):
         "prints_since_pei_wash",
         "low_spool_threshold_g",
         "notify_low_spool",
+        "per_print_overhead_g",
+        "waste_multiplier_pct",
+        "auto_calibrate_waste_factor",
         "extra_reusable_spools",
         "watch_windows_downloads",
         "auto_open_caught_in_studio",
@@ -8898,6 +9017,8 @@ async def patch_settings(payload: dict[str, Any]):
         "labor_rate_pln_h": (0.0, 10000.0, False),
         "printer_purchase_price_pln": (0.0, 10000000.0, False),
         "low_spool_threshold_g": (0.0, 50000.0, False),
+        "per_print_overhead_g": (0.0, 25.0, False),
+        "waste_multiplier_pct": (0.0, 15.0, False),
         "smart_plug_off_nozzle_c": (0.0, 500.0, False),
         "bed_cooled_temp_c": (0.0, 200.0, False),
         "prints_since_pei_wash": (0.0, 100000.0, True),
@@ -9074,7 +9195,7 @@ async def get_streamdeck_status(request: Request):
         if sl.get("spool") and int(sl["spool"]["id"]) in spools_by_id:
             sl["spool"] = spools_by_id[int(sl["spool"]["id"])]
 
-    active_fil = _compute_active_print_filament(hub.state, slots, spools, None, lang=ui_lang)
+    active_fil = _compute_active_print_filament(hub.state, slots, spools, None, lang=ui_lang, settings=settings)
 
     def _pack_spool(sp: dict[str, Any] | None, label_fallback: str = "Empty") -> dict[str, Any] | None:
         if not sp:
@@ -11515,6 +11636,9 @@ async def api_preflight_check_3mf(
     finally:
         await conn.close()
 
+    preflight_overhead_g = max(0.0, _float_set(settings, "per_print_overhead_g", 1.5))
+    preflight_waste_pct = max(0.0, _float_set(settings, "waste_multiplier_pct", 2.0))
+
     try:
         loop = asyncio.get_running_loop()
         if lib_path is not None:
@@ -11527,6 +11651,8 @@ async def api_preflight_check_3mf(
                 spools,
                 mounted_id,
                 plate_index,
+                preflight_overhead_g,
+                preflight_waste_pct,
             )
         if file is None:
             raise HTTPException(status_code=400, detail="Upload a sliced .3mf file or specify library_model_id.")
@@ -11542,6 +11668,8 @@ async def api_preflight_check_3mf(
             spools,
             mounted_id,
             plate_index,
+            preflight_overhead_g,
+            preflight_waste_pct,
         )
     except HTTPException:
         raise

@@ -165,12 +165,22 @@ def test_active_filament_reports_shortfall_only_when_spool_is_too_light() -> Non
     spool = {"id": 1, "remaining_g": 40.0, "material": "PLA", "subtype": "", "color_name": "Red", "hex": "#ff0000"}
     st = {"gcode_state": "RUNNING", "progress_pct": 10, "remaining_minutes": 60, "estimated_job_grams": 100.0, "mounted_spool_id": 1}
     assert _fil(st, [spool])["shortfall_g"] == 60.0
-    # within tolerance (estimates are approximate) -> no warning
+    assert _fil(st, [spool])["runout_risk"] == "shortage"
+    # 43g needed on 40g spool -> real shortage (after_print = -3g < 0)
     st["estimated_job_grams"] = 43.0
-    assert _fil(st, [spool])["shortfall_g"] == 0.0
-    # enough filament / not printing -> no warning
+    r43 = _fil(st, [spool])
+    assert r43["shortfall_g"] == 3.0
+    assert r43["runout_risk"] == "shortage"
+    # 38g needed on 40g spool -> after_print = 2g < 5g drift margin -> yellow risk (no shortfall)
+    st["estimated_job_grams"] = 38.0
+    r38 = _fil(st, [spool])
+    assert r38["shortfall_g"] == 0.0
+    assert r38["runout_risk"] == "risk"
+    # enough filament / not printing -> safe, no warning
     st["estimated_job_grams"] = 30.0
-    assert _fil(st, [spool])["shortfall_g"] == 0.0
+    r30 = _fil(st, [spool])
+    assert r30["shortfall_g"] == 0.0
+    assert r30["runout_risk"] == "safe"
     st.update(gcode_state="FINISH", estimated_job_grams=100.0)
     assert _fil(st, [spool])["shortfall_g"] == 0.0
 

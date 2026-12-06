@@ -241,6 +241,9 @@ def test_skip_edge_cases_zero_and_99_100_percent():
 
 @pytest.mark.asyncio
 async def test_skip_snapshots_persist_and_restore_across_restart(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("BAMBUSPOOL_DATA_DIR", raising=False)
+    monkeypatch.setattr(db_mod, "DATA_DIR", tmp_path)
     monkeypatch.setattr(db_mod, "DB_PATH", tmp_path / "skip_persist.db")
     await db_mod.init_db()
 

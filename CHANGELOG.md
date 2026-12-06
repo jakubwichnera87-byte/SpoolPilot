@@ -4,6 +4,19 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.66] - 2026-12-06
+
+### Added & Fixed
+- **Skip Object (`skipped_objects`) Live Filament & Spool Weight Tracking (`backend/gcode_analysis.py`, `backend/printer_hub.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Added `GcodeAnalysis.counted_mm_in_layer()` and `object_remaining_mm()` so only unprinted layers (`> skip_layer`) or `object_weight * (1 - skip_progress)` are subtracted—filament already extruded onto the build plate is never refunded.
+  - Replaced naive `new_total * progress` with monotonic segmented tracking (`compute_segmented_used_g()`) and persistent skip snapshots (`active_skipped_objects_json`) across reconnects/restarts, PC live WebSocket ticks, and Android's `computeMobileActiveSpoolInfo()`.
+- **Overhead, Waste Factor & Cancelled Print Deduction (`backend/gcode_analysis.py`, `backend/db.py`, `backend/printer_hub.py`, `backend/main.py`, `backend/preflight_and_spoolman.py`):**
+  - Added configurable `per_print_overhead_g` (default `1.5 g`) and `waste_multiplier_pct` (default `2.0%`) applied via `raw_g * (1 + waste_multiplier_pct / 100) + per_print_overhead_g` across live tracking, `.3mf` Pre-Flight checks, and print finalization (editable under **Settings → Workshop**).
+  - Updated non-3MF cancelled/aborted print finalization to resolve active AMS/external slots and deduct actual tracked `used_so_far` (or `per_print_overhead_g` on early layer-1 cancels).
+- **Dynamic Drift Margin, 3-State Runout Risk & Self-Calibrating Weigh-In (`backend/db.py`, `backend/gcode_analysis.py`, `backend/main.py`, `backend/preflight_and_spoolman.py`, `frontend/*`, `android/assets/www/index.html`):**
+  - Tracked per-spool `grams_used_since_last_weigh` (reset to `0` on weigh-in) with `drift_margin_g = clamp(grams_used_since_last_weigh * 0.025, 5, 30)` and 3-state UI risk indicators (`🟢 Safe`, `🟡 Tight / Risk`, `🔴 Shortage`) across PC live spool chip, Android live spool chip, and `.3mf` Pre-Flight modal.
+  - Added outlier-protected EMA (`alpha = 0.30`, `≥150 g` min sample, `±15%` outlier rejection, clamped `0.0%–6.0%`) self-calibration of `waste_multiplier_pct` on `POST /api/spools/{spool_id}/weigh` with toggleable `auto_calibrate_waste_factor` setting and PC/Android calibration notifications.
+
 ## [8.3.65] - 2026-12-06
 
 ### Fixed & Hardened

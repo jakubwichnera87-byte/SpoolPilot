@@ -695,13 +695,15 @@ def test_preflight_3mf_check_shortage_and_replacement_suggestion(isolated_env):
         d = resp.json()
         assert d["ok"] is True
         assert d["ready"] is False
-        assert d["total_required_grams"] == 365.0
+        assert d["raw_total_required_grams"] == 365.0
+        # Default loss factor: 2.0% waste multiplier + 1.5g per-print overhead -> 123.9 + 45.9 + 204.0 = 373.8g
+        assert d["total_required_grams"] == 373.8
         f1, f2, f3 = d["filaments"]
         assert f1["status"] == "swap_needed"
         assert f1["suggested_replacement"]["spool_id"] == s3["id"]
         assert f2["status"] == "ok"
         assert f3["status"] == "shortage"
-        assert f3["shortage_grams"] == 200.0
+        assert f3["shortage_grams"] == 204.0
 
         # Also test G-code header fallback (.3mf without slice_info.config, e.g. PrusaSlicer/OrcaSlicer)
         gcode_3mf = _make_synthetic_3mf_bytes(
@@ -710,7 +712,8 @@ def test_preflight_3mf_check_shortage_and_replacement_suggestion(isolated_env):
         )
         r_gc = client.post("/api/preflight/check-3mf", files={"file": ("orca.3mf", gcode_3mf, "application/octet-stream")})
         assert r_gc.status_code == 200
-        assert r_gc.json()["total_required_grams"] == 40.5
+        assert r_gc.json()["raw_total_required_grams"] == 40.5
+        assert r_gc.json()["total_required_grams"] == 42.81
 
 
 def test_spoolman_importer_live_url_json_csv_and_dedup(isolated_env):

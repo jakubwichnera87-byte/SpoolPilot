@@ -570,7 +570,8 @@ def test_3mf_nan_infinity_no_500(isolated_client, tmp_path: Path):
     )
     assert r_mixed.status_code == 200
     body = r_mixed.json()
-    assert math.isfinite(body["total_required_grams"]) and body["total_required_grams"] == 25.0
+    assert math.isfinite(body["raw_total_required_grams"]) and body["raw_total_required_grams"] == 25.0
+    assert math.isfinite(body["total_required_grams"]) and body["total_required_grams"] == 27.0
     assert math.isfinite(body["estimated_purge_grams"]) and body["estimated_purge_grams"] == 0.0
     assert math.isfinite(body["estimated_waste_pct"]) and body["estimated_waste_pct"] == 0.0
     assert len(body["filaments"]) == 1

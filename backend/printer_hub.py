@@ -70,7 +70,13 @@ from .drivers import (
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
 from .smart_plug import smart_plug_manager
-from .gcode_analysis import analyze_gcode_in_3mf, compute_segmented_used_g, settings_summary, slot_grams_from_analysis
+from .gcode_analysis import (
+    analyze_gcode_in_3mf,
+    apply_filament_loss_factor,
+    compute_segmented_used_g,
+    settings_summary,
+    slot_grams_from_analysis,
+)
 from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
 logger = logging.getLogger(__name__)
@@ -4116,11 +4122,15 @@ class PrinterHub:
             energy_rate = get_average_energy_rate(settings, eff_dur)
             e_pln = round(e_kwh * energy_rate, 2)
 
+            per_print_overhead_g = max(0.0, _safe_float_pref(settings, "per_print_overhead_g", 1.5))
+            waste_mult_pct = max(0.0, _safe_float_pref(settings, "waste_multiplier_pct", 2.0))
+
             if sess.parsed_3mf and sess.parsed_3mf.slots:
                 parsed = sess.parsed_3mf
                 ga = sess.gcode
                 stop_layer: int | None = None if outcome == "completed" else int(sess.max_layer or 0)
-                if outcome != "completed" and sess.max_layer == 0 and sess.max_progress <= 2:
+                started_extruding = (outcome == "completed") or (sess.max_layer >= 1) or (sess.max_progress > 2)
+                if not started_extruding:
                     slot_grams = {s.slot_id: 0.0 for s in parsed.slots}
                 elif ga is not None:
                     # One rule for everything: slicer weight x share of that filament's G-code actually run
@@ -4140,6 +4150,22 @@ class PrinterHub:
                         sess.max_layer,
                         float(sess.max_progress),
                     )
+                # Apply configurable waste multiplier + per-print overhead ONCE to raw slicer grams
+                if started_extruding and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
+                    overhead_added = False
+                    for s_obj in parsed.slots:
+                        raw_sg = float(slot_grams.get(s_obj.slot_id, 0.0) or 0.0)
+                        if raw_sg > 0.0:
+                            slot_grams[s_obj.slot_id] = apply_filament_loss_factor(
+                                raw_sg,
+                                waste_multiplier_pct=waste_mult_pct,
+                                per_print_overhead_g=per_print_overhead_g,
+                                add_overhead=not overhead_added,
+                            )
+                            overhead_added = True
+                    if not overhead_added and per_print_overhead_g > 0.0 and parsed.slots:
+                        # Cancelled early after extrusion started (e.g. prime line / layer 1): charge overhead once
+                        slot_grams[parsed.slots[0].slot_id] = round(per_print_overhead_g, 2)
 
                 breakdown: list[dict[str, Any]] = []
                 primary_type = None
@@ -4397,11 +4423,12 @@ class PrinterHub:
                                 """
                                 UPDATE spools
                                 SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
                                     last_used_at = ?,
                                     updated_at = datetime('now')
                                 WHERE id = ?
                                 """,
-                                (g_used, now_iso, sp_id),
+                                (g_used, g_used, now_iso, sp_id),
                             )
                             await conn.execute(
                                 """
@@ -4438,20 +4465,30 @@ class PrinterHub:
                 )
 
                 spool = None
+                resolved_ams = EXTERNAL_AMS_ID
+                resolved_slot = EXTERNAL_SLOT_ID
+                if printer_id and sess.active_trays_seen:
+                    tr_ams, tr_slot = sess.active_trays_seen[-1]
+                    tr_sp = await resolve_spool_for_slot(conn, printer_id, tr_ams, tr_slot)
+                    if tr_sp is not None:
+                        spool = tr_sp
+                        resolved_ams, resolved_slot = tr_ams, tr_slot
+
                 same_pr_for_mount = self.state.get("printer_id") == printer_id
-                msid = (
-                    sess.mounted_spool_id
-                    or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
-                    or (self.state.get("mounted_spool_id") if same_pr_for_mount else None)
-                )
-                if printer_id and not msid:
-                    cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
-                    r_ms = await cur_ms.fetchone()
-                    if r_ms and r_ms["mounted_spool_id"] is not None:
-                        msid = int(r_ms["mounted_spool_id"])
-                if msid:
-                    cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
-                    spool = await cur_sp_m.fetchone()
+                if spool is None:
+                    msid = (
+                        sess.mounted_spool_id
+                        or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
+                        or (self.state.get("mounted_spool_id") if same_pr_for_mount else None)
+                    )
+                    if printer_id and not msid:
+                        cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
+                        r_ms = await cur_ms.fetchone()
+                        if r_ms and r_ms["mounted_spool_id"] is not None:
+                            msid = int(r_ms["mounted_spool_id"])
+                    if msid:
+                        cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
+                        spool = await cur_sp_m.fetchone()
                 if spool is None and printer_id:
                     spool = await resolve_spool_for_slot(conn, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
 
@@ -4459,6 +4496,13 @@ class PrinterHub:
                 col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
                 diam_mm = float(spool["diameter_mm"] or 1.75) if (spool is not None and "diameter_mm" in spool.keys() and spool["diameter_mm"]) else 1.75
                 g_used = mm_to_grams(used_mm, mat_type, diameter_mm=diam_mm) if used_mm > 0.0 else round(fallback_g, 2)
+                if g_used <= 0.0 and ((sess.max_layer >= 1) or (sess.max_progress > 2) or (sess.max_used_so_far_g > 0.0)):
+                    # Cancelled/aborted print without FTPS .3mf or hardware mm telemetry: deduct tracked used_so_far (or overhead on early cancel)
+                    tracked_g = max(0.0, float(sess.max_used_so_far_g or 0.0))
+                    if tracked_g > 0.0:
+                        g_used = round(tracked_g, 2)
+                    elif per_print_overhead_g > 0.0:
+                        g_used = round(per_print_overhead_g, 2)
 
                 if g_used > 0.0:
                     cost_kg = (
@@ -4468,11 +4512,16 @@ class PrinterHub:
                     )
                     total_g = g_used
                     total_cost = round((g_used / 1000.0) * cost_kg, 2)
+                    slot_lbl_single = (
+                        format_slot_label(resolved_ams, resolved_slot, sess.ams_type or self.state.get("ams_type", "ams_lite"))
+                        if resolved_ams != EXTERNAL_AMS_ID
+                        else ("Zamontowana szpula" if is_pl else "Mounted Spool")
+                    )
                     breakdown_single = [
                         {
-                            "ams_id": EXTERNAL_AMS_ID,
-                            "slot_id": EXTERNAL_SLOT_ID,
-                            "slot_label": "Zamontowana szpula" if is_pl else "Mounted Spool",
+                            "ams_id": resolved_ams,
+                            "slot_id": resolved_slot,
+                            "slot_label": slot_lbl_single,
                             "grams": g_used,
                             "length_mm": round(used_mm, 1),
                             "filament_type": mat_type,
@@ -4536,11 +4585,12 @@ class PrinterHub:
                             """
                             UPDATE spools
                             SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
                                 last_used_at = ?,
                                 updated_at = datetime('now')
                             WHERE id = ?
                             """,
-                            (g_used, now_iso, sp_id),
+                            (g_used, g_used, now_iso, sp_id),
                         )
                         await conn.execute(
                             """

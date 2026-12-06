@@ -257,6 +257,110 @@ def compute_segmented_used_g(
     return (min(used, cap) if cap > 0.0 else 0.0), "segmented"
 
 
+def apply_filament_loss_factor(
+    raw_g: float,
+    waste_multiplier_pct: float = 0.0,
+    per_print_overhead_g: float = 0.0,
+    *,
+    add_overhead: bool = True,
+) -> float:
+    """Apply configurable waste percentage multiplier and per-print overhead (prime line, nozzle wipe, initial purge).
+
+    Formula: `effective_g = raw_g * (1 + waste_multiplier_pct / 100) + per_print_overhead_g`.
+    Overhead is only added when `add_overhead` is True (and skipped for 0 g no-op deductions unless explicitly requested).
+    """
+    base = max(0.0, float(raw_g or 0.0))
+    mult = max(0.0, min(25.0, float(waste_multiplier_pct or 0.0)))
+    over = max(0.0, min(50.0, float(per_print_overhead_g or 0.0))) if add_overhead else 0.0
+    if base <= 0.0 and over <= 0.0:
+        return 0.0
+    return round(base * (1.0 + mult / 100.0) + over, 2)
+
+
+def compute_drift_margin_g(grams_used_since_last_weigh: float) -> float:
+    """Dynamic uncertainty margin growing with unweighed consumption: clamp(grams_since_weigh * 0.025, 5, 30)."""
+    since = max(0.0, float(grams_used_since_last_weigh or 0.0))
+    return round(max(5.0, min(30.0, since * 0.025)), 1)
+
+
+def classify_runout_risk(after_print_raw_g: float, drift_margin_g: float) -> dict[str, Any]:
+    """3-state runout risk classification for active prints and Pre-Flight checks.
+
+    - `safe` (Green): `after_print_raw_g >= drift_margin_g`
+    - `risk` (Yellow/Amber): `0 <= after_print_raw_g < drift_margin_g`
+    - `shortage` (Red): `after_print_raw_g < 0`
+    """
+    after_v = float(after_print_raw_g or 0.0)
+    margin = max(5.0, float(drift_margin_g or 5.0))
+    if after_v < 0.0:
+        level = "shortage"
+    elif after_v < margin:
+        level = "risk"
+    else:
+        level = "safe"
+    return {
+        "level": level,
+        "after_print_raw_g": round(after_v, 1),
+        "drift_margin_g": round(margin, 1),
+        "shortfall_g": round(max(0.0, -after_v), 1),
+        "buffer_g": round(max(0.0, after_v), 1),
+    }
+
+
+def compute_self_calibrated_waste_pct(
+    current_waste_pct: float,
+    expected_remaining_g: float,
+    measured_remaining_g: float,
+    grams_used_since_last_weigh: float,
+    *,
+    min_sample_g: float = 150.0,
+    max_outlier_pct: float = 15.0,
+    ema_alpha: float = 0.30,
+    min_pct: float = 0.0,
+    max_pct: float = 6.0,
+) -> dict[str, Any]:
+    """Self-calibrate global `waste_multiplier_pct` on spool weigh-in using outlier-protected EMA smoothing.
+
+    Positive `drift_g = expected_remaining_g - measured_remaining_g` means the physical spool lost MORE
+    filament than tracked (we under-counted), nudging `waste_multiplier_pct` upward within `[min_pct, max_pct]`.
+    """
+    cur_pct = max(min_pct, min(max_pct, float(current_waste_pct or 0.0)))
+    sample_g = max(0.0, float(grams_used_since_last_weigh or 0.0))
+    drift_g = float(expected_remaining_g) - float(measured_remaining_g)
+    if sample_g < min_sample_g:
+        return {
+            "updated": False,
+            "reason": "sample_too_small",
+            "old_waste_pct": round(cur_pct, 2),
+            "new_waste_pct": round(cur_pct, 2),
+            "drift_g": round(drift_g, 1),
+            "observed_extra_pct": 0.0,
+            "sample_grams": round(sample_g, 1),
+        }
+    observed_extra_pct = (drift_g / sample_g) * 100.0
+    if abs(observed_extra_pct) > max_outlier_pct:
+        return {
+            "updated": False,
+            "reason": "outlier",
+            "old_waste_pct": round(cur_pct, 2),
+            "new_waste_pct": round(cur_pct, 2),
+            "drift_g": round(drift_g, 1),
+            "observed_extra_pct": round(observed_extra_pct, 2),
+            "sample_grams": round(sample_g, 1),
+        }
+    implied_target = max(min_pct, min(max_pct, cur_pct + observed_extra_pct))
+    new_pct = round(max(min_pct, min(max_pct, (1.0 - ema_alpha) * cur_pct + ema_alpha * implied_target)), 2)
+    return {
+        "updated": True,
+        "reason": "calibrated",
+        "old_waste_pct": round(cur_pct, 2),
+        "new_waste_pct": new_pct,
+        "drift_g": round(drift_g, 1),
+        "observed_extra_pct": round(observed_extra_pct, 2),
+        "sample_grams": round(sample_g, 1),
+    }
+
+
 def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:
     chunks: list[bytes] = []
     total = 0
