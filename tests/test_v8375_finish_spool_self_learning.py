@@ -14,6 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _setup_isolated_db(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(tmp_path))
     db_path = tmp_path / "spoolpilot_v8375.db"
     monkeypatch.setattr(db_mod, "DATA_DIR", tmp_path)
     monkeypatch.setattr(db_mod, "DB_PATH", db_path)
