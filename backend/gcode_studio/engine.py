@@ -575,6 +575,141 @@ PRESETS: List[Preset] = [
         details="Zwiększa temperaturę druku dyszy o +10°C (bezpiecznie max 260°C) w profilu lub G-code.",
         badge="AMS Safe",
     ),
+    Preset(
+        id="zhop_off",
+        name="Z-Hop OFF (0 mm — Płaskie PLA / Max ostrość)",
+        category="Jakość & Cisza",
+        icon="⬇️",
+        short_desc="Wyłącza podskok Z (z_hop=0) — krótszy czas druku i zero nitek z pauz Z na prostych modelach PLA.",
+        details=(
+            "CO ROBI:\n"
+            "• Ustawia wysokość podskoku Z na 0 mm (z_hop=0 + nadpisanie filament_z_hop=0), eliminując podnoszenie głowicy przy retrakcji.\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Płaskie, stabilne modele z PLA (pudełka, tabliczki, uchwyty, podstawki) bez cienkich wież i stromych nawisów.\n"
+            "• Gdy chcesz minimalny czas przejazdów i brak drobnych nitek powstających podczas pionowego podnoszenia dyszy.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Na wysokich, wąskich detalach, podporach drzewiastych lub wypełnieniu Grid dysza może zahaczyć o wydruk — wtedy użyj Z-Hop 0.6–0.8 mm."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        watch_out="Najlepszy do płaskich, prostych modeli PLA — unikaj przy wysokich wieżach i podporach drzewiastych.",
+    ),
+    Preset(
+        id="zhop_spiral_04",
+        name="Z-Hop Spiral 0.4 mm (Anty-nitka: PETG / PLA / Figurki)",
+        category="Jakość & Cisza",
+        icon="🌀",
+        short_desc="Spiralny podskok 0.4 mm (Spiral Lift, powyżej 0.2 mm) — skutecznie zrywa nitki w PETG i przy częstych przejazdach.",
+        details=(
+            "CO ROBI:\n"
+            "• Ustawia z_hop=0.4 mm, tryb Spiral Lift oraz retract_lift_above=0.2 mm (omija 1. warstwę dla czystego spodu).\n"
+            "• Ruch spiralny przy retrakcji fizycznie 'ukręca' i zrywa ciągnącą się nitkę zanim głowica odjedzie.\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Uniwersalny wybór pod PETG, PLA z wieloma detalami / wyspami oraz figurki, gdzie zależy Ci na czystości bez pajęczyn.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Nieznacznie wydłuża wydruk (zwykle +2–5%) względem braku Z-Hop."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        watch_out="Najlepszy uniwersalny Z-Hop anty-nitkowy pod PETG i PLA; pomija 1. warstwę (powyżej 0.2 mm).",
+    ),
+    Preset(
+        id="zhop_slope_04",
+        name="Z-Hop Slope 0.4 mm (Szybki & Gładki: PLA Silk / Estetyka)",
+        category="Jakość & Cisza",
+        icon="📐",
+        short_desc="Skośny podskok 0.4 mm (Slope Lift, powyżej 0.2 mm) — płynne przejścia bez kropek na szwie, idealny pod PLA Silk.",
+        details=(
+            "CO ROBI:\n"
+            "• Ustawia z_hop=0.4 mm, tryb Slope Lift (skośny najazd pod kątem) oraz retract_lift_above=0.2 mm.\n"
+            "• Głowica unosi się płynnie w ruchu zamiast zatrzymywać pionowo nad ścianką — brak bąbelków i zgrubień przy szwie.\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Modele dekoracyjne, wazy, obudowy oraz błyszczące PLA Silk / Glossy, gdzie liczy się gładka ścianka zewnętrzna.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Przy bardzo wąskich, wysokich kolumnach lub podporach drzewiastych bezpieczniejszy jest pionowy Normal Lift (0.8 mm)."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        watch_out="Płynne, szybkie podnoszenie skośne pod PLA Silk i gładkie szwy; na bardzo cienkie wieże wybierz Normal 0.8 mm.",
+    ),
+    Preset(
+        id="zhop_overhang_06",
+        name="Z-Hop Nawisy & Wypełnienie 0.6 mm (Anty-szorowanie)",
+        category="Jakość & Cisza",
+        icon="🌊",
+        short_desc="Spiral Lift 0.6 mm + omijanie ścian (reduce_crossing_wall) — likwiduje tarcie dyszy o wypełnienie i podwijające się nawisy.",
+        details=(
+            "CO ROBI:\n"
+            "• Podnosi prześwit Z-Hop do 0.6 mm w trybie Spiral Lift (powyżej 0.2 mm) oraz włącza omijanie ścian zewnętrznych (reduce_crossing_wall=1).\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Gdy słyszysz charakterystyczne 'tyrkanie / szorowanie' dyszy po wypełnieniu (Grid/Cubic) lub podwiniętych krawędziach nawisów.\n"
+            "• Świetny kompromis między ochroną przed zahaczeniem a niskim nitkowaniem (szczególnie w PETG i dużych modelach PLA).\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Na bardzo wysokich, chwiejnych wieżach (np. cienkie podpory drzewiaste >10 cm) wybierz Z-Hop Wysoki 0.8 mm (Normal Lift)."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        watch_out="Eliminuje szorowanie dyszy po wypełnieniu i podwiniętych nawisach (+ włącza omijanie ścian).",
+    ),
+    Preset(
+        id="zhop_safe_08",
+        name="Z-Hop Wysoki 0.8 mm (Wysokie / Cienkie modele & Podpory)",
+        category="Jakość & Cisza",
+        icon="🏗️",
+        short_desc="Pionowy Normal Lift 0.8 mm + omijanie ścian — chroni cienkie wieże i podpory drzewiaste przed przewróceniem przez dyszę.",
+        details=(
+            "CO ROBI:\n"
+            "• Ustawia wysoki pionowy skok z_hop=0.8 mm (Normal Lift, powyżej 0.2 mm) + omijanie ścian zewnętrznych (reduce_crossing_wall=1).\n"
+            "• Pionowe uniesienie natychmiast odrywa dyszę nad krawędzią, dając maksymalny bezpieczny prześwit nad modelem i podporami.\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Wysokie, wąskie modele o małej podstawie, figurki z cienkimi elementami (miecze, antenki), wydruki wieloobiektowe i wysokie podpory drzewiaste.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Przy wilgotnym filamencie wyższy Z-Hop może lekko zwiększyć nitkowanie (upewnij się, że filament jest suchy)."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        watch_out="Maksymalna ochrona przed strąceniem wysokich modeli i podpór; przy wilgotnym PETG mogą pojawić się lekkie nitki.",
+    ),
+    Preset(
+        id="zhop_miniatures_02",
+        name="Z-Hop Miniatury / Dysza 0.2 mm (0.2 mm Spiral)",
+        category="Jakość & Cisza",
+        icon="🔬",
+        short_desc="Delikatny Spiral Lift 0.2 mm (powyżej 0.16 mm) — precyzyjny Z-Hop pod dyszę 0.2 mm, miniatury i drobne napisy.",
+        details=(
+            "CO ROBI:\n"
+            "• Ustawia precyzyjny, niski skok z_hop=0.2 mm w trybie Spiral Lift (powyżej 0.16 mm).\n"
+            "• Przy cienkich warstwach (0.06–0.12 mm) 0.2 mm daje pełne 2–3 warstwy prześwitu bez zaciągania nitek na mikro-detalach.\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Figurki RPG/miniaturki, biżuteria, drobne napisy, breloki i wszystkie wydruki na dyszy 0.2 mm lub warstwach ≤0.12 mm.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Do grubych warstw (0.24–0.30 mm) na dyszy 0.4–0.8 mm 0.2 mm może być za niskie — tam użyj 0.4–0.6 mm."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        watch_out="Dedykowany do dyszy 0.2 mm i cienkich warstw ≤0.12 mm (dla grubych warstw ≥0.24 mm wybierz 0.4–0.6 mm).",
+    ),
+    Preset(
+        id="zhop_custom",
+        name="Z-Hop Własna wysokość (mm)",
+        category="Jakość & Cisza",
+        icon="🎯",
+        short_desc="Wpisz własną dokładną wysokość Z-Hop (0.0 – 2.0 mm) w panelu bocznym.",
+        details=(
+            "CO ROBI:\n"
+            "• Ustawia z_hop dokładnie na wpisaną wartość w milimetrach (bezpieczny zakres 0.0 – 2.0 mm, domyślnie 0.6 mm).\n"
+            "• Dla wartości > 0 mm automatycznie włącza tryb Spiral Lift oraz pomijanie 1. warstwy (retract_lift_above=0.2 mm).\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Gdy potrzebujesz konkretnej niestandardowej wysokości (np. 0.5 mm, 0.7 mm, 1.0 mm lub 1.2 mm pod gruby PETG / dyszę 0.6–0.8 mm).\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Wpisz wartość w mm w polu parametru po zaznaczeniu presetu (np. 0.6)."
+        ),
+        badge="AMS Safe",
+        supports_gcode=False,
+        requires_param="zhop_mm",
+        default_param="0.6",
+        watch_out="Zakres bezpieczny 0.0–2.0 mm; wpisz dokładną wartość w polu parametru po zaznaczeniu presetu.",
+    ),
 
     # --- KONIEC & AUTOMATYZACJA ---
     Preset(
@@ -4092,6 +4227,17 @@ def apply_presets_to_3mf(
                 temp_delta += 10
                 log.append("[Temp Boost] Podbicie temperatury dyszy o +10°C")
 
+            elif pid in ZHOP_PRESET_IDS:
+                zm_ov, zf_ov, zp_ov, z_log = _resolve_zhop_preset(pid, params)
+                # Expand single-extruder lists to match multi-extruder .3mf configs (e.g. H2D dual nozzle)
+                raw_zh = cfg.get("z_hop")
+                n_ext = max(1, len(raw_zh) if isinstance(raw_zh, list) else 1)
+                for mk, mv in zm_ov.items():
+                    machine_ov[mk] = (mv * n_ext) if (isinstance(mv, list) and len(mv) == 1 and n_ext > 1) else mv
+                filament_ov.update(zf_ov)
+                process_ov.update(zp_ov)
+                log.append(z_log)
+
             elif pid == "keep_bed_warm":
                 if has_auto_eject or has_cool_preset or has_cool_park_center:
                     log.append("[Ciepły stół] Pominięto — konflikt z aktywnym chłodzeniem lub Auto-Eject (bezpieczeństwo termiczne)")
@@ -4957,6 +5103,97 @@ def _load_system_a1m_templates() -> Tuple[str, str, str, str]:
     return start_g, end_g, tl_g, ""
 
 
+ZHOP_PRESET_IDS = frozenset({
+    "zhop_off",
+    "zhop_spiral_04",
+    "zhop_slope_04",
+    "zhop_overhang_06",
+    "zhop_safe_08",
+    "zhop_miniatures_02",
+    "zhop_custom",
+})
+
+VALID_ZHOP_TYPES = ("Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift")
+
+
+def _format_zhop_mm(val: float) -> str:
+    """Formats a Z-hop height in mm cleanly for Bambu Studio JSON (e.g. 0 -> '0', 0.40 -> '0.4', 0.16 -> '0.16')."""
+    clamped = max(0.0, min(2.0, round(float(val), 2)))
+    if clamped == 0.0:
+        return "0"
+    return f"{clamped:g}"
+
+
+def _resolve_zhop_preset(
+    pid: str,
+    params: Optional[Dict[str, str]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], str]:
+    """Resolves a Z-hop preset ID into (machine_ov, filament_ov, process_ov, log_msg) using exact Bambu Studio keys."""
+    params = params or {}
+    if pid == "zhop_off":
+        return (
+            {"z_hop": ["0"], "retract_lift_above": ["0"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0"]},
+            {},
+            "[Z-Hop OFF] Wyłączono podskok Z (z_hop=0 mm — płaskie PLA / max ostrość)",
+        )
+    if pid == "zhop_spiral_04":
+        return (
+            {"z_hop": ["0.4"], "z_hop_types": ["Spiral Lift"], "retract_lift_above": ["0.2"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0.4"], "filament_z_hop_types": ["Spiral Lift"]},
+            {},
+            "[Z-Hop Spiral 0.4 mm] Spiral Lift 0.4 mm (powyżej 0.2 mm — anty-nitka PETG / PLA)",
+        )
+    if pid == "zhop_slope_04":
+        return (
+            {"z_hop": ["0.4"], "z_hop_types": ["Slope Lift"], "retract_lift_above": ["0.2"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0.4"], "filament_z_hop_types": ["Slope Lift"]},
+            {},
+            "[Z-Hop Slope 0.4 mm] Slope Lift 0.4 mm (powyżej 0.2 mm — gładkie szwy / PLA Silk)",
+        )
+    if pid == "zhop_overhang_06":
+        return (
+            {"z_hop": ["0.6"], "z_hop_types": ["Spiral Lift"], "retract_lift_above": ["0.2"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0.6"], "filament_z_hop_types": ["Spiral Lift"]},
+            {"reduce_crossing_wall": "1"},
+            "[Z-Hop Nawisy 0.6 mm] Spiral Lift 0.6 mm (powyżej 0.2 mm) + omijanie ścian (anty-szorowanie)",
+        )
+    if pid == "zhop_safe_08":
+        return (
+            {"z_hop": ["0.8"], "z_hop_types": ["Normal Lift"], "retract_lift_above": ["0.2"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0.8"], "filament_z_hop_types": ["Normal Lift"]},
+            {"reduce_crossing_wall": "1"},
+            "[Z-Hop Wysoki 0.8 mm] Normal Lift 0.8 mm (powyżej 0.2 mm) + omijanie ścian (wysokie modele & podpory)",
+        )
+    if pid == "zhop_miniatures_02":
+        return (
+            {"z_hop": ["0.2"], "z_hop_types": ["Spiral Lift"], "retract_lift_above": ["0.16"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0.2"], "filament_z_hop_types": ["Spiral Lift"]},
+            {},
+            "[Z-Hop Miniatury 0.2 mm] Spiral Lift 0.2 mm (powyżej 0.16 mm — dysza 0.2 mm / detale)",
+        )
+    # zhop_custom
+    raw = str(params.get("zhop_mm", "0.6")).strip().replace(",", ".")
+    try:
+        mm_val = float(raw)
+    except (ValueError, TypeError):
+        mm_val = 0.6
+    mm_str = _format_zhop_mm(mm_val)
+    if mm_str == "0":
+        return (
+            {"z_hop": ["0"], "retract_lift_above": ["0"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0"]},
+            {},
+            "[Z-Hop Własny] Ustawiono z_hop=0 mm (wyłączony)",
+        )
+    return (
+        {"z_hop": [mm_str], "z_hop_types": ["Spiral Lift"], "retract_lift_above": ["0.2"], "retract_lift_below": ["0"]},
+        {"filament_z_hop": [mm_str], "filament_z_hop_types": ["Spiral Lift"]},
+        {},
+        f"[Z-Hop Własny] Ustawiono z_hop={mm_str} mm (Spiral Lift, powyżej 0.2 mm)",
+    )
+
+
 def save_as_bambu_printer_profile(
     profile_name: str,
     preset_ids: List[str],
@@ -4974,6 +5211,7 @@ def save_as_bambu_printer_profile(
     start_gcode, end_gcode, timelapse_gcode, before_layer = _load_system_a1m_templates()
     orig_start, orig_end, orig_tl = start_gcode, end_gcode, timelapse_gcode
     layer_injections: List[str] = []
+    machine_ov: Dict[str, Any] = {}
     log: List[str] = []
 
     for pid in preset_ids:
@@ -5098,6 +5336,10 @@ def save_as_bambu_printer_profile(
             end_gcode, c2 = _mute_m1006(end_gcode)
             layer_injections.append("{if layer_num == 1}\nM220 S50 ; (Preset) Night Silent 50%\nM204 S4000\n{endif}")
             log.append(f"[Tryb Nocny] M220 S50 + wyciszono {c1 + c2} M1006")
+        elif pid in ZHOP_PRESET_IDS:
+            zm_ov, _, _, z_log = _resolve_zhop_preset(pid, params)
+            machine_ov.update(zm_ov)
+            log.append(z_log)
         elif pid == "plate_3rdparty_peo":
             start_gcode, notes = _apply_disable_plate_detect(start_gcode)
             log.extend([f"[Płyta Zamiennik PEO/PEY] {n}" for n in notes])
@@ -5157,6 +5399,8 @@ def save_as_bambu_printer_profile(
         "printer_settings_id": profile_name,
         "version": _detect_bambu_preset_version(),
     }
+    if machine_ov:
+        profile_data.update(machine_ov)
     if start_gcode != orig_start:
         profile_data["machine_start_gcode"] = start_gcode
     if end_gcode != orig_end:

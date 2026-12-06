@@ -16,12 +16,12 @@ PL_DIACRITIC_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
 
 
 def test_i18n_en_100_percent_catalog_coverage():
-    """Verify every preset (87), nozzle process profile (120), filament (24), and melody (12) has clean EN translations."""
+    """Verify every preset (94), nozzle process profile (120), filament (24), and melody (12) has clean EN translations."""
     from backend.gcode_studio import engine as eng
     from backend.gcode_studio import i18n_en
     from backend.gcode_studio import melodies as mel
 
-    assert len(eng.PRESETS) == 87
+    assert len(eng.PRESETS) == 94
     assert len(eng.PROCESS_PRESET_SPECS) == 120
     assert len(eng.FILAMENT_PRESET_SPECS) == 24
     assert len(mel.MELODY_SPECS) == 12
@@ -86,7 +86,7 @@ def test_offline_bundle_and_frontend_clear_options_static():
     raw_json = offline_txt[idx + len(prefix):].strip().rstrip(";")
     data = json.loads(raw_json)
 
-    assert len(data["presets"]) == 87
+    assert len(data["presets"]) == 94
     assert len(data["process_profiles"]) == 120
     assert len(data["melodies"]) == 12
     assert all(p.get("name_en") and p.get("short_desc_en") for p in data["presets"])

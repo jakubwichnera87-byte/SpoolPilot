@@ -124,6 +124,12 @@ class WizardConfig:
     auto_eject: bool = False
     layer2_speed: str = "100%"          # "100%", "50%", "124%", "166%"
 
+    # Z-Hop (Bambu Studio Printer / Extruder settings)
+    z_hop_height: str = "factory"       # "factory", "0", "0.2", "0.4", "0.6", "0.8", "1.0", "1.2"
+    z_hop_type: str = "factory"         # "factory", "Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift"
+    z_hop_above: str = "0"              # "0", "0.16", "0.2", "0.4", "0.6", "1.0" (retract_lift_above mm)
+    z_hop_below: str = "0"              # "0" = no upper limit, or positive mm (retract_lift_below mm)
+
 
 WIZARD_TEMPLATES: Dict[str, WizardConfig] = {
     "☕ Codzienny Express (AMS)": WizardConfig(
@@ -655,6 +661,10 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         )
         changes.extend(ej_notes)
 
+    # --- Z-HOP / EXTRUDER MACHINE OVERRIDES ---
+    machine_overrides, zhop_changes = _build_wizard_machine_overrides(cfg)
+    changes.extend(zhop_changes)
+
     # --- LIVE SAFETY CHECK ---
     safety_warnings: List[str] = []
     m620 = len(re.findall(r"^\s*M620\s+S", start_g, flags=re.M))
@@ -687,6 +697,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         "machine_end_gcode": end_g,
         "time_lapse_gcode": tl_g,
         "before_layer_change_gcode": before_layer_g,
+        "machine_overrides": machine_overrides,
         "orig_start": orig_start,
         "orig_end": orig_end,
         "orig_tl": orig_tl,
@@ -697,6 +708,60 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         "balance_ok": (m620 == m621) and (m622 == m623) and (tl_622 == tl_623),
         "mesh_ok": "G29.2 S1" in start_g,
     }
+
+
+_VALID_ZHOP_TYPES = ("Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift")
+
+
+def _fmt_mm_opt(raw: Any, lo: float, hi: float) -> Optional[str]:
+    s = str(raw if raw is not None else "").strip().replace(",", ".")
+    if not s or s.lower() == "factory":
+        return None
+    try:
+        v = float(s)
+    except (ValueError, TypeError):
+        return None
+    if not math.isfinite(v):
+        return None
+    v = max(lo, min(hi, round(v, 2)))
+    return "0" if v == 0.0 else f"{v:g}"
+
+
+def _build_wizard_machine_overrides(cfg: WizardConfig) -> Tuple[Dict[str, Any], List[str]]:
+    """Builds Bambu Studio printer JSON Z-hop overrides and human-readable summary lines."""
+    ov: Dict[str, Any] = {}
+    notes: List[str] = []
+
+    zh_str = _fmt_mm_opt(cfg.z_hop_height, 0.0, 2.0)
+    ztype = str(cfg.z_hop_type or "factory").strip()
+    above_str = _fmt_mm_opt(cfg.z_hop_above, 0.0, 50.0) or "0"
+    below_str = _fmt_mm_opt(cfg.z_hop_below, 0.0, 350.0) or "0"
+
+    if zh_str is not None:
+        ov["z_hop"] = [zh_str]
+    if zh_str == "0":
+        notes.append("Z-Hop: OFF (0 mm — szybki przejazd bez podskoków)")
+        return ov, notes
+
+    if ztype in _VALID_ZHOP_TYPES:
+        ov["z_hop_types"] = [ztype]
+    if above_str != "0":
+        ov["retract_lift_above"] = [above_str]
+    if below_str != "0":
+        ov["retract_lift_below"] = [below_str]
+
+    if ov:
+        parts = []
+        if "z_hop" in ov:
+            parts.append(f"{ov['z_hop'][0]} mm")
+        if "z_hop_types" in ov:
+            parts.append(ov["z_hop_types"][0])
+        if "retract_lift_above" in ov:
+            parts.append(f"powyżej {ov['retract_lift_above'][0]} mm")
+        if "retract_lift_below" in ov:
+            parts.append(f"poniżej {ov['retract_lift_below'][0]} mm")
+        notes.append(f"Z-Hop: {', '.join(parts)}")
+    return ov, notes
 
 
 def _encode_wizard_state_comment(cfg: WizardConfig) -> str:
@@ -776,6 +841,8 @@ def save_wizard_profile_to_bambu(
         "printer_settings_id": profile_name,
         "version": preset_version,
     }
+    if built.get("machine_overrides"):
+        profile_data.update(built["machine_overrides"])
     if built["machine_start_gcode"] != built["orig_start"]:
         profile_data["machine_start_gcode"] = built["machine_start_gcode"]
     if built["machine_end_gcode"] != built["orig_end"]:
@@ -1052,6 +1119,31 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         cfg.auto_eject = ("Auto-Eject" in eg)
         if re.search(r"^\s*M190\s+R\d+", eg, flags=re.M):
             notes.append("⚠️ Wykryto stare M190 R (przyczynę błędu limitu stołu) — zapisanie profilu automatycznie usunie ten błąd!")
+
+    # Detect Bambu Studio printer JSON Z-hop overrides (if set on machine profile)
+    def _first_str(val: Any) -> str:
+        if isinstance(val, list) and val:
+            return str(val[0]).strip()
+        return str(val).strip() if val is not None else ""
+
+    zh_raw = _first_str(d.get("z_hop"))
+    if zh_raw:
+        zh_norm = _fmt_mm_opt(zh_raw, 0.0, 2.0)
+        if zh_norm is not None:
+            cfg.z_hop_height = zh_norm
+    zt_raw = _first_str(d.get("z_hop_types"))
+    if zt_raw in _VALID_ZHOP_TYPES:
+        cfg.z_hop_type = zt_raw
+    za_raw = _first_str(d.get("retract_lift_above"))
+    if za_raw:
+        za_norm = _fmt_mm_opt(za_raw, 0.0, 50.0)
+        if za_norm is not None:
+            cfg.z_hop_above = za_norm
+    zb_raw = _first_str(d.get("retract_lift_below"))
+    if zb_raw:
+        zb_norm = _fmt_mm_opt(zb_raw, 0.0, 350.0)
+        if zb_norm is not None:
+            cfg.z_hop_below = zb_norm
 
     notes.append(f"Auto-wykryto bieżące ustawienia z profilu '{name}'")
     return cfg, notes

@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.72] - 2026-12-06
+
+### Added
+- **Z-Hop Settings & Situation Presets in G-code Studio (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/i18n_en.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_offline.js`):**
+  - Added 7 situation-tailored Z-hop presets (`zhop_off`, `zhop_spiral_04`, `zhop_slope_04`, `zhop_overhang_06`, `zhop_safe_08`, `zhop_miniatures_02`, `zhop_custom`) in **G-code Studio → Presets** (both `.3mf` overrides including `filament_z_hop` / `reduce_crossing_wall` and Bambu Studio Printer Profile JSON export).
+  - Added a dedicated **Z-Hop & Nozzle Clearance (Extruder)** section in **G-code Studio → Wizard** with 7 one-click situation pills, full Bambu Studio controls (`z_hop`, `z_hop_types`, `retract_lift_above`, `retract_lift_below`), an inline mode reference guide, and lossless/heuristic profile reload support.
+
 ## [8.3.71] - 2026-12-06
 
 ### Added
