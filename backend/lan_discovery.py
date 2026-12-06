@@ -298,14 +298,20 @@ async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
         ctx.verify_mode = ssl.CERT_NONE
         _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port, ssl=ctx), timeout=0.9)
         cert_cn = ""
+        is_bambu_cert = False
         try:
             ssl_obj = writer.get_extra_info("ssl_object")
             if ssl_obj is not None:
                 der = ssl_obj.getpeercert(binary_form=True)
                 if der:
-                    m = re.search(rb"[A-Z0-9]{15}", der)
+                    der_low = der.lower()
+                    has_bambu_org = (b"bambu" in der_low) or (b"bbl" in der_low)
+                    m = re.search(rb"\b(?:00M|00W|01P|01S|030|039|03W|094)[A-Z0-9]{12}\b", der)
                     if m:
                         cert_cn = m.group(0).decode("ascii", errors="ignore")
+                        is_bambu_cert = True
+                    elif has_bambu_org:
+                        is_bambu_cert = True
         except Exception:
             pass
         writer.close()
@@ -313,6 +319,8 @@ async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
             await writer.wait_closed()
         except Exception:
             pass
+        if not is_bambu_cert:
+            return None
         model, preset_id, bx, by, bz, watts = _bambu_model_from_serial(cert_cn)
         return {
             "id": f"bambu:{ip}:{port}",

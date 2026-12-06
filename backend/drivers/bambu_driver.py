@@ -121,11 +121,18 @@ class BambuPrinterDriver(BasePrinterDriver):
 
         client.on_connect = on_connect
         try:
-            client.connect_async(self.host, self.port or 8883, keepalive=10)
-            client.loop_start()
+            import socket as _sock
             import time
 
-            deadline = time.monotonic() + self.timeout_sec
+            # Pre-check TCP reachability bounded by timeout_sec so connect_async/loop_stop never blocks past deadline
+            t0 = time.monotonic()
+            with _sock.create_connection((self.host, self.port or 8883), timeout=min(self.timeout_sec, 3.0)):
+                pass
+            rem = max(0.5, self.timeout_sec - (time.monotonic() - t0))
+            client.connect_async(self.host, self.port or 8883, keepalive=10)
+            client.loop_start()
+
+            deadline = time.monotonic() + rem
             while not result_box["done"] and time.monotonic() < deadline:
                 time.sleep(0.08)
         except Exception as exc:

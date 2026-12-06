@@ -1653,6 +1653,18 @@ def build_filament_official_comparison(
         ("nozzle_02", "Kompatybilność dyszy 0.2 mm", "0.2 mm Nozzle Support", "Nie (≥0.4 mm)" if no02 else "Tak (0.2–0.8 mm)", "Nie (≥0.4 mm)" if no02 else "Tak (0.2–0.8 mm)", "No (≥0.4 mm)" if no02 else "Yes (0.2–0.8 mm)", "No (≥0.4 mm)" if no02 else "Yes (0.2–0.8 mm)"),
     ]
 
+    import re as _re_cmp
+
+    def _norm_cmp(val: str) -> str:
+        # Normalize numeric tokens like 0.10 -> 0.1 and 1.0 -> 1 so formatting-only diffs are not flagged as changes
+        def _fmt_num(m: Any) -> str:
+            try:
+                f = float(m.group(0))
+                return f"{f:g}"
+            except ValueError:
+                return m.group(0)
+        return _re_cmp.sub(r"\d+\.\d+", _fmt_num, str(val or "").strip())
+
     rows: List[Dict[str, Any]] = []
     changed_count = 0
     for item in raw_rows:
@@ -1660,7 +1672,7 @@ def build_filament_official_comparison(
         st_pl, tu_pl = item[3], item[4]
         st_en = item[5] if len(item) > 5 else st_pl
         tu_en = item[6] if len(item) > 6 else tu_pl
-        changed = st_pl != tu_pl
+        changed = _norm_cmp(st_pl) != _norm_cmp(tu_pl)
         if changed:
             changed_count += 1
         row: Dict[str, Any] = {
@@ -1700,6 +1712,17 @@ def build_filament_official_comparison(
 
 def build_process_official_comparison(preset_id: str, spec: Dict[str, Any]) -> Dict[str, Any]:
     """Builds a structured Official Bambu Studio vs SpoolPilot Tuned comparison for a process profile."""
+    import re as _re_cmp
+
+    def _norm_cmp(val: str) -> str:
+        def _fmt_num(m: Any) -> str:
+            try:
+                f = float(m.group(0))
+                return f"{f:g}"
+            except ValueError:
+                return m.group(0)
+        return _re_cmp.sub(r"\d+\.\d+", _fmt_num, str(val or "").strip())
+
     parent_name = str(spec.get("parent_name") or "")
     stock = dict(OFFICIAL_BAMBU_PROCESS_SPECS.get(parent_name, {}))
     ov_raw = spec.get("process_ov") or {}
@@ -1734,7 +1757,7 @@ def build_process_official_comparison(preset_id: str, spec: Dict[str, Any]) -> D
         ("accels", "Przysp. domyślne / zewn.", "Accel default / outer wall", _accels(stock), _accels(tuned)),
         ("overlap", "Zakładka infill–ściana", "Infill–Wall Overlap", stock.get("infill_wall_overlap", "—"), tuned.get("infill_wall_overlap", "—")),
     ]
-    if tuned.get("elefant_foot_compensation") != stock.get("elefant_foot_compensation"):
+    if _norm_cmp(tuned.get("elefant_foot_compensation", "0")) != _norm_cmp(stock.get("elefant_foot_compensation", "0")):
         raw_rows.append(("elephant", "Kompensacja stopy słonia", "Elephant Foot Comp.", f"{stock.get('elefant_foot_compensation', '0')} mm", f"{tuned.get('elefant_foot_compensation', '0')} mm"))
     if tuned.get("ironing_type", "no ironing") != stock.get("ironing_type", "no ironing"):
         raw_rows.append(("ironing", "Prasowanie góry (Ironing)", "Top Ironing", stock.get("ironing_type", "no ironing"), tuned.get("ironing_type", "no ironing")))
@@ -1746,7 +1769,7 @@ def build_process_official_comparison(preset_id: str, spec: Dict[str, Any]) -> D
     rows: List[Dict[str, Any]] = []
     changed_count = 0
     for key, l_pl, l_en, st_v, tu_v in raw_rows:
-        changed = st_v != tu_v
+        changed = _norm_cmp(st_v) != _norm_cmp(tu_v)
         if changed:
             changed_count += 1
         rows.append({

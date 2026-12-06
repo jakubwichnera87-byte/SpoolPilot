@@ -633,7 +633,12 @@
         if (r?.body) {
           try {
             const parsedErr = JSON.parse(r.body);
-            errDetail = parsedErr.detail || parsedErr.error || errDetail;
+            const rawDetail = parsedErr.detail || parsedErr.error;
+            if (Array.isArray(rawDetail)) {
+              errDetail = rawDetail.map((x) => (x && x.msg ? x.msg : JSON.stringify(x))).join("; ");
+            } else if (rawDetail) {
+              errDetail = rawDetail;
+            }
           } catch (_) {}
         }
         throw new Error(typeof errDetail === "string" ? errDetail : JSON.stringify(errDetail));
@@ -1876,7 +1881,10 @@
     const d = getEffectiveMgrData();
     const profs = d.profiles || { machine: [], filament: [], process: [] };
     const lib3mf = (ms.catalog.library_files || [])
-      .filter((f) => String(f.file_ext || "").toLowerCase().includes("3mf"))
+      .filter((f) => {
+        const ext = String(f.file_ext || "").toLowerCase();
+        return ext.includes("3mf") || ext.includes("gcode");
+      })
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
       .join("");
 
@@ -1925,26 +1933,26 @@
       </div>
 
       <div class="card">
-        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf)", "Temperature Tower Generator"))}</strong>
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf / .gcode)", "Temperature Tower Generator"))}</strong>
         <div class="grid2" style="gap:6px;margin-bottom:6px">
           <div>
             <label class="mob-gs-field-lbl">${esc(tr("Start °C (dół)", "Start °C (bottom)"))}</label>
-            <input type="number" id="mob-tt-start" class="inp" value="${esc(ms.ttStart)}" oninput="ms.ttStart=this.value" placeholder="230" />
+            <input type="number" id="mob-tt-start" class="inp" value="${esc(ms.ttStart)}" oninput="mobGsSetTt('ttStart', this.value)" placeholder="230" />
           </div>
           <div>
             <label class="mob-gs-field-lbl">${esc(tr("Koniec °C (góra)", "End °C (top)"))}</label>
-            <input type="number" id="mob-tt-end" class="inp" value="${esc(ms.ttEnd)}" oninput="ms.ttEnd=this.value" placeholder="195" />
+            <input type="number" id="mob-tt-end" class="inp" value="${esc(ms.ttEnd)}" oninput="mobGsSetTt('ttEnd', this.value)" placeholder="195" />
           </div>
           <div>
             <label class="mob-gs-field-lbl">${esc(tr("Krok °C", "Step °C"))}</label>
-            <input type="number" id="mob-tt-step" class="inp" value="${esc(ms.ttStep)}" oninput="ms.ttStep=this.value" placeholder="5" />
+            <input type="number" id="mob-tt-step" class="inp" value="${esc(ms.ttStep)}" oninput="mobGsSetTt('ttStep', this.value)" placeholder="5" />
           </div>
           <div>
             <label class="mob-gs-field-lbl">${esc(tr("Wysokość sekcji (mm)", "Section Height (mm)"))}</label>
-            <input type="number" step="0.5" id="mob-tt-height" class="inp" value="${esc(ms.ttHeight)}" oninput="ms.ttHeight=this.value" placeholder="5.0" />
+            <input type="number" step="0.5" id="mob-tt-height" class="inp" value="${esc(ms.ttHeight)}" oninput="mobGsSetTt('ttHeight', this.value)" placeholder="5.0" />
           </div>
         </div>
-        <select id="mob-tt-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf z biblioteki PC", "Pick .3mf from PC Library"))} —</option>${lib3mf}</select>
+        <select id="mob-tt-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-tt-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsTempTower()">🌡️ ${esc(ms.online ? tr("Wygeneruj wieżę", "Generate Tower") : tr("Wygeneruj wieżę (wymaga PC)", "Generate Tower (requires PC)"))}</button>
         ${ms.tempTowerRes && ms.online ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-c btn-sm" style="max-width:100%;overflow:hidden;text-overflow:ellipsis" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, false)">⬇️ ${esc(ms.tempTowerRes.output_filename)}</button><button type="button" class="btn btn-sm" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button></div>` : ""}
@@ -1952,6 +1960,11 @@
     `;
   }
 
+  window.mobGsSetTt = function (field, val) {
+    if (field === "ttStart" || field === "ttEnd" || field === "ttStep" || field === "ttHeight") {
+      ms[field] = String(val ?? "");
+    }
+  };
   window.mobGsReloadProfs = function () {
     if (!ms.online) return initMobGcodeStudio(true);
     return mobGsLoadProfiles();

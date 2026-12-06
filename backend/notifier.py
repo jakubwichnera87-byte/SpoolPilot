@@ -117,14 +117,22 @@ def get_material_drying_preset(material: str | None, settings: dict[str, Any] | 
     s = settings or {}
     tier = preset.get("tier") or ("high" if preset.get("hygroscopic") else "low")
     raw_petg_tpu = s.get("dry_days_petg_tpu")
-    if matched_prefix == "TPU" and raw_petg_tpu not in (None, ""):
-        preset["default_days"] = _safe_pos_days(raw_petg_tpu, _safe_pos_days(s.get("dry_days_pa_tpu"), 3))
-    elif matched_prefix in ("PETG", "PET-G") and raw_petg_tpu not in (None, ""):
-        preset["default_days"] = _safe_pos_days(raw_petg_tpu, _safe_pos_days(s.get("dry_days_petg_abs"), 7))
-    elif tier == "high":
-        preset["default_days"] = _safe_pos_days(s.get("dry_days_pa_tpu"), 3)
+    if tier == "high":
+        raw_high = s.get("dry_days_pa_tpu")
+        if raw_high not in (None, ""):
+            preset["default_days"] = _safe_pos_days(raw_high, 3)
+        elif matched_prefix == "TPU" and raw_petg_tpu not in (None, ""):
+            preset["default_days"] = _safe_pos_days(raw_petg_tpu, 3)
+        else:
+            preset["default_days"] = 3
     elif tier == "medium":
-        preset["default_days"] = _safe_pos_days(s.get("dry_days_petg_abs"), 7)
+        raw_med = s.get("dry_days_petg_abs")
+        if raw_med not in (None, ""):
+            preset["default_days"] = _safe_pos_days(raw_med, 7)
+        elif matched_prefix in ("PETG", "PET-G") and raw_petg_tpu not in (None, ""):
+            preset["default_days"] = _safe_pos_days(raw_petg_tpu, 7)
+        else:
+            preset["default_days"] = 7
     else:
         preset["default_days"] = _safe_pos_days(s.get("dry_days_pla"), 30)
     return preset

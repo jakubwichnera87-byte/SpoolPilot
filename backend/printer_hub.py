@@ -737,7 +737,6 @@ class PrinterHub:
                     "skipped_objects_count": 0,
                     "skipped_object_names": [],
                     "firmware_version": "",
-                    "wifi_signal": "",
                 }
             )
 
@@ -1149,7 +1148,7 @@ class PrinterHub:
     async def stop(self) -> None:
         await self._flush_runtime_seconds()
         self._stop_event.set()
-        self._disconnect_mqtt()
+        await self._disconnect_mqtt_async()
         if self._task:
             self._task.cancel()
             try:
@@ -1170,6 +1169,12 @@ class PrinterHub:
     def _close_mqtt_client(client: mqtt.Client | None) -> None:
         if client is None:
             return
+        if getattr(client, "_spoolpilot_closed", False):
+            return
+        try:
+            setattr(client, "_spoolpilot_closed", True)
+        except Exception:
+            pass
         try:
             client.disconnect()
         except Exception:
@@ -1566,6 +1571,9 @@ class PrinterHub:
                 await self._disconnect_mqtt_async(client)
                 return "reconnecting" if self._reconnect_event.is_set() else "disconnected"
             client.loop_start()
+        except asyncio.CancelledError:
+            await self._disconnect_mqtt_async(client)
+            raise
         except Exception as exc:
             logger.debug("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
             self.state["lan_error"] = str(exc) if mode == "lan" else self.state.get("lan_error")
@@ -1645,6 +1653,7 @@ class PrinterHub:
 
         watchdog_task = asyncio.create_task(_staleness_watchdog())
         duration_handover = False
+        wait_tasks: list[asyncio.Task[Any]] = []
         try:
             dur_task = asyncio.create_task(asyncio.sleep(max_duration_sec)) if max_duration_sec else None
             wait_tasks = [
@@ -1658,11 +1667,14 @@ class PrinterHub:
             if dur_task is not None and dur_task in done_tasks and not disconnected_ev.is_set() and not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 duration_handover = True
                 exit_reason["reason"] = "lan_reprobe_handover"
-            for p in pending:
-                p.cancel()
             if self._reconnect_event.is_set():
                 exit_reason["reason"] = "reconnecting"
         finally:
+            for wt in wait_tasks:
+                if not wt.done():
+                    wt.cancel()
+            if wait_tasks:
+                await asyncio.gather(*wait_tasks, return_exceptions=True)
             watchdog_task.cancel()
             try:
                 await watchdog_task
@@ -1866,8 +1878,6 @@ class PrinterHub:
             sec_int = int(explicit_seconds)
         else:
             sec_int = int(self._unflushed_runtime_sec)
-            if sec_int > 0:
-                self._unflushed_runtime_sec -= sec_int
         if sec_int <= 0 or not pid:
             return
         conn = await get_db()
@@ -1877,6 +1887,8 @@ class PrinterHub:
                 (sec_int, int(pid)),
             )
             await conn.commit()
+            if explicit_seconds is None:
+                self._unflushed_runtime_sec = max(0.0, self._unflushed_runtime_sec - sec_int)
         finally:
             await conn.close()
 
@@ -2116,6 +2128,8 @@ class PrinterHub:
                 pass
 
         await self._parse_printer_info(pr)
+        if incoming_gstate:
+            self.state["gcode_state"] = incoming_gstate
         await self._update_ams_and_trays(pr)
 
         if incoming_gstate:
@@ -2142,6 +2156,21 @@ class PrinterHub:
             self._initial_state_seen = True
         elif self._active_session is not None:
             await self._update_active_session_metrics()
+
+        # Backfill active_trays_seen when a single-color print transitions from PREPARE -> RUNNING
+        sess_tr = self._active_session
+        cur_slot_tr = self.state.get("active_slot")
+        if (
+            sess_tr is not None
+            and not sess_tr.finalized
+            and str(self.state.get("gcode_state") or "").upper() in ("RUNNING", "PAUSE")
+            and isinstance(cur_slot_tr, dict)
+            and cur_slot_tr.get("ams_id") is not None
+            and cur_slot_tr.get("slot_id") is not None
+        ):
+            pair_tr = (int(cur_slot_tr["ams_id"]), int(cur_slot_tr["slot_id"]))
+            if pair_tr not in sess_tr.active_trays_seen:
+                sess_tr.active_trays_seen.append(pair_tr)
 
         s_obj = pr.get("s_obj")
         sess_o = self._active_session
@@ -4073,10 +4102,11 @@ class PrinterHub:
                     if spool is None and (
                         ams_type_cur == "none" or hw_ams in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)
                     ):
+                        same_pr_state = self.state.get("printer_id") == printer_id
                         ext_cand_id = (
                             sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
                             or sess.mounted_spool_id
-                            or self.state.get("mounted_spool_id")
+                            or (self.state.get("mounted_spool_id") if same_pr_state else None)
                             or db_mounted_id
                         )
                         if ext_cand_id is not None:
@@ -4262,10 +4292,11 @@ class PrinterHub:
                 )
 
                 spool = None
+                same_pr_for_mount = self.state.get("printer_id") == printer_id
                 msid = (
                     sess.mounted_spool_id
                     or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
-                    or self.state.get("mounted_spool_id")
+                    or (self.state.get("mounted_spool_id") if same_pr_for_mount else None)
                 )
                 if printer_id and not msid:
                     cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))

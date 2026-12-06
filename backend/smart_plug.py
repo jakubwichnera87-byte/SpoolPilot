@@ -249,7 +249,7 @@ class SmartPlugManager:
     async def check_night_auto_off(self, hub: Any, print_just_finished: bool = False) -> None:
         """Wait after print finish until nozzle < 50C AND bed <= target_c, hold 60s grace, then cut power!"""
         lock = self._get_auto_off_lock()
-        if lock.locked():
+        if lock.locked() and not print_just_finished:
             return
         async with lock:
             await self._check_night_auto_off_locked(hub, print_just_finished=print_just_finished)

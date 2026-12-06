@@ -108,7 +108,15 @@ class CameraBroadcaster:
             return self._frame
 
         async with self._lock:
-            self.configure(ip_address, access_code, protocol=eff_proto)
+            is_other_active_stream = bool(
+                self._viewers > 0
+                and self._worker_task is not None
+                and not self._worker_task.done()
+                and self._ip
+                and self._ip != ip_address
+            )
+            if not is_other_active_stream:
+                self.configure(ip_address, access_code, protocol=eff_proto)
             if (
                 not force_refresh
                 and self._frame

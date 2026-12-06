@@ -175,6 +175,7 @@ def _parse_bool_strict(val: Any) -> bool:
 
 
 def _dict_to_wizard_config(data: dict[str, Any]) -> wiz.WizardConfig:
+    import math
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Wizard config must be a JSON object.")
     defaults = asdict(wiz.WizardConfig())
@@ -196,6 +197,14 @@ def _dict_to_wizard_config(data: dict[str, Any]) -> wiz.WizardConfig:
                 filtered[k] = str(raw_v)
         else:
             filtered[k] = default_v
+    raw_zoff = str(filtered.get("pei_z_offset", "-0.02")).strip()
+    try:
+        zoff_val = float(raw_zoff)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid pei_z_offset: must be a number between -0.15 and +0.15 mm.") from exc
+    if not math.isfinite(zoff_val) or not (-0.15 <= zoff_val <= 0.15):
+        raise HTTPException(status_code=400, detail="pei_z_offset out of safe range [-0.15, +0.15] mm.")
+    filtered["pei_z_offset"] = f"{zoff_val:+.2f}" if zoff_val > 0 else f"{zoff_val:.2f}"
     return wiz.WizardConfig(**filtered)
 
 
@@ -411,6 +420,9 @@ async def apply_presets_endpoint(
         raise HTTPException(status_code=400, detail="Invalid JSON for preset_ids or params.") from exc
     if not isinstance(preset_ids, list) or not preset_ids:
         raise HTTPException(status_code=400, detail="Select at least one preset.")
+    unknown_pids = [str(x) for x in preset_ids if str(x) not in eng.PRESET_BY_ID]
+    if unknown_pids:
+        raise HTTPException(status_code=400, detail=f"Unknown preset ID(s): {', '.join(unknown_pids[:5])}")
     if not isinstance(params, dict):
         params = {}
     str_params = {str(k): str(v) for k, v in params.items()}
@@ -491,6 +503,10 @@ class SavePrinterProfileRequest(BaseModel):
 
 @router.post("/save-printer-profile")
 async def save_printer_profile(payload: SavePrinterProfileRequest) -> dict[str, Any]:
+    unknown_pids = [str(x) for x in payload.preset_ids if str(x) not in eng.PRESET_BY_ID]
+    if unknown_pids:
+        raise HTTPException(status_code=400, detail=f"Unknown preset ID(s): {', '.join(unknown_pids[:5])}")
+
     def _run() -> tuple[list[str], list[str], bool]:
         saved, logs = eng.save_as_bambu_printer_profile(
             payload.profile_name.strip(),
@@ -513,6 +529,8 @@ class InstallFilamentRequest(BaseModel):
 
 @router.post("/install-filament")
 async def install_filament_profiles(payload: InstallFilamentRequest) -> dict[str, Any]:
+    if payload.mode not in ("single", "safe", "core", "all"):
+        raise HTTPException(status_code=400, detail="Invalid mode: must be 'single', 'safe', 'core', or 'all'.")
     if payload.mode == "single" and (not payload.preset_id or payload.preset_id not in eng.FILAMENT_PRESET_SPECS):
         raise HTTPException(status_code=400, detail="Unknown tuned filament preset ID.")
 
@@ -846,7 +864,14 @@ async def set_profile_bed_type(payload: ProfileSetBedTypeRequest) -> dict[str, A
         prof_name = str(data.get("name") or p.stem)
     except Exception:
         prof_name = p.stem
-    bambu_bed = wiz._wizard_plate_to_bambu(payload.bed_type)[0] if payload.bed_type not in eng.BAMBU_BED_NAME_TO_ID else payload.bed_type
+    raw_bed = payload.bed_type.strip()
+    raw_bed_low = raw_bed.lower()
+    if raw_bed in eng.BAMBU_BED_NAME_TO_ID:
+        bambu_bed = raw_bed
+    elif any(k in raw_bed_low for k in ("textured", "supertack", "cool plate", "smooth pei", "high temp", "zamiennik", "engineering")):
+        bambu_bed = wiz._wizard_plate_to_bambu(raw_bed)[0]
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported bed_type: {raw_bed}")
     ok, msg = await asyncio.to_thread(eng.set_bambu_profile_bed_type, prof_name, bambu_bed)
     return {"ok": ok, "profile_name": prof_name, "bed_type": bambu_bed, "message": msg}
 
@@ -945,6 +970,9 @@ async def analyze_gcode_or_3mf(
     library_model_id: int | None = Form(None),
     file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
+    import math
+    if not math.isfinite(price_per_kg_pln) or price_per_kg_pln < 0 or price_per_kg_pln > 100000:
+        raise HTTPException(status_code=400, detail="Invalid price_per_kg_pln: must be a finite number >= 0.")
     cleanup_in: Path | None = None
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))

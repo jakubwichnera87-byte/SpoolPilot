@@ -100,7 +100,8 @@ async def discover_gemini_vision_models(client: httpx.AsyncClient, api_key: str)
     try:
         resp = await client.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": clean_key, "pageSize": "100"},
+            params={"pageSize": "100"},
+            headers={"x-goog-api-key": clean_key},
             timeout=10.0,
         )
         if resp.status_code == 200:
@@ -126,14 +127,13 @@ async def discover_gemini_vision_models(client: httpx.AsyncClient, api_key: str)
     return discovered[:12]
 
 
-def get_ordered_gemini_models(extra: list[str] | None = None) -> list[str]:
+def get_ordered_gemini_models(extra: list[str] | None = None, prefer_extra: bool = False) -> list[str]:
     out: list[str] = []
     if _LAST_WORKING_MODEL:
         out.append(_LAST_WORKING_MODEL)
-    for m in GEMINI_VISION_MODELS:
-        if m not in out:
-            out.append(m)
-    for m in extra or []:
+    primary = list(extra or []) if prefer_extra else list(GEMINI_VISION_MODELS)
+    secondary = list(GEMINI_VISION_MODELS) if prefer_extra else list(extra or [])
+    for m in primary + secondary:
         if m and m not in out:
             out.append(m)
     return out
@@ -256,9 +256,9 @@ class AICameraGuard:
                     if model_name in tried:
                         continue
                     tried.add(model_name)
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
                     try:
-                        resp = await client.post(url, json=payload)
+                        resp = await client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
                         last_status = resp.status_code
                         if resp.status_code == 200:
                             _LAST_WORKING_MODEL = model_name
@@ -274,7 +274,7 @@ class AICameraGuard:
                         except Exception:
                             err_msg = resp.text[:180].strip()
                         last_err = f"HTTP {resp.status_code} ({model_name}): {err_msg or 'Request rejected'}"
-                        if resp.status_code in (400, 401, 403, 429):
+                        if resp.status_code in (401, 403):
                             return {
                                 "ok": False,
                                 "model": model_name,
@@ -496,10 +496,10 @@ class AICameraGuard:
                 f'"detachment_score": 0-100, "anomaly_score": 0-100, "summary": "1 concise specific sentence in {target_lang_name}"}}'
             )
 
-        enh_cur = _enhance_frame_for_vision(jpeg_bytes)
+        enh_cur = await asyncio.to_thread(_enhance_frame_for_vision, jpeg_bytes)
         parts_payload: list[dict[str, Any]] = [{"text": prompt}]
         if prev_jpeg_bytes:
-            enh_prev = _enhance_frame_for_vision(prev_jpeg_bytes)
+            enh_prev = await asyncio.to_thread(_enhance_frame_for_vision, prev_jpeg_bytes)
             parts_payload.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(enh_prev).decode("ascii")}})
         parts_payload.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(enh_cur).decode("ascii")}})
 
@@ -512,6 +512,14 @@ class AICameraGuard:
         clean_key = api_key.strip()
         tried: set[str] = set()
         auth_failed = False
+
+        def _finite_score(raw_v: Any, default: float = 0.0) -> float:
+            try:
+                fv = float(raw_v)
+                return min(100.0, max(0.0, fv)) if math.isfinite(fv) else default
+            except (ValueError, TypeError):
+                return default
+
         async with httpx.AsyncClient(timeout=24.0) as client:
             candidates = get_ordered_gemini_models()
             for phase in range(2):
@@ -521,9 +529,9 @@ class AICameraGuard:
                     if model_name in tried:
                         continue
                     tried.add(model_name)
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
                     try:
-                        resp = await client.post(url, json=payload)
+                        resp = await client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
                         if resp.status_code != 200:
                             msg = ""
                             try:
@@ -554,21 +562,23 @@ class AICameraGuard:
                         text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
                         text = re.sub(r"\s*```$", "", text).strip()
                         parsed = json.loads(text)
+                        if not isinstance(parsed, dict):
+                            raise ValueError("Gemini Vision response was not a JSON object")
                         _LAST_WORKING_MODEL = model_name
                         self._last_gemini_error = None
-                        spag = float(parsed.get("spaghetti_score") or 0.0)
-                        blob = float(parsed.get("blob_score") or 0.0)
-                        detach = float(parsed.get("detachment_score") or 0.0)
+                        spag = _finite_score(parsed.get("spaghetti_score"), 0.0)
+                        blob = _finite_score(parsed.get("blob_score"), 0.0)
+                        detach = _finite_score(parsed.get("detachment_score"), 0.0)
                         raw_status = str(parsed.get("status") or "ok").lower()
                         raw_anom = parsed.get("anomaly_score")
                         # Always store FAILURE/ANOMALY score (0-100) in confidence, never "98% confident it's OK"!
                         base_sub = max(spag, blob, detach)
                         if raw_anom is not None:
-                            anom_score = max(float(raw_anom), base_sub)
+                            anom_score = max(_finite_score(raw_anom, base_sub), base_sub)
                         elif raw_status == "ok":
                             anom_score = base_sub
                         else:
-                            anom_score = max(base_sub, float(parsed.get("confidence") or 0.0))
+                            anom_score = max(base_sub, _finite_score(parsed.get("confidence"), 0.0))
                         # Ensure status & score agree so a Gemini-detected defect never gets downgraded to 0%
                         if raw_status == "alert" and anom_score < 80.0:
                             anom_score = 80.0
@@ -623,7 +633,15 @@ class AICameraGuard:
         ip = str(prow["ip_address"] or "").strip()
         code = str(prow["access_code"] or "").strip() if "access_code" in p_keys else ""
         if drv == "bambu" and ip and code:
-            return await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, force_refresh=force_refresh)
+            proto: str | None = None
+            try:
+                from .db import get_printer_spec
+                model_str = str(prow["model"] or "") if "model" in p_keys else ""
+                if model_str:
+                    proto = get_printer_spec(model_str).get("camera_protocol")
+            except Exception:
+                proto = None
+            return await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=proto, force_refresh=force_refresh)
         return None
 
     async def inspect_now(self, hub: Any, manual_trigger: bool = False) -> dict[str, Any]:

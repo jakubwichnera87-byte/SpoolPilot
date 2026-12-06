@@ -2125,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.63",
+      getAppVersion: () => "8.3.64",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4303,9 +4303,14 @@
             return cached ? { ...pr, slots: normalizePrinterSlots(cached) } : pr;
           })
         : store.printers_list;
-      const spoolOpKinds = new Set(["spool_create", "spool_update", "spool_refill", "spool_restore", "spool_delete", "weigh"]);
+      const spoolOpKinds = new Set([
+        "spool_create", "spool_update", "spool_refill", "spool_restore", "spool_delete", "weigh",
+        "dry", "dry_snooze", "dryer_start", "dryer_stop", "print_quick_deduct"
+      ]);
       const hasPendingSpoolOps = !opts.fromRestore && prevPendingOps.some(op => op && spoolOpKinds.has(String(op.kind || "")));
       const hasPendingSpoolDel = !opts.fromRestore && prevPendingOps.some(op => op && op.kind === "spool_delete");
+      const hasPendingSlotOps = !opts.fromRestore && prevPendingOps.some(op => op && op.kind === "slot");
+      const prevSlots = Array.isArray(store.slots) ? store.slots : [];
       let mergedSpools = (!hasPendingSpoolOps && Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length))
         ? bundle.spools.map(s => (s && typeof s === "object") ? { ...s } : s)
         : prevSpools;
@@ -4347,6 +4352,7 @@
         deleted_cloud_spool_ids: mergedDelCloudIds,
         spools: mergedSpools,
         archived_spools: mergedArchSpools,
+        slots: hasPendingSlotOps && prevSlots.length ? prevSlots : (Array.isArray(bundle.slots) ? bundle.slots : prevSlots),
         prints: hasPendingPrintOps ? prevPrints : mergedPrints,
         maintenance: (!hasPendingMaintOps && Array.isArray(bundle.maintenance) && (opts.fromPc || opts.fromRestore || bundle.maintenance.length)) ? bundle.maintenance : prevMaint,
         orders: (!hasPendingOrderOps && Array.isArray(bundle.orders) && (opts.fromPc || opts.fromRestore || bundle.orders.length)) ? bundle.orders : prevOrders,
@@ -6684,6 +6690,11 @@
       const f = lastSdFilesCache[idx];
       if (!f) return;
       const base = getReachablePcBase();
+      if (!base) {
+        const pl = isMobPl();
+        Bridge.notifyUser("SpoolPilot", pl ? "Pobieranie z karty SD wymaga połączenia z PC (LAN / Tailscale)." : "Downloading from SD card requires PC connection (LAN / Tailscale).");
+        return;
+      }
       const dlUrl = `${base}/api/sdcard/download?path=${encodeURIComponent(f.remote_path || "")}`;
       const mime = /\.mp4$/i.test(f.name || "") ? "video/mp4" : (/\.avi$/i.test(f.name || "") ? "video/x-msvideo" : "application/octet-stream");
       Bridge.downloadBinaryToDownloads(dlUrl, f.name || "timelapse.mp4", mime, Boolean(shareToCloud));
@@ -6726,8 +6737,8 @@
       const box = document.getElementById("mob-library-list");
       if (!box) return;
       const items = store.library || [];
+      const pl = isMobPl();
       if (!items.length) {
-        const pl = isMobPl();
         box.innerHTML = `<div class="empty-mob-box"><strong>${pl ? "Biblioteka 3D jest pusta" : "Your 3D Library is empty"}</strong><div class="muted" style="margin-top:3px">${pl ? "Wklej link z MakerWorld/Printables w zakładce „Trendy 3D” lub zsynchronizuj z PC." : "Paste a MakerWorld/Printables link in 3D Picks or sync from PC."}</div></div>`;
         return;
       }
@@ -6743,8 +6754,8 @@
             <div class="muted">${escM(m.dim_x_mm || 0)}×${escM(m.dim_y_mm || 0)}×${escM(m.dim_z_mm || 0)} mm • ~${escM(m.estimated_grams || 0)} g</div>
             <div class="chips">
               ${m.triangles > 0 ? `<button class="btn btn-sm" onclick="openMobile3DViewer(${idNum})">🧊 3D</button>` : ''}
-              <button class="btn btn-sm ${inB ? 'btn-p' : ''}" onclick="toggleMobBasket(${idNum})">${inB ? '✓ Stół' : '🧩 + Stół'}</button>
-              <button class="btn btn-sm" onclick="queueFromLibraryIdx(${idx})">📋 + Kolejka</button>
+              <button class="btn btn-sm ${inB ? 'btn-p' : ''}" onclick="toggleMobBasket(${idNum})">${inB ? (pl ? '✓ Stół' : '✓ Plate') : (pl ? '🧩 + Stół' : '🧩 + Plate')}</button>
+              <button class="btn btn-sm" onclick="queueFromLibraryIdx(${idx})">${pl ? '📋 + Kolejka' : '📋 + Queue'}</button>
               <button class="btn btn-sm btn-p" onclick="openSingleLibOnPc(${idNum})">🚀 Studio</button>
             </div>
           </div>
@@ -11033,16 +11044,25 @@
       }
       const label = formatSlotDisplayTitle(target);
       persist();
-      queueOrPushOp(
-        { kind: "slot", spool_id: numSpool, ams_id: numAms, slot_id: numSlot, printer_id: pid },
-        "POST",
-        "/api/slots/assign",
-        { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: true }
-      );
+      if (numSpool == null) {
+        queueOrPushOp(
+          { kind: "slot", spool_id: null, ams_id: numAms, slot_id: numSlot, printer_id: pid },
+          "POST",
+          "/api/slots/unassign",
+          { ams_id: numAms, slot_id: numSlot, printer_id: pid }
+        );
+      } else {
+        queueOrPushOp(
+          { kind: "slot", spool_id: numSpool, ams_id: numAms, slot_id: numSlot, printer_id: pid },
+          "POST",
+          "/api/slots/assign",
+          { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: true }
+        );
+      }
       vibrateIfEnabled();
       renderAll();
       closeSpoolSheet();
-      Bridge.notifyUser("🎯 SpoolPilot", `#${spoolId} → ${label}`);
+      Bridge.notifyUser("🎯 SpoolPilot", numSpool == null ? `${label} — ${isMobPl() ? "pusty" : "empty"}` : `#${numSpool} → ${label}`);
     }
 
     // --- Tab 6: Print History + 14-Day Chart + Detail Bottom-Sheet ---
@@ -12406,7 +12426,8 @@
         if ((store.printers_list || []).length > 0 || store.printer?.ip_address || store.printer?.name) {
           store.has_configured_printer = true;
         }
-        persist();
+        persist(true);
+        try { connectMqttAuto(); } catch (_) {}
         populateSettingsModalFields();
         applyMobLang(getMobLang());
         renderAll();
@@ -15171,7 +15192,8 @@
         filament_type: it.recommended_material || it.mat || "PLA",
         night_auto_off: false
       });
-      Bridge.notifyUser("📋 Kolejka Druku", `Dodano: ${it.title}`);
+      const pl = isMobPl();
+      Bridge.notifyUser(pl ? "📋 Kolejka Druku" : "📋 Print Queue", `${pl ? "Dodano" : "Added"}: ${it.title}`);
     }
 
     function dismissRecModelIdx(idx) {
@@ -15758,7 +15780,8 @@
         filament_type: it.recommended_material || it.mat || "PLA",
         night_auto_off: false
       });
-      Bridge.notifyUser("📋 Kolejka Druku", `Dodano: ${it.title} (~${Math.round(g > 0 ? g : 35)}g)`);
+      const pl = isMobPl();
+      Bridge.notifyUser(pl ? "📋 Kolejka Druku" : "📋 Print Queue", `${pl ? "Dodano" : "Added"}: ${it.title} (~${Math.round(g > 0 ? g : 35)}g)`);
     }
 
     let lastRenderedSearchItems = [];
@@ -17348,7 +17371,7 @@
           return;
         }
         store.prints.unshift({
-          id: -(Math.floor(Date.now() / 10) + Math.floor(Math.random() * 999)),
+          id: _nextMobTempId(),
           cloud_task_id: String(tid),
           title: h.designTitle || h.title || ("#" + tid),
           status: isCancelled ? "cancelled" : "completed",
@@ -17582,6 +17605,7 @@
       const tokEl = document.getElementById("cfg-token");
       if (tokEl) tokEl.value = "";
       persist(true);
+      try { connectMqttAuto(); } catch (_) {}
       updateMobCloudLoginUi();
       const msgEl = document.getElementById("cfg-cloud-msg");
       if (msgEl) msgEl.textContent = pl ? "Wylogowano z Bambu Cloud na tym telefonie." : "Logged out from Bambu Cloud on this phone.";
@@ -18222,7 +18246,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.63";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.64";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

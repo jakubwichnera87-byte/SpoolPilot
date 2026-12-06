@@ -404,7 +404,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.63\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.64\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -421,6 +421,8 @@ public final class MqttHelper {
             if (bodyBytes.length > 0) {
                 req.append("Content-Type: application/json; charset=utf-8\r\n");
                 req.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+            } else if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
+                req.append("Content-Length: 0\r\n");
             }
             req.append("\r\n");
 

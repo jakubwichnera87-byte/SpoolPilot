@@ -165,9 +165,12 @@ def _download_3mf_sync(
 ) -> Path | None:
     dest_dir.mkdir(parents=True, exist_ok=True)
 
+    import uuid
+
     for skip_data_ssl in _modes_for_ip(ip_address):
         ftp: ImplicitBambuFTPS | None = None
         control_ready = False
+        had_err = False
         try:
             ftp = ImplicitBambuFTPS(skip_data_ssl=skip_data_ssl)
             ftp.connect(ip_address, 990, timeout=timeout)
@@ -197,10 +200,12 @@ def _download_3mf_sync(
                         pass
 
                     local_path = dest_dir / _safe_local_filename(name)
+                    tmp_path = dest_dir / f".tmp_{uuid.uuid4().hex[:8]}_{local_path.name}"
                     try:
-                        with local_path.open("wb") as wf:
+                        with tmp_path.open("wb") as wf:
                             ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
-                        if local_path.is_file() and local_path.stat().st_size > 100:
+                        if tmp_path.is_file() and tmp_path.stat().st_size > 100:
+                            tmp_path.replace(local_path)
                             _working_skip_ssl_cache[ip_address] = skip_data_ssl
                             logger.info(
                                 "Downloaded 3MF over FTPS (prot_%s): %s (%d bytes)",
@@ -209,22 +214,22 @@ def _download_3mf_sync(
                                 local_path.stat().st_size,
                             )
                             return local_path
-                        local_path.unlink(missing_ok=True)
+                        tmp_path.unlink(missing_ok=True)
                         had_data_error = True
                         break
                     except ftplib.error_perm as perm_err:
-                        local_path.unlink(missing_ok=True)
+                        tmp_path.unlink(missing_ok=True)
                         if str(perm_err).startswith("550"):
                             continue
                         had_data_error = True
                         break
                     except OSError as os_err:
-                        local_path.unlink(missing_ok=True)
+                        tmp_path.unlink(missing_ok=True)
                         had_data_error = True
                         logger.debug("FTPS transfer/IO error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, os_err)
                         break
                     except Exception as dl_err:
-                        local_path.unlink(missing_ok=True)
+                        tmp_path.unlink(missing_ok=True)
                         had_data_error = True
                         logger.debug("FTPS transfer error on %s (skip_ssl=%s): %s", remote_path, skip_data_ssl, dl_err)
                         break
@@ -269,29 +274,32 @@ def _download_3mf_sync(
                     for fname in exact_fnames + substr_fnames:
                         remote_path = f"{directory.rstrip('/')}/{fname}"
                         local_path = dest_dir / _safe_local_filename(fname)
+                        tmp_path = dest_dir / f".tmp_{uuid.uuid4().hex[:8]}_{local_path.name}"
                         try:
-                            with local_path.open("wb") as wf:
+                            with tmp_path.open("wb") as wf:
                                 ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
-                            if local_path.is_file() and local_path.stat().st_size > 100:
+                            if tmp_path.is_file() and tmp_path.stat().st_size > 100:
+                                tmp_path.replace(local_path)
                                 _working_skip_ssl_cache[ip_address] = skip_data_ssl
                                 logger.info("Downloaded 3MF via LIST match: %s", remote_path)
                                 return local_path
-                            local_path.unlink(missing_ok=True)
+                            tmp_path.unlink(missing_ok=True)
                             had_data_error = True
                             break
                         except ftplib.error_perm as perm_err:
-                            local_path.unlink(missing_ok=True)
+                            tmp_path.unlink(missing_ok=True)
                             if not str(perm_err).startswith("550"):
                                 had_data_error = True
                                 break
                         except Exception:
-                            local_path.unlink(missing_ok=True)
+                            tmp_path.unlink(missing_ok=True)
                             had_data_error = True
                             break
                     if had_data_error:
                         break
 
             if had_data_error:
+                had_err = True
                 continue
             return None
 
@@ -306,7 +314,7 @@ def _download_3mf_sync(
                 break  # TCP/TLS control channel unreachable: retrying the other data-channel mode only doubles the wait
             continue
         finally:
-            _close_ftp_safely(ftp, had_error=(not control_ready or locals().get("had_err", False)))
+            _close_ftp_safely(ftp, had_error=(not control_ready or had_err))
     return None
 
 
