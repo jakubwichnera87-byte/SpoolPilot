@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.68] - 2026-12-06
+
+### Dodano
+- **Aktywne chłodzenie stołu w pętli zamkniętej przez LAN MQTT (`backend/printer_hub.py`, `backend/gcode_analysis.py`, `backend/db.py`, `backend/main.py`, `frontend/*`):**
+  - Dodano `PrinterHub.set_cooling_fans(on)` (`M106 P1 S255`/`S0` na A1/A1 mini; `P1`/`P2`/`P3` na zamkniętych P1/X1/P2/H2) z 3-sekundową osłoną przed resetem wentylatora przez firmware po `FINISH` (`_reconfirm_active_cool_fan`), automatycznym wyłączeniem dokładnie przy `bed_temp <= bed_cooled_temp_c`, opcjonalnym 3× mrugnięciem LED po ostygnięciu, bezpiecznikiem 25 min, ochroną przed nowym wydrukiem (nigdy nie wysyła `M106 S0` w trakcie druku), statusem na żywo w pasku chłodzenia oraz przełącznikiem `active_fan_until_bed_cooled` w **Ustawienia → Warsztat**.
+- **Bezpieczne parkowanie głowicy nad środkiem stołu w End G-code (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_offline.js`):**
+  - Dodano preset `cool_park_center_mqtt` oraz opcję Kreatora `cool_park_center` (`_apply_cool_park_center()`): najpierw podnosi `Z + 15 mm`, ustawia kanał wentylatora dokładnie nad środkiem stołu (`X90 Y76` na A1 mini, `X128 Y114` na A1/CoreXY), blokuje wjazd nad stół przy druku `by object` lub zbyt wysokim modelu, wyłącza sprzeczne parkowanie boczne / dogrzewanie stołu i automatycznie uruchamia chłodzenie LAN MQTT w SpoolPilot przez znacznik `GcodeAnalysis.wants_mqtt_bed_cool`.
+
 ## [8.3.67] - 2026-12-06
 
 ### Naprawiono

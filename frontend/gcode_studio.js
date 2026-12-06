@@ -1397,9 +1397,9 @@
                 <span>${esc(tr("Głośność końca", "End Volume"))}: <b id="gs-wiz-evol-lbl">${cfg.end_melody_volume}%</b></span>
                 <input type="range" min="10" max="100" step="5" value="${cfg.end_melody_volume}" oninput="gsWizSet('end_melody_volume', Number(this.value))" />
               </label>
-              <label class="gs-field" id="gs-wiz-end-bed-wrap" style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "0.55" : "1"}">
-                <span>${esc(tr("Grzanie stołu po druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? ` <em style="font-weight:400;font-size:0.74rem">(${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})</em>` : ""}</span>
-                <select id="gs-wiz-end-bed" class="input select-sm" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown) ? "disabled" : ""} onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode, "end_bed_mode")}</select>
+              <label class="gs-field" id="gs-wiz-end-bed-wrap" style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? "0.55" : "1"}">
+                <span>${esc(tr("Grzanie stołu po druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? ` <em style="font-weight:400;font-size:0.74rem">(${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})</em>` : ""}</span>
+                <select id="gs-wiz-end-bed" class="input select-sm" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? "disabled" : ""} onchange="gsWizSet('end_bed_mode', this.value)">${optList(["off", "warm_55", "warm_70"], cfg.end_bed_mode, "end_bed_mode")}</select>
               </label>
               <label class="gs-field">
                 <span>${esc(tr("Prędkość od 2. warstwy", "Print Speed from Layer 2"))}</span>
@@ -1419,6 +1419,7 @@
               ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -12 mm przed cięciem, schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Pulls -12 mm before cut, cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
               ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
               ${chk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +10 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz wyżej.", "Lifts +10 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode above."))}
+              ${chk("cool_park_center", tr("❄️💨 Parkuj nad środkiem stołu (Chłodzenie LAN MQTT, Z+15 mm)", "❄️💨 Park Over Bed Center (Live MQTT Cooling, Z+15 mm)"), tr("Zamiast parkować nad zsypem, podnosi Z+15 mm, ustawia nadmuch 100% nad środkiem stołu (z blokadą 'by object'), a SpoolPilot LAN MQTT sam wyłącza wentylator po osiągnięciu zadanej °C stołu.", "Instead of side-parking over chute, lifts Z+15 mm, centers 100% fan over print/bed ('by object' guarded) and SpoolPilot LAN MQTT auto-stops the fan at your exact target bed °C."))}
               ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
               ${chk("end_lamp_blink", tr("Mignij 3× lampką LED na koniec", "Blink LED 3× on Finish"), tr("Ciche powiadomienie wizualne — 3× mrugnięcie LED-em kamery przez SpoolPilot LAN MQTT (A1/A1 mini/P1S) oraz M960 na X1C.", "Silent visual alert — flashes camera/chamber LED 3× via SpoolPilot LAN MQTT (A1/A1 mini/P1S) & M960 on X1C."))}
               ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
@@ -1470,9 +1471,9 @@
     if (key === "wait_bed_cool" || key === "wait_bed_cool_temp" || key === "wait_bed_cool_sec") {
       gs.wizConfig.post_fan_cool_90s = false;
     }
-    if (key === "wait_bed_cool" || key === "slow_anneal_cooldown") {
+    if (key === "wait_bed_cool" || key === "slow_anneal_cooldown" || key === "cool_park_center") {
       const coolOn = !!gs.wizConfig.wait_bed_cool;
-      const anyCool = coolOn || !!gs.wizConfig.slow_anneal_cooldown;
+      const anyCool = coolOn || !!gs.wizConfig.slow_anneal_cooldown || !!gs.wizConfig.cool_park_center;
       const ct = document.getElementById("gs-wiz-cool-temp");
       const cs = document.getElementById("gs-wiz-cool-sec");
       const eb = document.getElementById("gs-wiz-end-bed");

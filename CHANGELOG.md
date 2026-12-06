@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.68] - 2026-12-06
+
+### Added
+- **Closed-Loop Active Bed Cooldown via LAN MQTT (`backend/printer_hub.py`, `backend/gcode_analysis.py`, `backend/db.py`, `backend/main.py`, `frontend/*`):**
+  - Added `PrinterHub.set_cooling_fans(on)` (`M106 P1 S255`/`S0` on A1/A1 mini; `P1`/`P2`/`P3` on enclosed P1/X1/P2/H2) with a 3-second post-`FINISH` firmware-reset guard (`_reconfirm_active_cool_fan`), live `bed_temp <= bed_cooled_temp_c` shutoff, optional 3× LED flash on cooldown completion, 25-minute ambient safety timeout, new-print protection (never sends `M106 S0` mid-print), live cooldown banner indicator, and **Settings → Workshop** toggle `active_fan_until_bed_cooled`.
+- **Collision-Guarded Center-Park End G-code (`backend/gcode_studio/engine.py`, `backend/gcode_studio/wizard_engine.py`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_offline.js`):**
+  - Added G-code Studio preset `cool_park_center_mqtt` and Wizard toggle `cool_park_center` (`_apply_cool_park_center()`): lifts `Z + 15 mm` FIRST, centers the part-cooling fan duct directly over the print/bed (`X90 Y76` A1 mini, `X128 Y114` A1/CoreXY), blocks over-bed travel on `print_sequence == "by object"` or ceiling-height models, suppresses conflicting off-bed park / warm-bed moves, and automatically engages SpoolPilot LAN MQTT cooling via `GcodeAnalysis.wants_mqtt_bed_cool`.
+
 ## [8.3.67] - 2026-12-06
 
 ### Fixed

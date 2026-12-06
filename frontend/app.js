@@ -1564,7 +1564,8 @@ function renderPrinterLive(pr) {
   const cdTargetRound = Math.round(cdTarget);
   if (pr.bed_cooldown_waiting) {
     cdBar.classList.add("armed");
-    $("#bed-cooldown-text").innerHTML = `<strong>${esc(_t("live.cooldown_armed", { cur: Number(pr.bed_temp || 0).toFixed(1), target: cdTargetRound }))}</strong>`;
+    const cdKey = pr.active_bed_cooling ? "live.cooldown_active_fan" : "live.cooldown_armed";
+    $("#bed-cooldown-text").innerHTML = `<strong>${esc(_t(cdKey, { cur: Number(pr.bed_temp || 0).toFixed(1), target: cdTargetRound }))}</strong>`;
     cdBtn.textContent = _t("live.cancel", "Anuluj");
   } else {
     cdBar.classList.remove("armed");
@@ -2594,6 +2595,7 @@ function renderDashboard(data) {
     if ($("#sel-csv-delimiter")) $("#sel-csv-delimiter").value = s.csv_delimiter || ";";
     if ($("#chk-auto-clear-plate")) $("#chk-auto-clear-plate").checked = Boolean(s.auto_clear_finished_after_cooldown);
     if ($("#chk-blink-led-finish")) $("#chk-blink-led-finish").checked = Boolean(s.blink_led_on_finish);
+    if ($("#chk-active-fan-bed-cool")) $("#chk-active-fan-bed-cool").checked = Boolean(s.active_fan_until_bed_cooled);
     $("#chk-finish-photo").checked = s.auto_finish_photo;
     if ($("#chk-watch-downloads")) $("#chk-watch-downloads").checked = Boolean(s.watch_windows_downloads);
     if ($("#chk-auto-open-studio")) $("#chk-auto-open-studio").checked = Boolean(s.auto_open_caught_in_studio);
@@ -14306,6 +14308,7 @@ window.reopenPrintInStudio = async (printId) => {
           csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
           blink_led_on_finish: Boolean($("#chk-blink-led-finish")?.checked),
+          active_fan_until_bed_cooled: Boolean($("#chk-active-fan-bed-cool")?.checked),
           auto_finish_photo: $("#chk-finish-photo").checked,
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
@@ -14463,7 +14466,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.67";
+    const curVer = info?.current_version || "8.3.68";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
