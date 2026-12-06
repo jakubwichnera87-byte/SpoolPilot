@@ -1353,6 +1353,114 @@ class PrinterHub:
             "active_bed_sweep": bool(self.state.get("active_bed_sweep")),
         }
 
+    async def cool_bed_now(self, arm: bool = True, target_c: float | None = None) -> dict[str, Any]:
+        """On-demand 1-click 'Cool Bed Now' over Bambu LAN MQTT.
+
+        - Strictly refuses while printing (`RUNNING`/`PREPARE`/`PAUSE`/`SLICING`).
+        - When `arm=True`: sends `M140 S0` + `M104 S0` (ensures heaters are off), starts 100% cooling
+          fan(s), and arms closed-loop monitoring until `bed_temp <= target_c` (auto-stops fans & alerts).
+        - When `arm=False`: immediately stops active cooling fans and clears the watch.
+        """
+        prefs = await self.refresh_prefs()
+        eff_target = (
+            max(20.0, min(60.0, float(target_c)))
+            if target_c is not None
+            else _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
+        )
+        bed_c = float(self.state.get("bed_temp") or 0.0)
+        gstate = str(self.state.get("gcode_state") or "").upper()
+
+        if not arm:
+            res = await self.set_bed_cooldown_watch(False)
+            return {"ok": True, "stopped": True, **res}
+
+        if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+            return {
+                "ok": False,
+                "reason": "printing",
+                "error": "Nie można włączyć chłodzenia stołu w trakcie aktywnego wydruku."
+                if self._is_pl()
+                else "Cannot start manual bed cooling while a print is active.",
+                "armed": self._bed_cooldown_armed,
+                "target_c": eff_target,
+                "current_bed_c": bed_c,
+                "active_bed_cooling": bool(self.state.get("active_bed_cooling")),
+            }
+
+        if bed_c > 0.0 and bed_c <= eff_target:
+            return {
+                "ok": True,
+                "already_cool": True,
+                "armed": False,
+                "target_c": eff_target,
+                "current_bed_c": bed_c,
+                "active_bed_cooling": False,
+            }
+
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return {
+                "ok": False,
+                "reason": "unsupported_driver",
+                "error": "Aktywne chłodzenie stołu 1-klikiem jest dostępne dla drukarek Bambu Lab (LAN MQTT)."
+                if self._is_pl()
+                else "One-click active bed cooling requires a Bambu Lab LAN MQTT printer.",
+                "armed": False,
+                "target_c": eff_target,
+                "current_bed_c": bed_c,
+                "active_bed_cooling": False,
+            }
+
+        # Ensure bed & nozzle heaters are explicitly turned off before blasting cooling fans
+        self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "gcode_line",
+                    "param": "M140 S0\nM104 S0\n",
+                }
+            }
+        )
+
+        self._bed_cooldown_armed = True
+        self._bed_cooldown_target_c = eff_target
+        self._bed_cooldown_target_override = eff_target if target_c is not None else None
+        self._bed_cooldown_title = self.state.get("subtask_name") or self.state.get("last_finished_title") or ""
+        # Engage cooling fans even if telemetry bed_c is 0 (e.g., right after reconnect) by passing max(bed_c, eff_target + 1)
+        engaged = await self._engage_active_bed_cooling(
+            eff_target,
+            bed_c if bed_c > eff_target else (eff_target + 1.0),
+            reconfirm=True,
+        )
+        if not engaged:
+            self._bed_cooldown_armed = False
+            self._bed_cooldown_target_override = None
+            self.state["bed_cooldown_waiting"] = False
+            self.state["active_bed_cooling"] = False
+            await self.broadcast("state")
+            return {
+                "ok": False,
+                "reason": "offline",
+                "error": "Drukarka jest offline lub brak połączenia LAN MQTT."
+                if self._is_pl()
+                else "Printer is offline or LAN MQTT is not connected.",
+                "armed": False,
+                "target_c": eff_target,
+                "current_bed_c": bed_c,
+                "active_bed_cooling": False,
+            }
+
+        self.state["bed_cooldown_waiting"] = True
+        self.state["bed_cooldown_target"] = eff_target
+        await self.broadcast("state")
+        return {
+            "ok": True,
+            "armed": True,
+            "target_c": eff_target,
+            "current_bed_c": bed_c,
+            "active_bed_cooling": True,
+            "active_bed_sweep": bool(self.state.get("active_bed_sweep")),
+        }
+
     async def acknowledge_plate_cleared(self, washed_pei: bool = False) -> dict[str, Any]:
         """Marks the finished build plate as cleared, resetting progress/layer UI until a new print starts."""
         cur_sub = str(self.state.get("subtask_name") or "").strip()

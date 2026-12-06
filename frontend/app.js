@@ -1561,7 +1561,9 @@ function renderPrinterLive(pr) {
 
   const cdBar = $("#bed-cooldown-bar");
   const cdBtn = $("#btn-toggle-cooldown");
+  const coolNowBtn = $("#btn-cool-bed-now");
   const cdTargetRound = Math.round(cdTarget);
+  const isActivelyPrinting = ["RUNNING", "PREPARE", "PAUSE", "SLICING"].includes(String(pr.gcode_state || "").toUpperCase());
   if (pr.bed_cooldown_waiting) {
     cdBar.classList.add("armed");
     const cdKey = pr.active_bed_sweep
@@ -1573,6 +1575,16 @@ function renderPrinterLive(pr) {
     cdBar.classList.remove("armed");
     $("#bed-cooldown-text").textContent = _t("live.cooldown_idle", { target: cdTargetRound });
     cdBtn.textContent = _t("live.watch_now", "Czuwaj teraz");
+  }
+  if (coolNowBtn) {
+    const coolingActive = Boolean(pr.active_bed_cooling);
+    coolNowBtn.disabled = isActivelyPrinting && !coolingActive;
+    coolNowBtn.textContent = coolingActive
+      ? (pl ? "⏹️ Zatrzymaj chłodzenie" : "⏹️ Stop Cooling")
+      : (pl ? `❄️ Schłodź stół teraz (≤${cdTargetRound}°C)` : `❄️ Cool Bed Now (≤${cdTargetRound}°C)`);
+    coolNowBtn.title = isActivelyPrinting
+      ? (pl ? "Niedostępne podczas aktywnego wydruku" : "Unavailable while actively printing")
+      : (pl ? "Wyłącza grzałki (M140/M104 S0) i włącza nawiew 100% aż stół ostygnie do zadanej temp." : "Turns heaters off (M140/M104 S0) and blasts cooling fan(s) 100% until bed reaches target °C.");
   }
 
   // HMS Diagnostics Box
@@ -12500,7 +12512,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "calc_ams_purge", ico: "🎨", en: "AMS Batch & Purge (Poop) Cost Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge na pełnym stole)", catEn: "Calculator", catPl: "Kalkulator", kw: "ams batch purge poop odpad wielokolorowy kalkulator koszt kopie", run: () => _openCalcBoxPc("#cs-ams-copies") },
     { id: "calc_mat_compare", ico: "⚖️", en: "Filament Material Comparator (PLA vs PETG vs ABS vs TPU vs CF)", pl: "Porównywarka materiałów 3D (PLA / PETG / ABS / ASA / TPU / PA-CF)", catEn: "Calculator", catPl: "Kalkulator", kw: "porownywarka materialow compare pla petg abs asa tpu cf temperatura wytrzymałość", run: () => _openCalcBoxPc("#cs-cmp-a") },
     { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 86 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport m600", run: () => _openGcodeStudioView("presets") },
-    { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 121 Nozzle & 27 Filament Profiles (Bambu TPU / PLA / PETG)", pl: "G-code Studio: 121 Profili dysz i 27 Filamentów (Bambu TPU / PLA / PETG)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned tpu ams 95a 90a porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
+    { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 124 Nozzle & 27 Filament Profiles (0.20mm @ 0.6mm, Bambu TPU)", pl: "G-code Studio: 124 Profile dysz i 27 Filamentów (0.20mm na 0.6mm, Bambu TPU)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.20 0.4 0.6 0.8 filamenty tuned tpu ams 95a 90a porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
     { id: "gs_wizard", ico: "🧙", en: "G-code Studio: Custom Printer Profile Wizard", pl: "G-code Studio: Kreator własnego profilu drukarki", catEn: "G-code Studio", catPl: "G-code Studio", kw: "wizard kreator profilu drukarki start end gcode staly", run: () => _openGcodeStudioView("wizard") },
     { id: "gs_manager_dups", ico: "🧹", en: "Bambu Profile Manager & Duplicate Cleaner", pl: "Menedżer profili Bambu Studio i Usuwanie duplikatów", catEn: "G-code Studio", catPl: "G-code Studio", kw: "duplikaty duplicates menedzer profili czyszczenie usun kopia zip", run: () => _openGcodeStudioView("manager") },
     { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf, Diff i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario star wars nokia tetris zelda rentgen xray diff", run: () => _openGcodeStudioView("tools") },
@@ -13762,6 +13774,37 @@ window.reopenPrintInStudio = async (printId) => {
     loadDashboard();
   });
 
+  $("#btn-cool-bed-now")?.addEventListener("click", async () => {
+    const pl = isPlLang();
+    const isCooling = Boolean(state.dashboard?.printer?.active_bed_cooling);
+    try {
+      const res = await api("/api/printer/cool-bed-now", {
+        method: "POST",
+        body: JSON.stringify({ arm: !isCooling }),
+      });
+      if (res?.stopped) {
+        toast(pl ? "⏹️ Zatrzymano aktywne chłodzenie stołu." : "⏹️ Active bed cooling stopped.");
+      } else if (res?.already_cool) {
+        toast(
+          pl
+            ? `✅ Stół jest już chłodny (${Number(res.current_bed_c || 0).toFixed(1)}°C ≤ ${Math.round(res.target_c || 35)}°C)!`
+            : `✅ Build plate is already cool (${Number(res.current_bed_c || 0).toFixed(1)}°C ≤ ${Math.round(res.target_c || 35)}°C)!`
+        );
+      } else if (res?.ok) {
+        toast(
+          pl
+            ? `❄️💨 Włączono aktywne chłodzenie stołu (100% nawiew do ≤${Math.round(res.target_c || 35)}°C, grzałki OFF)!`
+            : `❄️💨 Active bed cooling engaged (100% fan until ≤${Math.round(res.target_c || 35)}°C, heaters OFF)!`
+        );
+      } else {
+        toast(res?.error || (pl ? "⚠️ Nie udało się włączyć chłodzenia stołu." : "⚠️ Could not start active bed cooling."), "error");
+      }
+      loadDashboard();
+    } catch (err) {
+      toast(err?.message || (pl ? "Błąd sterowania chłodzeniem" : "Bed cooling error"), "error");
+    }
+  });
+
   $("#btn-open-notifs").addEventListener("click", openNotificationsModal);
   $("#btn-notifs-clear").addEventListener("click", async () => {
     await api("/api/notifications", { method: "DELETE" });
@@ -14543,7 +14586,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.75";
+    const curVer = info?.current_version || "8.3.76";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
