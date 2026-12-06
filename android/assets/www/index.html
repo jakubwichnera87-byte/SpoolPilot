@@ -2133,7 +2133,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.76",
+      getAppVersion: () => "8.3.77",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2509,21 +2509,74 @@
       return null;
     }
 
-    // Bidirectional Bambu Handy Spool Import on Android LTE (NEVER overwrites weight of already-tracked spools!)
+    // Bidirectional Bambu Handy Spool Import on Android LTE (NEVER overwrites weight of already-tracked spools and NEVER resurrects archived/deleted spools!)
     async function importNewCloudSpoolsOnMobile(baseHost, token) {
       const hits = await fetchCloudFilamentInventoryHits(baseHost, token);
       if (!Array.isArray(hits) || !hits.length) return 0;
       if (!Array.isArray(store.spools)) store.spools = [];
-      const deletedSet = new Set((store.deleted_cloud_spool_ids || []).map(x => Number(x)));
+      const archivedList = Array.isArray(store.archived_spools) ? store.archived_spools : [];
+      const deletedSet = new Set((store.deleted_cloud_spool_ids || []).map(x => Number(x)).filter(Boolean));
+      const archivedRfids = new Set();
+      const archivedUuids = new Set();
+      const archivedIds = new Set();
+      const archivedSpoolmanIds = new Set();
+      archivedList.forEach(s => {
+        if (!s) return;
+        const acid = Number(s.cloud_spool_id || 0);
+        if (acid > 0) deletedSet.add(acid);
+        const aid = Number(s.id || 0);
+        if (aid) archivedIds.add(aid);
+        if (s.spoolman_id) archivedSpoolmanIds.add(Number(s.spoolman_id));
+        const cu = String(s.client_uuid || "").trim();
+        if (cu) archivedUuids.add(cu);
+        [s.tray_uuid, s.tag_uid].forEach(rf => {
+          const clean = String(rf || "").trim().toUpperCase();
+          if (clean.length >= 8 && !/^0+$/.test(clean)) archivedRfids.add(clean);
+        });
+      });
+      const activeIds = new Set(store.spools.map(s => Number(s?.id || 0)).filter(Boolean));
+      const activeUuids = new Set(store.spools.map(s => String(s?.client_uuid || "").trim()).filter(Boolean));
+      const activeSpoolmanIds = new Set(store.spools.map(s => Number(s?.spoolman_id || 0)).filter(Boolean));
+      const orphanedTagRx = /\b(?:SpoolPilot|BambuSpool)\s*#(\d+)\b/i;
+      const spoolmanTagRx = /\bSpoolman\s*#(\d+)\b/i;
       let imported = 0;
       for (const h of hits) {
         const cid = Number(h.id || 0);
         if (!cid || deletedSet.has(cid)) continue;
         const hRfid = String(h.RFID || "").trim().toUpperCase();
         const validRfid = hRfid.length >= 8 && !/^0+$/.test(hRfid) ? hRfid : "";
+        const hNote = String(h.note || "");
+        if (validRfid && archivedRfids.has(validRfid)) {
+          if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
+          if (!store.deleted_cloud_spool_ids.includes(cid)) store.deleted_cloud_spool_ids.push(cid);
+          continue;
+        }
+        if (archivedUuids.size && [...archivedUuids].some(u => hNote.includes(u))) {
+          if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
+          if (!store.deleted_cloud_spool_ids.includes(cid)) store.deleted_cloud_spool_ids.push(cid);
+          continue;
+        }
+        const smMatch = spoolmanTagRx.exec(hNote);
+        if (smMatch) {
+          const smId = Number(smMatch[1] || 0);
+          if (smId > 0 && (archivedSpoolmanIds.has(smId) || activeSpoolmanIds.has(smId))) continue;
+        }
+        const tagMatch = orphanedTagRx.exec(hNote);
+        if (tagMatch) {
+          const taggedId = Number(tagMatch[1] || 0);
+          // Skip if it belongs to an active spool (already tracked) OR an archived/deleted spool ID (never resurrect!)
+          if (taggedId > 0) {
+            if (archivedIds.has(taggedId) || !activeIds.has(taggedId)) {
+              if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
+              if (!store.deleted_cloud_spool_ids.includes(cid)) store.deleted_cloud_spool_ids.push(cid);
+            }
+            continue;
+          }
+        }
         const already = store.spools.some(s =>
           Number(s.cloud_spool_id || 0) === cid ||
-          (validRfid && (String(s.tray_uuid || "").toUpperCase() === validRfid || String(s.tag_uid || "").toUpperCase() === validRfid))
+          (validRfid && (String(s.tray_uuid || "").toUpperCase() === validRfid || String(s.tag_uid || "").toUpperCase() === validRfid)) ||
+          (s.client_uuid && hNote.includes(String(s.client_uuid).trim()))
         );
         if (already) continue; // CRITICAL: NEVER overwrite remaining_g of already-tracked local spool!
         const totW = Math.max(50, Number(h.totalNetWeight || 1000));
@@ -3853,23 +3906,40 @@
       return { ok: false, away: true, error: __lastPcErrorDetail };
     }
 
+    const _SPOOL_OP_KINDS = new Set([
+      "spool_create", "spool_update", "spool_refill", "spool_restore", "spool_delete", "spool_finish", "weigh",
+      "dry", "dry_snooze", "dryer_start", "dryer_stop", "print_quick_deduct"
+    ]);
+    let _inFlightSpoolOpsCount = 0;
+    let _inFlightSpoolDelCount = 0;
+
     async function queueOrPushOp(op, method, path, payload) {
       const opWithId = { op_id: makeMobOpId(), ts: new Date().toISOString(), ...op };
+      const kindStr = String(opWithId.kind || "");
+      const isSpoolOp = _SPOOL_OP_KINDS.has(kindStr);
+      const isSpoolDel = (kindStr === "spool_delete" || kindStr === "spool_finish");
       if (!method || !path) {
         if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
         store.pending_ops.push({ ...opWithId, _method: method || null, _path: path || null, _payload: payload, _ts: Date.now() });
-        persist();
+        persist(isSpoolDel);
         flushPendingOpsToPc(true).catch(() => {});
         return { ok: false, queued: true };
       }
-      const r = await callPcIfReachable(method, path, payload, { force: true });
-      if (!r || !r.ok) {
-        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-        store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
-        persist();
-        return { ok: false, queued: true };
+      if (isSpoolOp) _inFlightSpoolOpsCount++;
+      if (isSpoolDel) _inFlightSpoolDelCount++;
+      try {
+        const r = await callPcIfReachable(method, path, payload, { force: true });
+        if (!r || !r.ok) {
+          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+          store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
+          persist(isSpoolDel);
+          return { ok: false, queued: true };
+        }
+        return r;
+      } finally {
+        if (isSpoolOp) _inFlightSpoolOpsCount = Math.max(0, _inFlightSpoolOpsCount - 1);
+        if (isSpoolDel) _inFlightSpoolDelCount = Math.max(0, _inFlightSpoolDelCount - 1);
       }
-      return r;
     }
 
     // Replays ALL queued offline operations idempotently (`op_id` + `client_temp_id` remapping + `ts` stale guard)!
@@ -3882,7 +3952,7 @@
         const queuedIds = new Set(snapshotOps.map(o => o.op_id).filter(Boolean));
         const batchKinds = new Set([
           "dry", "dry_snooze", "dryer_start", "dryer_stop", "delete_drying_log", "drying_clear", "weigh", "slot",
-          "maint_done", "maint_add", "maint_patch", "maint_del", "spool_delete",
+          "maint_done", "maint_add", "maint_patch", "maint_del", "spool_delete", "spool_finish",
           "spool_refill", "spool_restore",
           "bookmark_add", "bookmark_del", "mount_spool", "clear_plate",
           "print_quick_deduct", "print_fav", "print_manual", "print_del", "queue_del"
@@ -3991,6 +4061,7 @@
                 const tmpId = Number(tmpK);
                 if (realId > 0 && tmpId !== realId) {
                   (store.spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
+                  (store.archived_spools || []).forEach(s => { if (Number(s.id) === tmpId) s.id = realId; });
                   (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
                   (store.drying_logs || []).forEach(l => { if (l && Number(l.spool_id) === tmpId) l.spool_id = realId; });
                   (store.shopping_items || []).forEach(si => { if (si && Number(si.source_spool_id) === tmpId) si.source_spool_id = realId; });
@@ -4314,12 +4385,9 @@
             return cached ? { ...pr, slots: normalizePrinterSlots(cached) } : pr;
           })
         : store.printers_list;
-      const spoolOpKinds = new Set([
-        "spool_create", "spool_update", "spool_refill", "spool_restore", "spool_delete", "weigh",
-        "dry", "dry_snooze", "dryer_start", "dryer_stop", "print_quick_deduct"
-      ]);
-      const hasPendingSpoolOps = !opts.fromRestore && prevPendingOps.some(op => op && spoolOpKinds.has(String(op.kind || "")));
-      const hasPendingSpoolDel = !opts.fromRestore && prevPendingOps.some(op => op && op.kind === "spool_delete");
+      const spoolOpKinds = _SPOOL_OP_KINDS;
+      const hasPendingSpoolOps = !opts.fromRestore && (_inFlightSpoolOpsCount > 0 || prevPendingOps.some(op => op && spoolOpKinds.has(String(op.kind || ""))));
+      const hasPendingSpoolDel = !opts.fromRestore && (_inFlightSpoolDelCount > 0 || prevPendingOps.some(op => op && (op.kind === "spool_delete" || op.kind === "spool_finish")));
       const hasPendingSlotOps = !opts.fromRestore && prevPendingOps.some(op => op && op.kind === "slot");
       const prevSlots = Array.isArray(store.slots) ? store.slots : [];
       let mergedSpools = (!hasPendingSpoolOps && Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length))
@@ -8052,7 +8120,7 @@
         store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "spool_delete" && Number(op.spool_id) === idNum));
         cancelledPendingDelete = store.pending_ops.length !== beforeLen;
       }
-      persist();
+      persist(true);
       vibrateIfEnabled();
       renderSpoolsInventory();
       if (idNum > 0 && !cancelledPendingDelete) {
@@ -8083,13 +8151,13 @@
           return;
         }
       }
-      const deletedCloudId = sp?.cloud_spool_id ? Number(sp.cloud_spool_id) : null;
+      const deletedCloudId = _resolveCloudIdForArchive(sp);
       if (deletedCloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
       }
       arch.splice(idx, 1);
-      persist();
+      persist(true);
       if (!skipConfirm) vibrateIfEnabled();
       renderSpoolsInventory();
       renderMobMyShopping();
@@ -10236,13 +10304,23 @@
       saveSpoolFromEditor();
     }
 
+    function _resolveCloudIdForArchive(sp) {
+      if (!sp) return null;
+      if (sp.cloud_spool_id && Number(sp.cloud_spool_id) > 0) return Number(sp.cloud_spool_id);
+      try {
+        const hit = matchSpoolInCloudHits(sp, __cloudFilamentsCache?.hits || []);
+        if (hit && Number(hit.id) > 0) return Number(hit.id);
+      } catch (_) {}
+      return null;
+    }
+
     function deleteSpoolFromEditor() {
       const editId = document.getElementById("se-id").value;
       if (!editId) return;
       if (!confirm(isMobPl() ? `Usunąć / zarchiwizować szpulę #${editId}?` : `Delete / archive spool #${editId}?`)) return;
       const editNum = Number(editId);
       const targetSp = (store.spools || []).find(s => String(s.id) === String(editId));
-      const deletedCloudId = targetSp?.cloud_spool_id ? Number(targetSp.cloud_spool_id) : null;
+      const deletedCloudId = _resolveCloudIdForArchive(targetSp);
       if (deletedCloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
@@ -10251,7 +10329,7 @@
       if (targetSp && Number.isFinite(editNum) && editNum > 0) {
         if (!Array.isArray(store.archived_spools)) store.archived_spools = [];
         store.archived_spools = store.archived_spools.filter(s => String(s.id) !== String(editId));
-        store.archived_spools.unshift({ ...targetSp, archived: true });
+        store.archived_spools.unshift({ ...targetSp, cloud_spool_id: deletedCloudId || targetSp.cloud_spool_id || null, archived: true });
       }
       (store.slots || []).forEach(sl => { if (String(sl.spool_id) === String(editId)) sl.spool_id = null; });
       if (store.printer && String(store.printer.mounted_spool_id) === String(editId)) {
@@ -10289,9 +10367,9 @@
             });
           }
         }
-        persist();
+        persist(true);
       } else {
-        persist();
+        persist(true);
         queueOrPushOp({ kind: "spool_delete", spool_id: editNum, cloud_spool_id: deletedCloudId }, "DELETE", `/api/spools/${encodeURIComponent(editId)}`, null);
       }
       vibrateIfEnabled();
@@ -10314,7 +10392,7 @@
         : `Mark spool "${title}" as empty (0 g)?\n\n• Sets 0 g (was ${remG.toFixed(1)} g) and moves to Archive.\n• Automatically self-calibrates your waste factor on PC!`;
       if (!confirm(msg)) return;
 
-      const cloudId = targetSp.cloud_spool_id ? Number(targetSp.cloud_spool_id) : null;
+      const cloudId = _resolveCloudIdForArchive(targetSp);
       if (cloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(cloudId)) store.deleted_cloud_spool_ids.push(cloudId);
@@ -10322,6 +10400,7 @@
 
       const archivedCopy = {
         ...targetSp,
+        cloud_spool_id: cloudId || targetSp.cloud_spool_id || null,
         weight_used: Number(labelW.toFixed(2)),
         remaining_g: 0,
         remaining_grams: 0,
@@ -10329,9 +10408,11 @@
         archived: true
       };
       store.spools = (store.spools || []).filter(s => String(s.id) !== idStr);
-      if (!Array.isArray(store.archived_spools)) store.archived_spools = [];
-      store.archived_spools = store.archived_spools.filter(s => String(s.id) !== idStr);
-      store.archived_spools.unshift(archivedCopy);
+      if (Number.isFinite(idNum) && idNum > 0) {
+        if (!Array.isArray(store.archived_spools)) store.archived_spools = [];
+        store.archived_spools = store.archived_spools.filter(s => String(s.id) !== idStr);
+        store.archived_spools.unshift(archivedCopy);
+      }
       (store.slots || []).forEach(sl => { if (String(sl.spool_id) === idStr) sl.spool_id = null; });
       if (store.printer && String(store.printer.mounted_spool_id) === idStr) store.printer.mounted_spool_id = null;
       (store.printers_list || []).forEach(pr => {
@@ -10341,7 +10422,38 @@
           pr.slots.forEach(sl => { if (sl && String(sl.spool_id) === idStr) sl.spool_id = null; });
         }
       });
-      persist();
+
+      if (Number.isFinite(idNum) && idNum < 0) {
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        if (_flushPendingOpsPromise) {
+          store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
+            kind: "spool_finish",
+            spool_id: idNum,
+            cloud_spool_id: cloudId,
+            _ts: Date.now()
+          });
+        } else {
+          store.pending_ops = store.pending_ops.filter(op => op && Number(op.spool_id ?? op.client_temp_id) !== idNum);
+          if (cloudId) {
+            store.pending_ops.push({
+              op_id: makeMobOpId(),
+              ts: new Date().toISOString(),
+              kind: "spool_finish",
+              spool_id: null,
+              cloud_spool_id: cloudId,
+              _ts: Date.now()
+            });
+          }
+        }
+      }
+
+      persist(true);
+      vibrateIfEnabled();
+      closeSpoolEditorModal();
+      closeSpoolSheet();
+      renderAll();
 
       let calMsg = "";
       if (Number.isFinite(idNum) && idNum > 0) {
@@ -10352,7 +10464,11 @@
             `/api/spools/${encodeURIComponent(idStr)}/finish`,
             null
           );
-          const wc = res?.waste_calibration;
+          let bodyObj = res;
+          if (res && typeof res.body === "string") {
+            try { bodyObj = JSON.parse(res.body || "{}"); } catch (_) {}
+          }
+          const wc = bodyObj?.waste_calibration;
           if (wc && wc.updated) {
             calMsg = pl
               ? ` • 🧠 Straty: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`
@@ -10362,10 +10478,6 @@
           console.warn("mobFinishSpool sync", e);
         }
       }
-      vibrateIfEnabled();
-      closeSpoolEditorModal();
-      closeSpoolSheet();
-      renderAll();
       const shellMsg = !targetSp.is_refill ? (pl ? " • +1 pusta szpula" : " • +1 empty spool") : "";
       showMobToast(
         pl
@@ -10558,7 +10670,7 @@
           if (Array.isArray(remoteLogs)) {
             const others = (Array.isArray(store.spool_usage_logs) ? store.spool_usage_logs : []).filter(x => Number(x?.spool_id) !== sid);
             store.spool_usage_logs = [...remoteLogs, ...others].slice(0, 800);
-            saveStore();
+            persist();
             if (Number(activeSpoolModalId) === sid) {
               _paintMobSpoolUsageLogsDom(sid, getMobSpoolUsageLogsLocal(sid), mobSpoolUsageFilter);
             }
@@ -18505,7 +18617,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.76";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.77";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

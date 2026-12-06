@@ -11410,8 +11410,17 @@ window.finishSpool = async (spoolId) => {
   const hadSlots = Boolean(sp && (sp.assigned_slots || []).length);
   try {
     const res = await api(`/api/spools/${spoolId}/finish`, { method: "POST" });
+    state._archivedCache = null;
+    if (state.dashboard && Array.isArray(state.dashboard.spools)) {
+      state.dashboard.spools = state.dashboard.spools.filter((s) => Number(s.id) !== Number(spoolId));
+      state.dashboard.archived_spools_count = Number(state.dashboard.archived_spools_count || 0) + 1;
+    }
+    if (Array.isArray(state._lastSpools)) {
+      state._lastSpools = state._lastSpools.filter((s) => Number(s.id) !== Number(spoolId));
+      renderSpoolsInventory(state._lastSpools);
+    }
     closeModal("modal-weigh");
-    loadDashboard();
+    await loadDashboard();
     const wc = res?.waste_calibration;
     let calNote = "";
     if (wc && wc.updated) {
@@ -11451,7 +11460,7 @@ window.finishSpool = async (spoolId) => {
               ? (pl ? "Przywrócono szpulę i poprzednią wagę. Przypisz ją ponownie do slotu AMS." : "Spool & previous weight restored. Reassign it to its AMS slot.")
               : (pl ? "Przywrócono szpulę i poprzednią wagę." : "Spool & previous weight restored.")
           );
-          loadDashboard();
+          await loadDashboard();
         } catch (err) {
           toast(err.message || "Restore error", "error");
         }
@@ -11472,24 +11481,37 @@ window.finishSpoolFromWeighModal = () => {
 window.archiveSpool = async (spoolId) => {
   const pl = isPlLang();
   if (!confirm(pl ? "Zarchiwizować szpulę?" : "Archive this spool?")) return;
-  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  const sp = (state.dashboard?.spools || []).find((s) => Number(s.id) === Number(spoolId));
   const hadSlots = Boolean(sp && (sp.assigned_slots || []).length);
-  await api(`/api/spools/${spoolId}`, { method: "DELETE" });
-  loadDashboard();
-  const name = sp ? `${sp.brand} ${sp.material} ${sp.color_name || ""}`.trim() : `#${spoolId}`;
-  const el = toast(pl ? `Zarchiwizowano: ${name}` : `Archived: ${name}`);
-  if (el) {
-    const undo = document.createElement("button");
-    undo.type = "button";
-    undo.className = "btn btn-secondary btn-sm";
-    undo.style.marginLeft = "10px";
-    undo.textContent = pl ? "Cofnij" : "Undo";
-    undo.addEventListener("click", async () => {
-      undo.disabled = true;
-      await window.restoreSpool(spoolId, hadSlots);
-      el.remove();
-    });
-    el.appendChild(undo);
+  try {
+    await api(`/api/spools/${spoolId}`, { method: "DELETE" });
+    state._archivedCache = null;
+    if (state.dashboard && Array.isArray(state.dashboard.spools)) {
+      state.dashboard.spools = state.dashboard.spools.filter((s) => Number(s.id) !== Number(spoolId));
+      state.dashboard.archived_spools_count = Number(state.dashboard.archived_spools_count || 0) + 1;
+    }
+    if (Array.isArray(state._lastSpools)) {
+      state._lastSpools = state._lastSpools.filter((s) => Number(s.id) !== Number(spoolId));
+      renderSpoolsInventory(state._lastSpools);
+    }
+    await loadDashboard();
+    const name = sp ? `${sp.brand} ${sp.material} ${sp.color_name || ""}`.trim() : `#${spoolId}`;
+    const el = toast(pl ? `Zarchiwizowano: ${name}` : `Archived: ${name}`);
+    if (el) {
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "btn btn-secondary btn-sm";
+      undo.style.marginLeft = "10px";
+      undo.textContent = pl ? "Cofnij" : "Undo";
+      undo.addEventListener("click", async () => {
+        undo.disabled = true;
+        await window.restoreSpool(spoolId, hadSlots);
+        el.remove();
+      });
+      el.appendChild(undo);
+    }
+  } catch (err) {
+    toast(err?.message || (pl ? "Nie udało się zarchiwizować szpuli" : "Failed to archive spool"), "error");
   }
 };
 
@@ -14586,7 +14608,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.76";
+    const curVer = info?.current_version || "8.3.77";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

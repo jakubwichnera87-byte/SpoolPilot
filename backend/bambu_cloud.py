@@ -1863,14 +1863,18 @@ async def sync_cloud_filament_manager(
             # Load deleted tombstones + archived cloud IDs so deleted spools NEVER resurrect from Cloud!
             cur_del = await conn.execute("SELECT cloud_spool_id FROM deleted_cloud_spools")
             deleted_cloud_ids: set[int] = {int(r["cloud_spool_id"]) for r in await cur_del.fetchall() if r["cloud_spool_id"]}
-            cur_arch = await conn.execute("SELECT cloud_spool_id, tray_uuid, tag_uid FROM spools WHERE archived = 1")
+            cur_arch = await conn.execute("SELECT cloud_spool_id, tray_uuid, tag_uid, client_uuid FROM spools WHERE archived = 1")
             archived_rfids: set[str] = set()
+            archived_client_uuids: set[str] = set()
             for ar in await cur_arch.fetchall():
                 if ar["cloud_spool_id"]:
                     deleted_cloud_ids.add(int(ar["cloud_spool_id"]))
                 for rf in (_clean_cloud_rfid(ar["tray_uuid"]), _clean_cloud_rfid(ar["tag_uid"])):
                     if rf:
                         archived_rfids.add(rf)
+                c_uuid_ar = str(ar["client_uuid"] or "").strip() if "client_uuid" in ar.keys() else ""
+                if c_uuid_ar:
+                    archived_client_uuids.add(c_uuid_ar)
 
             url = f"{_api_base(region)}/v1/design-user-service/my/filament/v2"
             async with httpx.AsyncClient(timeout=20.0) as client:
@@ -1975,8 +1979,11 @@ async def sync_cloud_filament_manager(
                     h_rfid = _clean_cloud_rfid(h.get("RFID"))
                     if h_rfid and h_rfid in archived_rfids:
                         continue
+                    h_note_str = str(h.get("note") or "")
+                    if archived_client_uuids and any(cu in h_note_str for cu in archived_client_uuids):
+                        continue
                     # Do not import an orphaned note tag pointing to a deleted/archived local spool ID (or duplicate tag)
-                    m_orphan = orphaned_tag_pat.search(str(h.get("note") or ""))
+                    m_orphan = orphaned_tag_pat.search(h_note_str)
                     if m_orphan:
                         tagged_id = int(m_orphan.group(1))
                         if tagged_id not in active_spool_ids or tagged_id in matched_by_local_id:
