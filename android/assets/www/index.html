@@ -2125,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.72",
+      getAppVersion: () => "8.3.73",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -18328,7 +18328,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.72";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.73";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -19050,10 +19050,10 @@
       { id: "m_calc_vol", ico: "⚡", en: "Volumetric Flow Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s)", catEn: "Calc", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw hotend", run: () => _openMobCalcFocus("mcs-vol-s") },
       { id: "m_calc_bolts", ico: "📏", en: "Metric Bolts & Heat-Set Inserts (M2–M6)", pl: "Tabela otworów pod śruby i inserty M2–M6", catEn: "Calc", catPl: "Kalkulator", kw: "bolts inserts sruby gwinty inserty m2 m3 m4 m5 m6", run: () => _openMobCalcFocus("mcs-bolt-sel") },
       { id: "m_calc_ams", ico: "🎨", en: "AMS Batch & Purge (Poop) Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge)", catEn: "Calc", catPl: "Kalkulator", kw: "ams purge poop odpad kalkulator koszt kopie", run: () => _openMobCalcFocus("mcs-ams-copies") },
-      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets (.3mf / .gcode)", pl: "G-code Studio: 86 Presetów (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
+      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 94 Presets & Z-Hop (.3mf / .gcode)", pl: "G-code Studio: 94 Presety i Z-Hop (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset zhop z-hop spiral slope normal lift", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
       { id: "m_gs_nozzles", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty", catEn: "G-code", catPl: "G-code", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("nozzles"); } },
       { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
-      { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard", pl: "G-code Studio: Kreator profilu drukarki", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
+      { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard & Z-Hop", pl: "G-code Studio: Kreator profilu drukarki i Z-Hop", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode zhop z-hop chlodzenie mqtt", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
       { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
       { id: "m_lib", ico: "🧊", en: "PC 3D Model Library (.3mf / .stl)", pl: "Biblioteka modeli 3D z PC (.3mf / .stl)", catEn: "Library", catPl: "Biblioteka", kw: "library biblioteka modeli pliki 3mf stl", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("lib"); } },
       { id: "m_sd", ico: "💾", en: "Printer microSD Card & Timelapse", pl: "Karta microSD drukarki i Timelapse", catEn: "Library", catPl: "Biblioteka", kw: "sd card karta pamieci timelapse filmy nagrania", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("sd"); } },

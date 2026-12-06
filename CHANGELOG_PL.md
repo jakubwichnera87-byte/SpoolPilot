@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.73] - 2026-12-06
+
+### Dodano
+- **Pełne ustawienia Z-Hop oraz chłodzenia LIVE LAN MQTT w mobilnym Kreatorze na Androidzie (`android/assets/www/gcode_studio_mobile.js`, `android/assets/www/index.html`):**
+  - Dodano sekcję **🔼 Z-Hop & Unikanie kolizji dyszy (Ekstruder)** w aplikacji Android (`☰ Więcej → G-code i Profile Studio → Kreator`) z 7 szybkimi przyciskami sytuacyjnymi, 4 polami Bambu Studio (`z_hop`, `z_hop_types`, `retract_lift_above`, `retract_lift_below`) i ściągą „Który tryb do czego?”.
+  - Dodano również **❄️💨 Chłodzenie LIVE do dokładnej °C (LAN MQTT)** wraz z polem **🎯 Docelowa temp. stołu LAN MQTT (°C)** i automatycznym wykluczaniem opcji czasowych w mobilnym Kreatorze oraz zaktualizowano szybką wyszukiwarkę na Androidzie (`94 Presety`, `Z-Hop`).
+
 ## [8.3.72] - 2026-12-06
 
 ### Dodano
