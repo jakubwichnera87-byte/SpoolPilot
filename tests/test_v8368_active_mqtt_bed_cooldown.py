@@ -168,6 +168,7 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     cfg = WizardConfig(
         base_printer="Bambu Lab A1 mini 0.4 nozzle",
         cool_park_center=True,
+        cool_target_temp=41,
         wait_bed_cool=True,
         wait_bed_cool_temp="39",
         present_print=True,
@@ -177,8 +178,9 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     )
     built = build_wizard_gcodes(cfg)
     eg = built["machine_end_gcode"]
-    assert "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling" in eg
+    assert "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling TARGET=41" in eg
     assert "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=" in eg
+    assert "TARGET=41" in eg
     assert "G1 Z{min(max_layer_z + 10.0, 180.0)} F1200" in eg
     assert "Unified Post-Print Cooling" not in eg
     assert "G4 S" not in eg
@@ -202,6 +204,7 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     )
     detected, _notes = load_wizard_config_from_profile(str(prof))
     assert detected.cool_park_center is True
+    assert detected.cool_target_temp == 41
 
 
 def test_printer_hub_set_cooling_fans_a1m_corexy_and_running_guard():
@@ -410,6 +413,34 @@ def test_closed_loop_bed_cooldown_sweep_park_timeout_and_guards(tmp_path: Path, 
         assert "M106 P1 S0" in sent[-1]["print"]["param"]
         assert "G1 X-13 Y180 F6000" in sent[-1]["print"]["param"]
         assert "M18" in sent[-1]["print"]["param"]
+
+        # 8) Per-profile TARGET=41 in .3mf overrides global 35 C and stops/parks at 40.5 C!
+        sent.clear()
+        hub.state["gcode_state"] = "FINISH"
+        hub.state["bed_temp"] = 55.0
+        sess_t41 = ActivePrintSession(
+            printer_id=1,
+            subtask_name="PETG41",
+            gcode_file="PETG41.gcode.3mf",
+            subtask_id="sub-cool-41",
+            gcode=GcodeAnalysis(
+                wants_mqtt_bed_cool=True,
+                mqtt_bed_cool_target_c=41.0,
+                mqtt_cool_sweep=sweep_bounds,
+            ),
+        )
+        hub._active_session = sess_t41
+        await hub._finalize_print_session("completed")
+        hub._cancel_active_cool_reconfirm()
+        assert hub._bed_cooldown_target_c == 41.0
+        assert hub.state["bed_cooldown_target"] == 41.0
+        hub.state["bed_temp"] = 40.5
+        await hub._check_bed_cooldown()
+        assert hub._bed_cooldown_armed is False
+        assert hub._bed_cooldown_target_override is None
+        assert hub.state["active_bed_sweep"] is False
+        assert "M106 P1 S0" in sent[-1]["print"]["param"]
+        assert "G1 X-13 Y180 F6000" in sent[-1]["print"]["param"]
 
     asyncio.run(_run())
 

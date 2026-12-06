@@ -3615,6 +3615,7 @@ def _apply_cool_park_center(
     is_raw_gcode: bool = False,
     base_printer: str = "",
     raw_max_z: Optional[float] = None,
+    target_temp: Optional[int] = None,
 ) -> Tuple[str, List[str]]:
     """Hovers +10 mm above the printed model (after lifting Z + 15 mm FIRST, strictly guarded against
     print_sequence == 'by object' and max_layer_z > max_z - 5 mm), keeps steppers energized (defers M18),
@@ -3630,6 +3631,14 @@ def _apply_cool_park_center(
     bed_max = env["bed_max"]
     park_x = env["park_x"]
     park_y = env["park_y"]
+    t_clamped: Optional[int] = None
+    if target_temp is not None:
+        try:
+            t_clamped = max(20, min(65, int(round(float(target_temp)))))
+        except (TypeError, ValueError):
+            t_clamped = None
+    target_tok = f" TARGET={t_clamped}" if t_clamped is not None else ""
+    target_lbl = f"{t_clamped}°C" if t_clamped is not None else "zadanej °C"
     fan_cmds = (
         "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
         "M106 P2 S255 ; 100% aux fan ON (CoreXY)\n"
@@ -3648,12 +3657,12 @@ def _apply_cool_park_center(
             y_min = max(bed_min, cy - rad)
             y_max = min(bed_max, cy + rad)
             block = (
-                "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+                f"\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling{target_tok}\n"
                 "M400\n"
                 "M104 S0 ; hotend off\n"
                 "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
                 f"; (Preset) MQTT_COOL_SWEEP_SAFE XMIN={x_min:.1f} XMAX={x_max:.1f} XMID={cx:.1f} "
-                f"YMIN={y_min:.1f} YMAX={y_max:.1f} YMID={cy:.1f} ZUP={z_up} PARKX={park_x:g} PARKY={park_y:g}\n"
+                f"YMIN={y_min:.1f} YMAX={y_max:.1f} YMID={cy:.1f} ZUP={z_up} PARKX={park_x:g} PARKY={park_y:g}{target_tok}\n"
                 "G90\n"
                 f"G1 Z{z_safe} F1200 ; lift Z FIRST (+15mm above model) before any XY move\n"
                 f"G1 X{cx:g} Y{cy:g} F6000 ; center part-cooling fan duct directly over print/bed\n"
@@ -3668,17 +3677,17 @@ def _apply_cool_park_center(
                 out,
                 flags=re.M,
             )
-            note = f"Omiatanie +10 mm nad modelem (Z{z_hover} mm, X{cx:g} Y{cy:g}) + nawiew 100% do zadanej °C (LAN MQTT)"
+            note = f"Omiatanie +10 mm nad modelem (Z{z_hover} mm, X{cx:g} Y{cy:g}) + nawiew 100% do {target_lbl} (LAN MQTT)"
             return out, [note]
 
         block = (
-            "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+            f"\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling{target_tok}\n"
             "M400\n"
             "M104 S0 ; hotend off\n"
             "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
             f"{fan_cmds}"
         )
-        note = "Włączono nawiew 100% pod chłodzenie LAN MQTT (pominięto omiatanie — 'by object' lub model zbyt wysoki)"
+        note = f"Włączono nawiew 100% pod chłodzenie LAN MQTT do {target_lbl} (pominięto omiatanie — 'by object' lub model zbyt wysoki)"
         return _inject_before_finish_sound_or_m18(end_gcode, block), [note]
 
     cond = f'max_layer_z <= {safe_ceiling:.1f} && print_sequence != "by object"'
@@ -3691,13 +3700,13 @@ def _apply_cool_park_center(
     z_up_expr = f"{{min(max_layer_z + 80.0, {max_z:.1f})}}"
 
     block = (
-        "\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+        f"\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling{target_tok}\n"
         "M400\n"
         "M104 S0 ; hotend off\n"
         "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
         f"{{if {cond}}}\n"
         f"; (Preset) MQTT_COOL_SWEEP_SAFE XMIN={x_in_min} XMAX={x_in_max} XMID={x_mid} "
-        f"YMIN={y_in_min} YMAX={y_in_max} YMID={y_mid} ZUP={z_up_expr} PARKX={park_x:g} PARKY={park_y:g}\n"
+        f"YMIN={y_in_min} YMAX={y_in_max} YMID={y_mid} ZUP={z_up_expr} PARKX={park_x:g} PARKY={park_y:g}{target_tok}\n"
         "G90\n"
         f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over model\n"
         f"G1 X{x_mid} Y{y_mid} F6000 ; center part-cooling fan duct (behind nozzle) over print\n"
@@ -3720,7 +3729,7 @@ def _apply_cool_park_center(
         flags=re.M,
     )
     return out, [
-        f"Omiatanie +10 mm nad modelem do zadanej °C (LAN MQTT, blokada 'by object' i Z≤{safe_ceiling:g} mm) + auto-parkowanie po ostygnięciu"
+        f"Omiatanie +10 mm nad modelem do {target_lbl} (LAN MQTT, blokada 'by object' i Z≤{safe_ceiling:g} mm) + auto-parkowanie po ostygnięciu"
     ]
 
 

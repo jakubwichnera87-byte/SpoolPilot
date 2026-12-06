@@ -1405,12 +1405,16 @@
                 <span>${esc(tr("Prędkość od 2. warstwy", "Print Speed from Layer 2"))}</span>
                 <select class="input select-sm" onchange="gsWizSet('layer2_speed', this.value)">${optList(["100%", "50%", "124%", "166%"], cfg.layer2_speed, "layer2_speed")}</select>
               </label>
+              <label class="gs-field" id="gs-wiz-mqtt-target-wrap" style="opacity:${cfg.cool_park_center ? "1" : "0.5"}">
+                <span>🎯 ${esc(tr("Docelowa temp. stołu LAN MQTT (°C)", "Live LAN MQTT Target Bed Temp (°C)"))}</span>
+                <input id="gs-wiz-mqtt-target" type="number" class="input select-sm" min="20" max="65" step="1" ${cfg.cool_park_center ? "" : "disabled"} value="${Number(cfg.cool_target_temp || 35)}" oninput="gsWizSet('cool_target_temp', Math.max(20, Math.min(65, Number(this.value || 35))))" />
+              </label>
               <label class="gs-field" id="gs-wiz-cool-temp-wrap" style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
-                <span>❄️ ${esc(tr("Tryb / czas chłodzenia (wymaga włączenia poniżej)", "Cooling Mode / Duration (requires toggle below)"))}</span>
+                <span>❄️ ${esc(tr("Tryb chłodzenia CZASOWEGO (offline)", "Timed Cooling Mode (Offline)"))}</span>
                 <select id="gs-wiz-cool-temp" class="input select-sm" ${cfg.wait_bed_cool ? "" : "disabled"} onchange="gsWizSet('wait_bed_cool_temp', this.value)">${optList(["90s", "45", "42", "39", "35"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}</select>
               </label>
               <label class="gs-field" id="gs-wiz-cool-sec-wrap" style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
-                <span>⏱️ ${esc(tr("Własny czas nadmuchu (s, 0 = wg trybu powyżej)", "Custom Fan Duration (s, 0 = use mode above)"))}</span>
+                <span>⏱️ ${esc(tr("Własny czas nadmuchu (s, 0 = wg trybu wyżej)", "Custom Fan Duration (s, 0 = use mode above)"))}</span>
                 <input id="gs-wiz-cool-sec" type="number" class="input select-sm" min="0" max="1800" step="15" ${cfg.wait_bed_cool ? "" : "disabled"} value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="gsWizSet('wait_bed_cool_sec', Number(this.value || 0))" />
               </label>
             </div>
@@ -1419,7 +1423,7 @@
               ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -12 mm przed cięciem, schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Pulls -12 mm before cut, cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
               ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
               ${chk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu wyżej). Działa bez uruchomionego SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode above). Works standalone without SpoolPilot; mutually exclusive with Live LAN MQTT."))}
-              ${chk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temperatury stołu z czujnika, po czym sam odjeżdża, wysuwa stół i wyłącza silniki (blokada 'by object'). Zastępuje chłodzenie czasowe i boczne parkowanie.", "Sweeps +10 mm over the model until the live bed sensor hits exact target °C, then auto-parks, presents the plate & disables steppers ('by object' guarded). Replaces timed cooling & side-park."))}
+              ${chk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temperatury stołu z pola wyżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki (blokada 'by object'). Zastępuje chłodzenie czasowe i boczne parkowanie.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C set above (e.g. 35°C), then auto-parks, presents the plate & disables steppers ('by object' guarded). Replaces timed cooling & side-park."))}
               ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
               ${chk("end_lamp_blink", tr("Mignij 3× lampką LED na koniec", "Blink LED 3× on Finish"), tr("Ciche powiadomienie wizualne — 3× mrugnięcie LED-em kamery przez SpoolPilot LAN MQTT (A1/A1 mini/P1S) oraz M960 na X1C.", "Silent visual alert — flashes camera/chamber LED 3× via SpoolPilot LAN MQTT (A1/A1 mini/P1S) & M960 on X1C."))}
               ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
@@ -1487,15 +1491,26 @@
     if (key === "wait_bed_cool" || key === "wait_bed_cool_temp" || key === "wait_bed_cool_sec") {
       gs.wizConfig.post_fan_cool_90s = false;
     }
-    if (key === "wait_bed_cool" || key === "slow_anneal_cooldown" || key === "cool_park_center") {
+    if (
+      key === "wait_bed_cool" ||
+      key === "slow_anneal_cooldown" ||
+      key === "cool_park_center" ||
+      key === "present_print" ||
+      key === "end_showcase_pose"
+    ) {
       const coolOn = !!gs.wizConfig.wait_bed_cool;
-      const anyCool = coolOn || !!gs.wizConfig.slow_anneal_cooldown || !!gs.wizConfig.cool_park_center;
+      const mqttOn = !!gs.wizConfig.cool_park_center;
+      const anyCool = coolOn || !!gs.wizConfig.slow_anneal_cooldown || mqttOn;
+      const mt = document.getElementById("gs-wiz-mqtt-target");
+      const mtw = document.getElementById("gs-wiz-mqtt-target-wrap");
       const ct = document.getElementById("gs-wiz-cool-temp");
       const cs = document.getElementById("gs-wiz-cool-sec");
       const eb = document.getElementById("gs-wiz-end-bed");
       const ctw = document.getElementById("gs-wiz-cool-temp-wrap");
       const csw = document.getElementById("gs-wiz-cool-sec-wrap");
       const ebw = document.getElementById("gs-wiz-end-bed-wrap");
+      if (mt) mt.disabled = !mqttOn;
+      if (mtw) mtw.style.opacity = mqttOn ? "1" : "0.5";
       if (ct) ct.disabled = !coolOn;
       if (cs) cs.disabled = !coolOn;
       if (ctw) ctw.style.opacity = coolOn ? "1" : "0.5";

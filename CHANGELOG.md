@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.71] - 2026-12-06
+
+### Added
+- **Direct Target Bed Temperature Controls for Live LAN MQTT Cooling (`frontend/gcode_studio.js`, `frontend/index.html`, `frontend/app.js`, `backend/gcode_studio/*`, `backend/gcode_analysis.py`, `backend/printer_hub.py`):**
+  - Added per-profile **Live LAN MQTT Target Bed Temp (°C)** (`cool_target_temp`, `20–65 °C`) directly inside G-code Studio Wizard, emitted as `TARGET=<temp>` in the End G-code marker and honored by `PrinterHub` over the global default.
+  - Added an inline `≤ [35] °C` input right next to the **Active Fan Bed Cooldown** checkbox in **Settings → Workshop** (synced 1:1 with `bed_cooled_temp_c`).
+
 ## [8.3.70] - 2026-12-06
 
 ### Fixed
