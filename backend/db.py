@@ -546,6 +546,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "waste_calibration_samples": "0",
     "waste_last_calibrated_at": "",
     "waste_last_drift_g": "0.0",
+    "blink_led_on_finish": "false",
     "extra_reusable_spools": "0",
     "cloud_sync_enabled": "true",
     "cloud_sync_interval_sec": "60",

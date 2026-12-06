@@ -619,17 +619,17 @@ PRESETS: List[Preset] = [
         name="Anty-nitka: czyszczenie końcówki dyszy po druku",
         category="Koniec & Automatyzacja",
         icon="🧼",
-        short_desc="Szybka retrakcja -2.2 mm, zbicie temp. dyszy i 3× strząsnięcie na szczotce (zero nitki!).",
+        short_desc="Retrakcja -12 mm przed cięciem, schłodzenie dyszy do 140°C (M109 S140) i 3× strząśnięcie (zero nitki!).",
         details=(
             "CO ROBI:\n"
-            "• Natychmiast po ostatniej ścieżce zbija grzanie dyszy (M104 S140) i robi ostrzejszą retrakcję -2.2 mm (F3600), żeby nie zostawić 'gluta' ani ciągnącej się nitki na szczycie modelu.\n"
-            "• Po cofnięciu filamentu AMS (M621 S255) nad wycieraczką (X-13.5) chłodzi końcówkę dyszy wentylatorem 100% przez 12 s i robi 3× szybkie przetarcie o silikonową wycieraczkę (X-13.5 ↔ X0).\n\n"
+            "• Nad modelem robi szybką retrakcję -1.8 mm (F3600), a następnie nad zsypem (X-13.5 / X-48.2) powoli opróżnia strefę topnienia (-12 mm @ F600) tuż PRZED cięciem AMS (M620/T255), dzięki czemu dysza nie cieknie w drodze do obcinaka.\n"
+            "• Po cofnięciu filamentu (M621 S255) lub bez AMS unload (-8 mm) realnie schładza dyszę wentylatorem 100% do 140°C (M109 S140), wyłącza grzałkę (M104 S0) i robi 3× strzał wycieraczką na zastygłej końcówce (PLA/PETG/ABS).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• W 100% bezpieczne dla AMS Lite (nie narusza cięcia ani wycofywania filamentu M620/M621).\n"
-            "• Wydłuża końcówkę druku o zaledwie ~15 sekund, a dysza zostaje idealnie czysta bez sterczącej nitki."
+            "• W 100% bezpieczne dla AMS Lite (nie narusza cięcia M620/M621 i nie wciąga miękkiego filamentu w koła ekstrudera).\n"
+            "• Działa zarówno z cofaniem do AMS, jak i bez niego (tryb seryjny)."
         ),
         badge="AMS Safe",
-        watch_out="Dodaje tylko ~15 s na końcu; eliminuje zwisającą nitkę z dyszy i kropkę na szczycie modelu.",
+        watch_out="Eliminuje zwisającą nitkę z dyszy na PLA, PETG i ABS (schładza dyszę do 140°C przed strzepnięciem).",
     ),
     Preset(
         id="pause_at_layer",
@@ -822,19 +822,19 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="end_lamp_blink_signal",
-        name="Sygnał wizualny: 5× mrugnięcie lampką",
+        name="Sygnał wizualny: 3× mrugnięcie LED",
         category="Koniec & Automatyzacja",
         icon="💡",
-        short_desc="Mruga 5 razy lampką głowicy (M960) na koniec — idealne ciche powiadomienie!",
+        short_desc="Mruga 3× diodą LED kamery przez SpoolPilot LAN MQTT (A1/A1 mini/P1S) oraz lampką M960 na X1C!",
         details=(
             "CO ROBI:\n"
-            "• Na końcu wydruku 5 razy miga podświetleniem głowicy (M960 S5 P0 / P1 co 0.4 s).\n"
-            "• Świetne w połączeniu z trybem Mute w nocy — od razu widzisz z drugiego końca pokoju lub na kamerze, że druk skończony.\n\n"
+            "• Na Bambu Lab A1 / A1 mini / P1S firmware ignoruje komendę G-code M960 S5 — dlatego SpoolPilot wykrywa ten znacznik w pliku .3mf i automatycznie 3× mruga fizyczną diodą kamery przez LAN MQTT (ledctrl) po zakończeniu wydruku!\n"
+            "• Na X1 / X1C / X1E dodatkowo miga podświetlanym logo głowicy bezpośrednio w G-code (M960 S5 P0/P1 + M400 P450).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
-            "• Na końcu zostawia lampkę zapaloną — jeśli śpisz w tym samym pokoju, połącz z 'Wyłącz lampkę głowicy'."
+            "• Po zakończeniu mrugania przywraca pierwotny stan lampki. Aby działało także na fabrycznych profilach bez edycji G-code, włącz opcję w Ustawienia → Warsztat."
         ),
         badge="AMS Safe",
-        watch_out="Idealne ciche powiadomienie wizualne (trwa 4 s).",
+        watch_out="Działa na A1/A1 mini/P1S (przez SpoolPilot LAN MQTT) oraz X1C (M960) — trwa ~2.7 s.",
     ),
     Preset(
         id="end_showcase_pose",
@@ -3075,13 +3075,16 @@ def _apply_auto_eject(
 def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_printer: str = "") -> Tuple[str, List[str]]:
     """
     3-Stage Anti-Ooze Clean Tip (eliminates hanging string WITHOUT breaking hot AMS cut M620/T255!):
-    1) Crisp -1.8 mm snap-retract right after G92 E0 (no string when lifting off the print).
+    1) Crisp -1.8 mm snap-retract right after G92 E0 (matches any Bambu Studio E-0.4..0.9 F* retract).
     2) On A1 / A1 mini: at printer's exact wiper_park (X-13.5 on A1 mini, X-48.2 on A1) RIGHT BEFORE
-       M620 S255 cuts the filament (with by-object Z-ceiling lift first!), evacuates -4.5 mm out of the
-       nozzle melt zone so the bottom of the nozzle tip is EMPTY when the blade cuts!
+       M620 S255 cuts the filament (with by-object Z-ceiling lift first!), pulls -12.0 mm slowly (F600)
+       out of the nozzle meltzone (13.8 mm total with Stage 1 — safely below the ~18-20 mm cutter blade
+       and extruder gears so zero jam/heat-creep risk while emptying the meltzone before traveling to X181/X267!).
        On CoreXY (P1/X1/H2D): skips negative-X A1 chute moves (only performs Stage 1 snap-retract).
-    3) Right AFTER M621 S255 (A1 / A1 mini only), lifts Z safely, cools 20s with 100% fan at wiper_park
-       below 150C glass transition, and runs Bambu's exact F3000-latch / F30000-snap purge wiper sequence.
+    3) Right AFTER M621 S255 (or before factory M104 S0 when AMS unload is disabled — adding a -8.0 mm
+       hot pull over the chute first), blasts 100% fan and waits for actual nozzle solidification via
+       Bambu's native bi-directional `M109 S140` before turning heater off (`M104 S0`) and running Bambu's
+       F3000-latch / F30000-snap purge wiper sequence on a cold, non-oozing tip.
     """
     g = end_gcode
     notes: List[str] = []
@@ -3093,9 +3096,9 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
     wiper_snap = env["wiper_snap"]
     is_corexy = bool(env.get("is_corexy"))
 
-    # Stage 1: Crisp snap-retract before first Z-lift (keep nozzle hot for M620 S255 / T255!)
+    # Stage 1: Crisp snap-retract before first Z-lift (matches Bambu Studio 2024-2026 F1800/F2400/F300 variants)
     new_g, n1 = re.subn(
-        r"G1\s+E-0\.8\s+F1800[^\n]*",
+        r"G1\s+E-0\.[4-9]\s+F\d+[^\n]*",
         "G1 E-1.8 F3600 ; (Anti-Ooze 1/3) crisp snap-retract before lift",
         g,
         count=1,
@@ -3119,7 +3122,7 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         notes.append("Drukarka CoreXY (P1/X1/H2D): zastosowano retrakcję -1.8 mm (pominięto ujemne ruchy X wycieraczki A1)")
         return g, notes
 
-    # Stage 2: Evacuate molten plastic from nozzle tip at exact wiper_park RIGHT BEFORE M620 S255 cuts the filament!
+    # Stage 2: Evacuate molten plastic from nozzle meltzone at exact wiper_park RIGHT BEFORE M620 S255 cuts!
     if is_raw_gcode:
         pre_cut_z_guard = ""
     else:
@@ -3129,21 +3132,22 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
             "{endif}\n"
         )
     evac_before_cut = (
-        f"; (Anti-Ooze 2/3) evacuate molten tip at X{wiper_park:g} BEFORE cutter slices filament!\n"
+        f"; (Anti-Ooze 2/3) evacuate molten zone (-12mm @ F600) at X{wiper_park:g} BEFORE cutter slices filament!\n"
         "G90\n"
         f"{pre_cut_z_guard}"
         f"G1 X{wiper_park:g} F3000 ; ensure over purge chute off the bed\n"
         "M83\n"
-        "G1 E-4.5 F1800 ; pull molten plug 4.5mm up out of nozzle orifice while gears still grip!\n"
+        "G1 E-12.0 F600 ; controlled slow pull out of meltzone (safe below 18-20mm cutter & gears, prevents dripping across bed!)\n"
         "G90\n"
         "M400\n"
     )
     m_pre_cut = re.search(r"^\s*M620\s+S255[^\n]*$", g, flags=re.M)
+    has_ams_unload = m_pre_cut is not None
     if m_pre_cut:
         g = g[:m_pre_cut.start()] + evac_before_cut + g[m_pre_cut.start():]
-        notes.append(f"Opróżnienie końcówki dyszy (-4.5 mm nad zsypem X{wiper_park:g}) tuż PRZED obcięciem filamentu M620/T255")
+        notes.append(f"Opróżnienie strefy topnienia (-12 mm @ F600 nad zsypem X{wiper_park:g}) tuż PRZED obcięciem M620/T255")
 
-    # Stage 3: Post-cut 20s freeze (<150C) + Bambu factory F3000-latch / F30000-snap wiper sequence
+    # Stage 3: True nozzle solidification (<=140C via M109 S140) + Bambu factory F3000-latch / F30000-snap wiper
     if is_raw_gcode:
         z_lift_snippet = (
             "G91\n"
@@ -3160,14 +3164,25 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
             f"G1 Z{{min(max_layer_z + 3.0, {max_z:.1f})}} F1200 ; lift +3mm above highest layer FIRST\n"
             "{endif}\n"
         )
+    no_ams_hot_retract = (
+        ""
+        if has_ams_unload
+        else (
+            "M83\n"
+            "G1 E-8.0 F600 ; (Anti-Ooze no-AMS-unload) pull molten filament 8mm out of tip while still hot\n"
+            "M400\n"
+        )
+    )
     wipe_block = (
-        "\n; (Preset) Anti-Ooze Clean Tip 3/3 (freeze <150C & Bambu F3000/F30000 wiper snap, collision-guarded)\n"
-        "M104 S0 ; nozzle heater off\n"
-        "M106 P1 S255 ; blast nozzle tip 100pct fan\n"
+        "\n; (Preset) Anti-Ooze Clean Tip 3/3 (solidify <=140C via M109 S140 & Bambu F3000/F30000 wiper snap, collision-guarded)\n"
         "G90\n"
         f"{z_lift_snippet}"
         f"G1 X{wiper_park:g} F3000 ; latch purge wiper paddle gently (Bambu F3000 speed)\n"
-        "G4 S20 ; 20s freeze below 150C glass-transition so zero secondary ooze forms\n"
+        f"{no_ams_hot_retract}"
+        "M106 P1 S255 ; blast nozzle tip 100pct fan for rapid cooling\n"
+        "M109 S140 ; wait until nozzle cools to <=140C (solidifies PLA/PETG/ABS — zero secondary ooze!)\n"
+        "M104 S0 ; nozzle heater completely off\n"
+        "M400 P500 ; brief settle on solid tip\n"
         f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
         f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
         f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
@@ -3181,10 +3196,14 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
     if m_ams:
         pos = m_ams.end()
         g = g[:pos] + wipe_block + g[pos:]
-        notes.append("20 s zamrożenie końcówki (<150°C) + 3× fabryczny strzał wycieraczki (F3000/F30000)")
+        notes.append("Schłodzenie dyszy do 140°C (M109 S140 + nawiew 100%) i 3× strzał wycieraczki na zastygłej końcówce (F3000/F30000)")
     else:
-        g = _inject_before_finish_sound_or_m18(g, wipe_block)
-        notes.append("20 s zamrożenie końcówki + 3× strzał wycieraczki")
+        m_m104 = re.search(r"^\s*M104\s+S0[^\n]*$", g, flags=re.M)
+        if m_m104:
+            g = g[:m_m104.start()] + wipe_block + g[m_m104.start():]
+        else:
+            g = _inject_before_finish_sound_or_m18(g, wipe_block)
+        notes.append("Retrakcja -8 mm nad zsypem, schłodzenie dyszy do 140°C (M109 S140) i 3× strzał wycieraczki")
     return g, notes
 
 
@@ -3539,14 +3558,19 @@ def _apply_slow_anneal_cooldown(end_gcode: str, hold_temp: int = 55, hold_sec: i
     return _apply_unified_post_cooling(end_gcode, wait_bed_temp=final_temp, slow_anneal=True)
 
 
-def _apply_end_lamp_blink(end_gcode: str, blinks: int = 5) -> Tuple[str, List[str]]:
-    """Blinks the A1/A1 mini toolhead logo lamp `blinks` times as a silent visual completion alert."""
+def _apply_end_lamp_blink(end_gcode: str, blinks: int = 3) -> Tuple[str, List[str]]:
+    """Marks the print for 3x visual LED blink on finish.
+    - On X1/X1C/X1E: M960 S5 P0/P1 with Bambu-native M400 P450 blinks the toolhead logo lamp directly in G-code.
+    - On A1/A1 mini/P1S (where firmware ignores M960 S5): SpoolPilot detects the `; (Preset) Visual LED blink completion alert`
+      marker in the .3mf and automatically flashes the physical camera/chamber LED via LAN MQTT (`ledctrl`) on completion!
+    """
+    n_blinks = max(1, min(10, int(blinks or 3)))
     lines = ["\n; (Preset) Visual LED blink completion alert", "M400"]
-    for _ in range(blinks):
-        lines.extend(["M960 S5 P0", "G4 P400", "M960 S5 P1", "G4 P400"])
+    for _ in range(n_blinks):
+        lines.extend(["M960 S5 P0", "M400 P450", "M960 S5 P1", "M400 P450"])
     block = "\n".join(lines) + "\n"
     return _inject_before_finish_sound_or_m18(end_gcode, block), [
-        f"Dodano sygnał wizualny: {blinks}× mrugnięcie lampką głowicy (M960)"
+        f"Dodano sygnał wizualny: {n_blinks}× mrugnięcie LED (MQTT A1/A1 mini/P1S + M960 X1C)"
     ]
 
 
@@ -3962,7 +3986,7 @@ def apply_presets_to_3mf(
                 pass  # Unified after loop so multiple cooling presets NEVER bounce up-down twice!
 
             elif pid == "end_lamp_blink_signal":
-                end_gcode, notes = _apply_end_lamp_blink(end_gcode, 5)
+                end_gcode, notes = _apply_end_lamp_blink(end_gcode, 3)
                 log.extend([f"[Mruganie Lampką] {n}" for n in notes])
 
             elif pid == "end_showcase_pose":
@@ -4483,7 +4507,7 @@ def apply_presets_to_gcode(
             idx = exec_part.rfind("MACHINE_END_GCODE_START")
             head, tail = (exec_part[:idx], exec_part[idx:]) if idx != -1 else ("", exec_part)
             if pid == "end_lamp_blink_signal":
-                tail, notes = _apply_end_lamp_blink(tail, 5)
+                tail, notes = _apply_end_lamp_blink(tail, 3)
             else:
                 tail, notes = _apply_end_showcase_pose(tail, base_printer=base_printer)
             text = head + tail + cfg_part
@@ -4859,7 +4883,7 @@ def save_as_bambu_printer_profile(
         elif pid in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"):
             pass  # Unified after loop!
         elif pid == "end_lamp_blink_signal":
-            end_gcode, notes = _apply_end_lamp_blink(end_gcode, 5)
+            end_gcode, notes = _apply_end_lamp_blink(end_gcode, 3)
             log.extend([f"[Mruganie Lampką] {n}" for n in notes])
         elif pid == "end_showcase_pose":
             end_gcode, notes = _apply_end_showcase_pose(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")

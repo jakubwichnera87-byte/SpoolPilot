@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.67] - 2026-12-06
+
+### Fixed
+- **Real 3× LED Blink on Print Finish via LAN MQTT (`backend/printer_hub.py`, `backend/gcode_analysis.py`, `backend/gcode_studio/engine.py`, `backend/main.py`, `frontend/*`):**
+  - Added `PrinterHub.blink_chamber_light()` to physically flash the Bambu camera/chamber LED 3× over LAN MQTT (`ledctrl`) on print completion (fixing A1 / A1 mini / P1S where firmware ignores G-code `M960 S5`), automatically triggered by either the G-code Studio LED Blink preset (`wants_led_blink`) or the new **Settings → Workshop** `blink_led_on_finish` toggle; upgraded G-code `_apply_end_lamp_blink()` to 3× with Bambu-native `M400 P450`.
+- **Upgraded Anti-Ooze Clean Tip (`backend/gcode_studio/engine.py`, `android/assets/www/gcode_studio_offline.js`):**
+  - Replaced shallow `-4.5 mm` pre-cut retract with controlled `-12.0 mm @ F600` meltzone evacuation before `M620 S255` (plus `-8.0 mm @ F600` hot pull when AMS unload is disabled), replaced fixed `G4 S20` with real nozzle solidification (`M106 P1 S255` + `M109 S140` + `M104 S0`) before the 3× wiper snap, and broadened Stage 1 retract regex (`G1 E-0.[4-9] F\d+`) for Bambu Studio 2024–2026 profiles.
+
 ## [8.3.66] - 2026-12-06
 
 ### Added & Fixed

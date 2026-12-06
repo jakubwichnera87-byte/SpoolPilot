@@ -304,8 +304,8 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "anti_ooze_clean_tip": {
         "name": "Anti-Ooze Clean Tip (End G-code)",
-        "short_desc": "Pre-cut -4.5 mm retract, cools below 150°C, and snaps tip clean on wiper (zero strings!).",
-        "watch_out": "Adds ~15s at end; eliminates hanging nozzle strings and top-surface zits.",
+        "short_desc": "Pre-cut -12 mm meltzone pull, real cool-down to 140°C (M109 S140), and 3× wiper snap (zero strings!).",
+        "watch_out": "Works with PLA/PETG/ABS and with/without AMS unload; eliminates hanging nozzle strings.",
     },
     "pause_at_layer": {
         "name": "Pause at Layer (Color Swap / Magnets)",
@@ -388,9 +388,9 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "watch_out": "Reduces thermal stress on thick PETG parts (~5 min gentle cooldown, zero HMS errors).",
     },
     "end_lamp_blink_signal": {
-        "name": "Visual Alert: 5× LED Lamp Blink",
-        "short_desc": "Flashes the toolhead light 5 times (M960) on finish — ideal silent visual alert!",
-        "watch_out": "Great silent visual notification (lasts 4s).",
+        "name": "Visual Alert: 3× LED Blink on Finish",
+        "short_desc": "Flashes camera/chamber LED 3× via SpoolPilot LAN MQTT on A1/A1 mini/P1S (and M960 logo lamp on X1C)!",
+        "watch_out": "On A1 / A1 mini / P1S Bambu firmware ignores M960 in G-code — SpoolPilot blinks the physical LED over LAN MQTT automatically.",
     },
     "end_showcase_pose": {
         "name": "Photo / Camera Showcase Pose (Y180 + Light)",

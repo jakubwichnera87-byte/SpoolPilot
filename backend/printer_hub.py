@@ -1177,6 +1177,32 @@ class PrinterHub:
             await self.broadcast("state")
         return ok
 
+    async def blink_chamber_light(self, blinks: int = 3, on_ms: int = 450, off_ms: int = 450) -> bool:
+        """Flashes the physical Bambu chamber/camera LED `blinks` times over LAN MQTT (`ledctrl`),
+        then restores the original light state. Works on A1, A1 mini, P1P, P1S, X1C, and H2D
+        (where Bambu firmware ignores G-code `M960 S5` on A1/P1 series)."""
+        if not self.supports_chamber_light():
+            return False
+        n = max(1, min(10, int(blinks or 3)))
+        was_on = bool(self.state.get("chamber_light"))
+        t_first = max(0.15, min(2.0, float(off_ms if was_on else on_ms) / 1000.0))
+        t_second = max(0.15, min(2.0, float(on_ms if was_on else off_ms) / 1000.0))
+        any_ok = False
+        try:
+            for idx in range(n):
+                ok1 = await self.set_chamber_light(not was_on)
+                any_ok = any_ok or ok1
+                await asyncio.sleep(t_first)
+                ok2 = await self.set_chamber_light(was_on)
+                any_ok = any_ok or ok2
+                if idx < n - 1:
+                    await asyncio.sleep(t_second)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Chamber light blink sequence aborted: %s", exc)
+        return any_ok
+
     async def set_speed_level(self, level: int) -> bool:
         if level not in (1, 2, 3, 4):
             return False
@@ -4703,6 +4729,14 @@ class PrinterHub:
             self.state["last_finished_title"] = final_title
             self.state["remaining_minutes"] = 0
             self.state["cooling_fan_pct"] = 0
+            if outcome == "completed" and self.supports_chamber_light():
+                blink_pref = (prefs.get("blink_led_on_finish") or "false").lower() == "true"
+                blink_gcode = bool(getattr(getattr(sess, "gcode", None), "wants_led_blink", False))
+                if blink_pref or blink_gcode:
+                    try:
+                        asyncio.create_task(self.blink_chamber_light(3))
+                    except Exception as exc:
+                        logger.debug("Could not schedule LED blink task: %s", exc)
 
         if claimed_row and unassigned_labels and unassigned_g > 0:
             slots_txt = ", ".join(lbl for lbl in unassigned_labels if lbl) or "?"

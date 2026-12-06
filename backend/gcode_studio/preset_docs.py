@@ -138,7 +138,7 @@ PRESET_RICH_DOCS: Dict[str, Tuple[str, str]] = {
         "• Usuwa WSZYSTKIE komendy dźwiękowe głośniczka (M1006) zarówno ze Start G-code, jak i z End G-code.\n"
         "• Drukarka startuje i kończy wydruk w 100% bezgłośnie — idealne na noc!\n\n"
         "⚠️ NA CO UWAŻAĆ:\n"
-        "• Połącz z '5× mrugnięcie lampką (M960)', jeśli chcesz mieć ciche wizualne powiadomienie o zakończeniu.",
+        "• Połącz z '3× mrugnięcie LED (LAN MQTT + M960)', jeśli chcesz mieć ciche wizualne powiadomienie o zakończeniu.",
         "100% ciszy na starcie i końcu druku (usuwa M1006) — idealne do sypialni i na noc.",
     ),
     "mute_start_sound_only": (
