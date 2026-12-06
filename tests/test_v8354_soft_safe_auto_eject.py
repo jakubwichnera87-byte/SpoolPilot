@@ -59,7 +59,7 @@ def test_soft_torque_auto_eject_a1_full_256mm_uses_211mm_back_guard_and_x48():
     assert "(first_layer_print_min[1] + first_layer_print_size[1]) <= 211.0" in out
     assert "Y241 F6000" in out
     assert "G1 Z{min(max_layer_z + 20.0, 256.0)} F1200" in out
-    assert "G1 X-48 Y180 F6000" in out
+    assert "G1 X-48 Y250 F6000" in out
     assert "G1 Z180" not in out
 
 

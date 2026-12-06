@@ -2539,14 +2539,14 @@ G90
 M83
 M204 S10000
 M975 S1
+M190 S[bed_temperature_initial_layer_single] ; stabilize bed before Z-homing (no post-home dual heating)
+M109 S140 ; ensure clean 140C nozzle for accurate G28 T145
 M1002 gcode_claim_action : 13
-G28 T145 ; clean home
+G28 T145 ; clean home on heated bed
 G29.2 S1 ; enable stored bed mesh
 G1 X10 Y2 Z5 F18000
 M1002 gcode_claim_action : 2
-M104 S{nozzle_temperature_initial_layer[initial_extruder]}
-M190 S[bed_temperature_initial_layer_single]
-M109 S{nozzle_temperature_initial_layer[initial_extruder]}
+M109 S{nozzle_temperature_initial_layer[initial_extruder]} ; heat nozzle only after homing (zero ooze wait)
 {if curr_bed_type=="Textured PEI Plate"}
 G29.1 Z{-0.02}
 {endif}
@@ -2608,6 +2608,15 @@ def _replace_initial_flush(start_gcode: str, e1: int, e2: int, tag: str) -> Tupl
     return g, total_hits
 
 
+_VIBRATION_SWEEP_RE = re.compile(
+    r"(?:^[ \t]*G1\s+X\d+(?:\.\d+)?\s+Y-?\d+(?:\.\d+)?\s+F\d+[^\r\n]*\r?\n"
+    r"(?:^[ \t]*(?:G1\s+Z[^\r\n]*|M400[^\r\n]*)\r?\n)*)?"
+    r"^[ \t]*M970(?:\.\d+)?\b.*?M974\s+Q0\s+S2\s+P0"
+    r"(?:\s*\r?\n\s*M970\.2[^\r\n]*\r?\n\s*M974\s+(?:Q\d+\s+)?S2[^\r\n]*)?",
+    flags=re.S | re.M,
+)
+
+
 def _apply_turbo_start_ams(start_gcode: str) -> Tuple[str, List[str]]:
     """Surgically trims slow startup steps while preserving AMS M620/M621 load & G28/G29.2."""
     notes: List[str] = []
@@ -2619,11 +2628,9 @@ def _apply_turbo_start_ams(start_gcode: str) -> Tuple[str, List[str]]:
         notes.append(f"Usunięto melodię startową ({cnt} linii M1006)")
 
     # 2. Trim mech mode vibration sweep on BOTH A1 mini (X90) and full A1 (X128) (keep G28 Z / G29.2 S0 / G28 X!)
-    g_new, n = re.subn(
-        r"G1\s+X\d+(?:\.\d+)?\s+Y-?\d+(?:\.\d+)?\s+F\d+.*?M974\s+Q0\s+S2\s+P0",
+    g_new, n = _VIBRATION_SWEEP_RE.subn(
         "; (Turbo Start) Skipped vibration sweep M970/M974",
         g,
-        flags=re.S,
     )
     if n:
         g = g_new
@@ -2680,12 +2687,30 @@ def _apply_half_flush(start_gcode: str) -> Tuple[str, List[str]]:
     return start_gcode, ["Nie znaleziono standardowych komend flush (E50)"]
 
 
-def _apply_no_prime_line(start_gcode: str) -> Tuple[str, List[str]]:
+def _apply_no_prime_line(start_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
+    # Full-size A1 (2026 template) comments out M109 in `nozzle load line` and puts the ONLY active M109
+    # inside `extrude cali test`; preserve an explicit M109 when removing that section so the nozzle always heats!
+    m_sec = re.search(
+        r";=====\s*extrude cali test\s*=+.*?(?=;========turn off light|;=====\s*for Textured PEI)",
+        start_gcode,
+        flags=re.S,
+    )
+    need_wait = False
+    if m_sec and re.search(r"^\s*M109\b", m_sec.group(0), flags=re.M):
+        need_wait = True
+    if need_wait:
+        if is_raw_gcode:
+            temps = [int(t) for t in re.findall(r"^\s*M10[49]\s+S(\d{3})\b", start_gcode, flags=re.M) if int(t) >= 175]
+            wait_line = f"M109 S{temps[-1]}\n" if temps else ""
+        else:
+            wait_line = "M109 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
+    else:
+        wait_line = ""
     g, ok = _remove_section(
         start_gcode,
         r";=====\s*extrude cali test\s*=+",
         r"(?=;========turn off light|;=====\s*for Textured PEI)",
-        "; (Preset) Skipped prime line\n",
+        f"; (Preset) Skipped prime line\n{wait_line}",
     )
     if ok:
         return g, ["Usunięto linię rozruchową (extrude cali test)"]
@@ -2696,9 +2721,11 @@ def _apply_short_prime_line(start_gcode: str, is_raw_gcode: bool = False, base_p
     if is_raw_gcode:
         # Pick the LAST print temperature >= 175C (never the initial M104 S140 preheat!)
         temps = [int(t) for t in re.findall(r"^\s*M10[49]\s+S(\d{3})\b", start_gcode, flags=re.M) if int(t) >= 175]
-        temp_line = f"M104 S{temps[-1]}\n" if temps else ""
+        temp_line = f"M109 S{temps[-1]}\n" if temps else ""
     else:
-        temp_line = "M104 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
+        # Use M109 (wait) instead of M104 so full-size A1 (whose only active M109 is inside `extrude cali test`)
+        # ALWAYS reaches print temperature before priming; on A1 mini (already at temp) M109 returns in 0 s.
+        temp_line = "M109 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
     env = _detect_printer_envelope(start_gcode, base_printer)
     prime_y = 2.0 if env.get("is_corexy") else -2.5
     short_prime = (
@@ -2723,11 +2750,11 @@ def _apply_short_prime_line(start_gcode: str, is_raw_gcode: bool = False, base_p
 
 
 def _apply_disable_vibration_sweep(start_gcode: str) -> Tuple[str, List[str]]:
-    g, n = re.subn(
-        r"G1\s+X\d+(?:\.\d+)?\s+Y-?\d+(?:\.\d+)?\s+F\d+.*?M974\s+Q0\s+S2\s+P0",
+    # Matches both A1 mini (X90..M974 Q0 S2 P0) and full-size A1 (X128..M974 Q0 S2 P0 + optional M970.2/M974 S2),
+    # anchored directly above M970 so earlier travel moves before AMS/homing are NEVER swallowed!
+    g, n = _VIBRATION_SWEEP_RE.subn(
         "; (Preset) Skipped vibration sweep M970/M974",
         start_gcode,
-        flags=re.S,
     )
     if n:
         return g, ["Wyłączono test wibracji M970/M974"]
@@ -2747,6 +2774,24 @@ def _apply_disable_flow_cal(start_gcode: str) -> Tuple[str, List[str]]:
 
 
 def _apply_disable_abl(start_gcode: str) -> Tuple[str, List[str]]:
+    # Full-size A1 (2026 template) places `M190 S[bed_temperature_initial_layer_single]` + `M109 S140`
+    # INSIDE `;===== bed leveling =====`. Preserve those lines whenever the removed block contained M190
+    # so full-size A1 NEVER skips waiting for the heated bed!
+    m_abl = re.search(
+        r";=====\s*bed leveling\s*=+.*?(?:;=====\s*home after wipe mouth end\s*=+|;=====\s*bed leveling end\s*=+)",
+        start_gcode,
+        flags=re.S,
+    )
+    bed_wait_prefix = ""
+    if m_abl:
+        abl_blk = m_abl.group(0)
+        m_m190 = re.search(r"^\s*(M190\s+S[^\r\n]+)", abl_blk, flags=re.M)
+        if m_m190 and not re.search(r"^\s*M190\s+S", start_gcode[: m_abl.start()], flags=re.M):
+            bed_wait_prefix += m_m190.group(1).strip() + "\n"
+            m_m109_140 = re.search(r"^\s*(M109\s+S140[^\r\n]*)", abl_blk, flags=re.M)
+            if m_m109_140:
+                bed_wait_prefix += m_m109_140.group(1).strip() + "\n"
+
     # Replace BOTH the conditional ABL block AND the conditional post-wipe G28 block
     # with an UNCONDITIONAL high-precision G28 T145 + G29.2 S1 so Z-homing is ALWAYS accurate
     # even if the user leaves 'Bed Leveling' checked in Bambu Studio's print dialog!
@@ -2756,6 +2801,7 @@ def _apply_disable_abl(start_gcode: str) -> Tuple[str, List[str]]:
         r";=====\s*home after wipe mouth end\s*=+",
         (
             "; (Preset) Skipped ABL G29 - unconditional high-precision home + stored mesh\n"
+            f"{bed_wait_prefix}"
             "M1002 gcode_claim_action : 13\n"
             "G28 T145\n"
             "G29.2 S1\n"
@@ -2767,7 +2813,7 @@ def _apply_disable_abl(start_gcode: str) -> Tuple[str, List[str]]:
         start_gcode,
         r";=====\s*bed leveling\s*=+",
         r";=====\s*bed leveling end\s*=+",
-        "; (Preset) Skipped ABL G29 - using stored mesh G29.2 S1\nG28 T145\nG29.2 S1",
+        f"; (Preset) Skipped ABL G29 - using stored mesh G29.2 S1\n{bed_wait_prefix}G28 T145\nG29.2 S1",
     )
     if ok:
         return g, ["Wyłączono skanowanie stołu G29 (używa G28 T145 + zapisanej siatki G29.2 S1)"]
@@ -2779,8 +2825,9 @@ def _apply_parallel_preheat(start_gcode: str) -> Tuple[str, List[str]]:
     g, n1 = re.subn(r"^\s*M109 S100 H170\b.*$", "; (Preset) Skipped cool-wait M109 S100", start_gcode, flags=re.M)
     if n1:
         notes.append("Usunięto czekanie na schłodzenie dyszy (M109 S100 H170)")
+    # Match both older (`gcode_claim_action : 2`) and Bambu Studio 2026 (`gcode_claim_action:54`) headers!
     g, n2 = re.subn(
-        r"(;=====\s*wait heatbed\s*=+[\r\n]+M1002 gcode_claim_action : 2[\r\n]+)M104 S0",
+        r"(;=====\s*wait heatbed\s*=+[\r\n]+M1002 gcode_claim_action\s*:\s*\d+[\r\n]+)M104 S0",
         r"\1M104 S140 ; (Preset) keep nozzle prewarmed at 140C while bed heats",
         g,
     )
@@ -2826,13 +2873,22 @@ def _apply_disable_tangle(start_gcode: str) -> Tuple[str, List[str]]:
 
 
 def _apply_disable_plate_detect(start_gcode: str) -> Tuple[str, List[str]]:
+    # Match both commented `; build plate detect ... M623` (A1 mini) and `M1002 judge_flag build_plate_detect_flag ... M623` (full A1 & A1 mini 2026)
     g, ok = _remove_section(
+        start_gcode,
+        r"(?:;\s*build plate detect[^\r\n]*\r?\n)?M1002\s+judge_flag\s+build_plate_detect_flag",
+        r"M623",
+        "; (Preset) Build plate detection skipped",
+    )
+    if ok:
+        return g, ["Wyłączono wykrywanie płyty roboczej (G39.4)"]
+    g, ok2 = _remove_section(
         start_gcode,
         r";\s*build plate detect",
         r"M623",
         "; (Preset) Build plate detection skipped",
     )
-    if ok:
+    if ok2:
         return g, ["Wyłączono wykrywanie płyty roboczej (G39.4)"]
     return start_gcode, ["Nie znaleziono bloku wykrywania płyty roboczej"]
 
@@ -3135,34 +3191,14 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
 def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str, Any]:
     """
     Detects physical printer build envelope & safe park/wiper coordinates so cooling/park/anti-ooze
-    moves NEVER drive a 256mm Bambu A1 gantry down to Z180 or park at wrong X coordinates!
+    moves NEVER drive a 256mm Bambu A1 gantry down to Z180 or emit negative-X bed-slinger moves on CoreXY!
     """
     bp = (base_printer or "").lower()
     eg = end_gcode or ""
-    # Bambu Lab A1 (full-size 256x256x256, parks at X-48, wiper at X-48.2 <-> X-28.5)
-    is_a1_full = (
-        ("a1" in bp and "mini" not in bp)
-        or ("G1 X-48" in eg)
-        or ("G1 Z256" in eg)
-        or ("< 256" in eg)
-    )
-    if is_a1_full:
-        return {
-            "is_corexy": False,
-            "max_z": 256.0,
-            "bed_min": 15.0,
-            "bed_max": 241.0,
-            "center_x": 128.0,
-            "center_y": 114.0,  # 128 - 14mm fan duct offset
-            "park_x": -48.0,
-            "park_y": 180.0,
-            "wiper_park": -48.2,
-            "wiper_snap": -28.5,
-        }
-    # Bambu Lab CoreXY (P1/X1/P2/H2 256x256x250, parks at X128 Y250)
+    # 1. Bambu Lab CoreXY FIRST (P1/X1/P2/H2 256x256x250, parks at X128 Y250) — NEVER classify as bed-slinger A1!
     is_corexy = (
         any(k in bp for k in ("x1", "p1", "p2", "h2"))
-        or ("G1 Z250" in eg and "G1 X-13" not in eg and "G1 X-48" not in eg)
+        or (not bp and ("G1 Z250" in eg or "G1 X128 Y250" in eg) and "G1 X-13" not in eg and "G1 X-48" not in eg)
     )
     if is_corexy:
         return {
@@ -3176,6 +3212,25 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
             "park_y": 250.0,
             "wiper_park": 65.0,
             "wiper_snap": 100.0,
+        }
+    # 2. Bambu Lab A1 (full-size 256x256x256, parks at X-48 Y250, wiper at X-48.2 <-> X-28.5)
+    is_a1_mini = ("mini" in bp) or ("a1m" in bp)
+    is_a1_full = (
+        ("a1" in bp and not is_a1_mini)
+        or (not bp and ("G1 X-48" in eg or ("G1 Z256" in eg and "G1 X-13" not in eg)))
+    )
+    if is_a1_full:
+        return {
+            "is_corexy": False,
+            "max_z": 256.0,
+            "bed_min": 15.0,
+            "bed_max": 241.0,
+            "center_x": 128.0,
+            "center_y": 114.0,  # 128 - 14mm fan duct offset
+            "park_x": -48.0,
+            "park_y": 250.0,
+            "wiper_park": -48.2,
+            "wiper_snap": -28.5,
         }
     # Default: Bambu Lab A1 mini (180x180x180, parks at X-13 Y180, wiper at X-13.5 <-> X0)
     return {
@@ -4021,6 +4076,20 @@ def apply_presets_to_3mf(
         new_plate_json_bed = _plate_json_map.get(new_bed_type, "") if new_bed_type else ""
         has_any_change = bool(process_ov or expanded_filament_ov or machine_ov or strip_modifiers)
 
+        mods_by_parent_pre: Dict[str, set[str]] = {}
+        if strip_modifiers and "Metadata/model_settings.config" in zin.namelist():
+            try:
+                import xml.etree.ElementTree as _ET
+                ms_pre = zin.read("Metadata/model_settings.config").decode("utf-8")
+                ms_root_pre = _ET.fromstring(ms_pre)
+                for obj_el in ms_root_pre.findall(".//object"):
+                    oid = obj_el.attrib.get("id", "")
+                    for part_el in obj_el.findall("part"):
+                        if part_el.attrib.get("subtype") == "modifier_part" and part_el.attrib.get("id"):
+                            mods_by_parent_pre.setdefault(oid, set()).add(part_el.attrib["id"])
+            except Exception:
+                mods_by_parent_pre = {}
+
         # Write modified .3mf atomically via temp file so input_path == output_path never truncates input
         out_p = Path(output_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -4089,38 +4158,37 @@ def apply_presets_to_3mf(
                         text = data.decode("utf-8")
                         if strip_modifiers:
                             text = re.sub(r'\s*<part id="\d+" subtype="modifier_part">.*?</part>', "", text, flags=re.S)
+                            text = re.sub(r'\s*<part id="\d+" subtype="modifier_part"\s*/>', "", text)
                         if new_plate_json_bed:
                             # Remove per-plate bed_type override from MakerWorld .3mf so project curr_bed_type always wins!
                             text = re.sub(r'\s*<metadata\s+key="bed_type"\s+value="[^"]*"\s*/>', "", text)
                         data = text.encode("utf-8")
 
-                    elif item.filename == "3D/3dmodel.model" and strip_modifiers:
+                    elif item.filename == "3D/3dmodel.model" and strip_modifiers and mods_by_parent_pre:
                         # Remove ONLY modifier components scoped to their parent object (never delete real solids!)
                         try:
                             import xml.etree.ElementTree as _ET
-                            ms = zin.read("Metadata/model_settings.config").decode("utf-8")
-                            ms_root = _ET.fromstring(ms)
-                            mods_by_parent: Dict[str, set[str]] = {}
-                            for obj_el in ms_root.findall(".//object"):
-                                oid = obj_el.attrib.get("id", "")
-                                for part_el in obj_el.findall("part"):
-                                    if part_el.attrib.get("subtype") == "modifier_part" and part_el.attrib.get("id"):
-                                        mods_by_parent.setdefault(oid, set()).add(part_el.attrib["id"])
-                            if mods_by_parent:
-                                m_root = _ET.fromstring(data)
-                                for obj_el in m_root.iter():
-                                    if not obj_el.tag.endswith("}object") and obj_el.tag != "object":
+                            # Preserve original 3MF XML namespace prefixes (default + p: production + custom)
+                            # so ElementTree never emits ns0:/ns1: that break Bambu/Orca/Prusa 3MF loaders.
+                            _ET.register_namespace("", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02")
+                            _ET.register_namespace("p", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06")
+                            raw_xml_head = data[:4096].decode("utf-8", errors="ignore")
+                            for ns_prefix, ns_uri in re.findall(r'xmlns(?::([A-Za-z0-9_-]+))?="([^"]+)"', raw_xml_head):
+                                _ET.register_namespace(ns_prefix or "", ns_uri)
+                            m_root = _ET.fromstring(data)
+                            for obj_el in m_root.iter():
+                                if not obj_el.tag.endswith("}object") and obj_el.tag != "object":
+                                    continue
+                                target_mids = mods_by_parent_pre.get(obj_el.attrib.get("id", ""))
+                                if not target_mids:
+                                    continue
+                                for comps_el in list(obj_el):
+                                    if not comps_el.tag.endswith("}components") and comps_el.tag != "components":
                                         continue
-                                    target_mids = mods_by_parent.get(obj_el.attrib.get("id", ""))
-                                    if not target_mids:
-                                        continue
-                                    for comps_el in list(obj_el):
-                                        if not comps_el.tag.endswith("}components") and comps_el.tag != "components":
-                                            continue
-                                        for comp in list(comps_el):
-                                            if comp.attrib.get("objectid") in target_mids:
-                                                comps_el.remove(comp)
-                                data = _ET.tostring(m_root, encoding="utf-8", xml_declaration=True)
+                                    for comp in list(comps_el):
+                                        if comp.attrib.get("objectid") in target_mids:
+                                            comps_el.remove(comp)
+                            data = _ET.tostring(m_root, encoding="utf-8", xml_declaration=True)
                         except Exception:
                             pass
 
@@ -4514,7 +4582,7 @@ def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[
 
         m_time = re.search(r"model printing time:\s*([^;]+);\s*total estimated time:\s*([^\r\n]+)", header)
         m_layers = re.search(r"total layer number:\s*(\d+)", header)
-        m_weight = re.search(r"total filament weight \[g\]\s*:\s*([0-9.]+)", header)
+        m_weight = re.search(r"total filament weight \[g\]\s*:\s*([^\r\n]+)", header)
 
         if export_baked_3mf and (Path(tmpdir) / "baked.3mf").exists():
             # Preserve printer_model_id if blanked by CLI
@@ -4557,8 +4625,23 @@ def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[
             "main_sec": plate.get("main_predication", 0),
             "total_sec": plate.get("total_predication", 0),
             "layers": int(m_layers.group(1)) if m_layers else 0,
-            "weight_g": float(m_weight.group(1)) if m_weight else 0.0,
+            "weight_g": round(_sum_gcode_floats(m_weight.group(1)), 2) if m_weight else 0.0,
         }
+
+
+def _sum_gcode_floats(raw: str) -> float:
+    """Sum one or more float tokens (e.g. multicolor '12.34, 5.67') from G-code headers."""
+    total = 0.0
+    for tok in re.split(r"[,;\s]+", str(raw or "").strip()):
+        if not tok:
+            continue
+        try:
+            v = float(tok)
+            if v == v and abs(v) != float("inf"):
+                total += v
+        except ValueError:
+            pass
+    return total
 
 
 def open_in_bambu_studio(file_path: str) -> None:
@@ -5082,12 +5165,12 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
         ml = re.search(r"total layer number:\s*(\d+)", gcode_hdr)
         if ml:
             info["layers"] = int(ml.group(1))
-        mw = re.search(r"total filament weight \[g\]\s*:\s*([0-9.]+)", gcode_hdr)
+        mw = re.search(r"total filament weight \[g\]\s*:\s*([^\r\n]+)", gcode_hdr)
         if mw:
-            info["weight_g"] = float(mw.group(1))
-        mlen = re.search(r"total filament length \[mm\]\s*:\s*([0-9.]+)", gcode_hdr)
+            info["weight_g"] = round(_sum_gcode_floats(mw.group(1)), 2)
+        mlen = re.search(r"total filament length \[mm\]\s*:\s*([^\r\n]+)", gcode_hdr)
         if mlen:
-            info["length_m"] = round(float(mlen.group(1)) / 1000.0, 2)
+            info["length_m"] = round(_sum_gcode_floats(mlen.group(1)) / 1000.0, 2)
 
     info["cost_pln"] = round((info["weight_g"] / 1000.0) * price_per_kg_pln, 2)
 
@@ -5220,8 +5303,11 @@ def inject_temp_tower(
                 new_before_layer: Optional[str] = None
                 with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zout:
                     for item in zin.infolist():
-                        # Strip stale pre-sliced G-code so Bambu Studio re-slices with the injected Temp Tower
-                        if re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
+                        # Strip stale pre-sliced G-code & slice_info so Bambu Studio re-slices with the injected Temp Tower
+                        if (
+                            re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename)
+                            or item.filename == "Metadata/slice_info.config"
+                        ):
                             continue
                         data = zin.read(item.filename)
                         if item.filename == "Metadata/project_settings.config":
@@ -5247,6 +5333,14 @@ def inject_temp_tower(
                                 diffs[-1] = _merge_diff_list(diffs[-1], ["before_layer_change_gcode"])
                                 cfg["different_settings_to_system"] = diffs
                             data = json.dumps(cfg, indent=4).encode("utf-8")
+                        elif re.match(r"Metadata/plate_\d+\.json$", item.filename):
+                            try:
+                                pj = json.loads(data.decode("utf-8"))
+                                if "gcode_file" in pj:
+                                    pj["gcode_file"] = ""
+                                data = json.dumps(pj).encode("utf-8")
+                            except Exception:
+                                pass
                         elif re.match(r"Metadata/filament_settings_\d+\.config$", item.filename):
                             try:
                                 fcfg = json.loads(data.decode("utf-8"))
@@ -5296,8 +5390,8 @@ def inject_temp_tower(
             m = re.match(r"^;\s*Z_HEIGHT:\s*([0-9.]+)", line)
             if m:
                 z = float(m.group(1))
-                if z >= base_height_mm:
-                    idx = min(len(temps) - 1, int((z - base_height_mm) // step_mm))
+                if z + 1e-6 >= base_height_mm:
+                    idx = min(len(temps) - 1, max(0, int((z - base_height_mm + 1e-6) // step_mm)))
                     target_t = temps[idx]
                     if target_t != cur_temp:
                         cur_temp = target_t

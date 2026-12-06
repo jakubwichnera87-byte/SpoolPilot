@@ -48,6 +48,8 @@ function hexLuminance(hex) {
 
 function formatEtaMinutes(mins, stateUpper) {
   const st = String(stateUpper || "").toUpperCase();
+  if (st === "OFFLINE") return "OFFLINE";
+  if (st === "IDLE") return "IDLE";
   if (st === "FINISH") return "DONE";
   if (st === "PAUSE") return "PAUSED";
   if (st === "FAILED") return "FAILED";
@@ -127,7 +129,7 @@ function renderProgressKeySvg(snapshot, flashPhase = 0) {
     return svgToDataUri(svgAlert);
   }
 
-  const st = String(p.gcode_state || "OFFLINE").toUpperCase();
+  const st = p.online === false ? "OFFLINE" : String(p.gcode_state || "OFFLINE").toUpperCase();
   const pct = Math.max(0, Math.min(100, Math.round(Number(p.progress_pct) || 0)));
   const etaTxt = formatEtaMinutes(p.remaining_minutes, st);
   const curL = Math.max(0, Math.round(Number(p.current_layer) || 0));
@@ -180,7 +182,7 @@ function renderProgressEncoderFeedback(snapshot, flashPhase = 0) {
     };
   }
 
-  const st = String(p.gcode_state || "IDLE").toUpperCase();
+  const st = p.online === false ? "OFFLINE" : String(p.gcode_state || "IDLE").toUpperCase();
   const jobClean = String(p.job_name || p.model || "SpoolPilot").replace(/\.(gcode|3mf|stl)$/i, "");
   const etaTxt = formatEtaMinutes(p.remaining_minutes, st);
   const curL = Math.max(0, Math.round(Number(p.current_layer) || 0));

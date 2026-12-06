@@ -1319,7 +1319,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "SpoolPilot",
-            "version": "8.3.64",
+            "version": "8.3.65",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),
@@ -1471,7 +1471,10 @@ def match_bambu_studio_calibrations_to_spools(
                 if not m_sid:
                     continue
                 sid = int(m_sid.group(1))
-                if sid not in by_id or sid in matched_updates:
+                if sid not in by_id:
+                    continue
+                existing_rec = matched_updates.get(sid)
+                if existing_rec and "flow_ratio" in existing_rec and "pa_k" in existing_rec:
                     continue
                 try:
                     jdata = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
@@ -1500,8 +1503,16 @@ def match_bambu_studio_calibrations_to_spools(
                 cur_sp = by_id[sid]
                 cur_fr = cur_sp.get("flow_ratio")
                 cur_pa = cur_sp.get("pa_k")
-                changed_fr = fr_v is not None and (cur_fr is None or abs(float(cur_fr) - fr_v) >= 0.0005)
-                changed_pa = pa_v is not None and (cur_pa is None or abs(float(cur_pa) - pa_v) >= 0.0001)
+                changed_fr = (
+                    fr_v is not None
+                    and (not existing_rec or "flow_ratio" not in existing_rec)
+                    and (cur_fr is None or abs(float(cur_fr) - fr_v) >= 0.0005)
+                )
+                changed_pa = (
+                    pa_v is not None
+                    and (not existing_rec or "pa_k" not in existing_rec)
+                    and (cur_pa is None or abs(float(cur_pa) - pa_v) >= 0.0001)
+                )
                 if changed_fr or changed_pa:
                     total_entries += 1
                     rec = matched_updates.setdefault(sid, {"spool_id": sid, "source_name": jf.stem})

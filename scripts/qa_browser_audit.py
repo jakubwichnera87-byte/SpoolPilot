@@ -328,7 +328,10 @@ def _launch_browser(p):
             executable_path=chrome_path,
             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
         )
-    return p.chromium.launch(headless=True, args=["--no-sandbox"])
+    return p.chromium.launch(
+        headless=True,
+        args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+    )
 
 
 def _audit_pc_live(browser, base_url: str) -> list[str]:

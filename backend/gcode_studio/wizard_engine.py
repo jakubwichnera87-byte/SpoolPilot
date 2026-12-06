@@ -908,7 +908,10 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         cfg.nozzle_wipe = (
             "Skipped nozzle wipe" not in sg
             and "Skipped long nozzle wipe" not in sg
-            and ("G1 X-13.5" in sg and "wipe nozzle" in sg.lower())
+            and (
+                ";===== wipe nozzle" in sg.lower()
+                or (("G1 X-13.5" in sg or "G1 X-48.2" in sg or "G1 X-48" in sg) and "wipe nozzle" in sg.lower())
+            )
         )
         if "Skipped ABL" in sg or not re.search(r"^\s*G29\s+A1\b", sg, flags=re.M):
             cfg.abl_mode = "skip"

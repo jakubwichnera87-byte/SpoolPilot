@@ -270,7 +270,7 @@ function httpJsonRequest(method, fullUrl, bodyObj = null, timeoutMs = 4500) {
     const req = transport.request(
       {
         method,
-        hostname: parsed.hostname,
+        hostname: String(parsed.hostname || "").replace(/^\[|\]$/g, ""),
         port: parsed.port || (isHttps ? 443 : 80),
         path: (parsed.pathname || "/") + (parsed.search || ""),
         headers,

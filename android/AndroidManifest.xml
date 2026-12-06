@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.bambuspool"
-    android:versionCode="148"
-    android:versionName="8.3.64">
+    android:versionCode="149"
+    android:versionName="8.3.65">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -67,12 +67,10 @@
                 <data android:scheme="bambuspool" />
             </intent-filter>
 
-            <!-- QR / NFC HTTP quick-spool & PC Pairing URLs: http://<ip>:8090/s/<id> and /pair -->
+            <!-- NFC HTTP quick-spool & PC Pairing URLs: http://<ip>:8090/s/<id> and /pair (NDEF only; custom spoolpilot:// handles general VIEW deep-links) -->
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
-                <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" android:host="*" android:pathPrefix="/s/" />
                 <data android:scheme="https" android:host="*" android:pathPrefix="/s/" />
                 <data android:scheme="http" android:host="*" android:pathPrefix="/pair" />
