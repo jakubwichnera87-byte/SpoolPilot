@@ -168,6 +168,8 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     cfg = WizardConfig(
         base_printer="Bambu Lab A1 mini 0.4 nozzle",
         cool_park_center=True,
+        wait_bed_cool=True,
+        wait_bed_cool_temp="39",
         present_print=True,
         end_showcase_pose=True,
         end_bed_mode="warm_55",
@@ -178,6 +180,8 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     assert "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling" in eg
     assert "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=" in eg
     assert "G1 Z{min(max_layer_z + 10.0, 180.0)} F1200" in eg
+    assert "Unified Post-Print Cooling" not in eg
+    assert "G4 S" not in eg
     assert "(Preset) Present print" not in eg
     assert "Showcase Pose" not in eg
     assert "M140 S55" not in eg

@@ -4139,8 +4139,8 @@ def apply_presets_to_3mf(
                 filament_ov.update(spec["filament_ov"])
                 log.append(spec["log"])
 
-        # Apply unified single-motion post-print cooling FIRST, then Center-Park MQTT or Auto-Eject!
-        if has_cool_preset:
+        # Apply unified single-motion post-print cooling FIRST (unless Live LAN MQTT sweep supersedes timed cooling!)
+        if has_cool_preset and not has_cool_park_center:
             end_gcode, cnotes = _apply_unified_post_cooling(
                 end_gcode,
                 wait_bed_temp=39 if "wait_bed_cool_39" in preset_ids else None,
@@ -4149,6 +4149,15 @@ def apply_presets_to_3mf(
                 base_printer=base_printer,
             )
             log.extend([f"[Chłodzenie] {n}" for n in cnotes])
+        elif has_cool_preset and has_cool_park_center:
+            if "slow_anneal_cooldown" in preset_ids:
+                anneal_block = (
+                    "\n; (Preset) Anti-Warp 55C Hold (2 min) before Live MQTT Cooling Sweep\n"
+                    "M400\nM104 S0\nM106 P1 S0\nM140 S55\nG4 S120\nM140 S0\n"
+                )
+                end_gcode = _inject_before_finish_sound_or_m18(end_gcode, anneal_block)
+                log.append("[Chłodzenie] Anti-Warp 55°C (2 min) przed omiataniem LAN MQTT")
+            log.append("[Chłodzenie] Pominięto czasowe chłodzenie G-code — zastąpione przez LIVE omiatanie LAN MQTT")
 
         if has_cool_park_center:
             end_gcode, cnotes = _apply_cool_park_center(end_gcode, is_raw_gcode=False, base_printer=base_printer)
@@ -4671,7 +4680,7 @@ def apply_presets_to_gcode(
                 log.append(f"[{p.name}] Pominięto — ten preset działa tylko na projektach .3mf (wymaga cięcia)")
 
     raw_max_z = _extract_safe_raw_max_z(text) if (has_cool_preset or has_auto_eject or has_cool_park_center) else None
-    if has_cool_preset:
+    if has_cool_preset and not has_cool_park_center:
         exec_part, cfg_part = _split_config_block(text)
         idx = exec_part.rfind("MACHINE_END_GCODE_START")
         head, tail = (exec_part[:idx], exec_part[idx:]) if idx != -1 else ("", exec_part)
@@ -4686,6 +4695,15 @@ def apply_presets_to_gcode(
         )
         text = head + tail + cfg_part
         log.extend([f"[Chłodzenie] {n}" for n in cnotes])
+    elif has_cool_preset and has_cool_park_center:
+        if "slow_anneal_cooldown" in preset_ids:
+            anneal_block = (
+                "\n; (Preset) Anti-Warp 55C Hold (2 min) before Live MQTT Cooling Sweep\n"
+                "M400\nM104 S0\nM106 P1 S0\nM140 S55\nG4 S120\nM140 S0\n"
+            )
+            text, _ = _apply_to_end_section(text, lambda s: (_inject_before_finish_sound_or_m18(s, anneal_block), []))
+            log.append("[Chłodzenie] Anti-Warp 55°C (2 min) przed omiataniem LAN MQTT")
+        log.append("[Chłodzenie] Pominięto czasowe chłodzenie G-code — zastąpione przez LIVE omiatanie LAN MQTT")
 
     if has_cool_park_center:
         text, cnotes = _apply_to_end_section(
@@ -5082,7 +5100,8 @@ def save_as_bambu_printer_profile(
                 log.append(f"[{p.name}] Pominięto (dotyczy procesu/filamentu, nie profilu drukarki)")
 
     has_cool = any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"))
-    if has_cool:
+    has_live_cool = ("cool_park_center_mqtt" in preset_ids) and ("auto_eject_cool" not in preset_ids)
+    if has_cool and not has_live_cool:
         end_gcode, cnotes = _apply_unified_post_cooling(
             end_gcode,
             wait_bed_temp=39 if "wait_bed_cool_39" in preset_ids else None,
@@ -5091,6 +5110,15 @@ def save_as_bambu_printer_profile(
             base_printer="Bambu Lab A1 mini 0.4 nozzle",
         )
         log.extend([f"[Chłodzenie] {n}" for n in cnotes])
+    elif has_cool and has_live_cool:
+        if "slow_anneal_cooldown" in preset_ids:
+            anneal_block = (
+                "\n; (Preset) Anti-Warp 55C Hold (2 min) before Live MQTT Cooling Sweep\n"
+                "M400\nM104 S0\nM106 P1 S0\nM140 S55\nG4 S120\nM140 S0\n"
+            )
+            end_gcode = _inject_before_finish_sound_or_m18(end_gcode, anneal_block)
+            log.append("[Chłodzenie] Anti-Warp 55°C (2 min) przed omiataniem LAN MQTT")
+        log.append("[Chłodzenie] Pominięto czasowe chłodzenie G-code — zastąpione przez LIVE omiatanie LAN MQTT")
 
     if "cool_park_center_mqtt" in preset_ids and "auto_eject_cool" not in preset_ids:
         end_gcode, cnotes = _apply_cool_park_center(

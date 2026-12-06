@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.70] - 2026-12-06
+
+### Naprawiono
+- **Usunięcie dubla opcji chłodzenia po wydruku (`frontend/gcode_studio.js`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/engine.py`):**
+  - Rozdzielono nazwy i opisy **Chłodzenie CZASOWE w G-code (offline)** vs **Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT)** oraz wprowadzono automatyczne wzajemne wykluczanie w Kreatorze (włączenie trybu LAN MQTT automatycznie odznacza `wait_bed_cool`, `present_print` i `end_showcase_pose`, i odwrotnie).
+  - Dodano twardą deduplikację w `wizard_engine.py` i wszystkich 3 pętlach presetów w `engine.py`, dzięki czemu End G-code nigdy nie wygeneruje podwójnego omiatania nad modelem.
+
 ## [8.3.69] - 2026-12-06
 
 ### Dodano i Ulepszono
