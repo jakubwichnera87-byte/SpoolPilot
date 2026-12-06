@@ -1282,6 +1282,7 @@
           <div class="muted"><span data-i18n="lbl_calc_net">Calculated net</span>: <strong id="sm-weigh-net-out" style="color:#4ade80;font-size:0.92rem">0 g</strong></div>
           <button class="btn btn-p" onclick="submitSpoolWeighForm()" data-i18n="btn_save_weight">Save Weight</button>
         </div>
+        <button id="sm-btn-finish" type="button" class="btn btn-w" style="width:100%;margin-top:8px" onclick="mobFinishSpool(activeSpoolModalId)" data-i18n="btn_finish_spool">🏁 Spool Empty (0 g → Archive & Learn)</button>
       </div>
 
       <!-- MINI-FORM: DRYING & 3-DAY SNOOZE -->
@@ -1463,9 +1464,12 @@
       </details>
 
       <button class="btn btn-p btn-lg" style="width:100%;margin-top:4px" onclick="saveSpoolFromEditor()" data-i18n="btn_save_spool">Save Spool</button>
-      <div id="se-existing-actions" class="grid2 hidden" style="margin-top:7px">
-        <button class="btn btn-c" onclick="duplicateSpoolFromEditor()" data-i18n="btn_dup_spool">Duplicate Spool</button>
-        <button class="btn btn-d" onclick="deleteSpoolFromEditor()" data-i18n="btn_del_spool">Archive / Delete</button>
+      <div id="se-existing-actions" class="hidden" style="margin-top:7px">
+        <button type="button" class="btn btn-w" style="width:100%;margin-bottom:7px" onclick="mobFinishSpool(document.getElementById('se-id').value)" data-i18n="btn_finish_spool">🏁 Spool Empty (0 g → Archive & Learn)</button>
+        <div class="grid2">
+          <button class="btn btn-c" onclick="duplicateSpoolFromEditor()" data-i18n="btn_dup_spool">Duplicate Spool</button>
+          <button class="btn btn-d" onclick="deleteSpoolFromEditor()" data-i18n="btn_del_spool">Archive / Delete</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2125,7 +2129,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.74",
+      getAppVersion: () => "8.3.75",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2741,7 +2745,7 @@
         lbl_color_name: "Nazwa koloru", lbl_palette: "Paleta 18 kolorów + własny HEX:", se_cat_hdr: "🎨 Katalog kolorów (Bambu Lab i inne)",
         lbl_init_net: "Waga początkowa netto (g)", lbl_rem_net: "Pozostało netto (g)", lbl_spool_price: "Cena szpuli (/kg)",
         lbl_notes: "Notatki (np. temp. druku, nr partii, worek próżniowy)", ph_notes: "Opcjonalne notatki…",
-        btn_save_spool: "Zapisz szpulę", btn_dup_spool: "Duplikuj szpulę", btn_del_spool: "Archiwizuj / Usuń", pd_hdr: "Szczegóły wydruku",
+        btn_save_spool: "Zapisz szpulę", btn_dup_spool: "Duplikuj szpulę", btn_del_spool: "Archiwizuj / Usuń", btn_finish_spool: "🏁 Skończył się (0 g → Archiwum + Nauka)", pd_hdr: "Szczegóły wydruku",
         st_modal_hdr: "Ustawienia, Flota i Kopie",
         sec_backup_hdr: "Kopia Zapasowa i Eksport CSV (Pobrane / Google Drive / Dropbox)",
         sec_backup_desc: "Pliki zapisują się w folderze Pobrane/SpoolPilot lub lecą 1-klikiem na Google Drive / Dropbox / OneDrive:",
@@ -2886,7 +2890,7 @@
         lbl_color_name: "Color name", lbl_palette: "18-color palette + custom HEX:", se_cat_hdr: "🎨 Color catalog (Bambu Lab & others)",
         lbl_init_net: "Initial net weight (g)", lbl_rem_net: "Remaining net (g)", lbl_spool_price: "Spool price (/kg)",
         lbl_notes: "Notes (e.g. print temp, batch, vacuum bag)", ph_notes: "Optional notes…",
-        btn_save_spool: "Save Spool", btn_dup_spool: "Duplicate Spool", btn_del_spool: "Archive / Delete", pd_hdr: "Print Details",
+        btn_save_spool: "Save Spool", btn_dup_spool: "Duplicate Spool", btn_del_spool: "Archive / Delete", btn_finish_spool: "🏁 Spool Empty (0 g → Archive & Learn)", pd_hdr: "Print Details",
         st_modal_hdr: "Settings, Fleet & Backups",
         sec_backup_hdr: "Backup & CSV Export (Downloads / Google Drive / Dropbox)",
         sec_backup_desc: "Files save to your phone's public Downloads/SpoolPilot folder or share in 1 tap to Google Drive / Dropbox / OneDrive:",
@@ -9744,6 +9748,7 @@
             ${buildMobSpoolForecastStrip(sp)}
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;align-items:center;flex-shrink:0">
+            ${(rem < lowThr || pct <= 15) ? `<button class="btn btn-sm btn-w" onclick="event.stopPropagation();mobFinishSpool(${idNum})" title="${pl ? "Skończył się (0 g → Archiwum + Nauka)" : "Spool Empty (0 g → Archive & Learn)"}">🏁</button>` : ""}
             <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolSheet(${idNum}, 'usage')" title="${pl ? "Historia użycia" : "Usage history"}">📊</button>
             <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})" title="Edit">✏️</button>
             <button class="btn btn-sm" onclick="event.stopPropagation();mobShopAddFromSpool(${idNum})" title="${pl ? "Do listy zakupów" : "Add to shopping list"}">🛒</button>
@@ -10290,6 +10295,82 @@
       renderAll();
     }
 
+    async function mobFinishSpool(spoolId) {
+      const idStr = String(spoolId || "").trim();
+      if (!idStr) return;
+      const pl = isMobPl();
+      const idNum = Number(idStr);
+      const targetSp = (store.spools || []).find(s => String(s.id) === idStr);
+      if (!targetSp) return;
+      const labelW = Math.max(1, Number(targetSp.label_weight || 1000));
+      const remG = Math.max(0, labelW - Number(targetSp.weight_used || 0));
+      const title = `${targetSp.brand || ""} ${targetSp.material || ""} ${targetSp.color_name || ""}`.trim() || `#${idStr}`;
+      const msg = pl
+        ? `Oznaczyć szpulę „${title}” jako pustą (0 g)?\n\n• Zapisze 0 g (było ${remG.toFixed(1)} g) i przeniesie do Archiwum.\n• Po połączeniu z PC automatycznie skalibruje współczynnik strat!`
+        : `Mark spool "${title}" as empty (0 g)?\n\n• Sets 0 g (was ${remG.toFixed(1)} g) and moves to Archive.\n• Automatically self-calibrates your waste factor on PC!`;
+      if (!confirm(msg)) return;
+
+      const cloudId = targetSp.cloud_spool_id ? Number(targetSp.cloud_spool_id) : null;
+      if (cloudId) {
+        if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
+        if (!store.deleted_cloud_spool_ids.includes(cloudId)) store.deleted_cloud_spool_ids.push(cloudId);
+      }
+
+      const archivedCopy = {
+        ...targetSp,
+        weight_used: Number(labelW.toFixed(2)),
+        remaining_g: 0,
+        remaining_grams: 0,
+        grams_used_since_last_weigh: 0,
+        archived: true
+      };
+      store.spools = (store.spools || []).filter(s => String(s.id) !== idStr);
+      if (!Array.isArray(store.archived_spools)) store.archived_spools = [];
+      store.archived_spools = store.archived_spools.filter(s => String(s.id) !== idStr);
+      store.archived_spools.unshift(archivedCopy);
+      (store.slots || []).forEach(sl => { if (String(sl.spool_id) === idStr) sl.spool_id = null; });
+      if (store.printer && String(store.printer.mounted_spool_id) === idStr) store.printer.mounted_spool_id = null;
+      (store.printers_list || []).forEach(pr => {
+        if (!pr) return;
+        if (String(pr.mounted_spool_id) === idStr) pr.mounted_spool_id = null;
+        if (Array.isArray(pr.slots)) {
+          pr.slots.forEach(sl => { if (sl && String(sl.spool_id) === idStr) sl.spool_id = null; });
+        }
+      });
+      persist();
+
+      let calMsg = "";
+      if (Number.isFinite(idNum) && idNum > 0) {
+        try {
+          const res = await queueOrPushOp(
+            { kind: "spool_finish", spool_id: idNum, cloud_spool_id: cloudId },
+            "POST",
+            `/api/spools/${encodeURIComponent(idStr)}/finish`,
+            null
+          );
+          const wc = res?.waste_calibration;
+          if (wc && wc.updated) {
+            calMsg = pl
+              ? ` • 🧠 Straty: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`
+              : ` • 🧠 Loss: ${wc.old_waste_pct}% → ${wc.new_waste_pct}%`;
+          }
+        } catch (e) {
+          console.warn("mobFinishSpool sync", e);
+        }
+      }
+      vibrateIfEnabled();
+      closeSpoolEditorModal();
+      closeSpoolSheet();
+      renderAll();
+      const shellMsg = !targetSp.is_refill ? (pl ? " • +1 pusta szpula" : " • +1 empty spool") : "";
+      showMobToast(
+        pl
+          ? `🏁 Skończono: ${title} (${remG.toFixed(0)} g → 0 g)${calMsg}${shellMsg}`
+          : `🏁 Finished: ${title} (${remG.toFixed(0)} g → 0 g)${calMsg}${shellMsg}`,
+        "ok"
+      );
+    }
+
     // --- NFC / Spool Action Bottom-Sheet (Weigh + Dry + 3d Snooze + QR) ---
     window.onNativeSpoolScanned = async (spoolId) => {
       const sid = Number(spoolId);
@@ -10502,6 +10583,8 @@
       document.getElementById("sm-nfc-wait").classList.add("hidden");
       document.getElementById("sm-qr-box").classList.add("hidden");
       document.getElementById("sm-btn-edit").onclick = () => openSpoolEditorModal(sp.id);
+      const finBtn = document.getElementById("sm-btn-finish");
+      if (finBtn) finBtn.classList.toggle("hidden", Boolean(sp.archived));
 
       // Populate live weighing inputs
       document.getElementById("sm-weigh-gross").value = Math.round(rem + tareW);
@@ -18328,7 +18411,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.74";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.75";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

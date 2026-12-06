@@ -4492,9 +4492,11 @@ function renderSpoolsInventory(allSpools) {
             <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})">${esc(_t("spools.weigh_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})">${esc(_t("spools.edit_btn"))}</button>
             <button class="btn btn-secondary btn-sm" onclick="openSpoolLogsModal(${sp.id})" title="${pl ? "Historia użycia tego filamentu" : "Usage history for this filament"}">📊 ${pl ? "Historia" : "History"}</button>
+            ${(sp.remaining_g <= lowThr || sp.pct_left <= 15) ? `<button class="btn btn-secondary btn-sm" style="border-color:rgba(251,191,36,0.45);color:#fde68a" onclick="finishSpool(${sp.id})" title="${pl ? "Oznacz szpulę jako pustą (0 g), skalibruj straty i przenieś do archiwum" : "Mark spool empty (0 g), self-calibrate loss & archive"}">🏁 ${pl ? "Skończył się" : "Finished"}</button>` : ""}
             <details class="ui-menu-pop card-more-menu" style="margin-left:auto">
               <summary class="btn btn-ghost btn-sm" title="${pl ? "Więcej akcji" : "More actions"}">⋯</summary>
               <div class="ui-menu-panel">
+                <button class="ui-menu-item" onclick="finishSpool(${sp.id})">🏁 ${pl ? "Skończył się (0 g → Archiwum + Nauka)" : "Finished (0 g → Archive & Learn)"}</button>
                 <button class="ui-menu-item" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
                 <button class="ui-menu-item" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy zakupów" : "To shopping list"}</button>
                 <button class="ui-menu-item" onclick="duplicateSpool(${sp.id})">➕ ${pl ? "Kup taką samą" : "Same again"}</button>
@@ -11384,6 +11386,77 @@ window.openSpoolLogsModal = async (spoolId) => {
   }
 };
 
+window.finishSpool = async (spoolId) => {
+  const pl = isPlLang();
+  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
+  const name = sp ? `${sp.brand} ${sp.material} ${sp.color_name || ""}`.trim() : `#${spoolId}`;
+  const remTxt = sp ? `${Number(sp.remaining_g || 0).toFixed(1)} g` : "";
+  const msg = pl
+    ? `Oznaczyć szpulę „${name}” jako całkowicie zużytą (0 g)?\n\n• System zapisze 0 g (było ${remTxt || "—"}) i przeniesie szpulę do Archiwum.\n• Jeśli wydrukowano ≥150 g, SpoolPilot automatycznie skalibruje współczynnik strat na podstawie faktycznego końca szpuli!`
+    : `Mark spool "${name}" as completely finished (0 g)?\n\n• Sets remaining weight to 0 g (was ${remTxt || "—"}) and archives the spool.\n• If ≥150 g was tracked, SpoolPilot automatically self-calibrates your global waste factor from this ground-truth empty point!`;
+  if (!confirm(msg)) return;
+  const hadSlots = Boolean(sp && (sp.assigned_slots || []).length);
+  try {
+    const res = await api(`/api/spools/${spoolId}/finish`, { method: "POST" });
+    closeModal("modal-weigh");
+    loadDashboard();
+    const wc = res?.waste_calibration;
+    let calNote = "";
+    if (wc && wc.updated) {
+      calNote = pl
+        ? ` • 🧠 Samokalibracja: straty ${wc.old_waste_pct}% → ${wc.new_waste_pct}% (dryf ${wc.drift_g > 0 ? "+" : ""}${wc.drift_g} g)`
+        : ` • 🧠 Self-calibrated loss: ${wc.old_waste_pct}% → ${wc.new_waste_pct}% (drift ${wc.drift_g > 0 ? "+" : ""}${wc.drift_g} g)`;
+    } else if (wc && wc.reason === "outlier") {
+      calNote = pl
+        ? ` • ℹ️ Pominięto samokalibrację (duża różnica ${wc.drift_g} g)`
+        : ` • ℹ️ Calibration skipped (large diff ${wc.drift_g} g)`;
+    }
+    const shellNote = res?.reusable_spool_added
+      ? (pl ? " • +1 pusta szpula pod Refill" : " • +1 empty reusable spool")
+      : "";
+    const el = toast(
+      pl
+        ? `🏁 Skończono: ${name} (${Number(res?.previous_remaining_g || 0).toFixed(1)} g → 0 g)${calNote}${shellNote}`
+        : `🏁 Finished: ${name} (${Number(res?.previous_remaining_g || 0).toFixed(1)} g → 0 g)${calNote}${shellNote}`
+    );
+    if (el) {
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "btn btn-secondary btn-sm";
+      undo.style.marginLeft = "10px";
+      undo.textContent = pl ? "Cofnij" : "Undo";
+      undo.addEventListener("click", async () => {
+        undo.disabled = true;
+        try {
+          const patchBody = { archived: 0 };
+          if (res && typeof res.previous_weight_used_g === "number") {
+            patchBody.weight_used = res.previous_weight_used_g;
+          }
+          await api(`/api/spools/${spoolId}`, { method: "PATCH", body: JSON.stringify(patchBody) });
+          state._archivedCache = (state._archivedCache || []).filter((s) => s.id !== spoolId);
+          toast(
+            hadSlots
+              ? (pl ? "Przywrócono szpulę i poprzednią wagę. Przypisz ją ponownie do slotu AMS." : "Spool & previous weight restored. Reassign it to its AMS slot.")
+              : (pl ? "Przywrócono szpulę i poprzednią wagę." : "Spool & previous weight restored.")
+          );
+          loadDashboard();
+        } catch (err) {
+          toast(err.message || "Restore error", "error");
+        }
+        el.remove();
+      });
+      el.appendChild(undo);
+    }
+  } catch (err) {
+    toast(err?.message || (pl ? "Nie udało się zakończyć szpuli" : "Failed to finish spool"), "error");
+  }
+};
+
+window.finishSpoolFromWeighModal = () => {
+  const sid = Number($("#weigh-spool-id")?.value || 0);
+  if (sid > 0) window.finishSpool(sid);
+};
+
 window.archiveSpool = async (spoolId) => {
   const pl = isPlLang();
   if (!confirm(pl ? "Zarchiwizować szpulę?" : "Archive this spool?")) return;
@@ -14470,7 +14543,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.74";
+    const curVer = info?.current_version || "8.3.75";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
