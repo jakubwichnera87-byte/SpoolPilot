@@ -122,9 +122,9 @@ public class PrintProgressService extends Service {
             watchdogHandler.postDelayed(this, 60_000L);
         }
     };
-    private String lastState = "IDLE";
-    private int alertSeq = 2000;
-    private long lastUiNotifMs = 0;
+    private volatile String lastState = "IDLE";
+    private final java.util.concurrent.atomic.AtomicInteger alertSeq = new java.util.concurrent.atomic.AtomicInteger(2000);
+    private volatile long lastUiNotifMs = 0;
 
     public static void setUiListener(UiTelemetryListener l) {
         uiListener = l;
@@ -175,7 +175,7 @@ public class PrintProgressService extends Service {
             JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(ctx));
             JSONObject pr = store.optJSONObject("printer");
             if (pr == null) return true;
-            return "bambu".equalsIgnoreCase(pr.optString("driver_type", "bambu"));
+            return "bambu".equalsIgnoreCase(MqttHelper.optStr(pr, "driver_type", "bambu"));
         } catch (Exception e) {
             return true;
         }
@@ -672,7 +672,7 @@ public class PrintProgressService extends Service {
 
             NotificationChannel watch = new NotificationChannel(
                 CHANNEL_WATCH,
-                "SpoolPilot — Czuwanie w tle / Background watch",
+                "SpoolPilot — Background Watch",
                 NotificationManager.IMPORTANCE_MIN
             );
             watch.setDescription("Silent: keeps watching the printer while the app is closed, so a new print is noticed");
@@ -779,7 +779,7 @@ public class PrintProgressService extends Service {
                     bedTargetCooldownC = st.optDouble("bed_cooled_temp_c", 35.0);
                 }
 
-                if (pr != null && !"bambu".equalsIgnoreCase(pr.optString("driver_type", "bambu"))) {
+                if (pr != null && !"bambu".equalsIgnoreCase(MqttHelper.optStr(pr, "driver_type", "bambu"))) {
                     serial = "";
                     running = false;
                     if (!previewForced) {
@@ -1621,7 +1621,7 @@ public class PrintProgressService extends Service {
         try {
             JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(this));
             JSONObject st = root.optJSONObject("settings");
-            String lang = st != null ? st.optString("language", "en") : "en";
+            String lang = st != null ? MqttHelper.optStr(st, "language", "en") : "en";
             return lang.trim().toLowerCase(Locale.ROOT).startsWith("pl");
         } catch (Exception ignored) {
             return false;
@@ -1738,7 +1738,7 @@ public class PrintProgressService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(openPi)
                 .setAutoCancel(true);
-            nm.notify(alertSeq++, b.build());
+            nm.notify(alertSeq.getAndIncrement(), b.build());
         } catch (Exception ignored) {}
     }
 }

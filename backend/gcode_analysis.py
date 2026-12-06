@@ -58,7 +58,7 @@ SETTINGS_KEYS = (
     "timelapse_type",
 )
 
-_LAYER_NUM_RE = re.compile(r";\s*layer\s+num/total_layer_num:\s*(\d+)")
+_LAYER_NUM_RE = re.compile(r";\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
 _M73_R_RE = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
 _M73_L_RE = re.compile(r"^M73\s+(?:.*\s)?L(\d+)")
 _OBJ_START_RE = re.compile(r"start printing object, unique label id:\s*(\d+)")

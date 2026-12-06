@@ -3540,13 +3540,13 @@ async function renderMyShoppingList() {
       ${it.bought ? `<span class="slot-tag">✅ ${pl ? "kupione" : "bought"}</span><button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>` : `
       <div class="btn-row wrap" style="gap:6px;align-items:center">
         <div style="display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:8px;border:1px solid ${spoolQty > 0 ? "rgba(59,130,246,.42)" : "rgba(148,163,184,.22)"};background:${spoolQty > 0 ? "rgba(59,130,246,.12)" : "transparent"}" title="${pl ? "Ile sztuk kupić na własnej szpuli" : "How many rolls to buy with a plastic spool"}">
-          <span style="font-size:0.74rem;font-weight:700;color:${spoolQty > 0 ? "#93c5fd" : "var(--muted)"}">🧵 ${pl ? "Szpula" : "Spool"}</span>
+          <span style="font-size:0.74rem;font-weight:700;color:${spoolQty > 0 ? "#93c5fd" : "var(--text-muted)"}">🧵 ${pl ? "Szpula" : "Spool"}</span>
           <button class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopAdjustSplit(${it.id}, 'spool', -1)" ${spoolQty <= 0 || qty <= 1 ? "disabled" : ""}>−</button>
           <strong style="min-width:20px;text-align:center;font-size:0.82rem">${spoolQty}</strong>
           <button class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopAdjustSplit(${it.id}, 'spool', 1)" ${qty >= 99 ? "disabled" : ""}>+</button>
         </div>
         <div style="display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:8px;border:1px solid ${refillQty > 0 ? "rgba(16,185,129,.45)" : "rgba(148,163,184,.22)"};background:${refillQty > 0 ? "rgba(16,185,129,.12)" : "transparent"}" title="${pl ? "Ile sztuk kupić jako sam Refill (bez szpuli)" : "How many rolls to buy as filament-only Refill"}">
-          <span style="font-size:0.74rem;font-weight:700;color:${refillQty > 0 ? "#6ee7b7" : "var(--muted)"}">♻️ Refill</span>
+          <span style="font-size:0.74rem;font-weight:700;color:${refillQty > 0 ? "#6ee7b7" : "var(--text-muted)"}">♻️ Refill</span>
           <button class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopAdjustSplit(${it.id}, 'refill', -1)" ${refillQty <= 0 || qty <= 1 ? "disabled" : ""}>−</button>
           <strong style="min-width:20px;text-align:center;font-size:0.82rem">${refillQty}</strong>
           <button class="btn btn-ghost btn-sm" style="padding:1px 6px;min-height:24px" onclick="shopAdjustSplit(${it.id}, 'refill', 1)" ${qty >= 99 ? "disabled" : ""}>+</button>
@@ -7145,7 +7145,7 @@ window.loadPlateFillerSuggestions = async (targetBoxId = "library-filler-standal
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <div>
-          <strong>🧩 ${pl ? `Dopełniacz Stołu (<15 g • ${mat})` : `Build-Plate Corner Filler (<15 g • ${mat})`}</strong>
+          <strong>🧩 ${pl ? `Dopełniacz Stołu (<15 g • ${esc(mat)})` : `Build-Plate Corner Filler (<15 g • ${esc(mat)})`}</strong>
           <span class="muted-line"> • ${pl ? `Wolne miejsce na płycie PEI: ~${freePct}%` : `Free PEI plate area: ~${freePct}%`}</span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('${targetBoxId}').classList.add('hidden')">✕</button>
@@ -9498,13 +9498,14 @@ function formatPrintFilamentsSummaryPc(p) {
 /* Prints History */
 async function loadPrints() {
   const gen = state._langGen;
+  const reqSeq = (state._printsReqSeq = (state._printsReqSeq || 0) + 1);
   const search = $("#prints-search").value.trim();
   const status = $("#prints-status-filter").value;
   const source = $("#prints-source-filter").value;
   const favOnly = $("#prints-fav-only").checked;
   const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
   const [res, an] = await Promise.all([api(`/api/prints?${qs}`), api("/api/analytics").catch(() => null)]);
-  if (gen !== state._langGen) return;
+  if (gen !== state._langGen || reqSeq !== state._printsReqSeq) return;
   if (an && an.waste) renderWasteStrip(an.waste, "prints-waste-strip");
   else renderWasteStrip(null, "prints-waste-strip");
   const listBox = $("#prints-list");
@@ -11251,7 +11252,7 @@ function renderSpoolLogsModalView() {
             ? `<img src="${esc(l.thumbnail_url)}" class="spool-usage-thumb" alt="" onerror="this.style.display='none'" />`
             : `<div class="spool-usage-ico">${ico}</div>`;
           const jumpBtn = l.print_id
-            ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${pl ? "Pokaż w zakładce Wydruki" : "Find in Prints tab"}" onclick="jumpToPrintFromSpoolLog(${JSON.stringify(String(l.print_title || "")).replace(/"/g, "&quot;")})">🔎</button>`
+            ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${pl ? "Pokaż w zakładce Wydruki" : "Find in Prints tab"}" onclick='jumpToPrintFromSpoolLog(${jsArg(String(l.print_title || ""))})'>🔎</button>`
             : "";
           return `<div class="spool-usage-row">
             ${thumbHtml}
@@ -11815,10 +11816,10 @@ async function runPrinterConnectionTest(payload, resultBoxId) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Instant 0ms language initialization (English default for fresh installs!)
+  // Instant 0ms language initialization (English default for fresh installs without clobbering server language!)
   if (typeof window.applyLanguage === "function") {
-    const initialLang = localStorage.getItem("bs_lang") || "en";
-    window.applyLanguage(initialLang, false);
+    const savedLang = localStorage.getItem("bs_lang");
+    window.applyLanguage(savedLang || "en", false, Boolean(savedLang));
   }
 
   populateSort28Selects();
@@ -14376,7 +14377,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.63";
+    const curVer = info?.current_version || "8.3.64";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

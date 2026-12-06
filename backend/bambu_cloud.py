@@ -287,12 +287,18 @@ async def fetch_all_cloud_tasks_paginated(
     while offset < max_tasks:
         page = await fetch_cloud_tasks(token, region, limit=page_size, offset=offset)
         hits = page.get("hits") or []
-        total = int(page.get("total") or 0)
+        try:
+            total = int(page.get("total") or 0)
+        except (ValueError, TypeError):
+            total = 0
         if not hits:
             break
         added = 0
         for h in hits:
-            tid = int(h.get("id") or 0)
+            try:
+                tid = int(h.get("id") or 0)
+            except (ValueError, TypeError):
+                tid = 0
             if tid and tid not in seen_ids:
                 seen_ids.add(tid)
                 all_hits.append(h)
@@ -320,11 +326,20 @@ async def login_request(email: str, password: str, region: str = "global") -> di
                 return {"status": "ok", "access_token": token}
             login_type = data.get("loginType") or ""
             if login_type == "verifyCode":
-                await client.post(
+                code_resp = await client.post(
                     f"{base}/v1/user-service/user/sendemail/code",
                     headers=_headers(),
                     json={"email": email.strip(), "type": "codeLogin"},
                 )
+                if code_resp.status_code >= 400:
+                    code_err = f"Could not send verification e-mail (HTTP {code_resp.status_code})."
+                    try:
+                        cj = code_resp.json()
+                        if isinstance(cj, dict) and (cj.get("message") or cj.get("error")):
+                            code_err = str(cj.get("message") or cj.get("error"))
+                    except Exception:
+                        pass
+                    return {"status": "error", "error": code_err, "message": code_err}
                 return {
                     "status": "verify_code",
                     "message": "A verification code has been sent to your e-mail.",
@@ -1522,6 +1537,11 @@ async def sync_cloud_tasks(
                 "last_sync_at": now_iso,
             }
         except Exception as exc:
+            if conn is not None:
+                try:
+                    await conn.rollback()
+                except Exception:
+                    pass
             logger.warning("Cloud sync error: %s", exc)
             _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": str(exc)})
             return {"ok": False, "error": str(exc)}

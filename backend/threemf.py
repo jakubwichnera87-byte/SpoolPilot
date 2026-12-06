@@ -407,16 +407,17 @@ def compute_partial_slot_grams(
                     current_tool = 0  # 0-based
                     rel_e = True
                     last_e = 0.0
+                    retract_debt = 0.0
                     mm_by_tool: dict[int, float] = {}
                     total_mm_by_tool: dict[int, float] = {}
-                    layer_re = re.compile(r"^;\s*LAYER_CHANGE|;\s*layer\s+num/total_layer_num:\s*(\d+)")
+                    layer_re = re.compile(r"^;\s*LAYER_CHANGE|;\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
                     with zf.open(entry) as fh:
                         for raw_line in fh:
                             line = raw_line.decode("ascii", errors="ignore").strip()
                             if not line:
                                 continue
                             if line.startswith(";"):
-                                if "layer num/total_layer_num:" in line:
+                                if "layer num/total_layer_" in line:
                                     m = layer_re.search(line)
                                     if m and m.group(1):
                                         current_layer = int(m.group(1))
@@ -446,10 +447,11 @@ def compute_partial_slot_grams(
                                         last_e = 0.0
                             elif code.startswith("T") and len(code) <= 5 and code[1:].isdigit():
                                 t_idx = int(code[1:])
-                                # Bambu firmware uses T255 (unload) and T1000/T1100 (cutter / nozzle ops) as
-                                # pseudo-tools; they are not filament slots, so keep attributing to the real one.
-                                if t_idx < 255:
+                                # Bambu firmware uses T254 (external spool), T255 (unload), and T1000/T1100 (cutter/nozzle)
+                                # as pseudo-tools; real AMS/toolhead slots are < 64.
+                                if t_idx < 64:
                                     current_tool = t_idx
+                                    retract_debt = 0.0
                             elif code.startswith(("G0 ", "G1 ", "G2 ", "G3 ")) and "E" in code:
                                 for tok in code.split()[1:]:
                                     if tok.startswith("E"):
@@ -458,10 +460,17 @@ def compute_partial_slot_grams(
                                             delta = ev if rel_e else (ev - last_e)
                                             if not rel_e:
                                                 last_e = ev
-                                            if delta > 0:
-                                                total_mm_by_tool[current_tool] = total_mm_by_tool.get(current_tool, 0.0) + delta
-                                                if current_layer <= stopped_layer:
-                                                    mm_by_tool[current_tool] = mm_by_tool.get(current_tool, 0.0) + delta
+                                            if delta < 0:
+                                                retract_debt += -delta
+                                            elif delta > 0:
+                                                net = delta - retract_debt
+                                                if net > 0:
+                                                    retract_debt = 0.0
+                                                    total_mm_by_tool[current_tool] = total_mm_by_tool.get(current_tool, 0.0) + net
+                                                    if current_layer <= stopped_layer:
+                                                        mm_by_tool[current_tool] = mm_by_tool.get(current_tool, 0.0) + net
+                                                else:
+                                                    retract_debt -= delta
                                         except ValueError:
                                             pass
                                         break

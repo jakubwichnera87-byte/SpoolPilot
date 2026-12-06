@@ -39,7 +39,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.63"
+APP_VERSION = "8.3.64"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -502,6 +502,9 @@ class DesktopController:
         for _ in range(40):
             if is_port_open(self.port):
                 break
+            if not t.is_alive():
+                logging.error("Embedded uvicorn server exited prematurely while binding port %d.", self.port)
+                break
             time.sleep(0.2)
 
     def load_tray_image(self) -> Image.Image:
@@ -589,27 +592,35 @@ class DesktopController:
     def open_in_browser(self, *_args) -> None:
         webbrowser.open(self.app_url)
 
-    def quit_app(self, *_args) -> None:
-        self.quitting = True
+    def _shutdown_backend_gracefully(self) -> None:
         if self.tray is not None:
             try:
                 self.tray.stop()
             except Exception:
                 pass
-        for w in (self.hud_window, self.window):
-            if w is not None:
-                try:
-                    w.destroy()
-                except Exception:
-                    pass
         if self.owns_server and self.uvicorn_server is not None:
             self.uvicorn_server.should_exit = True
             if self._server_thread is not None and self._server_thread.is_alive():
                 try:
-                    self._server_thread.join(timeout=2.0)
+                    # Wait up to 16s so PrinterHub.stop() can finish flushing runtime + pending print finalizations!
+                    self._server_thread.join(timeout=16.0)
                 except Exception:
                     pass
-        os._exit(0)
+
+    def quit_app(self, *_args, from_closing: bool = False) -> None:
+        if self.quitting and from_closing:
+            return
+        self.quitting = True
+        if not from_closing:
+            for w in (self.hud_window, self.window):
+                if w is not None:
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+        self._shutdown_backend_gracefully()
+        if not from_closing:
+            os._exit(0)
 
     def _tray_live_updater_loop(self) -> None:
         time.sleep(3.0)
@@ -697,7 +708,7 @@ class DesktopController:
         if self.quitting:
             return True
         if self.tray is None:
-            self.quit_app()
+            self.quitting = True
             return True
         if self.window is not None:
             self.window.hide()
@@ -802,6 +813,9 @@ class DesktopController:
         except Exception as exc:
             logging.warning("Embedded WebView failed (%s) — falling back to system browser at %s.", exc, self.app_url)
             self._serve_in_browser_fallback()
+        finally:
+            self.quitting = True
+            self._shutdown_backend_gracefully()
 
 
 def run_headless_smoke_test() -> int:

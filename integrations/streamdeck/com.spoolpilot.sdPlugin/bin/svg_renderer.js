@@ -526,10 +526,6 @@ function renderAiGuardKeySvg(snapshot, isInspecting = false) {
     badgeTxt = "SCAN…";
     color = "#38BDF8";
     bg = "#082032";
-  } else if (ai.enabled === false || rawStatus === "disabled") {
-    badgeTxt = "OFF";
-    color = "#64748B";
-    bg = "#111827";
   } else if (rawStatus === "alert") {
     badgeTxt = "ALERT";
     color = "#EF4444";
@@ -538,6 +534,10 @@ function renderAiGuardKeySvg(snapshot, isInspecting = false) {
     badgeTxt = "WARN";
     color = "#F59E0B";
     bg = "#2B1B06";
+  } else if (rawStatus === "disabled" || (ai.enabled === false && (!rawStatus || rawStatus === "idle"))) {
+    badgeTxt = "OFF";
+    color = "#64748B";
+    bg = "#111827";
   } else if (rawStatus === "idle") {
     badgeTxt = "OK";
     color = "#22C55E";

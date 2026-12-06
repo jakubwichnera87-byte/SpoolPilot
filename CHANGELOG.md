@@ -4,6 +4,21 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.64] - 2026-12-06
+
+### Fixed & Hardened
+- **Purge Old Filament & G-code Studio Safety (`backend/gcode_studio/engine.py`, `wizard_engine.py`, `router.py`, `official_bambu_specs.py`, `backend/threemf.py`, `backend/gcode_analysis.py`, `backend/bambu_studio.py`):**
+  - Replaced initial flush handling with unified `_replace_initial_flush()` keeping Bambu's clog-safe `F200` feedrate (removing risky `F300`/`F250` bumps) across A1 mini (`F200` + `F{...}`), full-size A1 (two separate `F200` lines), and raw sliced `.gcode` (`F200` + numeric `F<num>`); fixed `ULTRA_START_GCODE_NO_AMS` to use `{nozzle_temperature_initial_layer[initial_extruder]}`.
+  - Blocked Auto-Eject and negative-X Anti-Ooze moves on CoreXY (`P1S`/`X1C`/`H2D`), enforced ≥420 s total cooldown (`prior_cool_sec`) running strictly BEFORE Auto-Eject even with custom melodies, added `Textured PEI Plate` + `PLA` guard, refused Auto-Eject on tall raw `.gcode` (`>= 120 mm`), and disabled `keep_bed_warm` whenever Auto-Eject or cooling is active.
+  - Fixed `disable_timelapse` regex to stop at `M623` (preserving layer `G1 Z` moves), added strict HTTP 400 validation on `pei_z_offset`, `preset_ids`, `mode`, `bed_type`, and prices, fixed `tuned_pla_silk` scalar `process_ov`, generalized full A1 vibration sweep (`X128`), fixed external spool `T254` & retraction tracking in `.3mf` parsing, and preserved `PLA-CF`/`PETG-CF` families while excluding `0.2 nozzle` for abrasives/TPU.
+- **Drying Schedule, Security & Backend Stability (`backend/notifier.py`, `backend/main.py`, `backend/backup_sync.py`, `backend/ai_guard.py`, `backend/label_scanner.py`, `backend/printer_hub.py`, `backend/camera_stream.py`, `backend/drivers/*`, `desktop_app.py`):**
+  - Fixed drying schedule precedence so `dry_days_pa_tpu` (3 d) and `dry_days_petg_abs` (7 d) override legacy `dry_days_petg_tpu` (14 d) on PC, and auto-completed expired dryer timers every 12 s in the background loop.
+  - Redacted `access_code` and `discord_webhook_url` for unpaired LAN clients on `/api/dashboard` and `/api/printers`, required pair auth on backup import/restore and Stream Deck downloads, enforced a strict backup settings allowlist, and moved Gemini API keys from URL query strings to the `x-goog-api-key` header.
+  - Fixed camera MJPEG clobbering on snapshots, multi-printer `mounted_spool_id` scoping, MQTT shutdown races, unresolved negative temp IDs in `/api/mobile/sync-ops`, OctoPrint offline detection, and graceful `desktop_app.py` backend shutdown.
+- **PC Web UI, Stream Deck & Android Companion (`frontend/*`, `android/*`, `integrations/streamdeck/*`):**
+  - Fixed Temp Tower `ReferenceError` (`gs`/`ms is not defined`) on PC and Android, fixed XSS escaping and print-history race guards, preserved server language on fresh boot, fixed Android offline drying/slot bundle merge guards, `assignSlotMobile(null)` routing to `/api/slots/unassign`, and EN localization leaks.
+  - Hardened Android native updater (`AtomicBoolean` + manual cross-protocol redirect loop), added `Content-Length: 0` on empty direct-IP HTTP writes, fixed Android 12+ widget `BroadcastReceiver` FGS crash & EN weekday locale, used private `CacheFileProvider` + `ClipData` for temp camera captures, and reconnected MQTT after Cloud logout or JSON backup restore.
+
 ## [8.3.63] - 2026-12-05
 
 ### Fixed

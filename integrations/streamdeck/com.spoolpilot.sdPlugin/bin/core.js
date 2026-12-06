@@ -600,10 +600,17 @@ class SpoolPilotStreamDeckPlugin {
 
   _startBackendLoop() {
     if (this.pollTimer) return;
-    this.pollBackendOnce();
-    this.pollTimer = setInterval(() => {
-      this.pollBackendOnce();
-    }, this.pollIntervalMs);
+    const scheduleNext = () => {
+      if (this.stopped) return;
+      this.pollTimer = setTimeout(async () => {
+        this.pollTimer = null;
+        try {
+          await this.pollBackendOnce();
+        } catch (_) {}
+        scheduleNext();
+      }, this.pollIntervalMs);
+    };
+    this.pollBackendOnce().catch(() => {}).finally(scheduleNext);
   }
 
   _connectBackendWebSocket(baseUrl) {
@@ -1130,7 +1137,7 @@ class SpoolPilotStreamDeckPlugin {
           }
         }, 1200);
         this._noticeTimers.set(context, timerId);
-      } else {
+      } else if (!this._noticeTimers.has(context)) {
         this.renderInstance(context, { holdProgress: 0 });
       }
       return;

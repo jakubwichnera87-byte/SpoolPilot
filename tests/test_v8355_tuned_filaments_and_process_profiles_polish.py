@@ -76,11 +76,11 @@ def test_all_24_filaments_have_calibrated_plate_temps_and_volumetric_caps() -> N
     assert FILAMENT_PRESET_SPECS["tuned_petg_translucent"]["filament_ov"]["filament_wipe"] == ["1"]
     assert FILAMENT_PRESET_SPECS["tuned_petg_translucent"]["filament_ov"]["filament_wipe_distance"] == ["1.2"]
 
-    # PLA Silk process_ov uses Bambu list-of-strings schema
+    # PLA Silk process_ov uses Bambu Studio project_settings.config scalar string schema
     silk_pov = FILAMENT_PRESET_SPECS["tuned_pla_silk"]["process_ov"]
-    assert silk_pov["outer_wall_speed"] == ["55"]
-    assert silk_pov["top_surface_speed"] == ["75"]
-    assert silk_pov["outer_wall_acceleration"] == ["3000"]
+    assert silk_pov["outer_wall_speed"] == "55"
+    assert silk_pov["top_surface_speed"] == "75"
+    assert silk_pov["outer_wall_acceleration"] == "3000"
 
 
 def test_filament_writer_enables_02mm_nozzle_only_for_19_clean_filaments(tmp_path: Path, monkeypatch) -> None:

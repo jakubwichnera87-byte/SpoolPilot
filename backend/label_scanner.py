@@ -310,7 +310,7 @@ async def scan_spool_label_with_gemini(
     last_err = "Gemini label scan failed."
     try:
         from .ai_guard import discover_gemini_vision_models, get_ordered_gemini_models
-        candidates = get_ordered_gemini_models(list(SCANNER_GEMINI_MODELS))
+        candidates = get_ordered_gemini_models(list(SCANNER_GEMINI_MODELS), prefer_extra=True)
         tried: set[str] = set()
         for phase in range(2):
             for model_name in candidates:
@@ -327,7 +327,7 @@ async def scan_spool_label_with_gemini(
                         except Exception:
                             err_txt = resp.text[:180]
                         last_err = f"HTTP {resp.status_code} ({model_name}): {err_txt}"
-                        if resp.status_code in (400, 401, 403):
+                        if resp.status_code in (401, 403):
                             return {"ok": False, "model": model_name, "error": last_err}
                         continue
                     data = resp.json()

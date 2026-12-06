@@ -83,6 +83,9 @@ class OctoPrintDriver(BasePrinterDriver):
             elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
                 mapped_state = "FAILED"
                 self._was_printing = False
+            elif flags.get("closedOrError") or "offline" in low_text or "closed" in low_text:
+                mapped_state = "OFFLINE"
+                self._was_printing = False
             elif flags.get("paused") or flags.get("pausing") or "paused" in low_text or "pausing" in low_text:
                 mapped_state = "PAUSE"
                 self._was_printing = True

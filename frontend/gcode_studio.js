@@ -226,7 +226,19 @@
       data = {};
     }
     if (!res.ok) {
-      throw new Error((data && (data.detail || data.error)) || `HTTP ${res.status}`);
+      let msg = `HTTP ${res.status}`;
+      if (data && data.detail !== undefined) {
+        if (Array.isArray(data.detail)) {
+          msg = data.detail.map((e) => (e && typeof e === "object" ? (e.msg || JSON.stringify(e)) : String(e))).join("; ");
+        } else if (typeof data.detail === "object" && data.detail !== null) {
+          msg = JSON.stringify(data.detail);
+        } else {
+          msg = String(data.detail);
+        }
+      } else if (data && data.error) {
+        msg = String(data.error);
+      }
+      throw new Error(msg);
     }
     return data;
   }
@@ -2312,6 +2324,13 @@
     const c = gs.catalog;
     const mels = c.melodies || [];
     const curMel = mels.find((m) => m.key === gs.melodyKey) || mels[0];
+    const libAll = (c.library_files || [])
+      .filter((f) => {
+        const ex = String(f.file_ext || "").toLowerCase();
+        return ex.includes("3mf") || ex.includes("gcode");
+      })
+      .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
+      .join("");
     const lib3mf = (c.library_files || [])
       .filter((f) => String(f.file_ext || "").toLowerCase().includes("3mf"))
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
@@ -2347,18 +2366,18 @@
 
         <div class="card">
           <div class="card-header" style="margin-bottom:10px">
-            <h3>🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf)", "Temperature Tower Generator (.3mf)"))}</h3>
+            <h3>🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf / .gcode)", "Temperature Tower Generator (.3mf / .gcode)"))}</h3>
           </div>
           <div class="gs-form-grid">
-            <label class="gs-field"><span>${esc(tr("Start °C (dół)", "Start °C"))}</span><input type="number" id="gs-tt-start" class="input select-sm" value="${esc(gs.ttStart)}" oninput="gs.ttStart=this.value" min="160" max="320" /></label>
-            <label class="gs-field"><span>${esc(tr("Koniec °C (góra)", "End °C"))}</span><input type="number" id="gs-tt-end" class="input select-sm" value="${esc(gs.ttEnd)}" oninput="gs.ttEnd=this.value" min="160" max="320" /></label>
-            <label class="gs-field"><span>${esc(tr("Krok °C", "Step °C"))}</span><input type="number" id="gs-tt-step" class="input select-sm" value="${esc(gs.ttStep)}" oninput="gs.ttStep=this.value" min="1" max="25" /></label>
-            <label class="gs-field"><span>${esc(tr("Wysokość sekcji (mm)", "Section mm"))}</span><input type="number" id="gs-tt-mm" class="input select-sm" value="${esc(gs.ttMm)}" oninput="gs.ttMm=this.value" step="0.5" /></label>
+            <label class="gs-field"><span>${esc(tr("Start °C (dół)", "Start °C"))}</span><input type="number" id="gs-tt-start" class="input select-sm" value="${esc(gs.ttStart)}" oninput="gsSetTtField('ttStart',this.value)" min="160" max="320" /></label>
+            <label class="gs-field"><span>${esc(tr("Koniec °C (góra)", "End °C"))}</span><input type="number" id="gs-tt-end" class="input select-sm" value="${esc(gs.ttEnd)}" oninput="gsSetTtField('ttEnd',this.value)" min="160" max="320" /></label>
+            <label class="gs-field"><span>${esc(tr("Krok °C", "Step °C"))}</span><input type="number" id="gs-tt-step" class="input select-sm" value="${esc(gs.ttStep)}" oninput="gsSetTtField('ttStep',this.value)" min="1" max="25" /></label>
+            <label class="gs-field"><span>${esc(tr("Wysokość sekcji (mm)", "Section mm"))}</span><input type="number" id="gs-tt-mm" class="input select-sm" value="${esc(gs.ttMm)}" oninput="gsSetTtField('ttMm',this.value)" step="0.5" /></label>
           </div>
           <div class="gs-field">
-            <span>${esc(tr("Plik .3mf wieży (upload lub z biblioteki)", "Tower .3mf (upload or library)"))}</span>
+            <span>${esc(tr("Plik .3mf / .gcode wieży (upload lub z biblioteki)", "Tower .3mf / .gcode (upload or library)"))}</span>
             <input type="file" id="gs-tt-file" accept=".3mf,.gcode" class="input select-sm" />
-            <select id="gs-tt-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${lib3mf}</select>
+            <select id="gs-tt-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${libAll}</select>
           </div>
           <button type="button" class="btn btn-primary btn-sm" onclick="gsRunTempTower()">🌡️ ${esc(tr("Wstrzyknij wieżę temperatur", "Generate Temp Tower"))}</button>
           ${
@@ -2380,7 +2399,7 @@
           </div>
           <div class="gs-field">
             <input type="file" id="gs-an-file" accept=".3mf,.gcode" class="input select-sm" />
-            <select id="gs-an-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${lib3mf}</select>
+            <select id="gs-an-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${libAll}</select>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" onclick="gsRunAnalyze()">🔍 ${esc(tr("Analizuj plik", "Analyze File"))}</button>
           ${
@@ -2487,6 +2506,11 @@
         : tr("Nie udało się skopiować — zaznacz tekst ręcznie.", "Copy failed — please select text manually."),
       copied ? undefined : "error"
     );
+  };
+  window.gsSetTtField = function (field, val) {
+    if (field === "ttStart" || field === "ttEnd" || field === "ttStep" || field === "ttMm") {
+      gs[field] = String(val ?? "");
+    }
   };
   window.gsRunTempTower = async function () {
     const file = document.getElementById("gs-tt-file")?.files?.[0];

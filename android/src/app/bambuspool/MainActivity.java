@@ -336,6 +336,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                             pendingCameraCaptureUri = camUri;
                             Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
                             camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+                            camIntent.setClipData(android.content.ClipData.newRawUri("camera_capture", camUri));
                             camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                             chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camIntent});
                         }
@@ -806,6 +807,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private Uri createTempMediaImageUri() {
         String fname = "spoolpilot_scan_" + System.currentTimeMillis() + ".jpg";
         try {
+            File cacheFile = new File(getCacheDir(), fname);
+            if (!cacheFile.exists()) cacheFile.createNewFile();
+            return Uri.parse("content://" + CacheFileProvider.AUTHORITY + "/" + cacheFile.getName());
+        } catch (Exception ignored) {}
+        try {
             ContentValues cv = new ContentValues();
             cv.put(MediaStore.Images.Media.DISPLAY_NAME, fname);
             cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
@@ -815,13 +821,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             Uri mediaUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
             if (mediaUri != null) return mediaUri;
         } catch (Exception ignored) {}
-        try {
-            File cacheFile = new File(getCacheDir(), fname);
-            if (!cacheFile.exists()) cacheFile.createNewFile();
-            return Uri.parse("content://" + CacheFileProvider.AUTHORITY + "/" + cacheFile.getName());
-        } catch (Exception ignored) {
-            return null;
-        }
+        return null;
     }
 
     private InputStream openImageUriStream(Uri uri) throws Exception {
@@ -1657,7 +1657,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.63";
+            return "8.3.64";
         }
 
         @JavascriptInterface
@@ -1993,8 +1993,14 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
          * window.onNativeUpdateProgress(stage, pct, msg): download | verifying | need_permission | installing |
          * signature_mismatch (copy saved to Downloads, a one-time reinstall is needed) | error.
          */
+        private final java.util.concurrent.atomic.AtomicBoolean updateDownloadInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
+
         @JavascriptInterface
         public void downloadAndInstallUpdate(final String urlStr) {
+            if (!updateDownloadInFlight.compareAndSet(false, true)) {
+                updateProgressToJs("download", 0, "already downloading");
+                return;
+            }
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -2003,31 +2009,44 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     File tmpOut = new File(getCacheDir(), UPDATE_APK_NAME + ".tmp");
                     try {
                         URL u = new URL(urlStr);
-                        String host = u.getHost().toLowerCase(Locale.ROOT);
-                        boolean okHost = ("https".equals(u.getProtocol()) && (host.equals("github.com") || host.endsWith(".githubusercontent.com")))
-                            || MqttHelper.isPrivateLanHost(host) || MqttHelper.isDirectOverlayOrLanHost(host);
-                        if (!okHost) {
-                            updateProgressToJs("error", 0, "untrusted host " + host);
-                            return;
-                        }
+                        int code = 0;
                         updateProgressToJs("download", 0, "");
-                        boolean isLocalOrVpn = MqttHelper.isDirectOverlayOrLanHost(host);
-                        android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
-                        conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(u) : u.openConnection());
-                        conn.setInstanceFollowRedirects(true);
-                        conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(60000);
-                        conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
-                        if (isLocalOrVpn) {
-                            try {
-                                JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
-                                String pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
-                                if (!pairTok.isEmpty()) {
-                                    conn.setRequestProperty("Authorization", "Bearer " + pairTok);
-                                }
-                            } catch (Exception ignored) {}
+                        for (int hops = 0; hops < 6; hops++) {
+                            String host = u.getHost().toLowerCase(Locale.ROOT);
+                            boolean okHost = ("https".equals(u.getProtocol()) && (host.equals("github.com") || host.endsWith(".githubusercontent.com")))
+                                || MqttHelper.isPrivateLanHost(host) || MqttHelper.isDirectOverlayOrLanHost(host);
+                            if (!okHost) {
+                                updateProgressToJs("error", 0, "untrusted host " + host);
+                                return;
+                            }
+                            boolean isLocalOrVpn = MqttHelper.isDirectOverlayOrLanHost(host);
+                            android.net.Network bestNet = isLocalOrVpn ? null : MqttHelper.findBestValidatedInternetNetwork(MainActivity.this);
+                            if (conn != null) {
+                                try { conn.disconnect(); } catch (Exception ignored) {}
+                            }
+                            conn = (HttpURLConnection) (bestNet != null ? bestNet.openConnection(u) : u.openConnection());
+                            conn.setInstanceFollowRedirects(false);
+                            conn.setConnectTimeout(15000);
+                            conn.setReadTimeout(60000);
+                            conn.setRequestProperty("User-Agent", "SpoolPilot-Android/" + getAppVersion());
+                            if (isLocalOrVpn) {
+                                try {
+                                    JSONObject stJson = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
+                                    String pairTok = MqttHelper.optStr(stJson, "pc_pair_token", "").trim();
+                                    if (!pairTok.isEmpty()) {
+                                        conn.setRequestProperty("Authorization", "Bearer " + pairTok);
+                                    }
+                                } catch (Exception ignored) {}
+                            }
+                            code = conn.getResponseCode();
+                            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                String loc = conn.getHeaderField("Location");
+                                if (loc == null || loc.trim().isEmpty()) break;
+                                u = new URL(u, loc.trim());
+                                continue;
+                            }
+                            break;
                         }
-                        int code = conn.getResponseCode();
                         if (code < 200 || code >= 300) {
                             updateProgressToJs("error", 0, "HTTP " + code);
                             return;
@@ -2085,6 +2104,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     } catch (Exception e) {
                         updateProgressToJs("error", 0, String.valueOf(e.getMessage()));
                     } finally {
+                        updateDownloadInFlight.set(false);
                         if (tmpOut.exists()) tmpOut.delete();
                         if (conn != null) conn.disconnect();
                     }

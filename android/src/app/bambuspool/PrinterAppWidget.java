@@ -109,7 +109,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
     static String formatClock(long ms, boolean pl) {
         if (ms <= 0L) return "";
         Date when = new Date(ms);
-        Locale loc = pl ? new Locale("pl", "PL") : Locale.getDefault();
+        Locale loc = pl ? new Locale("pl", "PL") : Locale.US;
         String hhmm = new SimpleDateFormat("HH:mm", loc).format(when);
         String dayNow = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
         String dayEnd = new SimpleDateFormat("yyyyMMdd", Locale.US).format(when);
@@ -153,7 +153,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
         } catch (Exception ignored) {}
 
         JSONObject st = store.optJSONObject("settings");
-        d.pl = st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl");
+        d.pl = st != null && MqttHelper.optStr(st, "language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl");
 
         JSONObject prObj = store.optJSONObject("printer");
         String prNameVal = MqttHelper.optStr(prObj, "name", "").trim();
@@ -434,10 +434,12 @@ public class PrinterAppWidget extends AppWidgetProvider {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(context));
                 JSONObject pr = store.optJSONObject("printer");
                 hasPrinter = pr != null
-                    && "bambu".equalsIgnoreCase(pr.optString("driver_type", "bambu"))
-                    && !pr.optString("serial_number", "").trim().isEmpty();
+                    && "bambu".equalsIgnoreCase(MqttHelper.optStr(pr, "driver_type", "bambu"))
+                    && !MqttHelper.optStr(pr, "serial_number", "").trim().isEmpty();
             } catch (Exception ignored) {}
-            if (hasPrinter) {
+            // On Android 12+ (API 31+), starting a ForegroundService from a BroadcastReceiver throws
+            // ForegroundServiceStartNotAllowedException. Direct user taps already use PendingIntent.getForegroundService().
+            if (hasPrinter && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                 try {
                     Intent svc = new Intent(context, PrintProgressService.class);
                     svc.setAction(PrintProgressService.ACTION_PUSHALL);

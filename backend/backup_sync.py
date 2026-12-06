@@ -1196,6 +1196,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             valid_printers = [p for p in printers_in if isinstance(p, dict)]
             active_idx = next((i for i, p in enumerate(valid_printers) if p.get("is_active")), 0)
             used_serials: set[str] = set()
+            used_printer_ids: set[int] = set()
             for idx, p in enumerate(valid_printers):
                 is_act = 1 if idx == active_idx else 0
                 drv = str(p.get("driver_type") or "bambu").strip().lower()
@@ -1207,8 +1208,10 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         raw_sn = f"{raw_sn}_{len(used_serials) + 1}"
                 used_serials.add(raw_sn)
                 pid_val = _opt_int(p.get("id"))
-                if pid_val is not None and pid_val <= 0:
+                if pid_val is not None and (pid_val <= 0 or pid_val in used_printer_ids):
                     pid_val = None
+                if pid_val is not None:
+                    used_printer_ids.add(pid_val)
                 conn.execute(
                     """
                     INSERT INTO printers (
@@ -1435,9 +1438,15 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 except Exception:
                     pass
             conn.execute("DELETE FROM prints")
+            seen_cloud_task_ids: set[str] = set()
             for pr in prints_in:
                 if not isinstance(pr, dict):
                     continue
+                ctid = str(pr["cloud_task_id"]).strip() if pr.get("cloud_task_id") else None
+                if ctid:
+                    if ctid in seen_cloud_task_ids:
+                        continue
+                    seen_cloud_task_ids.add(ctid)
                 st_str = str(pr.get("status") or "completed")
                 # Default grams_deducted=1 for restored completed prints so next Cloud sync never double-deducts
                 if pr.get("grams_deducted") is not None:
@@ -1459,7 +1468,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     """,
                     (
                         _opt_int(pr.get("printer_id")),
-                        str(pr["cloud_task_id"]) if pr.get("cloud_task_id") else None,
+                        ctid,
                         str(pr["subtask_id"]) if pr.get("subtask_id") else None,
                         str(pr.get("title") or "3D Print"),
                         st_str,
@@ -1514,6 +1523,43 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                                     ),
                                 )
                 imported_prints += 1
+
+        # Restore explicit spool_usage_logs (e.g., manual quick deductions without a print row)
+        usage_logs_in = parsed.get("spool_usage_logs")
+        if isinstance(usage_logs_in, list) and usage_logs_in:
+            valid_sp_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
+            for ul in usage_logs_in:
+                if not isinstance(ul, dict):
+                    continue
+                ul_sid = _opt_int(ul.get("spool_id"))
+                ul_g = _opt_float(ul.get("grams_used"), 0.0) or 0.0
+                if not ul_sid or ul_sid not in valid_sp_ids or ul_g <= 0:
+                    continue
+                # Skip if already synthesized from prints above
+                if _opt_int(ul.get("print_id")) is not None and prints_in:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO spool_usage_logs (
+                        spool_id, print_id, printer_id, print_title, grams_used, cost_pln, status, source, created_at
+                    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+                    """,
+                    (
+                        ul_sid,
+                        _opt_int(ul.get("printer_id")),
+                        str(ul.get("print_title") or "Manual deduction"),
+                        round(ul_g, 2),
+                        round(_opt_float(ul.get("cost_pln"), 0.0) or 0.0, 2),
+                        str(ul.get("status") or "completed"),
+                        str(ul.get("source") or "import"),
+                        ul.get("created_at"),
+                    ),
+                )
+
+        # Clean any dangling mounted_spool_id referencing a spool that does not exist after restore
+        conn.execute(
+            "UPDATE printers SET mounted_spool_id = NULL WHERE mounted_spool_id IS NOT NULL AND mounted_spool_id NOT IN (SELECT id FROM spools)"
+        )
 
         del_tasks_in = parsed.get("deleted_cloud_task_ids") or parsed.get("deleted_cloud_tasks") or []
         if isinstance(del_tasks_in, list) and del_tasks_in:
@@ -1627,10 +1673,29 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 )
 
         if settings_in:
+            from .db import DEFAULT_SETTINGS
+            allowed_setting_keys = set(DEFAULT_SETTINGS.keys()) | {
+                "language", "theme", "currency", "bambu_cloud_email", "bambu_cloud_uid",
+                "bambu_cloud_region", "discord_webhook_url", "smart_plug_type", "smart_plug_ip",
+                "smart_plug_enabled", "smart_plug_auto_off", "ai_guard_enabled",
+                "ai_guard_interval_sec", "ai_guard_auto_pause", "ai_guard_sensitivity",
+                "backup_local_enabled", "backup_local_dir", "backup_interval_hours",
+                "backup_retention_count", "extra_reusable_spools", "electricity_price_kwh",
+                "printer_wattage", "default_cost_per_kg", "reorder_lead_days",
+            }
+            # Never allow JSON bundle import to overwrite local pairing/auth secrets!
+            allowed_setting_keys.discard("mobile_pair_token")
             for sk, sv in settings_in.items():
-                if sv is None or not isinstance(sk, str) or len(sk) > 80:
+                if sv is None or not isinstance(sk, str) or sk not in allowed_setting_keys:
                     continue
                 val_s = ("true" if sv else "false") if isinstance(sv, bool) else str(sv)
+                if sk == "backup_local_dir" and val_s.strip():
+                    try:
+                        bp = Path(val_s.strip()).resolve()
+                        if bp == bp.parent or str(bp).lower() in ("/", "/etc", "/usr", "/bin", "/var", "c:\\", "c:\\windows"):
+                            continue
+                    except Exception:
+                        continue
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (sk, val_s),

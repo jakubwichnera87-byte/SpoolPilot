@@ -1054,13 +1054,22 @@ def build_offline_curated_recommendations(
     default_cost_kg: float = 60.0,
     gamification_enabled: bool = True,
     lang: str = "pl",
+    bookmarks_count: int = 0,
+    library_count: int = 0,
 ) -> dict[str, Any]:
     """Zero-network personalized Blueprint & RPG MAX snapshot (264 Blueprints, embedded in Dashboard & Mobile Seed!)."""
     is_pl = (lang or "pl").strip().lower().startswith("pl")
     dismissed = dismissed_keys or set()
     taste = analyze_user_taste_profile(prints, spools, preferred_themes_csv=preferred_themes_csv)
     rpg = evaluate_rpg_gamification(
-        prints, spools, orders, motogodziny, gamification_enabled=gamification_enabled, lang=lang
+        prints,
+        spools,
+        orders,
+        motogodziny,
+        bookmarks_count=bookmarks_count,
+        library_count=library_count,
+        gamification_enabled=gamification_enabled,
+        lang=lang,
     )
 
     if not is_pl:

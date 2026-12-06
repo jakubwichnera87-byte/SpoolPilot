@@ -46,7 +46,9 @@ def test_gemini_vision_models_exclude_deprecated_and_discover_ranks_correctly():
             return self._payload
 
     class _FakeClient:
-        async def get(self, url, params=None, timeout=10.0):
+        async def get(self, url, params=None, headers=None, timeout=10.0):
+            assert headers and headers.get("x-goog-api-key") == "AIzaTestDiscoveryKey99"
+            assert not params or "key" not in params
             return _FakeResp(
                 200,
                 {

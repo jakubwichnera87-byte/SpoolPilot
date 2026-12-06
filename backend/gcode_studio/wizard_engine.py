@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -54,6 +55,7 @@ from .engine import (
     _get_bambu_exe,
     _get_bambu_studio_root,
     _mute_m1006,
+    _replace_initial_flush,
     _replace_melody,
     _replace_start_melody,
     _sanitize_profile_filename,
@@ -362,7 +364,7 @@ def load_printer_templates(base_printer: str) -> Dict[str, Any]:
 
 
 def _apply_custom_flush(start_gcode: str, flush_choice: str) -> Tuple[str, int]:
-    """Adjusts initial AMS flush length cleanly."""
+    """Adjusts initial AMS flush length cleanly at clog-safe F200 on both A1 mini and full A1."""
     if "100 mm" in flush_choice:
         return start_gcode, 0
     if "50 mm" in flush_choice:
@@ -372,17 +374,20 @@ def _apply_custom_flush(start_gcode: str, flush_choice: str) -> Tuple[str, int]:
     else:  # 10 mm
         e1, e2, saved = 6, 4, 25
 
-    g, n1 = re.subn(r"\bG1 E50 F200\b", f"G1 E{e1} F300 ; (Wizard) custom flush", start_gcode)
-    g, n2 = re.subn(r"\bG1 E50 F\{", f"G1 E{e2} F{{", g)
-    return g, saved if (n1 or n2) else 0
+    g, hits = _replace_initial_flush(start_gcode, e1, e2, "Wizard")
+    return g, saved if hits else 0
 
 
 def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str = "Textured PEI Plate (Teksturowana)") -> str:
     val = float(offset_str)
-    is_textured = "Textured PEI" in build_plate
+    if not math.isfinite(val) or not (-0.15 <= val <= 0.15):
+        raise ValueError(f"pei_z_offset out of safe range [-0.15, +0.15] mm: {offset_str!r}")
+    is_textured = "textured pei" in (build_plate or "").lower()
+    g29_line_pat = r"^\s*G29\.1\s+Z\{?\s*[+-]?0\.\d+\s*\}?.*$"
+    g29_inline_pat = r"G29\.1\s+Z\{?\s*[+-]?0\.\d+\s*\}?"
     if abs(val) < 1e-6:
         g, _ = re.subn(
-            r"^\s*G29\.1 Z\{?-0\.02\}?.*$",
+            g29_line_pat,
             f"; (Wizard) Build plate ({build_plate}) Z-offset set to 0.00",
             start_gcode,
             flags=re.M,
@@ -390,13 +395,13 @@ def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str 
         return g
     formatted = f"{val:.2f}"
     if is_textured:
-        g, n = re.subn(r"G29\.1 Z\{?-0\.02\}?", f"G29.1 Z{{{formatted}}}", start_gcode)
+        g, n = re.subn(g29_inline_pat, f"G29.1 Z{{{formatted}}}", start_gcode)
         if n:
             return g
     else:
-        # Non-Textured plate with custom Z-offset: apply unconditionally and remove Textured-only -0.02
+        # Non-Textured plate with custom Z-offset: apply unconditionally and remove Textured-only offset
         g, _ = re.subn(
-            r"^\s*G29\.1 Z\{?-0\.02\}?.*$",
+            g29_line_pat,
             "; (Wizard) Replaced default Textured PEI offset",
             start_gcode,
             flags=re.M,
@@ -488,7 +493,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
             changes.append("Kalibracja przepływu M983 WYMUSZONA")
 
         if cfg.prime_line == "short":
-            start_g, _ = _apply_short_prime_line(start_g)
+            start_g, _ = _apply_short_prime_line(start_g, base_printer=cfg.base_printer)
             saved_sec += 8
             changes.append("Krótka linia prime 35 mm")
         elif cfg.prime_line == "none":
@@ -560,18 +565,20 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         changes.append("Bez cofania filamentu do AMS")
 
     if cfg.anti_ooze_tip:
-        end_g, ao_notes = _apply_anti_ooze_clean_tip(end_g)
+        end_g, ao_notes = _apply_anti_ooze_clean_tip(end_g, base_printer=cfg.base_printer)
         changes.append("Anty-nitka: czyszczenie końcówki dyszy na szczotce po druku")
 
-    if cfg.end_bed_mode == "warm_55" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown and not cfg.post_fan_cool_90s:
+    has_any_cool = bool(cfg.wait_bed_cool or cfg.slow_anneal_cooldown or cfg.post_fan_cool_90s)
+    if cfg.end_bed_mode == "warm_55" and not has_any_cool and not cfg.auto_eject:
         end_g, _ = _apply_keep_bed_warm(end_g, 55)
         changes.append("Stół po druku: 55°C")
-    elif cfg.end_bed_mode == "warm_70" and not cfg.wait_bed_cool and not cfg.slow_anneal_cooldown and not cfg.post_fan_cool_90s:
+    elif cfg.end_bed_mode == "warm_70" and not has_any_cool and not cfg.auto_eject:
         end_g, _ = _apply_keep_bed_warm(end_g, 70)
         changes.append("Stół po druku: 70°C")
 
     # Unified single-motion post-print cooling (ZERO double up-down dance, ZERO M190 R!)
-    if cfg.slow_anneal_cooldown or cfg.wait_bed_cool or cfg.post_fan_cool_90s:
+    prior_cool_sec = 0
+    if has_any_cool:
         t_cool: Optional[int] = None
         exp_sec: Optional[int] = None
         turbo_sec = 90 if cfg.post_fan_cool_90s else 0
@@ -586,6 +593,15 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
                     t_cool = 39
             if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
                 exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
+        if cfg.slow_anneal_cooldown:
+            prior_cool_sec += 480
+        if exp_sec is not None:
+            prior_cool_sec = max(prior_cool_sec, exp_sec)
+        elif t_cool is not None:
+            prior_cool_sec = max(prior_cool_sec, _bed_cool_seconds_for_target(t_cool))
+        elif turbo_sec > 0:
+            prior_cool_sec = max(prior_cool_sec, turbo_sec)
+
         end_g, c_notes = _apply_unified_post_cooling(
             end_g,
             wait_bed_temp=t_cool,
@@ -601,16 +617,20 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         changes.append("Sygnał wizualny: 5× mrugnięcie lampką")
 
     if cfg.end_showcase_pose:
-        end_g, _ = _apply_end_showcase_pose(end_g)
+        end_g, _ = _apply_end_showcase_pose(end_g, base_printer=cfg.base_printer)
         changes.append("Poza Foto / Podgląd (Y180 + lampka ON)")
     elif cfg.present_print:
-        end_g, _ = _apply_present_print(end_g)
-        changes.append("Prezentacja wydruku (X-13 Y180)")
+        end_g, _ = _apply_present_print(end_g, base_printer=cfg.base_printer)
+        changes.append("Prezentacja wydruku")
 
     if cfg.auto_eject:
-        has_cool = bool(cfg.wait_bed_cool or cfg.slow_anneal_cooldown or cfg.post_fan_cool_90s)
-        end_g, _ = _apply_auto_eject(end_g, is_raw_gcode=False, base_printer=cfg.base_printer, skip_cooldown=has_cool)
-        changes.append("Miękki Auto-Eject (bezpiecznik M17 Y0.3 + blokada tyłu + G28 Y)")
+        end_g, ej_notes = _apply_auto_eject(
+            end_g,
+            is_raw_gcode=False,
+            base_printer=cfg.base_printer,
+            prior_cool_sec=prior_cool_sec,
+        )
+        changes.extend(ej_notes)
 
     # --- LIVE SAFETY CHECK ---
     safety_warnings: List[str] = []
@@ -746,25 +766,12 @@ def save_wizard_profile_to_bambu(
     if not targets:
         raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
 
-    # Handle in-place rename cleanly when editing an existing profile under a new name
-    replaced_old_path: Optional[str] = None
-    if editing_path:
-        ep = Path(editing_path)
-        if ep.is_file():
-            old_stem = ep.stem
-            is_different = (old_stem.lower() != safe_fname.lower()) if os.name == "nt" else (old_stem != safe_fname)
-            if is_different:
-                try:
-                    delete_user_bambu_profile(str(ep))
-                    replaced_old_path = str(ep)
-                except Exception:
-                    pass
-
     now = int(time.time())
     base_id = built["base_setting_id"]
     saved_paths: List[str] = []
     overwrote_existing = False
 
+    # Write new/updated profile FIRST so a write error or collision NEVER leaves the user without the old profile!
     for mdir, uid in targets:
         mdir.mkdir(parents=True, exist_ok=True)
         jpath = mdir / f"{safe_fname}.json"
@@ -778,6 +785,20 @@ def save_wizard_profile_to_bambu(
         else:
             _write_bambu_info_file(ipath, uid, base_id, now)
         saved_paths.append(str(jpath))
+
+    # Handle in-place rename cleanly AFTER writing the new profile
+    replaced_old_path: Optional[str] = None
+    if editing_path:
+        ep = Path(editing_path)
+        if ep.is_file():
+            old_stem = ep.stem
+            is_different = (old_stem.lower() != safe_fname.lower()) if os.name == "nt" else (old_stem != safe_fname)
+            if is_different:
+                try:
+                    delete_user_bambu_profile(str(ep))
+                    replaced_old_path = str(ep)
+                except Exception:
+                    pass
 
     curr_bed = _wizard_plate_to_bambu(cfg.build_plate)[0]
     plate_ok, plate_msg = set_bambu_profile_bed_type(profile_name, curr_bed)
@@ -853,12 +874,12 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
 
     if sg:
         cfg.ams_load = ("M620 S" in sg) and ("ULTRA_START" not in sg.upper())
-        # Exact match order matching _apply_custom_flush (6+4=10mm, 15+10=25mm, 25+25=50mm) + legacy patterns
-        if "G1 E6 F300" in sg or "G1 E4 F{" in sg or "G1 E5 " in sg:
+        # Exact match order matching _apply_custom_flush (6+4=10mm, 15+10=25mm, 25+25=50mm) at F200 + legacy F300 patterns
+        if any(k in sg for k in ("G1 E6 F200", "G1 E6 F300", "G1 E4 F{", "G1 E4 F200", "G1 E5 ")):
             cfg.flush_amount = "10 mm (minimum)"
-        elif "G1 E15 F300" in sg or "G1 E10 F{" in sg or "G1 E18 " in sg or "G1 E12 F{" in sg:
+        elif any(k in sg for k in ("G1 E15 F200", "G1 E15 F300", "G1 E10 F{", "G1 E10 F200", "G1 E18 ", "G1 E12 F{")):
             cfg.flush_amount = "25 mm (Poop Saver)"
-        elif "G1 E25 F300" in sg or "G1 E25 F{" in sg or "G1 E30 " in sg:
+        elif any(k in sg for k in ("G1 E25 F200", "G1 E25 F300", "G1 E25 F{", "G1 E30 ")):
             cfg.flush_amount = "50 mm (połowa)"
         else:
             cfg.flush_amount = "100 mm (fabryczny)"
@@ -995,7 +1016,7 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         cfg.post_fan_cool_90s = False
         cfg.end_lamp_blink = ("LED blink" in eg)
         cfg.end_showcase_pose = ("Showcase Pose" in eg)
-        cfg.present_print = ("Present print" in eg) or ("Y180" in eg)
+        cfg.present_print = ("(Preset) Present print" in eg)
         cfg.auto_eject = ("Auto-Eject" in eg)
         if re.search(r"^\s*M190\s+R\d+", eg, flags=re.M):
             notes.append("⚠️ Wykryto stare M190 R (przyczynę błędu limitu stołu) — zapisanie profilu automatycznie usunie ten błąd!")
@@ -1006,12 +1027,12 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
 
 def _wizard_plate_to_bambu(build_plate: str) -> Tuple[str, str, str, str, str]:
     """Maps Wizard UI build_plate label -> (curr_bed_type, plate_json_bed, temp_key, init_temp_key, default_pla_temp)."""
-    pl = build_plate or ""
-    if "SuperTack" in pl:
+    pl = (build_plate or "").lower()
+    if "supertack" in pl:
         return ("Supertack Plate", "supertack_plate", "supertack_plate_temp", "supertack_plate_temp_initial_layer", "45")
-    if "Cool Plate" in pl:
+    if "cool plate" in pl:
         return ("Cool Plate", "cool_plate", "cool_plate_temp", "cool_plate_temp_initial_layer", "35")
-    if "Smooth PEI" in pl or "High Temp" in pl or "Zamiennik" in pl:
+    if "smooth pei" in pl or "high temp" in pl or "zamiennik" in pl:
         return ("High Temp Plate", "hot_plate", "hot_plate_temp", "hot_plate_temp_initial_layer", "60")
     return ("Textured PEI Plate", "textured_plate", "textured_plate_temp", "textured_plate_temp_initial_layer", "65")
 

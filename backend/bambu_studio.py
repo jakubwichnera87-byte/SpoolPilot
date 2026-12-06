@@ -201,8 +201,7 @@ def inspect_3mf_with_spools(
             thumbs_dir = data_dir / "thumbnails"
             thumbs_dir.mkdir(parents=True, exist_ok=True)
             tpath = thumbs_dir / tname
-            if not tpath.is_file():
-                tpath.write_bytes(parsed.thumbnail_bytes)
+            tpath.write_bytes(parsed.thumbnail_bytes)
             thumb_url = f"/thumbnails/{tname}"
 
         fname = display_filename or file_path.name
@@ -534,9 +533,11 @@ def _load_system_filament_index() -> dict[str, dict[str, Any]]:
 
     index: dict[str, dict[str, Any]] = {}
     raw_by_stem: dict[str, dict[str, Any]] = {}
-    cand_dirs: list[Path] = [
-        Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\filament"),
-    ]
+    cand_dirs: list[Path] = []
+    studio_appdata = get_bambu_studio_appdata_dir()
+    if studio_appdata is not None:
+        cand_dirs.append(studio_appdata / "system" / "BBL" / "filament")
+    cand_dirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\filament"))
     local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
     if local_app:
         cand_dirs.append(Path(local_app) / "Programs" / "Bambu Studio" / "resources" / "profiles" / "BBL" / "filament")
@@ -594,8 +595,12 @@ _FALLBACK_FILAMENT_BASE_CODES: dict[tuple[bool, str], tuple[str, str, str]] = {
     # (is_bambu_brand, material) -> (default_preset_prefix, filament_id, parent_setting_base_id)
     (True, "PLA"): ("Bambu PLA Basic", "GFA00", "GFSA00_02"),
     (False, "PLA"): ("Generic PLA", "GFL99", "GFSL99_02"),
+    (True, "PLA-CF"): ("Bambu PLA-CF", "GFA50", "GFSA50_02"),
+    (False, "PLA-CF"): ("Generic PLA-CF", "GFL98", "GFSL98_00"),
     (True, "PETG"): ("Bambu PETG HF", "GFG02", "GFSG02_06"),
     (False, "PETG"): ("Generic PETG", "GFG99", "GFSG99_02"),
+    (True, "PETG-CF"): ("Bambu PETG-CF", "GFG50", "GFSG50_02"),
+    (False, "PETG-CF"): ("Generic PETG-CF", "GFG98", "GFSG98_00"),
     (True, "PCTG"): ("Generic PCTG", "GFG97", "GFSG97_00"),
     (False, "PCTG"): ("Generic PCTG", "GFG97", "GFSG97_00"),
     (True, "TPU"): ("Bambu TPU 95A", "GFU01", "GFSU01_00"),
@@ -625,7 +630,9 @@ _FALLBACK_FILAMENT_BASE_CODES: dict[tuple[bool, str], tuple[str, str, str]] = {
 _MATERIAL_DEFAULT_TEMPS: dict[str, tuple[int, int]] = {
     # material -> (nozzle_c, bed_c)
     "PLA": (220, 60),
+    "PLA-CF": (230, 60),
     "PETG": (240, 70),
+    "PETG-CF": (255, 70),
     "PCTG": (260, 75),
     "TPU": (230, 45),
     "PVA": (215, 55),
@@ -655,6 +662,12 @@ _HIGH_TEMP_ENCLOSED_MATERIALS = {
 }
 
 
+def _is_no_02_nozzle_material(raw_mat: str, subtype: str = "") -> bool:
+    """Returns True for abrasive/filled/flexible materials that MUST NOT be printed through a 0.2 mm nozzle."""
+    comb = f"{raw_mat or ''} {subtype or ''}".upper()
+    return any(tok in comb for tok in ("-CF", " CF", "-GF", " GF", "CARBON", "GLASS", "WOOD", "MARBLE", "GLOW", "SPARKLE", "GALAXY", "METAL", "TPU", "TPE"))
+
+
 def _normalize_studio_material(raw_mat: str) -> str:
     norm_full = " ".join((raw_mat or "PLA").strip().upper().replace("_", "-").split())
     m = norm_full.split()[0] if norm_full else "PLA"
@@ -664,6 +677,10 @@ def _normalize_studio_material(raw_mat: str) -> str:
         return "PPS-CF"
     if m in ("PET-CF", "PET-GF") or norm_full.startswith("PET-CF"):
         return "PET-CF"
+    if m in ("PLA-CF", "PLA-GF") or norm_full.startswith(("PLA-CF", "PLA CF")):
+        return "PLA-CF"
+    if m in ("PETG-CF", "PETG-GF") or norm_full.startswith(("PETG-CF", "PETG CF")):
+        return "PETG-CF"
     if m.startswith("PCTG"):
         return "PCTG"
     if m == "PP" or m.startswith(("PP-", "PP+")) or m == "POLYPROPYLENE":
@@ -843,12 +860,57 @@ def cleanup_duplicate_bambu_studio_presets(
     bambu_uid: str | None = None,
     appdata_override: Path | None = None,
 ) -> dict[str, Any]:
-    """Remove legacy weight-suffixed (`[850g]` / `(850g)`) and duplicate BambuSpool/SpoolPilot `.json` + `.info` files."""
+    """Remove legacy weight-suffixed (`[850g]` / `(850g)`) and duplicate BambuSpool/SpoolPilot `.json` + `.info` files (with Cloud Sync tombstones)."""
     targets = detect_bambu_studio_user_targets(bambu_uid=bambu_uid, appdata_override=appdata_override)
+    conf = _read_studio_conf(appdata_override=appdata_override)
+    app_blk = conf.get("app") if isinstance(conf.get("app"), dict) else {}
+    cloud_sync_on = app_blk.get("sync_user_preset") is True
+    now_epoch = int(time.time())
     removed_files = 0
     scanned_folders: list[str] = []
 
-    for _uid_str, f_dir, _acc_dir in targets:
+    def _remove_or_tombstone(stem_base: Path, uid_clean: str, allow_tombstone: bool) -> int:
+        jp = stem_base.with_suffix(".json")
+        ip = stem_base.with_suffix(".info")
+        if allow_tombstone and cloud_sync_on and uid_clean and ip.is_file():
+            info_kv: dict[str, str] = {}
+            try:
+                for ln in ip.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if "=" in ln:
+                        k, v = ln.split("=", 1)
+                        info_kv[k.strip()] = v.strip()
+            except OSError:
+                pass
+            sid_val = info_kv.get("setting_id", "").strip()
+            if sid_val:
+                if info_kv.get("sync_info") != "delete":
+                    try:
+                        prev_t = int(info_kv.get("updated_time") or "0")
+                    except ValueError:
+                        prev_t = 0
+                    ts = max(now_epoch, prev_t + 10)
+                    try:
+                        ip.write_text(
+                            f"sync_info = delete\nuser_id = {uid_clean}\nsetting_id = {sid_val}\n"
+                            f"base_id = {info_kv.get('base_id', '')}\nupdated_time = {ts}\n",
+                            encoding="utf-8",
+                        )
+                        return 1
+                    except OSError:
+                        return 0
+                return 0
+        cnt = 0
+        for fp in (jp, ip):
+            if fp.is_file():
+                try:
+                    fp.unlink(missing_ok=True)
+                    cnt += 1
+                except Exception:
+                    pass
+        return cnt
+
+    for uid_str, f_dir, _acc_dir in targets:
+        uid_clean = uid_str if uid_str.isdigit() else ""
         clean_dirs: list[Path] = []
         if f_dir.is_dir():
             clean_dirs.append(f_dir)
@@ -856,19 +918,20 @@ def cleanup_duplicate_bambu_studio_presets(
             clean_dirs.append(f_dir / "base")
         for cdir in clean_dirs:
             scanned_folders.append(str(cdir))
-            # 1. Always remove any weight-suffixed legacy preset files (`[123g]` or `(123g)`).
+            # 1. Always remove/tombstone any weight-suffixed legacy preset files (`[123g]` or `(123g)`).
+            legacy_stems: set[str] = set()
             for pattern in _MANAGED_PRESET_GLOBS:
                 for p in list(cdir.glob(pattern)):
                     if _WEIGHT_SUFFIX_STEM_RE.match(p.stem):
-                        try:
-                            p.unlink(missing_ok=True)
-                            removed_files += 1
-                        except Exception:
-                            pass
+                        legacy_stems.add(p.stem)
+            for lstem in legacy_stems:
+                removed_files += _remove_or_tombstone(cdir / lstem, uid_clean, allow_tombstone=(cdir == f_dir))
             # 2. If multiple managed `.json` files still exist for the same spool ID, keep only the newest one.
             by_sid: dict[int, list[Path]] = {}
             for pattern in ("BambuSpool #*.json", "SpoolPilot #*.json"):
                 for p in cdir.glob(pattern):
+                    if _WEIGHT_SUFFIX_STEM_RE.match(p.stem):
+                        continue
                     m = _SPOOL_ID_STEM_RE.match(p.stem)
                     if m:
                         by_sid.setdefault(int(m.group(1)), []).append(p)
@@ -882,18 +945,7 @@ def cleanup_duplicate_bambu_studio_presets(
                         return (0.0, fp.name)
                 paths.sort(key=_mtime_key, reverse=True)
                 for stale in paths[1:]:
-                    try:
-                        stale.unlink(missing_ok=True)
-                        removed_files += 1
-                    except Exception:
-                        pass
-                    stale_info = stale.with_suffix(".info")
-                    if stale_info.is_file():
-                        try:
-                            stale_info.unlink(missing_ok=True)
-                            removed_files += 1
-                        except Exception:
-                            pass
+                    removed_files += _remove_or_tombstone(stale.with_suffix(""), uid_clean, allow_tombstone=(cdir == f_dir))
 
     return {
         "ok": True,
@@ -999,6 +1051,8 @@ def export_spools_to_bambu_studio_presets(
             default_compat_printers=default_compat_printers,
             sys_index=sys_index,
         )
+        if _is_no_02_nozzle_material(raw_mat, str(sp.get("subtype") or "")):
+            compat_printers = [cp for cp in compat_printers if "0.2 nozzle" not in cp.lower()]
 
         def _safe_num(val: Any, default: float) -> float:
             if val is None or val == "":
@@ -1068,24 +1122,28 @@ def export_spools_to_bambu_studio_presets(
         raw_nozzle = sp.get("nozzle_temp") if sp.get("nozzle_temp") is not None else sp.get("nozzle_temp_opt")
         if raw_nozzle is not None:
             try:
-                nt = int(raw_nozzle)
-                if 150 <= nt <= 500:
-                    preset_data["nozzle_temperature"] = [str(nt)]
-                    preset_data["nozzle_temperature_initial_layer"] = [str(nt)]
+                nf = float(raw_nozzle)
+                if math.isfinite(nf):
+                    nt = int(round(nf))
+                    if 150 <= nt <= 500:
+                        preset_data["nozzle_temperature"] = [str(nt)]
+                        preset_data["nozzle_temperature_initial_layer"] = [str(nt)]
             except (ValueError, TypeError):
                 pass
 
         raw_bed = sp.get("bed_temp") if sp.get("bed_temp") is not None else sp.get("bed_temp_opt")
         if raw_bed is not None:
             try:
-                bt = int(raw_bed)
-                if 0 <= bt <= 200:
-                    if max_bed_c > 0 and mat not in _HIGH_TEMP_ENCLOSED_MATERIALS:
-                        bt = min(bt, max_bed_c)
-                    preset_data["hot_plate_temp"] = [str(bt)]
-                    preset_data["hot_plate_temp_initial_layer"] = [str(bt)]
-                    preset_data["textured_plate_temp"] = [str(bt)]
-                    preset_data["textured_plate_temp_initial_layer"] = [str(bt)]
+                bf = float(raw_bed)
+                if math.isfinite(bf):
+                    bt = int(round(bf))
+                    if 0 <= bt <= 200:
+                        if max_bed_c > 0 and mat not in _HIGH_TEMP_ENCLOSED_MATERIALS:
+                            bt = min(bt, max_bed_c)
+                        preset_data["hot_plate_temp"] = [str(bt)]
+                        preset_data["hot_plate_temp_initial_layer"] = [str(bt)]
+                        preset_data["textured_plate_temp"] = [str(bt)]
+                        preset_data["textured_plate_temp_initial_layer"] = [str(bt)]
             except (ValueError, TypeError):
                 pass
 
@@ -1261,7 +1319,7 @@ def export_spools_to_bambu_studio_presets(
             local_snap = get_data_dir() / "studio_synced_spools.json"
         inv_payload = {
             "app": "SpoolPilot",
-            "version": "8.3.63",
+            "version": "8.3.64",
             "preset_version": preset_version,
             "synced_at": now_iso,
             "spools_count": len(inventory_records),

@@ -2680,6 +2680,7 @@ async def download_and_open_makerworld_instance(
     open_studio: bool = True,
     active_spools: list[dict[str, Any]] | None = None,
     design_title: str = "",
+    design_id: int | str | None = None,
 ) -> dict[str, Any]:
     if not token:
         return {"ok": False, "error": "Log in to Bambu Cloud to download .3mf profiles directly from MakerWorld."}
@@ -2711,16 +2712,23 @@ async def download_and_open_makerworld_instance(
         return {"ok": False, "error": f"MakerWorld download failed: {exc}"}
     if not content:
         return {"ok": False, "error": "The downloaded file is empty (0 bytes)."}
-    dest = _disambiguate_download_dest(downloads_dir, fname, content)
-    fname = dest.name
-    dest.write_bytes(content)
 
-    ingested = ingest_3d_file_or_zip(
-        dest,
-        platform="makerworld",
-        source_url=f"https://makerworld.com/en/models/{clean_iid}",
-        preferred_title=design_title or dest.stem,
-    )
+    clean_did = str(design_id or info.get("designId") or info.get("design_id") or "").strip()
+    model_url = f"https://makerworld.com/en/models/{clean_did}" if re.fullmatch(r"\d{1,20}", clean_did) else f"https://makerworld.com/en/models/{clean_iid}"
+
+    def _save_and_ingest() -> tuple[Path, list[dict[str, Any]]]:
+        d_path = _disambiguate_download_dest(downloads_dir, fname, content)
+        d_path.write_bytes(content)
+        ing = ingest_3d_file_or_zip(
+            d_path,
+            platform="makerworld",
+            source_url=model_url,
+            preferred_title=design_title or d_path.stem,
+        )
+        return d_path, ing
+
+    dest, ingested = await asyncio.to_thread(_save_and_ingest)
+    fname = dest.name
 
     launched = False
     if open_studio:

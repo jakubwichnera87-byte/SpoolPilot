@@ -74,6 +74,12 @@ async def enrich_spools_with_burn_rate(
     except (ValueError, TypeError, OverflowError):
         default_cost_kg = 60.0
 
+    try:
+        raw_extra_r = float(cfg.get("extra_reusable_spools") or 0)
+        extra_reusable_spools = max(0, min(500, int(raw_extra_r))) if math.isfinite(raw_extra_r) else 0
+    except (ValueError, TypeError, OverflowError):
+        extra_reusable_spools = 0
+
     if not spools:
         return {
             "reorder_lead_days": lead_days,
@@ -82,6 +88,9 @@ async def enrich_spools_with_burn_rate(
             "watch_count": 0,
             "total_spools_to_order": 0,
             "total_recommended_rolls": 0,
+            "total_recommended_refills": 0,
+            "total_recommended_with_spool": 0,
+            "free_reusable_spools": extra_reusable_spools,
             "total_estimated_cost_pln": 0.0,
             "next_order_by_date": None,
             "bulk_bundle": {
@@ -270,7 +279,7 @@ async def enrich_spools_with_burn_rate(
         spools,
         default_cost_kg=default_cost_kg,
         lead_days=lead_days,
-        archived_reusable_spools=archived_reusable_bambu,
+        archived_reusable_spools=archived_reusable_bambu + extra_reusable_spools,
     )
 
 
