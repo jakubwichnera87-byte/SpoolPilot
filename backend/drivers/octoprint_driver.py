@@ -148,7 +148,7 @@ class OctoPrintDriver(BasePrinterDriver):
             cur_layer = safe_int(prog.get("currentLayer") or prog.get("layer"), 0)
             tot_layers = safe_int(prog.get("totalLayers") or prog.get("total_layers"), 0)
 
-            tel.online = True
+            tel.online = mapped_state != "OFFLINE"
             tel.state = mapped_state
             tel.raw_state = raw_text
             tel.progress_pct = pct

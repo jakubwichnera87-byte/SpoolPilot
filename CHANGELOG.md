@@ -4,6 +4,21 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.65] - 2026-12-06
+
+### Fixed & Hardened
+- **G-code Studio & Bambu Studio 2026 Templates (`backend/gcode_studio/engine.py`, `wizard_engine.py`, `android/assets/www/gcode_studio_offline.js`):**
+  - Tightly anchored `_VIBRATION_SWEEP_RE` directly above `M970` so earlier `G1 X Y F` moves never swallow AMS `M620`/`M621` loading or `G28` homing, and stripped full-size A1 `M970.2`/`M974 Q2 S2` tails cleanly.
+  - Checked CoreXY printers (`P1S`/`X1C`/`P2`/`H2`) before bed-slingers in `_detect_printer_envelope`, distinguished `A1M` (180 mm) from full-size `A1` (`park_y = 250.0`), and detected full A1 nozzle wipes (`X-48.2`/`X-48`) in `wizard_engine`.
+  - Fixed Bambu Studio 2026 compatibility for `parallel_preheat` (`gcode_claim_action : 54`), `disable_abl` (preserving `M190` + `M109 S140` on full A1), `short_prime_line`/`no_prime_line` (preserving print-temp `M109`), `disable_plate_detect` (`build_plate_detect_flag` / `G39.4`), and removed post-homing dual heating in `ULTRA_START_GCODE_NO_AMS`.
+  - Fixed silent `ZipInfo.header_offset` `BadZipFile` bug and preserved 3MF XML namespaces (`xmlns` / `xmlns:p`) in `strip_slow_modifiers`, summed comma-separated multicolor filament weights & lengths in `analyze_file` and `slice_with_bambu_cli`, and stripped `Metadata/slice_info.config` + cleared `plate_*.json` `gcode_file` + added `+1e-6` Z-boundary tolerance in `inject_temp_tower`.
+- **PC Web UI, Backend, Drivers & Stream Deck (`frontend/app.js`, `backend/printer_hub.py`, `backend/bambu_studio.py`, `backend/drivers/octoprint_driver.py`, `integrations/streamdeck/*`):**
+  - Fixed PC Omnibox selectors & URLs (`#gcode-studio-root`, `#slots-container`, archived filter pill, `/api/spools/export/csv`, `/api/prints/export/csv`, `#pc-manual-print-card`, `run3DModelSearch`), cached `state.prints`/`state.orders`/`state._archivedCache`, fixed `cloneSpool()` expanding `#spool-adv-details`, and eliminated 0 ms PL→EN language-switch leaks.
+  - Merged user `.json` `flow_ratio` onto `BambuStudio.conf` `pa_k` matches in `match_bambu_studio_calibrations_to_spools()`, set `tel.online = False` on OctoPrint `OFFLINE`/`closedOrError`, caught `RuntimeError` during `printer_hub` MQTT shutdown, stripped IPv6 brackets in Stream Deck `core.js`, and added `OFFLINE`/`IDLE` guards in `svg_renderer.js`.
+- **Android Companion App (`android/assets/www/index.html`, `android/src/app/bambuspool/PrintProgressService.java`, `android/AndroidManifest.xml`):**
+  - Fixed Mobile Omnibox targets (`#mob-slots`, `#mob-manual-print-card`, `#hist-search-inp` + `renderPrintsHistoryList`), fixed `Escape` search dismissal (`clearMobGlobalSearch`) and removed duplicate keydown listener, preserved Caliper `Old Flow` (`mcs-flow-old-wall`), and routed `print_del`/`print_manual`/`drying_clear`/`maint_*` through idempotent `/api/mobile/sync-ops`.
+  - Cleared stale LAN override creds on printer switches, added 15 s transient Cloud Access Code failure retry vs 5 min success cooldown in `PrintProgressService.java`, and scoped wildcard `http(s)://*/s/` and `/pair` intent filters to NFC `NDEF_DISCOVERED` only.
+
 ## [8.3.64] - 2026-12-06
 
 ### Fixed & Hardened

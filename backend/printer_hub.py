@@ -1193,7 +1193,10 @@ class PrinterHub:
             self._mqtt_client = None
         if target is not None:
             loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, self._close_mqtt_client, target)
+            try:
+                await loop.run_in_executor(None, self._close_mqtt_client, target)
+            except RuntimeError:
+                self._close_mqtt_client(target)
 
     async def force_reconnect(self) -> None:
         self._reconnect_event.set()

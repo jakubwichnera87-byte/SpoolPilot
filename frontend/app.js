@@ -9506,6 +9506,7 @@ async function loadPrints() {
   const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
   const [res, an] = await Promise.all([api(`/api/prints?${qs}`), api("/api/analytics").catch(() => null)]);
   if (gen !== state._langGen || reqSeq !== state._printsReqSeq) return;
+  state.prints = res.items || [];
   if (an && an.waste) renderWasteStrip(an.waste, "prints-waste-strip");
   else renderWasteStrip(null, "prints-waste-strip");
   const listBox = $("#prints-list");
@@ -9881,6 +9882,7 @@ async function loadMaintenanceAndAnalytics() {
   const anUrl = anDays > 0 ? `/api/analytics?days=${encodeURIComponent(anDays)}` : "/api/analytics";
   const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api(anUrl), api("/api/orders")]);
   if (gen !== state._langGen) return;
+  state.orders = ord?.items || [];
   const spec = resolvePrinterSpec();
   const pl = isPlLang();
 
@@ -11421,7 +11423,7 @@ window.duplicateSpool = async (spoolId) => {
   $("#spool-pa-k").value = sp.pa_k ?? "";
   $("#spool-nozzle-temp").value = (sp.nozzle_temp ?? sp.nozzle_temp_opt) ?? "";
   $("#spool-bed-temp").value = (sp.bed_temp ?? sp.bed_temp_opt) ?? "";
-  const calDet = $("#spool-cal-details");
+  const calDet = $("#spool-adv-details");
   if (calDet) calDet.open = Boolean(sp.flow_ratio != null || sp.pa_k != null || sp.nozzle_temp != null || sp.bed_temp != null);
   $("#spool-notes").value = "";
 };
@@ -11870,6 +11872,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof window._rerenderUpdaterUi === "function") window._rerenderUpdaterUi();
     renderPlateBasket();
     if (typeof window.renderStudioCheatSheets === "function") window.renderStudioCheatSheets();
+    const qSpoolOpt0 = $("#sel-pc-q-spool option[value='']");
+    if (qSpoolOpt0) qSpoolOpt0.textContent = isPlLang() ? "— Auto / Szpula (opcj.) —" : "— Auto / Spool (opt.) —";
+    const calImpBtn = document.querySelector("#studio-calis-box button[onclick*='importBambuStudioCalibrations']");
+    if (calImpBtn) {
+      calImpBtn.textContent = isPlLang()
+        ? "📥 Importuj Flow/PA K z Bambu Studio na szpule"
+        : "📥 Import Flow/PA K from Bambu Studio to Spools";
+    }
 
     // 4b. Re-render or clear dynamic Dry Modal DOM so zero stale-language nodes survive
     const dryModal = $("#modal-dry");
@@ -12294,7 +12304,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (typeof window.gsSetSubView === "function") window.gsSetSubView(subView);
       if (presetQuery) {
         setTimeout(() => {
-          const gsInp = document.querySelector("#gs-root input[type='search'], #gs-root input[placeholder*='Szukaj'], #gs-root input[placeholder*='Search']");
+          const gsInp = document.querySelector("#gs-preset-search, #gcode-studio-root input[type='search'], #gcode-studio-root input[placeholder*='Szukaj'], #gcode-studio-root input[placeholder*='Search']");
           if (gsInp) {
             gsInp.value = presetQuery;
             gsInp.dispatchEvent(new Event("input", { bubbles: true }));
@@ -12324,20 +12334,20 @@ document.addEventListener("DOMContentLoaded", () => {
   const PC_FEATURE_DIRECTORY = [
     { id: "print_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja gramów", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "queue kolejka wydrukow planowanie zadania rezerwacja auto-off", run: () => { window.jumpToPcQueue(); _pulseTargetCard("#card-print-queue"); } },
     { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online predkosc swiatlo", run: () => window.switchTab("dashboard") },
-    { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc uchwyt", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ams-slots-grid"); } },
+    { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc uchwyt", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#slots-container"); } },
     { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard(".camera-panel"); } },
     { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini wizja", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
     { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs asa pa pc kolor waga inwentarz", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
     { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament rolka ean", run: () => window.openEditSpoolModal(null) },
-    { id: "spools_archive", ico: "🗄️", en: "Archived / Empty Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć lub usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc przywroc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); setTimeout(() => { const sec = $("#archived-section"); if (sec?.classList.contains("hidden")) $("#btn-toggle-archive")?.click(); _pulseTargetCard("#archived-section"); }, 100); } },
+    { id: "spools_archive", ico: "🗄️", en: "Archived / Empty Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć lub usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc przywroc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); setTimeout(() => { $("#spools-toolbar [data-spool-filter='archived']")?.click(); _pulseTargetCard("#spools-grid"); }, 100); } },
     { id: "shopping_list", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów i braki", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup brakujace to-stock", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("shopping"); } },
     { id: "drying_hist", ico: "🔥", en: "Filament Dryer & Drying History", pl: "Suszarka i historia suszenia filamentów", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia temperatura wyczysc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("drying"); } },
     { id: "qr_labels_sheet", ico: "🏷️", en: "Printable QR & NFC Spool Labels Sheet", pl: "Arkusz etykiet QR i NFC na szpule do druku", catEn: "Spools", catPl: "Szpule", kw: "qr nfc labels etykiety naklejki druk kod a4", run: () => window.open("/spools/labels", "_blank") },
     { id: "spoolman_imp", ico: "📥", en: "Import Spools from Spoolman", pl: "Import szpul z bazy Spoolman", catEn: "Spools", catPl: "Szpule", kw: "spoolman import migracja szpule json csv", run: () => { window.switchTab("spools"); document.getElementById("modal-spoolman-import")?.classList.remove("hidden"); } },
-    { id: "spools_csv_exp", ico: "📤", en: "Export Spools Inventory to CSV", pl: "Eksport magazynu szpul do pliku CSV (Excel)", catEn: "Spools", catPl: "Szpule", kw: "csv excel eksport szpul tabela", run: () => window.open("/api/export/spools.csv", "_blank") },
+    { id: "spools_csv_exp", ico: "📤", en: "Export Spools Inventory to CSV", pl: "Eksport magazynu szpul do pliku CSV (Excel)", catEn: "Spools", catPl: "Szpule", kw: "csv excel eksport szpul tabela", run: () => window.open("/api/spools/export/csv", "_blank") },
     { id: "prints_history", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki archiwum zuzycie korekta ulubione notatki", run: () => window.switchTab("prints") },
-    { id: "print_manual_add", ico: "✍️", en: "Log Manual / External 3D Print", pl: "Dodaj ręczny wydruk i odejmij filament ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { window.switchTab("prints"); setTimeout(() => window.openManualPrintModal?.(), 80); } },
-    { id: "prints_csv_exp", ico: "📤", en: "Export Print History to CSV", pl: "Eksport historii wydruków do CSV (Excel)", catEn: "History", catPl: "Historia", kw: "csv excel eksport wydrukow historia", run: () => window.open("/api/export/prints.csv", "_blank") },
+    { id: "print_manual_add", ico: "✍️", en: "Log Manual / External 3D Print", pl: "Dodaj ręczny wydruk i odejmij filament ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { window.switchTab("prints"); setTimeout(() => { if ($("#pc-manual-print-card")?.classList.contains("hidden")) window.togglePcManualPrintForm?.(); _pulseTargetCard("#pc-manual-print-card"); }, 80); } },
+    { id: "prints_csv_exp", ico: "📤", en: "Export Print History to CSV", pl: "Eksport historii wydruków do CSV (Excel)", catEn: "History", catPl: "Historia", kw: "csv excel eksport wydrukow historia", run: () => window.open("/api/prints/export/csv", "_blank") },
     { id: "model_library", ico: "📦", en: "Local 3D Model Library (.3mf / .stl / .zip)", pl: "Biblioteka modeli 3D (.3mf / .stl / .zip)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "library biblioteka modeli vault pliki 3mf stl step pobrane podglad 3d", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); } },
     { id: "plate_filler", ico: "🧩", en: "Multi-Model Plate Builder & Filler (<15g)", pl: "Łączenie modeli na stole i Dopełniacz (<15g)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "plate filler dopelniacz koszyk lacz modele resztki smart plate", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); document.getElementById("btn-open-plate-filler-top")?.click(); } },
     { id: "slicer_sync", ico: "🎨", en: "Slicer Bridge & Export Spools (Bambu / Orca / Prusa)", pl: "Synchronizacja szpul ze Slicerem (Bambu / Orca / Prusa / Creality)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "slicer bambu studio orcaslicer prusaslicer creality eksport synchronizacja profile json ini", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); } },
@@ -12480,7 +12490,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // 5. Archived Spools (if loaded)
-    (state.archivedSpools || []).forEach((sp) => {
+    (state._archivedCache || state.archivedSpools || []).forEach((sp) => {
       const sid = Number(sp.id);
       const lbl = `#${sid} ${sp.brand || ""} ${sp.material || ""} — ${sp.color_name || ""}`.replace(/\s+/g, " ").trim();
       dyn.push({
@@ -12496,9 +12506,8 @@ document.addEventListener("DOMContentLoaded", () => {
           window.switchTab("spools");
           window.setPcSpoolsSub("inventory");
           setTimeout(() => {
-            const sec = $("#archived-section");
-            if (sec?.classList.contains("hidden")) $("#btn-toggle-archive")?.click();
-            _pulseTargetCard("#archived-section");
+            $("#spools-toolbar [data-spool-filter='archived']")?.click();
+            _pulseTargetCard("#spools-grid");
           }, 100);
         },
       });
@@ -12620,8 +12629,10 @@ document.addEventListener("DOMContentLoaded", () => {
           setTimeout(() => {
             const mq = $("#inp-model-query");
             if (mq) mq.value = rawTrimmed;
-            if (typeof runModelSearch === "function") runModelSearch(true);
-            else $("#btn-run-model-search")?.click();
+            if ($("#sel-model-platform")?.value === "bookmarks" && typeof syncSourcePillsUI === "function") {
+              syncSourcePillsUI("all");
+            }
+            if (typeof run3DModelSearch === "function") run3DModelSearch(1, false);
           }, 90);
         },
       });
@@ -14377,7 +14388,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.64";
+    const curVer = info?.current_version || "8.3.65";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -581,6 +581,8 @@ public class PrintProgressService extends Service {
         }
 
         if (ACTION_START_OR_RECONNECT.equals(act)) {
+            boolean hasExplicitCreds = intent != null
+                && (intent.hasExtra(EXTRA_HOST) || intent.hasExtra(EXTRA_PASS) || intent.hasExtra(EXTRA_SERIAL));
             String exHost = intent != null ? intent.getStringExtra(EXTRA_HOST) : null;
             String exPass = intent != null ? intent.getStringExtra(EXTRA_PASS) : null;
             String exSerial = intent != null ? intent.getStringExtra(EXTRA_SERIAL) : null;
@@ -588,15 +590,16 @@ public class PrintProgressService extends Service {
             String nextPass = exPass != null ? exPass.trim() : "";
             String nextSn = exSerial != null ? exSerial.trim() : "";
             boolean credsChanged = false;
-            if (!nextHost.isEmpty() && !nextHost.equals(activeIp)) credsChanged = true;
-            if (!nextPass.isEmpty() && !nextPass.equals(activeCode)) credsChanged = true;
-            if (!nextSn.isEmpty() && !nextSn.equals(serial)) credsChanged = true;
-            if (!nextHost.isEmpty()) overrideIp = nextHost;
-            if (!nextPass.isEmpty()) {
+            if (hasExplicitCreds) {
+                if (!nextHost.equals(activeIp)) credsChanged = true;
+                if (!nextPass.equals(activeCode)) credsChanged = true;
+                if (!nextSn.equals(serial)) credsChanged = true;
+                overrideIp = nextHost;
                 overrideCode = nextPass;
+                overrideSerial = nextSn;
                 lastLanAuthFailed = false;
+                lastCloudCodeRefreshMs = 0L;
             }
-            if (!nextSn.isEmpty()) overrideSerial = nextSn;
 
             // Keep an already-live, online MQTT socket alive when JS re-invokes connectMqttAuto() on open/resume!
             if (running && printerOnline && !credsChanged && mqttSocket != null && !mqttSocket.isClosed()) {
@@ -793,9 +796,10 @@ public class PrintProgressService extends Service {
                 String ip = MqttHelper.optStr(pr, "ip_address", "").trim();
                 String code = MqttHelper.optStr(pr, "access_code", "").trim();
                 String nextSerial = MqttHelper.optStr(pr, "serial_number", "").trim();
-                if (ip.isEmpty() && !overrideIp.isEmpty()) ip = overrideIp;
-                if (code.isEmpty() && !overrideCode.isEmpty()) code = overrideCode;
                 if (nextSerial.isEmpty() && !overrideSerial.isEmpty()) nextSerial = overrideSerial;
+                boolean sameAsOverride = overrideSerial.isEmpty() || nextSerial.equals(overrideSerial);
+                if (ip.isEmpty() && sameAsOverride && !overrideIp.isEmpty()) ip = overrideIp;
+                if (code.isEmpty() && sameAsOverride && !overrideCode.isEmpty()) code = overrideCode;
                 activeIp = ip;
                 activeCode = code;
                 String nextPrName = MqttHelper.optStr(pr, "name", "").trim();
@@ -804,6 +808,12 @@ public class PrintProgressService extends Service {
                     boolean hadPrevSerial = !serial.isEmpty();
                     serial = nextSerial;
                     lastLanAuthFailed = false;
+                    lastCloudCodeRefreshMs = 0L;
+                    if (!sameAsOverride) {
+                        overrideIp = "";
+                        overrideCode = "";
+                        overrideSerial = nextSerial;
+                    }
                     // Only wipe cached live telemetry on a real printer switch; preserve last-known widget snapshot on cold start/reboot!
                     if (hadPrevSerial) {
                         gcodeState = "IDLE";
@@ -966,12 +976,14 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private volatile long lastCloudCodeFailMs = 0L;
+
     private String refreshAccessCodeFromCloudIfNeeded(String token, String region, String targetSn, boolean force) {
         if (token == null || token.isEmpty() || targetSn == null || targetSn.isEmpty()) return "";
         long now = System.currentTimeMillis();
         long minInterval = force ? 60_000L : 300_000L;
         if ((now - lastCloudCodeRefreshMs) < minInterval) return "";
-        lastCloudCodeRefreshMs = now;
+        if (!force && (now - lastCloudCodeFailMs) < 15_000L) return "";
         try {
             String host = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                     ? "https://api.bambulab.cn" : "https://api.bambulab.com";
@@ -979,8 +991,10 @@ public class PrintProgressService extends Service {
                 this, "GET", new URL(host + "/v1/iot-service/api/user/bind"), "", token, false
             );
             if (res == null || res.status < 200 || res.status >= 300 || res.body == null || res.body.isEmpty()) {
+                lastCloudCodeFailMs = now;
                 return "";
             }
+            lastCloudCodeRefreshMs = now;
             JSONObject root = new JSONObject(res.body);
             JSONArray devs = root.optJSONArray("devices");
             if (devs == null) return "";

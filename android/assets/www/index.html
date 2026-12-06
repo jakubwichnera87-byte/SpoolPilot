@@ -2125,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.64",
+      getAppVersion: () => "8.3.65",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3712,7 +3712,8 @@
       if (ev.key !== "Escape") return;
       const gDrop = document.getElementById("mob-global-search-results");
       if (gDrop && !gDrop.classList.contains("hidden")) {
-        if (typeof closeMobGlobalSearch === "function") closeMobGlobalSearch();
+        if (typeof clearMobGlobalSearch === "function") clearMobGlobalSearch();
+        else gDrop.classList.add("hidden");
         return;
       }
       const qrModal = document.getElementById("qr-scan-modal");
@@ -3872,9 +3873,11 @@
         const snapshotOps = store.pending_ops.slice();
         const queuedIds = new Set(snapshotOps.map(o => o.op_id).filter(Boolean));
         const batchKinds = new Set([
-          "dry", "dry_snooze", "dryer_start", "dryer_stop", "delete_drying_log", "weigh", "slot", "maint_done", "spool_delete",
+          "dry", "dry_snooze", "dryer_start", "dryer_stop", "delete_drying_log", "drying_clear", "weigh", "slot",
+          "maint_done", "maint_add", "maint_patch", "maint_del", "spool_delete",
           "spool_refill", "spool_restore",
-          "bookmark_add", "bookmark_del", "mount_spool", "clear_plate", "print_quick_deduct", "print_fav", "queue_del"
+          "bookmark_add", "bookmark_del", "mount_spool", "clear_plate",
+          "print_quick_deduct", "print_fav", "print_manual", "print_del", "queue_del"
         ]);
         const batchOps = [];
         const customOps = [];
@@ -6093,7 +6096,7 @@
       if (!box) return;
       const pl = isMobPl();
       const prevVals = {};
-      ["mcs-flow-mode", "mcs-flow-spool", "mcs-flow-old", "mcs-flow-mod", "mcs-flow-exp", "mcs-flow-meas", "mcs-vol-w", "mcs-vol-h", "mcs-vol-s", "mcs-noz-sel", "mcs-bolt-sel", "mcs-ams-model", "mcs-ams-purge", "mcs-ams-copies", "mcs-ams-price", "mcs-cmp-a", "mcs-cmp-b"].forEach(id => {
+      ["mcs-flow-mode", "mcs-flow-spool", "mcs-flow-old", "mcs-flow-old-wall", "mcs-flow-mod", "mcs-flow-exp", "mcs-flow-meas", "mcs-vol-w", "mcs-vol-h", "mcs-vol-s", "mcs-noz-sel", "mcs-bolt-sel", "mcs-ams-model", "mcs-ams-purge", "mcs-ams-copies", "mcs-ams-price", "mcs-cmp-a", "mcs-cmp-b"].forEach(id => {
         const el = document.getElementById(id);
         if (el && el.value !== "") prevVals[id] = el.value;
       });
@@ -6101,6 +6104,7 @@
       const boltKeys = Object.keys(MOB_STUDIO_BOLT_TABLE || {});
       const matKeys = Object.keys(MOB_STUDIO_MATERIAL_COMPARE || {});
       const curMobFlowMode = prevVals["mcs-flow-mode"] || "tile_bambu";
+      const curMobOldFlow = prevVals["mcs-flow-old"] || prevVals["mcs-flow-old-wall"] || "0.98";
       const activeMobSpools = (store.spools || []).filter(s => !s.archived);
       box.innerHTML = `
         <div class="row" style="margin-bottom:6px">
@@ -6122,11 +6126,11 @@
               </select>
             </div>
             <div id="mcs-flow-row-tile" class="grid2" style="gap:4px;${curMobFlowMode === "wall" ? "display:none" : ""}">
-              <label class="muted" style="font-size:0.64rem">${pl ? "Stary Flow" : "Old Flow"}<input id="mcs-flow-old" type="number" min="0.5" max="1.5" step="0.001" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Stary Flow" : "Old Flow"}<input id="mcs-flow-old" type="number" min="0.5" max="1.5" step="0.001" value="${escM(curMobOldFlow)}" class="inp" style="margin:2px 0 0;padding:5px" oninput="document.getElementById('mcs-flow-old-wall').value=this.value;updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${curMobFlowMode === "tile_yolo" ? (pl ? "Krok YOLO" : "YOLO Step") : (pl ? "Płytka (np. -5)" : "Tile (e.g. -5)")}<input id="mcs-flow-mod" type="number" step="${curMobFlowMode === "tile_yolo" ? "0.005" : "1"}" value="${curMobFlowMode === "tile_yolo" ? "-0.02" : "-5"}" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
             </div>
             <div id="mcs-flow-row-wall" class="grid3" style="gap:4px;${curMobFlowMode === "wall" ? "" : "display:none"}">
-              <label class="muted" style="font-size:0.64rem">${pl ? "Stary" : "Old"}<input id="mcs-flow-old-wall" type="number" min="0.5" max="1.5" step="0.001" value="0.98" class="inp" style="margin:2px 0 0;padding:5px" oninput="document.getElementById('mcs-flow-old').value=this.value;updateMobGuideCalcs()"></label>
+              <label class="muted" style="font-size:0.64rem">${pl ? "Stary" : "Old"}<input id="mcs-flow-old-wall" type="number" min="0.5" max="1.5" step="0.001" value="${escM(curMobOldFlow)}" class="inp" style="margin:2px 0 0;padding:5px" oninput="document.getElementById('mcs-flow-old').value=this.value;updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${pl ? "Wzór mm" : "Target"}<input id="mcs-flow-exp" type="number" min="0.05" step="0.01" value="0.84" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
               <label class="muted" style="font-size:0.64rem">${pl ? "Pomiar" : "Meas."}<input id="mcs-flow-meas" type="number" min="0.05" step="0.01" value="0.86" class="inp" style="margin:2px 0 0;padding:5px" oninput="updateMobGuideCalcs()"></label>
             </div>
@@ -6190,6 +6194,9 @@
         const el = document.getElementById(id);
         if (el) el.value = v;
       });
+      if (document.getElementById("mcs-flow-old-wall")) {
+        document.getElementById("mcs-flow-old-wall").value = curMobOldFlow;
+      }
       updateMobGuideCalcs();
     };
 
@@ -18246,7 +18253,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.64";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.65";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -18956,7 +18963,7 @@
 
     const MOB_FEATURE_DIRECTORY = [
       { id: "m_live", ico: "📡", en: "Live Printer Dashboard & Status", pl: "Pulpit i status drukarki na żywo", catEn: "Live", catPl: "Start", kw: "dashboard pulpit live status temperatura postep online predkosc swiatlo", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); } },
-      { id: "m_ams", ico: "🎛️", en: "AMS Slots & External Spool", pl: "Sloty AMS i Szpula zewnętrzna", catEn: "Live", catPl: "Start", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); setTimeout(() => document.getElementById("ams-slots-card")?.scrollIntoView({ behavior: "smooth" }), 80); } },
+      { id: "m_ams", ico: "🎛️", en: "AMS Slots & External Spool", pl: "Sloty AMS i Szpula zewnętrzna", catEn: "Live", catPl: "Start", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); setTimeout(() => document.getElementById("mob-slots")?.scrollIntoView({ behavior: "smooth" }), 80); } },
       { id: "m_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja szpul", catEn: "Queue", catPl: "Kolejka", kw: "queue kolejka wydrukow zadania planowanie auto-off wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); } },
       { id: "m_spools", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs kolor waga", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); } },
       { id: "m_spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula rolka ean", run: () => { _closeAllMobOverlaysForJump(); openSpoolEditorModal(null); } },
@@ -18976,7 +18983,7 @@
       { id: "m_lib", ico: "🧊", en: "PC 3D Model Library (.3mf / .stl)", pl: "Biblioteka modeli 3D z PC (.3mf / .stl)", catEn: "Library", catPl: "Biblioteka", kw: "library biblioteka modeli pliki 3mf stl", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("lib"); } },
       { id: "m_sd", ico: "💾", en: "Printer microSD Card & Timelapse", pl: "Karta microSD drukarki i Timelapse", catEn: "Library", catPl: "Biblioteka", kw: "sd card karta pamieci timelapse filmy nagrania", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("sd"); } },
       { id: "m_hist", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta ulubione", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
-      { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => window.openMobManualPrintModal?.(), 80); } },
+      { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => { const mc = document.getElementById("mob-manual-print-card"); if (mc && mc.classList.contains("hidden") && typeof toggleMobManualPrintForm === "function") toggleMobManualPrintForm(); mc?.scrollIntoView({ behavior: "smooth" }); }, 80); } },
       { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad paski ptfe", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
       { id: "m_stats", ico: "📊", en: "Deep Printing Statistics, Heatmap & Valuation", pl: "Statystyki druku, heatmapa, marki i wycena magazynu", catEn: "Stats", catPl: "Statystyki", kw: "stats statystyki wykresy koszty kolory materialy heatmapa rekordy marki", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("stats"); } },
       { id: "m_quote", ico: "💰", en: "Print Quote Calculator, Orders & ROI", pl: "Wycena wydruku, Zlecenia i ROI drukarki", catEn: "Business", catPl: "Wycena", kw: "quote wycena wyceny kalkulator zlecenia klienci roi zarobek marza", run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); } },
@@ -19101,8 +19108,8 @@
             mobTab("cfg");
             setMobHistSub("prints");
             setTimeout(() => {
-              const hs = document.getElementById("h-search");
-              if (hs) { hs.value = p.title; renderHistory(); }
+              const hs = document.getElementById("hist-search-inp");
+              if (hs) { hs.value = p.title; renderPrintsHistoryList(); }
             }, 80);
           }
         });
@@ -19336,26 +19343,6 @@
         flushPendingOpsToPc().then(ok => { if (ok) pullSilentBundleFromPc(true); });
       }
     }, 45000);
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Escape") return;
-      const gDrop = document.getElementById("mob-global-search-results");
-      if (gDrop && !gDrop.classList.contains("hidden")) {
-        if (typeof closeMobGlobalSearch === "function") closeMobGlobalSearch();
-        return;
-      }
-      const qrModal = document.getElementById("qr-scan-modal");
-      if (qrModal && !qrModal.classList.contains("hidden")) {
-        if (typeof closeQrScannerModal === "function") closeQrScannerModal();
-        else qrModal.classList.add("hidden");
-        return;
-      }
-      const openModals = Array.from(document.querySelectorAll(".modal-bg:not(.hidden)"));
-      if (openModals.length) {
-        const top = openModals[openModals.length - 1];
-        top.classList.add("hidden");
-        ev.preventDefault();
-      }
-    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") return;
       if (!live.online && !live.brokerConnected && String(store.printer?.driver_type || "bambu").toLowerCase() === "bambu" && String(store.printer?.serial_number || "").trim()) {

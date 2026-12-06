@@ -4,6 +4,21 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.65] - 2026-12-06
+
+### Naprawiono i Wzmocniono
+- **G-code Studio i szablony Bambu Studio 2026 (`backend/gcode_studio/engine.py`, `wizard_engine.py`, `android/assets/www/gcode_studio_offline.js`):**
+  - Zakotwiczono `_VIBRATION_SWEEP_RE` bezpośrednio nad `M970`, aby wcześniejsze ruchy `G1 X Y F` nigdy nie wycinały ładowania AMS (`M620`/`M621`) ani bazowania `G28`; dodano usuwanie pełnego ogona A1 (`M970.2`/`M974 Q2 S2`).
+  - Wykrywanie drukarek CoreXY (`P1S`/`X1C`/`P2`/`H2`) przeniesiono przed bed-slingery w `_detect_printer_envelope`, rozróżniono `A1M` (180 mm) od pełnego `A1` (`park_y = 250.0`) i dodano rozpoznawanie wycierania dyszy pełnego A1 (`X-48.2`/`X-48`) w `wizard_engine`.
+  - Naprawiono zgodność z Bambu Studio 2026 dla `parallel_preheat` (`gcode_claim_action : 54`), `disable_abl` (zachowanie `M190` + `M109 S140` na pełnym A1), `short_prime_line`/`no_prime_line` (zachowanie `M109`), `disable_plate_detect` (`build_plate_detect_flag` / `G39.4`) oraz usunięto podwójne grzanie po bazowaniu w `ULTRA_START_GCODE_NO_AMS`.
+  - Naprawiono cichy błąd mutacji `ZipInfo.header_offset` (`BadZipFile`) i zachowano przestrzenie nazw XML (`xmlns` / `xmlns:p`) w `strip_slow_modifiers`, zsumowano wielokolorowe wagi/długości filamentu w `analyze_file` i `slice_with_bambu_cli`, a w `inject_temp_tower` usunięto `Metadata/slice_info.config`, wyczyszczono `gcode_file` w `plate_*.json` i dodano tolerancję `+1e-6` dla granic Z.
+- **Interfejs PC, Backend, Sterowniki i Stream Deck (`frontend/app.js`, `backend/printer_hub.py`, `backend/bambu_studio.py`, `backend/drivers/octoprint_driver.py`, `integrations/streamdeck/*`):**
+  - Poprawiono selektory i adresy PC Omnibox (`#gcode-studio-root`, `#slots-container`, filtr archiwum, `/api/spools/export/csv`, `/api/prints/export/csv`, `#pc-manual-print-card`, `run3DModelSearch`), zbuforowano `state.prints`/`state.orders`/`state._archivedCache`, naprawiono rozwijanie `#spool-adv-details` w `cloneSpool()` i usunięto 0 ms przecieki PL→EN.
+  - Połączono `flow_ratio` z plików `.json` użytkownika z `pa_k` z `BambuStudio.conf`, ustawiono `tel.online = False` w `OctoPrintDriver` dla `OFFLINE`/`closedOrError`, obsłużono `RuntimeError` przy zamykaniu MQTT w `printer_hub`, usunięto nawiasy IPv6 w Stream Deck `core.js` oraz dodano osłony `OFFLINE`/`IDLE` w `svg_renderer.js`.
+- **Aplikacja Android (`android/assets/www/index.html`, `android/src/app/bambuspool/PrintProgressService.java`, `android/AndroidManifest.xml`):**
+  - Poprawiono cele Mobile Omnibox (`#mob-slots`, `#mob-manual-print-card`, `#hist-search-inp` + `renderPrintsHistoryList`), naprawiono zamykanie wyszukiwarki klawiszem `Escape` (`clearMobGlobalSearch`) i usunięto duplikat listenera, zachowano `Old Flow` w trybie Suwmiarki (`mcs-flow-old-wall`) oraz dodano `print_del`/`print_manual`/`drying_clear`/`maint_*` do idempotentnego `/api/mobile/sync-ops`.
+  - Wyczyszczono stare nadpisania LAN przy przełączaniu drukarki, rozdzielono 15 s retry błędu Cloud Access Code od 5 min cooldownu sukcesu w `PrintProgressService.java` oraz zawężono ogólny intent `http(s)://*/s/` i `/pair` do NFC (`NDEF_DISCOVERED`).
+
 ## [8.3.64] - 2026-12-06
 
 ### Naprawiono i Wzmocniono
