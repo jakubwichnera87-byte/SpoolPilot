@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.70] - 2026-12-06
+
+### Fixed
+- **Deduplicated Post-Print Cooling Options (`frontend/gcode_studio.js`, `backend/gcode_studio/wizard_engine.py`, `backend/gcode_studio/engine.py`):**
+  - Clarified **Timed Cooling in G-code (Offline)** vs **Live Cooling to Exact °C (SpoolPilot LAN MQTT)** labels and enforced mutual exclusion in the Wizard UI (`cool_park_center` auto-unchecks `wait_bed_cool`, `present_print`, and `end_showcase_pose`, and vice versa).
+  - Added hard backend deduplication in `wizard_engine.py` and all 3 `engine.py` preset appliers so combining Live LAN MQTT with timed cooling never emits two back-to-back overhead cooling sweeps.
+
 ## [8.3.69] - 2026-12-06
 
 ### Added & Improved

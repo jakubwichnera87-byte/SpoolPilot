@@ -1263,7 +1263,7 @@
       arr.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(field ? wizOptLabel(field, v) : trLabel(v))}</option>`).join("");
     const chk = (key, label, desc) =>
       `<label class="gs-chk-card">
-        <input type="checkbox" ${cfg[key] ? "checked" : ""} onchange="gsWizSet('${key}', this.checked)" />
+        <input type="checkbox" data-wiz-key="${key}" ${cfg[key] ? "checked" : ""} onchange="gsWizSet('${key}', this.checked)" />
         <span class="gs-chk-card-body">
           <span class="gs-chk-card-title">${esc(label)}</span>
           ${desc ? `<span class="gs-chk-card-desc">${esc(desc)}</span>` : ""}
@@ -1418,8 +1418,8 @@
               ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload Filament to AMS at End"), tr("Odcina i zwija filament z powrotem do AMS po zakończeniu wydruku.", "Cuts and retracts filament back into AMS when print finishes."))}
               ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Cofa filament -12 mm przed cięciem, schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Pulls -12 mm before cut, cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
               ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
-              ${chk("wait_bed_cool", tr("❄️ Aktywne chłodzenie wydruku i stołu po druku", "❄️ Active Post-Print Cooling (Part & Bed)"), tr("Podnosi głowicę +10 mm NAD model i omiata go nadmuchem 100% (bez M190 R, pełna ochrona kolizji A1/A1 mini). Tryb (90 s lub ~35–45°C) wybierasz wyżej.", "Lifts +10 mm ABOVE print and sweeps 100% fan (no M190 R, full A1/A1 mini collision guard). Pick 90s or ~35–45°C mode above."))}
-              ${chk("cool_park_center", tr("❄️💨 Omiataj +10 mm nad modelem do zadanej °C (LAN MQTT)", "❄️💨 Live Sweep +10 mm Over Model to Target °C (LAN MQTT)"), tr("Podnosi +15 mm, schodzi na +10 mm nad model i omiata go nawiewem 100% przez SpoolPilot LAN MQTT aż stół osiągnie dokładnie zadaną °C, po czym sam odjeżdża, wysuwa stół i wyłącza silniki (blokada 'by object').", "Lifts +15 mm, hovers +10 mm over the model and continuously sweeps 100% fan via SpoolPilot LAN MQTT until bed reaches exact target °C, then auto-parks, presents the plate & disables steppers ('by object' guarded)."))}
+              ${chk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu wyżej). Działa bez uruchomionego SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode above). Works standalone without SpoolPilot; mutually exclusive with Live LAN MQTT."))}
+              ${chk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temperatury stołu z czujnika, po czym sam odjeżdża, wysuwa stół i wyłącza silniki (blokada 'by object'). Zastępuje chłodzenie czasowe i boczne parkowanie.", "Sweeps +10 mm over the model until the live bed sensor hits exact target °C, then auto-parks, presents the plate & disables steppers ('by object' guarded). Replaces timed cooling & side-park."))}
               ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
               ${chk("end_lamp_blink", tr("Mignij 3× lampką LED na koniec", "Blink LED 3× on Finish"), tr("Ciche powiadomienie wizualne — 3× mrugnięcie LED-em kamery przez SpoolPilot LAN MQTT (A1/A1 mini/P1S) oraz M960 na X1C.", "Silent visual alert — flashes camera/chamber LED 3× via SpoolPilot LAN MQTT (A1/A1 mini/P1S) & M960 on X1C."))}
               ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
@@ -1468,6 +1468,22 @@
   window.gsWizSet = function (key, val) {
     if (!gs.wizConfig) return;
     gs.wizConfig[key] = val;
+    const syncChk = (k, v) => {
+      gs.wizConfig[k] = v;
+      const el = document.querySelector(`input[data-wiz-key="${k}"]`);
+      if (el) el.checked = !!v;
+    };
+    if (key === "cool_park_center" && val) {
+      // Live LAN MQTT sweep replaces timed G-code cooling & conflicting side-park poses
+      syncChk("wait_bed_cool", false);
+      gs.wizConfig.post_fan_cool_90s = false;
+      syncChk("end_showcase_pose", false);
+      syncChk("present_print", false);
+    } else if (key === "wait_bed_cool" && val) {
+      syncChk("cool_park_center", false);
+    } else if ((key === "present_print" || key === "end_showcase_pose") && val) {
+      syncChk("cool_park_center", false);
+    }
     if (key === "wait_bed_cool" || key === "wait_bed_cool_temp" || key === "wait_bed_cool_sec") {
       gs.wizConfig.post_fan_cool_90s = false;
     }

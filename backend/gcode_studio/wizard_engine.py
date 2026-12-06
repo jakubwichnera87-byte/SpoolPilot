@@ -570,55 +570,67 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         end_g, ao_notes = _apply_anti_ooze_clean_tip(end_g, base_printer=cfg.base_printer)
         changes.append("Anty-nitka: czyszczenie końcówki dyszy na szczotce po druku")
 
-    has_any_cool = bool(cfg.wait_bed_cool or cfg.slow_anneal_cooldown or cfg.post_fan_cool_90s)
-    if cfg.end_bed_mode == "warm_55" and not has_any_cool and not cfg.cool_park_center and not cfg.auto_eject:
+    use_live_mqtt_sweep = bool(cfg.cool_park_center and not cfg.auto_eject)
+    has_timed_cool = bool((cfg.wait_bed_cool or cfg.post_fan_cool_90s) and not use_live_mqtt_sweep)
+    has_any_cool = bool(has_timed_cool or cfg.slow_anneal_cooldown)
+    if cfg.end_bed_mode == "warm_55" and not has_any_cool and not use_live_mqtt_sweep and not cfg.auto_eject:
         end_g, _ = _apply_keep_bed_warm(end_g, 55)
         changes.append("Stół po druku: 55°C")
-    elif cfg.end_bed_mode == "warm_70" and not has_any_cool and not cfg.cool_park_center and not cfg.auto_eject:
+    elif cfg.end_bed_mode == "warm_70" and not has_any_cool and not use_live_mqtt_sweep and not cfg.auto_eject:
         end_g, _ = _apply_keep_bed_warm(end_g, 70)
         changes.append("Stół po druku: 70°C")
 
     # Unified single-motion post-print cooling (ZERO double up-down dance, ZERO M190 R!)
     prior_cool_sec = 0
     if has_any_cool:
-        t_cool: Optional[int] = None
-        exp_sec: Optional[int] = None
-        turbo_sec = 90 if cfg.post_fan_cool_90s else 0
-        if cfg.wait_bed_cool:
-            raw_mode = str(cfg.wait_bed_cool_temp or "39").strip().lower()
-            if raw_mode in ("90s", "turbo90", "quick90"):
-                turbo_sec = max(turbo_sec, 90)
-            else:
-                try:
-                    t_cool = max(25, min(60, int(raw_mode)))
-                except ValueError:
-                    t_cool = 39
-            if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
-                exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
-        if cfg.slow_anneal_cooldown:
-            prior_cool_sec += 480
-        if exp_sec is not None:
-            prior_cool_sec = max(prior_cool_sec, exp_sec)
-        elif t_cool is not None:
-            prior_cool_sec = max(prior_cool_sec, _bed_cool_seconds_for_target(t_cool))
-        elif turbo_sec > 0:
-            prior_cool_sec = max(prior_cool_sec, turbo_sec)
+        if use_live_mqtt_sweep and cfg.slow_anneal_cooldown:
+            # Anti-Warp 2-min 55C hold ONLY — live MQTT sweep handles the active cooling right after!
+            anneal_block = (
+                "\n; (Preset) Anti-Warp 55C Hold (2 min) before Live MQTT Cooling Sweep\n"
+                "M400\nM104 S0\nM106 P1 S0\nM140 S55\nG4 S120\nM140 S0\n"
+            )
+            from .engine import _inject_before_finish_sound_or_m18
+            end_g = _inject_before_finish_sound_or_m18(end_g, anneal_block)
+            changes.append("Stopniowe wygrzewanie Anti-Warp (55°C przez 2 min przed omiataniem LAN MQTT)")
+        else:
+            t_cool: Optional[int] = None
+            exp_sec: Optional[int] = None
+            turbo_sec = 90 if cfg.post_fan_cool_90s else 0
+            if cfg.wait_bed_cool:
+                raw_mode = str(cfg.wait_bed_cool_temp or "39").strip().lower()
+                if raw_mode in ("90s", "turbo90", "quick90"):
+                    turbo_sec = max(turbo_sec, 90)
+                else:
+                    try:
+                        t_cool = max(25, min(60, int(raw_mode)))
+                    except ValueError:
+                        t_cool = 39
+                if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
+                    exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
+            if cfg.slow_anneal_cooldown:
+                prior_cool_sec += 480
+            if exp_sec is not None:
+                prior_cool_sec = max(prior_cool_sec, exp_sec)
+            elif t_cool is not None:
+                prior_cool_sec = max(prior_cool_sec, _bed_cool_seconds_for_target(t_cool))
+            elif turbo_sec > 0:
+                prior_cool_sec = max(prior_cool_sec, turbo_sec)
 
-        end_g, c_notes = _apply_unified_post_cooling(
-            end_g,
-            wait_bed_temp=t_cool,
-            turbo_fan_sec=turbo_sec,
-            slow_anneal=cfg.slow_anneal_cooldown,
-            explicit_cool_sec=exp_sec,
-            base_printer=cfg.base_printer,
-        )
-        changes.extend(c_notes)
+            end_g, c_notes = _apply_unified_post_cooling(
+                end_g,
+                wait_bed_temp=t_cool,
+                turbo_fan_sec=turbo_sec,
+                slow_anneal=cfg.slow_anneal_cooldown,
+                explicit_cool_sec=exp_sec,
+                base_printer=cfg.base_printer,
+            )
+            changes.extend(c_notes)
 
     if cfg.end_lamp_blink:
         end_g, _ = _apply_end_lamp_blink(end_g, 3)
         changes.append("Sygnał wizualny: 3× mrugnięcie LED (MQTT A1/A1 mini/P1S + M960 X1C)")
 
-    if cfg.cool_park_center and not cfg.auto_eject:
+    if use_live_mqtt_sweep:
         end_g, cp_notes = _apply_cool_park_center(end_g, is_raw_gcode=False, base_printer=cfg.base_printer)
         changes.extend(cp_notes)
     elif cfg.end_showcase_pose:
