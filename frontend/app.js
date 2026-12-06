@@ -1564,7 +1564,9 @@ function renderPrinterLive(pr) {
   const cdTargetRound = Math.round(cdTarget);
   if (pr.bed_cooldown_waiting) {
     cdBar.classList.add("armed");
-    const cdKey = pr.active_bed_cooling ? "live.cooldown_active_fan" : "live.cooldown_armed";
+    const cdKey = pr.active_bed_sweep
+      ? "live.cooldown_active_sweep"
+      : (pr.active_bed_cooling ? "live.cooldown_active_fan" : "live.cooldown_armed");
     $("#bed-cooldown-text").innerHTML = `<strong>${esc(_t(cdKey, { cur: Number(pr.bed_temp || 0).toFixed(1), target: cdTargetRound }))}</strong>`;
     cdBtn.textContent = _t("live.cancel", "Anuluj");
   } else {
@@ -14466,7 +14468,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.68";
+    const curVer = info?.current_version || "8.3.69";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

@@ -1,4 +1,5 @@
-"""Tests for v8.3.68 closed-loop LAN MQTT active bed cooling and collision-guarded center-park End G-code."""
+"""Tests for v8.3.68 / v8.3.69 closed-loop LAN MQTT active bed cooling, +10mm live XY sweep over model,
+and collision-guarded post-cool park & plate presentation."""
 
 from __future__ import annotations
 
@@ -8,7 +9,6 @@ import time
 import zipfile
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 from backend import db as db_mod
@@ -30,7 +30,7 @@ M104 S0
 M140 S0
 ;=====printer finish  sound=========
 M1006 S1
-M18
+M18 X Y Z
 """
 
 
@@ -39,28 +39,37 @@ def test_cool_park_center_a1_mini_a1_and_corexy():
         SAMPLE_END_A1M, is_raw_gcode=False, base_printer="Bambu Lab A1 mini 0.4 nozzle"
     )
     assert "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling" in out_a1m
-    assert 'print_sequence != "by object" && (max_layer_z + 15.0) <= 180.0' in out_a1m
+    assert 'max_layer_z <= 175.0 && print_sequence != "by object"' in out_a1m
+    assert "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=" in out_a1m
+    assert "PARKX=-13 PARKY=180" in out_a1m
     assert "G1 Z{min(max_layer_z + 15.0, 180.0)} F1200" in out_a1m
-    assert "G1 X90 Y76 F6000" in out_a1m
+    assert "first_layer_center_no_wipe_tower[0]" in out_a1m
+    assert "G1 Z{min(max_layer_z + 10.0, 180.0)} F1200" in out_a1m
     assert "M106 P1 S255" in out_a1m
     assert "M106 P2 S255" not in out_a1m
-    # Z lift MUST occur strictly BEFORE XY center move, and block MUST precede finish sound & M18
-    assert out_a1m.index("G1 Z{min(max_layer_z + 15.0, 180.0)}") < out_a1m.index("G1 X90 Y76")
-    assert out_a1m.index("G1 X90 Y76") < out_a1m.index(";=====printer finish")
+    # Z+15mm lift MUST happen BEFORE XY move, and XY move BEFORE Z+10mm hover!
+    z15_idx = out_a1m.index("G1 Z{min(max_layer_z + 15.0, 180.0)}")
+    xy_idx = out_a1m.index("first_layer_center_no_wipe_tower[1] - 14.0))} F6000")
+    z10_idx = out_a1m.index("G1 Z{min(max_layer_z + 10.0, 180.0)}")
+    assert z15_idx < xy_idx < z10_idx < out_a1m.index(";=====printer finish")
+    # Trailing M18 MUST be guarded inside {else} so steppers stay energized during live MQTT sweep!
+    assert "{else}\nM18 X Y Z\n{endif}" in out_a1m
     assert notes_a1m
 
     out_a1, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=False, base_printer="Bambu Lab A1 0.4 nozzle"
     )
-    assert "(max_layer_z + 15.0) <= 256.0" in out_a1
-    assert "G1 X128 Y114 F6000" in out_a1
+    assert 'max_layer_z <= 251.0 && print_sequence != "by object"' in out_a1
+    assert "G1 Z{min(max_layer_z + 10.0, 256.0)} F1200" in out_a1
+    assert "PARKX=-48 PARKY=250" in out_a1
     assert "M106 P2 S255" not in out_a1
 
     out_p1s, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=False, base_printer="Bambu Lab P1S 0.4 nozzle"
     )
-    assert "(max_layer_z + 15.0) <= 250.0" in out_p1s
-    assert "G1 X128 Y114 F6000" in out_p1s
+    assert 'max_layer_z <= 245.0 && print_sequence != "by object"' in out_p1s
+    assert "G1 Z{min(max_layer_z + 10.0, 250.0)} F1200" in out_p1s
+    assert "PARKX=128 PARKY=250" in out_p1s
     assert "M106 P1 S255" in out_p1s
     assert "M106 P2 S255" in out_p1s
     assert "M106 P3 S255" in out_p1s
@@ -68,39 +77,73 @@ def test_cool_park_center_a1_mini_a1_and_corexy():
 
 
 def test_cool_park_center_raw_gcode_guards():
-    # Safe height -> moves Z+15mm then XY center
+    # Safe height (42 <= 175) -> lifts Z+15mm, centers XY, settles +10mm (52.00), emits sweep bounds, defers M18
     out_safe, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=42.0
     )
     assert "G1 Z57.00 F1200" in out_safe
     assert "G1 X90 Y76 F6000" in out_safe
+    assert "G1 Z52.00 F1200" in out_safe
+    assert "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=" in out_safe
+    assert "; M18 X Y Z ; deferred to SpoolPilot LAN MQTT post-cool park" in out_safe
     assert "M106 P1 S255" in out_safe
 
-    # Too tall (170 + 15 > 180) -> keeps fan ON but does NOT fly over bed
+    # Too tall (176 > 175) -> keeps fan ON, does NOT fly over bed or emit sweep bounds, keeps M18 intact!
     out_tall, _ = _apply_cool_park_center(
-        SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=170.0
+        SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=176.0
     )
     assert "G1 X90 Y76" not in out_tall
+    assert "MQTT_COOL_SWEEP_SAFE" not in out_tall
+    assert "\nM18 X Y Z\n" in out_tall
     assert "M106 P1 S255" in out_tall
 
-    # Unknown / by-object (raw_max_z is None) -> no over-bed XY move
+    # Unknown / by-object (raw_max_z is None) -> no over-bed XY move or sweep
     out_byobj, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=None
     )
     assert "G1 X90 Y76" not in out_byobj
+    assert "MQTT_COOL_SWEEP_SAFE" not in out_byobj
+    assert "\nM18 X Y Z\n" in out_byobj
     assert "M106 P1 S255" in out_byobj
 
 
-def test_gcode_analysis_detects_mqtt_bed_cool_marker(tmp_path: Path):
-    f_yes = tmp_path / "with_cool_park.gcode.3mf"
+def test_gcode_analysis_detects_mqtt_bed_cool_and_sweep_bounds(tmp_path: Path):
+    f_yes = tmp_path / "with_sweep.gcode.3mf"
     with zipfile.ZipFile(f_yes, "w") as zf:
         zf.writestr(
             "Metadata/plate_1.gcode",
-            "; CHANGE_LAYER\nG1 E1.0 F300\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\nM106 P1 S255\n",
+            "; CHANGE_LAYER\n"
+            "G1 E1.0 F300\n"
+            "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling\n"
+            "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=55.5 XMAX=124.5 XMID=90.0 YMIN=48.0 YMAX=104.0 YMID=76.0 ZUP=122.0 PARKX=-13 PARKY=180\n"
+            "M106 P1 S255\n",
         )
     ga_yes = analyze_gcode_in_3mf(f_yes)
     assert ga_yes is not None
     assert ga_yes.wants_mqtt_bed_cool is True
+    assert ga_yes.mqtt_cool_sweep == {
+        "xmin": 55.5,
+        "xmax": 124.5,
+        "xmid": 90.0,
+        "ymin": 48.0,
+        "ymax": 104.0,
+        "ymid": 76.0,
+        "zup": 122.0,
+        "parkx": -13.0,
+        "parky": 180.0,
+    }
+
+    # Unevaluated template braces must NOT trigger sweep!
+    f_tpl = tmp_path / "uneval_template.gcode.3mf"
+    with zipfile.ZipFile(f_tpl, "w") as zf:
+        zf.writestr(
+            "Metadata/plate_1.gcode",
+            "; CHANGE_LAYER\n"
+            "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN={max(15,1)} XMAX=120 XMID=90 YMIN=40 YMAX=100 YMID=70 ZUP=120 PARKX=-13 PARKY=180\n",
+        )
+    ga_tpl = analyze_gcode_in_3mf(f_tpl)
+    assert ga_tpl is not None
+    assert ga_tpl.mqtt_cool_sweep is None
 
     f_no = tmp_path / "plain.gcode.3mf"
     with zipfile.ZipFile(f_no, "w") as zf:
@@ -108,6 +151,7 @@ def test_gcode_analysis_detects_mqtt_bed_cool_marker(tmp_path: Path):
     ga_no = analyze_gcode_in_3mf(f_no)
     assert ga_no is not None
     assert ga_no.wants_mqtt_bed_cool is False
+    assert ga_no.mqtt_cool_sweep is None
 
 
 def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Path, monkeypatch):
@@ -132,7 +176,8 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     built = build_wizard_gcodes(cfg)
     eg = built["machine_end_gcode"]
     assert "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling" in eg
-    assert "G1 X90 Y76 F6000" in eg
+    assert "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=" in eg
+    assert "G1 Z{min(max_layer_z + 10.0, 180.0)} F1200" in eg
     assert "(Preset) Present print" not in eg
     assert "Showcase Pose" not in eg
     assert "M140 S55" not in eg
@@ -191,7 +236,7 @@ def test_printer_hub_set_cooling_fans_a1m_corexy_and_running_guard():
     asyncio.run(_run())
 
 
-def test_closed_loop_bed_cooldown_lifecycle_timeout_and_guards(tmp_path: Path, monkeypatch):
+def test_closed_loop_bed_cooldown_sweep_park_timeout_and_guards(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("BAMBUSPOOL_DATA_DIR", raising=False)
 
@@ -210,6 +255,7 @@ def test_closed_loop_bed_cooldown_lifecycle_timeout_and_guards(tmp_path: Path, m
             await conn.close()
 
         hub = PrinterHub()
+        hub.SWEEP_STEP_INTERVAL_SEC = 0.01
         sent: list[dict] = []
         notifs: list[dict] = []
         blinks: list[int] = []
@@ -234,46 +280,89 @@ def test_closed_loop_bed_cooldown_lifecycle_timeout_and_guards(tmp_path: Path, m
         hub.state["gcode_state"] = "FINISH"
         hub.state["bed_temp"] = 62.0
 
-        # 1) Finalize completed print whose G-code has wants_mqtt_bed_cool=True (even with global pref false)
+        sweep_bounds = {
+            "xmin": 50.0,
+            "xmax": 130.0,
+            "xmid": 90.0,
+            "ymin": 46.0,
+            "ymax": 106.0,
+            "ymid": 76.0,
+            "zup": 120.0,
+            "parkx": -13.0,
+            "parky": 180.0,
+        }
+
+        # 1) Finalize completed print with MQTT_COOL_SWEEP_SAFE -> fan ON + live XY sweep loop starts!
         sess = ActivePrintSession(
             printer_id=1,
             subtask_name="Benchy",
             gcode_file="Benchy.gcode.3mf",
             subtask_id="sub-cool-1",
-            gcode=GcodeAnalysis(wants_mqtt_bed_cool=True),
+            gcode=GcodeAnalysis(wants_mqtt_bed_cool=True, mqtt_cool_sweep=sweep_bounds),
         )
         hub._active_session = sess
         await hub._finalize_print_session("completed")
-        await asyncio.sleep(0)  # let any created tasks start
+        await asyncio.sleep(0.05)  # allow multiple sweep steps
 
         assert hub._bed_cooldown_armed is True
         assert hub._active_cool_fan_on is True
         assert hub.state["active_bed_cooling"] is True
+        assert hub.state["active_bed_sweep"] is True
         assert any(p.get("print", {}).get("param") == "M106 P1 S255\n" for p in sent)
 
-        # Cancel background reconfirm so test stays deterministic
+        sweep_cmds = [p["print"]["param"] for p in sent if "F900" in p.get("print", {}).get("param", "")]
+        assert len(sweep_cmds) >= 2
+        # Sweep moves MUST NEVER touch Z!
+        assert all("Z" not in cmd for cmd in sweep_cmds)
+
         hub._cancel_active_cool_reconfirm()
 
-        # 2) Intermediate bed temp (42 C > 35 C) -> stays ON, no bed_cooled notif yet
+        # 2) Intermediate bed temp (42 C > 35 C) -> stays sweeping, no bed_cooled notif yet
         hub.state["bed_temp"] = 42.0
         await hub._check_bed_cooldown()
         assert hub._active_cool_fan_on is True
-        assert hub.state["active_bed_cooling"] is True
+        assert hub.state["active_bed_sweep"] is True
         assert not any(n.get("category") == "bed_cooled" for n in notifs)
 
-        # 3) Target reached (34.8 C <= 35 C) -> turns fan OFF, emits bed_cooled, blinks LED 3x
+        # 3) Target reached (34.8 C <= 35 C) -> stops sweep, turns fan OFF, lifts Z FIRST, parks X-13 Y180, M18, blinks LED 3x!
         blinks.clear()
         hub.state["bed_temp"] = 34.8
         await hub._check_bed_cooldown()
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.02)
         assert hub._bed_cooldown_armed is False
         assert hub._active_cool_fan_on is False
         assert hub.state["active_bed_cooling"] is False
-        assert sent[-1]["print"]["param"] == "M106 P1 S0\n"
+        assert hub.state["active_bed_sweep"] is False
+        park_gcode = sent[-1]["print"]["param"]
+        assert "M106 P1 S0" in park_gcode
+        assert "G1 Z120.0 F1200" in park_gcode
+        assert "G1 X-13 F6000" in park_gcode
+        assert "G1 X-13 Y180 F6000" in park_gcode
+        assert "M18" in park_gcode
+        assert park_gcode.index("G1 Z120.0") < park_gcode.index("G1 X-13 F6000") < park_gcode.index("G1 X-13 Y180")
         assert any(n.get("category") == "bed_cooled" and n.get("severity") == "success" for n in notifs)
         assert blinks == [3]
 
-        # 4) Safety 25-minute timeout shuts fan OFF automatically if bed stays hot
+        # 4) Already-cooled bed at FINISH (e.g. Cool Plate 32 C <= 35 C) with sweep_bounds -> immediately parks & turns fan off!
+        sent.clear()
+        hub.state["gcode_state"] = "FINISH"
+        hub.state["bed_temp"] = 32.0
+        sess_cool = ActivePrintSession(
+            printer_id=1,
+            subtask_name="CoolPlatePart",
+            gcode_file="CoolPlatePart.gcode.3mf",
+            subtask_id="sub-cool-2",
+            gcode=GcodeAnalysis(wants_mqtt_bed_cool=True, mqtt_cool_sweep=sweep_bounds),
+        )
+        hub._active_session = sess_cool
+        await hub._finalize_print_session("completed")
+        assert hub.state["active_bed_sweep"] is False
+        assert hub.state["active_bed_cooling"] is False
+        assert "M106 P1 S0" in sent[-1]["print"]["param"]
+        assert "G1 X-13 Y180 F6000" in sent[-1]["print"]["param"]
+        assert "M18" in sent[-1]["print"]["param"]
+
+        # 5) Safety 25-minute timeout shuts fan OFF automatically if bed stays hot
         sent.clear()
         notifs.clear()
         hub.state["bed_temp"] = 48.0
@@ -287,28 +376,36 @@ def test_closed_loop_bed_cooldown_lifecycle_timeout_and_guards(tmp_path: Path, m
         assert sent[-1]["print"]["param"] == "M106 P1 S0\n"
         assert any(n.get("category") == "bed_cooled" and n.get("severity") == "info" for n in notifs)
 
-        # 5) Starting a new print (RUNNING) clears state WITHOUT sending M106 S0 mid-print!
+        # 6) Starting a new print (RUNNING) clears sweep & cooling WITHOUT sending G1/M106/M18 mid-print!
         sent.clear()
         hub.state["gcode_state"] = "FINISH"
         hub.state["bed_temp"] = 55.0
-        await hub.set_bed_cooldown_watch(True, title="NextPrint", active_fan=True)
-        assert hub._active_cool_fan_on is True
+        hub._bed_cooldown_armed = True
+        await hub._engage_active_bed_cooling(35.0, 55.0, reconfirm=False, sweep=sweep_bounds)
+        await asyncio.sleep(0.02)
         sent.clear()
         hub.state["gcode_state"] = "RUNNING"
         await hub._check_bed_cooldown()
+        await asyncio.sleep(0.03)
         assert hub._active_cool_fan_on is False
         assert hub.state["active_bed_cooling"] is False
-        assert sent == []  # MUST NOT send M106 S0 during active print!
+        assert hub.state["active_bed_sweep"] is False
+        assert sent == []  # MUST NOT send any G-code during active print!
 
-        # 6) Manual cancel via set_bed_cooldown_watch(False) turns fan OFF cleanly
+        # 7) Manual cancel via set_bed_cooldown_watch(False) stops sweep & safely parks head aside!
+        sent.clear()
         hub.state["gcode_state"] = "FINISH"
         hub.state["bed_temp"] = 52.0
-        await hub.set_bed_cooldown_watch(True, title="CancelTest", active_fan=True)
-        assert hub._active_cool_fan_on is True
+        hub._bed_cooldown_armed = True
+        await hub._engage_active_bed_cooling(35.0, 52.0, reconfirm=False, sweep=sweep_bounds)
+        await asyncio.sleep(0.02)
         res = await hub.set_bed_cooldown_watch(False)
         assert res["armed"] is False
         assert res["active_bed_cooling"] is False
-        assert sent[-1]["print"]["param"] == "M106 P1 S0\n"
+        assert res["active_bed_sweep"] is False
+        assert "M106 P1 S0" in sent[-1]["print"]["param"]
+        assert "G1 X-13 Y180 F6000" in sent[-1]["print"]["param"]
+        assert "M18" in sent[-1]["print"]["param"]
 
     asyncio.run(_run())
 
@@ -339,3 +436,4 @@ def test_api_active_fan_setting_and_cooldown_endpoint(tmp_path: Path, monkeypatc
         assert rc.status_code == 200
         assert rc.json()["armed"] is False
         assert rc.json()["active_bed_cooling"] is False
+        assert rc.json()["active_bed_sweep"] is False
