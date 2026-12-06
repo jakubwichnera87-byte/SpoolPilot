@@ -233,7 +233,7 @@ async def test_skip_object_persistence_and_live_forecast_adjustment(tmp_path: Pa
     pr_state = {
         "gcode_state": "RUNNING",
         "progress_pct": 50,
-        "current_layer": 51,  # layers 1..50 finished: 20*10 + 30*5 = 350 mm + 0.5*10 = 355 mm -> 35.5 g
+        "current_layer": 51,  # layers 1..50 finished: 20*10 + 30*5 = 350 mm + 0.5*5 (non-skipped on L51) = 352.5 mm -> 35.2 g
         "remaining_minutes": 25,
         "active_slot": {"ams_id": 0, "slot_id": 0},
         "skipped_objects_count": 1,
@@ -247,8 +247,8 @@ async def test_skip_object_persistence_and_live_forecast_adjustment(tmp_path: Pa
     assert bar["estimated_total_g"] == 60.0
     assert bar["skipped_saved_g"] == 40.0
     assert bar["spool_after_g"] == 440.0
-    assert abs(bar["used_so_far_g"] - 35.5) <= 0.2
-    assert abs(bar["to_use_g"] - 24.5) <= 0.2
+    assert abs(bar["used_so_far_g"] - 35.25) <= 0.2
+    assert abs(bar["to_use_g"] - 24.75) <= 0.2
     assert bar["skipped_objects_count"] == 1
     assert bar["skipped_object_names"] == ["FailedPart"]
 

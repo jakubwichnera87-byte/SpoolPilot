@@ -1461,21 +1461,57 @@ function renderPrinterLive(pr) {
         const estTotal = Number(fil.estimated_total_g || 0);
         const beforeRaw = Number(fil.spool_before_g ?? fil.remaining_now_g ?? 0);
         const before = g0(beforeRaw);
-        let liveRaw = Number(fil.spool_live_g ?? fil.remaining_now_g ?? beforeRaw);
-        let toUse = Number(fil.to_use_g || 0);
+        const pctVal = Math.max(0, Math.min(100, Number(pr.progress_pct || 0)));
+        const usedSrc = String(fil.used_source || "");
+        const jobMonoKey = `${pr.subtask_name || pr.gcode_file || ""}|${fil.spool_id ?? fil.slot_label ?? ""}`;
+        if (!state._liveUsedMono || state._liveUsedMono.key !== jobMonoKey || (pctVal === 0 && Number(pr.current_layer || 0) <= 0)) {
+          state._liveUsedMono = { key: jobMonoKey, maxUsed: 0 };
+        }
+        let usedSoFar = Number(fil.used_so_far_g || 0);
         // Recompute live used/remaining grams on WebSocket "state" ticks where pr.active_print_filament is omitted
         if (!pr.active_print_filament && estTotal > 0) {
-          const pctFrac = Math.max(0, Math.min(1, Number(pr.progress_pct || 0) / 100));
           const prUsed = Number(pr.filament_used_g || 0);
-          const usedSoFar = prUsed > 0.05 ? Math.min(estTotal, prUsed) : estTotal * pctFrac;
-          liveRaw = Math.max(0, beforeRaw - usedSoFar);
-          toUse = Math.max(0, estTotal - usedSoFar);
+          const hasSkipSnaps = Array.isArray(fil.skipped_snapshots) && fil.skipped_snapshots.length > 0;
+          const anchorPct = Number(fil.used_anchor_pct);
+          if (prUsed > 0.05 || usedSrc === "printer") {
+            usedSoFar = prUsed > 0.05 ? Math.min(Math.max(estTotal, state._liveUsedMono.maxUsed), prUsed) : usedSoFar;
+          } else if (usedSrc === "gcode" || usedSrc === "segmented" || hasSkipSnaps) {
+            const lastSnap = hasSkipSnaps ? fil.skipped_snapshots[fil.skipped_snapshots.length - 1] : null;
+            const aPct = Number.isFinite(anchorPct) && anchorPct >= 0
+              ? anchorPct
+              : (lastSnap ? Math.max(0, Math.min(100, Number(lastSnap.skip_progress || 0))) : 0);
+            const aUsed = Math.max(
+              usedSoFar,
+              lastSnap ? Number(lastSnap.used_at_skip || 0) : 0,
+              state._liveUsedMono.maxUsed
+            );
+            const remAfter = Math.max(0, estTotal - aUsed);
+            if (aPct >= 100) {
+              usedSoFar = aUsed + (pctVal >= 100 ? remAfter : 0);
+            } else if (pctVal <= aPct) {
+              usedSoFar = aUsed;
+            } else {
+              const deltaFrac = Math.max(0, Math.min(1, (pctVal - aPct) / (100 - aPct)));
+              usedSoFar = aUsed + remAfter * deltaFrac;
+            }
+          } else {
+            usedSoFar = estTotal * (pctVal / 100);
+          }
         }
+        usedSoFar = Math.max(usedSoFar, state._liveUsedMono.maxUsed);
+        usedSoFar = Math.min(usedSoFar, Math.max(estTotal, state._liveUsedMono.maxUsed));
+        state._liveUsedMono.maxUsed = usedSoFar;
+        const liveRaw = Math.max(0, beforeRaw - usedSoFar);
+        const toUse = Math.max(0, estTotal - usedSoFar);
         const live = g0(liveRaw);
         const after = g0(fil.spool_after_g ?? fil.after_print_g);
-        const srcTxt = (Number(pr.filament_used_g || 0) > 0.05 || fil.used_source === "printer")
+        const srcTxt = (Number(pr.filament_used_g || 0) > 0.05 || usedSrc === "printer")
           ? (pl ? "z drukarki" : "from printer")
-          : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
+          : usedSrc === "gcode"
+            ? (pl ? "z G-code (warstwy)" : "from G-code (layers)")
+            : usedSrc === "segmented"
+              ? (pl ? "segmentowo (po pominięciu)" : "segmented (skip-adjusted)")
+              : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
         const tip = pl
           ? `Gramy są odejmowane od szpuli w bazie dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTxt}).`
           : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTxt}).`;

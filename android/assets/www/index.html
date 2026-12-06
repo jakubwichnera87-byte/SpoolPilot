@@ -13103,16 +13103,57 @@
 
     function computeMobileActiveSpoolInfo(isPrinting) {
       const pcFil = store.active_print_filament;
+      if (!isPrinting) {
+        live._mobUsedMono = null;
+      }
       if (pcFil && (isPrinting || pcFil.active)) {
-        // Server value is the freshest source for grams; recompute "now" with live progress from this device.
+        // Server value is the freshest source for grams; interpolate smoothly from its anchor without refunding skipped grams.
         const out = Object.assign({}, pcFil);
         const est = Number(out.estimated_total_g || 0);
         if (isPrinting && est > 0 && out.spool_before_g !== undefined) {
           const pct = Math.max(0, Math.min(100, Number(live.pct || 0)));
-          const used = out.used_source === "printer" ? Number(out.used_so_far_g || 0) : Math.min(est, est * pct / 100);
+          const jobMonoKey = `${live.job || ""}|${out.spool_id ?? out.slot_label ?? ""}`;
+          if (!live._mobUsedMono || live._mobUsedMono.key !== jobMonoKey || (pct === 0 && Number(live.layer || 0) <= 0)) {
+            live._mobUsedMono = { key: jobMonoKey, maxUsed: 0 };
+          }
+          const src = String(out.used_source || "");
+          const hasSkipSnaps = Array.isArray(out.skipped_snapshots) && out.skipped_snapshots.length > 0;
+          const serverUsed = Math.max(0, Number(out.used_so_far_g || 0));
+          const anchorPct = Number(out.used_anchor_pct);
+          let used = serverUsed;
+          if (src === "printer") {
+            used = serverUsed;
+          } else if (src === "gcode" || src === "segmented" || hasSkipSnaps) {
+            const lastSnap = hasSkipSnaps ? out.skipped_snapshots[out.skipped_snapshots.length - 1] : null;
+            const aPct = Number.isFinite(anchorPct) && anchorPct >= 0
+              ? anchorPct
+              : (lastSnap ? Math.max(0, Math.min(100, Number(lastSnap.skip_progress || 0))) : -1);
+            const aUsed = Math.max(
+              serverUsed,
+              lastSnap ? Number(lastSnap.used_at_skip || 0) : 0,
+              live._mobUsedMono.maxUsed
+            );
+            const remAfter = Math.max(0, est - aUsed);
+            if (aPct < 0) {
+              used = aUsed;
+            } else if (aPct >= 100) {
+              used = aUsed + (pct >= 100 ? remAfter : 0);
+            } else if (pct <= aPct) {
+              used = aUsed;
+            } else {
+              const deltaFrac = Math.max(0, Math.min(1, (pct - aPct) / (100 - aPct)));
+              used = aUsed + remAfter * deltaFrac;
+            }
+          } else {
+            used = Math.min(est, est * pct / 100);
+          }
+          used = Math.max(used, live._mobUsedMono.maxUsed);
+          used = Math.min(used, Math.max(est, live._mobUsedMono.maxUsed));
+          live._mobUsedMono.maxUsed = used;
           out.used_so_far_g = used;
           out.spool_live_g = Math.max(0, Number(out.spool_before_g) - used);
           out.to_use_g = Math.max(0, est - used);
+          out.spool_after_g = Math.max(0, Number(out.spool_before_g) - est);
         }
         return out;
       }

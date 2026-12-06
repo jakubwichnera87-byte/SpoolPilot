@@ -101,6 +101,7 @@ from .bambu_studio import (
 )
 from .burn_rate import enrich_spools_with_burn_rate
 from .camera_stream import camera_broadcaster
+from .gcode_analysis import compute_segmented_used_g
 from .categories_catalog import (
     get_blueprints_localized,
     get_categories_48_localized,
@@ -1979,6 +1980,7 @@ def _compute_active_print_filament(
 
     ga_live = getattr(sess, "gcode", None) if sess is not None else None
     skipped_map = getattr(sess, "skipped_objects", None) if sess is not None else None
+    skip_snapshots = list(getattr(sess, "skipped_snapshots", None) or []) if sess is not None else list(pr_state.get("skipped_snapshots") or [])
     original_est_g = est_g
     skipped_saved_g = 0.0
     single_t0_live = bool(
@@ -1990,20 +1992,18 @@ def _compute_active_print_filament(
     active_tools_live = (
         [0] if single_t0_live else ([sid - 1 for sid in mapped_sids] if mapped_sids else ([live_sid - 1] if live_sid is not None else []))
     )
-    if is_printing and ga_live is not None and skipped_map and est_g > 0.0:
-        if active_tools_live:
-            tot_adj = sum(ga_live.tool_total_mm(t_adj) for t_adj in active_tools_live)
-            if tot_adj > 0:
-                adj_mm = sum(ga_live.counted_mm(t_adj, None, skipped_map) for t_adj in active_tools_live)
-                est_g = round(original_est_g * min(1.0, adj_mm / tot_adj), 1)
-                skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
-        else:
-            tools_all = ga_live.tools()
-            tot_all = sum(ga_live.tool_total_mm(t) for t in tools_all)
-            if tot_all > 0:
-                adj_all = sum(ga_live.counted_mm(t, None, skipped_map) for t in tools_all)
-                est_g = round(original_est_g * min(1.0, adj_all / tot_all), 1)
-                skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
+    tools_live = active_tools_live if active_tools_live else (ga_live.tools() if ga_live is not None else [])
+    if is_printing and ga_live is not None and skipped_map and est_g > 0.0 and tools_live:
+        tot_adj = sum(ga_live.tool_total_mm(t_adj) for t_adj in tools_live)
+        if tot_adj > 0:
+            adj_mm = sum(ga_live.counted_mm(t_adj, None, skipped_map) for t_adj in tools_live)
+            est_g = round(original_est_g * min(1.0, adj_mm / tot_adj), 1)
+            skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
+    elif is_printing and ga_live is None and skip_snapshots and est_g > 0.0:
+        snap_saved = sum(max(0.0, float(s.get("saved_grams") or 0.0)) for s in skip_snapshots if isinstance(s, dict))
+        if snap_saved > 0.0:
+            est_g = round(max(0.0, original_est_g - snap_saved), 1)
+            skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
 
     # NOTE: grams are written to the spool only when the print ends, so during a print the DB
     # value (`remaining_g`) is the "before print" state. We derive the live value ourselves.
@@ -2011,22 +2011,46 @@ def _compute_active_print_filament(
     after_g = round(max(0.0, rem_now - est_g), 1) if sp else 0.0
 
     pct_now_f = max(0.0, min(100.0, float(pr_state.get("progress_pct") or 0)))
+    mono_key = f"spool:{sp.get('id')}" if (sp and sp.get("id") is not None) else "default"
+    max_by_sp = getattr(sess, "max_used_by_spool", None) if sess is not None else None
+    prev_max_used = float((max_by_sp or {}).get(mono_key, 0.0))
+    if prev_max_used <= 0.0 and sess is not None and not max_by_sp:
+        # Backward-compat / restored session where only aggregate max_used_so_far_g was persisted
+        prev_max_used = float(getattr(sess, "max_used_so_far_g", 0.0) or 0.0)
+
     used_so_far_g = 0.0
     used_source = "none"
     cur_layer_live = int(pr_state.get("current_layer") or 0)
     if is_printing:
         if live_g > 0.0:
             used_so_far_g, used_source = live_g, "printer"  # exact telemetry (Moonraker/PrusaLink/OctoPrint)
-        elif ga_live is not None and active_tools_live and original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
-            # Exact from the G-code: this tray's millimetres in the finished layers + half of the current one.
-            tot_l = sum(ga_live.tool_total_mm(t_l) for t_l in active_tools_live)
+        elif ga_live is not None and tools_live and original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
+            # Exact from the G-code: finished layers (including skipped objects up to their skip_layer)
+            # plus half of the current active layer (excluding objects already skipped before this layer).
+            tot_l = sum(ga_live.tool_total_mm(t_l) for t_l in tools_live)
             if tot_l > 0:
-                done_mm = sum(ga_live.counted_mm(t_l, cur_layer_live - 1, skipped_map) for t_l in active_tools_live)
-                done_mm += 0.5 * sum(ga_live.mm_in_layers(t_l, cur_layer_live - 1, cur_layer_live) for t_l in active_tools_live)
+                done_mm = sum(ga_live.counted_mm(t_l, cur_layer_live - 1, skipped_map) for t_l in tools_live)
+                done_mm += 0.5 * sum(ga_live.counted_mm_in_layer(t_l, cur_layer_live, skipped_map) for t_l in tools_live)
                 used_so_far_g, used_source = original_est_g * min(1.0, done_mm / tot_l), "gcode"
-        if used_source == "none" and est_g > 0.0 and pct_now_f > 0.0:
-            used_so_far_g, used_source = est_g * pct_now_f / 100.0, "estimate"  # planned grams x progress
-        if est_g > 0.0:
+        if used_source == "none" and (est_g > 0.0 or prev_max_used > 0.0) and (pct_now_f > 0.0 or skip_snapshots or prev_max_used > 0.0):
+            used_so_far_g, used_source = compute_segmented_used_g(
+                est_g,
+                pct_now_f,
+                skip_snapshots=skip_snapshots,
+                prev_max_used_g=prev_max_used,
+            )
+        # Strict monotonicity for estimated/G-code/segmented tracking: used_so_far_g never drops mid-print,
+        # and "now" never jumps upward after a skip. Authoritative hardware telemetry ("printer") is kept exact.
+        if used_source != "printer":
+            if prev_max_used > 0.0:
+                used_so_far_g = max(used_so_far_g, prev_max_used)
+            if est_g > 0.0:
+                used_so_far_g = min(used_so_far_g, max(est_g, prev_max_used))
+            if sess is not None and used_so_far_g > prev_max_used:
+                if isinstance(max_by_sp, dict):
+                    max_by_sp[mono_key] = used_so_far_g
+                sess.max_used_so_far_g = max(float(getattr(sess, "max_used_so_far_g", 0.0) or 0.0), used_so_far_g)
+        elif est_g > 0.0:
             used_so_far_g = min(used_so_far_g, est_g)
     used_so_far_g = round(used_so_far_g, 1)
     to_use_g = round(max(0.0, est_g - used_so_far_g), 1) if (is_printing and est_g > 0.0) else 0.0
@@ -2079,11 +2103,13 @@ def _compute_active_print_filament(
         "spool_after_g": after_g,
         "used_so_far_g": used_so_far_g,
         "used_source": used_source,
+        "used_anchor_pct": round(pct_now_f, 1),
         "to_use_g": to_use_g,
         "shortfall_g": shortfall_g,
         "skipped_objects_count": skipped_cnt,
         "skipped_object_names": skipped_names,
         "skipped_saved_g": skipped_saved_g,
+        "skipped_snapshots": [dict(s) for s in skip_snapshots],
         "remaining_minutes": rem_min,
         "finish_epoch": finish_epoch,
         "next_color_change": _next_color_change(sess, pr_state, rem_min, is_printing),
