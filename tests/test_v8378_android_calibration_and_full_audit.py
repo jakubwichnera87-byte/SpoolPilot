@@ -517,3 +517,28 @@ def test_pc_frontend_audit_fixes_present():
     assert "dry_days_petg_abs: Number($(\"#inp-dry-days-petg\").value)" in app_js
     assert 'if (s.includes("śruby") || s.includes("Z"))' not in app_js
     assert 'const curCode = String(state.dashboard?.settings?.currency || "PLN").toUpperCase()' in app_js
+
+
+def test_bambu_studio_calibration_import_matches_pla_basic_and_hyphenated_petg_hf(tmp_path):
+    from backend.bambu_studio import match_bambu_studio_calibrations_to_spools
+
+    studio_dir = tmp_path / "BambuStudio"
+    studio_dir.mkdir(parents=True)
+    conf = {
+        "calis": [
+            {"name": "Bambu PLA Basic", "k_value": 0.021, "flow_ratio": 0.98},
+            {"name": "Bambu PETG HF", "k_value": 0.032, "flow_ratio": 0.94},
+        ]
+    }
+    (studio_dir / "BambuStudio.conf").write_text(json.dumps(conf), encoding="utf-8")
+
+    spools = [
+        {"id": 1, "brand": "Bambu Lab", "material": "PLA", "subtype": "", "archived": False},
+        {"id": 2, "brand": "Bambu Lab", "material": "PETG-HF", "subtype": "", "archived": False},
+    ]
+    res = match_bambu_studio_calibrations_to_spools(spools, appdata_override=studio_dir)
+    by_id = {u["spool_id"]: u for u in res["matched"]}
+    assert set(by_id.keys()) == {1, 2}
+    assert by_id[1]["flow_ratio"] == 0.98 and by_id[1]["pa_k"] == 0.021
+    assert by_id[2]["flow_ratio"] == 0.94 and by_id[2]["pa_k"] == 0.032
+

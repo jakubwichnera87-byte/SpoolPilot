@@ -1439,17 +1439,23 @@ def match_bambu_studio_calibrations_to_spools(
             # 3. Brand + Material match when unambiguous or matching Bambu/Generic preset
             if not target_spools and fname:
                 fn_clean = re.sub(r"\s*@.*$", "", fname).strip().upper()
+                fn_norm = re.sub(r"[-_\s]+", " ", fn_clean).strip()
                 cands = []
                 for sp in active:
                     b_up = str(sp.get("brand") or "").strip().upper()
-                    m_up = _normalize_studio_material(str(sp.get("material") or "PLA"))
+                    raw_mat = str(sp.get("material") or "PLA").strip().upper()
+                    m_up = _normalize_studio_material(raw_mat)
                     sub_up = str(sp.get("subtype") or "").strip().upper()
+                    if not sub_up:
+                        m_suf = re.match(r"^[A-Z0-9]+[-\s]+([A-Z0-9+]+)$", raw_mat)
+                        if m_suf:
+                            sub_up = m_suf.group(1).strip().upper()
                     is_bambu = "BAMBU" in b_up
-                    if fn_clean == f"BAMBU {m_up} {sub_up}".strip() and is_bambu:
+                    if sub_up and fn_norm == f"BAMBU {m_up} {sub_up}" and is_bambu:
                         cands.append(int(sp["id"]))
-                    elif fn_clean == f"BAMBU {m_up}" and is_bambu and (not sub_up or sub_up == "BASIC"):
+                    elif is_bambu and (not sub_up or sub_up == "BASIC") and fn_norm in (f"BAMBU {m_up}", f"BAMBU {m_up} BASIC"):
                         cands.append(int(sp["id"]))
-                    elif fn_clean == f"GENERIC {m_up}" and not is_bambu:
+                    elif not is_bambu and fn_norm in (f"GENERIC {m_up}", f"GENERIC {m_up} {sub_up}".strip()):
                         cands.append(int(sp["id"]))
                 if len(cands) == 1:
                     target_spools = cands

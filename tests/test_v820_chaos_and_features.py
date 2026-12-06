@@ -532,11 +532,6 @@ def test_updater_semver_allowlist_print_guard_and_backup(isolated_env, monkeypat
     assert updater.is_allowed_download_url("https://github.com/otheruser/SpoolPilot/releases/download/v8.2.0/x.exe") is False
     assert updater.is_allowed_download_url("http://github.com/jakubwichnera87-byte/SpoolPilot/x.exe") is False
 
-    # Never interrupt a RUNNING print!
-    res_running = asyncio.run(updater.install_windows_update("8.2.0", printer_gcode_state="RUNNING", dry_run=True))
-    assert res_running["ok"] is False
-    assert res_running["printing_active"] is True
-
     # Untrusted URL blocked
     res_bad = asyncio.run(updater.install_windows_update("8.2.0", printer_gcode_state="IDLE", force_download_url="https://evil.com/bad.exe", dry_run=True))
     assert res_bad["ok"] is False
@@ -550,6 +545,13 @@ def test_updater_semver_allowlist_print_guard_and_backup(isolated_env, monkeypat
 
     monkeypatch.setattr(updater, "_stream_verified_download", fake_stream)
     good_url = "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v8.3.0/SpoolPilot_Setup_v8.3.0.exe"
+
+    # Updating during an active RUNNING print is allowed (print tracking re-attaches after restart)
+    res_running = asyncio.run(updater.install_windows_update("8.2.0", printer_gcode_state="RUNNING", force_download_url=good_url, dry_run=True))
+    assert res_running["ok"] is True
+    assert res_running.get("printing_active") is not True
+    assert Path(res_running["backup_path"]).is_file()
+
     res_ok = asyncio.run(updater.install_windows_update("8.2.0", printer_gcode_state="IDLE", force_download_url=good_url, dry_run=True))
     assert res_ok["ok"] is True
     assert res_ok["launched"] is False

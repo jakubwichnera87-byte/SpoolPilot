@@ -124,7 +124,7 @@ def test_updater_rejects_cdn_as_starting_url_but_follows_it_as_redirect(env, tmp
     asyncio.run(run())
 
 
-def test_updater_release_assets_carry_digest_and_pause_blocks_install(env):
+def test_updater_release_assets_carry_digest_and_pause_allows_install(env, monkeypatch):
     from backend import updater
 
     raw = {
@@ -138,8 +138,14 @@ def test_updater_release_assets_carry_digest_and_pause_blocks_install(env):
     assert out["assets"]["windows_exe"]["url"] == REPO_EXE
     assert out["assets"]["windows_exe"]["sha256"] == "a" * 64
 
+    async def fake_stream(url, dest_path, cur_ver, http_client=None, expected_sha256=None):
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(b"MZ_FAKE_INNO_INSTALLER")
+        return dest_path
+
+    monkeypatch.setattr(updater, "_stream_verified_download", fake_stream)
     res = asyncio.run(updater.install_windows_update("8.3.4", printer_gcode_state="PAUSE", force_download_url=REPO_EXE, dry_run=True))
-    assert res["ok"] is False and res.get("printing_active") is True
+    assert res["ok"] is True and res.get("printing_active") is not True
 
 
 # ---------------------------------------------------------------------------------------------------------------

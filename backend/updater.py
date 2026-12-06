@@ -6,7 +6,7 @@ Security & Print-Safety Guardrails:
   (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`) are accepted ONLY as
   redirect targets of such a URL, never as a caller-supplied starting URL (they serve every repo's assets).
 - Verifies the asset's SHA-256 against the `digest` GitHub publishes for it, when available.
-- Never interrupts an active RUNNING/PREPARE/PAUSE print.
+- Allows updating even while a print is active (SpoolPilot re-attaches cleanly to the ongoing print after restart).
 - Creates a verified `.zip` safety backup of `bambuspool.db` BEFORE downloading/launching any installer.
 - Strict semantic version comparison (`8.10.0 > 8.2.0 > 8.1.1`).
 """
@@ -788,9 +788,10 @@ async def _install_windows_update_locked(
     norm_ch = normalize_channel(channel)
     p_state = str(printer_gcode_state or "IDLE").upper()
     if p_state in ACTIVE_PRINT_STATES:
-        msg = "Active print in progress! Wait until the print finishes before installing an update."
-        _set_status(status="error", error=msg, message=msg)
-        return {"ok": False, "printing_active": True, "error": msg}
+        logger.info(
+            "Proceeding with Windows update while printer state is %s (active print session will re-attach after restart).",
+            p_state,
+        )
 
     # Transition out of "idle" immediately so the frontend progress poller does not abort during GitHub API check
     _set_status(
