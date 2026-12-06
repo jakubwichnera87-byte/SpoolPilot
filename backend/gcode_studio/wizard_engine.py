@@ -613,8 +613,8 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         changes.extend(c_notes)
 
     if cfg.end_lamp_blink:
-        end_g, _ = _apply_end_lamp_blink(end_g, 5)
-        changes.append("Sygnał wizualny: 5× mrugnięcie lampką")
+        end_g, _ = _apply_end_lamp_blink(end_g, 3)
+        changes.append("Sygnał wizualny: 3× mrugnięcie LED (MQTT A1/A1 mini/P1S + M960 X1C)")
 
     if cfg.end_showcase_pose:
         end_g, _ = _apply_end_showcase_pose(end_g, base_printer=cfg.base_printer)

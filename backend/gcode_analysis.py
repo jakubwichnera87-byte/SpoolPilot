@@ -85,6 +85,7 @@ class GcodeAnalysis:
     settings: dict[str, str] = field(default_factory=dict)
     filament_ids: list[str] = field(default_factory=list)
     objects: dict[int, str] = field(default_factory=dict)
+    wants_led_blink: bool = False
 
     # --- queries ------------------------------------------------------------------------------------------------
     def tool_total_mm(self, tool: int) -> float:
@@ -468,6 +469,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             in_tower = True
                         elif line.startswith("; WIPE_TOWER_END"):
                             in_tower = False
+                        elif "Visual LED blink completion alert" in line:
+                            out.wants_led_blink = True
                         elif line.startswith("; FEATURE:"):
                             in_tower = "prime tower" in line.lower() or "wipe tower" in line.lower()
                         elif "start printing object" in line:

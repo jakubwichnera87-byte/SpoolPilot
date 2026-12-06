@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.67] - 2026-12-06
+
+### Naprawiono
+- **Prawdziwe 3× mrugnięcie LED-em po zakończeniu wydruku przez LAN MQTT (`backend/printer_hub.py`, `backend/gcode_analysis.py`, `backend/gcode_studio/engine.py`, `backend/main.py`, `frontend/*`):**
+  - Dodano `PrinterHub.blink_chamber_light()`, które fizycznie mruga 3× diodą kamery/komory Bambu przez LAN MQTT (`ledctrl`) po zakończeniu wydruku (naprawiając A1 / A1 mini / P1S, gdzie firmware ignoruje G-code `M960 S5`) — uruchamiane automatycznie po wykryciu presetu mrugania z G-code Studio (`wants_led_blink`) lub nowego przełącznika `blink_led_on_finish` w **Ustawienia → Warsztat**; zaktualizowano `_apply_end_lamp_blink()` do 3× z natywną pauzą Bambu `M400 P450`.
+- **Naprawiony Anti-Ooze Clean Tip (`backend/gcode_studio/engine.py`, `android/assets/www/gcode_studio_offline.js`):**
+  - Zastąpiono krótką retrakcję `-4.5 mm` przed `M620 S255` kontrolowanym opróżnieniem strefy topnienia `-12.0 mm @ F600` (oraz gorącym `-8.0 mm @ F600` przy wyłączonym cofaniu AMS), zastąpiono sztywne `G4 S20` realnym schłodzeniem dyszy do `140 °C` (`M106 P1 S255` + `M109 S140` + `M104 S0`) przed 3× strzałem wycieraczki oraz rozszerzono regex Stage 1 (`G1 E-0.[4-9] F\d+`) dla profili Bambu Studio 2024–2026.
+
 ## [8.3.66] - 2026-12-06
 
 ### Dodano i Naprawiono

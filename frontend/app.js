@@ -2593,6 +2593,7 @@ function renderDashboard(data) {
     if ($("#sel-currency")) $("#sel-currency").value = (s.currency || "PLN").toUpperCase();
     if ($("#sel-csv-delimiter")) $("#sel-csv-delimiter").value = s.csv_delimiter || ";";
     if ($("#chk-auto-clear-plate")) $("#chk-auto-clear-plate").checked = Boolean(s.auto_clear_finished_after_cooldown);
+    if ($("#chk-blink-led-finish")) $("#chk-blink-led-finish").checked = Boolean(s.blink_led_on_finish);
     $("#chk-finish-photo").checked = s.auto_finish_photo;
     if ($("#chk-watch-downloads")) $("#chk-watch-downloads").checked = Boolean(s.watch_windows_downloads);
     if ($("#chk-auto-open-studio")) $("#chk-auto-open-studio").checked = Boolean(s.auto_open_caught_in_studio);
@@ -14304,6 +14305,7 @@ window.reopenPrintInStudio = async (printId) => {
           currency: $("#sel-currency")?.value || "PLN",
           csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
+          blink_led_on_finish: Boolean($("#chk-blink-led-finish")?.checked),
           auto_finish_photo: $("#chk-finish-photo").checked,
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
@@ -14461,7 +14463,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.66";
+    const curVer = info?.current_version || "8.3.67";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
