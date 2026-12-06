@@ -117,7 +117,7 @@ def test_filament_writer_enables_02mm_nozzle_only_for_19_clean_filaments(tmp_pat
 
 
 def test_all_120_process_profiles_respect_flow_accel_overlap_and_official_evst() -> None:
-    assert len(PROCESS_PRESET_SPECS) == 121
+    assert len(PROCESS_PRESET_SPECS) == 124
 
     caps = {"0.2": 7.5, "0.4": 26.0, "0.6": 30.0, "0.8": 32.0}
     defw = {"0.2": 0.22, "0.4": 0.44, "0.6": 0.65, "0.8": 0.85}

@@ -109,11 +109,11 @@ def test_gcode_studio_catalog_combos_apply_melodies_wizard_profiles_and_tools(tm
         cat = r_cat.json()
         assert cat["ok"] is True
         assert len(cat["presets"]) == 97
-        assert len(cat["process_profiles"]) == 121
+        assert len(cat["process_profiles"]) == 124
         assert len(cat["filament_profiles"]) == 27
         assert len(cat["melodies"]) == 12
         for n in ("0.2", "0.4", "0.6", "0.8"):
-            expected_n = 31 if n == "0.4" else 30
+            expected_n = 31 if n == "0.4" else (33 if n == "0.6" else 30)
             assert sum(1 for p in cat["process_profiles"] if p["nozzle"] == n) == expected_n
 
         # 2. Custom Combos CRUD (stored in isolated SPOOLPILOT_DATA_DIR)
@@ -251,7 +251,7 @@ def test_android_offline_bundle_parity():
     raw_json = bundle_js[len("window.GCODE_STUDIO_OFFLINE = ") :].strip().rstrip(";")
     data = json.loads(raw_json)
     assert len(data["presets"]) == 97
-    assert len(data["process_profiles"]) == 121
+    assert len(data["process_profiles"]) == 124
     assert len(data["filament_profiles"]) == 27
     assert len(data["melodies"]) == 12
     assert (REPO_ROOT / "android" / "assets" / "www" / "gcode_studio_mobile.js").is_file()

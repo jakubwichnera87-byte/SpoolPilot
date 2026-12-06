@@ -522,7 +522,10 @@
         </div>
         <div class="muted" id="pr-cool-sub" style="margin-top:3px"></div>
         <div class="bar cool"><div id="pr-cool-bar" style="width:30%"></div></div>
-        <button class="btn btn-lg" style="width:100%;margin-top:4px" onclick="clearFinishedPlateMobile()" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
+        <div class="grid2" style="margin-top:4px">
+          <button type="button" class="btn btn-p" id="btn-mob-cool-now-box" onclick="mobCoolBedNow()">❄️ Cool Bed Now</button>
+          <button class="btn" onclick="clearFinishedPlateMobile()" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
+        </div>
       </div>
 
       <!-- PRINT COMPLETED & BED COLD READY BOX -->
@@ -552,11 +555,12 @@
         </div>
       </div>
 
-      <!-- 1-TAP BAMBU HANDY REMOTE & CAMERA LAUNCHER + COOLDOWN ALERT -->
+      <!-- 1-TAP BAMBU HANDY REMOTE & CAMERA LAUNCHER + COOL BED NOW + COOLDOWN ALERT -->
       <div style="margin-top:10px;display:grid;gap:6px">
         <button type="button" id="btn-bambu-handy-hero" class="handy-hero-btn" onclick="openBambuHandyMobile()">
           <span id="lbl-bambu-handy-btn">↗ Control / Camera in Bambu Handy</span>
         </button>
+        <button type="button" class="btn btn-sm btn-p" onclick="mobCoolBedNow()" id="btn-mob-cool-now">❄️ Cool Bed Now (≤35°C)</button>
         <div class="grid2">
           <button type="button" class="btn btn-sm" onclick="armBedCooldown()" id="btn-bed-watch">Bed Alert ≤35°C</button>
           <button type="button" class="btn btn-sm btn-c" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">Lock-Screen Bar</button>
@@ -2129,7 +2133,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.75",
+      getAppVersion: () => "8.3.76",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -13827,6 +13831,28 @@
         bwBtn.className = bedWatchArmed ? "btn btn-sm btn-p" : "btn btn-sm";
       }
 
+      const mobCoolingActive = Boolean(live.active_bed_cooling || window._mobDirectBedCooling);
+      if (window._mobDirectBedCooling && isOnline && Number(live.bed) > 0 && Number(live.bed) <= coolLim) {
+        window._mobDirectBedCooling = false;
+        sendBambuMqttDirect({ print: { sequence_id: String(Date.now() % 900000), command: "gcode_line", param: "M106 P1 S0\n" } });
+      }
+      const coolBtn = document.getElementById("btn-mob-cool-now");
+      const coolBoxBtn = document.getElementById("btn-mob-cool-now-box");
+      const coolLbl = mobCoolingActive
+        ? (pl ? "⏹️ Zatrzymaj chłodzenie" : "⏹️ Stop Cooling")
+        : (pl ? `❄️ Schłodź stół teraz (≤${Math.round(coolLim)}°C)` : `❄️ Cool Bed Now (≤${Math.round(coolLim)}°C)`);
+      if (coolBtn) {
+        coolBtn.textContent = coolLbl;
+        coolBtn.disabled = isPrinting && !mobCoolingActive;
+        coolBtn.className = mobCoolingActive ? "btn btn-sm btn-w" : "btn btn-sm btn-p";
+      }
+      if (coolBoxBtn) {
+        coolBoxBtn.textContent = mobCoolingActive
+          ? (pl ? "⏹️ Stop nawiewu" : "⏹️ Stop Fan")
+          : (pl ? "❄️ Schłodź teraz" : "❄️ Cool Bed Now");
+        coolBoxBtn.className = mobCoolingActive ? "btn btn-w" : "btn btn-p";
+      }
+
       const cov = document.getElementById("pr-cover");
       if (live.cover && isPrinting) { cov.src = live.cover; cov.classList.remove("hidden"); }
       else if (!isPrinting) { cov.classList.add("hidden"); }
@@ -17099,6 +17125,74 @@
 
     function armBedCooldown() { bedWatchArmed = !bedWatchArmed; vibrateIfEnabled(); renderLive(); }
 
+    async function mobCoolBedNow() {
+      const pl = isMobPl();
+      const live = getActiveLiveState ? getActiveLiveState() : (store.live || {});
+      const gstate = String(live.state || live.gcode_state || "").toUpperCase();
+      const isCooling = Boolean(live.active_bed_cooling || window._mobDirectBedCooling);
+      if (!isCooling && ["RUNNING", "PREPARE", "PAUSE", "SLICING"].includes(gstate)) {
+        showMobToast(pl ? "⚠️ Nie można chłodzić stołu w trakcie druku." : "⚠️ Cannot cool bed while printing.", "err");
+        return;
+      }
+      const targetC = Math.round(Number(store.settings?.bed_cooled_temp_c || 35));
+      const wantArm = !isCooling;
+
+      // 1. Try PC SpoolPilot backend first (gives full closed-loop auto-stop + sweep support)
+      try {
+        const r = await callPcIfReachable("POST", "/api/printer/cool-bed-now", { arm: wantArm, target_c: targetC }, { force: true });
+        if (r && r.ok) {
+          let data = r.data || {};
+          if (typeof r.body === "string") {
+            try { data = JSON.parse(r.body); } catch (_) {}
+          }
+          if (data.stopped) {
+            window._mobDirectBedCooling = false;
+            bedWatchArmed = false;
+            if (store.live) store.live.active_bed_cooling = false;
+            showMobToast(pl ? "⏹️ Zatrzymano chłodzenie stołu." : "⏹️ Bed cooling stopped.", "ok");
+          } else if (data.already_cool) {
+            showMobToast(pl ? `✅ Stół jest już chłodny (≤${targetC}°C)!` : `✅ Bed is already cool (≤${targetC}°C)!`, "ok");
+          } else if (data.ok !== false) {
+            bedWatchArmed = true;
+            if (store.live) store.live.active_bed_cooling = true;
+            showMobToast(pl ? `❄️💨 Chłodzenie stołu WŁĄCZONE (do ≤${targetC}°C)!` : `❄️💨 Active bed cooling ON (until ≤${targetC}°C)!`, "ok");
+          } else {
+            showMobToast(data.error || (pl ? "⚠️ Nie udało się uruchomić chłodzenia." : "⚠️ Could not start bed cooling."), "err");
+          }
+          vibrateIfEnabled();
+          renderLive();
+          return;
+        }
+      } catch (e) {
+        console.warn("mobCoolBedNow PC call failed, falling back to direct MQTT", e);
+      }
+
+      // 2. Direct Android LAN MQTT fallback (Bambu Lab)
+      const gcode = wantArm ? "M140 S0\nM104 S0\nM106 P1 S255\n" : "M106 P1 S0\n";
+      const okMqtt = sendBambuMqttDirect({
+        print: { sequence_id: String(Date.now() % 900000), command: "gcode_line", param: gcode }
+      });
+      if (okMqtt) {
+        window._mobDirectBedCooling = wantArm;
+        if (wantArm) bedWatchArmed = true;
+        vibrateIfEnabled();
+        showMobToast(
+          wantArm
+            ? (pl ? `❄️💨 Wysłano nawiew 100% + grzałki OFF przez MQTT (do ≤${targetC}°C)!` : `❄️💨 Sent 100% fan + heaters OFF via MQTT (until ≤${targetC}°C)!`)
+            : (pl ? "⏹️ Wyłączono nawiew chłodzenia (MQTT)." : "⏹️ Cooling fan stopped (MQTT)."),
+          "ok"
+        );
+        renderLive();
+        return;
+      }
+      showMobToast(
+        pl
+          ? "⚠️ Brak połączenia z PC ani lokalnym MQTT drukarki Bambu."
+          : "⚠️ Printer not reachable via PC or direct Bambu LAN MQTT.",
+        "err"
+      );
+    }
+
     // Accurate Multi-AMS coordinate parser (mirrors backend/bambu_cloud.py map_cloud_ams_detail)
     function parseCloudAmsCoords(d) {
       const toInt = (v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v))) ? Math.trunc(Number(v)) : null;
@@ -18411,7 +18505,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.75";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.76";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
