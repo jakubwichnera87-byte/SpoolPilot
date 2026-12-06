@@ -1461,21 +1461,57 @@ function renderPrinterLive(pr) {
         const estTotal = Number(fil.estimated_total_g || 0);
         const beforeRaw = Number(fil.spool_before_g ?? fil.remaining_now_g ?? 0);
         const before = g0(beforeRaw);
-        let liveRaw = Number(fil.spool_live_g ?? fil.remaining_now_g ?? beforeRaw);
-        let toUse = Number(fil.to_use_g || 0);
+        const pctVal = Math.max(0, Math.min(100, Number(pr.progress_pct || 0)));
+        const usedSrc = String(fil.used_source || "");
+        const jobMonoKey = `${pr.subtask_name || pr.gcode_file || ""}|${fil.spool_id ?? fil.slot_label ?? ""}`;
+        if (!state._liveUsedMono || state._liveUsedMono.key !== jobMonoKey || (pctVal === 0 && Number(pr.current_layer || 0) <= 0)) {
+          state._liveUsedMono = { key: jobMonoKey, maxUsed: 0 };
+        }
+        let usedSoFar = Number(fil.used_so_far_g || 0);
         // Recompute live used/remaining grams on WebSocket "state" ticks where pr.active_print_filament is omitted
         if (!pr.active_print_filament && estTotal > 0) {
-          const pctFrac = Math.max(0, Math.min(1, Number(pr.progress_pct || 0) / 100));
           const prUsed = Number(pr.filament_used_g || 0);
-          const usedSoFar = prUsed > 0.05 ? Math.min(estTotal, prUsed) : estTotal * pctFrac;
-          liveRaw = Math.max(0, beforeRaw - usedSoFar);
-          toUse = Math.max(0, estTotal - usedSoFar);
+          const hasSkipSnaps = Array.isArray(fil.skipped_snapshots) && fil.skipped_snapshots.length > 0;
+          const anchorPct = Number(fil.used_anchor_pct);
+          if (prUsed > 0.05 || usedSrc === "printer") {
+            usedSoFar = prUsed > 0.05 ? Math.min(Math.max(estTotal, state._liveUsedMono.maxUsed), prUsed) : usedSoFar;
+          } else if (usedSrc === "gcode" || usedSrc === "segmented" || hasSkipSnaps) {
+            const lastSnap = hasSkipSnaps ? fil.skipped_snapshots[fil.skipped_snapshots.length - 1] : null;
+            const aPct = Number.isFinite(anchorPct) && anchorPct >= 0
+              ? anchorPct
+              : (lastSnap ? Math.max(0, Math.min(100, Number(lastSnap.skip_progress || 0))) : 0);
+            const aUsed = Math.max(
+              usedSoFar,
+              lastSnap ? Number(lastSnap.used_at_skip || 0) : 0,
+              state._liveUsedMono.maxUsed
+            );
+            const remAfter = Math.max(0, estTotal - aUsed);
+            if (aPct >= 100) {
+              usedSoFar = aUsed + (pctVal >= 100 ? remAfter : 0);
+            } else if (pctVal <= aPct) {
+              usedSoFar = aUsed;
+            } else {
+              const deltaFrac = Math.max(0, Math.min(1, (pctVal - aPct) / (100 - aPct)));
+              usedSoFar = aUsed + remAfter * deltaFrac;
+            }
+          } else {
+            usedSoFar = estTotal * (pctVal / 100);
+          }
         }
+        usedSoFar = Math.max(usedSoFar, state._liveUsedMono.maxUsed);
+        usedSoFar = Math.min(usedSoFar, Math.max(estTotal, state._liveUsedMono.maxUsed));
+        state._liveUsedMono.maxUsed = usedSoFar;
+        const liveRaw = Math.max(0, beforeRaw - usedSoFar);
+        const toUse = Math.max(0, estTotal - usedSoFar);
         const live = g0(liveRaw);
         const after = g0(fil.spool_after_g ?? fil.after_print_g);
-        const srcTxt = (Number(pr.filament_used_g || 0) > 0.05 || fil.used_source === "printer")
+        const srcTxt = (Number(pr.filament_used_g || 0) > 0.05 || usedSrc === "printer")
           ? (pl ? "z drukarki" : "from printer")
-          : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
+          : usedSrc === "gcode"
+            ? (pl ? "z G-code (warstwy)" : "from G-code (layers)")
+            : usedSrc === "segmented"
+              ? (pl ? "segmentowo (po pominięciu)" : "segmented (skip-adjusted)")
+              : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
         const tip = pl
           ? `Gramy są odejmowane od szpuli w bazie dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTxt}).`
           : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTxt}).`;
@@ -1483,22 +1519,35 @@ function renderPrinterLive(pr) {
         spoolChip.innerHTML = pl
           ? `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: przed <strong>${before} g</strong> → teraz <strong>~${live} g</strong> → po wydruku <strong>${ap}${after} g</strong> • do końca jeszcze <strong>${ap}${toUse.toFixed(0)} g</strong> (łącznie ${ap}${estTotal.toFixed(1)} g)</span>`
           : `${dotHtml} <span><strong>${esc(fil.slot_label)}</strong> • ${esc(fil.spool_label)}: before <strong>${before} g</strong> → now <strong>~${live} g</strong> → after print <strong>${ap}${after} g</strong> • <strong>${ap}${toUse.toFixed(0)} g</strong> still to use (${ap}${estTotal.toFixed(1)} g total)</span>`;
-        const shortG = Math.round(Number(fil.shortfall_g || 0));
-        if (shortG > 0) {
+        const driftMargin = Math.max(5, Number(fil.drift_margin_g || 5));
+        const afterRaw = beforeRaw - estTotal;
+        const riskLvl = String(
+          fil.runout_risk || (afterRaw < 0 ? "shortage" : (afterRaw < driftMargin ? "risk" : "safe"))
+        );
+        const shortG = Math.round(Math.max(0, Number(fil.shortfall_g || (afterRaw < 0 ? -afterRaw : 0))));
+        if (riskLvl === "shortage") {
           spoolChip.innerHTML += pl
-            ? ` <span class="dry-pill wet" style="margin-left:6px">⚠️ Może zabraknąć ~${shortG} g — przygotuj nową szpulę</span>`
-            : ` <span class="dry-pill wet" style="margin-left:6px">⚠️ May run ~${shortG} g short — have a new spool ready</span>`;
-          // One toast per job + spool, not on every live update.
-          const warnKey = `${pr.subtask_name || pr.gcode_file || ""}|${fil.spool_id}`;
+            ? ` <span class="dry-pill wet" style="margin-left:6px">🔴 Zabraknie ~${shortG || 1} g (±${Math.round(driftMargin)} g) — przygotuj nową szpulę</span>`
+            : ` <span class="dry-pill wet" style="margin-left:6px">🔴 Short ~${shortG || 1} g (±${Math.round(driftMargin)} g) — prepare spare spool</span>`;
+          const warnKey = `short|${pr.subtask_name || pr.gcode_file || ""}|${fil.spool_id}`;
           if (state._shortfallWarnKey !== warnKey) {
             state._shortfallWarnKey = warnKey;
             toast(
               pl
-                ? `⚠️ ${fil.spool_label}: na szpuli jest ~${before} g, a ten wydruk potrzebuje ~${Math.round(Number(fil.estimated_total_g))} g. Przygotuj nową szpulę.`
-                : `⚠️ ${fil.spool_label}: the spool has ~${before} g but this print needs ~${Math.round(Number(fil.estimated_total_g))} g. Have a new spool ready.`,
+                ? `🔴 ${fil.spool_label}: na szpuli jest ~${before} g, a wydruk potrzebuje ~${Math.round(estTotal)} g. Przygotuj nową szpulę.`
+                : `🔴 ${fil.spool_label}: spool has ~${before} g, print needs ~${Math.round(estTotal)} g. Have a spare spool ready.`,
               "warning"
             );
           }
+        } else if (riskLvl === "risk") {
+          const sinceW = Math.round(Number(fil.grams_used_since_last_weigh || 0));
+          spoolChip.innerHTML += pl
+            ? ` <span class="dry-pill soon" style="margin-left:6px">🟡 Na styk (±${Math.round(driftMargin)} g marginesu${sinceW > 0 ? `, bez ważenia od ${sinceW} g` : ""}) — zważ szpulę</span>`
+            : ` <span class="dry-pill soon" style="margin-left:6px">🟡 Tight (±${Math.round(driftMargin)} g margin${sinceW > 0 ? `, ${sinceW} g since weigh` : ""}) — weigh spool</span>`;
+        } else {
+          spoolChip.innerHTML += pl
+            ? ` <span class="dry-pill dry" style="margin-left:6px">🟢 Bezpiecznie (±${Math.round(driftMargin)} g)</span>`
+            : ` <span class="dry-pill dry" style="margin-left:6px">🟢 Safe (±${Math.round(driftMargin)} g)</span>`;
         }
       } else {
         spoolChip.innerHTML = pl
@@ -2529,6 +2578,18 @@ function renderDashboard(data) {
     $("#inp-depr-rate").value = s.machine_depreciation_pln_h;
     $("#inp-labor-rate").value = s.labor_rate_pln_h;
     if ($("#inp-low-spool-threshold")) $("#inp-low-spool-threshold").value = s.low_spool_threshold_g ?? 120;
+    if ($("#inp-per-print-overhead")) $("#inp-per-print-overhead").value = s.per_print_overhead_g ?? 1.5;
+    if ($("#inp-waste-mult-pct")) $("#inp-waste-mult-pct").value = s.waste_multiplier_pct ?? 2.0;
+    if ($("#chk-auto-cal-waste")) $("#chk-auto-cal-waste").checked = s.auto_calibrate_waste_factor !== false;
+    if ($("#lbl-waste-cal-status")) {
+      const calN = Number(s.waste_calibration_samples || 0);
+      const lastD = Number(s.waste_last_drift_g || 0);
+      $("#lbl-waste-cal-status").textContent = calN > 0
+        ? (isPlLang()
+          ? `${calN} kalibracji (ostatni dryft: ${lastD >= 0 ? "+" : ""}${lastD.toFixed(1)} g)`
+          : `${calN} weigh calibration${calN === 1 ? "" : "s"} (last drift: ${lastD >= 0 ? "+" : ""}${lastD.toFixed(1)} g)`)
+        : (isPlLang() ? "Czeka na ważenie (≥150 g)" : "Waiting for weigh-in (≥150 g)");
+    }
     if ($("#sel-currency")) $("#sel-currency").value = (s.currency || "PLN").toUpperCase();
     if ($("#sel-csv-delimiter")) $("#sel-csv-delimiter").value = s.csv_delimiter || ";";
     if ($("#chk-auto-clear-plate")) $("#chk-auto-clear-plate").checked = Boolean(s.auto_clear_finished_after_cooldown);
@@ -13786,11 +13847,20 @@ window.reopenPrintInStudio = async (printId) => {
     const submitBtn = e.currentTarget?.querySelector("button[type='submit']");
     if (submitBtn) submitBtn.disabled = true;
     try {
-      await api(`/api/spools/${$("#weigh-spool-id").value}/weigh`, {
+      const wRes = await api(`/api/spools/${$("#weigh-spool-id").value}/weigh`, {
         method: "POST",
         body: JSON.stringify({ gross_weight_g: Number($("#weigh-gross").value), core_weight_g: Number($("#weigh-core").value) }),
       });
       closeModal("modal-weigh");
+      if (wRes?.waste_calibration?.updated) {
+        const wc = wRes.waste_calibration;
+        toast(
+          isPlLang()
+            ? `🎯 Skalibrowano współczynnik strat: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}% (dryft ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g / ${Math.round(wc.sample_grams)} g)`
+            : `🎯 Self-calibrated waste factor: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}% (drift ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g / ${Math.round(wc.sample_grams)} g)`,
+          "success"
+        );
+      }
       loadDashboard();
     } catch (err) {
       toast(err.message || "Weigh update error", "error");
@@ -14228,6 +14298,9 @@ window.reopenPrintInStudio = async (printId) => {
           machine_depreciation_pln_h: Number($("#inp-depr-rate").value),
           labor_rate_pln_h: Number($("#inp-labor-rate").value),
           low_spool_threshold_g: Math.max(10, Number($("#inp-low-spool-threshold")?.value || 120)),
+          per_print_overhead_g: Math.max(0, Math.min(25, Number($("#inp-per-print-overhead")?.value ?? 1.5))),
+          waste_multiplier_pct: Math.max(0, Math.min(15, Number($("#inp-waste-mult-pct")?.value ?? 2.0))),
+          auto_calibrate_waste_factor: Boolean($("#chk-auto-cal-waste")?.checked ?? true),
           currency: $("#sel-currency")?.value || "PLN",
           csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
@@ -14388,7 +14461,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.65";
+    const curVer = info?.current_version || "8.3.66";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -14804,11 +14877,17 @@ window.reopenPrintInStudio = async (printId) => {
       ? `<div class="preflight-moisture-bar" style="border-color:rgba(56,189,248,0.45);color:#bae6fd"><strong>🎯 ${pl ? "Kalibracja Flow Ratio" : "Flow Ratio Calibration Advisory"}:</strong> ${fWarns.map((w) => `Slot #${w.slot_id} ${esc(w.label)}: ${pl ? "szpula ma" : "spool"} <strong>${fmtFlowRatio(w.spool_flow_ratio)}</strong>, ${pl ? "a plik .3mf pocięto z" : "sliced .3mf has"} <strong>${fmtFlowRatio(w.sliced_flow_ratio)}</strong>`).join(" · ")}</div>`
       : "";
 
+    const rWarns = Array.isArray(data.risk_warnings) ? data.risk_warnings : [];
+    const riskWarnHtml = rWarns.length > 0
+      ? `<div class="preflight-moisture-bar" style="border-color:rgba(250,204,21,0.5);color:#fef08a"><strong>${rWarns.some((w) => w.level === "shortage") ? "🔴" : "🟡"} ${pl ? "Ryzyko braku filamentu (margines błędu wagi)" : "Runout Risk Advisory (Weigh Drift Margin)"}:</strong> ${rWarns.map((w) => `Slot #${w.slot_id} ${esc(w.label)}: ${w.level === "shortage" ? (pl ? `brak ~${w.shortfall_g} g` : `short ~${w.shortfall_g} g`) : (pl ? `zostanie tylko ~${w.after_print_g} g (margines ±${w.drift_margin_g} g — zważ szpulę)` : `only ~${w.after_print_g} g left (±${w.drift_margin_g} g margin — weigh spool)`)}`).join(" · ")}</div>`
+      : "";
+
     box.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 0">
         <div><strong>🧊 ${esc(data.title || data.filename)}</strong> • ${data.total_required_grams} g • ${fmtDuration(data.estimated_time_sec || 0)}${purgeHtml}</div>
         ${badge}
       </div>
+      ${riskWarnHtml}
       ${moistureWarnHtml}
       ${flowWarnHtml}
       ${rowsHtml}`;

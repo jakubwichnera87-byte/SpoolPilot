@@ -70,7 +70,13 @@ from .drivers import (
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
 from .smart_plug import smart_plug_manager
-from .gcode_analysis import analyze_gcode_in_3mf, settings_summary, slot_grams_from_analysis
+from .gcode_analysis import (
+    analyze_gcode_in_3mf,
+    apply_filament_loss_factor,
+    compute_segmented_used_g,
+    settings_summary,
+    slot_grams_from_analysis,
+)
 from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
 logger = logging.getLogger(__name__)
@@ -383,6 +389,11 @@ class ActivePrintSession:
     assign_log: list[tuple[int, tuple[int, int], int]] = field(default_factory=list)
     # Objects skipped on the printer: object id -> layer at which it was skipped.
     skipped_objects: dict[int, int] = field(default_factory=dict)
+    # Rich chronological skip snapshots: [{"object_id", "skip_layer", "skip_progress", "used_at_skip", "saved_grams"}]
+    skipped_snapshots: list[dict[str, Any]] = field(default_factory=list)
+    # Monotonic high-water marks for live filament consumption during this print session.
+    max_used_so_far_g: float = 0.0
+    max_used_by_spool: dict[str, float] = field(default_factory=dict)
     mapping_warned: bool = False
     mapping_from_command: bool = False
     # Pace calibration: real printing seconds vs slicer minutes consumed (M73 R) -> how this print really runs
@@ -538,15 +549,109 @@ class PrinterHub:
             "skipped_objects_count": 0,
             "skipped_objects": {},
             "skipped_object_names": [],
+            "skipped_snapshots": [],
         }
 
     def _sync_skipped_state(self, sess: ActivePrintSession | None) -> None:
         sk = dict(sess.skipped_objects) if (sess is not None and not sess.finalized) else {}
+        snaps = [dict(s) for s in (getattr(sess, "skipped_snapshots", None) or [])] if (sess is not None and not sess.finalized) else []
         obj_map = getattr(getattr(sess, "gcode", None), "objects", None) or {}
         names = [str(obj_map.get(int(oid)) or f"#{oid}") for oid in sorted(sk.keys())]
         self.state["skipped_objects_count"] = len(sk)
         self.state["skipped_objects"] = {str(k): int(v) for k, v in sk.items()}
         self.state["skipped_object_names"] = names
+        self.state["skipped_snapshots"] = snaps
+
+    def _record_skipped_object(self, sess: ActivePrintSession, oid: int, skip_layer: int, skip_progress: float) -> bool:
+        """Record a newly skipped object with its exact pre-skip anchor (`used_at_skip`, `skip_progress`, `saved_grams`)."""
+        oid_i = int(oid)
+        if oid_i in sess.skipped_objects:
+            return False
+        lay_i = max(0, int(skip_layer))
+        pct_f = max(0.0, min(100.0, float(skip_progress or 0.0)))
+
+        ga = getattr(sess, "gcode", None)
+        parsed = getattr(sess, "parsed_3mf", None)
+        orig_total_g = float(getattr(parsed, "total_grams", 0.0) or self.state.get("estimated_job_grams") or 0.0)
+        live_g = float(self.state.get("filament_used_g") or 0.0)
+
+        used_before = float(sess.max_used_so_far_g or 0.0)
+        if live_g > 0.0:
+            used_before = max(used_before, live_g)
+        elif ga is not None and orig_total_g > 0.0 and lay_i > 0:
+            tools_all = ga.tools()
+            tot_mm = sum(ga.tool_total_mm(t) for t in tools_all)
+            if tot_mm > 0.0:
+                done_mm = sum(
+                    ga.counted_mm(t, lay_i - 1, sess.skipped_objects)
+                    + 0.5 * ga.counted_mm_in_layer(t, lay_i, sess.skipped_objects)
+                    for t in tools_all
+                )
+                used_before = max(used_before, orig_total_g * min(1.0, done_mm / tot_mm))
+        elif orig_total_g > 0.0:
+            prev_saved = sum(max(0.0, float(s.get("saved_grams") or 0.0)) for s in (sess.skipped_snapshots or []))
+            eff_before_g = max(0.0, orig_total_g - prev_saved)
+            seg_used, _ = compute_segmented_used_g(eff_before_g, pct_f, sess.skipped_snapshots, used_before)
+            used_before = max(used_before, seg_used)
+
+        sess.skipped_objects[oid_i] = lay_i
+
+        obj_saved_g = 0.0
+        if ga is not None and orig_total_g > 0.0:
+            tools_all = ga.tools()
+            tot_mm = sum(ga.tool_total_mm(t) for t in tools_all)
+            if tot_mm > 0.0:
+                rem_mm = sum(ga.object_remaining_mm(oid_i, lay_i, t) for t in tools_all)
+                obj_saved_g = round(orig_total_g * min(1.0, max(0.0, rem_mm) / tot_mm), 2)
+
+        if not any(int(s.get("object_id", -1)) == oid_i for s in sess.skipped_snapshots):
+            sess.skipped_snapshots.append(
+                {
+                    "object_id": oid_i,
+                    "skip_layer": lay_i,
+                    "skip_progress": round(pct_f, 2),
+                    "used_at_skip": round(max(0.0, used_before), 2),
+                    "saved_grams": round(max(0.0, obj_saved_g), 2),
+                }
+            )
+        sess.max_used_so_far_g = max(float(sess.max_used_so_far_g or 0.0), used_before)
+        return True
+
+    def _backfill_skipped_snapshots(self, sess: ActivePrintSession) -> None:
+        """Backfill `saved_grams` on recorded skip snapshots once 3MF G-code analysis becomes available."""
+        ga = getattr(sess, "gcode", None)
+        parsed = getattr(sess, "parsed_3mf", None)
+        if ga is None or not sess.skipped_objects:
+            return
+        orig_total_g = float(getattr(parsed, "total_grams", 0.0) or self.state.get("estimated_job_grams") or 0.0)
+        if orig_total_g <= 0.0:
+            return
+        tools_all = ga.tools()
+        tot_mm = sum(ga.tool_total_mm(t) for t in tools_all)
+        if tot_mm <= 0.0:
+            return
+        by_oid = {int(s["object_id"]): s for s in sess.skipped_snapshots if isinstance(s, dict) and "object_id" in s}
+        for oid, skip_lay in sess.skipped_objects.items():
+            rem_mm = sum(ga.object_remaining_mm(int(oid), int(skip_lay), t) for t in tools_all)
+            saved_g = round(orig_total_g * min(1.0, max(0.0, rem_mm) / tot_mm), 2)
+            if int(oid) in by_oid:
+                if float(by_oid[int(oid)].get("saved_grams") or 0.0) <= 0.0 and saved_g > 0.0:
+                    by_oid[int(oid)]["saved_grams"] = saved_g
+            else:
+                done_mm = sum(
+                    ga.counted_mm(t, max(0, int(skip_lay) - 1), {k: v for k, v in sess.skipped_objects.items() if k != oid})
+                    for t in tools_all
+                )
+                est_pct = round(min(100.0, (int(skip_lay) / max(1, int(ga.total_layers or 1))) * 100.0), 2)
+                sess.skipped_snapshots.append(
+                    {
+                        "object_id": int(oid),
+                        "skip_layer": int(skip_lay),
+                        "skip_progress": est_pct,
+                        "used_at_skip": round(orig_total_g * min(1.0, done_mm / tot_mm), 2),
+                        "saved_grams": saved_g,
+                    }
+                )
 
     async def _save_skipped_objects(self, sess: ActivePrintSession) -> None:
         self._sync_skipped_state(sess)
@@ -555,6 +660,11 @@ class PrinterHub:
             "printer_id": self.state.get("printer_id"),
             "subtask": _norm_title(sess.subtask_name) or _norm_title(sess.gcode_file),
             "skipped": {str(k): int(v) for k, v in sess.skipped_objects.items()},
+            "snapshots": [dict(s) for s in (sess.skipped_snapshots or [])],
+            "max_used_so_far_g": round(max(0.0, float(sess.max_used_so_far_g or 0.0)), 2),
+            "max_used_by_spool": {
+                str(k): round(max(0.0, float(v)), 2) for k, v in (sess.max_used_by_spool or {}).items()
+            },
         }
         try:
             conn = await get_db()
@@ -566,7 +676,9 @@ class PrinterHub:
         except Exception as exc:
             logger.debug("Failed to persist skipped_objects: %s", exc)
 
-    async def _load_skipped_objects(self, print_db_id: int | None, subtask: str) -> dict[int, int]:
+    async def _load_skipped_state(
+        self, print_db_id: int | None, subtask: str
+    ) -> tuple[dict[int, int], list[dict[str, Any]], float, dict[str, float]]:
         try:
             conn = await get_db()
             try:
@@ -575,10 +687,10 @@ class PrinterHub:
                 await conn.close()
             raw = str(settings.get("active_skipped_objects_json") or "").strip()
             if not raw:
-                return {}
+                return {}, [], 0.0, {}
             data = json.loads(raw)
             if not isinstance(data, dict):
-                return {}
+                return {}, [], 0.0, {}
             same_id = print_db_id is not None and data.get("print_db_id") == print_db_id
             cur_sub = _norm_title(subtask)
             saved_sub = str(data.get("subtask") or "")
@@ -588,7 +700,7 @@ class PrinterHub:
                 and cur_sub == saved_sub
             )
             if not (same_id or same_job):
-                return {}
+                return {}, [], 0.0, {}
             sk_raw = data.get("skipped") or {}
             out: dict[int, int] = {}
             for k, v in sk_raw.items():
@@ -596,15 +708,43 @@ class PrinterHub:
                     out[int(k)] = max(0, int(v))
                 except (ValueError, TypeError):
                     continue
-            return out
+            snaps_out: list[dict[str, Any]] = []
+            for s in (data.get("snapshots") or []):
+                if not isinstance(s, dict) or "object_id" not in s:
+                    continue
+                try:
+                    snaps_out.append(
+                        {
+                            "object_id": int(s["object_id"]),
+                            "skip_layer": max(0, int(s.get("skip_layer", out.get(int(s["object_id"]), 0)))),
+                            "skip_progress": max(0.0, min(100.0, float(s.get("skip_progress", 0.0)))),
+                            "used_at_skip": max(0.0, float(s.get("used_at_skip", 0.0))),
+                            "saved_grams": max(0.0, float(s.get("saved_grams", 0.0))),
+                        }
+                    )
+                except (ValueError, TypeError):
+                    continue
+            max_used = max(0.0, float(data.get("max_used_so_far_g") or 0.0))
+            by_sp: dict[str, float] = {}
+            for sk_k, sk_v in (data.get("max_used_by_spool") or {}).items():
+                try:
+                    by_sp[str(sk_k)] = max(0.0, float(sk_v))
+                except (ValueError, TypeError):
+                    continue
+            return out, snaps_out, max_used, by_sp
         except Exception as exc:
             logger.debug("Failed to load persisted skipped_objects: %s", exc)
-            return {}
+            return {}, [], 0.0, {}
+
+    async def _load_skipped_objects(self, print_db_id: int | None, subtask: str) -> dict[int, int]:
+        sk, _snaps, _max_u, _by_sp = await self._load_skipped_state(print_db_id, subtask)
+        return sk
 
     async def _clear_skipped_objects(self) -> None:
         self.state["skipped_objects_count"] = 0
         self.state["skipped_objects"] = {}
         self.state["skipped_object_names"] = []
+        self.state["skipped_snapshots"] = []
         try:
             conn = await get_db()
             try:
@@ -2186,12 +2326,12 @@ class PrinterHub:
             and cur_state_o in ("RUNNING", "PAUSE")
             and lay_o >= 1
         ):
-            # Objects skipped on the printer ("Skip objects"): remember from which layer, so they are not charged.
+            # Objects skipped on the printer ("Skip objects"): remember from which layer & progress, plus pre-skip anchor.
+            pct_o = float(self.state.get("progress_pct") or 0.0)
             added_skip = False
             for ov in s_obj:
                 oid = _int_or_none(ov)
-                if oid is not None and oid not in sess_o.skipped_objects:
-                    sess_o.skipped_objects[oid] = lay_o
+                if oid is not None and self._record_skipped_object(sess_o, oid, lay_o, pct_o):
                     added_skip = True
             if added_skip:
                 await self._save_skipped_objects(sess_o)
@@ -3613,8 +3753,13 @@ class PrinterHub:
         sess_started_iso = str(existing_started_at) if existing_started_at else now_iso
 
         restored_skipped: dict[int, int] = {}
+        restored_snapshots: list[dict[str, Any]] = []
+        restored_max_used_g: float = 0.0
+        restored_max_by_spool: dict[str, float] = {}
         if attaching_mid_print and not attach_in_prepare:
-            restored_skipped = await self._load_skipped_objects(existing_id, title)
+            restored_skipped, restored_snapshots, restored_max_used_g, restored_max_by_spool = (
+                await self._load_skipped_state(existing_id, title)
+            )
         else:
             await self._clear_skipped_objects()
 
@@ -3632,6 +3777,9 @@ class PrinterHub:
             total_layers=tot_layers,
             max_progress=cur_pct,
             skipped_objects=restored_skipped,
+            skipped_snapshots=restored_snapshots,
+            max_used_so_far_g=restored_max_used_g,
+            max_used_by_spool=restored_max_by_spool,
             max_filament_mm=cur_mm,
             max_filament_g=cur_g,
             driver_type=drv_type,
@@ -3752,7 +3900,8 @@ class PrinterHub:
                 await self._after_gcode_analysis(sess, parsed, persist_only=during_finalize)
 
             if sess.gcode is not None and sess.skipped_objects:
-                self._sync_skipped_state(sess)
+                self._backfill_skipped_snapshots(sess)
+                await self._save_skipped_objects(sess)
             if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
                 thumb_name = f"lan_{sess.print_db_id}.png"
                 (thumbs_dir / thumb_name).write_bytes(parsed.thumbnail_bytes)
@@ -3973,11 +4122,15 @@ class PrinterHub:
             energy_rate = get_average_energy_rate(settings, eff_dur)
             e_pln = round(e_kwh * energy_rate, 2)
 
+            per_print_overhead_g = max(0.0, _safe_float_pref(settings, "per_print_overhead_g", 1.5))
+            waste_mult_pct = max(0.0, _safe_float_pref(settings, "waste_multiplier_pct", 2.0))
+
             if sess.parsed_3mf and sess.parsed_3mf.slots:
                 parsed = sess.parsed_3mf
                 ga = sess.gcode
                 stop_layer: int | None = None if outcome == "completed" else int(sess.max_layer or 0)
-                if outcome != "completed" and sess.max_layer == 0 and sess.max_progress <= 2:
+                started_extruding = (outcome == "completed") or (sess.max_layer >= 1) or (sess.max_progress > 2)
+                if not started_extruding:
                     slot_grams = {s.slot_id: 0.0 for s in parsed.slots}
                 elif ga is not None:
                     # One rule for everything: slicer weight x share of that filament's G-code actually run
@@ -3997,6 +4150,22 @@ class PrinterHub:
                         sess.max_layer,
                         float(sess.max_progress),
                     )
+                # Apply configurable waste multiplier + per-print overhead ONCE to raw slicer grams
+                if started_extruding and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
+                    overhead_added = False
+                    for s_obj in parsed.slots:
+                        raw_sg = float(slot_grams.get(s_obj.slot_id, 0.0) or 0.0)
+                        if raw_sg > 0.0:
+                            slot_grams[s_obj.slot_id] = apply_filament_loss_factor(
+                                raw_sg,
+                                waste_multiplier_pct=waste_mult_pct,
+                                per_print_overhead_g=per_print_overhead_g,
+                                add_overhead=not overhead_added,
+                            )
+                            overhead_added = True
+                    if not overhead_added and per_print_overhead_g > 0.0 and parsed.slots:
+                        # Cancelled early after extrusion started (e.g. prime line / layer 1): charge overhead once
+                        slot_grams[parsed.slots[0].slot_id] = round(per_print_overhead_g, 2)
 
                 breakdown: list[dict[str, Any]] = []
                 primary_type = None
@@ -4254,11 +4423,12 @@ class PrinterHub:
                                 """
                                 UPDATE spools
                                 SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
                                     last_used_at = ?,
                                     updated_at = datetime('now')
                                 WHERE id = ?
                                 """,
-                                (g_used, now_iso, sp_id),
+                                (g_used, g_used, now_iso, sp_id),
                             )
                             await conn.execute(
                                 """
@@ -4295,20 +4465,30 @@ class PrinterHub:
                 )
 
                 spool = None
+                resolved_ams = EXTERNAL_AMS_ID
+                resolved_slot = EXTERNAL_SLOT_ID
+                if printer_id and sess.active_trays_seen:
+                    tr_ams, tr_slot = sess.active_trays_seen[-1]
+                    tr_sp = await resolve_spool_for_slot(conn, printer_id, tr_ams, tr_slot)
+                    if tr_sp is not None:
+                        spool = tr_sp
+                        resolved_ams, resolved_slot = tr_ams, tr_slot
+
                 same_pr_for_mount = self.state.get("printer_id") == printer_id
-                msid = (
-                    sess.mounted_spool_id
-                    or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
-                    or (self.state.get("mounted_spool_id") if same_pr_for_mount else None)
-                )
-                if printer_id and not msid:
-                    cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
-                    r_ms = await cur_ms.fetchone()
-                    if r_ms and r_ms["mounted_spool_id"] is not None:
-                        msid = int(r_ms["mounted_spool_id"])
-                if msid:
-                    cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
-                    spool = await cur_sp_m.fetchone()
+                if spool is None:
+                    msid = (
+                        sess.mounted_spool_id
+                        or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
+                        or (self.state.get("mounted_spool_id") if same_pr_for_mount else None)
+                    )
+                    if printer_id and not msid:
+                        cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
+                        r_ms = await cur_ms.fetchone()
+                        if r_ms and r_ms["mounted_spool_id"] is not None:
+                            msid = int(r_ms["mounted_spool_id"])
+                    if msid:
+                        cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
+                        spool = await cur_sp_m.fetchone()
                 if spool is None and printer_id:
                     spool = await resolve_spool_for_slot(conn, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
 
@@ -4316,6 +4496,13 @@ class PrinterHub:
                 col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
                 diam_mm = float(spool["diameter_mm"] or 1.75) if (spool is not None and "diameter_mm" in spool.keys() and spool["diameter_mm"]) else 1.75
                 g_used = mm_to_grams(used_mm, mat_type, diameter_mm=diam_mm) if used_mm > 0.0 else round(fallback_g, 2)
+                if g_used <= 0.0 and ((sess.max_layer >= 1) or (sess.max_progress > 2) or (sess.max_used_so_far_g > 0.0)):
+                    # Cancelled/aborted print without FTPS .3mf or hardware mm telemetry: deduct tracked used_so_far (or overhead on early cancel)
+                    tracked_g = max(0.0, float(sess.max_used_so_far_g or 0.0))
+                    if tracked_g > 0.0:
+                        g_used = round(tracked_g, 2)
+                    elif per_print_overhead_g > 0.0:
+                        g_used = round(per_print_overhead_g, 2)
 
                 if g_used > 0.0:
                     cost_kg = (
@@ -4325,11 +4512,16 @@ class PrinterHub:
                     )
                     total_g = g_used
                     total_cost = round((g_used / 1000.0) * cost_kg, 2)
+                    slot_lbl_single = (
+                        format_slot_label(resolved_ams, resolved_slot, sess.ams_type or self.state.get("ams_type", "ams_lite"))
+                        if resolved_ams != EXTERNAL_AMS_ID
+                        else ("Zamontowana szpula" if is_pl else "Mounted Spool")
+                    )
                     breakdown_single = [
                         {
-                            "ams_id": EXTERNAL_AMS_ID,
-                            "slot_id": EXTERNAL_SLOT_ID,
-                            "slot_label": "Zamontowana szpula" if is_pl else "Mounted Spool",
+                            "ams_id": resolved_ams,
+                            "slot_id": resolved_slot,
+                            "slot_label": slot_lbl_single,
                             "grams": g_used,
                             "length_mm": round(used_mm, 1),
                             "filament_type": mat_type,
@@ -4393,11 +4585,12 @@ class PrinterHub:
                             """
                             UPDATE spools
                             SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
                                 last_used_at = ?,
                                 updated_at = datetime('now')
                             WHERE id = ?
                             """,
-                            (g_used, now_iso, sp_id),
+                            (g_used, g_used, now_iso, sp_id),
                         )
                         await conn.execute(
                             """

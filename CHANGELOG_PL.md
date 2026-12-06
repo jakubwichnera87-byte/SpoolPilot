@@ -4,6 +4,19 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.66] - 2026-12-06
+
+### Dodano i Naprawiono
+- **Śledzenie filamentu na żywo po „Skip Object” (`skipped_objects`) (`backend/gcode_analysis.py`, `backend/printer_hub.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Dodano `GcodeAnalysis.counted_mm_in_layer()` i `object_remaining_mm()`, aby odejmować wyłącznie niewydrukowaną część pominiętego obiektu (`> skip_layer` lub `waga_obiektu * (1 - skip_progress)`) bez zwracania już wydrukowanych warstw.
+  - Zastąpiono naiwne `nowa_waga * postęp` monotonicznym, segmentowanym śledzeniem (`compute_segmented_used_g()`) i trwałymi snapshotami pominięć (`active_skipped_objects_json`) działającymi spójnie po restarcie, na PC WebSocket oraz w `computeMobileActiveSpoolInfo()` na Androidzie.
+- **Narzut startowy, współczynnik strat i odliczanie anulowanych wydruków (`backend/gcode_analysis.py`, `backend/db.py`, `backend/printer_hub.py`, `backend/main.py`, `backend/preflight_and_spoolman.py`):**
+  - Dodano konfigurowalne `per_print_overhead_g` (domyślnie `1,5 g`) i `waste_multiplier_pct` (domyślnie `2,0%`) stosowane wg wzoru `surowe_g * (1 + waste_multiplier_pct / 100) + per_print_overhead_g` w podglądzie na żywo, sprawdzaniu Pre-Flight `.3mf` oraz odliczeniu po wydruku (**Ustawienia → Warsztat**).
+  - Naprawiono rozliczanie anulowanych wydruków bez `.3mf`: wykrywanie aktywnego slotu AMS/zewnętrznego i odliczanie faktycznego `used_so_far` (lub `per_print_overhead_g` przy wczesnym przerwaniu na 1. warstwie).
+- **Dynamiczny margines dryfu, 3-stanowe ostrzeżenia o braku filamentu i samokalibracja przy ważeniu (`backend/db.py`, `backend/gcode_analysis.py`, `backend/main.py`, `backend/preflight_and_spoolman.py`, `frontend/*`, `android/assets/www/index.html`):**
+  - Dodano `grams_used_since_last_weigh` na każdej szpuli (zerowany przy ważeniu) z dynamicznym `drift_margin_g = clamp(grams_used_since_last_weigh * 0.025, 5, 30)` oraz 3-stanowymi znacznikami ryzyka (`🟢 Bezpiecznie`, `🟡 Na styk / Ryzyko`, `🔴 Braknie`) na PC, Androidzie i w oknie Pre-Flight `.3mf`.
+  - Wdrożono samokalibrację `waste_multiplier_pct` przy ważeniu (`POST /api/spools/{spool_id}/weigh`) z wygładzaniem EMA (`alpha = 0,30`, próbka `≥150 g`, odrzucanie błędów `> ±15%`, zakres `0,0%–6,0%`), przełącznikiem `auto_calibrate_waste_factor` i powiadomieniami na PC/Androidzie.
+
 ## [8.3.65] - 2026-12-06
 
 ### Naprawiono i Wzmocniono

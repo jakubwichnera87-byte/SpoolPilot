@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS spools (
     drying_started_at TEXT,
     drying_until TEXT,
     drying_target_temp INTEGER,
+    grams_used_since_last_weigh REAL DEFAULT 0.0,
+    last_weighed_at TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -483,6 +485,8 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("drying_until", "TEXT"),
         ("drying_target_temp", "INTEGER"),
         ("is_refill", "INTEGER DEFAULT 0"),
+        ("grams_used_since_last_weigh", "REAL DEFAULT 0.0"),
+        ("last_weighed_at", "TEXT"),
     ],
     "prints": [
         ("planned_grams", "REAL DEFAULT 0.0"),
@@ -536,6 +540,12 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "prints_since_pei_wash": "0",
     "low_spool_threshold_g": "100",
     "notify_low_spool": "true",
+    "per_print_overhead_g": "1.5",
+    "waste_multiplier_pct": "2.0",
+    "auto_calibrate_waste_factor": "true",
+    "waste_calibration_samples": "0",
+    "waste_last_calibrated_at": "",
+    "waste_last_drift_g": "0.0",
     "extra_reusable_spools": "0",
     "cloud_sync_enabled": "true",
     "cloud_sync_interval_sec": "60",

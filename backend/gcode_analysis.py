@@ -114,6 +114,17 @@ class GcodeAnalysis:
             if layer > after_layer and (up_to_layer is None or layer <= up_to_layer)
         )
 
+    def counted_mm_in_layer(self, tool: int, layer: int, skipped: dict[int, int] | None = None) -> float:
+        """Extruded mm of `tool` on a single `layer`, excluding objects already skipped before `layer`."""
+        lay = int(layer)
+        total = float((self.mm_layer_tool.get(lay) or {}).get(tool, 0.0))
+        if total <= 0.0:
+            return 0.0
+        for obj_id, skip_layer in (skipped or {}).items():
+            if lay > int(skip_layer):
+                total -= float(((self.obj_layer_tool.get(int(obj_id)) or {}).get(lay) or {}).get(tool, 0.0))
+        return max(0.0, total)
+
     def waste_mm(self, tool: int, stop_layer: int | None = None) -> float:
         return sum(
             row.get(tool, 0.0) for layer, row in self.waste_layer_tool.items() if stop_layer is None or layer <= stop_layer
@@ -166,6 +177,188 @@ class GcodeAnalysis:
     def object_mm(self, obj_id: int, tool: int | None = None) -> float:
         rows = self.obj_layer_tool.get(int(obj_id)) or {}
         return sum((row.get(tool, 0.0) if tool is not None else sum(row.values())) for row in rows.values())
+
+    def object_remaining_mm(self, obj_id: int, skip_layer: int, tool: int | None = None) -> float:
+        """Unprinted mm of `obj_id` strictly after `skip_layer` (already-extruded layers <= skip_layer are NOT refunded)."""
+        rows = self.obj_layer_tool.get(int(obj_id)) or {}
+        sl = int(skip_layer)
+        return sum(
+            (row.get(tool, 0.0) if tool is not None else sum(row.values()))
+            for layer, row in rows.items()
+            if int(layer) > sl
+        )
+
+
+def compute_skipped_object_saved_g(object_total_g: float, skip_progress_pct: float) -> float:
+    """Fallback saved-grams calculation when per-layer object G-code data is unavailable.
+
+    Only the remaining unprinted share `1 - skip_progress` is subtracted; filament already
+    extruded before the skip stays physically on the build plate and is never refunded.
+    """
+    tot = max(0.0, float(object_total_g or 0.0))
+    frac_done = max(0.0, min(1.0, float(skip_progress_pct or 0.0) / 100.0))
+    return max(0.0, tot * (1.0 - frac_done))
+
+
+def compute_segmented_used_g(
+    effective_total_g: float,
+    current_progress_pct: float,
+    skip_snapshots: list[dict[str, Any]] | None = None,
+    prev_max_used_g: float = 0.0,
+) -> tuple[float, str]:
+    """Compute monotonic live `used_so_far_g` from percentage progress, anchored across any mid-print skips.
+
+    - Without skip snapshots, uses `effective_total_g * (current_progress_pct / 100.0)` clamped to `>= prev_max_used_g`.
+    - With one or more skip snapshots (`skip_progress`, `used_at_skip`), anchors at the latest snapshot
+      and interpolates only the remaining unprinted grams over `[progress_at_skip, 100%]`:
+          `remaining_after_skip = max(0.0, effective_total_g - used_at_skip)`
+          `delta_frac = (current_progress - progress_at_skip) / (100.0 - progress_at_skip)`
+          `used_so_far = used_at_skip + remaining_after_skip * delta_frac`
+    - Never decreases below `prev_max_used_g` and safely handles `skip_progress == 0%` and `>= 100%`.
+    """
+    eff_total = max(0.0, float(effective_total_g or 0.0))
+    pct = max(0.0, min(100.0, float(current_progress_pct or 0.0)))
+    floor_g = max(0.0, float(prev_max_used_g or 0.0))
+
+    valid_snaps: list[dict[str, Any]] = []
+    for snap in (skip_snapshots or []):
+        if not isinstance(snap, dict):
+            continue
+        try:
+            sp = max(0.0, min(100.0, float(snap.get("skip_progress", 0.0))))
+            ua = max(0.0, float(snap.get("used_at_skip", 0.0)))
+            valid_snaps.append({"skip_progress": sp, "used_at_skip": ua})
+        except (TypeError, ValueError):
+            continue
+
+    if not valid_snaps:
+        raw = eff_total * (pct / 100.0) if eff_total > 0.0 else 0.0
+        used = max(raw, floor_g)
+        cap = max(eff_total, floor_g)
+        return (min(used, cap) if cap > 0.0 else 0.0), "estimate"
+
+    # Use the latest recorded skip snapshot as the current segment anchor (preserving chronological order;
+    # ties broken by highest used_at_skip so sequential skips at the same progress never move backward).
+    anchor = valid_snaps[-1]
+    prog_at_skip = float(anchor["skip_progress"])
+    used_at_skip = max(float(anchor["used_at_skip"]), floor_g)
+    remaining_after_skip = max(0.0, eff_total - used_at_skip)
+
+    if prog_at_skip >= 100.0:
+        used = used_at_skip + (remaining_after_skip if pct >= 100.0 else 0.0)
+    elif pct <= prog_at_skip:
+        used = used_at_skip
+    else:
+        delta_frac = max(0.0, min(1.0, (pct - prog_at_skip) / (100.0 - prog_at_skip)))
+        used = used_at_skip + remaining_after_skip * delta_frac
+
+    used = max(used, floor_g)
+    cap = max(eff_total, used_at_skip, floor_g)
+    return (min(used, cap) if cap > 0.0 else 0.0), "segmented"
+
+
+def apply_filament_loss_factor(
+    raw_g: float,
+    waste_multiplier_pct: float = 0.0,
+    per_print_overhead_g: float = 0.0,
+    *,
+    add_overhead: bool = True,
+) -> float:
+    """Apply configurable waste percentage multiplier and per-print overhead (prime line, nozzle wipe, initial purge).
+
+    Formula: `effective_g = raw_g * (1 + waste_multiplier_pct / 100) + per_print_overhead_g`.
+    Overhead is only added when `add_overhead` is True (and skipped for 0 g no-op deductions unless explicitly requested).
+    """
+    base = max(0.0, float(raw_g or 0.0))
+    mult = max(0.0, min(25.0, float(waste_multiplier_pct or 0.0)))
+    over = max(0.0, min(50.0, float(per_print_overhead_g or 0.0))) if add_overhead else 0.0
+    if base <= 0.0 and over <= 0.0:
+        return 0.0
+    return round(base * (1.0 + mult / 100.0) + over, 2)
+
+
+def compute_drift_margin_g(grams_used_since_last_weigh: float) -> float:
+    """Dynamic uncertainty margin growing with unweighed consumption: clamp(grams_since_weigh * 0.025, 5, 30)."""
+    since = max(0.0, float(grams_used_since_last_weigh or 0.0))
+    return round(max(5.0, min(30.0, since * 0.025)), 1)
+
+
+def classify_runout_risk(after_print_raw_g: float, drift_margin_g: float) -> dict[str, Any]:
+    """3-state runout risk classification for active prints and Pre-Flight checks.
+
+    - `safe` (Green): `after_print_raw_g >= drift_margin_g`
+    - `risk` (Yellow/Amber): `0 <= after_print_raw_g < drift_margin_g`
+    - `shortage` (Red): `after_print_raw_g < 0`
+    """
+    after_v = float(after_print_raw_g or 0.0)
+    margin = max(5.0, float(drift_margin_g or 5.0))
+    if after_v < 0.0:
+        level = "shortage"
+    elif after_v < margin:
+        level = "risk"
+    else:
+        level = "safe"
+    return {
+        "level": level,
+        "after_print_raw_g": round(after_v, 1),
+        "drift_margin_g": round(margin, 1),
+        "shortfall_g": round(max(0.0, -after_v), 1),
+        "buffer_g": round(max(0.0, after_v), 1),
+    }
+
+
+def compute_self_calibrated_waste_pct(
+    current_waste_pct: float,
+    expected_remaining_g: float,
+    measured_remaining_g: float,
+    grams_used_since_last_weigh: float,
+    *,
+    min_sample_g: float = 150.0,
+    max_outlier_pct: float = 15.0,
+    ema_alpha: float = 0.30,
+    min_pct: float = 0.0,
+    max_pct: float = 6.0,
+) -> dict[str, Any]:
+    """Self-calibrate global `waste_multiplier_pct` on spool weigh-in using outlier-protected EMA smoothing.
+
+    Positive `drift_g = expected_remaining_g - measured_remaining_g` means the physical spool lost MORE
+    filament than tracked (we under-counted), nudging `waste_multiplier_pct` upward within `[min_pct, max_pct]`.
+    """
+    cur_pct = max(min_pct, min(max_pct, float(current_waste_pct or 0.0)))
+    sample_g = max(0.0, float(grams_used_since_last_weigh or 0.0))
+    drift_g = float(expected_remaining_g) - float(measured_remaining_g)
+    if sample_g < min_sample_g:
+        return {
+            "updated": False,
+            "reason": "sample_too_small",
+            "old_waste_pct": round(cur_pct, 2),
+            "new_waste_pct": round(cur_pct, 2),
+            "drift_g": round(drift_g, 1),
+            "observed_extra_pct": 0.0,
+            "sample_grams": round(sample_g, 1),
+        }
+    observed_extra_pct = (drift_g / sample_g) * 100.0
+    if abs(observed_extra_pct) > max_outlier_pct:
+        return {
+            "updated": False,
+            "reason": "outlier",
+            "old_waste_pct": round(cur_pct, 2),
+            "new_waste_pct": round(cur_pct, 2),
+            "drift_g": round(drift_g, 1),
+            "observed_extra_pct": round(observed_extra_pct, 2),
+            "sample_grams": round(sample_g, 1),
+        }
+    implied_target = max(min_pct, min(max_pct, cur_pct + observed_extra_pct))
+    new_pct = round(max(min_pct, min(max_pct, (1.0 - ema_alpha) * cur_pct + ema_alpha * implied_target)), 2)
+    return {
+        "updated": True,
+        "reason": "calibrated",
+        "old_waste_pct": round(cur_pct, 2),
+        "new_waste_pct": new_pct,
+        "drift_g": round(drift_g, 1),
+        "observed_extra_pct": round(observed_extra_pct, 2),
+        "sample_grams": round(sample_g, 1),
+    }
 
 
 def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:

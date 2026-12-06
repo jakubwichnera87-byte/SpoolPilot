@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from .bambu_cloud import color_distance, hex6, normalize_rgba
+from .gcode_analysis import apply_filament_loss_factor, classify_runout_risk, compute_drift_margin_g
 from .threemf import FilamentSlotEstimate, Parsed3MF, parse_3mf_file
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,8 @@ def run_preflight_check_3mf(
     spools: list[dict[str, Any]],
     mounted_spool_id: int | None = None,
     wanted_plate: int | None = None,
+    per_print_overhead_g: float = 0.0,
+    waste_multiplier_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Compare sliced `.3mf` per-filament gram requirements against loaded AMS/mounted spools & shelf inventory."""
     parsed = parse_3mf_file(file_path, wanted_plate=wanted_plate)
@@ -215,13 +218,27 @@ def run_preflight_check_3mf(
     results: list[dict[str, Any]] = []
     moisture_warnings: list[dict[str, Any]] = []
     flow_warnings: list[dict[str, Any]] = []
+    risk_warnings: list[dict[str, Any]] = []
     claimed_grams_by_spool: dict[int, float] = {}
     shortage_count = 0
     swap_needed_count = 0
     ok_count = 0
+    overhead_applied = False
+    eff_total_req_g = 0.0
 
     for f_slot in parsed.slots:
-        req_g = round(_finite_nonneg(f_slot.used_g), 2)
+        raw_req_g = round(_finite_nonneg(f_slot.used_g), 2)
+        if raw_req_g > 0.0 and (waste_multiplier_pct > 0.0 or per_print_overhead_g > 0.0):
+            req_g = apply_filament_loss_factor(
+                raw_req_g,
+                waste_multiplier_pct=waste_multiplier_pct,
+                per_print_overhead_g=per_print_overhead_g,
+                add_overhead=not overhead_applied,
+            )
+            overhead_applied = True
+        else:
+            req_g = raw_req_g
+        eff_total_req_g += req_g
         req_mat = (f_slot.filament_type or "PLA").strip()
         req_hex = f_slot.color_hex or "#CCCCCC"
         sliced_flow = f_slot.flow_ratio if f_slot.flow_ratio is not None else parsed.slot_flow_ratio.get(f_slot.slot_id)
@@ -280,6 +297,11 @@ def run_preflight_check_3mf(
                 and sp_flow_val is not None
                 and abs(float(sliced_flow) - sp_flow_val) >= 0.015
             )
+            since_weigh = float(matched_loaded.get("grams_used_since_last_weigh") or 0.0)
+            if since_weigh <= 0.0 and not matched_loaded.get("last_weighed_at"):
+                since_weigh = float(matched_loaded.get("weight_used") or 0.0)
+            l_drift_margin = compute_drift_margin_g(since_weigh)
+            l_risk = classify_runout_risk(l_rem - req_g, l_drift_margin)
             loaded_info = {
                 "spool_id": lid,
                 "slot_number": matched_slot_num,
@@ -287,6 +309,10 @@ def run_preflight_check_3mf(
                 "material": matched_loaded.get("material") or "PLA",
                 "color_hex": matched_loaded.get("hex") or "#CCCCCC",
                 "remaining_g": round(l_rem, 1),
+                "after_print_g": round(max(0.0, l_rem - req_g), 1),
+                "drift_margin_g": l_drift_margin,
+                "grams_used_since_last_weigh": round(since_weigh, 1),
+                "runout_risk": l_risk["level"],
                 "material_match": l_mat_ok,
                 "color_delta": round(color_distance(req_hex, matched_loaded.get("hex") or matched_loaded.get("rgba")), 1),
                 "moisture_state": m_state,
@@ -296,6 +322,19 @@ def run_preflight_check_3mf(
                 "sliced_flow_ratio": sliced_flow,
                 "flow_mismatch": flow_mismatch,
             }
+            if l_risk["level"] in ("risk", "shortage"):
+                risk_warnings.append(
+                    {
+                        "slot_id": f_slot.slot_id,
+                        "spool_id": lid,
+                        "label": loaded_info["label"],
+                        "level": l_risk["level"],
+                        "after_print_g": loaded_info["after_print_g"],
+                        "drift_margin_g": l_drift_margin,
+                        "grams_used_since_last_weigh": round(since_weigh, 1),
+                        "shortfall_g": l_risk["shortfall_g"],
+                    }
+                )
             if flow_mismatch:
                 flow_warnings.append(
                     {
@@ -358,10 +397,14 @@ def run_preflight_check_3mf(
             {
                 "slot_id": f_slot.slot_id,
                 "required_grams": req_g,
+                "raw_required_grams": raw_req_g,
                 "material": req_mat,
                 "color_hex": req_hex,
                 "sliced_flow_ratio": sliced_flow,
                 "status": status,  # "ok" | "swap_needed" | "shortage"
+                "runout_risk": loaded_info["runout_risk"] if loaded_info else ("shortage" if status == "shortage" else "safe"),
+                "drift_margin_g": loaded_info["drift_margin_g"] if loaded_info else 5.0,
+                "after_print_g": loaded_info["after_print_g"] if loaded_info else 0.0,
                 "shortage_grams": shortage_g,
                 "loaded_spool": loaded_info,
                 "suggested_replacement": replacement,
@@ -369,19 +412,29 @@ def run_preflight_check_3mf(
         )
 
     ready = shortage_count == 0 and swap_needed_count == 0
-    total_req_g = round(_finite_nonneg(parsed.total_grams), 2)
+    raw_total_req_g = round(_finite_nonneg(parsed.total_grams), 2)
+    total_req_g = round(eff_total_req_g if eff_total_req_g > 0 else raw_total_req_g, 2)
     est_purge_g = round(_finite_nonneg(parsed.purge_grams), 2)
-    est_waste_pct = round((est_purge_g / total_req_g) * 100.0, 1) if total_req_g > 0 else 0.0
+    est_waste_pct = round((est_purge_g / raw_total_req_g) * 100.0, 1) if raw_total_req_g > 0 else 0.0
     if not math.isfinite(est_waste_pct):
         est_waste_pct = 0.0
+    overall_risk = (
+        "shortage"
+        if (shortage_count > 0 or any(w["level"] == "shortage" for w in risk_warnings))
+        else ("risk" if risk_warnings else "safe")
+    )
     return {
         "ok": True,
         "ready": ready,
         "can_print_after_swap": shortage_count == 0,
+        "runout_risk": overall_risk,
+        "risk_warning_count": len(risk_warnings),
+        "risk_warnings": risk_warnings,
         "title": parsed.title or Path(filename).stem,
         "filename": filename,
         "plate_index": parsed.plate_index or 1,
         "total_required_grams": total_req_g,
+        "raw_total_required_grams": raw_total_req_g,
         "estimated_purge_grams": est_purge_g,
         "estimated_waste_pct": est_waste_pct,
         "estimated_time_sec": parsed.estimated_time_sec or 0,
@@ -404,6 +457,8 @@ def run_preflight_check_3mf_bytes(
     spools: list[dict[str, Any]],
     mounted_spool_id: int | None = None,
     wanted_plate: int | None = None,
+    per_print_overhead_g: float = 0.0,
+    waste_multiplier_pct: float = 0.0,
 ) -> dict[str, Any]:
     if not content or content[:2] != b"PK":
         raise ValueError("Invalid .3mf file (must be a valid ZIP/.3mf archive).")
@@ -418,6 +473,8 @@ def run_preflight_check_3mf_bytes(
             spools=spools,
             mounted_spool_id=mounted_spool_id,
             wanted_plate=wanted_plate,
+            per_print_overhead_g=per_print_overhead_g,
+            waste_multiplier_pct=waste_multiplier_pct,
         )
     finally:
         tmp_path.unlink(missing_ok=True)

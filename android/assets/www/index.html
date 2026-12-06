@@ -2125,7 +2125,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.65",
+      getAppVersion: () => "8.3.66",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -10583,6 +10583,8 @@
       sp.weight_used = Number(Math.max(0, labelW - net).toFixed(2));
       sp.remaining_g = Number(net.toFixed(1));
       sp.remaining_grams = sp.remaining_g;
+      sp.grams_used_since_last_weigh = 0;
+      sp.last_weighed_at = new Date().toISOString();
       persist();
       const weighRes = await queueOrPushOp(
         { kind: "weigh", spool_id: sp.id, measured_gross_g: gross, core_weight_g: tare },
@@ -10590,6 +10592,18 @@
         `/api/spools/${encodeURIComponent(sp.id)}/weigh`,
         { gross_weight_g: gross, core_weight_g: tare }
       );
+      let calNote = "";
+      if (weighRes && weighRes.ok && weighRes.body) {
+        try {
+          const parsedW = JSON.parse(weighRes.body);
+          if (parsedW?.waste_calibration?.updated) {
+            const wc = parsedW.waste_calibration;
+            calNote = isMobPl()
+              ? ` • 🎯 Straty: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}%`
+              : ` • 🎯 Waste: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}%`;
+          }
+        } catch (_) {}
+      }
       if (!weighRes || !weighRes.ok) {
         pushSpoolWeightToBambuCloud(sp, { force: true });
       }
@@ -10598,7 +10612,7 @@
       renderAll();
       Bridge.notifyUser(
         isMobPl() ? "Zważono szpulę" : "Spool weighed",
-        isMobPl() ? `#${sp.id}: pozostało ${net.toFixed(1)} g netto (tara ${tare} g)` : `#${sp.id}: ${net.toFixed(1)} g net remaining (tare ${tare} g)`
+        (isMobPl() ? `#${sp.id}: pozostało ${net.toFixed(1)} g netto (tara ${tare} g)` : `#${sp.id}: ${net.toFixed(1)} g net remaining (tare ${tare} g)`) + calNote
       );
     }
 
@@ -13103,16 +13117,57 @@
 
     function computeMobileActiveSpoolInfo(isPrinting) {
       const pcFil = store.active_print_filament;
+      if (!isPrinting) {
+        live._mobUsedMono = null;
+      }
       if (pcFil && (isPrinting || pcFil.active)) {
-        // Server value is the freshest source for grams; recompute "now" with live progress from this device.
+        // Server value is the freshest source for grams; interpolate smoothly from its anchor without refunding skipped grams.
         const out = Object.assign({}, pcFil);
         const est = Number(out.estimated_total_g || 0);
         if (isPrinting && est > 0 && out.spool_before_g !== undefined) {
           const pct = Math.max(0, Math.min(100, Number(live.pct || 0)));
-          const used = out.used_source === "printer" ? Number(out.used_so_far_g || 0) : Math.min(est, est * pct / 100);
+          const jobMonoKey = `${live.job || ""}|${out.spool_id ?? out.slot_label ?? ""}`;
+          if (!live._mobUsedMono || live._mobUsedMono.key !== jobMonoKey || (pct === 0 && Number(live.layer || 0) <= 0)) {
+            live._mobUsedMono = { key: jobMonoKey, maxUsed: 0 };
+          }
+          const src = String(out.used_source || "");
+          const hasSkipSnaps = Array.isArray(out.skipped_snapshots) && out.skipped_snapshots.length > 0;
+          const serverUsed = Math.max(0, Number(out.used_so_far_g || 0));
+          const anchorPct = Number(out.used_anchor_pct);
+          let used = serverUsed;
+          if (src === "printer") {
+            used = serverUsed;
+          } else if (src === "gcode" || src === "segmented" || hasSkipSnaps) {
+            const lastSnap = hasSkipSnaps ? out.skipped_snapshots[out.skipped_snapshots.length - 1] : null;
+            const aPct = Number.isFinite(anchorPct) && anchorPct >= 0
+              ? anchorPct
+              : (lastSnap ? Math.max(0, Math.min(100, Number(lastSnap.skip_progress || 0))) : -1);
+            const aUsed = Math.max(
+              serverUsed,
+              lastSnap ? Number(lastSnap.used_at_skip || 0) : 0,
+              live._mobUsedMono.maxUsed
+            );
+            const remAfter = Math.max(0, est - aUsed);
+            if (aPct < 0) {
+              used = aUsed;
+            } else if (aPct >= 100) {
+              used = aUsed + (pct >= 100 ? remAfter : 0);
+            } else if (pct <= aPct) {
+              used = aUsed;
+            } else {
+              const deltaFrac = Math.max(0, Math.min(1, (pct - aPct) / (100 - aPct)));
+              used = aUsed + remAfter * deltaFrac;
+            }
+          } else {
+            used = Math.min(est, est * pct / 100);
+          }
+          used = Math.max(used, live._mobUsedMono.maxUsed);
+          used = Math.min(used, Math.max(est, live._mobUsedMono.maxUsed));
+          live._mobUsedMono.maxUsed = used;
           out.used_so_far_g = used;
           out.spool_live_g = Math.max(0, Number(out.spool_before_g) - used);
           out.to_use_g = Math.max(0, est - used);
+          out.spool_after_g = Math.max(0, Number(out.spool_before_g) - est);
         }
         return out;
       }
@@ -13607,18 +13662,38 @@
             line = (pl ? "Aktywna szpula" : "Active spool")
               + (hasStates ? ` (<strong>${g0(af.spool_before_g)} g</strong> — ${pl ? "przed wydrukiem, brak szacunku zużycia" : "before print, no usage estimate"})` : "");
           }
-          // "Will this spool last?" (PC sends shortfall_g; the standalone phone path computes it the same way)
-          const shortG = Math.round(
-            af.shortfall_g !== undefined && af.shortfall_g !== null
-              ? Number(af.shortfall_g || 0)
-              : (hasEst && hasStates ? Number(af.estimated_total_g) - Number(af.spool_before_g) : 0)
+          // 3-state runout risk: Safe (green) | Tight within drift margin (amber) | Shortage (red)
+          const mobDriftMargin = Math.max(5, Number(af.drift_margin_g || 5));
+          const mobAfterRaw = (hasEst && hasStates) ? (Number(af.spool_before_g) - Number(af.estimated_total_g)) : 999;
+          const mobRiskLvl = String(
+            af.runout_risk || (mobAfterRaw < 0 ? "shortage" : (mobAfterRaw < mobDriftMargin ? "risk" : "safe"))
           );
-          if (shortG >= 5) {
-            line += pl
-              ? `<br><strong style="color:#fca5a5">⚠️ Może zabraknąć ~${shortG} g — przygotuj nową szpulę</strong>`
-              : `<br><strong style="color:#fca5a5">⚠️ May run ~${shortG} g short — have a new spool ready</strong>`;
+          const shortG = Math.round(
+            Math.max(0, af.shortfall_g !== undefined && af.shortfall_g !== null ? Number(af.shortfall_g || 0) : (mobAfterRaw < 0 ? -mobAfterRaw : 0))
+          );
+          if (hasEst && hasStates) {
+            if (mobRiskLvl === "shortage") {
+              line += pl
+                ? `<br><strong style="color:#fca5a5">🔴 Zabraknie ~${shortG || 1} g (±${Math.round(mobDriftMargin)} g) — przygotuj nową szpulę</strong>`
+                : `<br><strong style="color:#fca5a5">🔴 Short ~${shortG || 1} g (±${Math.round(mobDriftMargin)} g) — prepare spare spool</strong>`;
+            } else if (mobRiskLvl === "risk") {
+              const mobSinceW = Math.round(Number(af.grams_used_since_last_weigh || 0));
+              line += pl
+                ? `<br><strong style="color:#fde047">🟡 Na styk (±${Math.round(mobDriftMargin)} g marginesu${mobSinceW > 0 ? `, bez ważenia od ${mobSinceW} g` : ""}) — zważ szpulę</strong>`
+                : `<br><strong style="color:#fde047">🟡 Tight (±${Math.round(mobDriftMargin)} g margin${mobSinceW > 0 ? `, ${mobSinceW} g since weigh` : ""}) — weigh spool</strong>`;
+            } else {
+              line += pl
+                ? `<br><span style="color:#86efac">🟢 Bezpiecznie (±${Math.round(mobDriftMargin)} g)</span>`
+                : `<br><span style="color:#86efac">🟢 Safe (±${Math.round(mobDriftMargin)} g)</span>`;
+            }
           }
-          const srcTip = af.used_source === "printer" ? (pl ? "z drukarki" : "from printer") : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
+          const srcTip = af.used_source === "printer"
+            ? (pl ? "z drukarki" : "from printer")
+            : af.used_source === "gcode"
+              ? (pl ? "z G-code (warstwy)" : "from G-code (layers)")
+              : af.used_source === "segmented"
+                ? (pl ? "segmentowo (po pominięciu)" : "segmented (skip-adjusted)")
+                : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
           spoolChip.title = pl
             ? `Gramy są odejmowane od szpuli dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTip}).`
             : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTip}).`;
@@ -18253,7 +18328,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.65";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.66";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
