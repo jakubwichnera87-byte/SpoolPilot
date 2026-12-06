@@ -453,7 +453,7 @@ class PrinterHub:
         self._bed_cooldown_target_c: float = 35.0
         self._bed_cooldown_title: str = ""
         self._active_cool_fan_on: bool = False
-        self._active_cool_started_mono: float = 0.0
+        self._active_cool_started_mono: float | None = None
         self._active_cool_reconfirm_task: asyncio.Task | None = None
         self._cleared_subtask: str = ""
         self.on_spools_updated_cb: Any = None
@@ -821,7 +821,7 @@ class PrinterHub:
             self._bed_cooldown_title = ""
             self._cancel_active_cool_reconfirm()
             self._active_cool_fan_on = False
-            self._active_cool_started_mono = 0.0
+            self._active_cool_started_mono = None
             self._cleared_subtask = ""
             self._active_mqtt_mode = ""
             self._last_rx_mono = 0.0
@@ -1095,7 +1095,7 @@ class PrinterHub:
             self.state["active_bed_cooling"] = bool(on)
             self.state["cooling_fan_pct"] = 100 if on else 0
             if not on:
-                self._active_cool_started_mono = 0.0
+                self._active_cool_started_mono = None
                 self._cancel_active_cool_reconfirm()
             await self.broadcast("state")
         return ok
@@ -1162,7 +1162,7 @@ class PrinterHub:
             if self._active_cool_fan_on:
                 await self.set_cooling_fans(False)
                 self._active_cool_fan_on = False
-                self._active_cool_started_mono = 0.0
+                self._active_cool_started_mono = None
                 self.state["active_bed_cooling"] = False
                 if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
                     self.state["stage_pl"] = (
@@ -1189,7 +1189,7 @@ class PrinterHub:
         if self._active_cool_fan_on:
             await self.set_cooling_fans(False)
         self._active_cool_fan_on = False
-        self._active_cool_started_mono = 0.0
+        self._active_cool_started_mono = None
         self.state["bed_cooldown_waiting"] = False
         self.state["active_bed_cooling"] = False
         self.state["plate_cleared"] = True
@@ -2547,7 +2547,7 @@ class PrinterHub:
             self._bed_cooldown_armed = False
             self._cancel_active_cool_reconfirm()
             self._active_cool_fan_on = False
-            self._active_cool_started_mono = 0.0
+            self._active_cool_started_mono = None
             self.state["bed_cooldown_waiting"] = False
             self.state["active_bed_cooling"] = False
             return
@@ -2570,7 +2570,7 @@ class PrinterHub:
             if was_active_fan:
                 await self.set_cooling_fans(False)
                 self._active_cool_fan_on = False
-                self._active_cool_started_mono = 0.0
+                self._active_cool_started_mono = None
                 self.state["active_bed_cooling"] = False
             if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
                 self.state["stage_pl"] = (
@@ -2606,14 +2606,14 @@ class PrinterHub:
 
         if (
             self._active_cool_fan_on
-            and self._active_cool_started_mono > 0.0
+            and self._active_cool_started_mono is not None
             and (time.monotonic() - self._active_cool_started_mono) >= 1500.0
         ):
             self._bed_cooldown_armed = False
             self._cancel_active_cool_reconfirm()
             await self.set_cooling_fans(False)
             self._active_cool_fan_on = False
-            self._active_cool_started_mono = 0.0
+            self._active_cool_started_mono = None
             self.state["bed_cooldown_waiting"] = False
             self.state["active_bed_cooling"] = False
             if self.state.get("gcode_state") == "FINISH" and not self.state.get("plate_cleared"):
@@ -3769,7 +3769,7 @@ class PrinterHub:
                         self._bed_cooldown_armed = False
                         self._cancel_active_cool_reconfirm()
                         self._active_cool_fan_on = False
-                        self._active_cool_started_mono = 0.0
+                        self._active_cool_started_mono = None
                         self.state["bed_cooldown_waiting"] = False
                         self.state["active_bed_cooling"] = False
                         self.state["stage_pl"] = (
@@ -4022,7 +4022,7 @@ class PrinterHub:
         self._bed_cooldown_armed = False
         self._cancel_active_cool_reconfirm()
         self._active_cool_fan_on = False
-        self._active_cool_started_mono = 0.0
+        self._active_cool_started_mono = None
         self.state["bed_cooldown_waiting"] = False
         self.state["active_bed_cooling"] = False
         logger.info("Started tracking print session #%s (%s): '%s'", existing_id, drv_type, sess.subtask_name or sess.gcode_file)
@@ -5015,7 +5015,7 @@ class PrinterHub:
             self._bed_cooldown_armed = False
             self._cancel_active_cool_reconfirm()
             self._active_cool_fan_on = False
-            self._active_cool_started_mono = 0.0
+            self._active_cool_started_mono = None
             self.state["bed_cooldown_waiting"] = False
             self.state["active_bed_cooling"] = False
             self.state["stage_pl"] = (
