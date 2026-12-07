@@ -466,6 +466,7 @@ class PrinterHub:
         self._active_cool_sweep_task: asyncio.Task | None = None
         self._active_cool_sweep_cfg: dict[str, float] | None = None
         self._ams_lite_unlock_watch: dict[str, Any] | None = None
+        self._slot_overrides: dict[str, dict[str, Any]] = {}
         self._cleared_subtask: str = ""
         self.on_spools_updated_cb: Any = None
 
@@ -554,6 +555,11 @@ class PrinterHub:
             "active_slot": None,
             "ams_trays": {},
             "ams_units_info": {},
+            "ams_backup_groups": [],
+            "ams_auto_switch": None,
+            "ams_rfid_insert_read": None,
+            "ams_rfid_startup_read": None,
+            "ams_slot_overrides": {},
             "bed_cooldown_waiting": False,
             "bed_cooldown_target": 35.0,
             "active_bed_cooling": False,
@@ -909,6 +915,10 @@ class PrinterHub:
                     "skipped_objects_count": 0,
                     "skipped_object_names": [],
                     "firmware_version": "",
+                    "ams_backup_groups": [],
+                    "ams_auto_switch": None,
+                    "ams_rfid_insert_read": None,
+                    "ams_rfid_startup_read": None,
                 }
             )
 
@@ -967,6 +977,7 @@ class PrinterHub:
 
         self.state["printer_id"] = new_id
         self._runtime_printer_id = new_id
+        self._refresh_active_slot_overrides_state()
         self.state["name"] = printer["name"] or (f"Bambu Lab {model_name}" if drv_type == "bambu" else model_name)
         self.state["brand"] = brand
         self.state["driver_type"] = drv_type
@@ -1008,9 +1019,14 @@ class PrinterHub:
     async def reload_active_printer_meta(self) -> None:
         conn = await get_db()
         mat_hint = "PLA"
+        raw_overrides = ""
         try:
             cur = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
             printer = await cur.fetchone()
+            cur_ov = await conn.execute("SELECT value FROM settings WHERE key = 'ams_slot_overrides' LIMIT 1")
+            ov_row = await cur_ov.fetchone()
+            if ov_row and ov_row["value"]:
+                raw_overrides = str(ov_row["value"])
             if printer:
                 p_keys = printer.keys()
                 msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
@@ -1021,6 +1037,7 @@ class PrinterHub:
                         mat_hint = str(srow["material"])
         finally:
             await conn.close()
+        self._load_slot_overrides_from_raw(raw_overrides)
         if printer:
             async with self._mqtt_payload_lock:
                 prev_id = self.state.get("printer_id")
@@ -1386,6 +1403,127 @@ class PrinterHub:
         )
         return ok
 
+    def _load_slot_overrides_from_raw(self, raw_json: str | None) -> None:
+        parsed: dict[str, dict[str, Any]] = {}
+        if raw_json:
+            try:
+                obj = json.loads(raw_json)
+                if isinstance(obj, dict):
+                    for k, v in obj.items():
+                        if isinstance(v, dict):
+                            parsed[str(k)] = dict(v)
+            except Exception:
+                parsed = {}
+        self.set_slot_overrides(parsed)
+
+    def _refresh_active_slot_overrides_state(self) -> None:
+        pr_id = self.state.get("printer_id")
+        active: dict[str, dict[str, Any]] = {}
+        prefix = f"{int(pr_id)}:" if pr_id is not None else None
+        for k, v in self._slot_overrides.items():
+            if not isinstance(v, dict):
+                continue
+            if prefix is not None:
+                if k.startswith(prefix):
+                    active[k[len(prefix):]] = dict(v)
+            else:
+                parts = k.split(":")
+                if len(parts) == 3:
+                    active[f"{parts[1]}:{parts[2]}"] = dict(v)
+        self.state["ams_slot_overrides"] = active
+
+    def set_slot_overrides(self, overrides: dict[str, dict[str, Any]] | None) -> None:
+        clean: dict[str, dict[str, Any]] = {}
+        if isinstance(overrides, dict):
+            for k, v in overrides.items():
+                if isinstance(v, dict):
+                    clean[str(k)] = dict(v)
+        self._slot_overrides = clean
+        self._refresh_active_slot_overrides_state()
+
+    def get_slot_override(self, printer_id: int | None, ams_id: int, slot_id: int) -> dict[str, Any] | None:
+        pid = printer_id if printer_id is not None else self.state.get("printer_id")
+        if pid is None:
+            return None
+        rec = self._slot_overrides.get(f"{int(pid)}:{int(ams_id)}:{int(slot_id)}")
+        return dict(rec) if isinstance(rec, dict) else None
+
+    def is_slot_bypassed(self, printer_id: int | None, ams_id: int, slot_id: int) -> bool:
+        rec = self.get_slot_override(printer_id, ams_id, slot_id)
+        return bool(rec and str(rec.get("mode") or "").lower() == "dryer_feed")
+
+    def has_any_bypass_on_ams(self, printer_id: int | None, ams_id: int) -> bool:
+        pid = printer_id if printer_id is not None else self.state.get("printer_id")
+        if pid is None:
+            return False
+        prefix = f"{int(pid)}:{int(ams_id)}:"
+        for k, v in self._slot_overrides.items():
+            if k.startswith(prefix) and isinstance(v, dict) and str(v.get("mode") or "").lower() == "dryer_feed":
+                return True
+        return False
+
+    @staticmethod
+    def decode_filam_bak_groups(raw_filam_bak: Any) -> list[list[str]]:
+        """Decode Bambu firmware `print.filam_bak` auto-refill backup groups into lists of `ams_id:slot_id` keys."""
+        if not isinstance(raw_filam_bak, list):
+            return []
+        groups: list[list[str]] = []
+        for entry in raw_filam_bak:
+            members: list[str] = []
+            if isinstance(entry, int) and entry > 0:
+                for bit in range(16):
+                    if entry & (1 << bit):
+                        members.append(f"{bit // 4}:{bit % 4}")
+            elif isinstance(entry, str) and entry.strip():
+                try:
+                    val = int(entry.strip(), 0)
+                    if val > 0:
+                        for bit in range(16):
+                            if val & (1 << bit):
+                                members.append(f"{bit // 4}:{bit % 4}")
+                except ValueError:
+                    pass
+            elif isinstance(entry, list):
+                for item in entry:
+                    if isinstance(item, int) and 0 <= item < 16:
+                        members.append(f"{item // 4}:{item % 4}")
+                    elif isinstance(item, str) and ":" in item:
+                        members.append(item.strip())
+            if len(members) >= 2:
+                groups.append(members)
+        return groups
+
+    def is_pair_in_backup_group(self, src_ams: int, src_slot: int, bak_ams: int, bak_slot: int) -> bool:
+        k1 = f"{int(src_ams)}:{int(src_slot)}"
+        k2 = f"{int(bak_ams)}:{int(bak_slot)}"
+        for grp in (self.state.get("ams_backup_groups") or []):
+            if isinstance(grp, list) and k1 in grp and k2 in grp:
+                return True
+        return False
+
+    async def send_print_option(
+        self,
+        auto_switch_filament: bool | None = None,
+        auto_recovery: bool | None = None,
+    ) -> bool:
+        """Send Bambu LAN MQTT `print_option` to enable/disable AMS Filament Backup (auto_switch_filament)."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        inner: dict[str, Any] = {
+            "sequence_id": self._next_seq(),
+            "command": "print_option",
+        }
+        if auto_switch_filament is not None:
+            inner["auto_switch_filament"] = bool(auto_switch_filament)
+        if auto_recovery is not None:
+            inner["auto_recovery"] = bool(auto_recovery)
+        ok = self._publish_command({"print": inner})
+        if ok:
+            if auto_switch_filament is not None:
+                self.state["ams_auto_switch"] = bool(auto_switch_filament)
+            self._publish_command({"pushing": {"sequence_id": self._next_seq(), "command": "pushall"}})
+        return ok
+
     async def send_ams_user_setting(
         self,
         ams_id: int,
@@ -1407,7 +1545,13 @@ class PrinterHub:
             inner["startup_read_option"] = bool(startup_read_option)
         if calibrate_remain_flag is not None:
             inner["calibrate_remain_flag"] = bool(calibrate_remain_flag)
-        return self._publish_command({"print": inner})
+        ok = self._publish_command({"print": inner})
+        if ok:
+            if tray_read_option is not None:
+                self.state["ams_rfid_insert_read"] = bool(tray_read_option)
+            if startup_read_option is not None:
+                self.state["ams_rfid_startup_read"] = bool(startup_read_option)
+        return ok
 
     async def arm_ams_lite_unlock_watch(
         self,
@@ -1416,10 +1560,10 @@ class PrinterHub:
         target_profile: dict[str, Any],
         mode: str = "auto_refill",
     ) -> dict[str, Any]:
-        """Disable automatic RFID scanning on AMS Lite (`tray_read_option=false`, `startup_read_option=false`)
+        """Disable automatic RFID scanning on AMS / AMS Lite (`tray_read_option=false`, `startup_read_option=false`)
         and either immediately write `target_profile` (if the slot is already non-RFID / unlocked) or arm a
         live MQTT watcher that automatically pushes `target_profile` the instant the user pulls filament 3 cm
-        out of the feeder and pushes it back in (which clears AMS Lite's RAM tag_uid without re-scanning RFID)."""
+        out of the feeder and pushes it back in (which clears AMS's RAM tag_uid without re-scanning RFID)."""
         rfid_disabled = await self.send_ams_user_setting(
             ams_id=ams_id,
             tray_read_option=False,
@@ -1449,6 +1593,8 @@ class PrinterHub:
                     bed_temp=target_profile.get("bed_temp"),
                     nozzle_temp=target_profile.get("nozzle_temp"),
                 )
+            if mode == "auto_refill":
+                await self.send_print_option(auto_switch_filament=True)
             self._ams_lite_unlock_watch = None
             self.state["ams_lite_unlock"] = {
                 "status": "completed",
@@ -1464,7 +1610,7 @@ class PrinterHub:
             await self.broadcast("state")
             return dict(self.state["ams_lite_unlock"])
 
-        # Slot still has a cached Bambu RFID tag in AMS Lite RAM — arm live reinsert watcher!
+        # Slot still has a cached Bambu RFID tag in AMS RAM — arm live reinsert watcher!
         watch = {
             "status": "waiting_remove",
             "mode": mode,
@@ -1488,7 +1634,7 @@ class PrinterHub:
         restored = False
         rescanned = False
         eff_ams = int(prev["ams_id"]) if prev else int(ams_id)
-        if restore_rfid:
+        if restore_rfid and not self.has_any_bypass_on_ams(self.state.get("printer_id"), eff_ams):
             restored = await self.send_ams_user_setting(
                 ams_id=eff_ams,
                 tray_read_option=True,
@@ -1500,8 +1646,8 @@ class PrinterHub:
         return {"ok": True, "restored_rfid_read": restored, "rescanned_slot": rescanned}
 
     async def _check_ams_lite_unlock_watch(self) -> None:
-        """Called whenever live MQTT `ams_trays` updates. Detects filament pull-out -> re-insert on AMS Lite
-        while `tray_read_option=false` and automatically injects the armed Virtual RFID / Auto-Refill profile."""
+        """Called whenever live MQTT `ams_trays` updates. Detects filament pull-out -> re-insert on AMS / AMS Lite
+        while `tray_read_option=false` and automatically injects the armed Virtual RFID / Auto-Refill / Dryer Feed profile."""
         watch = self._ams_lite_unlock_watch
         if not watch:
             return
@@ -1544,6 +1690,8 @@ class PrinterHub:
                     bed_temp=prof.get("bed_temp"),
                     nozzle_temp=prof.get("nozzle_temp"),
                 )
+            if str(watch.get("mode") or "") == "auto_refill":
+                await self.send_print_option(auto_switch_filament=True)
             self._ams_lite_unlock_watch = None
             self.state["ams_lite_unlock"] = {
                 "status": "completed",
@@ -1559,22 +1707,37 @@ class PrinterHub:
             try:
                 is_pl = self._is_pl()
                 lbl = watch.get("slot_label") or f"A{int(watch['slot_id']) + 1}"
-                await emit_notification(
-                    category="info",
-                    severity="success",
-                    title=(
-                        f"🔓 Slot {lbl} odblokowany (AMS Lite)"
+                if str(watch.get("mode") or "") == "dryer_feed":
+                    n_title = (
+                        f"🔥 Podajnik z suszarki gotowy na wlocie {lbl}"
                         if is_pl
-                        else f"🔓 Slot {lbl} Unlocked (AMS Lite)"
-                    ),
-                    body=(
+                        else f"🔥 Dryer Feed Ready on AMS Inlet {lbl}"
+                    )
+                    n_body = (
+                        f"Wysłano profil z suszarki ({prof.get('tray_type', 'PLA')} / {prof.get('tray_info_idx', 'GFL99')}) do wlotu {lbl} — drukarka zignoruje zaparkowaną szpulę z uchwytu i policzy gramy z suszarki."
+                        if is_pl
+                        else f"Pushed dryer spool profile ({prof.get('tray_type', 'PLA')} / {prof.get('tray_info_idx', 'GFL99')}) to inlet {lbl} — printer will ignore the parked hub spool and deduct grams from the dryer spool."
+                    )
+                else:
+                    n_title = (
+                        f"🔓 Slot {lbl} odblokowany (AMS / AMS Lite)"
+                        if is_pl
+                        else f"🔓 Slot {lbl} Unlocked (AMS / AMS Lite)"
+                    )
+                    n_body = (
                         f"Wysłano profil {prof.get('tray_type', 'PLA')} ({prof.get('tray_info_idx', 'GFL99')}) do slotu {lbl} — natywny 0 g Auto-Refill / Wirtualny RFID gotowy!"
                         if is_pl
                         else f"Pushed {prof.get('tray_type', 'PLA')} ({prof.get('tray_info_idx', 'GFL99')}) to slot {lbl} — native 0 g Auto-Refill / Virtual RFID is ready!"
-                    ),
+                    )
+                await emit_notification(
+                    category="info",
+                    severity="success",
+                    title=n_title,
+                    body=n_body,
+                    broadcast_ws_cb=self.broadcast_raw,
                 )
             except Exception as exc:
-                logger.debug("AMS Lite unlock notify skipped: %s", exc)
+                logger.debug("AMS unlock notify skipped: %s", exc)
 
     def record_mid_print_spool_swap(
         self,
@@ -2190,6 +2353,7 @@ class PrinterHub:
                     settings = await get_all_settings(conn)
                     self._notif_prefs = settings
                     self._prefs_loaded_mono = time.monotonic()
+                    self._load_slot_overrides_from_raw(settings.get("ams_slot_overrides") or "")
                     if printer:
                         p_keys = printer.keys()
                         msid = printer["mounted_spool_id"] if "mounted_spool_id" in p_keys else None
@@ -3411,7 +3575,16 @@ class PrinterHub:
         ams_block = pr.get("ams")
         trays_updated = False
 
+        if "filam_bak" in pr:
+            self.state["ams_backup_groups"] = self.decode_filam_bak_groups(pr.get("filam_bak"))
+        if "auto_switch_filament" in pr and pr.get("auto_switch_filament") is not None:
+            self.state["ams_auto_switch"] = bool(pr.get("auto_switch_filament"))
+
         if isinstance(ams_block, dict):
+            if "insert_flag" in ams_block and ams_block.get("insert_flag") is not None:
+                self.state["ams_rfid_insert_read"] = bool(ams_block.get("insert_flag"))
+            if "power_on_flag" in ams_block and ams_block.get("power_on_flag") is not None:
+                self.state["ams_rfid_startup_read"] = bool(ams_block.get("power_on_flag"))
             if "tray_now" in ams_block and ams_block["tray_now"] is not None:
                 self._apply_tray_now(ams_block["tray_now"])
 
@@ -3756,6 +3929,9 @@ class PrinterHub:
     async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
         printer_id = self.state.get("printer_id")
         if not printer_id or not tray_info.get("is_rfid") or not tray_info.get("present"):
+            return
+        if self.is_slot_bypassed(printer_id, ams_id, slot_id):
+            # AMS inlet is in Dryer Feed Bypass mode — never let the parked spool's RFID overwrite it!
             return
 
         sig = f"{tray_info['tray_uuid']}|{tray_info['tag_uid']}"
@@ -5939,9 +6115,84 @@ class PrinterHub:
             except Exception as exc:
                 logger.debug("Post-print auto-backup error: %s", exc)
 
+        if drv_type == "bambu":
+            try:
+                await self._maybe_auto_restore_ams_refill_spoof(printer_id, is_pl)
+            except Exception as exc:
+                logger.debug("Post-print AMS Auto-Refill auto-restore skipped: %s", exc)
+
         await self.broadcast("refresh")
         if drv_type == "bambu":
             asyncio.create_task(self._delayed_cloud_sync())
+
+    async def _maybe_auto_restore_ams_refill_spoof(self, printer_id: int | None, is_pl: bool) -> bool:
+        """If an AMS Auto-Refill Any-Color spoof was armed with auto_restore_on_finish=True,
+        automatically restore the spoofed slot's real profile & RFID auto-read once the print finishes."""
+        conn = await get_db()
+        rec: dict[str, Any] | None = None
+        try:
+            cur = await conn.execute("SELECT value FROM settings WHERE key = 'ams_refill_spoof_state' LIMIT 1")
+            row = await cur.fetchone()
+            raw = str(row["value"] or "") if row else ""
+            if not raw:
+                return False
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict) or not parsed.get("active"):
+                return False
+            if parsed.get("auto_restore_on_finish") is False:
+                return False
+            rec_pid = parsed.get("printer_id")
+            if rec_pid is not None and printer_id is not None and int(rec_pid) != int(printer_id):
+                return False
+            rec = parsed
+            await set_setting(conn, "ams_refill_spoof_state", "")
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        if not rec:
+            return False
+
+        restore_ams = int(rec.get("spoofed_ams_id", rec.get("backup_ams_id", 0)))
+        restore_slot = int(rec.get("spoofed_slot_id", rec.get("backup_slot_id", 1)))
+        restore_lbl = str(
+            rec.get("spoofed_label")
+            or rec.get("backup_label")
+            or f"{chr(ord('A') + restore_ams)}{restore_slot + 1}"
+        )
+        await self.send_ams_filament_setting(
+            ams_id=restore_ams,
+            tray_id=restore_slot,
+            tray_info_idx=str(rec.get("orig_tray_info_idx") or "GFL99"),
+            tray_color_rgba=str(rec.get("orig_color") or "FFFFFFFF"),
+            nozzle_temp_min=int(rec.get("orig_nozzle_temp_min") or 190),
+            nozzle_temp_max=int(rec.get("orig_nozzle_temp_max") or 230),
+            tray_type=str(rec.get("orig_type") or "PLA"),
+        )
+        if rec.get("rfid_disabled") and not self.has_any_bypass_on_ams(printer_id, restore_ams):
+            await self.send_ams_user_setting(
+                ams_id=restore_ams,
+                tray_read_option=True,
+                startup_read_option=True,
+            )
+            await self.send_ams_get_rfid(restore_ams, restore_slot)
+
+        await emit_notification(
+            category="info",
+            severity="info",
+            title=(
+                f"↩️ Przywrócono prawdziwy kolor slotu {restore_lbl}"
+                if is_pl
+                else f"↩️ Restored Real Color on Slot {restore_lbl}"
+            ),
+            body=(
+                f"Po zakończeniu wydruku SpoolPilot automatycznie cofnął maskowanie Auto-Refill na slocie {restore_lbl} ({rec.get('orig_type', 'PLA')})."
+                if is_pl
+                else f"After print completion, SpoolPilot automatically restored the real profile on slot {restore_lbl} ({rec.get('orig_type', 'PLA')})."
+            ),
+            broadcast_ws_cb=self.broadcast_raw,
+        )
+        return True
 
     async def _delayed_cloud_sync(self) -> None:
         for wait_s in (15.0, 45.0):

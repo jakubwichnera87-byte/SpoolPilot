@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.83 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.84 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.83</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.84</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -70,6 +70,7 @@
 
       <div class="sidebar-footer">
         <button type="button" id="btn-open-feature-map" class="btn btn-secondary btn-sm sidebar-map-btn" onclick="openPcFeatureMapModal()" data-i18n="nav.all_features">🗺️ All Features</button>
+        <a id="btn-open-pdf-manual" href="/docs/manual.pdf" target="_blank" rel="noopener" class="btn btn-ghost btn-sm sidebar-map-btn" style="text-decoration:none;text-align:center" title="Full SpoolPilot PC &amp; Windows PDF Manual">📘 PDF Manual</a>
         <select id="sel-lang" class="status-pill cloud-btn sidebar-lang-select" data-i18n-title="topbar.lang_title" title="Interface Language">
           <option value="en">🇬🇧 EN</option>
           <option value="pl">🇵🇱 PL</option>
@@ -1106,13 +1107,20 @@
           </div>
 
           <div class="two-col-grid">
-            <!-- 2. 1-Click MQTT Auto-Refill Any Color (Spoof + Restore) -->
+            <!-- 2. 1-Click Smart 0g Auto-Refill Any Color (Auto RFID Solver + Restore) -->
             <div class="card" id="card-ams-mqtt-refill">
               <div class="card-header" style="margin-bottom:10px">
                 <div>
                   <h2 data-i18n="ams_swap.mqtt_title">🥈 1-Click MQTT Auto-Refill Any Color</h2>
-                  <div class="muted-line" data-i18n="ams_swap.mqtt_sub">Temporarily mirrors the depleting slot's color &amp; profile onto a backup slot so Bambu Auto-Refill uses it to the last centimeter. Restore real color in 1 click after printing.</div>
+                  <div class="muted-line" data-i18n="ams_swap.mqtt_sub">Automatically solves Bambu RFID locks, enables firmware AMS Filament Backup, and links any two colors to burn the depleting spool down to 0 g without swapping spools!</div>
                 </div>
+              </div>
+              <div id="ams-smart-backup-bar" class="btn-row wrap" style="margin-bottom:10px;align-items:center;justify-content:space-between;background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;padding:8px 10px">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span id="ams-backup-fw-badge" class="badge">🔄 AMS Filament Backup: —</span>
+                  <span id="ams-backup-groups-strip" class="muted-line" style="font-size:0.78rem"></span>
+                </div>
+                <button type="button" id="btn-ams-backup-toggle" class="btn btn-secondary btn-sm" onclick="togglePcAmsFilamentBackup(true)">⚡ Enable Firmware Backup</button>
               </div>
               <div id="ams-mqtt-active-pill" class="ams-spoof-banner hidden" style="margin-bottom:10px">
                 <span id="ams-mqtt-active-text"></span>
@@ -1138,12 +1146,17 @@
                   </select>
                 </label>
               </div>
+              <label class="checkbox-row box-check" style="margin-bottom:8px">
+                <input type="checkbox" id="chk-refill-auto-restore" checked />
+                <span id="lbl-refill-auto-restore">Auto-restore real slot color &amp; RFID auto-read when print finishes</span>
+              </label>
               <label class="checkbox-row box-check" style="margin-bottom:10px">
                 <input type="checkbox" id="chk-refill-disable-rfid" />
-                <span data-i18n="ams_swap.chk_disable_rfid">Temporarily disable AMS RFID scan on insertion (helps on full AMS; on AMS Lite with Bambu RFID, use Spool-Finisher 3MF above).</span>
+                <span data-i18n="ams_swap.chk_disable_rfid">Temporarily disable AMS RFID scan on insertion (manual bridge fallback).</span>
               </label>
               <div class="btn-row wrap">
-                <button type="button" id="btn-refill-activate" class="btn btn-primary btn-sm" onclick="activatePcAmsAutoRefill()" data-i18n="ams_swap.btn_activate_refill">⚡ Activate Auto-Refill Bridge</button>
+                <button type="button" id="btn-refill-smart" class="btn btn-primary btn-sm" onclick="activatePcSmartAutoRefill()">⚡ 1-Click Smart 0 g Auto-Refill (Auto RFID Solver)</button>
+                <button type="button" id="btn-refill-activate" class="btn btn-secondary btn-sm" onclick="activatePcAmsAutoRefill()" data-i18n="ams_swap.btn_activate_refill">⚡ Manual Bridge</button>
                 <button type="button" id="btn-refill-restore" class="btn btn-secondary btn-sm" onclick="restorePcAmsAutoRefill()" data-i18n="ams_swap.restore_btn">↩️ Restore Real Color</button>
               </div>
               <div id="ams-mqtt-result-box" class="ams-swap-result hidden" style="margin-top:10px"></div>
@@ -1246,6 +1259,51 @@
                 <div id="ams-lite-unlock-status" class="ams-swap-result hidden"></div>
               </div>
             </div>
+          </div>
+
+          <!-- 5. AMS Dryer Feed Bypass (External Dryer Spool straight into AMS Inlet with Parked Hub Spool) -->
+          <div class="card" id="card-ams-dryer-feed" style="margin-top:14px">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <h2 id="df-hub-title">🔥 AMS Dryer Feed Bypass (External Dryer → AMS Inlet)</h2>
+                <div class="muted-line" id="df-hub-sub">Print straight from an external filament dryer (Sunlu / Creality / PolyDryer) routed into an AMS or AMS Lite inlet while a completely different spool stays mounted on that holder! Suppresses RFID overwrites, pushes Virtual RFID + K-factor, deducts exact grams from the dryer spool, and restores the parked hub spool in 1 click.</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="refreshPcDryerFeedStatus()" id="btn-df-refresh">🔄 Refresh</button>
+            </div>
+            <div id="ams-dryer-feed-active-list" class="form-stack" style="margin-bottom:12px"></div>
+            <div class="form-row three-col" style="margin-bottom:10px">
+              <label>
+                <span id="df-lbl-slot">AMS / AMS Lite Inlet</span>
+                <select id="sel-df-slot" class="input">
+                  <option value="0:0">Slot A1</option>
+                  <option value="0:1">Slot A2</option>
+                  <option value="0:2">Slot A3</option>
+                  <option value="0:3">Slot A4</option>
+                </select>
+              </label>
+              <label>
+                <span id="df-lbl-spool">Dryer / External Spool</span>
+                <select id="sel-df-spool" class="input"></select>
+              </label>
+              <label>
+                <span id="df-lbl-note">Dryer Source Note (optional)</span>
+                <input type="text" id="inp-df-label" class="input" maxlength="80" placeholder="Sunlu S2 / Space Pi (55°C)" />
+              </label>
+            </div>
+            <div class="form-row two-col" style="margin-bottom:10px">
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-df-suppress-rfid" checked />
+                <span id="df-lbl-suppress">Suppress parked spool RFID scan &amp; lock slot to dryer spool</span>
+              </label>
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-df-send-k" checked />
+                <span id="df-lbl-sendk">Push dryer spool Virtual RFID + K-factor to AMS via MQTT</span>
+              </label>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-df-enable" class="btn btn-primary btn-sm" onclick="enablePcDryerFeed()">🔥 Enable Dryer Feed on AMS Inlet</button>
+            </div>
+            <div id="df-result-box" class="ams-swap-result hidden" style="margin-top:10px"></div>
           </div>
         </div>
       </section>
@@ -2040,7 +2098,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.83 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.84 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

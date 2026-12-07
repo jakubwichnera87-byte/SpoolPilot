@@ -1881,14 +1881,20 @@ function trSlotSubtitle(raw) {
 }
 
 function renderSingleSlotCard(slot) {
+  const pl = isPlLang();
   const sp = slot.spool;
   const hw = slot.hardware;
+  const df = slot.dryer_feed || null;
+  const peers = Array.isArray(slot.backup_group_peers) ? slot.backup_group_peers : [];
   const slotTitleDisp = trSlotTitle(slot.title);
   const slotSubDisp = trSlotSubtitle(slot.subtitle);
   const activeCls = slot.is_active_extruder ? " active-extruder" : "";
   const dueCls = sp && sp.drying?.needs_drying ? " needs-drying" : "";
+  const dfCls = df ? " dryer-feed-active" : "";
   let badgeHtml = `<span class="slot-tag">${esc(_t("slots.empty"))}</span>`;
-  if (sp) {
+  if (df) {
+    badgeHtml = `<span class="slot-tag" style="background:rgba(249,115,22,0.18);color:#fb923c;border:1px solid rgba(249,115,22,0.45)">🔥 ${pl ? "Suszarka → AMS" : "Dryer Feed"}</span>`;
+  } else if (sp) {
     badgeHtml = sp.is_rfid
       ? `<span class="slot-tag rfid">RFID Bambu</span>`
       : `<span class="slot-tag manual">${esc(slot.manual_lock ? _t("slots.manual_locked") : _t("slots.manual"))}</span>`;
@@ -1896,19 +1902,36 @@ function renderSingleSlotCard(slot) {
     badgeHtml = `<span class="slot-tag">${esc(_t("slots.detected", { type: hw.tray_type }))}</span>`;
   }
 
+  const peerPillHtml = peers.length
+    ? `<div style="font-size:0.72rem;padding:3px 7px;border-radius:7px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.38);color:#34d399;margin-top:4px">🔗 Auto-Refill → ${esc(peers.join(", "))}</div>`
+    : "";
+
+  const dryerBypassBoxHtml = df
+    ? `<div style="font-size:0.72rem;padding:5px 7px;border-radius:8px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.35);color:#fdba74;margin-top:4px;display:flex;flex-direction:column;gap:3px">
+        <span>🔥 <strong>${esc(df.dryer_label || (pl ? "Zewn. suszarka" : "External Dryer"))}</strong></span>
+        ${df.parked_spool_label ? `<span style="opacity:.85">${pl ? "Na uchwycie:" : "Parked on hub:"} ${esc(df.parked_spool_label)}</span>` : ""}
+        ${df.rfid_drift ? `<span style="color:#fbbf24">⚠️ ${pl ? "Wykryto RFID szpuli z uchwytu — wysuń/wsuń końcówkę" : "Parked RFID detected — pull/reinsert tip"}</span>` : ""}
+      </div>`
+    : "";
+
   if (!sp) {
     const hwHex = hw && hw.present && hw.hex ? hw.hex : "#1e293b";
     const hwDarkCls = isDarkHexColor(hwHex) ? " dark-spool-ring" : "";
     const hwHint = hw && hw.present && hw.tray_type ? `${esc(hw.tray_type)} (${esc(hw.hex)})` : esc(_t("slots.no_spool"));
+    const bypassBtnHtml = !slot.is_external
+      ? `<button class="btn btn-ghost btn-sm" title="${pl ? "Drukuj z suszarki na tym wlocie AMS" : "Feed external dryer spool into this AMS inlet"}" onclick="openPcDryerFeedForSlot(${Number(slot.ams_id)}, ${Number(slot.slot_id)})">🔌</button>`
+      : "";
     return `
-      <div class="slot-card${activeCls}">
+      <div class="slot-card${activeCls}${dfCls}">
         <div class="slot-top"><span class="slot-title">${esc(slotTitleDisp)}</span>${badgeHtml}</div>
         <div class="slot-spool-body">
           <div class="spool-ring${hwDarkCls}" style="background:${esc(hwHex)}"></div>
           <div class="slot-spool-info"><div class="slot-mat">${esc(slotSubDisp)}</div><div class="slot-color-txt">${hwHint}</div></div>
         </div>
+        ${peerPillHtml}${dryerBypassBoxHtml}
         <div class="slot-actions">
-          <button class="btn btn-secondary btn-sm" style="width:100%" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, null)'>${esc(_t("slots.assign"))}</button>
+          <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, null)'>${esc(_t("slots.assign"))}</button>
+          ${bypassBtnHtml}
         </div>
       </div>`;
   }
@@ -1918,8 +1941,13 @@ function renderSingleSlotCard(slot) {
   const dr = sp.drying || {};
   const mState = getMoistureState(dr);
   const dryAttr = mState === "drying" && dr.drying_until ? ` data-dryer-until="${esc(dr.drying_until)}"` : "";
+  const bypassActionHtml = df
+    ? `<button class="btn btn-primary btn-sm" title="${pl ? "Zakończ podawanie z suszarki i przywróć szpulę z uchwytu" : "End Dryer Feed and restore parked hub spool"}" onclick="disablePcDryerFeed(${Number(slot.ams_id)}, ${Number(slot.slot_id)})">↩️ ${pl ? "Uchwyt" : "Hub"}</button>`
+    : (!slot.is_external
+      ? `<button class="btn btn-ghost btn-sm" title="${pl ? "Drukuj z suszarki na tym wlocie AMS (bez zdejmowania szpuli z uchwytu)" : "Feed external dryer spool into this AMS inlet (keep parked spool on holder)"}" onclick="openPcDryerFeedForSlot(${Number(slot.ams_id)}, ${Number(slot.slot_id)})">🔌</button>`
+      : "");
   return `
-    <div class="slot-card${activeCls}${dueCls}">
+    <div class="slot-card${activeCls}${dueCls}${dfCls}">
       <div class="slot-top"><span class="slot-title">${esc(slotTitleDisp)} ${slot.is_active_extruder ? "⚡" : ""}</span>${badgeHtml}</div>
       <div class="slot-spool-body">
         <div class="spool-ring${ringDarkCls}" style="background:${esc(sp.hex)}"></div>
@@ -1927,15 +1955,17 @@ function renderSingleSlotCard(slot) {
       </div>
       <div>
         <div class="slot-grams-row">
-          <span class="slot-grams-strong" style="cursor:pointer" title="${isPlLang() ? "Kliknij, żeby poprawić ilość filamentu" : "Click to correct the amount of filament"}" onclick="openWeighModal(${sp.id}, true)">${sp.remaining_g.toFixed(0)} g ✏️</span>
+          <span class="slot-grams-strong" style="cursor:pointer" title="${pl ? "Kliknij, żeby poprawić ilość filamentu" : "Click to correct the amount of filament"}" onclick="openWeighModal(${sp.id}, true)">${sp.remaining_g.toFixed(0)} g ✏️</span>
           <span class="muted-line">${sp.pct_left.toFixed(0)}% • ${fmtPln(sp.remaining_value_pln)}</span>
         </div>
         <div class="mini-bar"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
       </div>
       <div class="dry-pill ${esc(mState)}"${dryAttr} title="${esc(dryPillTitle(dr))}">${mState === "wet" ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}${mState === "drying" ? "" : ` <span style="opacity:.75;font-weight:400">• ${esc(dryAgoText(dr))}</span>`}</div>
+      ${peerPillHtml}${dryerBypassBoxHtml}
       <div class="slot-actions">
         <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
-        <button class="btn btn-secondary btn-sm" title="${isPlLang() ? "Wirtualny RFID: zapisz kolor, typ, temp. i K-factor do AMS przez MQTT" : "Virtual RFID: push color, material, temps & K-factor to AMS via MQTT"}" onclick="writeVirtualRfidToSlot(${Number(sp.id)}, ${Number(slot.ams_id)}, ${Number(slot.slot_id)})">📡</button>
+        ${bypassActionHtml}
+        <button class="btn btn-secondary btn-sm" title="${pl ? "Wirtualny RFID: zapisz kolor, typ, temp. i K-factor do AMS przez MQTT" : "Virtual RFID: push color, material, temps & K-factor to AMS via MQTT"}" onclick="writeVirtualRfidToSlot(${Number(sp.id)}, ${Number(slot.ams_id)}, ${Number(slot.slot_id)})">📡</button>
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
@@ -4825,10 +4855,15 @@ window.refreshPcAmsSpoofStatus = async () => {
     const active = Boolean(res?.active && res?.spoof);
     const pl = isPlLang();
     const sp = res?.spoof || {};
+    const spoofedLbl = sp.spoofed_label || sp.backup_label || "A2";
+    const peerLbl = sp.spoofed_side === "source" ? (sp.backup_label || "A2") : (sp.source_label || "A1");
+    const autoRestTxt = sp.auto_restore_on_finish !== false
+      ? (pl ? " (auto-przywrócenie po druku WŁ.)" : " (auto-restore after print ON)")
+      : "";
     const txt = active
       ? (pl
-        ? `⚡ Aktywny mostek Auto-Refill: slot ${sp.backup_label} udaje ${sp.source_label} (${sp.spoofed_type} #${String(sp.spoofed_color || "").slice(0, 6)}). Po druku przywróć prawdziwy kolor!`
-        : `⚡ Active Auto-Refill bridge: slot ${sp.backup_label} mirrors ${sp.source_label} (${sp.spoofed_type} #${String(sp.spoofed_color || "").slice(0, 6)}). Restore real color after print!`)
+        ? `⚡ Aktywny 0 g Auto-Refill: slot ${spoofedLbl} udaje ${peerLbl} (${sp.spoofed_type} #${String(sp.spoofed_color || "").slice(0, 6)})${autoRestTxt}.`
+        : `⚡ Active 0 g Auto-Refill: slot ${spoofedLbl} mirrors ${peerLbl} (${sp.spoofed_type} #${String(sp.spoofed_color || "").slice(0, 6)})${autoRestTxt}.`)
       : "";
     ["#dash-ams-spoof-banner", "#ams-mqtt-active-pill"].forEach((sel) => {
       document.querySelector(sel)?.classList.toggle("hidden", !active);
@@ -4848,7 +4883,7 @@ window.initPcAmsSwapPane = () => {
       const rem = Math.round(Number(s.remaining_g ?? Math.max(0, (s.label_weight || 1000) - (s.weight_used || 0))));
       return `<option value="${Number(s.id)}" data-rem="${rem}">#${Number(s.id)} ${esc(s.brand || "")} ${esc(s.material || "")} ${esc(s.color_name || "")} (${rem} g)</option>`;
     }).join("");
-  ["#sel-sf-source-spool", "#sel-sf-target-spool", "#sel-pswap-old-spool", "#sel-pswap-new-spool", "#sel-vrfid-spool"].forEach((sel) => {
+  ["#sel-sf-source-spool", "#sel-sf-target-spool", "#sel-pswap-old-spool", "#sel-pswap-new-spool", "#sel-vrfid-spool", "#sel-df-spool"].forEach((sel) => {
     const el = document.querySelector(sel);
     if (!el) return;
     const prev = el.value;
@@ -4872,6 +4907,7 @@ window.initPcAmsSwapPane = () => {
   window.refreshPcAmsSpoofStatus();
   if (typeof window.localizePcVirtualRfidHub === "function") window.localizePcVirtualRfidHub();
   if (typeof window.refreshPcAmsLiteStatus === "function") window.refreshPcAmsLiteStatus();
+  if (typeof window.refreshPcDryerFeedStatus === "function") window.refreshPcDryerFeedStatus();
 };
 
 window.analyzePcSpoolFinisher = async () => {
@@ -5042,12 +5078,15 @@ window.submitPcPauseSpoolSwap = async () => {
   }
 };
 
-// --- Virtual RFID (1-Click Color + Type + Temps + K-Factor) & AMS Lite Unlock ---
+// --- Virtual RFID (1-Click Color + Type + Temps + K-Factor) & AMS Lite Unlock & Dryer Feed ---
 window.localizePcVirtualRfidHub = () => {
   const pl = isPlLang();
   const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-  setT("vrfid-hub-title", pl ? "📡 Wirtualny RFID (Kolor + Temp. + K-factor) i 🔓 Odblokowanie AMS Lite" : "📡 Virtual RFID (Color + Temps + K-Factor) & 🔓 AMS Lite Unlock");
-  setT("vrfid-hub-sub", pl ? "1-klik zapisu koloru, profilu materiału (tray_info_idx), temperatur dyszy oraz współczynnika K-factor prosto z bazy SpoolPilot do slotu AMS przez LAN MQTT — plus live odblokowanie AMS Lite dla natywnego Auto-Refill 0 g." : "1-click push of spool color, material profile (tray_info_idx), min/max nozzle temps, and Pressure Advance K-factor straight into any AMS slot via LAN MQTT — plus live AMS Lite RFID unlock watcher for 0 g Auto-Refill.");
+  setT("btn-open-pdf-manual", pl ? "📘 Instrukcja PDF" : "📘 PDF Manual");
+  setT("lbl-refill-auto-restore", pl ? "Automatycznie przywróć prawdziwy kolor slotu i odczyt RFID po zakończeniu wydruku" : "Auto-restore real slot color & RFID auto-read when print finishes");
+  setT("btn-refill-smart", pl ? "⚡ 1-Klik: Kontynuuj z innego koloru (0 g, Auto-RFID)" : "⚡ 1-Click Smart 0 g Auto-Refill (Auto RFID Solver)");
+  setT("vrfid-hub-title", pl ? "📡 Wirtualny RFID (Kolor + Temp. + K-factor) i 🔓 Odblokowanie AMS / AMS Lite" : "📡 Virtual RFID (Color + Temps + K-Factor) & 🔓 AMS / AMS Lite Unlock");
+  setT("vrfid-hub-sub", pl ? "1-klik zapisu koloru, profilu materiału (tray_info_idx), temperatur dyszy oraz współczynnika K-factor prosto z bazy SpoolPilot do slotu AMS przez LAN MQTT — plus live odblokowanie AMS / AMS Lite dla natywnego Auto-Refill 0 g." : "1-click push of spool color, material profile (tray_info_idx), min/max nozzle temps, and Pressure Advance K-factor straight into any AMS slot via LAN MQTT — plus live AMS / AMS Lite RFID unlock watcher for 0 g Auto-Refill.");
   setT("btn-vrfid-refresh", pl ? "🔄 Odśwież sloty" : "🔄 Refresh Slots");
   setT("vrfid-writer-hdr", pl ? "📡 1-klik Wirtualny RFID (Magazyn / QR / NFC → AMS)" : "📡 1-Click Virtual RFID Writer (Inventory / QR / NFC → AMS)");
   setT("vrfid-lbl-spool", pl ? "Szpula z magazynu" : "Spool from Inventory");
@@ -5055,28 +5094,147 @@ window.localizePcVirtualRfidHub = () => {
   setT("vrfid-lbl-k", pl ? "K-factor (opcjonalnie, puste = K-factor szpuli)" : "K-Factor (optional override, blank = spool PA K)");
   setT("vrfid-lbl-unlock", pl ? "Automatycznie uzbrój AMS Lite Unlock jeśli slot ma RFID Bambu" : "Auto-arm AMS Lite Unlock if slot has Bambu RFID");
   setT("btn-vrfid-push", pl ? "📡 Zapisz Wirtualny RFID do slotu AMS" : "📡 Write Virtual RFID to AMS Slot");
-  setT("amslite-hdr", pl ? "🔓 Odblokowanie AMS Lite do 0 g Auto-Refill (nawet dla 2 szpul Bambu RFID!)" : "🔓 AMS Lite 0 g Auto-Refill Unlock (Even with 2 Bambu RFID Spools!)");
-  setT("amslite-desc", pl ? "Wyłącza auto-odczyt RFID w AMS Lite (tray_read_option=false). Jeśli slot zapasowy A2 ma zablokowany chip RFID, wysuń końcówkę filamentu z podajnika A2 na ~3 cm i wsuń z powrotem — SpoolPilot sam wykryje odblokowanie i sklonuje A1→A2, dzięki czemu drukarka zjedzie A1 do absolutnego 0 g!" : "Disables AMS Lite auto-RFID scan (tray_read_option=false). If backup slot A2 is RFID-locked, pull filament 3 cm out of A2 feeder and push back in — SpoolPilot detects unlock in real time and clones A1→A2 so native Auto-Refill burns A1 all the way to 0 g!");
+  setT("amslite-hdr", pl ? "🔓 Odblokowanie AMS / AMS Lite do 0 g Auto-Refill (nawet dla 2 szpul Bambu RFID!)" : "🔓 AMS / AMS Lite 0 g Auto-Refill Unlock (Even with 2 Bambu RFID Spools!)");
+  setT("amslite-desc", pl ? "Wyłącza auto-odczyt RFID w AMS (tray_read_option=false). Jeśli slot zapasowy A2 ma zablokowany chip RFID, wysuń końcówkę filamentu z podajnika A2 na ~3 cm i wsuń z powrotem — SpoolPilot sam wykryje odblokowanie i sklonuje A1→A2, dzięki czemu drukarka zjedzie A1 do absolutnego 0 g bez przekładania szpul!" : "Disables AMS auto-RFID scan (tray_read_option=false). If backup slot A2 is RFID-locked, pull filament 3 cm out of A2 feeder and push back in — SpoolPilot detects unlock in real time and clones A1→A2 so native Auto-Refill burns A1 all the way to 0 g without swapping spools!");
   setT("btn-amslite-unlock", pl ? "🔓 Uzbrój AMS Lite Unlock (0 g Auto-Refill)" : "🔓 Arm AMS Lite Unlock (0 g Auto-Refill)");
   setT("btn-amslite-restore", pl ? "↩️ Przywróć i odczytaj RFID" : "↩️ Restore & Re-read RFID");
+  // Dryer Feed Bypass card
+  setT("df-hub-title", pl ? "🔥 Podawanie z Suszarki na wlot AMS (Bypass szpuli z uchwytu)" : "🔥 AMS Dryer Feed Bypass (External Dryer → AMS Inlet)");
+  setT("df-hub-sub", pl ? "Drukuj bezpośrednio z zewnętrznej suszarki (Sunlu / Creality / PolyDryer) wpiętej w wlot AMS lub AMS Lite, na którym fizycznie wisi zupełnie inna szpula (nawet Bambu RFID)! Blokuje nadpisanie RFID, wysyła Wirtualny RFID + K-factor, rozlicza dokładne gramy ze szpuli w suszarce i 1 klikiem przywraca szpulę z uchwytu." : "Print straight from an external filament dryer (Sunlu / Creality / PolyDryer) routed into an AMS or AMS Lite inlet while a completely different spool stays mounted on that holder! Suppresses RFID overwrites, pushes Virtual RFID + K-factor, deducts exact grams from the dryer spool, and restores the parked hub spool in 1 click.");
+  setT("btn-df-refresh", pl ? "🔄 Odśwież" : "🔄 Refresh");
+  setT("df-lbl-slot", pl ? "Wlot AMS / AMS Lite" : "AMS / AMS Lite Inlet");
+  setT("df-lbl-spool", pl ? "Szpula w suszarce (zewnętrzna)" : "Dryer / External Spool");
+  setT("df-lbl-note", pl ? "Opis suszarki (opcjonalnie)" : "Dryer Source Note (optional)");
+  setT("df-lbl-suppress", pl ? "Zablokuj skan RFID szpuli z uchwytu i przypnij wlot do szpuli z suszarki" : "Suppress parked spool RFID scan & lock slot to dryer spool");
+  setT("df-lbl-sendk", pl ? "Wyślij Wirtualny RFID + K-factor szpuli z suszarki do AMS (MQTT)" : "Push dryer spool Virtual RFID + K-factor to AMS via MQTT");
+  setT("btn-df-enable", pl ? "🔥 Włącz podawanie z suszarki na wlot AMS" : "🔥 Enable Dryer Feed on AMS Inlet");
+};
+
+window.togglePcAmsFilamentBackup = async (enabled) => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/ams/filament-backup-toggle", {
+      method: "POST",
+      body: JSON.stringify({ enabled: Boolean(enabled) }),
+    });
+    await window.refreshPcAmsLiteStatus();
+    toast(
+      res.enabled
+        ? (pl ? "✅ Włączono AMS Filament Backup w drukarce!" : "✅ Enabled firmware AMS Filament Backup!")
+        : (pl ? "⏸️ Wyłączono AMS Filament Backup w drukarce." : "⏸️ Disabled firmware AMS Filament Backup.")
+    );
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.activatePcSmartAutoRefill = async () => {
+  const pl = isPlLang();
+  const [sa, ss] = String(document.getElementById("sel-refill-src-slot")?.value || "0:0").split(":").map(Number);
+  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
+  const autoRestore = document.getElementById("chk-refill-auto-restore") ? Boolean(document.getElementById("chk-refill-auto-restore").checked) : true;
+  const box = document.getElementById("ams-mqtt-result-box");
+  try {
+    const res = await api("/api/ams/smart-auto-refill", {
+      method: "POST",
+      body: JSON.stringify({
+        source_ams_id: sa,
+        source_slot_id: ss,
+        backup_ams_id: ba,
+        backup_slot_id: bs,
+        auto_restore_on_finish: autoRestore,
+      }),
+    });
+    await window.refreshPcAmsSpoofStatus();
+    await window.refreshPcAmsLiteStatus();
+    await loadDashboard();
+    if (box) {
+      box.classList.remove("hidden", "ok", "warn");
+      const sp = res.spoof || {};
+      if (res.strategy === "instant_backup_clone") {
+        box.classList.add("ok");
+        box.innerHTML = pl
+          ? `✅ <strong>Gotowe bez dotykania drukarki!</strong> Włączono <em>AMS Filament Backup</em> i sklonowano profil <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}). Gdy ${esc(sp.source_label)} zejdzie do 0 g, drukarka sama przełączy się na ${esc(sp.backup_label)}!`
+          : `✅ <strong>Ready with zero physical touch!</strong> Enabled <em>AMS Filament Backup</em> and cloned <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}). When ${esc(sp.source_label)} hits 0 g, AMS switches straight to ${esc(sp.backup_label)}!`;
+      } else if (res.strategy === "instant_source_clone") {
+        box.classList.add("ok");
+        box.innerHTML = pl
+          ? `🧠 <strong>Inteligentne ominięcie RFID (0 dotykania)!</strong> Ponieważ ${esc(sp.backup_label)} ma chip Bambu RFID, SpoolPilot sklonował jego profil w odwrotną stronę na edytowalny slot <strong>${esc(sp.source_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}) i włączył <em>AMS Filament Backup</em>. Drukarka widzi oba sloty jako parę Auto-Refill 0 g!`
+          : `🧠 <strong>Smart RFID Auto-Direction (zero touch)!</strong> Because ${esc(sp.backup_label)} is Bambu RFID-locked, SpoolPilot cloned its exact profile onto editable slot <strong>${esc(sp.source_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}) and enabled <em>AMS Filament Backup</em>. Firmware pairs them for 0 g Auto-Refill!`;
+      } else {
+        box.classList.add("warn");
+        box.innerHTML = pl
+          ? `🔓 <strong>Oba sloty (${esc(sp.source_label)} i ${esc(sp.backup_label)}) mają oryginalny chip Bambu RFID.</strong> Wyłączono auto-odczyt RFID i włączono <em>AMS Filament Backup</em>. <strong>Bez zdejmowania szpul:</strong> wysuń tylko końcówkę filamentu z podajnika <strong>${esc(sp.backup_label)}</strong> na ~3 cm (1 s) i wsuń z powrotem (1 s) — SpoolPilot sam wykryje odblokowanie i sklonuje profil!`
+          : `🔓 <strong>Both ${esc(sp.source_label)} and ${esc(sp.backup_label)} have Bambu RFID tags locked in RAM.</strong> Disabled auto-RFID scan and enabled <em>AMS Filament Backup</em>. <strong>No spool swapping needed:</strong> pull the filament tip ~3 cm out of <strong>${esc(sp.backup_label)}</strong> feeder (1 s) and push it back in (1 s) — SpoolPilot will immediately inject the cloned profile!`;
+      }
+    }
+    toast(
+      res.requires_tip_reinsert
+        ? (pl ? `🔓 Wysuń i wsuń końcówkę na 3 cm w ${res.spoofed_label} (bez przekładania szpul)!` : `🔓 Pull & reinsert filament tip 3 cm in ${res.spoofed_label} (no spool swap)!`)
+        : (pl ? "⚡ 1-Klik 0 g Auto-Refill aktywny!" : "⚡ 1-Click 0 g Auto-Refill ready!")
+    );
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
 };
 
 window.refreshPcAmsLiteStatus = async () => {
   const pl = isPlLang();
   const strip = document.getElementById("ams-lite-slots-status");
   const stBox = document.getElementById("ams-lite-unlock-status");
+  const fwBadge = document.getElementById("ams-backup-fw-badge");
+  const grpStrip = document.getElementById("ams-backup-groups-strip");
+  const fwBtn = document.getElementById("btn-ams-backup-toggle");
   try {
     const data = await api("/api/ams/lite-status");
+    if (fwBadge) {
+      const asw = data.ams_auto_switch;
+      if (asw === true) {
+        fwBadge.textContent = pl ? "✅ AMS Filament Backup: WŁĄCZONY" : "✅ AMS Filament Backup: ON";
+        fwBadge.className = "badge";
+        if (fwBtn) {
+          fwBtn.textContent = pl ? "⏸️ Wyłącz Backup" : "⏸️ Disable Backup";
+          fwBtn.setAttribute("onclick", "togglePcAmsFilamentBackup(false)");
+        }
+      } else if (asw === false) {
+        fwBadge.textContent = pl ? "⚠️ AMS Filament Backup: WYŁĄCZONY" : "⚠️ AMS Filament Backup: OFF";
+        fwBadge.className = "badge warn";
+        if (fwBtn) {
+          fwBtn.textContent = pl ? "⚡ Włącz Backup w drukarce" : "⚡ Enable Firmware Backup";
+          fwBtn.setAttribute("onclick", "togglePcAmsFilamentBackup(true)");
+        }
+      } else {
+        fwBadge.textContent = pl ? "🔄 AMS Filament Backup: Gotowy do włączenia" : "🔄 AMS Filament Backup: Ready";
+        fwBadge.className = "badge purp";
+        if (fwBtn) {
+          fwBtn.textContent = pl ? "⚡ Włącz Backup w drukarce" : "⚡ Enable Firmware Backup";
+          fwBtn.setAttribute("onclick", "togglePcAmsFilamentBackup(true)");
+        }
+      }
+    }
+    if (grpStrip) {
+      const grps = Array.isArray(data.ams_backup_groups) ? data.ams_backup_groups : [];
+      if (grps.length) {
+        const fmt = grps.map((g) => g.map((k) => {
+          const [a, s] = String(k).split(":").map(Number);
+          return `${String.fromCharCode(65 + (a || 0))}${(s || 0) + 1}`;
+        }).join(" ↔ ")).join(" • ");
+        grpStrip.textContent = (pl ? "🔗 Grupy firmware: " : "🔗 Firmware pairs: ") + fmt;
+      } else {
+        grpStrip.textContent = pl ? "Brak sparowanych grup Auto-Refill w firmware" : "No active firmware Auto-Refill pairs yet";
+      }
+    }
     if (strip && Array.isArray(data.slots)) {
       strip.innerHTML = data.slots.map((sl) => {
         const dot = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(sl.hex || "#1e293b")};border:1px solid rgba(255,255,255,0.45)"></span>`;
+        const dfBadge = sl.dryer_feed ? (pl ? " • 🔥 Suszarka" : " • 🔥 Dryer Feed") : "";
         const lockLbl = !sl.present
           ? (pl ? "Pusty" : "Empty")
           : (sl.is_rfid ? (pl ? "🔒 RFID Bambu" : "🔒 Bambu RFID") : (pl ? "🔓 Edytowalny MQTT" : "🔓 MQTT Editable"));
         const kPart = sl.k != null ? ` • K=${Number(sl.k).toFixed(3)}` : "";
         const idxPart = sl.tray_info_idx ? ` (${esc(sl.tray_info_idx)})` : "";
-        const cls = sl.is_rfid ? "badge warn" : (sl.present ? "badge" : "badge purp");
-        return `<span class="${cls}" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--bg-elev);border:1px solid ${sl.is_rfid ? "rgba(245,158,11,0.45)" : "rgba(0,174,66,0.35)"};font-size:0.78rem">${dot} <strong>${esc(sl.label)}</strong> ${esc(sl.tray_type || "—")}${idxPart}${kPart} • ${lockLbl}</span>`;
+        const cls = sl.dryer_feed ? "badge warn" : (sl.is_rfid ? "badge warn" : (sl.present ? "badge" : "badge purp"));
+        return `<span class="${cls}" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--bg-elev);border:1px solid ${sl.dryer_feed ? "rgba(249,115,22,0.55)" : (sl.is_rfid ? "rgba(245,158,11,0.45)" : "rgba(0,174,66,0.35)")};font-size:0.78rem">${dot} <strong>${esc(sl.label)}</strong> ${esc(sl.tray_type || "—")}${idxPart}${kPart} • ${lockLbl}${dfBadge}</span>`;
       }).join("");
     }
     if (stBox) {
@@ -5086,8 +5244,8 @@ window.refreshPcAmsLiteStatus = async () => {
         if (w.status === "waiting_remove") {
           stBox.classList.add("warn");
           stBox.innerHTML = pl
-            ? `⏳ <strong>Uzbrojono AMS Lite Unlock dla slotu ${esc(w.slot_label)}!</strong> Auto-odczyt RFID wyłączony — wysuń teraz końcówkę filamentu z podajnika <strong>${esc(w.slot_label)}</strong> na ~3 cm (aż zgaśnie obecność), a potem wsuń z powrotem.`
-            : `⏳ <strong>AMS Lite Unlock armed for slot ${esc(w.slot_label)}!</strong> Auto-RFID scan disabled — pull filament ~3 cm out of <strong>${esc(w.slot_label)}</strong> feeder, then push it back in.`;
+            ? `⏳ <strong>Uzbrojono odblokowanie slotu ${esc(w.slot_label)}!</strong> Auto-odczyt RFID wyłączony — wysuń teraz końcówkę filamentu z podajnika <strong>${esc(w.slot_label)}</strong> na ~3 cm (aż zgaśnie obecność), a potem wsuń z powrotem.`
+            : `⏳ <strong>Unlock armed for slot ${esc(w.slot_label)}!</strong> Auto-RFID scan disabled — pull filament ~3 cm out of <strong>${esc(w.slot_label)}</strong> feeder, then push it back in.`;
         } else if (w.status === "waiting_reinsert") {
           stBox.classList.add("warn");
           stBox.innerHTML = pl
@@ -5096,8 +5254,8 @@ window.refreshPcAmsLiteStatus = async () => {
         } else if (w.status === "completed") {
           stBox.classList.add("ok");
           stBox.innerHTML = pl
-            ? `✅ <strong>Slot ${esc(w.slot_label)} odblokowany i zapisany przez MQTT!</strong> Natywny Auto-Refill 0 g / Wirtualny RFID jest aktywny.`
-            : `✅ <strong>Slot ${esc(w.slot_label)} unlocked &amp; written via MQTT!</strong> Native 0 g Auto-Refill / Virtual RFID is active.`;
+            ? `✅ <strong>Slot ${esc(w.slot_label)} odblokowany i zapisany przez MQTT!</strong> Natywny Auto-Refill 0 g / Podajnik Suszarki jest aktywny.`
+            : `✅ <strong>Slot ${esc(w.slot_label)} unlocked &amp; written via MQTT!</strong> Native 0 g Auto-Refill / Dryer Feed is active.`;
         }
       } else {
         stBox.classList.add("hidden");
@@ -5106,6 +5264,129 @@ window.refreshPcAmsLiteStatus = async () => {
       }
     }
   } catch (_) {}
+};
+
+window.refreshPcDryerFeedStatus = async () => {
+  const pl = isPlLang();
+  const listEl = document.getElementById("ams-dryer-feed-active-list");
+  const spSel = document.getElementById("sel-df-spool");
+  try {
+    const data = await api("/api/ams/dryer-feed");
+    if (spSel && Array.isArray(data.eligible_spools)) {
+      const prev = spSel.value;
+      spSel.innerHTML = `<option value="">${pl ? "— Wybierz szpulę z suszarki —" : "— Select dryer spool —"}</option>` +
+        data.eligible_spools.map((s) => {
+          const dryTag = s.in_dryer ? (pl ? "🔥 [W suszarce] " : "🔥 [In Dryer] ") : "";
+          return `<option value="${Number(s.id)}">${dryTag}#${Number(s.id)} ${esc(s.brand)} ${esc(s.material)} ${esc(s.color_name)} (${Number(s.remaining_g || 0).toFixed(0)} g)</option>`;
+        }).join("");
+      if (prev && Array.from(spSel.options).some((o) => o.value === prev)) spSel.value = prev;
+    }
+    if (listEl) {
+      const active = Array.isArray(data.active_bypasses) ? data.active_bypasses : [];
+      if (!active.length) {
+        listEl.innerHTML = `<div class="muted-line" style="font-size:0.8rem">${pl ? "Brak aktywnych wlotów AMS zasilanych z zewnętrznej suszarki." : "No AMS inlets are currently overridden by an external dryer feed."}</div>`;
+      } else {
+        listEl.innerHTML = active.map((b) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.4)">
+            <div style="font-size:0.82rem">
+              <strong>🔥 ${esc(b.slot_label)} ← ${esc(b.dryer_spool_label || ("#" + b.dryer_spool_id))}</strong>
+              <span class="muted-line"> • ${esc(b.dryer_label || (pl ? "Suszarka" : "Dryer"))}</span>
+              ${b.parked_spool_label ? `<div class="muted-line" style="font-size:0.75rem">${pl ? "Zaparkowana na uchwycie:" : "Parked on holder:"} ${esc(b.parked_spool_label)}</div>` : ""}
+              ${b.rfid_drift ? `<div style="font-size:0.75rem;color:#fbbf24">⚠️ ${pl ? "Wykryto RFID szpuli z uchwytu — wysuń/wsuń końcówkę z suszarki 3 cm, aby wyczyścić RAM AMS" : "Parked spool RFID detected — pull/reinsert dryer tip 3 cm to clear AMS RAM"}</div>` : ""}
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="disablePcDryerFeed(${Number(b.ams_id)}, ${Number(b.slot_id)})">↩️ ${pl ? "Zakończ suszarkę i przywróć uchwyt" : "End Dryer Feed & Restore Hub"}</button>
+          </div>
+        `).join("");
+      }
+    }
+  } catch (_) {}
+};
+
+window.enablePcDryerFeed = async () => {
+  const pl = isPlLang();
+  const [aid, sid] = String(document.getElementById("sel-df-slot")?.value || "0:0").split(":").map(Number);
+  const spId = document.getElementById("sel-df-spool")?.value || "";
+  const note = document.getElementById("inp-df-label")?.value || "";
+  const suppressRfid = document.getElementById("chk-df-suppress-rfid") ? Boolean(document.getElementById("chk-df-suppress-rfid").checked) : true;
+  const sendK = document.getElementById("chk-df-send-k") ? Boolean(document.getElementById("chk-df-send-k").checked) : true;
+  if (!spId) {
+    toast(pl ? "⚠️ Wybierz szpulę znajdującą się w suszarce." : "⚠️ Select the spool inside your external dryer.", "error");
+    return;
+  }
+  const box = document.getElementById("df-result-box");
+  try {
+    const res = await api("/api/ams/dryer-feed/enable", {
+      method: "POST",
+      body: JSON.stringify({
+        ams_id: aid,
+        slot_id: sid,
+        spool_id: Number(spId),
+        dryer_label: note,
+        suppress_rfid: suppressRfid,
+        send_k_factor: sendK,
+      }),
+    });
+    if (box) {
+      box.classList.remove("hidden", "ok", "warn");
+      const prof = res.profile || {};
+      if (res.requires_tip_reinsert) {
+        box.classList.add("warn");
+        box.innerHTML = pl
+          ? `⏳ <strong>Wlot ${esc(res.slot_label)} przełączony na suszarkę (szpula z uchwytu zapamiętana)!</strong> Ponieważ uchwyt miał wczytany chip Bambu RFID, wysuń stary filament z wlotu <strong>${esc(res.slot_label)}</strong> i wsuń filament z suszarki — SpoolPilot automatycznie wgra profil <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong> bez skanowania RFID!`
+          : `⏳ <strong>Inlet ${esc(res.slot_label)} switched to Dryer Feed (parked spool remembered)!</strong> Since the holder had a Bambu RFID tag in RAM, pull the old tip out of <strong>${esc(res.slot_label)}</strong> and insert the dryer filament — SpoolPilot will auto-inject <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong> without scanning RFID!`;
+      } else {
+        box.classList.add("ok");
+        box.innerHTML = pl
+          ? `✅ <strong>Wlot ${esc(res.slot_label)} zasilany z suszarki!</strong> Zapisano profil <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : ""}. Wszystkie gramy i Pre-Flight rozliczą szpulę z suszarki, a szpula na uchwycie jest bezpieczna.`
+          : `✅ <strong>Inlet ${esc(res.slot_label)} is now in Dryer Feed Bypass!</strong> Pushed <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : ""}. Grams, Pre-Flight & Slicer Sync now track the dryer spool while keeping the parked hub spool safe.`;
+      }
+    }
+    toast(pl ? `🔥 Włączono podawanie z suszarki na ${res.slot_label}!` : `🔥 Dryer Feed Bypass enabled on ${res.slot_label}!`);
+    await loadDashboard();
+    await window.refreshPcDryerFeedStatus();
+    await window.refreshPcAmsLiteStatus();
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.disablePcDryerFeed = async (amsId, slotId) => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/ams/dryer-feed/disable", {
+      method: "POST",
+      body: JSON.stringify({
+        ams_id: Number(amsId),
+        slot_id: Number(slotId),
+        restore_parked_spool: true,
+        rescan_rfid: true,
+      }),
+    });
+    const box = document.getElementById("df-result-box");
+    if (box) {
+      box.classList.remove("hidden", "warn");
+      box.classList.add("ok");
+      box.textContent = pl
+        ? `↩️ Zakończono tryb suszarki na wlocie ${res.slot_label} — przywrócono szpulę z uchwytu i auto-odczyt RFID!`
+        : `↩️ Ended Dryer Feed on ${res.slot_label} — restored parked hub spool and automatic RFID read!`;
+    }
+    toast(pl ? `↩️ Przywrócono uchwyt na ${res.slot_label}!` : `↩️ Restored hub spool on ${res.slot_label}!`);
+    await loadDashboard();
+    await window.refreshPcDryerFeedStatus();
+    await window.refreshPcAmsLiteStatus();
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.openPcDryerFeedForSlot = (amsId, slotId) => {
+  window.jumpToPcAmsSwap();
+  setTimeout(() => {
+    const sel = document.getElementById("sel-df-slot");
+    if (sel) sel.value = `${Number(amsId)}:${Number(slotId)}`;
+    const card = document.getElementById("card-ams-dryer-feed");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, 120);
 };
 
 window.writeVirtualRfidToSlot = async (spoolId, amsId, slotId, kOverride = null, amsLiteUnlock = true) => {
@@ -5219,10 +5500,10 @@ window.restorePcAmsLiteRfid = async () => {
       stBox.classList.remove("hidden", "warn");
       stBox.classList.add("ok");
       stBox.textContent = pl
-        ? "↩️ Przywrócono automatyczny odczyt RFID w AMS Lite i zlecono ponowne skanowanie slotu."
-        : "↩️ Restored automatic RFID scanning on AMS Lite and triggered slot re-read.";
+        ? "↩️ Przywrócono automatyczny odczyt RFID w AMS i zlecono ponowne skanowanie slotu."
+        : "↩️ Restored automatic RFID scanning on AMS and triggered slot re-read.";
     }
-    toast(pl ? "↩️ Przywrócono RFID w AMS Lite!" : "↩️ AMS Lite RFID restored!");
+    toast(pl ? "↩️ Przywrócono RFID w AMS!" : "↩️ AMS RFID restored!");
   } catch (err) {
     toast("⚠️ " + (err.message || err), "error");
   }
@@ -12771,6 +13052,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#sel-lang")?.addEventListener("change", (e) => {
     if (typeof window.applyLanguage === "function") {
       const code = window.applyLanguage(e.target.value, true);
+      if (typeof window.localizePcVirtualRfidHub === "function") window.localizePcVirtualRfidHub();
       const meta = window.I18N_LANGS?.[code];
       toast(_t("toast.lang_changed", { lang: meta ? `${meta.flag} ${meta.name}` : code.toUpperCase() }));
     }
@@ -13053,7 +13335,10 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
     { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#lbl-waste-cal-status"); } },
     { id: "ams_color_swap", ico: "🔀", en: "AMS Color Swap: Spool-Finisher 3MF, MQTT Auto-Refill & Pause Swap", pl: "Zmiana koloru AMS: Spool-Finisher 3MF, Auto-Refill MQTT i Podmiana w pauzie", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "ams swap refill inny kolor resztka spool finisher 3mf pauza podmiana szpuli rfid", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-spool-finisher"); } },
+    { id: "ams_smart_refill", ico: "⚡", en: "1-Click Smart 0 g Auto-Refill Any-Color (Auto RFID Solver)", pl: "1-Klik: Kontynuuj z innego koloru (0 g Auto-Refill + RFID Solver)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "smart auto refill 0g inny kolor rfid solver filam_bak backup bez przekladania szpul", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-mqtt-refill"); } },
+    { id: "ams_dryer_feed", ico: "🔥", en: "AMS Dryer Feed Bypass (External Dryer Spool → AMS Inlet)", pl: "Podawanie z Suszarki na wlot AMS (Bypass szpuli na uchwycie)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "dryer feed bypass suszarka zewnetrzna wlot ams lite uchwyt inna szpula sunlu creality polydryer", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-dryer-feed"); } },
     { id: "virtual_rfid_ams_lite", ico: "📡", en: "Virtual RFID (Color + Temps + K-Factor) & AMS Lite 0 g Unlock", pl: "Wirtualny RFID (Kolor + Temp. + K-factor) i Odblokowanie AMS Lite 0 g", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "virtual wirtualny rfid k-factor k factor pressure advance mqtt ams lite unlock odblokowanie 0g", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-virtual-rfid-hub"); } },
+    { id: "pdf_manual", ico: "📘", en: "Full SpoolPilot PC & Windows PDF Manual (All Features)", pl: "Pełna Instrukcja Obsługi SpoolPilot PC / Windows (PDF)", catEn: "Tools", catPl: "Narzędzia", kw: "pdf manual instrukcja pomoc dokumentacja opis funkcji przewodnik windows pc", run: () => window.open("/docs/manual.pdf", "_blank") },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
     { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN / DE / ES / FR / CS)", pl: "Zmiana języka interfejsu (PL / EN / DE / ES / FR / CS)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english deutsch espanol francais cestina tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
@@ -15154,7 +15439,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.83";
+    const curVer = info?.current_version || "8.3.84";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
