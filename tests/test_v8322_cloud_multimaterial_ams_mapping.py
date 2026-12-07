@@ -133,16 +133,18 @@ def test_sync_cloud_tasks_splits_pla_and_petg_supports_with_zero_default_amsid_s
             assert len(bd) == 2
             by_slot = {(int(e["ams_id"]), int(e["slot_id"])): e for e in bd}
             assert (0, 0) in by_slot and (0, 1) in by_slot
-            assert by_slot[(0, 0)]["grams"] == pytest.approx(45.3, abs=0.05)
+            assert by_slot[(0, 0)]["grams"] == pytest.approx(47.71, abs=0.05)  # 45.3 * 1.02 + 1.5g overhead once
+            assert by_slot[(0, 0)]["planned_grams"] == pytest.approx(45.3, abs=0.05)
             assert by_slot[(0, 0)]["spool_id"] == pla_id
-            assert by_slot[(0, 1)]["grams"] == pytest.approx(16.6, abs=0.05)
+            assert by_slot[(0, 1)]["grams"] == pytest.approx(16.93, abs=0.05)  # 16.6 * 1.02 (overhead added once per print)
+            assert by_slot[(0, 1)]["planned_grams"] == pytest.approx(16.6, abs=0.05)
             assert by_slot[(0, 1)]["spool_id"] == petg_id
             assert by_slot[(0, 1)]["filament_type"] == "PETG"
 
             cur_sp1 = await conn.execute("SELECT weight_used FROM spools WHERE id = ?", (pla_id,))
             cur_sp2 = await conn.execute("SELECT weight_used FROM spools WHERE id = ?", (petg_id,))
-            assert float((await cur_sp1.fetchone())["weight_used"]) == pytest.approx(145.3, abs=0.05)
-            assert float((await cur_sp2.fetchone())["weight_used"]) == pytest.approx(66.6, abs=0.05)
+            assert float((await cur_sp1.fetchone())["weight_used"]) == pytest.approx(147.71, abs=0.05)
+            assert float((await cur_sp2.fetchone())["weight_used"]) == pytest.approx(66.93, abs=0.05)
         finally:
             await conn.close()
 

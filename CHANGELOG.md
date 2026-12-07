@@ -4,6 +4,18 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.87] - 2026-12-07
+
+### Fixed
+- **G-code Studio — Fast 6s Anti-Ooze Clean Tip & Tall-Model Wiper Guard (`backend/gcode_studio/engine.py`, `backend/gcode_studio/i18n_en.py`, `android/assets/www/gcode_studio_offline.js`):**
+  - Eliminated the 45–110 s post-unload fan roar over the purge wiper by replacing blocking `M109 S140` with immediate `M104 S0` + crisp 6-second Bambu-native tip-freeze (`M106 P1 S255` → `M400 P6000` → `M106 P1 S0`).
+  - Guarded inward wiper snaps (`G1 X0` / `G1 X-28.5`) behind `{if max_layer_z <= safe_ceiling && print_sequence != "by object"}` with full-ceiling Z-lift first so tall / `by object` prints stay parked safely off-bed.
+- **G-code Studio — Direct-Center Airflow for Timed & Live LAN MQTT Post-Print Cooling (`backend/gcode_studio/engine.py`):**
+  - Removed the faulty `-14 mm` Y-offset across `_detect_printer_envelope`, `_apply_unified_post_cooling`, and `_apply_cool_park_center` so Bambu Lab A1 / A1 mini wrap-around ducts blow dead-center onto both small and large prints in Timed G-code and Live LAN MQTT modes.
+- **Filament Usage Self-Learning Parity (`backend/gcode_analysis.py`, `backend/bambu_cloud.py`, `backend/printer_hub.py`, `android/assets/www/index.html`):**
+  - Applied `waste_multiplier_pct` + single `per_print_overhead_g` consistently in PC Bambu Cloud sync, Android standalone Cloud sync, and non-3MF / single-spool LAN fallback deductions.
+  - Preserved manually configured `waste_multiplier_pct > 6%` (up to `15%`) during weigh-in / Finish Spool self-calibration instead of truncating down to `6.0%`.
+
 ## [8.3.86] - 2026-12-07
 
 ### Changed

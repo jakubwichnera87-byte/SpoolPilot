@@ -39,6 +39,7 @@ from .db import (
     get_setting,
     set_setting,
 )
+from .gcode_analysis import apply_filament_loss_factor
 
 logger = logging.getLogger(__name__)
 
@@ -738,6 +739,19 @@ async def sync_cloud_tasks(
             energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
             avg_watts = float(settings.get("printer_avg_watts") or 95.0)
 
+            def _cloud_float_pref(key: str, fallback: float) -> float:
+                raw_v = settings.get(key)
+                if raw_v is None or str(raw_v).strip() == "":
+                    return fallback
+                try:
+                    v = float(raw_v)
+                    return v if math.isfinite(v) else fallback
+                except (TypeError, ValueError):
+                    return fallback
+
+            waste_mult_pct = max(0.0, _cloud_float_pref("waste_multiplier_pct", 2.0))
+            per_print_overhead_g = max(0.0, _cloud_float_pref("per_print_overhead_g", 1.5))
+
             uid = settings.get("bambu_cloud_uid") or ""
             if not uid:
                 v = await validate_and_get_uid(token, region)
@@ -1238,9 +1252,20 @@ async def sync_cloud_tasks(
                             }
                         aggregated[key]["raw_grams"] += raw_w
 
+                    overhead_added = False
                     for (ams_id, slot_id), info in aggregated.items():
                         planned_slot_g = round(info["raw_grams"], 2)
-                        grams = round(info["raw_grams"] * scale, 2)
+                        raw_scaled_g = round(info["raw_grams"] * scale, 2)
+                        if effective_deduct and raw_scaled_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
+                            grams = apply_filament_loss_factor(
+                                raw_scaled_g,
+                                waste_multiplier_pct=waste_mult_pct,
+                                per_print_overhead_g=per_print_overhead_g,
+                                add_overhead=not overhead_added,
+                            )
+                            overhead_added = True
+                        else:
+                            grams = raw_scaled_g
                         ftype = info["filament_type"]
                         fcol = info["rgba"]
                         if primary_type is None and ftype:
@@ -1298,7 +1323,16 @@ async def sync_cloud_tasks(
                         )
                 elif est_total > 0:
                     # External / Non-AMS fallback: check printer.mounted_spool_id FIRST, then External Slot 255/0, then Slot 0/0!
-                    grams = round(est_total * scale, 2)
+                    raw_ext_g = round(est_total * scale, 2)
+                    if effective_deduct and raw_ext_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
+                        grams = apply_filament_loss_factor(
+                            raw_ext_g,
+                            waste_multiplier_pct=waste_mult_pct,
+                            per_print_overhead_g=per_print_overhead_g,
+                            add_overhead=True,
+                        )
+                    else:
+                        grams = raw_ext_g
                     spool = None
                     if effective_deduct or is_cancelled_cloud:
                         msid = None

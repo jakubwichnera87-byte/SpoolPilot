@@ -339,8 +339,8 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
     },
     "anti_ooze_clean_tip": {
         "name": "Anti-Ooze Clean Tip (End G-code)",
-        "short_desc": "Safe -3 mm pre-cut retract (-4.8 mm total, clog-free), real cool-down to 140°C (M109 S140), and 3× wiper snap.",
-        "watch_out": "Stays safely inside the meltzone (no heatbreak clogs on Silk/Matte/no-AMS); eliminates hanging nozzle strings.",
+        "short_desc": "Safe -3 mm pre-cut retract (-4.8 mm total, clog-free), immediate heater off (M104 S0) + 6s fan freeze (M400 P6000), and 3× collision-guarded wiper snap.",
+        "watch_out": "Stays safely inside the meltzone (no heatbreak clogs, no 60-100s M109 S140 fan roar over the purge wiper); eliminates hanging nozzle strings.",
     },
     "pause_at_layer": {
         "name": "Pause at Layer (Color Swap / Magnets)",

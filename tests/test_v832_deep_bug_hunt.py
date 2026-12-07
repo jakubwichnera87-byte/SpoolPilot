@@ -343,7 +343,7 @@ def test_cloud_delete_tombstone_prevents_double_deduction_and_zero_detail_fallba
 
     asyncio.run(bambu_cloud.sync_cloud_tasks())
     sp_after_1 = next(s for s in client.get("/api/spools").json() if s["id"] == sp["id"])
-    assert sp_after_1["remaining_g"] == 880.0
+    assert sp_after_1["remaining_g"] == 876.1  # 1000 - (120 * 1.02 + 1.5)
 
     prints = client.get("/api/prints").json()["items"]
     c_print = next(p for p in prints if str(p.get("cloud_task_id")) == "105")
@@ -352,7 +352,7 @@ def test_cloud_delete_tombstone_prevents_double_deduction_and_zero_detail_fallba
     assert client.delete(f"/api/prints/{c_print['id']}").status_code == 200
     asyncio.run(bambu_cloud.sync_cloud_tasks())
     sp_after_2 = next(s for s in client.get("/api/spools").json() if s["id"] == sp["id"])
-    assert sp_after_2["remaining_g"] == 880.0
+    assert sp_after_2["remaining_g"] == 876.1
     assert all(str(p.get("cloud_task_id")) != "105" for p in client.get("/api/prints").json()["items"])
 
 

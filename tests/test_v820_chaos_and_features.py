@@ -146,22 +146,22 @@ def test_pc_off_android_lte_deduct_then_pc_wakeup_zero_double_deduction(isolated
             cur_chk1 = await conn.execute("SELECT weight_used FROM spools WHERE id = ?", (sid,))
             assert float((await cur_chk1.fetchone())["weight_used"]) == 0.0, "Cloud Filament Manager MUST NOT overwrite tracked local weight!"
 
-            # Step B: PC runs Cloud tasks sync -> deducts 40g ONCE via print ledger!
+            # Step B: PC runs Cloud tasks sync -> deducts 40g * 1.02 + 1.5g = 42.3g ONCE via print ledger!
             res1 = await bc.sync_cloud_tasks(conn=conn)
             assert res1["ok"] is True
             assert res1["spools_deducted"] is True
 
             cur_chk2 = await conn.execute("SELECT label_weight, weight_used FROM spools WHERE id = ?", (sid,))
             r2 = await cur_chk2.fetchone()
-            assert float(r2["weight_used"]) == 40.0
-            assert float(r2["label_weight"]) - float(r2["weight_used"]) == 960.0
+            assert float(r2["weight_used"]) == 42.3
+            assert round(float(r2["label_weight"]) - float(r2["weight_used"]), 2) == 957.7
 
-            # Step C: Repeat BOTH syncs again -> STILL exactly 40g used (960g remaining), ZERO double deduction!
+            # Step C: Repeat BOTH syncs again -> STILL exactly 42.3g used (957.7g remaining), ZERO double deduction!
             await bc.sync_cloud_filament_manager(conn=conn)
             res2 = await bc.sync_cloud_tasks(conn=conn)
             assert res2["ok"] is True
             cur_chk3 = await conn.execute("SELECT weight_used FROM spools WHERE id = ?", (sid,))
-            assert float((await cur_chk3.fetchone())["weight_used"]) == 40.0
+            assert float((await cur_chk3.fetchone())["weight_used"]) == 42.3
         finally:
             await conn.close()
 
@@ -357,8 +357,8 @@ def test_cancelled_cloud_print_quick_deduct_and_external_mounted_fallback(isolat
 
             await bc.sync_cloud_tasks(conn=conn)
             sp = await (await conn.execute("SELECT weight_used FROM spools WHERE id = ?", (sid,))).fetchone()
-            # Only task 9202 (25g external mounted spool) deducted; task 9201 (cancelled) deducted 0g!
-            assert float(sp["weight_used"]) == 25.0
+            # Only task 9202 (25g external mounted spool -> 25*1.02 + 1.5 = 27.0g) deducted; task 9201 (cancelled) deducted 0g!
+            assert float(sp["weight_used"]) == 27.0
 
             p_cancel = await (await conn.execute("SELECT * FROM prints WHERE cloud_task_id = '9201'")).fetchone()
             assert p_cancel["status"] == "cancelled"
@@ -386,7 +386,7 @@ def test_cancelled_cloud_print_quick_deduct_and_external_mounted_fallback(isolat
         assert qd2.json()["already_deducted"] is True
 
         sp_final = next(s for s in client.get("/api/spools").json() if s["id"] == sid)
-        assert sp_final["weight_used"] == 65.0  # 25g external + 40g quick-deduct!
+        assert sp_final["weight_used"] == 67.0  # 27g external (w/ loss factor) + 40g quick-deduct!
 
 
 def test_mobile_sync_ops_idempotency_temp_id_remap_and_stale_guard(isolated_env):
@@ -505,7 +505,7 @@ def test_multivendor_finalize_deducts_exactly_once(isolated_env):
             used = float((await (await conn2.execute("SELECT weight_used FROM spools WHERE id = ?", (sid,))).fetchone())["weight_used"])
             logs_cnt = int((await (await conn2.execute("SELECT COUNT(*) AS c FROM spool_usage_logs WHERE print_id = ?", (pr_id,))).fetchone())["c"])
             assert logs_cnt == 1, f"Expected 1 usage log, got {logs_cnt}"
-            assert 14.0 <= used <= 16.0, f"Expected single ~14.9g deduction, got {used}g"
+            assert 16.0 <= used <= 17.5, f"Expected single ~16.71g deduction (w/ loss factor), got {used}g"
         finally:
             await conn2.close()
 

@@ -421,7 +421,8 @@ def test_continuous_inset_ring_cooling_sweep_for_large_round_spools():
     )
     assert "first_layer_print_size[0] * 0.15" in res_tmpl
     assert "first_layer_print_size[0] * 0.85" in res_tmpl
-    assert "first_layer_print_size[1] * 0.15 - 14.0" in res_tmpl
+    assert "first_layer_print_size[1] * 0.15))" in res_tmpl
+    assert "- 14.0" not in res_tmpl
     assert "F900 ; smooth continuous cooling sweep" in res_tmpl
     assert "G4 S60" not in res_tmpl
     sweep_moves = [ln for ln in res_tmpl.splitlines() if "smooth continuous cooling sweep" in ln]

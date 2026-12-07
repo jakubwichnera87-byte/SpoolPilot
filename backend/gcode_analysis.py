@@ -329,9 +329,13 @@ def compute_self_calibrated_waste_pct(
     """Self-calibrate global `waste_multiplier_pct` on spool weigh-in using outlier-protected EMA smoothing.
 
     Positive `drift_g = expected_remaining_g - measured_remaining_g` means the physical spool lost MORE
-    filament than tracked (we under-counted), nudging `waste_multiplier_pct` upward within `[min_pct, max_pct]`.
+    filament than tracked (we under-counted), nudging `waste_multiplier_pct` upward within `[min_pct, eff_max]`.
+    When the user manually configured a starting multiplier above `max_pct` (up to 15.0%), `eff_max` preserves
+    that ceiling instead of silently truncating it down to `max_pct` on zero-drift weigh-ins.
     """
-    cur_pct = max(min_pct, min(max_pct, float(current_waste_pct or 0.0)))
+    raw_cur = float(current_waste_pct or 0.0)
+    eff_max = max(float(max_pct), min(15.0, raw_cur))
+    cur_pct = max(min_pct, min(eff_max, raw_cur))
     sample_g = max(0.0, float(grams_used_since_last_weigh or 0.0))
     drift_g = float(expected_remaining_g) - float(measured_remaining_g)
     if sample_g < min_sample_g:
@@ -355,8 +359,8 @@ def compute_self_calibrated_waste_pct(
             "observed_extra_pct": round(observed_extra_pct, 2),
             "sample_grams": round(sample_g, 1),
         }
-    implied_target = max(min_pct, min(max_pct, cur_pct + observed_extra_pct))
-    new_pct = round(max(min_pct, min(max_pct, (1.0 - ema_alpha) * cur_pct + ema_alpha * implied_target)), 2)
+    implied_target = max(min_pct, min(eff_max, cur_pct + observed_extra_pct))
+    new_pct = round(max(min_pct, min(eff_max, (1.0 - ema_alpha) * cur_pct + ema_alpha * implied_target)), 2)
     return {
         "updated": True,
         "reason": "calibrated",

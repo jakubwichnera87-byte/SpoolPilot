@@ -5968,7 +5968,16 @@ class PrinterHub:
                 mat_type = str(spool["material"] or "PLA") if spool else "PLA"
                 col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
                 diam_mm = float(spool["diameter_mm"] or 1.75) if (spool is not None and "diameter_mm" in spool.keys() and spool["diameter_mm"]) else 1.75
-                g_used = mm_to_grams(used_mm, mat_type, diameter_mm=diam_mm) if used_mm > 0.0 else round(fallback_g, 2)
+                raw_single_g = mm_to_grams(used_mm, mat_type, diameter_mm=diam_mm) if used_mm > 0.0 else round(fallback_g, 2)
+                if raw_single_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
+                    g_used = apply_filament_loss_factor(
+                        raw_single_g,
+                        waste_multiplier_pct=waste_mult_pct,
+                        per_print_overhead_g=per_print_overhead_g,
+                        add_overhead=True,
+                    )
+                else:
+                    g_used = raw_single_g
                 if g_used <= 0.0 and ((sess.max_layer >= 1) or (sess.max_progress > 2) or (sess.max_used_so_far_g > 0.0)):
                     # Cancelled/aborted print without FTPS .3mf or hardware mm telemetry: deduct tracked used_so_far (or overhead on early cancel)
                     tracked_g = max(0.0, float(sess.max_used_so_far_g or 0.0))

@@ -283,7 +283,7 @@ def test_latest_hardware_safety_guards_present_print_auto_eject_anti_ooze_and_co
     assert "max_layer_z < 120.0" in ej_g and 'print_sequence != "by object"' in ej_g and "G4 S420" in ej_g
 
     ao_g, _ = _apply_anti_ooze_clean_tip(end_sample)
-    assert "G1 E-3.0 F600" in ao_g and "E-12" not in ao_g and "M109 S140" in ao_g and 'print_sequence == "by object"' in ao_g
+    assert "G1 E-3.0 F600" in ao_g and "E-12" not in ao_g and "M109 S140" not in ao_g and "M400 P6000" in ao_g and 'print_sequence == "by object"' in ao_g
 
     cfg = WizardConfig(wait_bed_cool=True, wait_bed_cool_temp="39", wait_bed_cool_sec=210)
     res = build_wizard_gcodes(cfg)

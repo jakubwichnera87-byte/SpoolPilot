@@ -33,7 +33,8 @@ def test_anti_ooze_total_retraction_stays_safely_inside_meltzone():
         assert retracts == [1.8, 3.0], f"Expected safe [-1.8, -3.0] retracts, got {retracts}"
         assert sum(retracts) <= 5.0
         assert "E-12" not in out and "E-8" not in out
-        assert "M109 S140" in out
+        assert "M109 S140" not in out
+        assert "M400 P6000" in out
 
 
 def test_anti_ooze_ui_subtitles_reflect_safe_3mm_retract():

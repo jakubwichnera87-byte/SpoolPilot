@@ -397,7 +397,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.86 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.3.87 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -2429,7 +2429,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.86",
+      getAppVersion: () => "8.3.87",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -10930,9 +10930,19 @@
     }
 
     // --- Self-Learning Filament Waste Factor Calibration (100% parity with backend/gcode_analysis.py) ---
+    function applyFilamentLossFactorMob(rawG, wastePct, overheadG, addOverhead = true) {
+      const base = Math.max(0, Number(rawG || 0) || 0);
+      const mult = Math.max(0, Math.min(25.0, Number(wastePct || 0) || 0));
+      const over = addOverhead ? Math.max(0, Math.min(50.0, Number(overheadG || 0) || 0)) : 0;
+      if (base <= 0 && over <= 0) return 0;
+      return Number((base * (1.0 + mult / 100.0) + over).toFixed(2));
+    }
+
     function computeSelfCalibratedWastePctMob(currentWastePct, expectedRemainingG, measuredRemainingG, gramsUsedSinceLastWeigh) {
       const minPct = 0.0, maxPct = 6.0, minSampleG = 150.0, maxOutlierPct = 15.0, emaAlpha = 0.30;
-      const curPct = Math.max(minPct, Math.min(maxPct, Number(currentWastePct || 0) || 0));
+      const rawCur = Number(currentWastePct || 0) || 0;
+      const effMax = Math.max(maxPct, Math.min(15.0, rawCur));
+      const curPct = Math.max(minPct, Math.min(effMax, rawCur));
       const sampleG = Math.max(0, Number(gramsUsedSinceLastWeigh || 0) || 0);
       const driftG = Number(expectedRemainingG || 0) - Number(measuredRemainingG || 0);
       if (sampleG < minSampleG) {
@@ -10958,8 +10968,8 @@
           sample_grams: Number(sampleG.toFixed(1))
         };
       }
-      const impliedTarget = Math.max(minPct, Math.min(maxPct, curPct + observedExtraPct));
-      const newPct = Number(Math.max(minPct, Math.min(maxPct, (1.0 - emaAlpha) * curPct + emaAlpha * impliedTarget)).toFixed(2));
+      const impliedTarget = Math.max(minPct, Math.min(effMax, curPct + observedExtraPct));
+      const newPct = Number(Math.max(minPct, Math.min(effMax, (1.0 - emaAlpha) * curPct + emaAlpha * impliedTarget)).toFixed(2));
       return {
         updated: true,
         reason: "calibrated",
@@ -18379,10 +18389,16 @@
         const detailSum = details.reduce((a, b) => a + Math.max(0, Number(b?.weight || 0)), 0);
         const plannedG = Number((detailSum > 0 ? detailSum : Number(h.weight || 0)).toFixed(2));
         const isCancelled = hStatus === 3;
-        const grams = isCancelled ? 0 : plannedG;
+        let grams = isCancelled ? 0 : plannedG;
         const breakdown = [];
         let taskDeductedAny = false;
         const shouldDeductNow = !isBaselineInit && !openMatch?.grams_deducted && (hasExistingHistoryTimeAnchor || tid > baseline || Boolean(openMatch)) && !isCancelled;
+        const rawWasteSetting = store.settings?.waste_multiplier_pct;
+        const rawOverheadSetting = store.settings?.per_print_overhead_g;
+        const wasteMultPct = (rawWasteSetting === undefined || rawWasteSetting === null || String(rawWasteSetting).trim() === "")
+          ? 2.0 : Math.max(0, Number(rawWasteSetting) || 0);
+        const perPrintOverheadG = (rawOverheadSetting === undefined || rawOverheadSetting === null || String(rawOverheadSetting).trim() === "")
+          ? 1.5 : Math.max(0, Number(rawOverheadSetting) || 0);
 
         // Aggregate detail mappings that target the same physical (amsId, slotId)
         const aggDetails = [];
@@ -18406,19 +18422,26 @@
 
         if (shouldDeductNow) {
           if (aggDetails.length > 0) {
+            let overheadAdded = false;
+            let effTotalG = 0;
             aggDetails.forEach(({ raw: d, coords, weight: w }) => {
               const sl = resolveCloudAmsSlot(d, effSlots);
               let sp = sl ? (store.spools || []).find(x => Number(x.id) === Number(sl.spool_id)) : null;
               if (!sp && (coords.amsId === 254 || coords.amsId === 255) && taskPrinter?.mounted_spool_id) {
                 sp = (store.spools || []).find(x => Number(x.id) === Number(taskPrinter.mounted_spool_id) && !x.archived) || null;
               }
+              const effW = (w > 0 && (wasteMultPct > 0 || perPrintOverheadG > 0))
+                ? applyFilamentLossFactorMob(w, wasteMultPct, perPrintOverheadG, !overheadAdded)
+                : Number(w.toFixed(2));
+              if (w > 0) overheadAdded = true;
+              effTotalG = Number((effTotalG + effW).toFixed(2));
               const ftype = String(d.targetFilamentType || d.filamentType || "").trim();
               const rawHex = String(d.targetColor || d.sourceColor || "").replace(/^#/, "").slice(0, 6);
               const fhex = /^[0-9a-fA-F]{6}$/.test(rawHex) ? `#${rawHex.toUpperCase()}` : "#00AE42";
               const fallbackLabel = formatSlotDisplayTitle({ ams_id: coords.amsId, slot_id: coords.slotId });
               if (sp) {
-                sp.weight_used = Number((Number(sp.weight_used || 0) + w).toFixed(2));
-                sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + w).toFixed(2));
+                sp.weight_used = Number((Number(sp.weight_used || 0) + effW).toFixed(2));
+                sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + effW).toFixed(2));
                 const lw = Math.max(50, Number(sp.label_weight || 1000));
                 sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
                 sp.remaining_grams = sp.remaining_g;
@@ -18428,25 +18451,30 @@
                 breakdown.push({
                   ams_id: sl ? sl.ams_id : coords.amsId, slot_id: sl ? sl.slot_id : coords.slotId,
                   slot_label: sl ? formatSlotDisplayTitle(sl) : fallbackLabel,
-                  grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)),
+                  grams: Number(effW.toFixed(2)), planned_grams: Number(w.toFixed(1)),
                   filament_type: ftype || sp.material, color: sp.hex || fhex,
                   spool_id: sp.id,
                   spool_name: [sp.brand, spFilLbl].filter(Boolean).join(" ").trim(),
                   filament_label: spFilLbl,
-                  cost_pln: Number(((w / 1000) * Number(sp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
+                  cost_pln: Number(((effW / 1000) * Number(sp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
                 });
               } else {
                 breakdown.push({
                   ams_id: coords.amsId, slot_id: coords.slotId,
                   slot_label: sl ? formatSlotDisplayTitle(sl) : fallbackLabel,
-                  grams: Number(w.toFixed(1)), planned_grams: Number(w.toFixed(1)),
+                  grams: Number(effW.toFixed(2)), planned_grams: Number(w.toFixed(1)),
                   filament_type: ftype || "PLA", color: fhex,
                   spool_id: null, spool_name: `${ftype || "PLA"} (${fhex})`,
-                  cost_pln: Number(((w / 1000) * Number(store.settings.default_cost_per_kg || 65)).toFixed(2))
+                  cost_pln: Number(((effW / 1000) * Number(store.settings.default_cost_per_kg || 65)).toFixed(2))
                 });
               }
             });
+            if (effTotalG > 0) grams = effTotalG;
           } else if (grams > 0) {
+            const effExtG = (wasteMultPct > 0 || perPrintOverheadG > 0)
+              ? applyFilamentLossFactorMob(grams, wasteMultPct, perPrintOverheadG, true)
+              : grams;
+            grams = effExtG;
             // External Non-AMS Fallback: deduct from matched printer's mounted_spool_id (or external slot 255/0)!
             let extSp = null;
             if (taskPrinter?.mounted_spool_id) {
@@ -18457,8 +18485,8 @@
               if (extSl) extSp = (store.spools || []).find(x => Number(x.id) === Number(extSl.spool_id) && !x.archived);
             }
             if (extSp) {
-              extSp.weight_used = Number((Number(extSp.weight_used || 0) + grams).toFixed(2));
-              extSp.grams_used_since_last_weigh = Number((Number(extSp.grams_used_since_last_weigh || 0) + grams).toFixed(2));
+              extSp.weight_used = Number((Number(extSp.weight_used || 0) + effExtG).toFixed(2));
+              extSp.grams_used_since_last_weigh = Number((Number(extSp.grams_used_since_last_weigh || 0) + effExtG).toFixed(2));
               const lw = Math.max(50, Number(extSp.label_weight || 1000));
               extSp.remaining_g = Number(Math.max(0, lw - extSp.weight_used).toFixed(1));
               extSp.remaining_grams = extSp.remaining_g;
@@ -18467,11 +18495,11 @@
               const extFilLbl = formatMobSpoolFilamentLabel(extSp);
               breakdown.push({
                 ams_id: 255, slot_id: 0, slot_label: "External / Mounted Spool",
-                grams: grams, planned_grams: plannedG, filament_type: extSp.material, color: extSp.hex,
+                grams: effExtG, planned_grams: plannedG, filament_type: extSp.material, color: extSp.hex,
                 spool_id: extSp.id,
                 spool_name: [extSp.brand, extFilLbl].filter(Boolean).join(" ").trim(),
                 filament_label: extFilLbl,
-                cost_pln: Number(((grams / 1000) * Number(extSp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
+                cost_pln: Number(((effExtG / 1000) * Number(extSp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
               });
             }
           }
@@ -19437,7 +19465,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.86";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.87";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

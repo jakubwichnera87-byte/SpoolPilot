@@ -754,17 +754,17 @@ PRESETS: List[Preset] = [
         name="Anty-nitka: czyszczenie końcówki dyszy po druku",
         category="Koniec & Automatyzacja",
         icon="🧼",
-        short_desc="Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), chłodzenie dyszy do 140°C (M109 S140) i 3× strząśnięcie.",
+        short_desc="Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), szybki 6 s przedmuch (M104 S0 + M400 P6000) i 3× strząśnięcie.",
         details=(
             "CO ROBI:\n"
             "• Nad modelem robi szybką retrakcję -1.8 mm (F3600), a następnie nad zsypem (X-13.5 / X-48.2) bezpiecznie zdejmuje ciśnienie (-3 mm @ F600, łącznie -4.8 mm) tuż PRZED cięciem AMS (M620/T255) — filament pozostaje w gorącej strefie topnienia (bez wciągania w zimny heatbreak!).\n"
-            "• Po cofnięciu filamentu (M621 S255) lub bez AMS unload (-3 mm) realnie schładza dyszę wentylatorem 100% do 140°C (M109 S140), wyłącza grzałkę (M104 S0) i robi 3× strzał wycieraczką na zastygłej końcówce (PLA/PETG/ABS).\n\n"
+            "• Po cofnięciu filamentu (M621 S255) lub bez AMS unload (-3 mm) natychmiast wyłącza grzałkę (M104 S0 — bez długiego czekania M109 S140!), robi krótki 6-sekundowy przedmuch 100% (M400 P6000), wyłącza nawiew i wykonuje 3× strzał wycieraczką (zabezpieczony przed wysokimi modelami i trybem 'by object').\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• W 100% bezpieczne dla hotendu i AMS Lite — łączna retrakcja -4.8 mm nie tworzy zgrubienia (grzybka) w heatbreaku nawet na PLA Silk, Matte i w trybie bez AMS.\n"
-            "• Działa zarówno z cofaniem do AMS, jak i bez niego (tryb seryjny)."
+            "• Działa zarówno z cofaniem do AMS, jak i bez niego (tryb seryjny), bez głośnego, kilkuminutowego wycia wentylatora nad wycieraczką."
         ),
         badge="AMS Safe",
-        watch_out="Eliminuje zwisającą nitkę bez ryzyka zatkania hotendu (łącznie -4.8 mm + chłodzenie do 140°C przed wycieraczką).",
+        watch_out="Eliminuje zwisającą nitkę w 6 s (M104 S0 + M400 P6000 + 3× wycieraczka, bez blokującego M109 S140 i z blokadą kolizji dla wysokich modeli).",
     ),
     Preset(
         id="pause_at_layer",
@@ -963,7 +963,7 @@ PRESETS: List[Preset] = [
         short_desc="Ustawia nawiew 100% dokładnie +10 mm nad modelem i jeździ nad nim przez LAN MQTT aż stół ostygnie do zadanej °C, potem sam odjeżdża i wysuwa stół!",
         details=(
             "CO ROBI:\n"
-            "• Najpierw bezpiecznie podnosi oś Z (+15 mm), centruje kanał wentylatora nad wydrukiem (z korektą -14 mm), schodzi na +10 mm (1 cm) nad najwyższą warstwę i włącza nadmuch 100% (M106 P1 S255).\n"
+            "• Najpierw bezpiecznie podnosi oś Z (+15 mm), ustawia głowicę i pierścieniowy kanał nawiewu dokładnie nad środkiem wydruku, schodzi na +10 mm (1 cm) nad najwyższą warstwę i włącza nadmuch 100% (M106 P1 S255).\n"
             "• Zostawia włączone silniki i przekazuje do SpoolPilot dokładny obrys wydruku — SpoolPilot po LAN MQTT płynnie omiata nawiewem nad całym modelem (F900) aż stół osiągnie dokładnie zadaną temperaturę (np. 35°C)!\n"
             "• Po ostygnięciu SpoolPilot sam wyłącza wentylator (M106 P1 S0), podnosi Z, odjeżdża głowicą na bok, wysuwa stół do przodu do zdjęcia modelu, wyłącza silniki (M18) i wysyła powiadomienie!\n\n"
             "🛡️ BEZPIECZEŃSTWO KOLIZJI:\n"
@@ -3387,9 +3387,10 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
        zero heat-creep/bulb clog risk even on PLA Silk, Matte, CF or when stacked with slicer cut-retract!).
        On CoreXY (P1/X1/H2D): skips negative-X A1 chute moves (only performs Stage 1 snap-retract).
     3) Right AFTER M621 S255 (or before factory M104 S0 when AMS unload is disabled — adding a safe -3.0 mm
-       pressure-relief pull over the chute first, -4.8 mm total), blasts 100% fan and waits for actual nozzle
-       solidification via Bambu's native bi-directional `M109 S140` before turning heater off (`M104 S0`) and
-       running Bambu's F3000-latch / F30000-snap purge wiper sequence on a cold, non-oozing tip.
+       pressure-relief pull over the chute first, -4.8 mm total), turns the hotend heater OFF immediately
+       (`M104 S0` — NO slow blocking `M109 S140` cooldown wait!), runs a crisp 6-second 100% fan tip-freeze
+       blast (`M106 P1 S255` -> `M400 P6000` -> `M106 P1 S0`), and executes Bambu's F3000-latch / F30000-snap
+       purge wiper sequence guarded against tall (`max_layer_z > max_z - 5.0`) and `by object` prints.
     """
     g = end_gcode
     notes: List[str] = []
@@ -3397,6 +3398,7 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
     # Detect printer envelope BEFORE mutating g so CoreXY is NEVER misclassified as A1 mini!
     env = _detect_printer_envelope(g, base_printer)
     max_z = env["max_z"]
+    safe_ceiling = max_z - 5.0
     wiper_park = env["wiper_park"]
     wiper_snap = env["wiper_snap"]
     is_corexy = bool(env.get("is_corexy"))
@@ -3432,8 +3434,8 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         pre_cut_z_guard = ""
     else:
         pre_cut_z_guard = (
-            "{if print_sequence == \"by object\"}\n"
-            f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling in by-object mode before moving X to wiper\n"
+            f"{{if print_sequence == \"by object\" || max_layer_z > {safe_ceiling:.1f}}}\n"
+            f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling in tall/by-object mode before moving X to wiper\n"
             "{endif}\n"
         )
     evac_before_cut = (
@@ -3452,21 +3454,40 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         g = g[:m_pre_cut.start()] + evac_before_cut + g[m_pre_cut.start():]
         notes.append(f"Bezpieczna retrakcja -3 mm @ F600 nad zsypem X{wiper_park:g} (łącznie -4.8 mm) tuż PRZED obcięciem M620/T255")
 
-    # Stage 3: True nozzle solidification (<=140C via M109 S140) + Bambu factory F3000-latch / F30000-snap wiper
+    # Stage 3: Immediate heater OFF (M104 S0) + crisp 6s tip-freeze blast + collision-guarded Bambu F3000/F30000 wiper snap
     if is_raw_gcode:
         z_lift_snippet = (
             "G91\n"
             "G1 Z3.0 F1200 ; safe +3mm relative clearance lift FIRST\n"
             "G90\n"
-            f"G1 X{wiper_park:g} F3000 ; stay off-bed\n"
+            f"G1 X{wiper_park:g} F3000 ; stay off-bed over purge chute\n"
+        )
+        wiper_snap_snippet = (
+            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
+            f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
+            f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+            f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
+            f"G1 X{wiper_park:g} F3000 ; park over chute\n"
         )
     else:
         z_lift_snippet = (
-            "{if print_sequence == \"by object\"}\n"
-            f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling in by-object mode so taller earlier objects are 100pct safe!\n"
-            f"G1 X{wiper_park:g} F3000 ; park off-bed after safe Z lift\n"
+            f"{{if print_sequence == \"by object\" || max_layer_z > {safe_ceiling:.1f}}}\n"
+            f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling (tall/by-object 100pct collision-safe!)\n"
+            f"G1 X{wiper_park:g} F3000 ; stay parked off-bed over purge chute\n"
             "{else}\n"
             f"G1 Z{{min(max_layer_z + 3.0, {max_z:.1f})}} F1200 ; lift +3mm above highest layer FIRST\n"
+            f"G1 X{wiper_park:g} F3000 ; latch purge wiper paddle gently (Bambu F3000 speed)\n"
+            "{endif}\n"
+        )
+        wiper_snap_snippet = (
+            f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}\n"
+            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
+            f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
+            f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+            f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
+            f"G1 X{wiper_park:g} F3000 ; park over chute\n"
             "{endif}\n"
         )
     no_ams_hot_retract = (
@@ -3479,36 +3500,30 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         )
     )
     wipe_block = (
-        "\n; (Preset) Anti-Ooze Clean Tip 3/3 (solidify <=140C via M109 S140 & Bambu F3000/F30000 wiper snap, collision-guarded)\n"
+        "\n; (Preset) Anti-Ooze Clean Tip 3/3 (fast M104 S0 + 6s tip-freeze blast & collision-guarded F3000/F30000 wiper snap)\n"
         "G90\n"
         f"{z_lift_snippet}"
-        f"G1 X{wiper_park:g} F3000 ; latch purge wiper paddle gently (Bambu F3000 speed)\n"
         f"{no_ams_hot_retract}"
-        "M106 P1 S255 ; blast nozzle tip 100pct fan for rapid cooling\n"
-        "M109 S140 ; wait until nozzle cools to <=140C (solidifies PLA/PETG/ABS — zero secondary ooze!)\n"
-        "M104 S0 ; nozzle heater completely off\n"
-        "M400 P500 ; brief settle on solid tip\n"
-        f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
-        f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
-        f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
-        f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
-        f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
-        f"G1 X{wiper_park:g} F3000 ; park over chute\n"
-        "M106 P1 S0\n"
+        "M104 S0 ; nozzle heater completely off immediately (fast tip-freeze, zero blocking wait!)\n"
+        "M106 P1 S255 ; brief 6s tip-freeze blast over purge chute\n"
+        "M400 P6000 ; short 6s skin-freeze (Bambu native M400 P6000 — prevents hanging string without 60-100s fan roar)\n"
+        "M106 P1 S0 ; part fan off immediately\n"
+        "M400 P200 ; brief settle\n"
+        f"{wiper_snap_snippet}"
         "M400\n"
     )
     m_ams = re.search(r"^\s*M621\s+S255[^\n]*$", g, flags=re.M)
     if m_ams:
         pos = m_ams.end()
         g = g[:pos] + wipe_block + g[pos:]
-        notes.append("Schłodzenie dyszy do 140°C (M109 S140 + nawiew 100%) i 3× strzał wycieraczki na zastygłej końcówce (F3000/F30000)")
+        notes.append("Natychmiastowe wyłączenie grzałki (M104 S0), krótki 6 s przedmuch (M400 P6000) i 3× strzał wycieraczki (F3000/F30000, z blokadą dla wysokich modeli)")
     else:
         m_m104 = re.search(r"^\s*M104\s+S0[^\n]*$", g, flags=re.M)
         if m_m104:
             g = g[:m_m104.start()] + wipe_block + g[m_m104.start():]
         else:
             g = _inject_before_finish_sound_or_m18(g, wipe_block)
-        notes.append("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), schłodzenie dyszy do 140°C (M109 S140) i 3× strzał wycieraczki")
+        notes.append("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), szybki 6 s przedmuch (M104 S0 + M400 P6000) i 3× strzał wycieraczki")
     return g, notes
 
 
@@ -3527,7 +3542,7 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
             "bed_min": 15.0,
             "bed_max": 305.0,
             "center_x": 175.0,
-            "center_y": 146.0,
+            "center_y": 160.0,
             "park_x": 175.0,
             "park_y": 310.0,
             "wiper_park": 65.0,
@@ -3545,7 +3560,7 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
             "bed_min": 15.0,
             "bed_max": 241.0,
             "center_x": 128.0,
-            "center_y": 114.0,
+            "center_y": 128.0,
             "park_x": 128.0,
             "park_y": 250.0,
             "wiper_park": 65.0,
@@ -3564,7 +3579,7 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
             "bed_min": 15.0,
             "bed_max": 241.0,
             "center_x": 128.0,
-            "center_y": 114.0,  # 128 - 14mm fan duct offset
+            "center_y": 128.0,
             "park_x": -48.0,
             "park_y": 250.0,
             "wiper_park": -48.2,
@@ -3577,7 +3592,7 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
         "bed_min": 15.0,
         "bed_max": 165.0,
         "center_x": 90.0,
-        "center_y": 76.0,   # 90 - 14mm fan duct offset
+        "center_y": 90.0,
         "park_x": -13.0,
         "park_y": 180.0,
         "wiper_park": -13.5,
@@ -3759,7 +3774,7 @@ def _apply_unified_post_cooling(
             z_up = f"{min(raw_max_z + 80.0, max_z):.2f}"
             move_in = (
                 f"G90\nG1 Z{z_safe} F1200 ; lift Z FIRST (+15mm above model) before any XY move\n"
-                f"G1 X{env['center_x']:g} Y{env['center_y']:g} F6000 ; center fan duct (behind nozzle) over bed center\n"
+                f"G1 X{env['center_x']:g} Y{env['center_y']:g} F6000 ; center nozzle & wrap-around cooling duct directly over bed center\n"
                 f"G1 Z{z_hover} F1200 ; safe +10mm (1cm) strong airflow above tallest layer\n"
             )
             move_out = (
@@ -3773,12 +3788,12 @@ def _apply_unified_post_cooling(
     else:
         # ALWAYS lift Z FIRST (+15mm) before ANY X/Y move (even if user manually deleted factory Z-lift!),
         # clamp X/Y strictly inside [bed_min..bed_max] (clear of plate edges & rear steel alignment tab),
-        # and shift Y by -14mm so the part-cooling fan (behind nozzle) sits dead-center over the print!
+        # and aim nozzle + wrap-around part-cooling duct directly at the print center (zero Y offset!).
         move_in = (
             "G90\n"
             f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over plate\n"
             f"G1 X{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}} "
-            f"Y{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}} F6000 ; center cooling fan (behind nozzle) over print\n"
+            f"Y{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}} F6000 ; center cooling duct directly over print\n"
             f"G1 Z{{min(max_layer_z + 10.0, {max_z:.1f})}} F1200 ; settle safely +10mm (1cm) above tallest model\n"
         )
         move_out = (
@@ -3852,9 +3867,9 @@ def _apply_unified_post_cooling(
                 x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
                 x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
                 x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-                y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15 - 14.0))}}"
-                y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85 - 14.0))}}"
-                y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
+                y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
+                y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
+                y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}}"
                 ring_loop = [
                     (x_mid, y_in_min),
                     (x_in_max, y_in_min),
@@ -4109,9 +4124,9 @@ def _apply_cool_park_center(
     x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
     x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
     x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-    y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15 - 14.0))}}"
-    y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85 - 14.0))}}"
-    y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
+    y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
+    y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
+    y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}}"
     z_up_expr = f"{{min(max_layer_z + 80.0, {max_z:.1f})}}"
 
     block = (
@@ -4124,7 +4139,7 @@ def _apply_cool_park_center(
         f"YMIN={y_in_min} YMAX={y_in_max} YMID={y_mid} ZUP={z_up_expr} PARKX={park_x:g} PARKY={park_y:g}{target_tok}\n"
         "G90\n"
         f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over model\n"
-        f"G1 X{x_mid} Y{y_mid} F6000 ; center part-cooling fan duct (behind nozzle) over print\n"
+        f"G1 X{x_mid} Y{y_mid} F6000 ; center nozzle & wrap-around part-cooling duct directly over print\n"
         f"G1 Z{{min(max_layer_z + 10.0, {max_z:.1f})}} F1200 ; settle safely +10mm (1cm) above tallest layer\n"
         f"{fan_cmds}"
         "{else}\n"

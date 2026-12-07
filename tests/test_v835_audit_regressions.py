@@ -246,9 +246,9 @@ def test_print_finished_while_offline_is_finalized_with_grams(env):
 
         row = await _one(db_mod, "SELECT status, grams_deducted, filament_grams FROM prints WHERE id = ?", (pr_id,))
         assert row["status"] == "completed" and int(row["grams_deducted"]) == 1
-        assert 14.0 <= float(row["filament_grams"]) <= 16.0
+        assert 16.0 <= float(row["filament_grams"]) <= 17.5
         used = float((await _one(db_mod, "SELECT weight_used FROM spools WHERE id = ?", (sid,)))["weight_used"])
-        assert 14.0 <= used <= 16.0
+        assert 16.0 <= used <= 17.5
 
     asyncio.run(scenario())
 

@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.87] - 2026-12-07
+
+### Naprawiono
+- **G-code Studio — szybkie 6 s Anti-Ooze bez długiego wycia nad wycieraczką + blokada kolizji (`backend/gcode_studio/engine.py`, `backend/gcode_studio/i18n_en.py`, `android/assets/www/gcode_studio_offline.js`):**
+  - Usunięto blokujące `M109 S140` z etapu 3 presetu `anti_ooze_clean_tip` (powodujące 45–110 s wycia wentylatora 100% nad wycieraczką po unload filamentu) — zastąpiono natychmiastowym `M104 S0` i krótkim 6-sekundowym przedmuchem (`M106 P1 S255` → `M400 P6000` → `M106 P1 S0`).
+  - Zabezpieczono ruchy strząsania wycieraczki (`G1 X0` / `G1 X-28.5`) warunkiem `{if max_layer_z <= safe_ceiling && print_sequence != "by object"}` oraz pełnym podniesieniem osi Z dla wysokich modeli i trybu `by object`.
+- **G-code Studio — nawiew prosto w środek modelu w chłodzeniu czasowym i LAN MQTT (`backend/gcode_studio/engine.py`):**
+  - Usunięto błędne przesunięcie `-14 mm` w osi Y w `_detect_printer_envelope`, `_apply_unified_post_cooling` oraz `_apply_cool_park_center`, dzięki czemu pierścieniowy kanał nawiewu A1 / A1 mini dmucha centralnie w model (zarówno duży, jak i mały) w obu trybach chłodzenia przy zachowaniu twardej kolejności Z-najpierw (`Z+15 mm` → XY → `Z+10 mm`).
+- **Pełna spójność samouczenia zużycia filamentu (`backend/gcode_analysis.py`, `backend/bambu_cloud.py`, `backend/printer_hub.py`, `android/assets/www/index.html`):**
+  - Dodano stosowanie nauczonego `waste_multiplier_pct` + pojedynczego narzutu `per_print_overhead_g` w synchronizacji Bambu Cloud (PC i autonomiczny Android) oraz w ścieżce LAN non-3MF / single-spool.
+  - Poprawiono sufit samokalibracji w Pythonie i JS na Androidzie (`eff_max = max(6.0, min(15.0, current))`), aby ręcznie ustawiony mnożnik `> 6%` (do `15%`) nie był cicho obcinany do `6.0%` przy zerowym dryfie ważenia.
+
 ## [8.3.86] - 2026-12-07
 
 ### Zmieniono

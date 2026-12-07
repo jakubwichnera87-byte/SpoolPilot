@@ -49,7 +49,8 @@ def test_cool_park_center_a1_mini_a1_and_corexy():
     assert "M106 P2 S255" not in out_a1m
     # Z+15mm lift MUST happen BEFORE XY move, and XY move BEFORE Z+10mm hover!
     z15_idx = out_a1m.index("G1 Z{min(max_layer_z + 15.0, 180.0)}")
-    xy_idx = out_a1m.index("first_layer_center_no_wipe_tower[1] - 14.0))} F6000")
+    xy_idx = out_a1m.index("first_layer_center_no_wipe_tower[1]))} F6000")
+    assert "- 14.0" not in out_a1m
     z10_idx = out_a1m.index("G1 Z{min(max_layer_z + 10.0, 180.0)}")
     assert z15_idx < xy_idx < z10_idx < out_a1m.index(";=====printer finish")
     # Trailing M18 MUST be guarded inside {else} so steppers stay energized during live MQTT sweep!
@@ -82,7 +83,7 @@ def test_cool_park_center_raw_gcode_guards():
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=42.0
     )
     assert "G1 Z57.00 F1200" in out_safe
-    assert "G1 X90 Y76 F6000" in out_safe
+    assert "G1 X90 Y90 F6000" in out_safe
     assert "G1 Z52.00 F1200" in out_safe
     assert "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=" in out_safe
     assert "; M18 X Y Z ; deferred to SpoolPilot LAN MQTT post-cool park" in out_safe
@@ -92,7 +93,7 @@ def test_cool_park_center_raw_gcode_guards():
     out_tall, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=176.0
     )
-    assert "G1 X90 Y76" not in out_tall
+    assert "G1 X90 Y90" not in out_tall
     assert "MQTT_COOL_SWEEP_SAFE" not in out_tall
     assert "\nM18 X Y Z\n" in out_tall
     assert "M106 P1 S0" in out_tall
@@ -103,7 +104,7 @@ def test_cool_park_center_raw_gcode_guards():
     out_byobj, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=None
     )
-    assert "G1 X90 Y76" not in out_byobj
+    assert "G1 X90 Y90" not in out_byobj
     assert "MQTT_COOL_SWEEP_SAFE" not in out_byobj
     assert "\nM18 X Y Z\n" in out_byobj
     assert "M106 P1 S0" in out_byobj

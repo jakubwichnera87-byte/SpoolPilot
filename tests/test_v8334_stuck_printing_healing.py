@@ -94,9 +94,9 @@ def test_cloud_sync_heals_stuck_printing_row_even_below_baseline(tmp_path, monke
         assert rows[0]["status"] == "completed"
         assert rows[0]["cloud_task_id"] == "900040"
         assert int(rows[0]["duration_seconds"]) == 900
-        assert abs(float(rows[0]["filament_grams"]) - 12.1) < 0.2
+        assert abs(float(rows[0]["filament_grams"]) - 13.84) < 0.2  # 12.1 * 1.02 + 1.5
         assert int(rows[0]["grams_deducted"]) == 1
-        assert abs(float(sp_used) - 12.1) < 0.2
+        assert abs(float(sp_used) - 13.84) < 0.2
 
 
 def test_cloud_sync_still_defers_brand_new_printing_row_within_grace_window(tmp_path, monkeypatch):

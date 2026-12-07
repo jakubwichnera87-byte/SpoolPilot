@@ -92,7 +92,7 @@ def test_a1_full_size_256mm_never_drives_down_to_z180_or_wrong_x():
     ao, _ = _apply_anti_ooze_clean_tip(A1_FULL_END_SAMPLE)
     assert "G1 Z256 F1200" in ao
     assert "G1 Z180" not in ao
-    assert ao.index("G1 Z256 F1200") < ao.index("G1 X-48.2 F3000 ; park off-bed")
+    assert ao.index("G1 Z256 F1200") < ao.index("G1 X-48.2 F3000 ; stay parked off-bed")
 
 
 def test_raw_gcode_blocks_overhead_flight_on_by_object_or_tall_prints():
@@ -107,15 +107,15 @@ def test_raw_gcode_blocks_overhead_flight_on_by_object_or_tall_prints():
     true_z = _extract_safe_raw_max_z(tall_gcode)
     assert true_z == pytest.approx(177.4)
     out, _ = _apply_unified_post_cooling(A1_MINI_END_SAMPLE, wait_bed_temp=39, is_raw_gcode=True, raw_max_z=true_z)
-    assert "center fan duct" not in out  # stayed parked, did NOT scrape 177.4mm ceiling-touching model!
+    assert "center nozzle" not in out  # stayed parked, did NOT scrape 177.4mm ceiling-touching model!
 
-    # Safe short print (45mm) on A1 mini -> lifts to 60mm FIRST (+15mm), hovers at 55mm (+10mm)
+    # Safe short print (45mm) on A1 mini -> lifts to 60mm FIRST (+15mm), hovers at 55mm (+10mm) directly over center
     short_gcode = "; max_z_height: 45.0\nG90\nG1 Z45.0 F1200\n; MACHINE_END_GCODE_START\nM18\n"
     assert _extract_safe_raw_max_z(short_gcode) == pytest.approx(45.0)
     out_s, _ = _apply_unified_post_cooling(A1_MINI_END_SAMPLE, turbo_fan_sec=90, is_raw_gcode=True, raw_max_z=45.0)
     assert "G1 Z60.00 F1200" in out_s
     assert "G1 Z55.00 F1200" in out_s
-    assert out_s.index("G1 Z60.00 F1200") < out_s.index("G1 X90 Y76 F6000") < out_s.index("G1 Z55.00 F1200")
+    assert out_s.index("G1 Z60.00 F1200") < out_s.index("G1 X90 Y90 F6000") < out_s.index("G1 Z55.00 F1200")
 
 
 def test_unified_90s_mode_and_no_duplicate_pc_checkbox(monkeypatch):

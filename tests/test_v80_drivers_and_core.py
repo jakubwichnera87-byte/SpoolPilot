@@ -465,7 +465,7 @@ async def test_moonraker_driver_hub_deduction_finish_and_cancel_and_ai_guard(mon
             assert "pause" in mock_srv.received_actions
             assert "resume" in mock_srv.received_actions
 
-            # 8. Transition mock Moonraker to "complete" -> verify exact PETG gram deduction (~30.55g)!
+            # 8. Transition mock Moonraker to "complete" -> verify PETG gram deduction with default loss factor (30.55*1.02 + 1.5 = ~32.66g)!
             mock_srv.state = "complete"
             mock_srv.progress = 1.0
             await hub.poll_rest_driver_once()
@@ -473,9 +473,9 @@ async def test_moonraker_driver_hub_deduction_finish_and_cancel_and_ai_guard(mon
             dash = (await client.get("/api/dashboard")).json()
             sp_after_finish = next(s for s in dash["spools"] if s["id"] == spool_id)
             deducted_finish = round(1000.0 - sp_after_finish["remaining_g"], 2)
-            assert 30.0 <= deducted_finish <= 31.2, f"Expected ~30.55g PETG deducted, got {deducted_finish}g"
+            assert 32.0 <= deducted_finish <= 33.4, f"Expected ~32.66g PETG deducted (with loss factor), got {deducted_finish}g"
 
-            # 9. Start a second print (5,000 mm PETG ≈ 15.27g) and CANCEL/ABORT mid-print -> verify partial deduction!
+            # 9. Start a second print (5,000 mm PETG ≈ 15.27g -> ~17.08g w/ loss factor) and CANCEL/ABORT mid-print -> verify partial deduction!
             mock_srv.job_name = "Aborted_Bracket_v2.gcode"
             mock_srv.filament_mm = 5000.0
             mock_srv.progress = 0.42
@@ -490,7 +490,7 @@ async def test_moonraker_driver_hub_deduction_finish_and_cancel_and_ai_guard(mon
             dash2 = (await client.get("/api/dashboard")).json()
             sp_after_cancel = next(s for s in dash2["spools"] if s["id"] == spool_id)
             total_deducted = round(1000.0 - sp_after_cancel["remaining_g"], 2)
-            assert 45.0 <= total_deducted <= 46.8, f"Expected ~45.8g total after cancel deduction, got {total_deducted}g"
+            assert 49.0 <= total_deducted <= 50.6, f"Expected ~49.74g total after cancel deduction, got {total_deducted}g"
 
 
 @pytest.mark.asyncio

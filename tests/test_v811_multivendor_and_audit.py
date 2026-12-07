@@ -676,10 +676,12 @@ async def test_live_multivendor_discovery_simulation_controls_and_deduction(tmp_
             ai_moon = (await client.post("/api/ai-guard/inspect")).json()
             assert ai_moon["ok"] is True and moon_st["cam_hits"] >= 1
 
-            # Finish print with 10000 mm PETG -> verify exact mm->g deduction
+            # Finish print with 10000 mm PETG -> verify exact mm->g deduction with default loss factor (2% + 1.5g)
+            from backend.gcode_analysis import apply_filament_loss_factor
+
             moon_st.update({"state": "complete", "progress": 1.0, "filament_used": 10000.0, "cur_layer": 120})
             await main_mod.hub.poll_rest_driver_once()
-            exp_petg_finish = mm_to_grams(10000.0, "PETG")
+            exp_petg_finish = apply_filament_loss_factor(mm_to_grams(10000.0, "PETG"), 2.0, 1.5)
             sp_list = (await client.get("/api/spools")).json()
             sp_after_fin = [s for s in (sp_list if isinstance(sp_list, list) else sp_list["items"]) if s["id"] == sp_petg][0]
             assert abs(sp_after_fin["weight_used"] - exp_petg_finish) < 0.25
@@ -689,7 +691,7 @@ async def test_live_multivendor_discovery_simulation_controls_and_deduction(tmp_
             await main_mod.hub.poll_rest_driver_once()
             moon_st.update({"state": "cancelled", "progress": 0.42, "filament_used": 4200.0})
             await main_mod.hub.poll_rest_driver_once()
-            exp_petg_total = exp_petg_finish + mm_to_grams(4200.0, "PETG")
+            exp_petg_total = exp_petg_finish + apply_filament_loss_factor(mm_to_grams(4200.0, "PETG"), 2.0, 1.5)
             sp_list2 = (await client.get("/api/spools")).json()
             sp_after_cancel = [s for s in (sp_list2 if isinstance(sp_list2, list) else sp_list2["items"]) if s["id"] == sp_petg][0]
             assert abs(sp_after_cancel["weight_used"] - exp_petg_total) < 0.35
@@ -891,7 +893,7 @@ async def test_exhaustive_openapi_get_routes_and_crud_lifecycles(tmp_path: Path,
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8090") as client:
         schema = (await client.get("/openapi.json")).json()
         assert schema["info"]["title"] == "SpoolPilot"
-        assert schema["info"]["version"] == "8.3.86"
+        assert schema["info"]["version"] == "8.3.87"
 
         checked_routes: list[str] = []
         for path, methods in schema["paths"].items():
