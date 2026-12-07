@@ -14960,7 +14960,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.80";
+    const curVer = info?.current_version || "8.3.81";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

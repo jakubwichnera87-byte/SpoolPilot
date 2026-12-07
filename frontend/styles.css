@@ -6032,5 +6032,118 @@ input[type="file"]::file-selector-button:hover {
   background: rgba(245, 158, 11, 0.08);
 }
 
+/* v8.3.81 — Unified PC & Android UI Consistency Rebuild (100% features preserved) */
+.sidebar-rail {
+  overflow: hidden;
+}
+
+.sidebar-rail .nav-tabs {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sidebar-rail .nav-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-footer {
+  flex-shrink: 0;
+  background: var(--bg-card);
+}
+
+@media (max-width: 1080px) {
+  .sidebar-rail {
+    overflow: visible;
+  }
+  .sidebar-rail .nav-tabs {
+    overflow: visible;
+  }
+}
+
+.live-strip-watchers .cooldown-bar.compact {
+  gap: 10px;
+}
+
+.live-strip-watchers .cooldown-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.live-strip-watchers .cooldown-bar .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.section-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 7px 0 9px;
+}
+
+.section-toolbar .subtab-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+  padding: 3px;
+  gap: 3px;
+}
+
+.section-toolbar .subtab-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.section-toolbar .subtab-pill {
+  padding: 5px 8px;
+  font-size: 0.74rem;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.settings-sticky-bar {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.settings-sticky-bar .settings-cat-bar {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.settings-sticky-bar .settings-cat-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-sticky-bar .settings-filter-wrap {
+  flex: 0 0 210px;
+  min-width: 180px;
+}
+
+@media (max-width: 1120px) {
+  .settings-sticky-bar {
+    flex-wrap: wrap;
+  }
+  .settings-sticky-bar .settings-filter-wrap {
+    flex: 1 1 240px;
+  }
+}
+
 
 

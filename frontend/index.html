@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.80 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.81 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.80</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.81</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -45,7 +45,7 @@
           <button type="button" class="nav-sub-btn" data-sub-target="studio:sdcard" onclick="switchTab('studio');setPcStudioSub('sdcard')">💾 <span data-i18n="studio.sub_sdcard">SD Card &amp; Timelapse</span></button>
         </div>
         <button type="button" class="nav-tab" id="nav-btn-queue" onclick="jumpToPcQueue()"><span data-i18n="nav.queue">📋 Print Queue</span> <span id="nav-queue-count" class="tab-count">0</span></button>
-        <button type="button" class="nav-tab" id="nav-btn-gcode" onclick="jumpToPcGcodeStudio()" data-i18n-title="nav.gcode_studio_title" title="G-code &amp; 120 Nozzle Profile Studio"><span>⚙️</span> <span data-i18n="nav.gcode_studio">G-code Studio</span></button>
+        <button type="button" class="nav-tab" id="nav-btn-gcode" onclick="jumpToPcGcodeStudio()" data-i18n-title="nav.gcode_studio_title" title="G-code &amp; 120 Nozzle Profile Studio"><span class="nav-tab-label"><span>⚙️</span> <span data-i18n="nav.gcode_studio">G-code Studio</span></span></button>
 
         <div class="nav-group-label" data-i18n="nav.grp_explore">Explore &amp; Community</div>
         <button class="nav-tab" data-tab="models" data-i18n="nav.models">Models &amp; Picks</button>
@@ -60,11 +60,11 @@
         </div>
         <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">Settings</button>
         <div class="nav-sub-group" data-parent-tab="settings">
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:printers" onclick="switchTab('settings');setPcSettingsCat('printers')">🖨️ <span data-i18n="set.cat_printers">Printers &amp; Cloud</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:workshop" onclick="switchTab('settings');setPcSettingsCat('workshop')">🔔 <span data-i18n="set.cat_workshop">Alerts, Rates &amp; Calib</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:ai" onclick="switchTab('settings');setPcSettingsCat('ai')">🤖 <span data-i18n="set.cat_ai">AI &amp; Smart Plug</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:slicers" onclick="switchTab('settings');setPcSettingsCat('slicers')">🎨 <span data-i18n="set.cat_slicers">Slicers &amp; Phone</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:backups" onclick="switchTab('settings');setPcSettingsCat('backups')">💾 <span data-i18n="set.cat_backups">Backups &amp; Updates</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:printers" onclick="switchTab('settings');setPcSettingsCat('printers')"><span data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:workshop" onclick="switchTab('settings');setPcSettingsCat('workshop')"><span data-i18n="set.cat_workshop">🔔 Alerts, Rates &amp; Calib</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:ai" onclick="switchTab('settings');setPcSettingsCat('ai')"><span data-i18n="set.cat_ai">🤖 AI &amp; Smart Plug</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:slicers" onclick="switchTab('settings');setPcSettingsCat('slicers')"><span data-i18n="set.cat_slicers">🎨 Slicers &amp; Phone</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:backups" onclick="switchTab('settings');setPcSettingsCat('backups')"><span data-i18n="set.cat_backups">💾 Backups &amp; Updates</span></button>
         </div>
       </nav>
 
@@ -1456,412 +1456,6 @@
           <div class="muted-line" data-i18n="set.filter_empty">No matching settings found. Try another keyword or clear the filter.</div>
         </div>
         <div class="settings-grid">
-          <!-- GAMIFICATION MASTER SWITCH & SMART REORDER LEAD DAYS -->
-          <div class="card" id="gamification-reorder-card" data-settings-cat="workshop" style="grid-column: 1 / -1">
-            <div class="card-header" style="margin-bottom:10px">
-              <div>
-                <h2 data-i18n="set.gamif_card_title">🏆 RPG Gamification MAX &amp; Filament Reorder Forecast</h2>
-                <div class="muted-line" data-i18n="set.gamif_card_sub">Disable gamification with one click if you prefer a 100% clean professional workshop UI.</div>
-              </div>
-            </div>
-            <div class="form-row two-col" style="align-items:center">
-              <label class="checkbox-row box-check">
-                <input type="checkbox" id="chk-gamification-enabled" checked />
-                <span><strong data-i18n="set.gamif_toggle_lbl">🏆 Enable Gamification System (RPG ranks, skill trees, challenges &amp; +XP badges)</strong></span>
-              </label>
-              <label>
-                <span data-i18n="set.reorder_lead_lbl">🚚 Courier delivery lead time for “When to reorder?” (days)</span>
-                <div style="display:flex;gap:8px;align-items:center">
-                  <input type="number" id="inp-reorder-lead-days" class="input" min="1" max="30" step="1" value="5" style="max-width:110px" />
-                  <button type="button" id="btn-save-gamif-reorder" class="btn btn-primary btn-sm" data-i18n="set.save_gamif_btn">💾 Save</button>
-                </div>
-              </label>
-            </div>
-          </div>
-
-          <!-- BACKUP CENTER: SQLite + Cloud Sync (Google Drive / OneDrive / Dropbox / MEGA / WebDAV) + Excel CSV -->
-          <div class="card backup-hero-card" data-settings-cat="backups" style="grid-column: 1 / -1">
-            <div class="card-header" style="margin-bottom:12px">
-              <div>
-                <h2 data-i18n="backup.card_title">Backups, Cloud &amp; CSV Export</h2>
-                <div class="muted-line" data-i18n="backup.card_sub">Protect spools, print history, ROI orders &amp; settings in .zip archives with Excel-ready CSVs.</div>
-              </div>
-              <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm" data-i18n="backup.refresh_btn">Refresh</button>
-            </div>
-
-            <!-- Live SQLite DB Path & Size Bar -->
-            <div class="db-live-path-bar">
-              <div style="min-width:0;flex:1">
-                <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700" data-i18n="backup.db_active_lbl">Active SQLite Database (DB_PATH)</div>
-                <div class="db-path-mono" id="backup-db-path">…</div>
-                <div class="muted-line"><span data-i18n="backup.db_size_lbl">Database size:</span> <strong id="backup-db-size">— MB</strong> • <span data-i18n="backup.last_run_lbl">Last backup:</span> <strong id="backup-last-run">—</strong></div>
-              </div>
-              <div class="btn-row wrap">
-                <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">Show on Disk</button>
-                <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">Download .db</a>
-                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none">Export JSON (PC ↔ Android)</a>
-              </div>
-            </div>
-
-            <!-- Immediate 1-Click Backup, Excel CSV & Restore Actions -->
-            <div class="backup-instant-actions">
-              <button type="button" id="btn-backup-run-now" class="btn btn-primary" data-i18n="backup.run_now_btn">Create Full Backup (.zip)</button>
-              <button type="button" id="btn-backup-export-csv" class="btn btn-secondary" data-i18n="backup.export_csv_btn">Export Excel CSVs</button>
-              <label class="btn btn-secondary" style="cursor:pointer">
-                <span data-i18n="backup.restore_btn">Import Backup (.db/.zip/.json)</span>
-                <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3,.json,application/json" class="hidden" />
-              </label>
-            </div>
-
-            <!-- Dynamic Green Result Banner showing exact saved paths + Reveal in Explorer button -->
-            <div id="backup-action-result-banner" class="csv-saved-banner hidden" style="margin-top:12px"></div>
-
-            <!-- Detected Cloud & Local Folders + Schedule Form -->
-            <form id="form-backups" class="form-stack" style="margin-top:14px">
-              <div>
-                <h4 style="font-size:0.86rem;margin-bottom:8px;color:var(--text)" data-i18n="backup.detected_hdr">☁️ Automatycznie wykryte foldery chmurowe i lokalne na tym komputerze (zaznacz, gdzie zapisywać kopie .zip):</h4>
-                <div id="backup-cloud-targets-grid" class="notif-checks-grid">
-                  <div class="muted-line" data-i18n="backup.detecting_msg">Wykrywanie folderów Google Drive, OneDrive, Dropbox, MEGA i Dokumenty…</div>
-                </div>
-              </div>
-
-              <div class="btn-row wrap">
-                <label class="checkbox-row box-check" style="flex:1;min-width:230px">
-                  <input type="checkbox" id="chk-backup-auto" checked />
-                  <span><strong data-i18n="backup.auto_chk">⏰ Automatyczna kopia w tle</strong></span>
-                </label>
-                <label class="checkbox-row box-check" style="flex:1;min-width:260px">
-                  <input type="checkbox" id="chk-backup-after-print" checked />
-                  <span><strong data-i18n="backup.after_print_chk">✅ Kopia po każdym ukończonym wydruku</strong></span>
-                </label>
-              </div>
-
-              <details class="adv-settings-box">
-                <summary data-i18n="backup.adv_summary">⚙️ Zaawansowane: Harmonogram rotacji, folder NAS, Dropbox API i WebDAV</summary>
-                <div class="form-stack" style="margin-top:12px">
-                  <div class="form-row three-col">
-                    <label><span data-i18n="backup.interval_lbl">Automatyczna kopia zapasowa co (godz.)</span>
-                      <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="12" />
-                    </label>
-                    <label><span data-i18n="backup.keep_lbl">Liczba trzymanych kopii (rotacja starszych)</span>
-                      <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
-                    </label>
-                    <label><span data-i18n="backup.custom_dir_lbl">Custom additional backup folder (e.g. NAS / USB drive)</span>
-                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\SpoolPilot" />
-                    </label>
-                  </div>
-                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)</span>
-                    <input type="password" id="inp-dropbox-token" class="input" data-i18n-placeholder="backup.dropbox_ph" placeholder="sl.B... (zostaw puste jeśli używasz folderu Dropbox na dysku)" />
-                  </label>
-                  <div class="form-row three-col">
-                    <label><span data-i18n="backup.webdav_url_lbl">🗄️ WebDAV URL (NAS Synology / QNAP / Nextcloud)</span>
-                      <input type="url" id="inp-webdav-url" class="input" placeholder="https://nextcloud.local/remote.php/dav/files/user/Backups" />
-                    </label>
-                    <label><span data-i18n="backup.webdav_user_lbl">WebDAV Login</span>
-                      <input type="text" id="inp-webdav-user" class="input" data-i18n-placeholder="backup.webdav_user_ph" placeholder="użytkownik" />
-                    </label>
-                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Hasło / App Password</span>
-                      <input type="password" id="inp-webdav-pass" class="input" data-i18n-placeholder="backup.webdav_pass_ph" placeholder="hasło aplikacji" />
-                    </label>
-                  </div>
-                </div>
-              </details>
-
-              <div class="btn-row wrap">
-                <button type="submit" id="btn-save-backup-settings" class="btn btn-primary btn-sm" data-i18n="backup.save_schedule_btn">💾 Zapisz harmonogram kopii i foldery chmurowe</button>
-              </div>
-            </form>
-
-            <details class="adv-settings-box" style="margin-top:12px">
-              <summary data-i18n="backup.recent_hdr">🗂️ Recent Backups Found on Disk</summary>
-              <div id="backups-recent-list" class="logs-list" style="margin-top:10px"></div>
-            </details>
-          </div>
-
-          <!-- v8.2.0 Updates & Version Card (1-Click GitHub Auto-Updater + Channel Switch + Spoolman Migration) -->
-          <div class="card" data-settings-cat="backups" style="grid-column: 1 / -1">
-            <div class="card-header">
-              <div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
-                  <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
-                </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.80 • Ready to check GitHub Releases.</div>
-                <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
-              </div>
-              <div class="btn-row wrap">
-                <button type="button" id="btn-updater-check-now" class="btn btn-secondary btn-sm" data-i18n="updater.check_btn">Check Updates</button>
-                <button type="button" id="btn-updater-install-set" class="btn btn-primary btn-sm hidden" data-i18n="updater.update_now">Update Now</button>
-                <button type="button" id="btn-updater-switch-stable" class="btn btn-secondary btn-sm hidden" data-i18n="updater.switch_stable_btn">Switch back to Stable</button>
-                <button type="button" id="btn-updater-streamdeck" class="btn btn-secondary btn-sm" data-i18n="updater.sd_btn">Stream Deck Plugin</button>
-                <a id="btn-updater-apk" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden" style="text-decoration:none" data-i18n="updater.apk_btn">Download Android APK</a>
-                <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">Import Spoolman</button>
-              </div>
-            </div>
-            <div class="updater-channel-row">
-              <label class="updater-channel-picker">
-                <span data-i18n="updater.channel_lbl">Update Channel</span>
-                <select id="sel-update-channel" class="input select-sm" style="width:auto;min-width:190px">
-                  <option value="stable" data-i18n="updater.channel_stable">Stable (Recommended)</option>
-                  <option value="alpha" data-i18n="updater.channel_alpha">Alpha (Pre-release)</option>
-                </select>
-              </label>
-              <label class="checkbox-row">
-                <input type="checkbox" id="chk-auto-check-updates" checked />
-                <span data-i18n="updater.auto_chk">Automatically check GitHub Releases for new SpoolPilot updates (every 6h)</span>
-              </label>
-              <div id="updater-set-prog-wrap" class="updater-progress-track hidden" style="min-width:220px">
-                <div id="updater-set-prog-fill" class="updater-progress-fill" style="width:0%"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Downloads: EXE, Setup.exe, Standalone APK -->
-          <div class="card" data-settings-cat="slicers" style="grid-column: 1 / -1">
-            <div class="card-header">
-              <div>
-                <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.3 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard.</div>
-              </div>
-            </div>
-            <div class="apps-download-grid">
-              <div class="app-dl-box">
-                <h3 data-i18n="set.win_title">Windows Desktop &amp; Tray (v8.3)</h3>
-                <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress, Mini-HUD &amp; installer.</p>
-                <div class="btn-row wrap" style="margin-top:10px">
-                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">Download Windows Setup</a>
-                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">Backup DB (.db)</a>
-                </div>
-              </div>
-              <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
-                <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0;cursor:pointer" onclick="openPairPhoneModal()" alt="QR Pair" title="Click to enlarge QR Pairing &amp; APK modal" />
-                <div>
-                  <h3 data-i18n="set.apk_title">Android Companion v8.3</h3>
-                  <p class="muted-line">LAN / QR: <strong id="apk-lan-url">http://localhost:8090</strong></p>
-                  <div class="btn-row wrap" style="margin-top:10px">
-                    <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">Pair Phone via QR</button>
-                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">Download Android APK</a>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Universal Slicer & Bambu Studio Filament Manager Auto-Sync Card in Settings -->
-          <div class="card" data-settings-cat="slicers" style="grid-column: 1 / -1">
-            <div class="card-header">
-              <div>
-                <h2 data-i18n="studio.autosync_title">🎨 Universal Slicer Bridge &amp; Spool Preset Sync</h2>
-                <div class="muted-line" id="studio-autosync-status-set">—</div>
-              </div>
-              <div class="btn-row wrap">
-                <button type="button" id="btn-export-all-slicers-set" class="btn btn-secondary btn-sm" data-i18n="slicer.export_all_btn">🎨 Export to All Slicers</button>
-                <button type="button" id="btn-sync-studio-now-set" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Sync Spools Now</button>
-              </div>
-            </div>
-            <form id="form-studio-autosync" class="form-stack">
-              <div class="form-row two-col">
-                <label><span data-i18n="slicer.pref_lbl">Preferred Desktop Slicer</span>
-                  <select id="sel-preferred-slicer-set" class="input js-preferred-slicer">
-                    <option value="auto" data-i18n="slicer.auto_opt">Auto-detect by active printer</option>
-                    <option value="bambu_studio">Bambu Studio</option>
-                    <option value="orcaslicer">OrcaSlicer</option>
-                    <option value="prusaslicer">PrusaSlicer</option>
-                    <option value="creality_print">Creality Print</option>
-                  </select>
-                </label>
-                <label class="checkbox-row box-check">
-                  <input type="checkbox" id="chk-studio-autosync-set" />
-                  <span><strong data-i18n="studio.autosync_chk">Auto-sync spools to installed slicers in background</strong></span>
-                </label>
-              </div>
-              <div class="form-row two-col">
-                <label><span data-i18n="studio.autosync_interval">Sync interval (min)</span>
-                  <input type="number" id="inp-studio-sync-interval-set" class="input" min="1" max="1440" step="1" value="15" />
-                </label>
-              </div>
-              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="studio.save_autosync_set_btn">💾 Save Slicer Sync Settings</button>
-            </form>
-          </div>
-
-          <!-- AI Camera Guard Settings -->
-          <div class="card" data-settings-cat="ai">
-            <div class="card-header">
-              <div>
-                <h2 data-i18n="set.ai_title">🤖 Strażnik AI Kamery („Spaghetti” i „Blob”)</h2>
-                <div class="muted-line" data-i18n="set.ai_sub">Darmowa analiza pojedynczych klatek LAN w tle (także dla A1 Mini / A1 / P1S!)</div>
-              </div>
-              <button type="button" id="btn-ai-test-settings" class="btn btn-secondary btn-sm" data-i18n="set.ai_test">🔍 Testuj teraz</button>
-            </div>
-            <form id="form-ai-guard" class="form-stack">
-              <label class="checkbox-row box-check">
-                <input type="checkbox" id="chk-ai-enabled" />
-                <span><strong data-i18n="set.ai_chk_enabled">Włącz automatyczną analizę klatek LAN podczas druku</strong></span>
-              </label>
-              <label class="checkbox-row box-check">
-                <input type="checkbox" id="chk-ai-autopause" />
-                <span data-i18n="set.ai_chk_autopause">⏸️ Bezpiecznik Auto-Pauzy: automatycznie wstrzymaj druk przy krytycznym wykryciu awarii (≥85%)</span>
-              </label>
-              <label class="checkbox-row">
-                <input type="checkbox" id="chk-ai-autolight" />
-                <span data-i18n="set.ai_chk_autolight">Automatycznie doświetl komorę LED na 2 s podczas nocnej klatki</span>
-              </label>
-              <details class="adv-settings-box">
-                <summary data-i18n="set.ai_adv_summary">⚙️ Zaawansowane: Fine-tuning czułości CV, interwał i klucz Gemini Vision API</summary>
-                <div class="form-stack" style="margin-top:10px">
-                  <div class="form-row two-col">
-                    <label><span data-i18n="set.ai_interval_lbl">Co ile sekund sprawdzać klatkę?</span>
-                      <input type="number" min="45" max="900" step="15" id="inp-ai-interval" class="input" value="150" />
-                    </label>
-                    <label><span data-i18n="set.ai_sens_lbl">Próg alarmu (%)</span>
-                      <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
-                    </label>
-                  </div>
-                  <label><span data-i18n="set.ai_gemini_lbl">Klucz API Google Gemini Vision (opcjonalnie — sędzia multimodalny)</span>
-                    <div style="display:flex;gap:8px;align-items:center">
-                      <input type="password" id="inp-gemini-key" class="input" style="flex:1" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (zostaw puste, aby używać w 100% darmowego lokalnego CV)" />
-                      <button type="button" id="btn-test-gemini-key" class="btn btn-secondary btn-sm" style="white-space:nowrap">🧪 Test Gemini API Key</button>
-                    </div>
-                  </label>
-                  <div id="gemini-key-test-result" class="conn-test-box hidden"></div>
-                </div>
-              </details>
-              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.ai_save">💾 Zapisz ustawienia Strażnika AI</button>
-            </form>
-          </div>
-
-          <!-- Smart Plug Wi-Fi Settings (Collapsed Pro Details) -->
-          <div class="card" data-settings-cat="ai">
-            <div class="card-header">
-              <div>
-                <h2 data-i18n="set.plug_title">🔌 Smart-Gniazdko Wi-Fi (Pomiar W + Auto-Off na noc)</h2>
-                <div class="muted-line" data-i18n="set.plug_sub">Opcjonalne odcięcie zasilania po schłodzeniu dyszy (&lt;50°C) i stołu PEI</div>
-              </div>
-              <div class="btn-row">
-                <button type="button" id="btn-plug-on" class="btn btn-secondary btn-sm" data-i18n="set.plug_on">Włącz</button>
-                <button type="button" id="btn-plug-off" class="btn btn-danger-ghost btn-sm" data-i18n="set.plug_off">Wyłącz</button>
-              </div>
-            </div>
-            <form id="form-smart-plug" class="form-stack">
-              <label class="checkbox-row box-check">
-                <input type="checkbox" id="chk-plug-enabled" />
-                <span><strong data-i18n="set.plug_chk_enabled">Włącz integrację ze smart-gniazdkiem drukarki</strong></span>
-              </label>
-              <details class="adv-settings-box">
-                <summary data-i18n="set.plug_adv_summary">⚙️ Zaawansowane: Adres IP, typ gniazdka (Shelly / Tapo / Tasmota / Tuya) i klucze</summary>
-                <div class="form-stack" style="margin-top:10px">
-                  <div class="form-row two-col">
-                    <label><span data-i18n="set.plug_type_lbl">Typ gniazdka</span>
-                      <select id="sel-plug-type" class="input">
-                        <option value="shelly">Shelly (Plug S / Plus Plug S / 1PM)</option>
-                        <option value="tapo">TP-Link Tapo (P110 / P115 / P100)</option>
-                        <option value="kasa">TP-Link Kasa (KP115 / HS110)</option>
-                        <option value="tasmota">Tasmota (Nous A1T / Gosund / Sonoff)</option>
-                        <option value="tuya">Tuya Local (Gosund / LSC / Avatto)</option>
-                        <option value="webhook" data-i18n="set.plug_webhook_opt">Własny Webhook URL (Home Assistant)</option>
-                      </select>
-                    </label>
-                    <label><span data-i18n="set.plug_ip_lbl">Adres IP gniazdka (lub URL Webhooka)</span>
-                      <input type="text" id="inp-plug-ip" class="input" placeholder="192.168.1.155" />
-                    </label>
-                  </div>
-                  <div class="form-row two-col">
-                    <label><span data-i18n="set.plug_user_lbl">Tapo E-mail Login</span>
-                      <input type="text" id="inp-plug-user" class="input" data-i18n-placeholder="set.plug_user_ph" placeholder="TP-Link E-mail" />
-                    </label>
-                    <label><span data-i18n="set.plug_pass_lbl">Hasło Tapo</span>
-                      <input type="password" id="inp-plug-pass" class="input" placeholder="••••••••" />
-                    </label>
-                  </div>
-                  <div class="form-row two-col">
-                    <label><span>Tuya Device ID</span>
-                      <input type="text" id="inp-plug-devid" class="input" />
-                    </label>
-                    <label><span>Tuya Local Key</span>
-                      <input type="password" id="inp-plug-key" class="input" />
-                    </label>
-                  </div>
-                </div>
-              </details>
-              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.plug_save">💾 Zapisz konfigurację gniazdka</button>
-            </form>
-          </div>
-
-          <!-- Notifications & Drying Preferences -->
-          <div class="card" data-settings-cat="workshop" style="grid-column: 1 / -1">
-            <div class="card-header">
-              <div>
-                <h2 data-i18n="set.notif_title">🔔 Powiadomienia o wydruku, stole PEI i suszeniu szpul</h2>
-              </div>
-              <div class="btn-row">
-                <button type="button" id="btn-enable-browser-notif" class="btn btn-secondary btn-sm" data-i18n="set.notif_browser_btn">🌐 Zezwól w przeglądarce</button>
-                <button type="button" id="btn-test-notif" class="btn btn-primary btn-sm" data-i18n="set.notif_test_btn">🔔 Wyślij test teraz</button>
-              </div>
-            </div>
-            <form id="form-notifications" class="form-stack">
-              <div class="notif-checks-grid">
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-win" /><span data-i18n="set.n_win">Windows Toast — pulpit PC</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-browser" /><span data-i18n="set.n_browser">Przeglądarka — banery WWW</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-sound" /><span data-i18n="set.n_sound">Dźwięk — sygnał audio</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-finish" /><span data-i18n="set.n_finish">✅ Koniec wydruku — gramy i koszt</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-failed" /><span data-i18n="set.n_failed">❌ Błąd / przerwanie</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-bed" /><span data-i18n="set.n_bed">❄️ Wystygnięcie stołu PEI</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-drying" /><span data-i18n="set.n_drying">💧 Przypomnienia suszenia</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span data-i18n="set.n_stages">📐 Etapy druku — 1. warstwa</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span data-i18n="set.n_milestones">⏳ Progress (25%, 50%, 75%)</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-offline" /><span data-i18n="set.n_printer_offline">🔴 Printer went Offline</span></label>
-                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-online" /><span data-i18n="set.n_printer_online">🟢 Printer came back Online</span></label>
-              </div>
-              <details class="adv-settings-box">
-                <summary data-i18n="set.notif_adv_summary">⚙️ Zaawansowane: Progi temperatur/suszenia, Cisza nocna, ntfy.sh i Discord Webhook</summary>
-                <div class="form-stack" style="margin-top:10px">
-                  <div class="form-row three-col">
-                    <label><span data-i18n="set.bed_cooled_lbl">Temp. wystygnięcia stołu (°C)</span><input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
-                    <label><span data-i18n="set.dry_petg_lbl">Suszenie PETG/TPU co (dni)</span><input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
-                    <label><span data-i18n="set.dry_pla_lbl">Suszenie PLA co (dni)</span><input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
-                  </div>
-                  <div class="form-row three-col">
-                    <label class="checkbox-row box-check">
-                      <input type="checkbox" id="chk-quiet-hours" />
-                      <span data-i18n="set.quiet_chk">🌙 Cisza nocna — wycisz dźwięki i TTS w nocy</span>
-                    </label>
-                    <label><span data-i18n="set.quiet_from_lbl">Cisza nocna od (godz.)</span>
-                      <input type="time" id="inp-quiet-start" class="input" value="23:00" />
-                    </label>
-                    <label><span data-i18n="set.quiet_to_lbl">Cisza nocna do (godz.)</span>
-                      <input type="time" id="inp-quiet-end" class="input" value="07:00" />
-                    </label>
-                  </div>
-                  <div class="form-row two-col">
-                    <label><span data-i18n="set.ntfy_lbl">📱 Temat ntfy.sh na telefon</span><input type="text" id="inp-ntfy-topic" class="input" placeholder="spoolpilot-workshop" /></label>
-                    <label><span data-i18n="set.discord_lbl">💬 Webhook Discord</span><input type="url" id="inp-discord-webhook" class="input" placeholder="https://discord.com/api/webhooks/..." /></label>
-                  </div>
-                </div>
-              </details>
-              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.notif_save">💾 Zapisz powiadomienia</button>
-            </form>
-          </div>
-
-          <!-- Cloud & Fleet / Multi-Vendor Printers -->
-          <div class="card" id="card-bambu-cloud" data-settings-cat="printers" style="grid-column: 1 / -1">
-            <div class="card-header">
-              <h2 data-i18n="set.cloud_title">☁️ Bambu Cloud Account</h2>
-              <span id="settings-cloud-badge" class="state-badge idle">—</span>
-            </div>
-            <div class="kv-list">
-              <div class="kv-row"><span>E-mail:</span> <strong id="set-cloud-email">—</strong></div>
-              <div class="kv-row"><span>Bambu UID:</span> <strong id="set-cloud-uid">—</strong></div>
-              <div class="kv-row"><span>Sync:</span> <strong id="set-cloud-last-sync">—</strong></div>
-              <div class="kv-row"><span>Baseline Task ID:</span> <strong id="set-cloud-baseline">—</strong></div>
-            </div>
-            <div class="btn-row wrap">
-              <button id="btn-cloud-sync-now" class="btn btn-primary btn-sm" data-i18n="set.cloud_sync">🔄 Sync Now</button>
-              <button id="btn-cloud-full-settings" class="btn btn-secondary btn-sm" data-i18n="set.cloud_full">📚 Full History</button>
-              <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Fetch Access Code</button>
-              <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Change Account</button>
-            </div>
-          </div>
-
           <div class="card" data-settings-cat="printers" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
@@ -1974,7 +1568,25 @@
             </form>
           </div>
 
-          <!-- Workshop Rates, Energy & Automation -->
+          <div class="card" id="card-bambu-cloud" data-settings-cat="printers" style="grid-column: 1 / -1">
+            <div class="card-header">
+              <h2 data-i18n="set.cloud_title">☁️ Bambu Cloud Account</h2>
+              <span id="settings-cloud-badge" class="state-badge idle">—</span>
+            </div>
+            <div class="kv-list">
+              <div class="kv-row"><span>E-mail:</span> <strong id="set-cloud-email">—</strong></div>
+              <div class="kv-row"><span>Bambu UID:</span> <strong id="set-cloud-uid">—</strong></div>
+              <div class="kv-row"><span>Sync:</span> <strong id="set-cloud-last-sync">—</strong></div>
+              <div class="kv-row"><span>Baseline Task ID:</span> <strong id="set-cloud-baseline">—</strong></div>
+            </div>
+            <div class="btn-row wrap">
+              <button id="btn-cloud-sync-now" class="btn btn-primary btn-sm" data-i18n="set.cloud_sync">🔄 Sync Now</button>
+              <button id="btn-cloud-full-settings" class="btn btn-secondary btn-sm" data-i18n="set.cloud_full">📚 Full History</button>
+              <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Fetch Access Code</button>
+              <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Change Account</button>
+            </div>
+          </div>
+
           <div class="card" data-settings-cat="workshop" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
@@ -2043,6 +1655,384 @@
               </details>
               <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.save_rates">💾 Save Rates &amp; Automation</button>
             </form>
+          </div>
+
+          <div class="card" data-settings-cat="workshop" style="grid-column: 1 / -1">
+            <div class="card-header">
+              <div>
+                <h2 data-i18n="set.notif_title">🔔 Print, PEI Bed &amp; Spool Drying Notifications</h2>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="btn-enable-browser-notif" class="btn btn-secondary btn-sm" data-i18n="set.notif_browser_btn">🌐 Allow in Browser</button>
+                <button type="button" id="btn-test-notif" class="btn btn-primary btn-sm" data-i18n="set.notif_test_btn">🔔 Send Test Now</button>
+              </div>
+            </div>
+            <form id="form-notifications" class="form-stack">
+              <div class="notif-checks-grid">
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-win" /><span data-i18n="set.n_win">Windows Toast — PC Desktop</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-browser" /><span data-i18n="set.n_browser">Browser — Web Banners</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-sound" /><span data-i18n="set.n_sound">Sound — Audio Chime</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-finish" /><span data-i18n="set.n_finish">✅ Print Finished — grams &amp; cost</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-failed" /><span data-i18n="set.n_failed">❌ Error / Cancelled</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-bed" /><span data-i18n="set.n_bed">❄️ PEI Bed Cooldown</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-drying" /><span data-i18n="set.n_drying">💧 Drying Reminders</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-stages" /><span data-i18n="set.n_stages">📐 Print Stages — 1st Layer</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span data-i18n="set.n_milestones">⏳ Progress (25%, 50%, 75%)</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-offline" /><span data-i18n="set.n_printer_offline">🔴 Printer went Offline</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-online" /><span data-i18n="set.n_printer_online">🟢 Printer came back Online</span></label>
+              </div>
+              <details class="adv-settings-box">
+                <summary data-i18n="set.notif_adv_summary">⚙️ Advanced: Temperature/Drying Thresholds, Quiet Hours, ntfy.sh &amp; Discord Webhook</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row three-col">
+                    <label><span data-i18n="set.bed_cooled_lbl">Bed Cooled Threshold (°C)</span><input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
+                    <label><span data-i18n="set.dry_petg_lbl">Dry PETG/TPU every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
+                    <label><span data-i18n="set.dry_pla_lbl">Dry PLA every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
+                  </div>
+                  <div class="form-row three-col">
+                    <label class="checkbox-row box-check">
+                      <input type="checkbox" id="chk-quiet-hours" />
+                      <span data-i18n="set.quiet_chk">🌙 Quiet Hours — mute sounds &amp; TTS at night</span>
+                    </label>
+                    <label><span data-i18n="set.quiet_from_lbl">Quiet Hours From</span>
+                      <input type="time" id="inp-quiet-start" class="input" value="23:00" />
+                    </label>
+                    <label><span data-i18n="set.quiet_to_lbl">Quiet Hours To</span>
+                      <input type="time" id="inp-quiet-end" class="input" value="07:00" />
+                    </label>
+                  </div>
+                  <div class="form-row two-col">
+                    <label><span data-i18n="set.ntfy_lbl">📱 ntfy.sh Mobile Topic</span><input type="text" id="inp-ntfy-topic" class="input" placeholder="spoolpilot-workshop" /></label>
+                    <label><span data-i18n="set.discord_lbl">💬 Discord Webhook</span><input type="url" id="inp-discord-webhook" class="input" placeholder="https://discord.com/api/webhooks/..." /></label>
+                  </div>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.notif_save">💾 Save Notifications</button>
+            </form>
+          </div>
+
+          <div class="card" data-settings-cat="ai">
+            <div class="card-header">
+              <div>
+                <h2 data-i18n="set.ai_title">🤖 AI Camera Guard ("Spaghetti" &amp; "Blob")</h2>
+                <div class="muted-line" data-i18n="set.ai_sub">Free background LAN frame inspection (also works on A1 Mini / A1 / P1S!)</div>
+              </div>
+              <button type="button" id="btn-ai-test-settings" class="btn btn-secondary btn-sm" data-i18n="set.ai_test">🔍 Test Now</button>
+            </div>
+            <form id="form-ai-guard" class="form-stack">
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-ai-enabled" />
+                <span><strong data-i18n="set.ai_chk_enabled">Enable automatic LAN camera frame analysis during prints</strong></span>
+              </label>
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-ai-autopause" />
+                <span data-i18n="set.ai_chk_autopause">⏸️ Auto-Pause Safety Fuse: automatically pause print on critical failure detection (≥85%)</span>
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="chk-ai-autolight" />
+                <span data-i18n="set.ai_chk_autolight">Automatically toggle chamber LED for 2s during night frames</span>
+              </label>
+              <details class="adv-settings-box">
+                <summary data-i18n="set.ai_adv_summary">⚙️ Advanced: CV Sensitivity Tuning, Interval &amp; Gemini Vision API Key</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row two-col">
+                    <label><span data-i18n="set.ai_interval_lbl">Check camera frame every (seconds)</span>
+                      <input type="number" min="45" max="900" step="15" id="inp-ai-interval" class="input" value="150" />
+                    </label>
+                    <label><span data-i18n="set.ai_sens_lbl">Alert threshold (%)</span>
+                      <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
+                    </label>
+                  </div>
+                  <label><span data-i18n="set.ai_gemini_lbl">Google Gemini Vision API Key (optional — multimodal judge)</span>
+                    <div style="display:flex;gap:8px;align-items:center">
+                      <input type="password" id="inp-gemini-key" class="input" style="flex:1" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (leave blank for 100% free local CV)" />
+                      <button type="button" id="btn-test-gemini-key" class="btn btn-secondary btn-sm" style="white-space:nowrap">🧪 Test Gemini API Key</button>
+                    </div>
+                  </label>
+                  <div id="gemini-key-test-result" class="conn-test-box hidden"></div>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.ai_save">💾 Save AI Guard Settings</button>
+            </form>
+          </div>
+
+          <div class="card" data-settings-cat="ai">
+            <div class="card-header">
+              <div>
+                <h2 data-i18n="set.plug_title">🔌 Wi-Fi Smart Plug (Wattage + Night Auto-Off)</h2>
+                <div class="muted-line" data-i18n="set.plug_sub">Optional automatic power-off after nozzle (&lt;50°C) and PEI bed cool down</div>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="btn-plug-on" class="btn btn-secondary btn-sm" data-i18n="set.plug_on">Turn On</button>
+                <button type="button" id="btn-plug-off" class="btn btn-danger-ghost btn-sm" data-i18n="set.plug_off">Turn Off</button>
+              </div>
+            </div>
+            <form id="form-smart-plug" class="form-stack">
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-plug-enabled" />
+                <span><strong data-i18n="set.plug_chk_enabled">Enable printer smart plug integration</strong></span>
+              </label>
+              <details class="adv-settings-box">
+                <summary data-i18n="set.plug_adv_summary">⚙️ Advanced: IP Address, Plug Type (Shelly / Tapo / Tasmota / Tuya) &amp; Keys</summary>
+                <div class="form-stack" style="margin-top:10px">
+                  <div class="form-row two-col">
+                    <label><span data-i18n="set.plug_type_lbl">Plug Type</span>
+                      <select id="sel-plug-type" class="input">
+                        <option value="shelly">Shelly (Plug S / Plus Plug S / 1PM)</option>
+                        <option value="tapo">TP-Link Tapo (P110 / P115 / P100)</option>
+                        <option value="kasa">TP-Link Kasa (KP115 / HS110)</option>
+                        <option value="tasmota">Tasmota (Nous A1T / Gosund / Sonoff)</option>
+                        <option value="tuya">Tuya Local (Gosund / LSC / Avatto)</option>
+                        <option value="webhook" data-i18n="set.plug_webhook_opt">Custom Webhook URL (Home Assistant)</option>
+                      </select>
+                    </label>
+                    <label><span data-i18n="set.plug_ip_lbl">Plug IP Address (or Webhook URL)</span>
+                      <input type="text" id="inp-plug-ip" class="input" placeholder="192.168.1.155" />
+                    </label>
+                  </div>
+                  <div class="form-row two-col">
+                    <label><span data-i18n="set.plug_user_lbl">Tapo E-mail Login</span>
+                      <input type="text" id="inp-plug-user" class="input" data-i18n-placeholder="set.plug_user_ph" placeholder="TP-Link E-mail" />
+                    </label>
+                    <label><span data-i18n="set.plug_pass_lbl">Tapo Password</span>
+                      <input type="password" id="inp-plug-pass" class="input" placeholder="••••••••" />
+                    </label>
+                  </div>
+                  <div class="form-row two-col">
+                    <label><span>Tuya Device ID</span>
+                      <input type="text" id="inp-plug-devid" class="input" />
+                    </label>
+                    <label><span>Tuya Local Key</span>
+                      <input type="password" id="inp-plug-key" class="input" />
+                    </label>
+                  </div>
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.plug_save">💾 Save Smart Plug Config</button>
+            </form>
+          </div>
+
+          <div class="card" data-settings-cat="slicers" style="grid-column: 1 / -1">
+            <div class="card-header">
+              <div>
+                <h2 data-i18n="studio.autosync_title">🎨 Universal Slicer Bridge &amp; Spool Preset Sync</h2>
+                <div class="muted-line" id="studio-autosync-status-set">—</div>
+              </div>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-export-all-slicers-set" class="btn btn-secondary btn-sm" data-i18n="slicer.export_all_btn">🎨 Export to All Slicers</button>
+                <button type="button" id="btn-sync-studio-now-set" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Sync Spools Now</button>
+              </div>
+            </div>
+            <form id="form-studio-autosync" class="form-stack">
+              <div class="form-row two-col">
+                <label><span data-i18n="slicer.pref_lbl">Preferred Desktop Slicer</span>
+                  <select id="sel-preferred-slicer-set" class="input js-preferred-slicer">
+                    <option value="auto" data-i18n="slicer.auto_opt">Auto-detect by active printer</option>
+                    <option value="bambu_studio">Bambu Studio</option>
+                    <option value="orcaslicer">OrcaSlicer</option>
+                    <option value="prusaslicer">PrusaSlicer</option>
+                    <option value="creality_print">Creality Print</option>
+                  </select>
+                </label>
+                <label class="checkbox-row box-check">
+                  <input type="checkbox" id="chk-studio-autosync-set" />
+                  <span><strong data-i18n="studio.autosync_chk">Auto-sync spools to installed slicers in background</strong></span>
+                </label>
+              </div>
+              <div class="form-row two-col">
+                <label><span data-i18n="studio.autosync_interval">Sync interval (min)</span>
+                  <input type="number" id="inp-studio-sync-interval-set" class="input" min="1" max="1440" step="1" value="15" />
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="studio.save_autosync_set_btn">💾 Save Slicer Sync Settings</button>
+            </form>
+          </div>
+
+          <div class="card" data-settings-cat="slicers" style="grid-column: 1 / -1">
+            <div class="card-header">
+              <div>
+                <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v8.3 Universal supports Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint, 42+ presets, Universal Slicer Bridge, Burn-Rate Forecast, Mega-Search 3.0 &amp; AI Spaghetti Guard.</div>
+              </div>
+            </div>
+            <div class="apps-download-grid">
+              <div class="app-dl-box">
+                <h3 data-i18n="set.win_title">Windows Desktop &amp; Tray (v8.3)</h3>
+                <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress, Mini-HUD &amp; installer.</p>
+                <div class="btn-row wrap" style="margin-top:10px">
+                  <a href="/download/setup" class="btn btn-primary" style="text-decoration:none" data-i18n="set.win_btn">Download Windows Setup</a>
+                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">Backup DB (.db)</a>
+                </div>
+              </div>
+              <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
+                <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0;cursor:pointer" onclick="openPairPhoneModal()" alt="QR Pair" title="Click to enlarge QR Pairing &amp; APK modal" />
+                <div>
+                  <h3 data-i18n="set.apk_title">Android Companion v8.3</h3>
+                  <p class="muted-line">LAN / QR: <strong id="apk-lan-url">http://localhost:8090</strong></p>
+                  <div class="btn-row wrap" style="margin-top:10px">
+                    <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">Pair Phone via QR</button>
+                    <a href="/download/apk" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.apk_btn">Download Android APK</a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card backup-hero-card" data-settings-cat="backups" style="grid-column: 1 / -1">
+            <div class="card-header" style="margin-bottom:12px">
+              <div>
+                <h2 data-i18n="backup.card_title">Backups, Cloud &amp; CSV Export</h2>
+                <div class="muted-line" data-i18n="backup.card_sub">Protect spools, print history, ROI orders &amp; settings in .zip archives with Excel-ready CSVs.</div>
+              </div>
+              <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm" data-i18n="backup.refresh_btn">Refresh</button>
+            </div>
+
+            <!-- Live SQLite DB Path & Size Bar -->
+            <div class="db-live-path-bar">
+              <div style="min-width:0;flex:1">
+                <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700" data-i18n="backup.db_active_lbl">Active SQLite Database (DB_PATH)</div>
+                <div class="db-path-mono" id="backup-db-path">…</div>
+                <div class="muted-line"><span data-i18n="backup.db_size_lbl">Database size:</span> <strong id="backup-db-size">— MB</strong> • <span data-i18n="backup.last_run_lbl">Last backup:</span> <strong id="backup-last-run">—</strong></div>
+              </div>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">Show on Disk</button>
+                <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">Download .db</a>
+                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none">Export JSON (PC ↔ Android)</a>
+              </div>
+            </div>
+
+            <!-- Immediate 1-Click Backup, Excel CSV & Restore Actions -->
+            <div class="backup-instant-actions">
+              <button type="button" id="btn-backup-run-now" class="btn btn-primary" data-i18n="backup.run_now_btn">Create Full Backup (.zip)</button>
+              <button type="button" id="btn-backup-export-csv" class="btn btn-secondary" data-i18n="backup.export_csv_btn">Export Excel CSVs</button>
+              <label class="btn btn-secondary" style="cursor:pointer">
+                <span data-i18n="backup.restore_btn">Import Backup (.db/.zip/.json)</span>
+                <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3,.json,application/json" class="hidden" />
+              </label>
+            </div>
+
+            <!-- Dynamic Green Result Banner showing exact saved paths + Reveal in Explorer button -->
+            <div id="backup-action-result-banner" class="csv-saved-banner hidden" style="margin-top:12px"></div>
+
+            <!-- Detected Cloud & Local Folders + Schedule Form -->
+            <form id="form-backups" class="form-stack" style="margin-top:14px">
+              <div>
+                <h4 style="font-size:0.86rem;margin-bottom:8px;color:var(--text)" data-i18n="backup.detected_hdr">☁️ Automatycznie wykryte foldery chmurowe i lokalne na tym komputerze (zaznacz, gdzie zapisywać kopie .zip):</h4>
+                <div id="backup-cloud-targets-grid" class="notif-checks-grid">
+                  <div class="muted-line" data-i18n="backup.detecting_msg">Wykrywanie folderów Google Drive, OneDrive, Dropbox, MEGA i Dokumenty…</div>
+                </div>
+              </div>
+
+              <div class="btn-row wrap">
+                <label class="checkbox-row box-check" style="flex:1;min-width:230px">
+                  <input type="checkbox" id="chk-backup-auto" checked />
+                  <span><strong data-i18n="backup.auto_chk">⏰ Automatyczna kopia w tle</strong></span>
+                </label>
+                <label class="checkbox-row box-check" style="flex:1;min-width:260px">
+                  <input type="checkbox" id="chk-backup-after-print" checked />
+                  <span><strong data-i18n="backup.after_print_chk">✅ Kopia po każdym ukończonym wydruku</strong></span>
+                </label>
+              </div>
+
+              <details class="adv-settings-box">
+                <summary data-i18n="backup.adv_summary">⚙️ Zaawansowane: Harmonogram rotacji, folder NAS, Dropbox API i WebDAV</summary>
+                <div class="form-stack" style="margin-top:12px">
+                  <div class="form-row three-col">
+                    <label><span data-i18n="backup.interval_lbl">Automatyczna kopia zapasowa co (godz.)</span>
+                      <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="12" />
+                    </label>
+                    <label><span data-i18n="backup.keep_lbl">Liczba trzymanych kopii (rotacja starszych)</span>
+                      <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
+                    </label>
+                    <label><span data-i18n="backup.custom_dir_lbl">Custom additional backup folder (e.g. NAS / USB drive)</span>
+                      <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\SpoolPilot" />
+                    </label>
+                  </div>
+                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)</span>
+                    <input type="password" id="inp-dropbox-token" class="input" data-i18n-placeholder="backup.dropbox_ph" placeholder="sl.B... (zostaw puste jeśli używasz folderu Dropbox na dysku)" />
+                  </label>
+                  <div class="form-row three-col">
+                    <label><span data-i18n="backup.webdav_url_lbl">🗄️ WebDAV URL (NAS Synology / QNAP / Nextcloud)</span>
+                      <input type="url" id="inp-webdav-url" class="input" placeholder="https://nextcloud.local/remote.php/dav/files/user/Backups" />
+                    </label>
+                    <label><span data-i18n="backup.webdav_user_lbl">WebDAV Login</span>
+                      <input type="text" id="inp-webdav-user" class="input" data-i18n-placeholder="backup.webdav_user_ph" placeholder="użytkownik" />
+                    </label>
+                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Hasło / App Password</span>
+                      <input type="password" id="inp-webdav-pass" class="input" data-i18n-placeholder="backup.webdav_pass_ph" placeholder="hasło aplikacji" />
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <div class="btn-row wrap">
+                <button type="submit" id="btn-save-backup-settings" class="btn btn-primary btn-sm" data-i18n="backup.save_schedule_btn">💾 Zapisz harmonogram kopii i foldery chmurowe</button>
+              </div>
+            </form>
+
+            <details class="adv-settings-box" style="margin-top:12px">
+              <summary data-i18n="backup.recent_hdr">🗂️ Recent Backups Found on Disk</summary>
+              <div id="backups-recent-list" class="logs-list" style="margin-top:10px"></div>
+            </details>
+          </div>
+
+          <div class="card" data-settings-cat="backups" style="grid-column: 1 / -1">
+            <div class="card-header">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
+                  <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
+                </div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.81 • Ready to check GitHub Releases.</div>
+                <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
+              </div>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-updater-check-now" class="btn btn-secondary btn-sm" data-i18n="updater.check_btn">Check Updates</button>
+                <button type="button" id="btn-updater-install-set" class="btn btn-primary btn-sm hidden" data-i18n="updater.update_now">Update Now</button>
+                <button type="button" id="btn-updater-switch-stable" class="btn btn-secondary btn-sm hidden" data-i18n="updater.switch_stable_btn">Switch back to Stable</button>
+                <button type="button" id="btn-updater-streamdeck" class="btn btn-secondary btn-sm" data-i18n="updater.sd_btn">Stream Deck Plugin</button>
+                <a id="btn-updater-apk" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm hidden" style="text-decoration:none" data-i18n="updater.apk_btn">Download Android APK</a>
+                <button type="button" id="btn-open-spoolman-set" class="btn btn-secondary btn-sm" data-i18n="spoolman.import_btn">Import Spoolman</button>
+              </div>
+            </div>
+            <div class="updater-channel-row">
+              <label class="updater-channel-picker">
+                <span data-i18n="updater.channel_lbl">Update Channel</span>
+                <select id="sel-update-channel" class="input select-sm" style="width:auto;min-width:190px">
+                  <option value="stable" data-i18n="updater.channel_stable">Stable (Recommended)</option>
+                  <option value="alpha" data-i18n="updater.channel_alpha">Alpha (Pre-release)</option>
+                </select>
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="chk-auto-check-updates" checked />
+                <span data-i18n="updater.auto_chk">Automatically check GitHub Releases for new SpoolPilot updates (every 6h)</span>
+              </label>
+              <div id="updater-set-prog-wrap" class="updater-progress-track hidden" style="min-width:220px">
+                <div id="updater-set-prog-fill" class="updater-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" id="gamification-reorder-card" data-settings-cat="workshop" style="grid-column: 1 / -1">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <h2 data-i18n="set.gamif_card_title">🏆 RPG Gamification MAX &amp; Filament Reorder Forecast</h2>
+                <div class="muted-line" data-i18n="set.gamif_card_sub">Disable gamification with one click if you prefer a 100% clean professional workshop UI.</div>
+              </div>
+            </div>
+            <div class="form-row two-col" style="align-items:center">
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-gamification-enabled" checked />
+                <span><strong data-i18n="set.gamif_toggle_lbl">🏆 Enable Gamification System (RPG ranks, skill trees, challenges &amp; +XP badges)</strong></span>
+              </label>
+              <label>
+                <span data-i18n="set.reorder_lead_lbl">🚚 Courier delivery lead time for “When to reorder?” (days)</span>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <input type="number" id="inp-reorder-lead-days" class="input" min="1" max="30" step="1" value="5" style="max-width:110px" />
+                  <button type="button" id="btn-save-gamif-reorder" class="btn btn-primary btn-sm" data-i18n="set.save_gamif_btn">💾 Save</button>
+                </div>
+              </label>
+            </div>
           </div>
         </div>
       </section>
