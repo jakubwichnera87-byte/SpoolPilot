@@ -437,6 +437,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
             in_change = False
             in_tower = False
             in_config = False
+            in_end_gcode = False
+            rel_xyz = False
             cur_obj: int | None = None
 
             with zf.open(entry) as fh:
@@ -456,6 +458,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         if "CONFIG_BLOCK_START" in line:
                             in_config = True
                             continue
+                        if "MACHINE_END_GCODE_START" in line or "EXECUTABLE_BLOCK_END" in line:
+                            in_end_gcode = True
                         m = _LAYER_NUM_RE.search(line)
                         if m:
                             layer = int(m.group(1))
@@ -574,6 +578,12 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         retract_debt = 0.0
                         continue
                     if c0 == "G":
+                        if code == "G91" or code.startswith(("G91 ", "G91\t")):
+                            rel_xyz = True
+                            continue
+                        if code == "G90" or code.startswith(("G90 ", "G90\t")):
+                            rel_xyz = False
+                            continue
                         if code.startswith("G92"):
                             if "E" in code:
                                 try:
@@ -583,7 +593,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             continue
                         if code[:3] not in ("G0 ", "G1 ", "G2 ", "G3 "):
                             continue
-                        if "Z" in code and layer >= 1 and not in_change:
+                        if "Z" in code and layer >= 1 and not in_change and not in_end_gcode and not rel_xyz:
                             for tok_z in code.split()[1:]:
                                 if tok_z[0] == "Z":
                                     try:

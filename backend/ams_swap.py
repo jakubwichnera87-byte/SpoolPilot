@@ -137,6 +137,8 @@ def _scan_gcode_layers(
                     "raw_mm_source": raw_mm_source,
                     "z": cur_z,
                     "abs_e": abs_extrusion,
+                    "cur_e": cur_e,
+                    "cur_tool": cur_tool,
                 }
             )
             continue
@@ -283,6 +285,7 @@ def analyze_3mf_for_spool_finisher(
         }
 
     if target_cutover_g < 1.0:
+        pt0 = layer_points[0]
         return {
             "ok": True,
             "status": "insufficient_even_margin",
@@ -297,7 +300,11 @@ def analyze_3mf_for_spool_finisher(
             "target_cutover_g": target_cutover_g,
             "switch_needed": True,
             "switch_layer": 1,
-            "switch_line_idx": layer_points[0]["line_idx"],
+            "switch_line_idx": int(pt0["line_idx"]),
+            "switch_z": round(float(pt0["z"]), 2),
+            "switch_abs_e": bool(pt0["abs_e"]),
+            "switch_cur_e": float(pt0.get("cur_e", 0.0)),
+            "switch_cur_tool": int(pt0.get("cur_tool", source_tool_idx)),
             "switch_pct": 0.0,
             "source_used_before_switch_g": 0.0,
             "target_used_after_switch_g": total_source_g,
@@ -337,6 +344,8 @@ def analyze_3mf_for_spool_finisher(
         "switch_line_idx": int(chosen["line_idx"]),
         "switch_z": round(float(chosen["z"]), 2),
         "switch_abs_e": bool(chosen["abs_e"]),
+        "switch_cur_e": float(chosen.get("cur_e", 0.0)),
+        "switch_cur_tool": int(chosen.get("cur_tool", source_tool_idx)),
         "switch_pct": switch_pct,
         "source_used_before_switch_g": used_before,
         "target_used_after_switch_g": used_after,
@@ -352,6 +361,7 @@ def _build_bambu_ams_swap_block(
     flush_mm: float,
     restore_abs_e: bool,
     printer_model: str = "A1",
+    restore_cur_e: float = 0.0,
 ) -> list[str]:
     """Generate a safe Bambu Lab AMS filament-change G-code block for mid-print cutover."""
     t_idx = max(0, min(15, int(target_tool_idx)))
@@ -362,6 +372,18 @@ def _build_bambu_ams_swap_block(
     is_a1_mini = "MINI" in model_up or "A1M" in model_up
     park_x = -13.5 if is_a1_mini else (-2.0 if "A1" in model_up else 60.0)
     park_y = 0.0 if "A1" in model_up else 260.0
+
+    restore_e_lines = (
+        [
+            "M82 ; restore absolute extrusion",
+            f"G92 E{float(restore_cur_e):.5f} ; restore cumulative absolute E before next layer",
+        ]
+        if restore_abs_e
+        else [
+            "G92 E0",
+            "M83 ; restore relative extrusion",
+        ]
+    )
 
     lines = [
         f";===== SpoolPilot Spool-Finisher AMS Swap: T{s_idx} -> T{t_idx} at layer {switch_layer} =====",
@@ -381,8 +403,7 @@ def _build_bambu_ams_swap_block(
         f"G1 E{purge_mm:.1f} F240 ; flush old color out of meltzone",
         "G1 E-0.8 F2400 ; release nozzle pressure after flush",
         "M400",
-        "G92 E0",
-        "M82 ; restore absolute extrusion" if restore_abs_e else "M83 ; restore relative extrusion",
+        *restore_e_lines,
         f";===== End SpoolPilot Spool-Finisher AMS Swap (now active: T{t_idx}) =====",
     ]
     return lines
@@ -396,8 +417,9 @@ def _update_slice_info_xml(
     target_used_g: float,
     target_material: str,
     target_color_hex: str,
+    plate_index: int | None = None,
 ) -> bytes:
-    """Update Metadata/slice_info.config so both slots appear with their split gram usage."""
+    """Update Metadata/slice_info.config so the target plate's slots appear with their split gram usage."""
     try:
         text = xml_bytes.decode("utf-8", errors="ignore")
         root = ET.fromstring(text)
@@ -413,7 +435,22 @@ def _update_slice_info_xml(
         clean_hex = clean_hex[:7]
     clean_mat = str(target_material or "PLA").strip() or "PLA"
 
-    for plate in root.findall(".//plate"):
+    plates = root.findall(".//plate")
+    target_plates = []
+    if plate_index is not None:
+        want_idx = str(int(plate_index))
+        for plate in plates:
+            idx_val = None
+            for md in plate.findall("metadata"):
+                if md.get("key") == "index":
+                    idx_val = str(md.get("value") or "").strip()
+                    break
+            if idx_val == want_idx:
+                target_plates.append(plate)
+    if not target_plates and plates:
+        target_plates = [plates[0]]
+
+    for plate in target_plates:
         filaments = plate.findall("filament")
         src_el = None
         tgt_el = None
@@ -476,18 +513,29 @@ def build_3mf_spool_finisher(
         )
 
     plate_member = str(plan["plate_member"])
+    m_pidx = re.search(r"plate_(\d+)\.gcode$", plate_member, flags=re.IGNORECASE)
+    resolved_plate_idx = int(m_pidx.group(1)) if m_pidx else (int(plate_index) if plate_index is not None else 1)
     switch_line_idx = int(plan["switch_line_idx"])
     switch_layer = int(plan["switch_layer"])
-    restore_abs_e = bool(plan.get("switch_abs_e", True))
+    restore_abs_e = bool(plan.get("switch_abs_e", False))
+    restore_cur_e = float(plan.get("switch_cur_e", 0.0))
+    switch_cur_tool = int(plan.get("switch_cur_tool", source_tool_idx))
 
-    swap_block = _build_bambu_ams_swap_block(
-        target_tool_idx=target_tool_idx,
-        source_tool_idx=source_tool_idx,
-        switch_layer=switch_layer,
-        target_nozzle_temp=target_nozzle_temp,
-        flush_mm=flush_mm,
-        restore_abs_e=restore_abs_e,
-        printer_model=printer_model,
+    swap_block = (
+        _build_bambu_ams_swap_block(
+            target_tool_idx=target_tool_idx,
+            source_tool_idx=source_tool_idx,
+            switch_layer=switch_layer,
+            target_nozzle_temp=target_nozzle_temp,
+            flush_mm=flush_mm,
+            restore_abs_e=restore_abs_e,
+            printer_model=printer_model,
+            restore_cur_e=restore_cur_e,
+        )
+        if switch_cur_tool == source_tool_idx
+        else [
+            f";===== SpoolPilot Spool-Finisher: deferred remap T{source_tool_idx} -> T{target_tool_idx} from layer {switch_layer} (T{switch_cur_tool} currently active) ====="
+        ]
     )
 
     out_buf = io.BytesIO()
@@ -535,6 +583,7 @@ def build_3mf_spool_finisher(
                         target_used_g=float(plan["target_used_after_switch_g"]),
                         target_material=target_material,
                         target_color_hex=target_color_hex,
+                        plate_index=resolved_plate_idx,
                     )
                     zout.writestr(item, updated_xml)
                 else:

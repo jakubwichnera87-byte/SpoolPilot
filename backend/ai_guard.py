@@ -635,7 +635,7 @@ class AICameraGuard:
         if drv == "bambu" and ip and code:
             proto: str | None = None
             try:
-                from .db import get_printer_spec
+                from .bambu_hardware import get_printer_spec
                 model_str = str(prow["model"] or "") if "model" in p_keys else ""
                 if model_str:
                     proto = get_printer_spec(model_str).get("camera_protocol")

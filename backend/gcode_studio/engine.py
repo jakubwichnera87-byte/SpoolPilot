@@ -3271,6 +3271,7 @@ def _apply_auto_eject(
     skip_cooldown: bool = False,
     prior_cool_sec: int = 0,
     raw_max_z: Optional[float] = None,
+    raw_eject_meta: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, List[str]]:
     """
     Soft-torque Auto-Eject ('try gently, stall safely if stuck'):
@@ -3312,6 +3313,22 @@ def _apply_auto_eject(
         if raw_max_z is None or raw_max_z >= 120.0:
             return end_gcode, [
                 "Pominięto Auto-Eject w surowym .gcode: brak bezpiecznej wysokości modelu (<120 mm) lub tryb 'by object'!"
+            ]
+        meta = raw_eject_meta if isinstance(raw_eject_meta, dict) else _extract_safe_raw_eject_meta(end_gcode)
+        raw_max_y = meta.get("max_y")
+        raw_bed = str(meta.get("bed_type") or "").strip()
+        raw_fils = [str(f).strip().upper() for f in (meta.get("filament_types") or []) if str(f).strip()]
+        if raw_bed != "Textured PEI Plate":
+            return end_gcode, [
+                f"Pominięto Auto-Eject w surowym .gcode: wymagana płyta 'Textured PEI Plate' (wykryto: '{raw_bed or 'nieznana'}')!"
+            ]
+        if not raw_fils or any(f != "PLA" for f in raw_fils):
+            return end_gcode, [
+                f"Pominięto Auto-Eject w surowym .gcode: dozwolony wyłącznie materiał PLA (wykryto: '{', '.join(raw_fils) or 'nieznany'}')!"
+            ]
+        if raw_max_y is None or float(raw_max_y) > back_safe_y:
+            return end_gcode, [
+                f"Pominięto Auto-Eject w surowym .gcode: brak bezpiecznego luzu za wydrukiem (max_y={raw_max_y}, limit<={back_safe_y:.1f} mm)!"
             ]
         z_lift1 = min(raw_max_z + 15.0, max_z)
         z_lift2 = min(raw_max_z + 20.0, max_z)
@@ -3608,6 +3625,66 @@ def _extract_safe_raw_max_z(gcode_text: str) -> Optional[float]:
                 except ValueError:
                     pass
     return max_z
+
+
+def _extract_safe_raw_eject_meta(gcode_text: str) -> Dict[str, Any]:
+    """Conservatively extract printed max_y, curr_bed_type, and filament_types from raw .gcode."""
+    idx = gcode_text.rfind("MACHINE_END_GCODE_START")
+    body = gcode_text[:idx] if idx != -1 else gcode_text
+
+    bed_type = ""
+    m_bed = re.search(r"^;\s*curr_bed_type\s*=\s*(.+)$", gcode_text, flags=re.M | re.I)
+    if m_bed:
+        bed_type = m_bed.group(1).strip().strip('"').strip("'")
+
+    filament_types: List[str] = []
+    m_fil = re.search(r"^;\s*filament_type\s*=\s*(.+)$", gcode_text, flags=re.M | re.I)
+    if m_fil:
+        raw_ft = m_fil.group(1).strip()
+        for part in re.split(r"[;,]", raw_ft):
+            tok = part.strip().strip('"').strip("'")
+            if tok:
+                filament_types.append(tok.upper())
+
+    max_y: Optional[float] = None
+    is_rel = False
+    in_layers = False
+    saw_layer_marker = False
+    for line in body.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith(";"):
+            if "LAYER_CHANGE" in s or "CHANGE_LAYER" in s or "layer num/total_layer_" in s:
+                in_layers = True
+                saw_layer_marker = True
+            continue
+        code = s.split(";", 1)[0].strip()
+        if not code:
+            continue
+        if code == "G91" or code.startswith(("G91 ", "G91\t")):
+            is_rel = True
+            continue
+        if code == "G90" or code.startswith(("G90 ", "G90\t")):
+            is_rel = False
+            continue
+        if not is_rel and (code.startswith("G0 ") or code.startswith("G1 ")):
+            # Count moves inside printed layers (or extruding G1 moves if layer markers are omitted)
+            if in_layers or (not saw_layer_marker and "E" in code):
+                m_y = re.search(r"\bY(-?[0-9]+(?:\.[0-9]+)?)", code)
+                if m_y:
+                    try:
+                        yv = float(m_y.group(1))
+                        if 0.0 <= yv <= 400.0 and (max_y is None or yv > max_y):
+                            max_y = yv
+                    except ValueError:
+                        pass
+
+    return {
+        "max_y": max_y,
+        "bed_type": bed_type,
+        "filament_types": filament_types,
+    }
 
 
 def _inject_before_finish_sound_or_m18(end_gcode: str, snippet: str) -> str:
@@ -5082,6 +5159,7 @@ def apply_presets_to_gcode(
 
     if has_auto_eject:
         prior_cool = _estimate_preset_cooling_seconds(preset_ids) if has_cool_preset else 0
+        raw_eject_meta = _extract_safe_raw_eject_meta(text)
         text, notes = _apply_to_end_section(
             text,
             lambda s: _apply_auto_eject(
@@ -5090,6 +5168,7 @@ def apply_presets_to_gcode(
                 base_printer=base_printer,
                 prior_cool_sec=prior_cool,
                 raw_max_z=raw_max_z,
+                raw_eject_meta=raw_eject_meta,
             ),
         )
         log.extend([f"[Auto-Eject] {n}" for n in notes])

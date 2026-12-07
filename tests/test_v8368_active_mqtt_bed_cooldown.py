@@ -88,23 +88,27 @@ def test_cool_park_center_raw_gcode_guards():
     assert "; M18 X Y Z ; deferred to SpoolPilot LAN MQTT post-cool park" in out_safe
     assert "M106 P1 S255" in out_safe
 
-    # Too tall (176 > 175) -> keeps fan ON, does NOT fly over bed or emit sweep bounds, keeps M18 intact!
+    # Too tall (176 > 175) on A1 Mini -> v8.3.82 silent passive cooldown (P1 OFF over wiper, M18 intact!)
     out_tall, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=176.0
     )
     assert "G1 X90 Y76" not in out_tall
     assert "MQTT_COOL_SWEEP_SAFE" not in out_tall
     assert "\nM18 X Y Z\n" in out_tall
-    assert "M106 P1 S255" in out_tall
+    assert "M106 P1 S0" in out_tall
+    assert "MQTT_COOL_PASSIVE_TALL" in out_tall
+    assert "M106 P1 S255" not in out_tall
 
-    # Unknown / by-object (raw_max_z is None) -> no over-bed XY move or sweep
+    # Unknown / by-object (raw_max_z is None) on A1 Mini -> silent passive cooldown (no over-bed move, P1 OFF over wiper)
     out_byobj, _ = _apply_cool_park_center(
         SAMPLE_END_A1M, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=None
     )
     assert "G1 X90 Y76" not in out_byobj
     assert "MQTT_COOL_SWEEP_SAFE" not in out_byobj
     assert "\nM18 X Y Z\n" in out_byobj
-    assert "M106 P1 S255" in out_byobj
+    assert "M106 P1 S0" in out_byobj
+    assert "MQTT_COOL_PASSIVE_TALL" in out_byobj
+    assert "M106 P1 S255" not in out_byobj
 
 
 def test_gcode_analysis_detects_mqtt_bed_cool_and_sweep_bounds(tmp_path: Path):

@@ -425,6 +425,7 @@ class SpoolPilotStreamDeckPlugin {
     this.backendReconnectTimer = null;
     this._startDelayTimer = null;
     this.pollTimer = null;
+    this._pollLoopStarted = false;
     this.flashTimer = null;
     this.flashPhase = 0;
     this.stopped = false;
@@ -462,7 +463,7 @@ class SpoolPilotStreamDeckPlugin {
       // Give Stream Deck host 180ms to deliver didReceiveGlobalSettings before first poll
       this._startDelayTimer = setTimeout(() => {
         this._startDelayTimer = null;
-        if (!this.stopped && !this.pollTimer) this._startBackendLoop();
+        if (!this.stopped && !this._pollLoopStarted) this._startBackendLoop();
       }, 180);
     } else {
       this._startBackendLoop();
@@ -477,12 +478,13 @@ class SpoolPilotStreamDeckPlugin {
 
   stop() {
     this.stopped = true;
+    this._pollLoopStarted = false;
     if (this._startDelayTimer) {
       clearTimeout(this._startDelayTimer);
       this._startDelayTimer = null;
     }
     if (this.pollTimer) {
-      clearInterval(this.pollTimer);
+      clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
     if (this.flashTimer) {
@@ -599,9 +601,13 @@ class SpoolPilotStreamDeckPlugin {
   }
 
   _startBackendLoop() {
-    if (this.pollTimer) return;
+    if (this._pollLoopStarted || this.pollTimer || this.stopped) return;
+    this._pollLoopStarted = true;
     const scheduleNext = () => {
-      if (this.stopped) return;
+      if (this.stopped) {
+        this._pollLoopStarted = false;
+        return;
+      }
       this.pollTimer = setTimeout(async () => {
         this.pollTimer = null;
         try {
@@ -726,8 +732,15 @@ class SpoolPilotStreamDeckPlugin {
           this.globalSettings.serverUrlCustomized = true;
           this.resolvedBaseUrl = this.globalSettings.serverUrl;
         }
-        this._startBackendLoop();
-        await this.pollBackendOnce();
+        if (this._startDelayTimer) {
+          clearTimeout(this._startDelayTimer);
+          this._startDelayTimer = null;
+        }
+        if (!this._pollLoopStarted) {
+          this._startBackendLoop();
+        } else {
+          await this.pollBackendOnce();
+        }
         break;
       }
 

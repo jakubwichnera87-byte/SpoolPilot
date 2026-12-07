@@ -4866,7 +4866,7 @@ window.initPcAmsSwapPane = () => {
       }
     });
   }
-  const livePct = Number(state.dashboard?.printer?.progress ?? 0);
+  const livePct = Number(state.dashboard?.printer?.progress_pct ?? state.dashboard?.printer?.progress ?? 0);
   const pctInp = document.getElementById("inp-pswap-pct");
   if (pctInp && livePct > 0 && livePct < 100) pctInp.value = String(Math.round(livePct));
   window.refreshPcAmsSpoofStatus();
@@ -5099,6 +5099,10 @@ window.refreshPcAmsLiteStatus = async () => {
             ? `✅ <strong>Slot ${esc(w.slot_label)} odblokowany i zapisany przez MQTT!</strong> Natywny Auto-Refill 0 g / Wirtualny RFID jest aktywny.`
             : `✅ <strong>Slot ${esc(w.slot_label)} unlocked &amp; written via MQTT!</strong> Native 0 g Auto-Refill / Virtual RFID is active.`;
         }
+      } else {
+        stBox.classList.add("hidden");
+        stBox.classList.remove("ok", "warn");
+        stBox.innerHTML = "";
       }
     }
   } catch (_) {}
@@ -5536,7 +5540,8 @@ window.toggleModelBookmarkEnc = async (encodedJson, btnEl) => {
 };
 
 window.openMyMiniFactoryWithWatcher = (webUrl, title) => {
-  if (webUrl) window.open(webUrl, "_blank");
+  const safe = safeUrl(webUrl);
+  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
   toast(
     isPlLang()
       ? `🟣 Otwarto ${title || "MyMiniFactory"} — kliknij Download na stronie, a Strażnik Pobranych SpoolPilot automatycznie przechwyci i rozpakuje plik .ZIP/.STL do Twojej Biblioteki 3D!`
@@ -12143,7 +12148,10 @@ function connectWebSocket() {
       if (msg.type === "state" && msg.printer) {
         if (state.dashboard) state.dashboard.printer = msg.printer;
         renderPrinterLive(msg.printer);
-        if (msg.ai_guard) renderAiAndSmartPlug(msg.ai_guard, state.dashboard?.smart_plug);
+        if (msg.ai_guard) {
+          if (state.dashboard) state.dashboard.ai_guard = msg.ai_guard;
+          renderAiAndSmartPlug(msg.ai_guard, state.dashboard?.smart_plug);
+        }
       }
       else if (msg.type === "notification" && msg.notification) {
         handleLiveNotification(msg.notification);
@@ -12780,7 +12788,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $$(".nav-tab[data-tab]").forEach((btn) => btn.addEventListener("click", () => {
-    if (btn.dataset.tab === "studio" && state._studioSub === "queue") {
+    if (btn.dataset.tab === "studio" && (state._studioSub === "queue" || state._studioSub === "gcode")) {
       state._studioSub = "library";
       window.setPcStudioSub("library");
     }
@@ -12993,7 +13001,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "print_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja gramów", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "queue kolejka wydrukow planowanie zadania rezerwacja auto-off", run: () => { window.jumpToPcQueue(); _pulseTargetCard("#card-print-queue"); } },
     { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online predkosc swiatlo", run: () => window.switchTab("dashboard") },
     { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc uchwyt", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#slots-container"); } },
-    { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard(".camera-panel"); } },
+    { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
     { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini wizja", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
     { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs asa pa pc kolor waga inwentarz", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
     { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament rolka ean", run: () => openNewSpoolModal() },
@@ -13043,7 +13051,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "set_smart_plug", ico: "🔌", en: "Wi-Fi Smart Plug & Night Auto-Off (<35°C)", pl: "Smart-Gniazdko Wi-Fi (Shelly / Tasmota / Auto-Off)", catEn: "Settings", catPl: "Ustawienia", kw: "smart plug gniazdko shelly tasmota wylacz po ostygnieciu waty", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-smart-plug"); } },
     { id: "set_ai_cfg", ico: "🤖", en: "AI Camera Guard Settings & Gemini Key", pl: "Konfiguracja Strażnika AI Kamery i klucza Gemini", catEn: "Settings", catPl: "Ustawienia", kw: "gemini api key klucz kamera ai ustawienia", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-ai-guard"); } },
     { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
-    { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#waste-calibration-status-box"); } },
+    { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#lbl-waste-cal-status"); } },
     { id: "ams_color_swap", ico: "🔀", en: "AMS Color Swap: Spool-Finisher 3MF, MQTT Auto-Refill & Pause Swap", pl: "Zmiana koloru AMS: Spool-Finisher 3MF, Auto-Refill MQTT i Podmiana w pauzie", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "ams swap refill inny kolor resztka spool finisher 3mf pauza podmiana szpuli rfid", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-spool-finisher"); } },
     { id: "virtual_rfid_ams_lite", ico: "📡", en: "Virtual RFID (Color + Temps + K-Factor) & AMS Lite 0 g Unlock", pl: "Wirtualny RFID (Kolor + Temp. + K-factor) i Odblokowanie AMS Lite 0 g", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "virtual wirtualny rfid k-factor k factor pressure advance mqtt ams lite unlock odblokowanie 0g", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-virtual-rfid-hub"); } },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
@@ -15146,7 +15154,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.82";
+    const curVer = info?.current_version || "8.3.83";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

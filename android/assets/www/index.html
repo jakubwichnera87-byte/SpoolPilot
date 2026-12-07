@@ -2250,7 +2250,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.82",
+      getAppVersion: () => "8.3.83",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2320,6 +2320,8 @@
       speakPolish: () => {},
       speakText: () => {},
       startMqtt: () => {},
+      stopMqtt: () => {},
+      shareText: (t, txt) => { try { if (navigator.share) navigator.share({ title: String(t || ""), text: String(txt || "") }).catch(() => {}); } catch (_) {} },
       getMqttDiagnostic: () => "",
       previewLockScreenBar: () => alert(isMobPl() ? "Pasek ekranu blokady działa w zainstalowanej aplikacji Android APK." : "The lock-screen progress bar works in the installed Android APK."),
       stopLockScreenBar: () => {},
@@ -4737,6 +4739,14 @@
           });
         });
       }
+      const nextPr = store.printer || {};
+      const credsChanged =
+        String(prevPrinter.ip_address || "").trim() !== String(nextPr.ip_address || "").trim() ||
+        String(prevPrinter.access_code || "").trim() !== String(nextPr.access_code || "").trim() ||
+        String(prevPrinter.serial_number || "").trim() !== String(nextPr.serial_number || "").trim();
+      if (credsChanged && typeof connectMqttAuto === "function") {
+        setTimeout(() => { try { connectMqttAuto(); } catch (_) {} }, 50);
+      }
     }
 
     // --- Fleet Switching & Adding Printers (Native Bottom-Sheet Modals) ---
@@ -7147,7 +7157,7 @@
         alert(pl ? "Wklej link URL do modelu (MakerWorld, Printables, GitHub, .3mf, .stl)." : "Paste a 3D model URL first.");
         return;
       }
-      const r = await callPcIfReachable("POST", "/api/models/import-url", { url, open_studio: false }, { force: true });
+      const r = await callPcIfReachable("POST", "/api/library/import-url", { url, open_studio: false }, { force: true });
       if (r && r.ok) {
         if (inp) inp.value = "";
         await refreshLibraryMobile();
@@ -7661,18 +7671,19 @@
       }
 
       const matUp = String(sp.material || "").toUpperCase();
-      const isPetgOrTpu = ["PETG", "PET-G", "PCTG", "TPU"].some(x => matUp.includes(x));
       const tierHigh = ["PA", "NYLON", "PA-CF", "PAHT", "PA6", "PPA", "TPU", "PVA", "BVOH"].some(x => matUp.includes(x));
       const tierMed = !tierHigh && ["PETG", "PET-G", "PCTG", "ABS", "ASA", "PC"].some(x => matUp.includes(x));
-      const petgTpuVal = store.settings?.dry_days_petg_tpu;
-      const hasPetgTpuVal = petgTpuVal !== undefined && petgTpuVal !== null && petgTpuVal !== "";
-      const defaultDays = (isPetgOrTpu && hasPetgTpuVal)
-        ? Number(petgTpuVal)
-        : tierHigh
-        ? Number(store.settings?.dry_days_pa_tpu ?? (hasPetgTpuVal ? petgTpuVal : 3))
+      const _pickDry = (...vals) => {
+        for (const v of vals) {
+          if (v !== undefined && v !== null && String(v).trim() !== "" && Number.isFinite(Number(v))) return Number(v);
+        }
+        return 30;
+      };
+      const defaultDays = tierHigh
+        ? _pickDry(store.settings?.dry_days_pa_tpu, store.settings?.dry_days_petg_tpu, 3)
         : tierMed
-        ? Number(store.settings?.dry_days_petg_abs ?? (hasPetgTpuVal ? petgTpuVal : 7))
-        : Number(store.settings?.dry_days_pla ?? 30);
+        ? _pickDry(store.settings?.dry_days_petg_abs, store.settings?.dry_days_petg_tpu, 7)
+        : _pickDry(store.settings?.dry_days_pla, 30);
       const customLim = sp.dry_interval_days ?? sp.drying?.custom_interval_days;
       const daysLim = customLim !== null && customLim !== undefined ? Number(customLim) : defaultDays;
       if (daysLim === 0) return { state: "dry", due: false, isDrying: false, lbl: tM("dry_state_dry") };
@@ -13266,7 +13277,7 @@
       refreshMobWasteCalibrationUi();
       const gamInp = document.getElementById("st-gamif-on");
       if (gamInp) gamInp.checked = isMobGamifEnabled();
-      document.getElementById("st-dry-petg").value = st.dry_days_petg_tpu ?? 14;
+      document.getElementById("st-dry-petg").value = st.dry_days_petg_abs ?? st.dry_days_petg_tpu ?? 7;
       document.getElementById("st-dry-pla").value = st.dry_days_pla ?? 30;
       document.getElementById("st-haptic").checked = st.haptic_enabled !== false;
       const bgW = document.getElementById("st-bg-watch");
@@ -13397,7 +13408,8 @@
       s.gamification_enabled = document.getElementById("st-gamif-on") ? Boolean(document.getElementById("st-gamif-on").checked) : true;
       const rawDryPetg = document.getElementById("st-dry-petg").value;
       const rawDryPla = document.getElementById("st-dry-pla").value;
-      s.dry_days_petg_tpu = Math.max(0, Number(rawDryPetg !== "" ? rawDryPetg : 14));
+      s.dry_days_petg_abs = Math.max(0, Number(rawDryPetg !== "" ? rawDryPetg : 7));
+      s.dry_days_petg_tpu = s.dry_days_petg_abs;
       s.dry_days_pla = Math.max(0, Number(rawDryPla !== "" ? rawDryPla : 30));
       s.haptic_enabled = document.getElementById("st-haptic").checked;
       const bgWEl = document.getElementById("st-bg-watch");
@@ -13407,8 +13419,14 @@
       s.ai_guard_enabled = document.getElementById("st-ai-on").checked;
       s.ai_guard_auto_pause = document.getElementById("st-ai-pause").checked;
       s.smart_plug_type = document.getElementById("st-plug-type").value || "shelly";
-      s.smart_plug_ip = document.getElementById("st-plug-ip").value.trim();
-      s.smart_plug_enabled = Boolean(s.smart_plug_ip);
+      const prevPlugIp = String(s.smart_plug_ip || "").trim();
+      const nextPlugIp = document.getElementById("st-plug-ip").value.trim();
+      s.smart_plug_ip = nextPlugIp;
+      if (!nextPlugIp) {
+        s.smart_plug_enabled = false;
+      } else if (nextPlugIp !== prevPlugIp || s.smart_plug_enabled === undefined) {
+        s.smart_plug_enabled = true;
+      }
       const updChEl = document.getElementById("st-update-channel");
       if (updChEl) s.update_channel = updChEl.value === "alpha" ? "alpha" : "stable";
       const prefSlEl = document.getElementById("st-pref-slicer");
@@ -13435,7 +13453,7 @@
         bed_cooled_temp_c: s.bed_cooled_temp_c,
         low_spool_threshold_g: s.low_spool_threshold_g,
         quiet_hours_enabled: s.quiet_hours_enabled,
-        dry_days_petg_abs: s.dry_days_petg_tpu,
+        dry_days_petg_abs: s.dry_days_petg_abs,
         dry_days_petg_tpu: s.dry_days_petg_tpu,
         dry_days_pla: s.dry_days_pla,
         studio_inject_ams_spools: s.studio_inject_ams_spools,
@@ -14420,11 +14438,14 @@
         bwBtn.className = bedWatchArmed ? "btn btn-sm btn-p" : "btn btn-sm";
       }
 
-      const mobCoolingActive = Boolean(live.active_bed_cooling || window._mobDirectBedCooling);
-      if (window._mobDirectBedCooling && isOnline && Number(live.bed) > 0 && Number(live.bed) <= coolLim) {
+      if (!isPrinting && window._mobDirectBedCooling && isOnline && Number(live.bed) > 0 && Number(live.bed) <= coolLim) {
         window._mobDirectBedCooling = false;
         sendBambuMqttDirect({ print: { sequence_id: String(Date.now() % 900000), command: "gcode_line", param: "M106 P1 S0\n" } });
       }
+      if (isPrinting && window._mobDirectBedCooling) {
+        window._mobDirectBedCooling = false;
+      }
+      const mobCoolingActive = Boolean(live.active_bed_cooling || window._mobDirectBedCooling);
       const coolBtn = document.getElementById("btn-mob-cool-now");
       const coolBoxBtn = document.getElementById("btn-mob-cool-now-box");
       const coolLbl = mobCoolingActive
@@ -19101,7 +19122,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.82";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.83";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -19944,8 +19965,9 @@
         if (el) el.innerHTML = opts;
       });
       const pctEl = document.getElementById("mob-pswap-pct");
-      if (pctEl && Number(live?.progress || 0) > 0 && Number(live?.progress || 0) < 100) {
-        pctEl.value = String(Math.round(Number(live.progress)));
+      const livePctVal = Number(live?.pct ?? live?.progress ?? 0);
+      if (pctEl && livePctVal > 0 && livePctVal < 100) {
+        pctEl.value = String(Math.round(livePctVal));
       }
       document.getElementById("mob-ams-swap-modal")?.classList.remove("hidden");
       try {
@@ -20107,9 +20129,29 @@
       const rawHex = String(sp.rgba || sp.color_hex || sp.hex || "FFFFFFFF").replace("#", "").toUpperCase();
       const rgba8 = rawHex.length === 6 ? `${rawHex}FF` : (rawHex.length === 8 ? rawHex : "FFFFFFFF");
       const matUp = String(sp.material || "PLA").toUpperCase();
-      const trayType = matUp.includes("PETG") ? "PETG" : matUp.includes("ABS") ? "ABS" : matUp.includes("ASA") ? "ASA" : matUp.includes("TPU") ? "TPU" : "PLA";
-      const tMin = Number(sp.nozzle_temp_min || (trayType === "PETG" ? 220 : trayType === "ABS" || trayType === "ASA" ? 240 : 190));
-      const tMax = Number(sp.nozzle_temp_max || (trayType === "PETG" ? 260 : trayType === "ABS" || trayType === "ASA" ? 275 : 230));
+      const trayType =
+        (matUp.includes("PA") || matUp.includes("NYLON")) && !matUp.includes("PVA") ? "PA"
+        : (matUp === "PC" || matUp.startsWith("PC-") || matUp.startsWith("PC ")) ? "PC"
+        : matUp.includes("PVA") ? "PVA"
+        : matUp.includes("HIPS") ? "HIPS"
+        : matUp.includes("PETG") ? "PETG"
+        : matUp.includes("ASA") ? "ASA"
+        : matUp.includes("ABS") ? "ABS"
+        : (matUp.includes("TPU") || matUp.includes("TPE")) ? "TPU"
+        : "PLA";
+      const defTemps = {
+        PA: [260, 300],
+        PC: [260, 290],
+        ABS: [240, 275],
+        ASA: [240, 275],
+        PETG: [220, 260],
+        HIPS: [220, 250],
+        TPU: [200, 240],
+        PVA: [190, 220],
+        PLA: [190, 230],
+      }[trayType] || [190, 230];
+      const tMin = Number(sp.nozzle_temp_min || defTemps[0]);
+      const tMax = Number(sp.nozzle_temp_max || defTemps[1]);
       const idx = _mobResolveTrayInfoIdx(sp);
       const sent1 = sendBambuMqttDirect({
         print: {
@@ -20126,7 +20168,7 @@
       });
       let kSent = false;
       if (sp.pa_k != null && Number.isFinite(Number(sp.pa_k)) && Number(sp.pa_k) >= 0) {
-        const gTray = numAms >= 254 ? 254 : (numAms * 4 + numSlot);
+        const gTray = numAms === 255 ? 254 : (numAms === 254 ? 253 : (numAms >= 128 ? numAms : (numAms * 4 + numSlot)));
         kSent = sendBambuMqttDirect({
           print: {
             sequence_id: String((Date.now() + 7) % 900000),
@@ -20202,8 +20244,9 @@
         slot_id: bs,
         rescan_rfid: true,
       }, { force: true });
-      if (!r || !r.ok) {
-        sendBambuMqttDirect({
+      let restoredOk = Boolean(r && r.ok);
+      if (!restoredOk) {
+        const ok1 = sendBambuMqttDirect({
           print: {
             sequence_id: String(Date.now() % 900000),
             command: "ams_user_setting",
@@ -20212,7 +20255,7 @@
             startup_read_option: true,
           },
         });
-        sendBambuMqttDirect({
+        const ok2 = sendBambuMqttDirect({
           print: {
             sequence_id: String((Date.now() + 9) % 900000),
             command: "ams_get_rfid",
@@ -20220,6 +20263,11 @@
             slot_id: bs,
           },
         });
+        restoredOk = Boolean(ok1 || ok2);
+      }
+      if (!restoredOk) {
+        showMobToast(pl ? "⚠️ Brak połączenia z PC i LAN MQTT — nie udało się przywrócić odczytu RFID." : "⚠️ PC & LAN MQTT unreachable — could not restore RFID scan.", "err");
+        return;
       }
       document.getElementById("mob-amslite-unlock-box")?.classList.add("hidden");
       showMobToast(pl ? "↩️ Przywrócono odczyt RFID i zlecono skanowanie slotu!" : "↩️ Restored RFID scan and triggered slot re-read!", "ok");
@@ -20487,7 +20535,7 @@
       } else {
         drop.innerHTML = _mobSearchMatches
           .map(
-            (it) => `<button type="button" class="mob-gsearch-item" onmousedown="event.preventDefault(); executeMobFeatureJump('${escM(it.id)}')" onclick="executeMobFeatureJump('${escM(it.id)}')">
+            (it) => `<button type="button" class="mob-gsearch-item" onmousedown="event.preventDefault()" onclick="executeMobFeatureJump('${escM(it.id)}')">
               <span style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
                 <span style="font-size:0.98rem;flex-shrink:0">${it.ico}</span>
                 <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escM(pl ? it.pl : it.en)}</span>

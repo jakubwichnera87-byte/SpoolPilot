@@ -408,6 +408,8 @@ def compute_partial_slot_grams(
                     rel_e = True
                     last_e = 0.0
                     retract_debt = 0.0
+                    in_flush = False
+                    in_change = False
                     mm_by_tool: dict[int, float] = {}
                     total_mm_by_tool: dict[int, float] = {}
                     layer_re = re.compile(r"^;\s*LAYER_CHANGE|;\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
@@ -427,6 +429,16 @@ def compute_partial_slot_grams(
                                     # it the layer stayed 0, every line counted as "before the stop" and every failed or
                                     # cancelled print was charged its FULL estimate.
                                     current_layer += 1
+                                elif comment.startswith("FLUSH_START"):
+                                    in_flush = True
+                                    retract_debt = 0.0
+                                elif comment.startswith("FLUSH_END"):
+                                    in_flush = False
+                                elif comment.startswith("FilamentChangeGCodeStart"):
+                                    in_change = True
+                                    retract_debt = 0.0
+                                elif comment.startswith("FilamentChangeGCodeEnd"):
+                                    in_change = False
                                 continue
                             code = line.split(";", 1)[0].strip()
                             if not code:
@@ -462,16 +474,18 @@ def compute_partial_slot_grams(
                                             if not rel_e:
                                                 last_e = ev
                                             if delta < 0:
-                                                retract_debt += -delta
+                                                if not (in_flush or in_change):
+                                                    retract_debt = min(retract_debt + (-delta), 15.0)
                                             elif delta > 0:
-                                                net = delta - retract_debt
+                                                net = delta
+                                                if retract_debt > 0.0 and not (in_flush or in_change):
+                                                    paid = min(retract_debt, net)
+                                                    retract_debt -= paid
+                                                    net -= paid
                                                 if net > 0:
-                                                    retract_debt = 0.0
                                                     total_mm_by_tool[current_tool] = total_mm_by_tool.get(current_tool, 0.0) + net
                                                     if current_layer <= stopped_layer:
                                                         mm_by_tool[current_tool] = mm_by_tool.get(current_tool, 0.0) + net
-                                                else:
-                                                    retract_debt -= delta
                                         except ValueError:
                                             pass
                                         break

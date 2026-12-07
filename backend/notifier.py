@@ -401,6 +401,49 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
         return False
 
 
+def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
+    """Block loopback, link-local, cloud-metadata, and non-HTTP(S) targets to prevent SSRF."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if discord_only:
+        if scheme != "https":
+            return False
+        if not (host == "discord.com" or host.endswith(".discord.com") or host == "discordapp.com" or host.endswith(".discordapp.com")):
+            return False
+        return True
+    if scheme not in ("http", "https"):
+        return False
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(".localhost"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            return False
+        return True
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+                return False
+    except Exception:
+        # Allow DNS failure to fail naturally in httpx unless it's a clearly disallowed literal host
+        pass
+    return True
+
+
 async def _send_external_pushes(
     title: str,
     body: str,
@@ -408,36 +451,42 @@ async def _send_external_pushes(
     ntfy_topic: str,
     discord_webhook: str,
 ) -> None:
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
         if ntfy_topic.strip():
             topic = ntfy_topic.strip().strip("/")
             url = topic if topic.lower().startswith(("http://", "https://")) else f"https://ntfy.sh/{topic}"
-            prio = "4" if severity in ("warning", "error") else "3"
-            try:
-                await client.post(
-                    url,
-                    content=f"{title}\n{body}".encode("utf-8"),
-                    headers={
-                        "Title": "SpoolPilot",
-                        "Priority": prio,
-                        "Tags": "printer,package",
-                    },
-                )
-            except Exception as exc:
-                logger.debug("ntfy push failed: %s", exc)
+            if _is_safe_external_push_url(url, discord_only=False):
+                prio = "4" if severity in ("warning", "error") else "3"
+                try:
+                    await client.post(
+                        url,
+                        content=f"{title}\n{body}".encode("utf-8"),
+                        headers={
+                            "Title": "SpoolPilot",
+                            "Priority": prio,
+                            "Tags": "printer,package",
+                        },
+                    )
+                except Exception as exc:
+                    logger.debug("ntfy push failed: %s", exc)
+            else:
+                logger.warning("Blocked unsafe ntfy URL: %s", url)
 
         if discord_webhook.strip().lower().startswith(("http://", "https://")):
-            color = 0x00AE42 if severity == "success" else (0xEF4444 if severity == "error" else (0xF59E0B if severity == "warning" else 0x38BDF8))
-            try:
-                await client.post(
-                    discord_webhook.strip(),
-                    json={
-                        "username": "SpoolPilot",
-                        "embeds": [{"title": title, "description": body, "color": color}],
-                    },
-                )
-            except Exception as exc:
-                logger.debug("Discord webhook failed: %s", exc)
+            if _is_safe_external_push_url(discord_webhook.strip(), discord_only=True):
+                color = 0x00AE42 if severity == "success" else (0xEF4444 if severity == "error" else (0xF59E0B if severity == "warning" else 0x38BDF8))
+                try:
+                    await client.post(
+                        discord_webhook.strip(),
+                        json={
+                            "username": "SpoolPilot",
+                            "embeds": [{"title": title, "description": body, "color": color}],
+                        },
+                    )
+                except Exception as exc:
+                    logger.debug("Discord webhook failed: %s", exc)
+            else:
+                logger.warning("Blocked unsafe Discord webhook URL")
 
 
 def _is_hhmm_in_window(now_minutes: int, start_hhmm: str, end_hhmm: str) -> bool:

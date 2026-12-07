@@ -329,7 +329,7 @@
       if (typeof getPreferredConnMode === "function" && getPreferredConnMode() === "standalone") return "";
       if (typeof lastActiveConnMode !== "undefined" && (lastActiveConnMode === "standalone" || lastActiveConnMode === "lte")) {
         const remOnly = typeof store !== "undefined" ? String(store?.remote_base_url || "").trim().replace(/\/+$/, "") : "";
-        if (!remOnly || lastActiveConnMode === "lte") return "";
+        if (!remOnly) return "";
       }
       if (typeof getReachablePcBase === "function") return String(getReachablePcBase() || "").replace(/\/+$/, "");
     } catch (_) {}
@@ -2221,7 +2221,7 @@
       await apiPc("/api/gcode-studio/profiles/raw-update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ json_path: ms.mgrEditing.path, data: parsed }),
+        body: JSON.stringify({ json_path: ms.mgrEditing.path, raw_json: parsed }),
       });
       ms.mgrEditing = null;
       mobToast(tr("Zapisano Raw JSON na PC!", "Saved Raw JSON on PC!"));

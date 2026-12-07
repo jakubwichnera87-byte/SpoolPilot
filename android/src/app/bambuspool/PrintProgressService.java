@@ -534,8 +534,16 @@ public class PrintProgressService extends Service {
         boolean coolingNow = !activePrintNow && ("FINISH".equals(gcodeState) || "IDLE".equals(gcodeState))
             && bedCooldownArmed && bedTemp > bedTargetCooldownC;
         if (!activePrintNow && !coolingNow && !previewForced) {
-            idleWatching = true;
-            promoteForeground(buildWatchNotification());
+            if (uiListener != null) {
+                // Satisfy startForegroundService() contract briefly, then detach so no idle notification lingers while UI is open
+                idleWatching = false;
+                promoteForeground(buildWatchNotification());
+                detachForeground(true);
+                cancelProgressNotif();
+            } else {
+                idleWatching = true;
+                promoteForeground(buildWatchNotification());
+            }
         } else {
             promoteForeground(buildProgressNotification());
         }
@@ -617,11 +625,17 @@ public class PrintProgressService extends Service {
     }
 
     public void onTimeout(int startId) {
+        stopMqttLoop();
         detachForeground(true);
+        cancelProgressNotif();
+        try { stopSelf(startId); } catch (Exception ignored) {}
     }
 
     public void onTimeout(int startId, int fgsType) {
+        stopMqttLoop();
         detachForeground(true);
+        cancelProgressNotif();
+        try { stopSelf(startId); } catch (Exception ignored) {}
     }
 
     @Override
@@ -799,8 +813,10 @@ public class PrintProgressService extends Service {
                 String nextSerial = MqttHelper.optStr(pr, "serial_number", "").trim();
                 if (nextSerial.isEmpty() && !overrideSerial.isEmpty()) nextSerial = overrideSerial;
                 boolean sameAsOverride = overrideSerial.isEmpty() || nextSerial.equals(overrideSerial);
-                if (sameAsOverride && !overrideIp.isEmpty()) ip = overrideIp;
-                if (sameAsOverride && !overrideCode.isEmpty()) code = overrideCode;
+                if (sameAsOverride && ip.isEmpty() && !overrideIp.isEmpty()) ip = overrideIp;
+                if (sameAsOverride && code.isEmpty() && !overrideCode.isEmpty()) code = overrideCode;
+                if (!ip.isEmpty()) overrideIp = ip;
+                if (!code.isEmpty()) overrideCode = code;
                 activeIp = ip;
                 activeCode = code;
                 String nextPrName = MqttHelper.optStr(pr, "name", "").trim();

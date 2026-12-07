@@ -213,6 +213,7 @@ class CameraBroadcaster:
                 except asyncio.TimeoutError:
                     if self._ip != ip_address:
                         break
+                    self._ensure_worker()
                     if not self._frame:
                         continue
                 if self._ip != ip_address:
@@ -298,7 +299,7 @@ class CameraBroadcaster:
                         if idle_since is None:
                             idle_since = time.monotonic()
                         elif time.monotonic() - idle_since >= 8.0:
-                            return
+                            break
                     else:
                         idle_since = None
 

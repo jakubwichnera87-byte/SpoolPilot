@@ -629,6 +629,38 @@ async def _upload_to_dropbox_api(zip_path: Path, zip_name: str, access_token: st
         return {"target": "dropbox_api", "ok": False, "error": str(exc)}
 
 
+def _is_safe_webdav_url(url: str) -> bool:
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower()
+    if scheme not in ("http", "https") or not host:
+        return False
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(".localhost"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            return False
+        return True
+    except ValueError:
+        pass
+    try:
+        for info in socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM):
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+                return False
+    except Exception:
+        pass
+    return True
+
+
 async def _upload_to_webdav(
     zip_path: Path,
     zip_name: str,
@@ -637,12 +669,14 @@ async def _upload_to_webdav(
     webdav_password: str,
 ) -> dict[str, Any]:
     base = webdav_url.strip().rstrip("/")
+    if not _is_safe_webdav_url(base):
+        return {"target": "webdav", "ok": False, "error": "Unsafe or invalid WebDAV URL (loopback/link-local/metadata blocked)."}
     folder_url = f"{base}/BambuSpool_Backups"
     file_url = f"{folder_url}/{zip_name}"
     try:
         content = zip_path.read_bytes()
         auth = httpx.BasicAuth(webdav_user.strip(), webdav_password)
-        async with httpx.AsyncClient(timeout=45.0, auth=auth, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=45.0, auth=auth, follow_redirects=False) as client:
             mk_resp = await client.request("MKCOL", f"{folder_url}/")
             if mk_resp.status_code not in (200, 201, 204, 301, 405):
                 logger.debug("WebDAV MKCOL status %s", mk_resp.status_code)
@@ -1547,10 +1581,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                                         log_ts,
                                     ),
                                 )
-                        if synth_any:
-                            synthesized_print_ids.add(new_print_id)
-                            if old_print_id is not None:
-                                synthesized_print_ids.add(old_print_id)
+                        if synth_any and old_print_id is not None:
+                            synthesized_print_ids.add(old_print_id)
                 imported_prints += 1
 
         # Restore explicit spool_usage_logs (both standalone & print-linked rows not already synthesized above)
@@ -1707,26 +1739,33 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             from .db import DEFAULT_SETTINGS
             allowed_setting_keys = set(DEFAULT_SETTINGS.keys()) | {
                 "language", "theme", "currency", "bambu_cloud_email", "bambu_cloud_uid",
-                "bambu_cloud_region", "discord_webhook_url", "smart_plug_type", "smart_plug_ip",
-                "smart_plug_enabled", "smart_plug_auto_off", "ai_guard_enabled",
+                "bambu_cloud_region", "ai_guard_enabled",
                 "ai_guard_interval_sec", "ai_guard_auto_pause", "ai_guard_sensitivity",
-                "backup_local_enabled", "backup_local_dir", "backup_interval_hours",
+                "backup_local_enabled", "backup_interval_hours",
                 "backup_retention_count", "extra_reusable_spools", "electricity_price_kwh",
                 "printer_wattage", "default_cost_per_kg", "reorder_lead_days",
             }
-            # Never allow JSON bundle import to overwrite local pairing/auth secrets!
-            allowed_setting_keys.discard("mobile_pair_token")
+            # Never allow JSON bundle import to overwrite local pairing/auth secrets, filesystem paths, or outbound endpoints!
+            for _blocked_key in (
+                "mobile_pair_token",
+                "backup_local_dir",
+                "webdav_url",
+                "webdav_user",
+                "webdav_password",
+                "dropbox_access_token",
+                "discord_webhook_url",
+                "ntfy_topic",
+                "smart_plug_ip",
+                "smart_plug_user",
+                "smart_plug_pass",
+                "smart_plug_key",
+                "gemini_api_key",
+            ):
+                allowed_setting_keys.discard(_blocked_key)
             for sk, sv in settings_in.items():
                 if sv is None or not isinstance(sk, str) or sk not in allowed_setting_keys:
                     continue
                 val_s = ("true" if sv else "false") if isinstance(sv, bool) else str(sv)
-                if sk == "backup_local_dir" and val_s.strip():
-                    try:
-                        bp = Path(val_s.strip()).resolve()
-                        if bp == bp.parent or str(bp).lower() in ("/", "/etc", "/usr", "/bin", "/var", "c:\\", "c:\\windows"):
-                            continue
-                    except Exception:
-                        continue
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (sk, val_s),
