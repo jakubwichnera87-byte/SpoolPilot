@@ -49,7 +49,7 @@ def test_android_standalone_cloud_sync_e2e_playwright() -> None:
                   spools: [{ id: 1, brand: "Bambu Lab", material: "PLA", subtype: "Basic", color_name: "Black", hex: "#111111", color_hex: "#111111", label_weight: 1000, core_weight: 250, weight_used: 100, remaining_g: 900, cost_per_kg: 60, archived: false }],
                   slots: [{ ams_id: 0, slot_id: 0, spool_id: 1 }],
                   prints: [{ id: 10, cloud_task_id: "5000", title: "Old Print", status: "completed", source: "cloud", filament_grams: 20, completed_at: "2026-11-30T10:00:00Z" }],
-                  settings: { language: "en", currency: "PLN", default_cost_per_kg: 60 }
+                  settings: { language: "en", currency: "PLN", default_cost_per_kg: 60, waste_multiplier_pct: 0, per_print_overhead_g: 0 }
                 };
                 let __memStore = JSON.stringify(seedStore);
 

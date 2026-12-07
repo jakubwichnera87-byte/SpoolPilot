@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.88] - 2026-12-07
+
+### Naprawiono
+- **Kompleksowa naprawa synchronizacji Bambu Cloud Filament Manager i Bambu Handy (`backend/bambu_cloud.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Dodano automatyczne usuwanie (`DELETE /my/filament/v2/{id}` z fallbackiem `?id=` oraz zerowaniem `netWeight = 0` dla szpul OEM RFID) w Bambu Cloud po zakończeniu, archiwizacji lub usunięciu szpuli na PC i Androidzie.
+  - Dodano bezpieczne dopasowywanie 1-do-1 dla szpul bez RFID (etap 6) na PC i Androidzie, eliminujące powstawanie duplikatów między Bambu Handy a SpoolPilot przy zachowaniu odrębności wielu identycznych rolek.
+  - Rozszerzono `PUT` o aktualizację koloru, producenta, nazwy i notatek (z automatycznym fallbackiem do samego `netWeight` przy HTTP 400/422 dla szpul OEM RFID) oraz zwiększono paginację `GET` do 2000 szpul na PC i Androidzie.
+  - Podpięto synchronizację Filament Managera pod `POST /api/cloud/sync` i `POST /api/slicers/export-spools`, skrócono automatyczną synchronizację Handy w tle do 3 minut, dodano pełne `POST`/`DELETE` na Androidzie, pokazano realne błędy API Bambu Cloud w powiadomieniach UI (w tym wygasły token 401/403) oraz naprawiono nadpisywanie ustawień `0` (koszt/energia) w `bambu_cloud.py`.
+
 ## [8.3.87] - 2026-12-07
 
 ### Naprawiono

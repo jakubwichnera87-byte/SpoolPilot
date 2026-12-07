@@ -8403,7 +8403,15 @@ async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
       ? (isPlLang() ? ` (🧹 usunięto ${dupCnt} starych duplikatów)` : ` (🧹 removed ${dupCnt} old duplicates)`)
       : "";
     if (cfm.ok) {
-      toast(isPlLang() ? `✅ Zsynchronizowano ${res.exported_count ?? 0} profili lokalnych + ${cfm.synced_total ?? 0} szpul w Chmurze Filament Managera Bambu!${dupNote}` : `✅ Synced ${res.exported_count ?? 0} local presets + ${cfm.synced_total ?? 0} spools in Bambu Cloud Filament Manager!${dupNote}`);
+      const cfmDel = Number(cfm.deleted || 0);
+      const cfmImp = Number(cfm.imported || 0);
+      const extraBits = [];
+      if (cfmImp > 0) extraBits.push(isPlLang() ? `+${cfmImp} z Handy` : `+${cfmImp} from Handy`);
+      if (cfmDel > 0) extraBits.push(isPlLang() ? `-${cfmDel} usuniętych` : `-${cfmDel} deleted`);
+      const extraTxt = extraBits.length ? ` (${extraBits.join(", ")})` : "";
+      toast(isPlLang() ? `✅ Zsynchronizowano ${res.exported_count ?? 0} profili lokalnych + ${cfm.synced_total ?? 0} szpul w Chmurze Bambu${extraTxt}!${dupNote}` : `✅ Synced ${res.exported_count ?? 0} local presets + ${cfm.synced_total ?? 0} spools in Bambu Cloud${extraTxt}!${dupNote}`);
+    } else if (cfm.error && !cfm.skipped) {
+      toast(isPlLang() ? `⚠️ Lokalnie: ${res.exported_count ?? 0} profili, ale Chmura Bambu Filament Manager zwróciła błąd: ${cfm.error}` : `⚠️ Local: ${res.exported_count ?? 0} presets, but Bambu Cloud Filament Manager error: ${cfm.error}`, "error");
     } else {
       toast(isPlLang() ? `✅ Wyeksportowano ${res.exported_count ?? 0} profili szpul do Bambu Studio!${dupNote}` : `✅ Exported ${res.exported_count ?? 0} spool presets to Bambu Studio!${dupNote}`);
     }
@@ -10217,11 +10225,24 @@ window.exportAllSlicersNow = async () => {
       .filter(([, n]) => n > 0)
       .map(([k, n]) => `${k}: ${n}`);
     const total = res.total_exported ?? res.total_written ?? Object.values(counts).reduce((acc, v) => acc + extractCount(v), 0);
-    toast(
-      pl
-        ? `✅ Wyeksportowano szpule (${summaryParts.join(" • ") || total})!`
-        : `✅ Exported spool presets (${summaryParts.join(" • ") || total})!`
-    );
+    const cfm = res.cloud_filament_manager || {};
+    if (cfm.error && !cfm.skipped) {
+      toast(
+        pl
+          ? `⚠️ Slicery: ${summaryParts.join(" • ") || total}, ale błąd Chmury Bambu: ${cfm.error}`
+          : `⚠️ Slicers: ${summaryParts.join(" • ") || total}, but Bambu Cloud error: ${cfm.error}`,
+        "error"
+      );
+    } else {
+      const cloudTag = cfm.ok
+        ? (pl ? ` + Chmura Bambu (${cfm.synced_total ?? 0} szpul)` : ` + Bambu Cloud (${cfm.synced_total ?? 0} spools)`)
+        : "";
+      toast(
+        pl
+          ? `✅ Wyeksportowano szpule (${summaryParts.join(" • ") || total})${cloudTag}!`
+          : `✅ Exported spool presets (${summaryParts.join(" • ") || total})${cloudTag}!`
+      );
+    }
     await loadDashboard();
     if (state.activeTab === "studio") await loadBambuStudioTab();
   } catch (err) {
@@ -15013,7 +15034,29 @@ window.reopenPrintInStudio = async (printId) => {
   const runSync = async () => {
     try {
       const res = await api("/api/cloud/sync", { method: "POST" });
-      toast(res.ok ? (isPlLang() ? `Cloud zsynchronizowany (nowe: ${res.imported || 0}).` : `Cloud synced (new: ${res.imported || 0}).`) : (res.error || "Sync failed"), res.ok ? "info" : "error");
+      const cfm = res.cloud_filament_manager || {};
+      if (!res.ok) {
+        toast(res.error || "Sync failed", "error");
+      } else if (cfm.error && !cfm.skipped) {
+        toast(
+          isPlLang()
+            ? `⚠️ Wydruki: +${res.imported || 0}, ale błąd Filament Managera Bambu: ${cfm.error}`
+            : `⚠️ Prints: +${res.imported || 0}, but Bambu Filament Manager error: ${cfm.error}`,
+          "error"
+        );
+      } else {
+        const fmSummary = cfm.ok
+          ? (isPlLang()
+              ? ` • Szpule Handy: akt. ${cfm.updated || 0}, dod. ${cfm.created || 0}, z Handy +${cfm.imported || 0}${cfm.deleted ? `, usun. ${cfm.deleted}` : ""}`
+              : ` • Handy spools: upd ${cfm.updated || 0}, new ${cfm.created || 0}, from Handy +${cfm.imported || 0}${cfm.deleted ? `, del ${cfm.deleted}` : ""}`)
+          : "";
+        toast(
+          isPlLang()
+            ? `Cloud zsynchronizowany (wydruki: +${res.imported || 0}${fmSummary}).`
+            : `Cloud synced (prints: +${res.imported || 0}${fmSummary}).`,
+          "info"
+        );
+      }
       loadDashboard();
     } catch (err) {
       toast(err.message || "Cloud sync error", "error");
@@ -15575,7 +15618,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.87";
+    const curVer = info?.current_version || "8.3.88";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

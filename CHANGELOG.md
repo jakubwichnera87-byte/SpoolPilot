@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.88] - 2026-12-07
+
+### Fixed
+- **Bambu Cloud Filament Manager & Bambu Handy Sync Overhaul (`backend/bambu_cloud.py`, `backend/main.py`, `frontend/app.js`, `android/assets/www/index.html`):**
+  - Added automatic Bambu Cloud cleanup (`DELETE /my/filament/v2/{id}` with `?id=` and `PUT netWeight=0` fallback for OEM RFID spools) when spools are finished, archived, or deleted on PC or Android.
+  - Added safe 1-to-1 non-RFID matching (Pass 6) on PC and Android to link pre-existing Bambu Handy & SpoolPilot spools without creating duplicates while keeping multiple identical rolls separate.
+  - Upgraded `PUT` to sync color, vendor, filament name, and notes (with automatic weight-only fallback on HTTP 400/422 for OEM RFID spools) and expanded `GET` pagination to 2,000 spools on both PC and Android.
+  - Wired `POST /api/cloud/sync` and `POST /api/slicers/export-spools` to always run Bambu Cloud Filament Manager sync, shortened background Handy sync cadence to 3 minutes, added Android `POST`/`DELETE` parity, surfaced Cloud API errors honestly in PC UI toasts, and fixed zero-value cost/energy setting traps in `bambu_cloud.py`.
+
 ## [8.3.87] - 2026-12-07
 
 ### Fixed

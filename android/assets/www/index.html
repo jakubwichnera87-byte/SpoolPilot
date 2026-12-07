@@ -397,7 +397,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.87 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.3.88 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -2429,7 +2429,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.87",
+      getAppVersion: () => "8.3.88",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2748,61 +2748,181 @@
       return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
     }
 
-    async function fetchCloudFilamentInventoryHits(baseHost, token) {
+    function invalidateCloudFilamentsCache() {
+      __cloudFilamentsCache = { ts: 0, host: "", hits: null, inflight: null };
+    }
+
+    function normalizeCloudFilamentTypeMob(rawMat) {
+      const m = String(rawMat || "PLA").trim().toUpperCase().split(/\s+/)[0] || "PLA";
+      if (m.startsWith("NYLON") || ["PA6", "PA12", "PAHT", "PA-CF", "PAHT-CF"].includes(m)) return "PA";
+      for (const fam of ["PLA", "PETG", "TPU", "ABS", "ASA", "PC", "PVA", "PET", "PPA", "PPS"]) {
+        if (m === fam || m.startsWith(fam + "-") || m.startsWith(fam + "+")) return fam;
+      }
+      if (m.startsWith("PLA")) return "PLA";
+      if (m.startsWith("PETG")) return "PETG";
+      if (m.startsWith("TPU")) return "TPU";
+      return m || "PLA";
+    }
+
+    function cloudVendorsCompatibleMob(localVendor, cloudVendor) {
+      const lv = String(localVendor || "").trim().toLowerCase();
+      const cv = String(cloudVendor || "").trim().toLowerCase();
+      if (!lv || !cv || lv === "generic" || cv === "generic") return true;
+      return lv === cv || lv.includes(cv) || cv.includes(lv);
+    }
+
+    function buildCloudFilamentFieldsMob(sp) {
+      const rawBrand = String(sp?.brand || "Generic").trim() || "Generic";
+      const filType = normalizeCloudFilamentTypeMob(sp?.material || "PLA");
+      const sub = String(sp?.subtype || "").trim();
+      let filName;
+      if (sub) {
+        if (sub.toUpperCase().startsWith(filType) || sub.toUpperCase().split(/\s+/).includes(filType)) {
+          filName = sub;
+        } else {
+          filName = `${filType} ${sub}`;
+        }
+      } else {
+        filName = rawBrand.toLowerCase().includes("bambu") ? `${filType} Basic` : filType;
+      }
+      const known = new Set(["bambu lab", "polymaker", "esun", "overture", "sunlu", "generic"]);
+      const cloudVendor = known.has(rawBrand.toLowerCase()) ? rawBrand : "Generic";
+      const fnUp = filName.toUpperCase();
+      let filId = "GFL99";
+      if (cloudVendor.toLowerCase().includes("bambu")) {
+        const bMap = {
+          "PLA BASIC": "GFA00", "PLA MATTE": "GFA01", "PLA METAL": "GFA02", "PLA SILK": "GFA05",
+          "PLA SILK+": "GFA06", "PLA MARBLE": "GFA07", "PLA SPARKLE": "GFA08", "PLA TOUGH": "GFA09",
+          "PLA WOOD": "GFA16", "PLA-CF": "GFA50", "PETG BASIC": "GFG00", "PETG TRANSLUCENT": "GFG01",
+          "PETG HF": "GFG02", "PETG MATTE": "GFG03", "PETG-CF": "GFG50", "ABS": "GFB00", "ASA": "GFB01",
+          "TPU 95A HF": "GFU00", "TPU 95A": "GFU01", "TPU FOR AMS": "GFU02", "PC": "GFC00", "PVA": "GFS04"
+        };
+        filId = bMap[fnUp] || Object.entries(bMap).find(([k]) => fnUp.includes(k))?.[1] || ({ PLA: "GFA00", PETG: "GFG02", ABS: "GFB00", ASA: "GFB01", TPU: "GFU01", PC: "GFC00", PA: "GFN04", PVA: "GFS04" }[filType] || "GFA00");
+      } else {
+        const gMap = { PLA: "GFL99", PETG: "GFG99", TPU: "GFU99", ABS: "GFB99", ASA: "GFB98", PC: "GFC99", PA: "GFN99", PVA: "GFS99" };
+        filId = gMap[filType] || "GFL99";
+      }
+      const rawHex = String(sp?.hex || sp?.color_hex || sp?.rgba || "#FFFFFF").replace(/^#/, "").slice(0, 6).toUpperCase();
+      const colHex = /^[0-9A-F]{6}$/.test(rawHex) ? `#${rawHex}` : "#FFFFFF";
+      const noteParts = [];
+      if (sp?.id && Number(sp.id) > 0) noteParts.push(`SpoolPilot #${Number(sp.id)}`);
+      if (rawBrand && rawBrand.toLowerCase() !== cloudVendor.toLowerCase()) noteParts.push(`(${rawBrand})`);
+      if (sp?.spoolman_id) noteParts.push(`Spoolman #${Number(sp.spoolman_id)}`);
+      if (sp?.client_uuid) noteParts.push(`UUID:${String(sp.client_uuid).trim()}`);
+      return {
+        vendor: cloudVendor,
+        filType,
+        filName,
+        filId,
+        colHex,
+        colName: String(sp?.color_name || "").trim(),
+        note: noteParts.join(" ").trim() || "SpoolPilot"
+      };
+    }
+
+    async function fetchCloudFilamentInventoryHits(baseHost, token, forceRefresh = false) {
       const now = Date.now();
-      if (__cloudFilamentsCache.hits && __cloudFilamentsCache.host === baseHost && (now - __cloudFilamentsCache.ts) < 8000) {
+      if (!forceRefresh && __cloudFilamentsCache.hits && __cloudFilamentsCache.host === baseHost && (now - __cloudFilamentsCache.ts) < 8000) {
         return __cloudFilamentsCache.hits;
       }
-      if (__cloudFilamentsCache.inflight) return __cloudFilamentsCache.inflight;
+      if (!forceRefresh && __cloudFilamentsCache.inflight) return __cloudFilamentsCache.inflight;
       __cloudFilamentsCache.inflight = (async () => {
-        const res = await httpAsync("GET", `${baseHost}/v1/design-user-service/my/filament/v2?offset=0&limit=100`, "", token);
-        __cloudFilamentsCache.inflight = null;
-        if (!res || !res.ok) return null;
-        try {
-          const parsed = JSON.parse(res.body || "{}");
-          const hits = Array.isArray(parsed.hits) ? parsed.hits : (Array.isArray(parsed.data?.hits) ? parsed.data.hits : []);
-          __cloudFilamentsCache = { ts: Date.now(), host: baseHost, hits, inflight: null };
-          return hits;
-        } catch (_) {
-          return null;
+        const allHits = [];
+        const seenIds = new Set();
+        const limit = 100;
+        let offset = 0;
+        while (offset < 2000) {
+          const res = await httpAsync("GET", `${baseHost}/v1/design-user-service/my/filament/v2?offset=${offset}&limit=${limit}`, "", token);
+          if (!res || !res.ok) {
+            __cloudFilamentsCache.inflight = null;
+            return allHits.length ? allHits : null;
+          }
+          let hits = [];
+          try {
+            const parsed = JSON.parse(res.body || "{}");
+            hits = Array.isArray(parsed.hits) ? parsed.hits : (Array.isArray(parsed.data?.hits) ? parsed.data.hits : []);
+          } catch (_) {
+            break;
+          }
+          if (!hits.length) break;
+          let added = 0;
+          for (const h of hits) {
+            const hid = Number(h?.id || 0);
+            if (hid > 0 && !seenIds.has(hid)) {
+              seenIds.add(hid);
+              allHits.push(h);
+              added++;
+            }
+          }
+          if (hits.length < limit || added === 0) break;
+          offset += hits.length;
         }
+        __cloudFilamentsCache = { ts: Date.now(), host: baseHost, hits: allHits, inflight: null };
+        return allHits;
       })();
       return __cloudFilamentsCache.inflight;
     }
 
-    // v8.2.0 Hard-ID-Only Cloud Spool Matching (Multi-Roll Safe! NEVER merges two distinct physical rolls of same color!)
-    function matchSpoolInCloudHits(sp, hits) {
+    // Hard-ID + Safe 1-to-1 Unclaimed Non-RFID Cloud Spool Matching (Multi-Roll Safe!)
+    function matchSpoolInCloudHits(sp, hits, claimedIds = null) {
       if (!sp || !Array.isArray(hits) || !hits.length) return null;
+      const isAvail = (h) => h && Number(h.id) > 0 && (!claimedIds || !claimedIds.has(Number(h.id)));
       // 1) cloud_spool_id
       if (sp.cloud_spool_id) {
-        const byId = hits.find(h => Number(h.id) === Number(sp.cloud_spool_id));
+        const byId = hits.find(h => isAvail(h) && Number(h.id) === Number(sp.cloud_spool_id));
         if (byId) return byId;
       }
       // 2) rfid_uid / tray_uuid
       const rawRfid = String(sp.tag_uid || sp.tray_uuid || "").trim().toUpperCase();
-      if (rawRfid && rawRfid.length >= 8 && !/^0+$/.test(rawRfid)) {
-        const byRfid = hits.find(h => String(h.RFID || "").trim().toUpperCase() === rawRfid);
+      const hasLocalRfid = rawRfid && rawRfid.length >= 8 && !/^0+$/.test(rawRfid);
+      if (hasLocalRfid) {
+        const byRfid = hits.find(h => isAvail(h) && String(h.RFID || "").trim().toUpperCase() === rawRfid);
         if (byRfid) return byRfid;
       }
       // 3) spoolman_id note tag
       if (sp.spoolman_id) {
         const smRx = new RegExp(`\\bSpoolman\\s*#${Number(sp.spoolman_id)}\\b`, "i");
-        const bySm = hits.find(h => smRx.test(String(h.note || "")));
+        const bySm = hits.find(h => isAvail(h) && smRx.test(String(h.note || "")));
         if (bySm) return bySm;
       }
       // 4) client_uuid note tag
       if (sp.client_uuid) {
         const cu = String(sp.client_uuid).trim();
         if (cu) {
-          const byUuid = hits.find(h => String(h.note || "").includes(cu));
+          const byUuid = hits.find(h => isAvail(h) && String(h.note || "").includes(cu));
           if (byUuid) return byUuid;
         }
       }
       // 5) Explicit "SpoolPilot #<id>" / "BambuSpool #<id>" note tag
-      if (sp.id) {
+      if (sp.id && Number(sp.id) > 0) {
         const noteRx = new RegExp(`\\b(?:SpoolPilot|BambuSpool)\\s*#${Number(sp.id)}\\b`, "i");
-        const byNote = hits.find(h => noteRx.test(String(h.note || "")));
+        const byNote = hits.find(h => isAvail(h) && noteRx.test(String(h.note || "")));
         if (byNote) return byNote;
+      }
+      // 6) Safe 1-to-1 unclaimed non-RFID match (prevents Handy <-> SpoolPilot duplicates!)
+      if (!sp.cloud_spool_id && !hasLocalRfid) {
+        const anyTagRx = /\b(?:SpoolPilot|BambuSpool|Spoolman)\s*#\d+\b|UUID:[A-Za-z0-9_-]{6,}/i;
+        const locType = normalizeCloudFilamentTypeMob(sp.material || "PLA");
+        const locHex = String(sp.hex || sp.color_hex || sp.rgba || "").trim();
+        const locTot = Number(sp.label_weight || 1000);
+        let best = null;
+        let bestDist = 999;
+        for (const h of hits) {
+          if (!isAvail(h)) continue;
+          const hRfid = String(h.RFID || "").trim().toUpperCase();
+          if (hRfid.length >= 8 && !/^0+$/.test(hRfid)) continue;
+          if (anyTagRx.test(String(h.note || ""))) continue;
+          if (normalizeCloudFilamentTypeMob(h.filamentType || "PLA") !== locType) continue;
+          if (!cloudVendorsCompatibleMob(sp.brand || "Generic", h.filamentVendor || "")) continue;
+          const hTot = Number(h.totalNetWeight || 1000);
+          if (Math.abs(hTot - locTot) > 50) continue;
+          const d = rgbColorDist(locHex, String(h.color || ""));
+          if (d <= 18 && d < bestDist) {
+            bestDist = d;
+            best = h;
+          }
+        }
+        if (best) return best;
       }
       return null;
     }
@@ -2877,6 +2997,24 @@
           (s.client_uuid && hNote.includes(String(s.client_uuid).trim()))
         );
         if (already) continue; // CRITICAL: NEVER overwrite remaining_g of already-tracked local spool!
+        // Safe 1-to-1 link for unlinked local non-RFID spool (prevents Handy <-> Android duplicates!)
+        if (!validRfid && typeof rgbColorDist === "function" && typeof normalizeCloudFilamentTypeMob === "function" && typeof cloudVendorsCompatibleMob === "function") {
+          const hTypeNorm = normalizeCloudFilamentTypeMob(h.filamentType || "PLA");
+          const hTotCheck = Math.max(50, Number(h.totalNetWeight || 1000));
+          const unlinkedMatch = store.spools.find(s => {
+            if (!s || s.cloud_spool_id) return false;
+            const sRfid = String(s.tag_uid || s.tray_uuid || "").trim().toUpperCase();
+            if (sRfid.length >= 8 && !/^0+$/.test(sRfid)) return false;
+            if (normalizeCloudFilamentTypeMob(s.material || "PLA") !== hTypeNorm) return false;
+            if (!cloudVendorsCompatibleMob(s.brand || "Generic", h.filamentVendor || "")) return false;
+            if (Math.abs(Number(s.label_weight || 1000) - hTotCheck) > 50) return false;
+            return rgbColorDist(String(s.hex || s.color_hex || s.rgba || ""), String(h.color || "")) <= 18;
+          });
+          if (unlinkedMatch) {
+            unlinkedMatch.cloud_spool_id = cid;
+            continue;
+          }
+        }
         const totW = Math.max(50, Number(h.totalNetWeight || 1000));
         const netW = Math.max(0, Math.min(totW, Number(h.netWeight ?? totW)));
         const usedW = Number(Math.max(0, totW - netW).toFixed(2));
@@ -2956,32 +3094,112 @@
 
         const region = String(store.cloud?.region || "global").trim().toLowerCase();
         const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
-        const hits = await fetchCloudFilamentInventoryHits(baseHost, token);
-        if (!hits || !hits.length) return { ok: false, skipped: "no_hits" };
-
+        const hits = (await fetchCloudFilamentInventoryHits(baseHost, token)) || [];
         const matched = matchSpoolInCloudHits(sp, hits);
-        if (!matched || !matched.id) return { ok: false, skipped: "no_match" };
 
-        sp.cloud_spool_id = Number(matched.id);
-        persist();
-
-        const labelW = Math.max(50, Math.round(Number(sp.label_weight || matched.totalNetWeight || 1000)));
+        const labelW = Math.max(50, Math.round(Number(sp.label_weight || matched?.totalNetWeight || 1000)));
         const remRaw = (sp.remaining_g !== undefined && sp.remaining_g !== null)
           ? Number(sp.remaining_g)
           : (labelW - Number(sp.weight_used || 0));
         const netW = Math.max(0, Math.min(labelW, Math.round(remRaw)));
-        const putBody = JSON.stringify({
-          id: Number(matched.id),
-          filamentName: String(matched.filamentName || `${sp.material || "PLA"} ${sp.subtype || "Basic"}`.trim()),
-          netWeight: netW,
-          totalNetWeight: labelW
-        });
-        const putRes = await httpAsync("PUT", `${baseHost}/v1/design-user-service/my/filament/v2`, putBody, token);
-        if (putRes && putRes.ok) {
-          matched.netWeight = netW;
-          matched.totalNetWeight = labelW;
+        const f = buildCloudFilamentFieldsMob(sp);
+
+        if (matched && matched.id) {
+          sp.cloud_spool_id = Number(matched.id);
+          persist();
+          const isCloudRfid = Boolean(String(matched.RFID || "").trim().replace(/^0+$/, "").length >= 8);
+          const minimalPayload = {
+            id: Number(matched.id),
+            filamentName: String(matched.filamentName || f.filName),
+            netWeight: netW,
+            totalNetWeight: labelW
+          };
+          const fullPayload = isCloudRfid ? minimalPayload : {
+            id: Number(matched.id),
+            filamentVendor: f.vendor,
+            filamentType: f.filType,
+            filamentName: f.filName,
+            filamentId: f.filId,
+            color: f.colHex,
+            ...(f.colName ? { colorName: f.colName } : {}),
+            netWeight: netW,
+            totalNetWeight: labelW,
+            note: f.note
+          };
+          let putRes = await httpAsync("PUT", `${baseHost}/v1/design-user-service/my/filament/v2`, JSON.stringify(fullPayload), token);
+          if ((!putRes || !putRes.ok) && !isCloudRfid && (putRes?.status === 400 || putRes?.status === 422)) {
+            putRes = await httpAsync("PUT", `${baseHost}/v1/design-user-service/my/filament/v2`, JSON.stringify(minimalPayload), token);
+          }
+          if (putRes && putRes.ok) {
+            matched.netWeight = netW;
+            matched.totalNetWeight = labelW;
+            if (!isCloudRfid) {
+              matched.color = f.colHex;
+              matched.filamentName = f.filName;
+            }
+          }
+          return { ok: Boolean(putRes && putRes.ok), id: Number(matched.id), netWeight: netW };
         }
-        return { ok: Boolean(putRes && putRes.ok), id: Number(matched.id), netWeight: netW };
+
+        // Not yet in Bambu Cloud -> POST new spool so Bambu Handy shows spools created on Android!
+        const rawRfid = String(sp.tag_uid || sp.tray_uuid || "").trim().toUpperCase();
+        const validRfid = (rawRfid.length >= 8 && !/^0+$/.test(rawRfid)) ? rawRfid : "";
+        const postBody = {
+          createType: "manual",
+          filamentVendor: f.vendor,
+          filamentType: f.filType,
+          filamentName: f.filName,
+          filamentId: f.filId,
+          color: f.colHex,
+          ...(f.colName ? { colorName: f.colName } : {}),
+          ...(validRfid ? { RFID: validRfid } : {}),
+          colorType: 2,
+          isSupport: f.filName.toLowerCase().includes("support") || f.filType === "PVA",
+          netWeight: netW,
+          totalNetWeight: labelW,
+          note: f.note
+        };
+        const postRes = await httpAsync("POST", `${baseHost}/v1/design-user-service/my/filament/v2`, JSON.stringify(postBody), token);
+        if (postRes && postRes.ok) {
+          invalidateCloudFilamentsCache();
+          try {
+            const parsed = JSON.parse(postRes.body || "{}");
+            const directId = Number(parsed?.id || parsed?.data?.id || 0);
+            if (directId > 0) {
+              sp.cloud_spool_id = directId;
+              persist();
+              return { ok: true, created: true, id: directId, netWeight: netW };
+            }
+          } catch (_) {}
+          return { ok: true, created: true, netWeight: netW };
+        }
+        return { ok: false, status: postRes?.status || 0 };
+      } catch (e) {
+        return { ok: false, error: String(e) };
+      }
+    }
+
+    async function deleteSpoolInBambuCloud(cloudSpoolId, spFallback = null, opts = {}) {
+      try {
+        const cid = Number(cloudSpoolId || 0);
+        const token = String(store.cloud?.token || "").trim();
+        if (!cid || !token) return { ok: false, skipped: "no_token_or_id" };
+        const pcOnline = (lastActiveConnMode === "wifi_lan" || lastActiveConnMode === "tailscale");
+        if (pcOnline && !opts.force) return { ok: false, skipped: "pc_online" };
+        const region = String(store.cloud?.region || "global").trim().toLowerCase();
+        const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+        const baseUrl = `${baseHost}/v1/design-user-service/my/filament/v2`;
+        let res = await httpAsync("DELETE", `${baseUrl}/${cid}`, "", token);
+        if (!res || !res.ok) {
+          res = await httpAsync("DELETE", `${baseUrl}?id=${cid}`, "", token);
+        }
+        if (!res || !res.ok) {
+          const fname = spFallback ? buildCloudFilamentFieldsMob(spFallback).filName : "PLA Basic";
+          const totW = Math.max(50, Math.round(Number(spFallback?.label_weight || 1000)));
+          res = await httpAsync("PUT", baseUrl, JSON.stringify({ id: cid, filamentName: fname, netWeight: 0, totalNetWeight: totW }), token);
+        }
+        if (res && res.ok) invalidateCloudFilamentsCache();
+        return { ok: Boolean(res && res.ok), id: cid };
       } catch (e) {
         return { ok: false, error: String(e) };
       }
@@ -8696,6 +8914,7 @@
       if (deletedCloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
+        deleteSpoolInBambuCloud(deletedCloudId, sp);
       }
       arch.splice(idx, 1);
       persist(true);
@@ -10805,7 +11024,7 @@
                 _payload: patchData,
                 _ts: Date.now()
               });
-              if (idx >= 0 && patchData.weight_used !== undefined) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
+              if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
             }
           }
           persist();
@@ -10835,6 +11054,7 @@
               _payload: createPayload,
               _ts: Date.now()
             });
+            pushSpoolWeightToBambuCloud(newSpool, { force: true });
           }
           store.spools.push(newSpool);
           persist();
@@ -10876,6 +11096,7 @@
       if (deletedCloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
+        deleteSpoolInBambuCloud(deletedCloudId, targetSp);
       }
       store.spools = (store.spools || []).filter(s => String(s.id) !== String(editId));
       if (targetSp && Number.isFinite(editNum) && editNum > 0) {
@@ -11077,6 +11298,7 @@
       if (cloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(cloudId)) store.deleted_cloud_spool_ids.push(cloudId);
+        deleteSpoolInBambuCloud(cloudId, targetSp);
       }
 
       const archivedCopy = {
@@ -18656,8 +18878,16 @@
         renderAll();
       }
       // Autonomous Filament Manager v2 Sync when PC is unreachable!
-      if (deductedSpoolsMap.size > 0 && !syncedWithPc && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
-        deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
+      if (!syncedWithPc && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
+        if (manualClick) {
+          for (const sp of (store.spools || [])) {
+            if (sp && !sp.archived) {
+              pushSpoolWeightToBambuCloud(sp);
+            }
+          }
+        } else if (deductedSpoolsMap.size > 0) {
+          deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
+        }
       }
       if (manualClick) {
         vibrateIfEnabled();
@@ -19465,7 +19695,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.87";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.88";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

@@ -49,6 +49,17 @@ EXTERNAL_SLOT_ID = 0
 _cloud_sync_locks: dict[int, asyncio.Lock] = {}
 
 
+def _cloud_float_pref(settings: dict[str, Any], key: str, fallback: float) -> float:
+    raw_v = settings.get(key)
+    if raw_v is None or str(raw_v).strip() == "":
+        return fallback
+    try:
+        v = float(raw_v)
+        return v if math.isfinite(v) else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
 def _get_cloud_sync_lock() -> asyncio.Lock:
     lid = id(asyncio.get_running_loop())
     lk = _cloud_sync_locks.get(lid)
@@ -735,22 +746,11 @@ async def sync_cloud_tasks(
                 return {"ok": False, "reason": "no_token"}
 
             region = settings.get("bambu_cloud_region") or "global"
-            default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
-            energy_rate = float(settings.get("energy_cost_per_kwh") or 1.15)
-            avg_watts = float(settings.get("printer_avg_watts") or 95.0)
-
-            def _cloud_float_pref(key: str, fallback: float) -> float:
-                raw_v = settings.get(key)
-                if raw_v is None or str(raw_v).strip() == "":
-                    return fallback
-                try:
-                    v = float(raw_v)
-                    return v if math.isfinite(v) else fallback
-                except (TypeError, ValueError):
-                    return fallback
-
-            waste_mult_pct = max(0.0, _cloud_float_pref("waste_multiplier_pct", 2.0))
-            per_print_overhead_g = max(0.0, _cloud_float_pref("per_print_overhead_g", 1.5))
+            default_cost_kg = max(0.0, _cloud_float_pref(settings, "default_cost_per_kg", 60.0))
+            energy_rate = max(0.0, _cloud_float_pref(settings, "energy_cost_per_kwh", 1.15))
+            avg_watts = max(0.0, _cloud_float_pref(settings, "printer_avg_watts", 95.0))
+            waste_mult_pct = max(0.0, _cloud_float_pref(settings, "waste_multiplier_pct", 2.0))
+            per_print_overhead_g = max(0.0, _cloud_float_pref(settings, "per_print_overhead_g", 1.5))
 
             uid = settings.get("bambu_cloud_uid") or ""
             if not uid:
@@ -1609,6 +1609,7 @@ _last_filament_manager_sync: dict[str, Any] = {
     "updated_count": 0,
     "created_count": 0,
     "imported_count": 0,
+    "deleted_count": 0,
     "unchanged_count": 0,
     "total_cloud_spools": 0,
     "error": None,
@@ -1814,12 +1815,19 @@ async def fetch_cloud_filament_v2(
     try:
         offset = 0
         limit = 100
-        while offset < 500:
+        while offset < 2000:
             resp = await client.get(url, headers=_headers(token), params={"offset": offset, "limit": limit})
+            if resp.status_code in (401, 403):
+                raise PermissionError(f"Bambu Cloud token expired/unauthorized (HTTP {resp.status_code}) — sign in again")
             resp.raise_for_status()
             data = resp.json() if resp.content else {}
-            hits = data.get("hits") if isinstance(data, dict) else []
-            if not isinstance(hits, list) or not hits:
+            hits = []
+            if isinstance(data, dict):
+                if isinstance(data.get("hits"), list):
+                    hits = data["hits"]
+                elif isinstance(data.get("data"), dict) and isinstance(data["data"].get("hits"), list):
+                    hits = data["data"]["hits"]
+            if not hits:
                 break
             added = 0
             for h in hits:
@@ -1842,23 +1850,101 @@ async def fetch_cloud_filament_v2(
             await client.aclose()
 
 
+async def delete_cloud_filament_v2(
+    token: str,
+    cloud_spool_id: int,
+    region: str = "global",
+    client: httpx.AsyncClient | None = None,
+    *,
+    fallback_filament_name: str = "PLA Basic",
+    fallback_total_weight: int = 1000,
+) -> tuple[bool, str]:
+    """Delete an archived/finished spool from Bambu Cloud Filament Manager v2.
+
+    Tries standard REST `DELETE .../my/filament/v2/{id}`, falls back to `DELETE .../my/filament/v2?id={id}`,
+    and if Bambu rejects deletion (e.g. AMS-bound OEM RFID spool) gracefully zeroes `netWeight = 0` via PUT
+    so Bambu Handy never shows stale remaining grams for finished/deleted spools!
+    """
+    cid = int(cloud_spool_id or 0)
+    if not token or cid <= 0:
+        return False, "missing_token_or_id"
+    url = f"{_api_base(region)}/v1/design-user-service/my/filament/v2"
+    own_client = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=15.0)
+        own_client = True
+    try:
+        try:
+            r1 = await client.delete(f"{url}/{cid}", headers=_headers(token))
+            if 200 <= r1.status_code < 300:
+                return True, "deleted_path"
+            if r1.status_code in (401, 403):
+                return False, f"HTTP {r1.status_code}"
+        except Exception as exc:
+            r1 = None
+            logger.debug("Cloud Filament DELETE /{id} fallback for %s: %s", cid, exc)
+
+        try:
+            r2 = await client.delete(url, headers=_headers(token), params={"id": cid})
+            if 200 <= r2.status_code < 300:
+                return True, "deleted_query"
+            if r2.status_code in (401, 403):
+                return False, f"HTTP {r2.status_code}"
+        except Exception as exc:
+            logger.debug("Cloud Filament DELETE ?id= fallback for %s: %s", cid, exc)
+
+        # Fallback for AMS-locked OEM RFID spools: zero remaining weight so Handy shows 0g (empty)
+        try:
+            r3 = await client.put(
+                url,
+                headers=_headers(token),
+                json={
+                    "id": cid,
+                    "filamentName": str(fallback_filament_name or "PLA Basic"),
+                    "netWeight": 0,
+                    "totalNetWeight": max(50, int(fallback_total_weight or 1000)),
+                },
+            )
+            if 200 <= r3.status_code < 300:
+                return True, "zeroed_fallback"
+            return False, f"HTTP {r3.status_code}"
+        except Exception as exc:
+            return False, str(exc)
+    finally:
+        if own_client:
+            await client.aclose()
+
+
+def _cloud_vendors_compatible(local_vendor: str, cloud_vendor: str) -> bool:
+    lv = str(local_vendor or "").strip().lower()
+    cv = str(cloud_vendor or "").strip().lower()
+    if not lv or not cv or lv == "generic" or cv == "generic":
+        return True
+    return lv == cv or (lv in cv) or (cv in lv)
+
+
 async def sync_cloud_filament_manager(
     conn: aiosqlite.Connection | None = None,
     force: bool = False,
     token_override: str | None = None,
     region_override: str | None = None,
 ) -> dict[str, Any]:
-    """Bidirectional Hard-ID-Only sync with official Bambu Studio / Bambu Handy Cloud Filament Manager v2!
+    """Bidirectional Sync with official Bambu Studio / Bambu Handy Cloud Filament Manager v2!
 
-    v8.2.0 Bulletproof Zero-Double-Deduction Guarantees:
-    1. Hard-ID-Only Deduplication (Multi-Roll Safe!): matches spools EXCLUSIVELY by deterministic unique IDs:
-       1) cloud_spool_id -> 2) rfid_uid/tray_uid -> 3) spoolman_id note -> 4) client_uuid note -> 5) explicit "SpoolPilot #<id>" / "BambuSpool #<id>" note tag.
-       Two identical-color physical rolls with different cloud_spool_id/spoolman_id ALWAYS stay 2 separate spools!
-    2. Bidirectional New Spool Import: unknown Cloud spools (not in `deleted_cloud_spools` tombstones) are imported
-       automatically into SpoolPilot so spools scanned in Bambu Handy appear right away!
-    3. CRITICAL Single-Ledger Weight Rule: Cloud Filament Manager import NEVER overwrites `weight_used` / `remaining_grams`
-       of an already-tracked local spool! SpoolPilot's print ledger (`grams_deducted = 1`) is the single source of truth;
-       Cloud is updated (`PUT`) from local remaining grams so Android LTE + PC wakeup NEVER double-deduct!
+    Guarantees:
+    1. Multi-Roll Safe Deduplication:
+       1) cloud_spool_id -> 2) rfid_uid/tray_uid -> 3) spoolman_id note -> 4) client_uuid note
+       -> 5) explicit "SpoolPilot #<id>" / "BambuSpool #<id>" note tag
+       -> 6) Safe 1-to-1 unclaimed non-RFID match (exact material + RGB <= 18 + compatible vendor + totalWeight +-50g)
+       so pre-existing non-RFID spools in Bambu Handy & SpoolPilot link cleanly without duplicating!
+    2. Bidirectional New Spool Import: genuinely new Cloud spools (not deleted/archived) are imported
+       automatically into SpoolPilot so spools added/scanned in Bambu Handy appear right away!
+    3. Stale Cloud Cleanup: spools finished, archived, or deleted in SpoolPilot are deleted (or zeroed to 0g
+       on RFID-locked OEM spools) in Bambu Cloud so Bambu Handy never shows stale phantom spools!
+    4. Full Metadata PUT + OEM Fallback: updates weight, color, name, vendor & notes (with automatic
+       weight-only PUT fallback for read-only OEM RFID metadata).
+    5. CRITICAL Single-Ledger Weight Rule: Cloud Filament Manager import NEVER overwrites `weight_used`
+       of an already-tracked local spool; SpoolPilot's print ledger remains the single source of truth!
     """
     async with _get_cloud_filament_lock():
         own_conn = False
@@ -1879,8 +1965,12 @@ async def sync_cloud_filament_manager(
                 if col_name not in spool_cols:
                     await conn.execute(f"ALTER TABLE spools ADD COLUMN {col_name} {col_def}")
             await conn.execute(
-                "CREATE TABLE IF NOT EXISTS deleted_cloud_spools (cloud_spool_id INTEGER PRIMARY KEY, deleted_at TEXT DEFAULT (datetime('now')))"
+                "CREATE TABLE IF NOT EXISTS deleted_cloud_spools (cloud_spool_id INTEGER PRIMARY KEY, deleted_at TEXT DEFAULT (datetime('now')), cloud_deleted INTEGER DEFAULT 0)"
             )
+            cur_dcols = await conn.execute("PRAGMA table_info(deleted_cloud_spools)")
+            del_cols = {r["name"] for r in await cur_dcols.fetchall()}
+            if "cloud_deleted" not in del_cols:
+                await conn.execute("ALTER TABLE deleted_cloud_spools ADD COLUMN cloud_deleted INTEGER DEFAULT 0")
             await conn.commit()
 
             token = (
@@ -1901,12 +1991,21 @@ async def sync_cloud_filament_manager(
             active_spools = await cur_s.fetchall()
 
             # Load deleted tombstones + archived cloud IDs so deleted spools NEVER resurrect from Cloud!
-            cur_del = await conn.execute("SELECT cloud_spool_id FROM deleted_cloud_spools")
-            deleted_cloud_ids: set[int] = {int(r["cloud_spool_id"]) for r in await cur_del.fetchall() if r["cloud_spool_id"]}
-            cur_arch = await conn.execute("SELECT cloud_spool_id, tray_uuid, tag_uid, client_uuid FROM spools WHERE archived = 1")
+            cur_del = await conn.execute("SELECT cloud_spool_id, COALESCE(cloud_deleted, 0) AS cloud_deleted FROM deleted_cloud_spools")
+            deleted_cloud_ids: set[int] = set()
+            already_cloud_deleted_ids: set[int] = set()
+            for r in await cur_del.fetchall():
+                if r["cloud_spool_id"]:
+                    cid_d = int(r["cloud_spool_id"])
+                    deleted_cloud_ids.add(cid_d)
+                    if int(r["cloud_deleted"] or 0) == 1:
+                        already_cloud_deleted_ids.add(cid_d)
+            cur_arch = await conn.execute("SELECT id, cloud_spool_id, tray_uuid, tag_uid, client_uuid FROM spools WHERE archived = 1")
             archived_rfids: set[str] = set()
             archived_client_uuids: set[str] = set()
+            archived_local_ids: set[int] = set()
             for ar in await cur_arch.fetchall():
+                archived_local_ids.add(int(ar["id"]))
                 if ar["cloud_spool_id"]:
                     deleted_cloud_ids.add(int(ar["cloud_spool_id"]))
                 for rf in (_clean_cloud_rfid(ar["tray_uuid"]), _clean_cloud_rfid(ar["tag_uid"])):
@@ -2007,27 +2106,84 @@ async def sync_cloud_filament_manager(
                             claimed_cloud_ids.add(cid)
                             break
 
+                # Pass 6: Strict 1-to-1 safe unclaimed non-RFID match (prevents Handy <-> SpoolPilot duplicates!)
+                # Links an unlinked local non-RFID spool to a matching unclaimed non-RFID Cloud spool
+                # (exact normalized material, RGB distance <= 18, compatible vendor, totalNetWeight +-50g)
+                any_tag_pat = re.compile(r"\b(?:SpoolPilot|BambuSpool|Spoolman)\s*#\d+\b|UUID:[A-Za-z0-9_-]{6,}", re.IGNORECASE)
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
+                    saved_cid = int(sp["cloud_spool_id"]) if sp["cloud_spool_id"] is not None else 0
+                    if saved_cid > 0:
+                        continue
+                    local_rfids = {
+                        r
+                        for r in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"]))
+                        if r
+                    }
+                    if local_rfids:
+                        continue
+                    loc_vendor, loc_type, _, _, loc_hex = _build_cloud_filament_fields(sp)
+                    loc_label_w = float(sp["label_weight"] or 1000.0)
+                    best_cand: tuple[float, dict[str, Any]] | None = None
+                    for h in cloud_hits:
+                        cid = int(h.get("id") or 0)
+                        if cid <= 0 or cid in claimed_cloud_ids or cid in deleted_cloud_ids:
+                            continue
+                        if _clean_cloud_rfid(h.get("RFID")):
+                            continue
+                        h_note_s = str(h.get("note") or "")
+                        if any_tag_pat.search(h_note_s):
+                            continue
+                        h_type = _normalize_cloud_filament_type(h.get("filamentType") or "PLA")
+                        if h_type != loc_type:
+                            continue
+                        if not _cloud_vendors_compatible(loc_vendor, str(h.get("filamentVendor") or "")):
+                            continue
+                        try:
+                            h_tot_w = float(h.get("totalNetWeight") or 1000.0)
+                        except (TypeError, ValueError):
+                            h_tot_w = 1000.0
+                        if abs(h_tot_w - loc_label_w) > 50.0:
+                            continue
+                        cdist = color_distance(loc_hex, str(h.get("color") or ""))
+                        if cdist <= 18.0:
+                            if best_cand is None or cdist < best_cand[0]:
+                                best_cand = (cdist, h)
+                    if best_cand is not None:
+                        matched_by_local_id[sid] = best_cand[1]
+                        claimed_cloud_ids.add(int(best_cand[1]["id"]))
+
                 # Bidirectional Import: Import NEW spools added in Bambu Handy / Bambu Studio Cloud
                 # (ONLY unclaimed cloud_spool_id NOT in tombstones; NEVER overwrite already-tracked local spools!)
                 active_spool_ids: set[int] = {int(sp["id"]) for sp in active_spools}
                 orphaned_tag_pat = re.compile(r"\b(?:SpoolPilot|BambuSpool)\s*#(\d+)\b", re.IGNORECASE)
+                stale_cloud_to_delete: list[dict[str, Any]] = []
                 imported_from_cloud = 0
                 for h in cloud_hits:
                     cid = int(h.get("id") or 0)
-                    if cid <= 0 or cid in claimed_cloud_ids or cid in deleted_cloud_ids:
+                    if cid <= 0 or cid in claimed_cloud_ids:
                         continue
                     h_rfid = _clean_cloud_rfid(h.get("RFID"))
-                    if h_rfid and h_rfid in archived_rfids:
-                        continue
                     h_note_str = str(h.get("note") or "")
-                    if archived_client_uuids and any(cu in h_note_str for cu in archived_client_uuids):
-                        continue
-                    # Do not import an orphaned note tag pointing to a deleted/archived local spool ID (or duplicate tag)
                     m_orphan = orphaned_tag_pat.search(h_note_str)
-                    if m_orphan:
-                        tagged_id = int(m_orphan.group(1))
-                        if tagged_id not in active_spool_ids or tagged_id in matched_by_local_id:
-                            continue
+                    is_deleted_or_archived = (
+                        cid in deleted_cloud_ids
+                        or (bool(h_rfid) and h_rfid in archived_rfids)
+                        or (bool(archived_client_uuids) and any(cu in h_note_str for cu in archived_client_uuids))
+                        or (
+                            m_orphan is not None
+                            and (int(m_orphan.group(1)) in archived_local_ids or int(m_orphan.group(1)) not in active_spool_ids)
+                        )
+                    )
+                    if is_deleted_or_archived:
+                        # Queue for Cloud deletion / zeroing so Bambu Handy drops finished/deleted spools!
+                        if cid not in already_cloud_deleted_ids:
+                            stale_cloud_to_delete.append(h)
+                        continue
+                    if m_orphan and int(m_orphan.group(1)) in matched_by_local_id:
+                        continue
                     h_vendor = str(h.get("filamentVendor") or "Bambu Lab").strip() or "Bambu Lab"
                     h_type = _normalize_cloud_filament_type(h.get("filamentType") or "PLA")
                     h_fname = str(h.get("filamentName") or "").strip()
@@ -2035,6 +2191,7 @@ async def sync_cloud_filament_manager(
                     if h_sub.upper().startswith(h_type.upper()):
                         h_sub = h_sub[len(h_type):].strip()
                     h_rgba = normalize_rgba(h.get("color") or "#FFFFFF")
+
                     def _safe_cloud_w(raw_v: Any, default_v: float) -> float:
                         if raw_v is None or (isinstance(raw_v, str) and not raw_v.strip()):
                             return default_v
@@ -2083,6 +2240,41 @@ async def sync_cloud_filament_manager(
                 if imported_from_cloud > 0:
                     await conn.commit()
 
+                # Clean up finished / archived / deleted spools in Bambu Cloud so Bambu Handy stays tidy!
+                deleted_from_cloud = 0
+                cleanup_warnings: list[str] = []
+                cloud_deleted_confirmed: list[int] = []
+                for stale_h in stale_cloud_to_delete:
+                    scid = int(stale_h.get("id") or 0)
+                    if scid <= 0:
+                        continue
+                    try:
+                        s_tot = int(round(float(stale_h.get("totalNetWeight") or 1000)))
+                    except (TypeError, ValueError):
+                        s_tot = 1000
+                    ok_del, del_mode = await delete_cloud_filament_v2(
+                        token,
+                        scid,
+                        region=region,
+                        client=client,
+                        fallback_filament_name=str(stale_h.get("filamentName") or "PLA Basic"),
+                        fallback_total_weight=max(50, s_tot),
+                    )
+                    if ok_del:
+                        deleted_from_cloud += 1
+                        cloud_deleted_confirmed.append(scid)
+                    else:
+                        cleanup_warnings.append(f"DELETE cloud #{scid}: {del_mode}")
+
+                if cloud_deleted_confirmed:
+                    for scid in cloud_deleted_confirmed:
+                        await conn.execute(
+                            "INSERT INTO deleted_cloud_spools (cloud_spool_id, cloud_deleted) VALUES (?, 1) "
+                            "ON CONFLICT(cloud_spool_id) DO UPDATE SET cloud_deleted = 1",
+                            (scid,),
+                        )
+                    await conn.commit()
+
                 updated_count = 0
                 unchanged_count = 0
                 created_local_ids: list[int] = []
@@ -2096,6 +2288,17 @@ async def sync_cloud_filament_manager(
                     rem_g_int = max(0, int(round(max(0.0, label_w - used_w))))
                     tot_g_int = max(rem_g_int, max(1, int(round(label_w))))
                     vendor, fil_type, exp_fname, fil_id, sp_hex = _build_cloud_filament_fields(sp)
+                    orig_brand = str(sp["brand"] or "").strip()
+                    col_name_sp = str(sp["color_name"] or "").strip()
+                    local_rfid = _clean_cloud_rfid(sp["tray_uuid"]) or _clean_cloud_rfid(sp["tag_uid"])
+                    note_parts = [f"SpoolPilot #{sid}"]
+                    if orig_brand and orig_brand.lower() != vendor.lower():
+                        note_parts.append(f"({orig_brand})")
+                    if "spoolman_id" in sp.keys() and sp["spoolman_id"] is not None:
+                        note_parts.append(f"Spoolman #{int(sp['spoolman_id'])}")
+                    if "client_uuid" in sp.keys() and sp["client_uuid"]:
+                        note_parts.append(f"UUID:{str(sp['client_uuid']).strip()}")
+                    note_txt = " ".join(note_parts)
 
                     matched_h = matched_by_local_id.get(sid)
                     if matched_h is not None:
@@ -2104,32 +2307,52 @@ async def sync_cloud_filament_manager(
                             db_id_updates.append((cid, sid))
                         cur_net = matched_h.get("netWeight")
                         cur_tot = matched_h.get("totalNetWeight")
-                        exact_fname = str(matched_h.get("filamentName") or exp_fname)
-                        if not force and cur_net == rem_g_int and cur_tot == tot_g_int:
+                        cur_col_hex = hex6(str(matched_h.get("color") or "")).upper() if matched_h.get("color") else ""
+                        is_cloud_rfid = bool(_clean_cloud_rfid(matched_h.get("RFID")))
+                        exact_fname = str(matched_h.get("filamentName") or exp_fname) if is_cloud_rfid else exp_fname
+                        cur_fname = str(matched_h.get("filamentName") or "")
+                        metadata_changed = (
+                            (not is_cloud_rfid)
+                            and (
+                                (cur_col_hex and cur_col_hex != sp_hex)
+                                or (cur_fname and cur_fname != exact_fname)
+                            )
+                        )
+                        if not force and cur_net == rem_g_int and cur_tot == tot_g_int and not metadata_changed:
                             unchanged_count += 1
                             continue
-                        put_body = {
+                        minimal_put_body = {
                             "id": cid,
-                            "filamentName": exact_fname,
+                            "filamentName": str(matched_h.get("filamentName") or exp_fname),
                             "netWeight": rem_g_int,
                             "totalNetWeight": tot_g_int,
                         }
+                        if is_cloud_rfid:
+                            put_body: dict[str, Any] = minimal_put_body
+                        else:
+                            put_body = {
+                                "id": cid,
+                                "filamentVendor": vendor,
+                                "filamentType": fil_type,
+                                "filamentName": exact_fname,
+                                "filamentId": fil_id,
+                                "color": sp_hex,
+                                "netWeight": rem_g_int,
+                                "totalNetWeight": tot_g_int,
+                                "note": note_txt,
+                            }
+                            if col_name_sp:
+                                put_body["colorName"] = col_name_sp
                         r_put = await client.put(url, headers=_headers(token), json=put_body)
+                        if not (200 <= r_put.status_code < 300) and (not is_cloud_rfid) and r_put.status_code in (400, 422):
+                            # Automatic fallback to minimal weight-only PUT if Bambu rejects metadata edit
+                            r_put = await client.put(url, headers=_headers(token), json=minimal_put_body)
                         if 200 <= r_put.status_code < 300:
                             updated_count += 1
                         else:
                             errors.append(f"PUT #{sid} (cloud {cid}): HTTP {r_put.status_code} {r_put.text[:140]}")
                     else:
                         is_sup = ("support" in exp_fname.lower()) or (fil_type == "PVA")
-                        orig_brand = str(sp["brand"] or "").strip()
-                        note_parts = [f"SpoolPilot #{sid}"]
-                        if orig_brand and orig_brand.lower() != vendor.lower():
-                            note_parts.append(f"({orig_brand})")
-                        if "spoolman_id" in sp.keys() and sp["spoolman_id"] is not None:
-                            note_parts.append(f"Spoolman #{int(sp['spoolman_id'])}")
-                        if "client_uuid" in sp.keys() and sp["client_uuid"]:
-                            note_parts.append(f"UUID:{str(sp['client_uuid']).strip()}")
-                        note_txt = " ".join(note_parts)
                         post_body: dict[str, Any] = {
                             "createType": "manual",
                             "filamentVendor": vendor,
@@ -2143,6 +2366,10 @@ async def sync_cloud_filament_manager(
                             "totalNetWeight": tot_g_int,
                             "note": note_txt,
                         }
+                        if col_name_sp:
+                            post_body["colorName"] = col_name_sp
+                        if local_rfid:
+                            post_body["RFID"] = local_rfid
                         r_post = await client.post(url, headers=_headers(token), json=post_body)
                         if 200 <= r_post.status_code < 300:
                             created_local_ids.append(sid)
@@ -2176,7 +2403,9 @@ async def sync_cloud_filament_manager(
                     await conn.execute("UPDATE spools SET cloud_spool_id = ? WHERE id = ?", (cid, sid))
                 await conn.commit()
 
-            ok = len(errors) == 0 or (updated_count + len(created_local_ids) + imported_from_cloud > 0)
+            if errors:
+                logger.warning("Cloud Filament Manager v2 partial/sync errors: %s", "; ".join(errors[:5]))
+            ok = len(errors) == 0
             _last_filament_manager_sync.update(
                 {
                     "last_sync_at": now_iso,
@@ -2184,6 +2413,7 @@ async def sync_cloud_filament_manager(
                     "updated_count": updated_count,
                     "created_count": len(created_local_ids),
                     "imported_count": imported_from_cloud,
+                    "deleted_count": deleted_from_cloud,
                     "unchanged_count": unchanged_count,
                     "total_cloud_spools": len(cloud_hits),
                     "error": "; ".join(errors) if errors else None,
@@ -2195,13 +2425,16 @@ async def sync_cloud_filament_manager(
                 "updated": updated_count,
                 "created": len(created_local_ids),
                 "imported": imported_from_cloud,
+                "deleted": deleted_from_cloud,
                 "unchanged": unchanged_count,
                 "synced_total": updated_count + len(created_local_ids) + unchanged_count + imported_from_cloud,
                 "total_cloud_spools": len(cloud_hits),
                 "errors": errors,
+                "error": "; ".join(errors) if errors else None,
+                "cleanup_warnings": cleanup_warnings,
             }
         except Exception as exc:
-            logger.debug("Cloud Filament Manager v2 sync skipped/failed: %s", exc)
+            logger.warning("Cloud Filament Manager v2 sync failed: %s", exc)
             _last_filament_manager_sync.update(
                 {"last_sync_at": now_iso, "last_ok": False, "error": str(exc)}
             )
@@ -2221,7 +2454,7 @@ async def fetch_cloud_breakdown_for_print(
     if not token:
         return {"ok": False, "error": "Bambu Cloud is not connected."}
     region = (settings.get("bambu_cloud_region") or "global").strip() or "global"
-    default_cost_kg = float(settings.get("default_cost_per_kg") or 60.0)
+    default_cost_kg = max(0.0, _cloud_float_pref(settings, "default_cost_per_kg", 60.0))
 
     target_tid = str(print_row["cloud_task_id"] or print_row["subtask_id"] or "").strip()
     if not target_tid:
