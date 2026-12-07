@@ -456,10 +456,12 @@ class PrinterHub:
         self._bed_cooldown_target_override: float | None = None
         self._bed_cooldown_title: str = ""
         self._active_cool_fan_on: bool = False
+        self._active_cool_aux_only: bool = False
         self._active_cool_started_mono: float | None = None
         self._active_cool_reconfirm_task: asyncio.Task | None = None
         self._active_cool_sweep_task: asyncio.Task | None = None
         self._active_cool_sweep_cfg: dict[str, float] | None = None
+        self._ams_lite_unlock_watch: dict[str, Any] | None = None
         self._cleared_subtask: str = ""
         self.on_spools_updated_cb: Any = None
 
@@ -1217,11 +1219,13 @@ class PrinterHub:
         self.state["active_bed_cooling"] = False
         return ok
 
-    async def set_cooling_fans(self, on: bool) -> bool:
+    async def set_cooling_fans(self, on: bool, aux_chamber_only: bool = False) -> bool:
         """Turns Bambu cooling fan(s) ON (100%) or OFF (0%) over LAN MQTT (`gcode_line`).
         Used by SpoolPilot's closed-loop active bed cooldown until `bed_temp <= target_c`.
-        - A1 / A1 mini: part-cooling fan `M106 P1 S255` / `S0`.
-        - Enclosed CoreXY (P1 / X1 / P2 / H2): part + aux + chamber fans (`P1`, `P2`, `P3`).
+        - A1 / A1 mini: part-cooling fan `M106 P1 S255` / `S0` (NEVER started when `aux_chamber_only=True`,
+          so tall models stay in silent passive cooldown instead of blowing P1 uselessly over the wiper).
+        - Enclosed CoreXY (P1 / X1 / P2 / H2): `P1+P2+P3` normally, or ONLY `P2+P3` (`M106 P1 S0`) when
+          `aux_chamber_only=True` (tall/by-object models where toolhead is parked over the purge chute).
         Strictly refuses to start fans while a print is RUNNING/PREPARE/PAUSE/SLICING."""
         if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
             return False
@@ -1229,7 +1233,13 @@ class PrinterHub:
         if on and gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
             return False
         val = 255 if on else 0
-        if self._is_enclosed_bambu():
+        enclosed = self._is_enclosed_bambu()
+        if on and aux_chamber_only:
+            if not enclosed:
+                # A1 / A1 Mini has no P2/P3 — never run P1 over wiper on tall models!
+                return False
+            gcode = "M106 P1 S0\nM106 P2 S255\nM106 P3 S255\n"
+        elif enclosed:
             gcode = f"M106 P1 S{val}\nM106 P2 S{val}\nM106 P3 S{val}\n"
         else:
             gcode = f"M106 P1 S{val}\n"
@@ -1244,10 +1254,12 @@ class PrinterHub:
         )
         if ok:
             self._active_cool_fan_on = bool(on)
+            self._active_cool_aux_only = bool(on and aux_chamber_only and enclosed)
             self.state["active_bed_cooling"] = bool(on)
-            self.state["cooling_fan_pct"] = 100 if on else 0
+            self.state["cooling_fan_pct"] = 0 if (on and aux_chamber_only) else (100 if on else 0)
             if not on:
                 self._active_cool_started_mono = None
+                self._active_cool_aux_only = False
                 self._cancel_active_cool_reconfirm()
                 self._cancel_active_cool_sweep()
                 self._active_cool_sweep_cfg = None
@@ -1264,9 +1276,10 @@ class PrinterHub:
         nozzle_temp_min: int,
         nozzle_temp_max: int,
         tray_type: str,
+        setting_id: str = "",
     ) -> bool:
         """Send Bambu LAN MQTT `ams_filament_setting` to update an AMS slot's reported color/type/temps.
-        Used for 1-click Auto-Refill Any Color (spoof backup slot to match depleting slot) and restore."""
+        Used for Virtual RFID (1-click spool profile push) and Auto-Refill Any Color spoof/restore."""
         if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
             return False
         col = str(tray_color_rgba or "FFFFFFFF").strip().lstrip("#").upper()
@@ -1276,23 +1289,77 @@ class PrinterHub:
             col = "FFFFFFFF"
         t_min = max(160, min(320, int(nozzle_temp_min or 190)))
         t_max = max(t_min, min(340, int(nozzle_temp_max or 230)))
-        payload = {
-            "print": {
-                "sequence_id": self._next_seq(),
-                "command": "ams_filament_setting",
-                "ams_id": max(0, int(ams_id)),
-                "tray_id": max(0, int(tray_id)),
-                "tray_info_idx": str(tray_info_idx or "GFL99"),
-                "tray_color": col,
-                "nozzle_temp_min": t_min,
-                "nozzle_temp_max": t_max,
-                "tray_type": str(tray_type or "PLA").upper()[:16],
-            }
+        inner: dict[str, Any] = {
+            "sequence_id": self._next_seq(),
+            "command": "ams_filament_setting",
+            "ams_id": max(0, int(ams_id)),
+            "tray_id": max(0, int(tray_id)),
+            "tray_info_idx": str(tray_info_idx or "GFL99"),
+            "tray_color": col,
+            "nozzle_temp_min": t_min,
+            "nozzle_temp_max": t_max,
+            "tray_type": str(tray_type or "PLA").upper()[:16],
         }
-        ok = self._publish_command(payload)
+        if setting_id:
+            inner["setting_id"] = str(setting_id)
+        ok = self._publish_command({"print": inner})
         if ok:
             # Request fresh pushall so UI reflects updated AMS tray immediately
             self._publish_command({"pushing": {"sequence_id": self._next_seq(), "command": "pushall"}})
+        return ok
+
+    async def send_extrusion_cali_set(
+        self,
+        ams_id: int,
+        slot_id: int,
+        k_value: float,
+        n_coef: float = 1.4,
+        bed_temp: int | None = None,
+        nozzle_temp: int | None = None,
+        max_volumetric_speed: float | None = None,
+    ) -> bool:
+        """Send Bambu LAN MQTT `extrusion_cali_set` to push Pressure Advance K-factor directly to an AMS/External slot."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        try:
+            kv = round(float(k_value), 4)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(kv) or kv < 0.0 or kv > 0.3:
+            return False
+        global_tray = 254 if int(ams_id) >= 254 else max(0, int(ams_id) * 4 + int(slot_id))
+        inner: dict[str, Any] = {
+            "sequence_id": self._next_seq(),
+            "command": "extrusion_cali_set",
+            "tray_id": global_tray,
+            "k_value": kv,
+            "n_coef": round(float(n_coef or 1.4), 2),
+        }
+        if bed_temp is not None and 0 <= int(bed_temp) <= 130:
+            inner["bed_temp"] = int(bed_temp)
+        if nozzle_temp is not None and 160 <= int(nozzle_temp) <= 340:
+            inner["nozzle_temp"] = int(nozzle_temp)
+        if max_volumetric_speed is not None and 1.0 <= float(max_volumetric_speed) <= 80.0:
+            inner["max_volumetric_speed"] = round(float(max_volumetric_speed), 1)
+        ok = self._publish_command({"print": inner})
+        if ok:
+            self._publish_command({"pushing": {"sequence_id": self._next_seq(), "command": "pushall"}})
+        return ok
+
+    async def send_ams_get_rfid(self, ams_id: int, slot_id: int) -> bool:
+        """Send Bambu LAN MQTT `ams_get_rfid` to re-scan the physical Bambu RFID tag on a slot."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "ams_get_rfid",
+                    "ams_id": max(0, int(ams_id)),
+                    "slot_id": max(0, min(3, int(slot_id))),
+                }
+            }
+        )
         return ok
 
     async def send_ams_user_setting(
@@ -1317,6 +1384,173 @@ class PrinterHub:
         if calibrate_remain_flag is not None:
             inner["calibrate_remain_flag"] = bool(calibrate_remain_flag)
         return self._publish_command({"print": inner})
+
+    async def arm_ams_lite_unlock_watch(
+        self,
+        ams_id: int,
+        slot_id: int,
+        target_profile: dict[str, Any],
+        mode: str = "auto_refill",
+    ) -> dict[str, Any]:
+        """Disable automatic RFID scanning on AMS Lite (`tray_read_option=false`, `startup_read_option=false`)
+        and either immediately write `target_profile` (if the slot is already non-RFID / unlocked) or arm a
+        live MQTT watcher that automatically pushes `target_profile` the instant the user pulls filament 3 cm
+        out of the feeder and pushes it back in (which clears AMS Lite's RAM tag_uid without re-scanning RFID)."""
+        rfid_disabled = await self.send_ams_user_setting(
+            ams_id=ams_id,
+            tray_read_option=False,
+            startup_read_option=False,
+        )
+        key = f"{int(ams_id)}:{int(slot_id)}"
+        live_tray = (self.state.get("ams_trays") or {}).get(key) or {}
+        is_rfid_locked = bool(live_tray.get("is_rfid") or live_tray.get("tag_uid") or live_tray.get("tray_uuid"))
+
+        slot_lbl = f"{chr(ord('A') + int(ams_id))}{int(slot_id) + 1}"
+        if not is_rfid_locked:
+            sent = await self.send_ams_filament_setting(
+                ams_id=ams_id,
+                tray_id=slot_id,
+                tray_info_idx=str(target_profile.get("tray_info_idx") or "GFL99"),
+                tray_color_rgba=str(target_profile.get("tray_color") or "FFFFFFFF"),
+                nozzle_temp_min=int(target_profile.get("nozzle_temp_min") or 190),
+                nozzle_temp_max=int(target_profile.get("nozzle_temp_max") or 230),
+                tray_type=str(target_profile.get("tray_type") or "PLA"),
+            )
+            k_sent = False
+            if target_profile.get("k_value") is not None:
+                k_sent = await self.send_extrusion_cali_set(
+                    ams_id=ams_id,
+                    slot_id=slot_id,
+                    k_value=float(target_profile["k_value"]),
+                    bed_temp=target_profile.get("bed_temp"),
+                    nozzle_temp=target_profile.get("nozzle_temp"),
+                )
+            self._ams_lite_unlock_watch = None
+            self.state["ams_lite_unlock"] = {
+                "status": "completed",
+                "mode": mode,
+                "ams_id": int(ams_id),
+                "slot_id": int(slot_id),
+                "slot_label": slot_lbl,
+                "rfid_disabled": bool(rfid_disabled),
+                "sent": bool(sent),
+                "k_sent": bool(k_sent),
+                "profile": target_profile,
+            }
+            await self.broadcast("state")
+            return dict(self.state["ams_lite_unlock"])
+
+        # Slot still has a cached Bambu RFID tag in AMS Lite RAM — arm live reinsert watcher!
+        watch = {
+            "status": "waiting_remove",
+            "mode": mode,
+            "ams_id": int(ams_id),
+            "slot_id": int(slot_id),
+            "slot_label": slot_lbl,
+            "rfid_disabled": bool(rfid_disabled),
+            "saw_removed": False,
+            "armed_at": time.monotonic(),
+            "profile": dict(target_profile),
+        }
+        self._ams_lite_unlock_watch = watch
+        self.state["ams_lite_unlock"] = {k: v for k, v in watch.items() if k != "armed_at"}
+        await self.broadcast("state")
+        return dict(self.state["ams_lite_unlock"])
+
+    async def cancel_ams_lite_unlock_watch(self, restore_rfid: bool = False, ams_id: int = 0, slot_id: int | None = None) -> dict[str, Any]:
+        prev = self._ams_lite_unlock_watch
+        self._ams_lite_unlock_watch = None
+        self.state["ams_lite_unlock"] = None
+        restored = False
+        rescanned = False
+        eff_ams = int(prev["ams_id"]) if prev else int(ams_id)
+        if restore_rfid:
+            restored = await self.send_ams_user_setting(
+                ams_id=eff_ams,
+                tray_read_option=True,
+                startup_read_option=True,
+            )
+            if slot_id is not None:
+                rescanned = await self.send_ams_get_rfid(eff_ams, int(slot_id))
+        await self.broadcast("state")
+        return {"ok": True, "restored_rfid_read": restored, "rescanned_slot": rescanned}
+
+    async def _check_ams_lite_unlock_watch(self) -> None:
+        """Called whenever live MQTT `ams_trays` updates. Detects filament pull-out -> re-insert on AMS Lite
+        while `tray_read_option=false` and automatically injects the armed Virtual RFID / Auto-Refill profile."""
+        watch = self._ams_lite_unlock_watch
+        if not watch:
+            return
+        # Expire stale watch after 15 minutes
+        if (time.monotonic() - float(watch.get("armed_at") or 0.0)) > 900.0:
+            self._ams_lite_unlock_watch = None
+            self.state["ams_lite_unlock"] = None
+            return
+        key = f"{watch['ams_id']}:{watch['slot_id']}"
+        tr = (self.state.get("ams_trays") or {}).get(key) or {}
+        present = bool(tr.get("present"))
+        is_rfid = bool(tr.get("is_rfid") or tr.get("tag_uid") or tr.get("tray_uuid"))
+
+        if not present:
+            if not watch.get("saw_removed"):
+                watch["saw_removed"] = True
+                watch["status"] = "waiting_reinsert"
+                self.state["ams_lite_unlock"] = {k: v for k, v in watch.items() if k != "armed_at"}
+                await self.broadcast("state")
+            return
+
+        # Filament is present AND no longer RFID-locked -> auto-push profile immediately!
+        if present and not is_rfid:
+            prof = watch.get("profile") or {}
+            sent = await self.send_ams_filament_setting(
+                ams_id=int(watch["ams_id"]),
+                tray_id=int(watch["slot_id"]),
+                tray_info_idx=str(prof.get("tray_info_idx") or "GFL99"),
+                tray_color_rgba=str(prof.get("tray_color") or "FFFFFFFF"),
+                nozzle_temp_min=int(prof.get("nozzle_temp_min") or 190),
+                nozzle_temp_max=int(prof.get("nozzle_temp_max") or 230),
+                tray_type=str(prof.get("tray_type") or "PLA"),
+            )
+            k_sent = False
+            if prof.get("k_value") is not None:
+                k_sent = await self.send_extrusion_cali_set(
+                    ams_id=int(watch["ams_id"]),
+                    slot_id=int(watch["slot_id"]),
+                    k_value=float(prof["k_value"]),
+                    bed_temp=prof.get("bed_temp"),
+                    nozzle_temp=prof.get("nozzle_temp"),
+                )
+            self._ams_lite_unlock_watch = None
+            self.state["ams_lite_unlock"] = {
+                "status": "completed",
+                "mode": watch.get("mode"),
+                "ams_id": int(watch["ams_id"]),
+                "slot_id": int(watch["slot_id"]),
+                "slot_label": watch.get("slot_label"),
+                "sent": bool(sent),
+                "k_sent": bool(k_sent),
+                "profile": prof,
+            }
+            await self.broadcast("state")
+            try:
+                is_pl = self._is_pl()
+                lbl = watch.get("slot_label") or f"A{int(watch['slot_id']) + 1}"
+                await emit_notification(
+                    category="info",
+                    severity="success",
+                    title=(
+                        f"🔓 Slot {lbl} odblokowany (AMS Lite)"
+                        if is_pl
+                        else f"🔓 Slot {lbl} Unlocked (AMS Lite)"
+                    ),
+                    body=(
+                        f"Wysłano profil {prof.get('tray_type', 'PLA')} ({prof.get('tray_info_idx', 'GFL99')}) do slotu {lbl} — natywny 0 g Auto-Refill / Wirtualny RFID gotowy!"
+                        if is_pl
+                        else f"Pushed {prof.get('tray_type', 'PLA')} ({prof.get('tray_info_idx', 'GFL99')}) to slot {lbl} — native 0 g Auto-Refill / Virtual RFID is ready!"
+                    ),
+                )
+            except Exception as exc:
+                logger.debug("AMS Lite unlock notify skipped: %s", exc)
 
     def record_mid_print_spool_swap(
         self,
@@ -1351,7 +1585,7 @@ class PrinterHub:
 
     async def _reconfirm_active_cool_fan(self) -> None:
         """Bambu firmware can briefly clear M106 right after entering FINISH/M18.
-        Wait 3s and re-assert M106 P1 S255 once if active cooling is still armed and fan dropped to 0%."""
+        Wait 3s and re-assert M106 once if active cooling is still armed and fan dropped to 0%."""
         try:
             await asyncio.sleep(3.0)
             if not (self._active_cool_fan_on and self._bed_cooldown_armed):
@@ -1360,8 +1594,11 @@ class PrinterHub:
             if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
                 return
             bed_c = float(self.state.get("bed_temp") or 0.0)
-            if bed_c > float(self._bed_cooldown_target_c or 35.0) and int(self.state.get("cooling_fan_pct") or 0) == 0:
-                await self.set_cooling_fans(True)
+            if bed_c > float(self._bed_cooldown_target_c or 35.0):
+                if self._active_cool_aux_only:
+                    await self.set_cooling_fans(True, aux_chamber_only=True)
+                elif int(self.state.get("cooling_fan_pct") or 0) == 0:
+                    await self.set_cooling_fans(True, aux_chamber_only=False)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1373,13 +1610,14 @@ class PrinterHub:
         bed_c: float,
         reconfirm: bool = True,
         sweep: dict[str, float] | None = None,
+        aux_chamber_only: bool = False,
     ) -> bool:
         if bed_c <= target_c:
             return False
-        ok = await self.set_cooling_fans(True)
+        ok = await self.set_cooling_fans(True, aux_chamber_only=aux_chamber_only)
         if ok:
             self._active_cool_started_mono = time.monotonic()
-            has_sweep = bool(sweep)
+            has_sweep = bool(sweep) and not aux_chamber_only
             self._active_cool_sweep_cfg = dict(sweep) if has_sweep else None
             self.state["active_bed_sweep"] = has_sweep
             if has_sweep:
@@ -1393,6 +1631,12 @@ class PrinterHub:
                     self._active_cool_sweep_task = asyncio.create_task(self._run_active_cool_sweep_loop(dict(sweep)))
                 except Exception as exc:
                     logger.debug("Could not schedule active cool sweep loop: %s", exc)
+            elif aux_chamber_only:
+                self.state["stage_pl"] = (
+                    f"❄️💨 Chłodzenie CoreXY (Aux P2 + Komora P3, P1 wył.): {bed_c:.0f}°C → {target_c:.0f}°C"
+                    if self._is_pl()
+                    else f"❄️💨 CoreXY cooling (Aux P2 + Chamber P3, P1 off): {bed_c:.0f}°C → {target_c:.0f}°C"
+                )
             else:
                 self.state["stage_pl"] = (
                     f"❄️ Aktywne chłodzenie stołu: {bed_c:.0f}°C → {target_c:.0f}°C"
@@ -3264,8 +3508,10 @@ class PrinterHub:
                 self.state["ams_trays"][f"{EXTERNAL_AMS_ID_2}:0"] = ext_info_2
                 trays_updated = True
 
-        if trays_updated and self._ws_clients:
-            await self.broadcast("slots_updated")
+        if trays_updated:
+            await self._check_ams_lite_unlock_watch()
+            if self._ws_clients:
+                await self.broadcast("slots_updated")
 
     def _apply_tray_now(self, raw_val: Any) -> None:
         try:
@@ -5434,7 +5680,16 @@ class PrinterHub:
         bed_c = float(self.state.get("bed_temp") or 0.0)
         currency = str(prefs.get("currency") or "PLN").strip()
         bed_note = ""
-        sweep_cfg = getattr(getattr(sess, "gcode", None), "mqtt_cool_sweep", None)
+        gcode_obj = getattr(sess, "gcode", None)
+        sweep_cfg = getattr(gcode_obj, "mqtt_cool_sweep", None)
+        model_max_z = float(getattr(gcode_obj, "max_z_mm", 0.0) or 0.0)
+        printer_model_l = str(self.state.get("model") or "").lower()
+        printer_max_z = 180.0 if ("mini" in printer_model_l) else (320.0 if ("h2" in printer_model_l) else 256.0)
+        is_tall_no_overhead = (not sweep_cfg) and (
+            bool(getattr(gcode_obj, "passive_tall_cooldown", False))
+            or bool(getattr(gcode_obj, "corexy_aux_only_cooldown", False))
+            or (model_max_z > 0.0 and model_max_z > (printer_max_z - 5.0))
+        )
         if live_same_printer_idle and bed_c > target_c:
             self._bed_cooldown_armed = True
             self._bed_cooldown_target_c = target_c
@@ -5446,20 +5701,52 @@ class PrinterHub:
                 outcome == "completed"
                 and (
                     (prefs.get("active_fan_until_bed_cooled") or "false").lower() == "true"
-                    or bool(getattr(getattr(sess, "gcode", None), "wants_mqtt_bed_cool", False))
+                    or bool(getattr(gcode_obj, "wants_mqtt_bed_cool", False))
                     or bool(sweep_cfg)
                 )
             )
             engaged_fan = False
+            used_aux_only = False
+            passive_tall = False
             if wants_active_cool:
-                engaged_fan = await self._engage_active_bed_cooling(
-                    target_c, bed_c, reconfirm=True, sweep=sweep_cfg
-                )
+                if is_tall_no_overhead:
+                    if self._is_enclosed_bambu():
+                        # CoreXY: run ONLY Aux (P2) + Chamber (P3); keep P1 OFF over purge chute!
+                        used_aux_only = True
+                        engaged_fan = await self._engage_active_bed_cooling(
+                            target_c, bed_c, reconfirm=True, sweep=None, aux_chamber_only=True
+                        )
+                    else:
+                        # A1 / A1 Mini: silent passive cooldown (no space over model — never scream P1 over wiper!)
+                        passive_tall = True
+                        self.state["active_bed_cooling"] = False
+                        self.state["active_bed_sweep"] = False
+                        self.state["stage_pl"] = (
+                            f"❄️ Ciche chłodzenie pasywne (wysoki model — P1 wył.): {bed_c:.0f}°C → {target_c:.0f}°C"
+                            if is_pl
+                            else f"❄️ Silent passive cooldown (tall model — P1 off): {bed_c:.0f}°C → {target_c:.0f}°C"
+                        )
+                else:
+                    engaged_fan = await self._engage_active_bed_cooling(
+                        target_c, bed_c, reconfirm=True, sweep=sweep_cfg, aux_chamber_only=False
+                    )
             if engaged_fan and sweep_cfg:
                 bed_note = (
                     f" Aktywne omiatanie +10 mm nad modelem (100%) aż stół ostygnie z {bed_c:.0f}°C do {target_c:.0f}°C."
                     if is_pl
                     else f" Live +10 mm fan sweep (100%) over model until bed cools from {bed_c:.0f}°C to {target_c:.0f}°C."
+                )
+            elif engaged_fan and used_aux_only:
+                bed_note = (
+                    f" Wysoki model: chłodzenie CoreXY wyłącznie Aux P2 + Komora P3 (P1 wyłączony) z {bed_c:.0f}°C do {target_c:.0f}°C."
+                    if is_pl
+                    else f" Tall model: CoreXY Aux P2 + Chamber P3 cooling only (P1 off) from {bed_c:.0f}°C to {target_c:.0f}°C."
+                )
+            elif passive_tall:
+                bed_note = (
+                    f" Wysoki model (brak miejsca nad wydrukiem na P1): ciche chłodzenie pasywne z {bed_c:.0f}°C do {target_c:.0f}°C."
+                    if is_pl
+                    else f" Tall model (no overhead clearance for P1): silent passive cooldown from {bed_c:.0f}°C to {target_c:.0f}°C."
                 )
             elif engaged_fan:
                 bed_note = (

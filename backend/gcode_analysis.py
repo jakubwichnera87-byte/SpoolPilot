@@ -89,6 +89,9 @@ class GcodeAnalysis:
     wants_mqtt_bed_cool: bool = False
     mqtt_bed_cool_target_c: float | None = None
     mqtt_cool_sweep: dict[str, float] | None = None
+    passive_tall_cooldown: bool = False
+    corexy_aux_only_cooldown: bool = False
+    max_z_mm: float = 0.0
 
     # --- queries ------------------------------------------------------------------------------------------------
     def tool_total_mm(self, tool: int) -> float:
@@ -484,6 +487,27 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                         out.mqtt_bed_cool_target_c = tv
                                 except ValueError:
                                     pass
+                        elif "MQTT_COOL_PASSIVE_TALL" in line and "{" not in line:
+                            out.passive_tall_cooldown = True
+                            mt = re.search(r"\bTARGET=(\d+(?:\.\d+)?)", line)
+                            if mt:
+                                try:
+                                    tv = float(mt.group(1))
+                                    if 20.0 <= tv <= 65.0:
+                                        out.mqtt_bed_cool_target_c = tv
+                                except ValueError:
+                                    pass
+                        elif "MQTT_COOL_COREXY_AUX_ONLY" in line and "{" not in line:
+                            out.corexy_aux_only_cooldown = True
+                            out.wants_mqtt_bed_cool = True
+                            mt = re.search(r"\bTARGET=(\d+(?:\.\d+)?)", line)
+                            if mt:
+                                try:
+                                    tv = float(mt.group(1))
+                                    if 20.0 <= tv <= 65.0:
+                                        out.mqtt_bed_cool_target_c = tv
+                                except ValueError:
+                                    pass
                         elif "MQTT_COOL_SWEEP_SAFE" in line and "{" not in line:
                             out.wants_mqtt_bed_cool = True
                             kv: dict[str, float] = {}
@@ -557,7 +581,19 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                 except (ValueError, IndexError):
                                     last_e = 0.0
                             continue
-                        if code[:3] not in ("G0 ", "G1 ", "G2 ", "G3 ") or "E" not in code:
+                        if code[:3] not in ("G0 ", "G1 ", "G2 ", "G3 "):
+                            continue
+                        if "Z" in code and layer >= 1 and not in_change:
+                            for tok_z in code.split()[1:]:
+                                if tok_z[0] == "Z":
+                                    try:
+                                        zv = float(tok_z[1:])
+                                        if 0.0 < zv <= 400.0 and zv > out.max_z_mm:
+                                            out.max_z_mm = zv
+                                    except ValueError:
+                                        pass
+                                    break
+                        if "E" not in code:
                             continue
                         for tok in code.split()[1:]:
                             if tok[0] == "E":

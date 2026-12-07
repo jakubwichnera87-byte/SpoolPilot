@@ -1935,6 +1935,7 @@ function renderSingleSlotCard(slot) {
       <div class="dry-pill ${esc(mState)}"${dryAttr} title="${esc(dryPillTitle(dr))}">${mState === "wet" ? "💧" : "🔥"} ${esc(trDryingLabel(dr))}${mState === "drying" ? "" : ` <span style="opacity:.75;font-weight:400">• ${esc(dryAgoText(dr))}</span>`}</div>
       <div class="slot-actions">
         <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
+        <button class="btn btn-secondary btn-sm" title="${isPlLang() ? "Wirtualny RFID: zapisz kolor, typ, temp. i K-factor do AMS przez MQTT" : "Virtual RFID: push color, material, temps & K-factor to AMS via MQTT"}" onclick="writeVirtualRfidToSlot(${Number(sp.id)}, ${Number(slot.ams_id)}, ${Number(slot.slot_id)})">📡</button>
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
@@ -4847,7 +4848,7 @@ window.initPcAmsSwapPane = () => {
       const rem = Math.round(Number(s.remaining_g ?? Math.max(0, (s.label_weight || 1000) - (s.weight_used || 0))));
       return `<option value="${Number(s.id)}" data-rem="${rem}">#${Number(s.id)} ${esc(s.brand || "")} ${esc(s.material || "")} ${esc(s.color_name || "")} (${rem} g)</option>`;
     }).join("");
-  ["#sel-sf-source-spool", "#sel-sf-target-spool", "#sel-pswap-old-spool", "#sel-pswap-new-spool"].forEach((sel) => {
+  ["#sel-sf-source-spool", "#sel-sf-target-spool", "#sel-pswap-old-spool", "#sel-pswap-new-spool", "#sel-vrfid-spool"].forEach((sel) => {
     const el = document.querySelector(sel);
     if (!el) return;
     const prev = el.value;
@@ -4869,6 +4870,8 @@ window.initPcAmsSwapPane = () => {
   const pctInp = document.getElementById("inp-pswap-pct");
   if (pctInp && livePct > 0 && livePct < 100) pctInp.value = String(Math.round(livePct));
   window.refreshPcAmsSpoofStatus();
+  if (typeof window.localizePcVirtualRfidHub === "function") window.localizePcVirtualRfidHub();
+  if (typeof window.refreshPcAmsLiteStatus === "function") window.refreshPcAmsLiteStatus();
 };
 
 window.analyzePcSpoolFinisher = async () => {
@@ -5034,6 +5037,188 @@ window.submitPcPauseSpoolSwap = async () => {
     toast(pl ? "🔄 Podmiana szpuli w locie zapisana!" : "🔄 Mid-print spool swap recorded!");
     await loadDashboard();
     window.initPcAmsSwapPane();
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+// --- Virtual RFID (1-Click Color + Type + Temps + K-Factor) & AMS Lite Unlock ---
+window.localizePcVirtualRfidHub = () => {
+  const pl = isPlLang();
+  const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  setT("vrfid-hub-title", pl ? "📡 Wirtualny RFID (Kolor + Temp. + K-factor) i 🔓 Odblokowanie AMS Lite" : "📡 Virtual RFID (Color + Temps + K-Factor) & 🔓 AMS Lite Unlock");
+  setT("vrfid-hub-sub", pl ? "1-klik zapisu koloru, profilu materiału (tray_info_idx), temperatur dyszy oraz współczynnika K-factor prosto z bazy SpoolPilot do slotu AMS przez LAN MQTT — plus live odblokowanie AMS Lite dla natywnego Auto-Refill 0 g." : "1-click push of spool color, material profile (tray_info_idx), min/max nozzle temps, and Pressure Advance K-factor straight into any AMS slot via LAN MQTT — plus live AMS Lite RFID unlock watcher for 0 g Auto-Refill.");
+  setT("btn-vrfid-refresh", pl ? "🔄 Odśwież sloty" : "🔄 Refresh Slots");
+  setT("vrfid-writer-hdr", pl ? "📡 1-klik Wirtualny RFID (Magazyn / QR / NFC → AMS)" : "📡 1-Click Virtual RFID Writer (Inventory / QR / NFC → AMS)");
+  setT("vrfid-lbl-spool", pl ? "Szpula z magazynu" : "Spool from Inventory");
+  setT("vrfid-lbl-slot", pl ? "Docelowy slot AMS / Zewnętrzny" : "Target AMS / External Slot");
+  setT("vrfid-lbl-k", pl ? "K-factor (opcjonalnie, puste = K-factor szpuli)" : "K-Factor (optional override, blank = spool PA K)");
+  setT("vrfid-lbl-unlock", pl ? "Automatycznie uzbrój AMS Lite Unlock jeśli slot ma RFID Bambu" : "Auto-arm AMS Lite Unlock if slot has Bambu RFID");
+  setT("btn-vrfid-push", pl ? "📡 Zapisz Wirtualny RFID do slotu AMS" : "📡 Write Virtual RFID to AMS Slot");
+  setT("amslite-hdr", pl ? "🔓 Odblokowanie AMS Lite do 0 g Auto-Refill (nawet dla 2 szpul Bambu RFID!)" : "🔓 AMS Lite 0 g Auto-Refill Unlock (Even with 2 Bambu RFID Spools!)");
+  setT("amslite-desc", pl ? "Wyłącza auto-odczyt RFID w AMS Lite (tray_read_option=false). Jeśli slot zapasowy A2 ma zablokowany chip RFID, wysuń końcówkę filamentu z podajnika A2 na ~3 cm i wsuń z powrotem — SpoolPilot sam wykryje odblokowanie i sklonuje A1→A2, dzięki czemu drukarka zjedzie A1 do absolutnego 0 g!" : "Disables AMS Lite auto-RFID scan (tray_read_option=false). If backup slot A2 is RFID-locked, pull filament 3 cm out of A2 feeder and push back in — SpoolPilot detects unlock in real time and clones A1→A2 so native Auto-Refill burns A1 all the way to 0 g!");
+  setT("btn-amslite-unlock", pl ? "🔓 Uzbrój AMS Lite Unlock (0 g Auto-Refill)" : "🔓 Arm AMS Lite Unlock (0 g Auto-Refill)");
+  setT("btn-amslite-restore", pl ? "↩️ Przywróć i odczytaj RFID" : "↩️ Restore & Re-read RFID");
+};
+
+window.refreshPcAmsLiteStatus = async () => {
+  const pl = isPlLang();
+  const strip = document.getElementById("ams-lite-slots-status");
+  const stBox = document.getElementById("ams-lite-unlock-status");
+  try {
+    const data = await api("/api/ams/lite-status");
+    if (strip && Array.isArray(data.slots)) {
+      strip.innerHTML = data.slots.map((sl) => {
+        const dot = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(sl.hex || "#1e293b")};border:1px solid rgba(255,255,255,0.45)"></span>`;
+        const lockLbl = !sl.present
+          ? (pl ? "Pusty" : "Empty")
+          : (sl.is_rfid ? (pl ? "🔒 RFID Bambu" : "🔒 Bambu RFID") : (pl ? "🔓 Edytowalny MQTT" : "🔓 MQTT Editable"));
+        const kPart = sl.k != null ? ` • K=${Number(sl.k).toFixed(3)}` : "";
+        const idxPart = sl.tray_info_idx ? ` (${esc(sl.tray_info_idx)})` : "";
+        const cls = sl.is_rfid ? "badge warn" : (sl.present ? "badge" : "badge purp");
+        return `<span class="${cls}" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--bg-elev);border:1px solid ${sl.is_rfid ? "rgba(245,158,11,0.45)" : "rgba(0,174,66,0.35)"};font-size:0.78rem">${dot} <strong>${esc(sl.label)}</strong> ${esc(sl.tray_type || "—")}${idxPart}${kPart} • ${lockLbl}</span>`;
+      }).join("");
+    }
+    if (stBox) {
+      const w = data.unlock_watch;
+      if (w && w.status) {
+        stBox.classList.remove("hidden", "ok", "warn");
+        if (w.status === "waiting_remove") {
+          stBox.classList.add("warn");
+          stBox.innerHTML = pl
+            ? `⏳ <strong>Uzbrojono AMS Lite Unlock dla slotu ${esc(w.slot_label)}!</strong> Auto-odczyt RFID wyłączony — wysuń teraz końcówkę filamentu z podajnika <strong>${esc(w.slot_label)}</strong> na ~3 cm (aż zgaśnie obecność), a potem wsuń z powrotem.`
+            : `⏳ <strong>AMS Lite Unlock armed for slot ${esc(w.slot_label)}!</strong> Auto-RFID scan disabled — pull filament ~3 cm out of <strong>${esc(w.slot_label)}</strong> feeder, then push it back in.`;
+        } else if (w.status === "waiting_reinsert") {
+          stBox.classList.add("warn");
+          stBox.innerHTML = pl
+            ? `⚡ <strong>Wykryto wyjęcie filamentu ze slotu ${esc(w.slot_label)}!</strong> Wsuń końcówkę z powrotem — SpoolPilot natychmiast zapisze profil przez MQTT!`
+            : `⚡ <strong>Filament removal detected on ${esc(w.slot_label)}!</strong> Push filament back in now — SpoolPilot will inject the MQTT profile immediately!`;
+        } else if (w.status === "completed") {
+          stBox.classList.add("ok");
+          stBox.innerHTML = pl
+            ? `✅ <strong>Slot ${esc(w.slot_label)} odblokowany i zapisany przez MQTT!</strong> Natywny Auto-Refill 0 g / Wirtualny RFID jest aktywny.`
+            : `✅ <strong>Slot ${esc(w.slot_label)} unlocked &amp; written via MQTT!</strong> Native 0 g Auto-Refill / Virtual RFID is active.`;
+        }
+      }
+    }
+  } catch (_) {}
+};
+
+window.writeVirtualRfidToSlot = async (spoolId, amsId, slotId, kOverride = null, amsLiteUnlock = true) => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/ams/virtual-rfid", {
+      method: "POST",
+      body: JSON.stringify({
+        spool_id: Number(spoolId),
+        ams_id: Number(amsId),
+        slot_id: Number(slotId),
+        send_k_factor: true,
+        k_value: kOverride !== null && kOverride !== "" ? Number(kOverride) : null,
+        assign_slot: true,
+        ams_lite_unlock: Boolean(amsLiteUnlock),
+      }),
+    });
+    const prof = res.profile || {};
+    const kTxt = res.sent_k_factor && prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : "";
+    if (res.unlock_state && res.unlock_state.status === "waiting_remove") {
+      toast(
+        pl
+          ? `🔓 Slot ${res.slot_label} ma chip RFID — wysuń końcówkę na 3 cm i wsuń z powrotem, a SpoolPilot zapisze Wirtualny RFID!`
+          : `🔓 Slot ${res.slot_label} is RFID-locked — pull filament 3 cm & reinsert to auto-write Virtual RFID!`,
+        "info"
+      );
+    } else if (res.warning) {
+      toast(`⚠️ ${res.warning}`, "info");
+    } else {
+      toast(
+        pl
+          ? `📡 Wirtualny RFID zapisany na ${res.slot_label}: ${prof.tray_type} (${prof.tray_info_idx}) ${prof.nozzle_temp_min}–${prof.nozzle_temp_max}°C${kTxt}`
+          : `📡 Virtual RFID written to ${res.slot_label}: ${prof.tray_type} (${prof.tray_info_idx}) ${prof.nozzle_temp_min}–${prof.nozzle_temp_max}°C${kTxt}`
+      );
+    }
+    await window.refreshPcAmsLiteStatus();
+    return res;
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+    return null;
+  }
+};
+
+window.submitPcVirtualRfid = async () => {
+  const pl = isPlLang();
+  const spId = document.getElementById("sel-vrfid-spool")?.value || "";
+  if (!spId) {
+    toast(pl ? "⚠️ Wybierz szpulę z magazynu." : "⚠️ Select a spool from inventory.", "error");
+    return;
+  }
+  const [aid, sid] = String(document.getElementById("sel-vrfid-slot")?.value || "0:0").split(":").map(Number);
+  const kRaw = document.getElementById("inp-vrfid-k")?.value;
+  const unlock = Boolean(document.getElementById("chk-vrfid-unlock")?.checked);
+  const res = await window.writeVirtualRfidToSlot(Number(spId), aid, sid, kRaw !== "" ? Number(kRaw) : null, unlock);
+  const box = document.getElementById("vrfid-result-box");
+  if (box && res) {
+    const prof = res.profile || {};
+    box.classList.remove("hidden", "ok", "warn");
+    box.classList.add(res.warning || res.unlock_state?.status === "waiting_remove" ? "warn" : "ok");
+    const kPart = prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : "";
+    box.innerHTML = res.unlock_state?.status === "waiting_remove"
+      ? (pl
+        ? `⏳ <strong>Slot ${esc(res.slot_label)} ma chip Bambu RFID.</strong> Wyłączono auto-odczyt — wysuń końcówkę na 3 cm i wsuń z powrotem, aby zapisać <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${kPart}.`
+        : `⏳ <strong>Slot ${esc(res.slot_label)} has a Bambu RFID chip.</strong> Auto-read disabled — pull filament 3 cm &amp; reinsert to write <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${kPart}.`)
+      : (pl
+        ? `✅ <strong>Wirtualny RFID zapisany na ${esc(res.slot_label)}!</strong> ${esc(prof.tray_type)} (${esc(prof.tray_info_idx)}) • ${prof.nozzle_temp_min}–${prof.nozzle_temp_max}°C${kPart}${res.warning ? `<br>⚠️ ${esc(res.warning)}` : ""}`
+        : `✅ <strong>Virtual RFID written to ${esc(res.slot_label)}!</strong> ${esc(prof.tray_type)} (${esc(prof.tray_info_idx)}) • ${prof.nozzle_temp_min}–${prof.nozzle_temp_max}°C${kPart}${res.warning ? `<br>⚠️ ${esc(res.warning)}` : ""}`);
+  }
+};
+
+window.activatePcAmsLiteUnlock = async () => {
+  const pl = isPlLang();
+  const [sa, ss] = String(document.getElementById("sel-refill-src-slot")?.value || "0:0").split(":").map(Number);
+  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
+  try {
+    const res = await api("/api/ams/lite-unlock", {
+      method: "POST",
+      body: JSON.stringify({
+        source_ams_id: sa,
+        source_slot_id: ss,
+        backup_ams_id: ba,
+        backup_slot_id: bs,
+        mode: "auto_refill",
+      }),
+    });
+    await window.refreshPcAmsSpoofStatus();
+    await window.refreshPcAmsLiteStatus();
+    toast(
+      res.status === "completed"
+        ? (pl ? `✅ Slot ${res.slot_label} odblokowany! Natywny Auto-Refill 0 g aktywny!` : `✅ Slot ${res.slot_label} unlocked! Native 0 g Auto-Refill active!`)
+        : (pl ? `🔓 AMS Lite Unlock uzbrojony na ${res.slot_label} — wysuń i wsuń końcówkę filamentu!` : `🔓 AMS Lite Unlock armed on ${res.slot_label} — pull & reinsert filament tip!`)
+    );
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.restorePcAmsLiteRfid = async () => {
+  const pl = isPlLang();
+  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
+  try {
+    await api("/api/ams/lite-restore-rfid", {
+      method: "POST",
+      body: JSON.stringify({ ams_id: ba, slot_id: bs, rescan_rfid: true }),
+    });
+    await api("/api/ams/auto-refill-restore", { method: "POST" }).catch(() => {});
+    await window.refreshPcAmsSpoofStatus();
+    await window.refreshPcAmsLiteStatus();
+    const stBox = document.getElementById("ams-lite-unlock-status");
+    if (stBox) {
+      stBox.classList.remove("hidden", "warn");
+      stBox.classList.add("ok");
+      stBox.textContent = pl
+        ? "↩️ Przywrócono automatyczny odczyt RFID w AMS Lite i zlecono ponowne skanowanie slotu."
+        : "↩️ Restored automatic RFID scanning on AMS Lite and triggered slot re-read.";
+    }
+    toast(pl ? "↩️ Przywrócono RFID w AMS Lite!" : "↩️ AMS Lite RFID restored!");
   } catch (err) {
     toast("⚠️ " + (err.message || err), "error");
   }
@@ -12860,6 +13045,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
     { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#waste-calibration-status-box"); } },
     { id: "ams_color_swap", ico: "🔀", en: "AMS Color Swap: Spool-Finisher 3MF, MQTT Auto-Refill & Pause Swap", pl: "Zmiana koloru AMS: Spool-Finisher 3MF, Auto-Refill MQTT i Podmiana w pauzie", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "ams swap refill inny kolor resztka spool finisher 3mf pauza podmiana szpuli rfid", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-spool-finisher"); } },
+    { id: "virtual_rfid_ams_lite", ico: "📡", en: "Virtual RFID (Color + Temps + K-Factor) & AMS Lite 0 g Unlock", pl: "Wirtualny RFID (Kolor + Temp. + K-factor) i Odblokowanie AMS Lite 0 g", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "virtual wirtualny rfid k-factor k factor pressure advance mqtt ams lite unlock odblokowanie 0g", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-virtual-rfid-hub"); } },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
     { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN / DE / ES / FR / CS)", pl: "Zmiana języka interfejsu (PL / EN / DE / ES / FR / CS)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english deutsch espanol francais cestina tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
@@ -14960,7 +15146,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.81";
+    const curVer = info?.current_version || "8.3.82";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

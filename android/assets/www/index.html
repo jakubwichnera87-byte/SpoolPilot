@@ -1355,10 +1355,14 @@
         <label class="btn btn-sm" style="flex:1;justify-content:center;gap:6px"><input type="checkbox" id="sm-is-refill" onchange="mobSetRefill(activeSpoolModalId, this.checked)"> ♻️ Refill</label>
       </div>
 
-      <!-- MULTI-AMS ASSIGNMENT -->
+      <!-- MULTI-AMS ASSIGNMENT + VIRTUAL RFID MQTT PUSH -->
       <div class="card" style="background:var(--elev)">
         <div class="muted" style="margin-bottom:6px" data-i18n="lbl_assign_slot">Load into AMS slot / External:</div>
         <div class="chips" id="sm-slot-btns"></div>
+        <label class="chk-row" style="margin-top:8px;margin-bottom:0;background:var(--card);font-size:0.74rem">
+          <span id="sm-auto-vrfid-lbl">📡 Virtual RFID: also push color, temps &amp; K-factor to AMS via MQTT</span>
+          <input type="checkbox" id="sm-auto-vrfid" checked />
+        </label>
       </div>
 
       <!-- NFC & QR TAG ROW -->
@@ -2096,10 +2100,15 @@
           </label>
         </div>
         <label class="chk-row" style="margin-bottom:8px;font-size:0.75rem"><span id="mob-refill-rfid-lbl">Temporarily disable RFID read on insert</span><input type="checkbox" id="mob-refill-disable-rfid" /></label>
-        <div class="grid2" style="gap:8px">
+        <div class="grid2" style="gap:8px;margin-bottom:8px">
           <button type="button" class="btn btn-p btn-sm" onclick="activateMobAmsAutoRefill()" id="mob-refill-btn-go">⚡ Activate Bridge</button>
           <button type="button" class="btn btn-sm" onclick="restoreMobAmsAutoRefill()" id="mob-refill-btn-rst">↩️ Restore Color</button>
         </div>
+        <div class="grid2" style="gap:8px">
+          <button type="button" class="btn btn-w btn-sm" onclick="activateMobAmsLiteUnlock()" id="mob-amslite-btn-unlock">🔓 AMS Lite 0 g Unlock</button>
+          <button type="button" class="btn btn-c btn-sm" onclick="restoreMobAmsLiteRfid()" id="mob-amslite-btn-rst">↩️ Restore RFID</button>
+        </div>
+        <div id="mob-amslite-unlock-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);font-size:0.74rem"></div>
       </div>
 
       <!-- 2. Mid-Print Pause Spool Swap -->
@@ -2241,7 +2250,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.81",
+      getAppVersion: () => "8.3.82",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -7830,7 +7839,7 @@
               <strong>${escM(sTitle)}: ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
               <div class="muted">${escM(sp.color_name)} • <strong style="color:#fff">${rem.toFixed(0)} g</strong> • ${escM(dr.lbl)}</div>
             </div>
-            <span class="badge">🏷️</span>
+            <button type="button" class="btn btn-sm btn-c" style="min-height:32px;padding:4px 8px;font-size:0.7rem" title="${pl ? "Wirtualny RFID → AMS (kolor, temp., K-factor)" : "Virtual RFID → AMS (color, temps, K-factor)"}" onclick="event.stopPropagation();pushMobVirtualRfid(${Number(sp.id)}, ${Number(sl.ams_id)}, ${Number(sl.slot_id)})">📡 RFID</button>
           </div>`;
         });
       });
@@ -11702,10 +11711,14 @@
           { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: true }
         );
       }
+      const wantVrfid = numSpool != null && Boolean(document.getElementById("sm-auto-vrfid")?.checked);
       vibrateIfEnabled();
       renderAll();
       closeSpoolSheet();
       Bridge.notifyUser("🎯 SpoolPilot", numSpool == null ? `${label} — ${isMobPl() ? "pusty" : "empty"}` : `#${numSpool} → ${label}`);
+      if (wantVrfid && typeof pushMobVirtualRfid === "function") {
+        pushMobVirtualRfid(numSpool, numAms, numSlot, { silentAssign: true });
+      }
     }
 
     // --- Tab 6: Print History + 14-Day Chart + Detail Bottom-Sheet ---
@@ -19088,7 +19101,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.81";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.82";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -19913,6 +19926,9 @@
       setT("mob-pswap-fin-lbl", pl ? "Zakończ starą szpulę (0 g → Archiwum + Kalibracja)" : "Finish depleted spool (0 g → Archive + Calibration)");
       setT("mob-pswap-btn-go", pl ? "🔄 Podmień szpulę i podziel gramy" : "🔄 Swap Spool & Split Grams");
       setT("mob-sf-tip-txt", pl ? "Dla oryginalnych szpul Bambu RFID na AMS Lite otwórz na PC Biblioteka i Slicery → Zmiana koloru AMS, aby wstrzyknąć zmianę koloru w .gcode.3mf." : "For original Bambu RFID spools on AMS Lite, open Library & Slicers → AMS Color Swap on your PC to inject an automatic color switch directly into your .gcode.3mf.");
+      setT("sm-auto-vrfid-lbl", pl ? "📡 Wirtualny RFID: zapisz kolor, temp. i K-factor do AMS przez MQTT" : "📡 Virtual RFID: also push color, temps & K-factor to AMS via MQTT");
+      setT("mob-amslite-btn-unlock", pl ? "🔓 Odblokuj AMS Lite (0 g)" : "🔓 AMS Lite 0 g Unlock");
+      setT("mob-amslite-btn-rst", pl ? "↩️ Przywróć RFID" : "↩️ Restore RFID");
     }
 
     async function openMobAmsSwapModal() {
@@ -20012,6 +20028,201 @@
       showMobToast(pl ? "🔄 Podmiana szpuli w pauzie zapisana!" : "🔄 Mid-print spool swap saved!", "ok");
       closeMobAmsSwapModal();
       pullSilentBundleFromPc(true);
+    }
+
+    function _mobResolveTrayInfoIdx(sp) {
+      const ex = String(sp?.tray_info_idx || "").trim().toUpperCase();
+      if (/^GF[A-Z0-9]{3,6}$/.test(ex)) return ex;
+      const br = String(sp?.brand || "").toLowerCase();
+      const mat = String(sp?.material || "PLA").toUpperCase();
+      const sub = String(sp?.subtype || "").toUpperCase();
+      const combo = `${mat} ${sub}`;
+      if (br.includes("bambu")) {
+        if (mat.startsWith("PLA") && combo.includes("MATTE")) return "GFA01";
+        if (mat.startsWith("PLA") && combo.includes("SILK")) return "GFA05";
+        if (mat.startsWith("PLA") && combo.includes("CF")) return "GFA50";
+        if (mat.startsWith("PLA")) return "GFA00";
+        if (mat.startsWith("PETG") && combo.includes("HF")) return "GFG02";
+        if (mat.startsWith("PETG") && combo.includes("CF")) return "GFG50";
+        if (mat.startsWith("PETG")) return "GFG00";
+        if (mat.startsWith("ASA")) return "GFB01";
+        if (mat.startsWith("ABS")) return "GFB00";
+        if (mat.startsWith("TPU")) return "GFU01";
+      }
+      if (mat.includes("PLA") && combo.includes("CF")) return "GFL98";
+      if (mat.includes("PLA") && combo.includes("SILK")) return "GFL96";
+      if (mat.includes("PETG") && combo.includes("CF")) return "GFG98";
+      if (mat.includes("PETG")) return "GFG99";
+      if (mat.includes("ASA")) return "GFB98";
+      if (mat.includes("ABS")) return "GFB99";
+      if (mat.includes("TPU") || mat.includes("TPE")) return "GFU99";
+      if (mat.includes("PA")) return combo.includes("CF") ? "GFN98" : "GFN99";
+      if (mat.startsWith("PC")) return "GFC99";
+      return "GFL99";
+    }
+
+    async function pushMobVirtualRfid(spoolId, amsId, slotId, opts = {}) {
+      const pl = isMobPl();
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
+      if (!sp) return;
+      const numAms = Number(amsId || 0);
+      const numSlot = Number(slotId || 0);
+      const slotLbl = numAms >= 254 ? "External" : `${String.fromCharCode(65 + numAms)}${numSlot + 1}`;
+
+      // 1. Try PC server endpoint first (handles AMS Lite unlock watch + full MQTT)
+      const r = await callPcIfReachable("POST", "/api/ams/virtual-rfid", {
+        spool_id: Number(spoolId),
+        ams_id: numAms,
+        slot_id: numSlot,
+        send_k_factor: true,
+        assign_slot: !opts.silentAssign,
+        ams_lite_unlock: true,
+      }, { force: true });
+      if (r && r.ok) {
+        let d = {};
+        try { d = JSON.parse(r.body || "{}"); } catch (_) {}
+        const prof = d.profile || {};
+        const kTxt = d.sent_k_factor && prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : "";
+        if (d.unlock_state && d.unlock_state.status === "waiting_remove") {
+          showMobToast(
+            pl
+              ? `🔓 ${slotLbl} ma chip RFID — wysuń końcówkę na 3 cm i wsuń z powrotem!`
+              : `🔓 ${slotLbl} has RFID — pull filament 3 cm & reinsert!`,
+            "warn"
+          );
+        } else if (d.warning) {
+          showMobToast(`⚠️ ${d.warning}`, "warn");
+        } else {
+          showMobToast(
+            pl
+              ? `📡 Wirtualny RFID → ${slotLbl}: ${prof.tray_type || sp.material} (${prof.tray_info_idx || "GFL99"})${kTxt}`
+              : `📡 Virtual RFID → ${slotLbl}: ${prof.tray_type || sp.material} (${prof.tray_info_idx || "GFL99"})${kTxt}`,
+            "ok"
+          );
+        }
+        return;
+      }
+
+      // 2. Standalone fallback: send Bambu LAN MQTT directly from Android!
+      const rawHex = String(sp.rgba || sp.color_hex || sp.hex || "FFFFFFFF").replace("#", "").toUpperCase();
+      const rgba8 = rawHex.length === 6 ? `${rawHex}FF` : (rawHex.length === 8 ? rawHex : "FFFFFFFF");
+      const matUp = String(sp.material || "PLA").toUpperCase();
+      const trayType = matUp.includes("PETG") ? "PETG" : matUp.includes("ABS") ? "ABS" : matUp.includes("ASA") ? "ASA" : matUp.includes("TPU") ? "TPU" : "PLA";
+      const tMin = Number(sp.nozzle_temp_min || (trayType === "PETG" ? 220 : trayType === "ABS" || trayType === "ASA" ? 240 : 190));
+      const tMax = Number(sp.nozzle_temp_max || (trayType === "PETG" ? 260 : trayType === "ABS" || trayType === "ASA" ? 275 : 230));
+      const idx = _mobResolveTrayInfoIdx(sp);
+      const sent1 = sendBambuMqttDirect({
+        print: {
+          sequence_id: String(Date.now() % 900000),
+          command: "ams_filament_setting",
+          ams_id: numAms,
+          tray_id: numSlot,
+          tray_info_idx: idx,
+          tray_color: rgba8,
+          nozzle_temp_min: tMin,
+          nozzle_temp_max: tMax,
+          tray_type: trayType,
+        },
+      });
+      let kSent = false;
+      if (sp.pa_k != null && Number.isFinite(Number(sp.pa_k)) && Number(sp.pa_k) >= 0) {
+        const gTray = numAms >= 254 ? 254 : (numAms * 4 + numSlot);
+        kSent = sendBambuMqttDirect({
+          print: {
+            sequence_id: String((Date.now() + 7) % 900000),
+            command: "extrusion_cali_set",
+            tray_id: gTray,
+            k_value: Number(Number(sp.pa_k).toFixed(4)),
+            n_coef: 1.4,
+            nozzle_temp: Number(sp.nozzle_temp || Math.round((tMin + tMax) / 2)),
+          },
+        });
+      }
+      if (sent1) {
+        const kPart = kSent ? ` • K=${Number(sp.pa_k).toFixed(3)}` : "";
+        showMobToast(
+          pl
+            ? `📡 Wirtualny RFID (Direct LAN) → ${slotLbl}: ${trayType} (${idx})${kPart}`
+            : `📡 Virtual RFID (Direct LAN) → ${slotLbl}: ${trayType} (${idx})${kPart}`,
+          "ok"
+        );
+      } else {
+        showMobToast(pl ? "⚠️ Brak połączenia LAN MQTT (PC i drukarka offline)." : "⚠️ LAN MQTT unavailable (PC & printer offline).", "err");
+      }
+    }
+
+    async function activateMobAmsLiteUnlock() {
+      const pl = isMobPl();
+      const [sa, ss] = String(document.getElementById("mob-refill-src")?.value || "0:0").split(":").map(Number);
+      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
+      const box = document.getElementById("mob-amslite-unlock-box");
+      const r = await callPcIfReachable("POST", "/api/ams/lite-unlock", {
+        source_ams_id: sa,
+        source_slot_id: ss,
+        backup_ams_id: ba,
+        backup_slot_id: bs,
+        mode: "auto_refill",
+      }, { force: true });
+      if (r && r.ok) {
+        let d = {};
+        try { d = JSON.parse(r.body || "{}"); } catch (_) {}
+        if (box) {
+          box.classList.remove("hidden");
+          box.textContent = d.status === "completed"
+            ? (pl ? `✅ Slot ${d.slot_label} odblokowany! Natywny Auto-Refill 0 g aktywny.` : `✅ Slot ${d.slot_label} unlocked! Native 0 g Auto-Refill active.`)
+            : (pl ? `🔓 Auto-odczyt RFID wyłączony! Wysuń końcówkę filamentu ze slotu ${d.slot_label} na ~3 cm i wsuń z powrotem — SpoolPilot sam sklonuje profil!` : `🔓 Auto-RFID scan OFF! Pull filament 3 cm out of ${d.slot_label} and reinsert — SpoolPilot will auto-clone the profile!`);
+        }
+        showMobToast(pl ? "🔓 AMS Lite Unlock aktywny!" : "🔓 AMS Lite Unlock active!", "ok");
+        return;
+      }
+      // Standalone direct MQTT fallback: disable RFID auto-read on AMS Lite
+      const ok = sendBambuMqttDirect({
+        print: {
+          sequence_id: String(Date.now() % 900000),
+          command: "ams_user_setting",
+          ams_id: ba,
+          tray_read_option: false,
+          startup_read_option: false,
+        },
+      });
+      if (ok && box) {
+        box.classList.remove("hidden");
+        box.textContent = pl
+          ? "🔓 Wyłączono auto-odczyt RFID (Direct LAN). Wysuń końcówkę z zapasowego slotu na 3 cm i wsuń z powrotem, po czym wyślij Wirtualny RFID."
+          : "🔓 Auto-RFID disabled (Direct LAN). Pull backup filament 3 cm & reinsert, then tap Virtual RFID.";
+      }
+      showMobToast(ok ? (pl ? "🔓 Wyłączono auto-odczyt RFID (Direct LAN)" : "🔓 Auto-RFID disabled (Direct LAN)") : (pl ? "⚠️ Brak połączenia LAN MQTT." : "⚠️ LAN MQTT unreachable."), ok ? "ok" : "err");
+    }
+
+    async function restoreMobAmsLiteRfid() {
+      const pl = isMobPl();
+      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
+      const r = await callPcIfReachable("POST", "/api/ams/lite-restore-rfid", {
+        ams_id: ba,
+        slot_id: bs,
+        rescan_rfid: true,
+      }, { force: true });
+      if (!r || !r.ok) {
+        sendBambuMqttDirect({
+          print: {
+            sequence_id: String(Date.now() % 900000),
+            command: "ams_user_setting",
+            ams_id: ba,
+            tray_read_option: true,
+            startup_read_option: true,
+          },
+        });
+        sendBambuMqttDirect({
+          print: {
+            sequence_id: String((Date.now() + 9) % 900000),
+            command: "ams_get_rfid",
+            ams_id: ba,
+            slot_id: bs,
+          },
+        });
+      }
+      document.getElementById("mob-amslite-unlock-box")?.classList.add("hidden");
+      showMobToast(pl ? "↩️ Przywrócono odczyt RFID i zlecono skanowanie slotu!" : "↩️ Restored RFID scan and triggered slot re-read!", "ok");
     }
 
     const _buildDynamicMobOmniboxEntries = (rawTrimmed) => {

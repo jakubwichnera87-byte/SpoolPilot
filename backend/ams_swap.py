@@ -549,3 +549,180 @@ def build_3mf_spool_finisher(
     plan["target_color_hex"] = target_color_hex
     plan["new_gcode_md5"] = new_md5_hex.decode("ascii")
     return out_buf.getvalue(), plan
+
+
+# ---------------------------------------------------------------------------
+# Virtual RFID Helpers — Map SpoolPilot inventory to exact Bambu MQTT profiles
+# ---------------------------------------------------------------------------
+
+_BAMBU_OFFICIAL_TRAY_IDX: list[tuple[str, str, str]] = [
+    # (material_prefix, subtype_keyword, tray_info_idx)
+    ("PLA", "MATTE", "GFA01"),
+    ("PLA", "SILK", "GFA05"),
+    ("PLA", "METAL", "GFA02"),
+    ("PLA", "SPARKLE", "GFA08"),
+    ("PLA", "GALAXY", "GFA15"),
+    ("PLA", "MARBLE", "GFA07"),
+    ("PLA", "GLOW", "GFA12"),
+    ("PLA", "AERO", "GFA11"),
+    ("PLA", "CF", "GFA50"),
+    ("PLA", "TOUGH", "GFA09"),
+    ("PLA", "BASIC", "GFA00"),
+    ("PLA", "", "GFA00"),
+    ("PETG", "HF", "GFG02"),
+    ("PETG", "TRANSLUCENT", "GFG01"),
+    ("PETG", "CF", "GFG50"),
+    ("PETG", "", "GFG00"),
+    ("ABS", "GF", "GFB50"),
+    ("ABS", "", "GFB00"),
+    ("ASA", "AERO", "GFB02"),
+    ("ASA", "", "GFB01"),
+    ("TPU", "AMS", "GFU02"),
+    ("TPU", "HF", "GFU01"),
+    ("TPU", "", "GFU01"),
+    ("PAHT", "", "GFN04"),
+    ("PA6", "GF", "GFN08"),
+    ("PA6", "CF", "GFN05"),
+    ("PA", "CF", "GFN03"),
+    ("PC", "", "GFC00"),
+    ("PVA", "", "GFS04"),
+    ("SUPPORT", "PETG", "GFS03"),
+    ("SUPPORT", "", "GFS02"),
+]
+
+_GENERIC_TRAY_IDX: dict[str, str] = {
+    "PLA-CF": "GFL98",
+    "PLA SILK": "GFL96",
+    "PLA": "GFL99",
+    "PETG-CF": "GFG98",
+    "PETG": "GFG99",
+    "ABS": "GFB99",
+    "ASA": "GFB98",
+    "TPU": "GFU99",
+    "TPE": "GFU99",
+    "PA-CF": "GFN98",
+    "PA6-CF": "GFN98",
+    "PA": "GFN99",
+    "PC": "GFC99",
+    "PVA": "GFS99",
+    "HIPS": "GFS98",
+    "SUPPORT": "GFS99",
+}
+
+_MATERIAL_TEMP_DEFAULTS: dict[str, tuple[int, int]] = {
+    "PLA": (190, 230),
+    "PETG": (220, 260),
+    "ABS": (240, 270),
+    "ASA": (240, 275),
+    "TPU": (210, 240),
+    "PA": (260, 290),
+    "PC": (260, 290),
+    "PVA": (190, 220),
+    "HIPS": (220, 250),
+    "SUPPORT": (190, 230),
+}
+
+
+def normalize_bambu_tray_type(material: str, subtype: str = "") -> str:
+    """Normalize SpoolPilot material strings into Bambu firmware-recognized `tray_type` tokens."""
+    mat = str(material or "PLA").upper().strip()
+    sub = str(subtype or "").upper().strip()
+    combo = f"{mat} {sub}".strip()
+    if "PLA-CF" in combo or ("PLA" in mat and "CF" in sub):
+        return "PLA-CF"
+    if "PETG-CF" in combo or ("PETG" in mat and "CF" in sub):
+        return "PETG-CF"
+    if "PA6-CF" in combo or "PA-CF" in combo or ("PA" in mat and "CF" in sub):
+        return "PA-CF"
+    if "PAHT" in combo:
+        return "PA-CF"
+    if "PETG" in mat:
+        return "PETG"
+    if "PLA" in mat:
+        return "PLA"
+    if "ASA" in mat:
+        return "ASA"
+    if "ABS" in mat:
+        return "ABS"
+    if "TPU" in mat or "TPE" in mat:
+        return "TPU"
+    if "PVA" in mat:
+        return "PVA"
+    if "HIPS" in mat:
+        return "HIPS"
+    if "PC" == mat or mat.startswith("PC-") or mat.startswith("PC "):
+        return "PC"
+    if "PA" == mat or mat.startswith("PA6") or mat.startswith("PA12") or "NYLON" in mat:
+        return "PA"
+    if "SUPPORT" in mat:
+        return "PLA"
+    return (mat.split()[0] if mat else "PLA")[:16]
+
+
+def resolve_bambu_tray_info_idx(
+    brand: str = "",
+    material: str = "PLA",
+    subtype: str = "",
+    existing_idx: str = "",
+) -> str:
+    """Resolve the best Bambu `tray_info_idx` (e.g. GFA00 / GFL99 / GFG99) for Virtual RFID MQTT writes."""
+    ex = str(existing_idx or "").strip().upper()
+    if re.fullmatch(r"GF[A-Z0-9]{3,6}", ex):
+        return ex
+    br = str(brand or "").lower().strip()
+    mat = str(material or "PLA").upper().strip()
+    sub = str(subtype or "").upper().strip()
+    combo = f"{mat} {sub}".strip()
+
+    if "bambu" in br:
+        for m_pref, s_kw, idx in _BAMBU_OFFICIAL_TRAY_IDX:
+            if mat.startswith(m_pref) and (not s_kw or s_kw in combo):
+                return idx
+
+    if "PLA" in mat and "CF" in combo:
+        return _GENERIC_TRAY_IDX["PLA-CF"]
+    if "PLA" in mat and "SILK" in combo:
+        return _GENERIC_TRAY_IDX["PLA SILK"]
+    if "PETG" in mat and "CF" in combo:
+        return _GENERIC_TRAY_IDX["PETG-CF"]
+    if "PA" in mat and "CF" in combo:
+        return _GENERIC_TRAY_IDX["PA-CF"]
+
+    norm = normalize_bambu_tray_type(mat, sub)
+    if norm in _GENERIC_TRAY_IDX:
+        return _GENERIC_TRAY_IDX[norm]
+    for k, v in _GENERIC_TRAY_IDX.items():
+        if norm.startswith(k):
+            return v
+    return "GFL99"
+
+
+def default_nozzle_temps_for_material(
+    material: str,
+    t_min: int | None = None,
+    t_max: int | None = None,
+    t_opt: int | None = None,
+) -> tuple[int, int]:
+    """Return validated `(nozzle_temp_min, nozzle_temp_max)` for Bambu `ams_filament_setting`."""
+    norm = normalize_bambu_tray_type(material)
+    base_min, base_max = (190, 230)
+    for k, pair in _MATERIAL_TEMP_DEFAULTS.items():
+        if norm.startswith(k):
+            base_min, base_max = pair
+            break
+
+    lo = int(t_min) if t_min and int(t_min) >= 160 else None
+    hi = int(t_max) if t_max and int(t_max) >= 170 else None
+    opt = int(t_opt) if t_opt and int(t_opt) >= 165 else None
+
+    if lo is None and hi is None and opt is not None:
+        lo = max(160, opt - 15)
+        hi = min(340, opt + 15)
+    elif lo is None:
+        lo = base_min
+    if hi is None:
+        hi = max(lo + 10, base_max)
+    lo = max(160, min(320, lo))
+    hi = max(lo, min(340, hi))
+    return lo, hi
+

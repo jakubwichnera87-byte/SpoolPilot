@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.81 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.82 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.81</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.82</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -1190,6 +1190,63 @@
               <div id="pswap-result-box" class="ams-swap-result hidden" style="margin-top:10px"></div>
             </div>
           </div>
+
+          <!-- 4. Virtual RFID (1-Click MQTT Color + Type + Temps + K-Factor) & AMS Lite Unlock Hub -->
+          <div class="card" id="card-virtual-rfid-hub">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <h2 id="vrfid-hub-title">📡 Virtual RFID (Color + Temps + K-Factor) &amp; 🔓 AMS Lite Unlock</h2>
+                <div class="muted-line" id="vrfid-hub-sub">1-click push of spool color, material profile (tray_info_idx), min/max nozzle temps, and Pressure Advance K-factor straight into any AMS slot via LAN MQTT — plus live AMS Lite RFID unlock watcher for 0 g Auto-Refill.</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="refreshPcAmsLiteStatus()" id="btn-vrfid-refresh">🔄 Refresh Slots</button>
+            </div>
+
+            <div id="ams-lite-slots-status" class="btn-row wrap" style="margin-bottom:12px"></div>
+
+            <div class="two-col-grid">
+              <div class="form-stack" style="background:var(--bg-elev);border:1px solid var(--border);border-radius:11px;padding:12px">
+                <strong id="vrfid-writer-hdr">📡 1-Click Virtual RFID Writer (Inventory / QR / NFC → AMS)</strong>
+                <div class="form-row two-col">
+                  <label>
+                    <span id="vrfid-lbl-spool">Spool from Inventory</span>
+                    <select id="sel-vrfid-spool" class="input"></select>
+                  </label>
+                  <label>
+                    <span id="vrfid-lbl-slot">Target AMS / External Slot</span>
+                    <select id="sel-vrfid-slot" class="input">
+                      <option value="0:0">Slot A1</option>
+                      <option value="0:1">Slot A2</option>
+                      <option value="0:2">Slot A3</option>
+                      <option value="0:3">Slot A4</option>
+                      <option value="254:0">External Spool</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="form-row two-col">
+                  <label>
+                    <span id="vrfid-lbl-k">K-Factor (optional override, blank = spool PA K)</span>
+                    <input type="number" id="inp-vrfid-k" class="input" min="0" max="0.25" step="0.001" placeholder="0.020" />
+                  </label>
+                  <label class="checkbox-row box-check" style="align-self:end">
+                    <input type="checkbox" id="chk-vrfid-unlock" checked />
+                    <span id="vrfid-lbl-unlock">Auto-arm AMS Lite Unlock if slot has Bambu RFID</span>
+                  </label>
+                </div>
+                <button type="button" id="btn-vrfid-push" class="btn btn-primary btn-sm" onclick="submitPcVirtualRfid()">📡 Write Virtual RFID to AMS Slot</button>
+                <div id="vrfid-result-box" class="ams-swap-result hidden"></div>
+              </div>
+
+              <div class="form-stack" style="background:var(--bg-elev);border:1px solid var(--border);border-radius:11px;padding:12px">
+                <strong id="amslite-hdr">🔓 AMS Lite 0 g Auto-Refill Unlock (Even with 2 Bambu RFID Spools!)</strong>
+                <div class="muted-line" id="amslite-desc">Disables AMS Lite auto-RFID scan (tray_read_option=false). If backup slot A2 is RFID-locked, pull filament 3 cm out of A2 feeder and push back in — SpoolPilot detects unlock in real time and clones A1→A2 so native Auto-Refill burns A1 all the way to 0 g!</div>
+                <div class="btn-row wrap">
+                  <button type="button" id="btn-amslite-unlock" class="btn btn-primary btn-sm" onclick="activatePcAmsLiteUnlock()">🔓 Arm AMS Lite Unlock (0 g Auto-Refill)</button>
+                  <button type="button" id="btn-amslite-restore" class="btn btn-secondary btn-sm" onclick="restorePcAmsLiteRfid()">↩️ Restore &amp; Re-read RFID</button>
+                </div>
+                <div id="ams-lite-unlock-status" class="ams-swap-result hidden"></div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1983,7 +2040,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.81 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.82 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

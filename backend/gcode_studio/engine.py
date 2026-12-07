@@ -3738,93 +3738,131 @@ def _apply_unified_post_cooling(
 
     if cool_sec > 0:
         lines.append("M140 S0 ; ensure bed heater is off")
-        if not is_raw_gcode:
-            # Double collision guard:
-            # 1) max_layer_z <= safe_ceiling (max_z - 5mm) -> prevents 0-4mm scraping on Z180/Z256 ceiling-touching prints!
-            # 2) print_sequence != "by object" -> prevents sweeping over a taller earlier object!
-            lines.append(f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}")
-        if move_in:
-            lines.append(move_in.rstrip())
-        lines.append("M106 P1 S255 ; part fan 100pct directly above model(s)")
-        if not is_raw_gcode and cool_sec >= 50:
-            # Continuous inset-ring + cardinal + center sweep (15% inset from bounding edges):
-            # Unlike 4 outer bounding-box corners (which blow on empty air outside a round spool & freeze for 60s),
-            # this glides smoothly at F900 (15 mm/s) across all 8 perimeter sectors + center with short 6-10s pauses!
-            x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
-            x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
-            x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-            y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15 - 14.0))}}"
-            y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85 - 14.0))}}"
-            y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
-            ring_loop = [
-                (x_mid, y_in_min),
-                (x_in_max, y_in_min),
-                (x_in_max, y_mid),
-                (x_in_max, y_in_max),
-                (x_mid, y_in_max),
-                (x_in_min, y_in_max),
-                (x_in_min, y_mid),
-                (x_in_min, y_in_min),
-                (x_mid, y_mid),
-            ]
-            n_passes = max(1, min(4, round(cool_sec / 75.0)))
-            all_steps = ring_loop * n_passes
-            # Account for gentle F900 (15mm/s) travel time (~3s/segment) so total cycle closely matches cool_sec
-            eff_dwell_budget = max(len(all_steps) * 2, cool_sec - len(all_steps) * 2)
-            base_dwell = max(2, eff_dwell_budget // len(all_steps))
-            rem_dwell = eff_dwell_budget
-            for idx_w, (wx, wy) in enumerate(all_steps):
-                dwell = rem_dwell if idx_w == len(all_steps) - 1 else min(base_dwell, rem_dwell)
-                if dwell <= 0:
-                    break
-                lines.append(f"G1 X{wx} Y{wy} F900 ; smooth continuous cooling sweep {idx_w + 1}/{len(all_steps)} (inset ring)")
-                lines.append(f"G4 S{dwell} ; active fan cooldown ({dwell}s, total {cool_sec}s, zero HMS errors)")
-                rem_dwell -= dwell
-        elif is_raw_gcode and move_in and cool_sec >= 50:
-            # Smooth continuous ring sweep for raw .gcode files as well (centered over bed, clamped inside [bed_min..bed_max])
-            cx = float(env["center_x"])
-            cy = float(env["center_y"])
-            rad = round(min(48.0, (bed_max - bed_min) * 0.32), 1)
-            raw_ring = [
-                (cx, max(bed_min, cy - rad)),
-                (min(bed_max, cx + rad), cy),
-                (cx, min(bed_max, cy + rad)),
-                (max(bed_min, cx - rad), cy),
-                (cx, cy),
-            ]
-            n_passes = max(1, min(4, round(cool_sec / 65.0)))
-            all_raw = raw_ring * n_passes
-            eff_dwell = max(len(all_raw) * 2, cool_sec - len(all_raw) * 3)
-            base_dw = max(2, eff_dwell // len(all_raw))
-            rem_dw = eff_dwell
-            for idx_w, (wx, wy) in enumerate(all_raw):
-                dw = rem_dw if idx_w == len(all_raw) - 1 else min(base_dw, rem_dw)
-                if dw <= 0:
-                    break
-                lines.append(f"G1 X{wx:.1f} Y{wy:.1f} F900 ; smooth continuous cooling sweep {idx_w + 1}/{len(all_raw)}")
-                lines.append(f"G4 S{dw} ; active fan cooldown ({dw}s, total {cool_sec}s, zero HMS errors)")
-                rem_dw -= dw
+        is_corexy = bool(env.get("is_corexy"))
+        if is_raw_gcode and not move_in:
+            # Tall raw G-code (or unknown Z) — toolhead cannot safely hover over the model!
+            # NEVER blow P1 part fan uselessly over the purge wiper:
+            # - CoreXY (P1/X1/H2): run ONLY Aux (P2) + Chamber (P3) fans; keep P1 OFF.
+            # - A1 / A1 Mini (bedslinger): silent passive cooldown (P1 OFF, park cleanly).
+            lines.append("M106 P1 S0 ; part fan OFF — model too tall for overhead cooling (no useless blowing over wiper)")
+            if is_corexy:
+                lines.append("; (Preset) MQTT_COOL_COREXY_AUX_ONLY")
+                lines.append("M106 P2 S255 ; CoreXY aux bed fan 100pct (P1 stays OFF)")
+                lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
+                lines.append(f"G4 S{cool_sec} ; safe CoreXY aux+chamber cooldown ({cool_sec}s)")
+                lines.append("M106 P2 S0")
+                lines.append("M106 P3 S0")
+            else:
+                lines.append("; (Preset) MQTT_COOL_PASSIVE_TALL")
+            notes.append(
+                "Wysoki model: chłodzenie CoreXY wyłącznie Aux P2 + Komora P3 (P1 wyłączony nad wiperem)"
+                if is_corexy
+                else "Wysoki model (brak miejsca nad wydrukiem): ciche chłodzenie pasywne bez P1 nad wiperem"
+            )
         else:
-            lines.append(f"G4 S{cool_sec} ; unified active cooldown ({cool_sec}s, zero HMS errors)")
-        lines.append("M106 P1 S0 ; part fan off")
-        if move_out:
-            lines.append(move_out.rstrip())
-        if not is_raw_gcode:
-            lines.append("{else}")
-            lines.append("G90")
-            lines.append(f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full safe ceiling BEFORE any XY move (tall/by-object safe!)")
-            lines.append(f"G1 X{park_x:g} F6000 ; stay clear off bed side")
-            lines.append(f"M106 P1 S255 ; cool safely from parked X{park_x:g} without flying over models")
-            lines.append(f"G4 S{cool_sec} ; safe cooldown ({cool_sec}s)")
-            lines.append("M106 P1 S0")
-            lines.append(f"G1 X{park_x:g} Y{park_y:g} F6000")
-            lines.append("{endif}")
-        if wait_bed_temp is not None:
-            notes.append(f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +10 mm z omiataniem, pełna ochrona kolizji)")
-        elif turbo_fan_sec > 0 or explicit_cool_sec:
-            notes.append(f"Aktywny nadmuch 100% przez {cool_sec} s (+10 mm z omiataniem, pełna ochrona kolizji)")
-        else:
-            notes.append(f"Spokojne dochłodzenie po Anti-Warp ({cool_sec} s)")
+            if not is_raw_gcode:
+                # Double collision guard:
+                # 1) max_layer_z <= safe_ceiling (max_z - 5mm) -> prevents 0-4mm scraping on Z180/Z256 ceiling-touching prints!
+                # 2) print_sequence != "by object" -> prevents sweeping over a taller earlier object!
+                lines.append(f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}")
+            if move_in:
+                lines.append(move_in.rstrip())
+            lines.append("M106 P1 S255 ; part fan 100pct directly above model(s)")
+            if is_corexy:
+                lines.append("M106 P2 S255 ; CoreXY aux fan 100pct")
+                lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
+            if not is_raw_gcode and cool_sec >= 50:
+                x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+                x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
+                x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+                y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15 - 14.0))}}"
+                y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85 - 14.0))}}"
+                y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1] - 14.0))}}"
+                ring_loop = [
+                    (x_mid, y_in_min),
+                    (x_in_max, y_in_min),
+                    (x_in_max, y_mid),
+                    (x_in_max, y_in_max),
+                    (x_mid, y_in_max),
+                    (x_in_min, y_in_max),
+                    (x_in_min, y_mid),
+                    (x_in_min, y_in_min),
+                    (x_mid, y_mid),
+                ]
+                n_passes = max(1, min(4, round(cool_sec / 75.0)))
+                all_steps = ring_loop * n_passes
+                eff_dwell_budget = max(len(all_steps) * 2, cool_sec - len(all_steps) * 2)
+                base_dwell = max(2, eff_dwell_budget // len(all_steps))
+                rem_dwell = eff_dwell_budget
+                for idx_w, (wx, wy) in enumerate(all_steps):
+                    dwell = rem_dwell if idx_w == len(all_steps) - 1 else min(base_dwell, rem_dwell)
+                    if dwell <= 0:
+                        break
+                    lines.append(f"G1 X{wx} Y{wy} F900 ; smooth continuous cooling sweep {idx_w + 1}/{len(all_steps)} (inset ring)")
+                    lines.append(f"G4 S{dwell} ; active fan cooldown ({dwell}s, total {cool_sec}s, zero HMS errors)")
+                    rem_dwell -= dwell
+            elif is_raw_gcode and move_in and cool_sec >= 50:
+                cx = float(env["center_x"])
+                cy = float(env["center_y"])
+                rad = round(min(48.0, (bed_max - bed_min) * 0.32), 1)
+                raw_ring = [
+                    (cx, max(bed_min, cy - rad)),
+                    (min(bed_max, cx + rad), cy),
+                    (cx, min(bed_max, cy + rad)),
+                    (max(bed_min, cx - rad), cy),
+                    (cx, cy),
+                ]
+                n_passes = max(1, min(4, round(cool_sec / 65.0)))
+                all_raw = raw_ring * n_passes
+                eff_dwell = max(len(all_raw) * 2, cool_sec - len(all_raw) * 3)
+                base_dw = max(2, eff_dwell // len(all_raw))
+                rem_dw = eff_dwell
+                for idx_w, (wx, wy) in enumerate(all_raw):
+                    dw = rem_dw if idx_w == len(all_raw) - 1 else min(base_dw, rem_dw)
+                    if dw <= 0:
+                        break
+                    lines.append(f"G1 X{wx:.1f} Y{wy:.1f} F900 ; smooth continuous cooling sweep {idx_w + 1}/{len(all_raw)}")
+                    lines.append(f"G4 S{dw} ; active fan cooldown ({dw}s, total {cool_sec}s, zero HMS errors)")
+                    rem_dw -= dw
+            else:
+                lines.append(f"G4 S{cool_sec} ; unified active cooldown ({cool_sec}s, zero HMS errors)")
+            lines.append("M106 P1 S0 ; part fan off")
+            if is_corexy:
+                lines.append("M106 P2 S0 ; aux fan off")
+                lines.append("M106 P3 S0 ; chamber fan off")
+            if move_out:
+                lines.append(move_out.rstrip())
+            if not is_raw_gcode:
+                lines.append("{else}")
+                lines.append("G90")
+                lines.append(f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full safe ceiling BEFORE any XY move (tall/by-object safe!)")
+                lines.append(f"G1 X{park_x:g} F6000 ; stay clear off bed side")
+                lines.append(f"G1 X{park_x:g} Y{park_y:g} F6000 ; park head & present print")
+                lines.append("M106 P1 S0 ; keep P1 part fan OFF over purge wiper (tall/by-object model)")
+                if is_corexy:
+                    lines.append("; (Preset) MQTT_COOL_COREXY_AUX_ONLY")
+                    lines.append("M106 P2 S255 ; CoreXY aux fan 100pct (P1 stays OFF over chute)")
+                    lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
+                    lines.append(f"G4 S{cool_sec} ; CoreXY aux+chamber cooldown ({cool_sec}s)")
+                    lines.append("M106 P2 S0")
+                    lines.append("M106 P3 S0")
+                else:
+                    lines.append("; (Preset) MQTT_COOL_PASSIVE_TALL ; silent passive cooldown on A1/A1 mini — zero P1 noise over wiper")
+                lines.append("{endif}")
+            if wait_bed_temp is not None:
+                notes.append(
+                    f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +10 mm z omiataniem; dla wysokich modeli: "
+                    + ("samo P2+P3" if is_corexy else "ciche pasywne bez P1 nad wiperem")
+                    + ")"
+                )
+            elif turbo_fan_sec > 0 or explicit_cool_sec:
+                notes.append(
+                    f"Aktywny nadmuch 100% przez {cool_sec} s (+10 mm z omiataniem; dla wysokich modeli: "
+                    + ("samo P2+P3" if is_corexy else "ciche pasywne bez P1 nad wiperem")
+                    + ")"
+                )
+            else:
+                notes.append(f"Spokojne dochłodzenie po Anti-Warp ({cool_sec} s)")
 
     block = "\n".join(lines) + "\n"
     return _inject_before_finish_sound_or_m18(end_gcode, block), notes
@@ -3923,12 +3961,24 @@ def _apply_cool_park_center(
             t_clamped = None
     target_tok = f" TARGET={t_clamped}" if t_clamped is not None else ""
     target_lbl = f"{t_clamped}°C" if t_clamped is not None else "zadanej °C"
+    is_corexy = bool(env.get("is_corexy"))
     fan_cmds = (
         "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
         "M106 P2 S255 ; 100% aux fan ON (CoreXY)\n"
         "M106 P3 S255 ; 100% chamber fan ON (CoreXY)\n"
-        if env["is_corexy"]
+        if is_corexy
         else "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
+    )
+    tall_fan_cmds = (
+        f"; (Preset) MQTT_COOL_COREXY_AUX_ONLY{target_tok}\n"
+        "M106 P1 S0 ; part fan OFF over purge chute (tall/by-object model)\n"
+        "M106 P2 S255 ; 100% aux fan ON (CoreXY tall-model safe cooling)\n"
+        "M106 P3 S255 ; 100% chamber fan ON (CoreXY tall-model safe cooling)\n"
+        if is_corexy
+        else (
+            f"; (Preset) MQTT_COOL_PASSIVE_TALL{target_tok}\n"
+            "M106 P1 S0 ; part fan OFF — silent passive cooldown (model too tall for overhead cooling over bed)\n"
+        )
     )
     if is_raw_gcode:
         if raw_max_z is not None and raw_max_z <= safe_ceiling:
@@ -3969,9 +4019,13 @@ def _apply_cool_park_center(
             "M400\n"
             "M104 S0 ; hotend off\n"
             "M140 S0 ; bed heater OFF (live MQTT cooldown)\n"
-            f"{fan_cmds}"
+            f"{tall_fan_cmds}"
         )
-        note = f"Włączono nawiew 100% pod chłodzenie LAN MQTT do {target_lbl} (pominięto omiatanie — 'by object' lub model zbyt wysoki)"
+        note = (
+            f"Wysoki model / 'by object': chłodzenie CoreXY wyłącznie Aux P2 + Komora P3 do {target_lbl} (P1 wyłączony)"
+            if is_corexy
+            else f"Wysoki model / 'by object': ciche chłodzenie pasywne do {target_lbl} (P1 wyłączony nad wiperem)"
+        )
         return _inject_before_finish_sound_or_m18(end_gcode, block), [note]
 
     cond = f'max_layer_z <= {safe_ceiling:.1f} && print_sequence != "by object"'
@@ -3995,8 +4049,10 @@ def _apply_cool_park_center(
         f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over model\n"
         f"G1 X{x_mid} Y{y_mid} F6000 ; center part-cooling fan duct (behind nozzle) over print\n"
         f"G1 Z{{min(max_layer_z + 10.0, {max_z:.1f})}} F1200 ; settle safely +10mm (1cm) above tallest layer\n"
-        "{endif}\n"
         f"{fan_cmds}"
+        "{else}\n"
+        f"{tall_fan_cmds}"
+        "{endif}\n"
     )
     out = _inject_before_finish_sound_or_m18(end_gcode, block)
     # Guard trailing M18 so steppers stay energized ONLY when live MQTT sweep is safe (tall / by-object still run M18!)
@@ -4012,8 +4068,9 @@ def _apply_cool_park_center(
         out,
         flags=re.M,
     )
+    tall_desc = "samo Aux P2+Komora P3 (P1 wył.)" if is_corexy else "ciche pasywne (P1 wył. nad wiperem)"
     return out, [
-        f"Omiatanie +10 mm nad modelem do {target_lbl} (LAN MQTT, blokada 'by object' i Z≤{safe_ceiling:g} mm) + auto-parkowanie po ostygnięciu"
+        f"Omiatanie +10 mm nad modelem do {target_lbl} (LAN MQTT, Z≤{safe_ceiling:g} mm; dla wysokich: {tall_desc}) + auto-parkowanie"
     ]
 
 
