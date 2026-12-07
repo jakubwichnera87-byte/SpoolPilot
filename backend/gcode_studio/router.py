@@ -562,10 +562,20 @@ async def install_filament_profiles(payload: InstallFilamentRequest) -> dict[str
 class InstallProcessRequest(BaseModel):
     preset_ids: list[str] | None = None
     nozzle: str | None = None  # "0.2" | "0.4" | "0.6" | "0.8" | None (all)
+    mode: str | None = None  # optional: "all" | "safe"
 
 
 @router.post("/install-process")
 async def install_process_profiles(payload: InstallProcessRequest) -> dict[str, Any]:
+    if payload.nozzle is not None and payload.nozzle not in ("0.2", "0.4", "0.6", "0.8"):
+        raise HTTPException(status_code=400, detail=f"Invalid nozzle size: {payload.nozzle!r}")
+    if payload.mode is not None and payload.mode not in ("all", "safe"):
+        raise HTTPException(status_code=400, detail=f"Invalid install mode: {payload.mode!r}")
+    if payload.preset_ids is not None:
+        unknown = [pid for pid in payload.preset_ids if pid not in eng.PROCESS_PRESET_SPECS]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown process preset_id(s): {', '.join(unknown[:5])}")
+
     def _run() -> tuple[list[str], bool]:
         installed = eng.install_custom_process_profiles_to_bambu(payload.preset_ids, payload.nozzle)
         return installed, eng.is_bambu_studio_running()

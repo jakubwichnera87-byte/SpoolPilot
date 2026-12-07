@@ -6157,5 +6157,389 @@ input[type="file"]::file-selector-button:hover {
   }
 }
 
+/* ============================================================================
+   v8.3.86 PC GUI Clarity, Simplicity & Readability Overhaul (100% Features Kept)
+   ============================================================================ */
+:root {
+  --bg: #090e15;
+  --bg-card: #111822;
+  --bg-elev: #17202e;
+  --border: rgba(148, 163, 184, 0.14);
+  --border-hover: rgba(148, 163, 184, 0.28);
+  --text: #f1f5f9;
+  --text-muted: #9cb0c7;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.48;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 1. Sidebar: eliminate horizontal scrollbar, harmonize sub-items */
+.sidebar-rail {
+  width: 224px;
+  background: #0d131c;
+  border-right: 1px solid var(--border);
+  overflow-x: hidden;
+  padding: 14px 10px 12px;
+  gap: 10px;
+}
+
+.sidebar-rail .nav-tabs {
+  flex-wrap: nowrap !important;
+  overflow-x: hidden !important;
+  overflow-y: auto;
+  padding-right: 2px;
+  gap: 1px;
+}
+
+.sidebar-rail .nav-tab,
+.sidebar-rail .nav-group-label,
+.sidebar-rail .nav-sub-group {
+  flex-shrink: 0;
+}
+
+.sidebar-rail .nav-group-label {
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  color: #6b7f99;
+  margin: 10px 8px 4px;
+}
+
+.sidebar-rail .nav-group-label:first-child {
+  margin-top: 2px;
+}
+
+.sidebar-rail .nav-tab {
+  padding: 7px 10px;
+  font-size: 0.83rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-rail .nav-tab > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-rail .nav-tab.active {
+  background: rgba(0, 174, 66, 0.14);
+  color: #86efac;
+  border-color: rgba(0, 174, 66, 0.28);
+  box-shadow: none;
+}
+
+.nav-sub-group {
+  margin: 2px 0 6px 8px;
+  padding-left: 7px;
+  width: auto;
+  max-width: calc(100% - 8px);
+  box-sizing: border-box;
+  overflow: hidden;
+  border-left: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.nav-sub-btn {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-sub-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-sub-btn.active {
+  background: rgba(0, 174, 66, 0.1);
+  border-color: transparent;
+  color: #86efac;
+  font-weight: 600;
+}
+
+/* 2. Cleaner cards, typography & calmer sub-tabs */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 16px 18px;
+  box-shadow: none;
+}
+
+.card h2 {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.muted-line {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.42;
+}
+
+.subtab-pills {
+  background: #0e151f;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.subtab-pill {
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+
+.subtab-pill:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.subtab-pill.active {
+  background: rgba(0, 174, 66, 0.18);
+  color: #bbf7d0;
+  border-color: rgba(0, 174, 66, 0.36);
+}
+
+/* 3. Dashboard: sleek KPI strip + uncluttered live printer card */
+#tab-dashboard .kpi-grid {
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+#tab-dashboard .kpi-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 11px 14px;
+}
+
+#tab-dashboard .kpi-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+#tab-dashboard .kpi-value {
+  font-size: 1.35rem;
+  margin: 3px 0 2px;
+  letter-spacing: -0.02em;
+}
+
+#tab-dashboard .kpi-meta {
+  font-size: 0.72rem;
+  color: #7c92ad;
+}
+
+.live-status-strip {
+  padding: 14px 16px;
+  gap: 10px;
+  margin-bottom: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.live-status-strip.is-online {
+  border-color: rgba(34, 197, 94, 0.32);
+}
+
+.live-status-strip.is-offline {
+  border-color: rgba(239, 68, 68, 0.28);
+  background: linear-gradient(180deg, rgba(28, 19, 24, 0.72) 0%, var(--bg-card) 100%);
+}
+
+/* Eliminate redundant double "Offline" badge & bright green "OFF" text */
+.live-status-strip.is-offline #live-state-badge {
+  display: none;
+}
+
+.live-status-strip.is-offline .job-pct {
+  color: #94a3b8;
+  font-size: 1.08rem;
+  letter-spacing: 0.04em;
+}
+
+.live-strip-progress {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(148, 163, 184, 0.08);
+  border-radius: 10px;
+  padding: 10px 13px;
+}
+
+.live-strip-watchers {
+  gap: 8px;
+}
+
+.live-strip-watchers .cooldown-bar.compact {
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid rgba(148, 163, 184, 0.09);
+  border-radius: 9px;
+  padding: 7px 10px;
+  gap: 8px;
+}
+
+.live-strip-watchers .cooldown-bar.compact > div:last-child {
+  flex-wrap: nowrap !important;
+  flex-shrink: 0;
+}
+
+.live-strip-watchers .btn-sm {
+  white-space: nowrap;
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.live-strip-temps .temp-chip {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+  padding: 5px 10px;
+}
+
+/* AI Spaghetti Guard card: remove repetitive box clutter */
+.ai-guard-dash-card .ai-mini-bar {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(148, 163, 184, 0.08);
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+
+/* 4. Spools: compact, high-readability cards (3-col wide, 2-col laptop, zero nested box clutter) */
+#spools-grid.spools-grid {
+  grid-template-columns: repeat(auto-fill, minmax(315px, 1fr));
+  gap: 12px;
+}
+
+.spool-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px 15px;
+  gap: 9px;
+}
+
+.spool-card-head {
+  gap: 11px;
+}
+
+.spool-swatch-lg {
+  width: 38px;
+  height: 38px;
+}
+
+.spool-title-wrap h3 {
+  font-size: 0.93rem;
+  line-height: 1.25;
+}
+
+.spool-stats-box {
+  gap: 6px;
+}
+
+.spool-rem-big {
+  font-size: 1.18rem;
+}
+
+.spool-sub-grid {
+  gap: 4px 12px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.spool-card .spool-forecast-bar,
+.spool-card .forecast-bar,
+.spool-card .burn-rate-row {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(148, 163, 184, 0.08);
+  border-radius: 8px;
+  padding: 5px 9px;
+  margin-top: 2px;
+}
+
+.spool-dry-box {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(148, 163, 184, 0.08);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-top: 0;
+}
+
+.spool-card-footer {
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+/* 5. Settings & Forms: calm spacing, crisp readability */
+.settings-sticky-bar {
+  background: #0b1018;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0 10px;
+  margin-bottom: 14px;
+}
+
+#tab-settings .settings-grid {
+  gap: 14px;
+}
+
+#tab-settings label {
+  font-size: 0.79rem;
+  color: var(--text-muted);
+}
+
+.input, select.input, textarea.input {
+  background: #0b1018;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text);
+  border-radius: 8px;
+}
+
+.input:focus, select.input:focus, textarea.input:focus {
+  border-color: rgba(56, 189, 248, 0.6);
+  outline: none;
+}
+
+/* 6. Models Search: cleaner search bar & filter drawers */
+#mega-search-card .search-hero-bar {
+  gap: 8px;
+}
+
+#mega-search-card .search-opts-fold,
+#mega-search-card .pro-filters-details {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+  border-radius: 9px;
+  padding: 7px 11px;
+  margin-top: 8px;
+}
+
+/* 7. G-code Studio: crisp preset list readability */
+.gs-card, .gs-preset-card {
+  border-color: var(--border);
+}
+
+
 
 

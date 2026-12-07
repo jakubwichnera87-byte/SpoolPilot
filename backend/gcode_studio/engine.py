@@ -5371,7 +5371,6 @@ def _load_system_a1m_templates() -> Tuple[str, str, str, str]:
     exe = _get_bambu_exe()
     if exe is not None:
         cand_dirs.append(exe.parent / "resources" / "profiles" / "BBL" / "machine")
-    cand_dirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\machine"))
 
     sys_m: Optional[Path] = None
     probe = "Bambu Lab A1 mini 0.4 nozzle template machine_start_gcode.json"
@@ -7381,7 +7380,6 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
     exe = _get_bambu_exe()
     if exe is not None:
         sys_fdirs.append(exe.parent / "resources" / "profiles" / "BBL" / "filament")
-    sys_fdirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\filament"))
 
     preset_ver = _detect_bambu_preset_version()
     now = int(time.time())
@@ -7482,7 +7480,6 @@ def install_custom_process_profiles_to_bambu(
     exe = _get_bambu_exe()
     if exe is not None:
         sys_pdirs.append(exe.parent / "resources" / "profiles" / "BBL" / "process")
-    sys_pdirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\process"))
 
     targets = _get_all_bambu_user_dirs()
     if not targets:

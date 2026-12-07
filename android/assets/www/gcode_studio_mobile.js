@@ -14,6 +14,7 @@
     search: "",
     selected: new Set(),
     presetParams: {},
+    presetLimit: 15,
     expandedId: null,
     nozzle: "0.4",
     height: "Wszystkie",
@@ -866,6 +867,10 @@
     if (bar) bar.innerHTML = buildMobSelBarHtml();
     const btn = document.getElementById("mob-gs-apply-btn");
     if (btn) btn.disabled = ms.selected.size === 0;
+    const sumCnt = document.getElementById("mob-gs-apply-cnt");
+    if (sumCnt) sumCnt.textContent = String(ms.selected.size);
+    const fold = document.getElementById("mob-gs-apply-fold");
+    if (fold && ms.selected.size > 0) fold.open = true;
   }
 
   function buildMobPresetCardsHtml() {
@@ -877,7 +882,10 @@
       return true;
     });
     if (!list.length) return `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
-    return list
+    const limit = q ? list.length : Math.max(15, Number(ms.presetLimit || 15));
+    const shown = list.slice(0, limit);
+    const remaining = list.length - shown.length;
+    const cardsHtml = shown
       .map((p) => {
         const sel = ms.selected.has(p.id);
         const exp = ms.expandedId === p.id;
@@ -886,26 +894,32 @@
         const pWatch = pickText(p, "watch_out");
         const pDetails = pickText(p, "details");
         const pBadge = pickText(p, "badge");
-        return `<div class="card" style="margin-bottom:8px;${sel ? "border-color:#00ae42;background:rgba(0,174,66,0.09)" : ""}" onclick="mobGsToggleSel('${esc(p.id)}')">
+        return `<div class="card" style="margin-bottom:7px;padding:10px 11px;${sel ? "border-color:#00ae42;background:rgba(0,174,66,0.09)" : ""}" onclick="mobGsToggleSel('${esc(p.id)}')">
           <div class="row" style="align-items:flex-start;gap:8px">
             <div style="min-width:0;flex:1">
               <strong style="font-size:0.84rem">${sel ? "✅ " : ""}${esc(p.icon)} ${esc(pName)}</strong>
-              <div class="muted" style="font-size:0.75rem;margin-top:2px">${esc(pShort)}</div>
+              <div class="muted" style="font-size:0.74rem;margin-top:2px">${esc(pShort)}</div>
             </div>
-            <span class="badge ${badgeCls(p.badge)}">${esc(pBadge)}</span>
+            <span class="badge ${badgeCls(p.badge)}" style="flex-shrink:0">${esc(pBadge)}</span>
           </div>
-          ${pWatch ? `<div style="margin-top:6px;font-size:0.72rem;color:#fcd34d;background:rgba(245,158,11,0.09);padding:5px 7px;border-radius:7px">⚠️ ${esc(pWatch)}</div>` : ""}
           <div class="row" style="margin-top:7px;gap:6px" onclick="event.stopPropagation()">
-            <button type="button" class="btn btn-sm" onclick="mobGsToggleExp('${esc(p.id)}')">${exp ? "▾ " + esc(tr("Mniej", "Less")) : "▸ " + esc(tr("Opis", "Details"))}</button>
+            <button type="button" class="btn btn-sm" style="min-height:30px;padding:4px 9px" onclick="mobGsToggleExp('${esc(p.id)}')">${exp ? "▾ " + esc(tr("Mniej", "Less")) : "▸ " + esc(tr("Opis", "Details"))}${pWatch && !exp ? " ⚠️" : ""}</button>
             <div style="display:flex;gap:5px">
-              ${p.melody_key ? `<button type="button" class="btn btn-sm btn-c" onclick="mobGsPlayMelody('${esc(p.melody_key)}')">▶</button>` : ""}
-              ${p.is_filament_tuned && ms.online ? `<button type="button" class="btn btn-sm btn-p" onclick="mobGsInstallFil('${esc(p.id)}')">📥 PC</button>` : ""}
+              ${p.melody_key ? `<button type="button" class="btn btn-sm btn-c" style="min-height:30px;padding:4px 9px" onclick="mobGsPlayMelody('${esc(p.melody_key)}')">▶</button>` : ""}
+              ${p.is_filament_tuned && ms.online ? `<button type="button" class="btn btn-sm btn-p" style="min-height:30px;padding:4px 9px" onclick="mobGsInstallFil('${esc(p.id)}')">📥 PC</button>` : ""}
             </div>
           </div>
-          ${exp ? `<div style="margin-top:6px;padding:7px;border-radius:7px;background:rgba(0,0,0,0.3);font-size:0.74rem;white-space:pre-wrap">${esc(pDetails)}${p.is_filament_tuned ? renderMobFilCompareById(p.id) : ""}</div>` : ""}
+          ${exp ? `<div style="margin-top:7px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.3);font-size:0.74rem;white-space:pre-wrap">${pWatch ? `<div style="margin-bottom:6px;color:#fcd34d;background:rgba(245,158,11,0.1);padding:5px 7px;border-radius:6px;white-space:normal">⚠️ ${esc(pWatch)}</div>` : ""}${esc(pDetails)}${p.is_filament_tuned ? renderMobFilCompareById(p.id) : ""}</div>` : ""}
         </div>`;
       })
       .join("");
+    const pagerHtml = remaining > 0
+      ? `<div class="row" style="gap:6px;margin-top:4px;margin-bottom:8px">
+          <button type="button" class="btn btn-sm btn-p" style="flex:1" onclick="mobGsShowMorePresets(20)">${esc(tr(`Pokaż więcej (+${Math.min(20, remaining)} z ${remaining})`, `Show more (+${Math.min(20, remaining)} of ${remaining})`))}</button>
+          <button type="button" class="btn btn-sm" onclick="mobGsShowMorePresets(999)">${esc(tr(`Wszystkie (${list.length})`, `Show all (${list.length})`))}</button>
+        </div>`
+      : "";
+    return cardsHtml + pagerHtml;
   }
 
   function renderMobOfficialCompare(cmp) {
@@ -1016,10 +1030,13 @@
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
       .join("");
 
-    const applyCard = `<div class="card" style="border-color:${ms.online ? "rgba(0,174,66,0.4)" : "rgba(245,158,11,0.38)"}">
+    const applyCard = `<details class="mob-fold-card" id="mob-gs-apply-fold" style="border-color:${ms.online ? "rgba(0,174,66,0.35)" : "rgba(245,158,11,0.32)"}" ${ms.selected.size > 0 || ms.lastApply ? "open" : ""}>
+      <summary>
+        <span>⚡ ${esc(tr("Zastosuj do pliku (.3mf / .gcode)", "Apply to File (.3mf / .gcode)"))} (<span id="mob-gs-apply-cnt">${ms.selected.size}</span>)</span>
+      </summary>
       ${
         !ms.online
-          ? `<div class="mob-gs-offline-note">📴 ${esc(tr("Brak połączenia z PC — możesz swobodnie wybierać presety, zmieniać parametry i odsłuchiwać melodie. Modyfikacja pliku .3mf uaktywni się po połączeniu z PC.", "No PC connection — freely browse presets, adjust parameters & preview melodies. File patching activates when connected to PC."))}</div>`
+          ? `<div class="muted" style="font-size:0.73rem;color:#fcd34d;margin-bottom:8px">📴 ${esc(tr("Tryb offline — wybieraj presety i odsłuchuj melodie; modyfikacja pliku działa po połączeniu z PC.", "Offline mode — browse presets & preview melodies; file patching activates when connected to PC."))}</div>`
           : ""
       }
       <div id="mob-gs-sel-bar">${buildMobSelBarHtml()}</div>
@@ -1043,7 +1060,7 @@
             </div>`
           : ""
       }
-    </div>`;
+    </details>`;
 
     body.innerHTML = `
       ${applyCard}
@@ -1065,7 +1082,12 @@
     const wrap = document.getElementById("mob-gs-cards-wrap");
     if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
   };
-  window.mobGsSetCat = function (c) { ms.cat = c; renderMobGcodeStudio(); };
+  window.mobGsSetCat = function (c) { ms.cat = c; ms.presetLimit = 15; renderMobGcodeStudio(); };
+  window.mobGsShowMorePresets = function (delta) {
+    ms.presetLimit = Number(ms.presetLimit || 15) + Number(delta || 20);
+    const wrap = document.getElementById("mob-gs-cards-wrap");
+    if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
+  };
   window.mobGsSetParam = function (k, v) { ms.presetParams[k] = v; };
   window.mobGsToggleSel = function (id) {
     if (ms.selected.has(id)) ms.selected.delete(id); else ms.selected.add(id);

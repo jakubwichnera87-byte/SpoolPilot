@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.85 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.86 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.85</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.86</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -399,8 +399,8 @@
           </div>
 
           <form id="form-model-search" class="search-hero-bar">
-            <input type="search" id="inp-model-query" class="input input-lg" style="flex:1" data-i18n-placeholder="disc.search_placeholder" placeholder="Search 3D models or leave empty for Global TOP [Ctrl+K]…" value="" />
-            <select id="sel-model-platform" class="input" style="width:205px">
+            <input type="search" id="inp-model-query" class="input input-lg" style="flex:1;min-width:240px" data-i18n-placeholder="disc.search_placeholder" placeholder="Search 3D models or leave empty for Top…" value="" />
+            <select id="sel-model-platform" class="input" style="min-width:190px;width:auto;max-width:250px">
               <option value="all" data-i18n="disc.plat_all">Wszystkie 6 baz (120+/str.)</option>
               <option value="makerworld" data-i18n="disc.plat_mw">🟢 MakerWorld (profile .3mf)</option>
               <option value="printables" data-i18n="disc.plat_pr">🟠 Printables (.3mf / .stl / .step)</option>
@@ -1557,12 +1557,12 @@
       <section id="tab-settings" class="tab-pane">
         <div class="section-toolbar settings-sticky-bar">
           <div class="subtab-pills settings-cat-bar" id="settings-cat-bar" role="tablist">
-            <button type="button" class="subtab-pill active" data-set-filter="all" onclick="setPcSettingsCat('all')" data-i18n="set.cat_all">All</button>
-            <button type="button" class="subtab-pill" data-set-filter="printers" onclick="setPcSettingsCat('printers')" data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</button>
+            <button type="button" class="subtab-pill active" data-set-filter="printers" onclick="setPcSettingsCat('printers')" data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</button>
             <button type="button" class="subtab-pill" data-set-filter="workshop" onclick="setPcSettingsCat('workshop')" data-i18n="set.cat_workshop">🔔 Alerts, Rates &amp; Calib</button>
             <button type="button" class="subtab-pill" data-set-filter="ai" onclick="setPcSettingsCat('ai')" data-i18n="set.cat_ai">🤖 AI &amp; Smart Plug</button>
             <button type="button" class="subtab-pill" data-set-filter="slicers" onclick="setPcSettingsCat('slicers')" data-i18n="set.cat_slicers">🎨 Slicers &amp; Phone</button>
             <button type="button" class="subtab-pill" data-set-filter="backups" onclick="setPcSettingsCat('backups')" data-i18n="set.cat_backups">💾 Backups &amp; Updates</button>
+            <button type="button" class="subtab-pill" data-set-filter="all" onclick="setPcSettingsCat('all')" data-i18n="set.cat_all">All</button>
           </div>
           <div class="settings-filter-wrap">
             <input type="search" id="settings-inline-filter" class="input settings-inline-input" oninput="filterPcSettingsCards(this.value)" data-i18n-placeholder="set.filter_ph" placeholder="🔍 Filter settings (calibration, cloud, plug…)" />
@@ -2116,7 +2116,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.85 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.86 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

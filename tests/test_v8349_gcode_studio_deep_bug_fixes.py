@@ -71,6 +71,7 @@ def _seed_bambu_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cloud_sy
     monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.delenv("BAMBUSPOOL_STUDIO_APPDATA_DIR", raising=False)
     monkeypatch.setattr(eng, "is_bambu_studio_running", lambda: False)
+    monkeypatch.setattr(wiz, "_get_bambu_exe", lambda: None)
     return bs_root
 
 

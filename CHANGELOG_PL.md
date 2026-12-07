@@ -4,6 +4,23 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.86] - 2026-12-07
+
+### Zmieniono
+- **Znacznie prostsze i bardziej czytelne GUI na Windows (100% zachowanych funkcji):**
+  - Ustawienia otwierają się teraz domyślnie w czystej kategorii **Drukarki i Chmura** (z pełnym zachowaniem widoku **Wszystkie** i natychmiastowego wyszukiwania po wszystkich sekcjach), zmniejszając wysokość startową o 69% i liczbę widocznych pól o 84%.
+  - Usunięto zduplikowane etykiety `Offline`/`OFFLINE` oraz jaskrawozielony napis `OFF` na Pulpicie, wyrównano pasek studzenia stołu do jednej linii (dzięki czemu sloty AMS i AI Spaghetti Guard widać wyżej) oraz przeprojektowano karty Szpul na czytelny, kompaktowy układ 3-kolumnowy bez uciętych podpowiedzi.
+- **Znacznie prostsze i bardziej czytelne GUI na Androidzie (100% zachowanych funkcji):**
+  - Przeniesiono stały pasek wyszukiwania pod przycisk `🔍` w górnym nagłówku (odzyskując 48 px przestrzeni na każdym ekranie i usuwając podwójne paski wyszukiwania).
+  - Scalono podsumowanie magazynu szpul w jeden zgrabny wiersz i przebudowano karty szpul (pasek postępu, czytelna gramatura, poziomy rząd akcji).
+  - Zwinięto panel `Zastosuj do pliku` w mobilnym G-code Studio oraz dodano stronicowanie presetów (15 na stronę + **Pokaż więcej / Wszystkie**), redukując wysokość ekranu z 20 622 px (24,4 ekranu) do ok. 2 590 px (~3 ekrany).
+
+### Naprawiono
+- Naprawiono błąd zawijania paska bocznego PC w drugą kolumnę (poziomy pasek przewijania) po rozwinięciu podmenu.
+- Naprawiono zacinającą się kartę powitalną Quick Start na Pulpicie Androida (dodano brakujące wywołanie `renderLive()` w `renderTabContent("live")`) oraz zabezpieczono wywołanie `Bridge.startMqtt(...)`.
+- Naprawiono nieaktualizujący się język w wynikach Kalkulatora Wyceny po przełączeniu `PL ↔ EN` (synchroniczny `renderQuoteResultsBox()`).
+- Dodano walidację HTTP 400 w `POST /api/gcode-studio/install-process` (nieprawidłowy `mode`, `nozzle` lub nieznane `preset_ids`) oraz poprawiono izolację wykrywania katalogów systemowych Bambu Studio.
+
 ## [8.3.73] - 2026-12-06
 
 ### Dodano

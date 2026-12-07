@@ -1044,7 +1044,10 @@ window.switchTab = function switchTab(tabName) {
     }
   }
   if (tabName === "maintenance") loadMaintenanceAndAnalytics();
-  if (tabName === "settings") loadBackupsOverview();
+  if (tabName === "settings") {
+    loadBackupsOverview();
+    window.setPcSettingsCat(state._settingsCat || "printers");
+  }
 };
 
 function openModal(id) { document.getElementById(id)?.classList.remove("hidden"); }
@@ -1116,7 +1119,7 @@ function syncBambuCloudCardVisibility() {
   const card = $("#card-bambu-cloud");
   if (!card) return;
   const isBambu = state._isBambuPrinter !== false;
-  const cat = String(state._settingsCat || "all");
+  const cat = String(state._settingsCat || "printers");
   card.classList.toggle("hidden", !isBambu || (cat !== "all" && cat !== "printers"));
 }
 
@@ -4289,7 +4292,7 @@ function ensureSpoolsToolbar(spools, lowThr) {
     const opt = (val, label) => `<option value="${val}"${v.sort === val ? " selected" : ""}>${label}</option>`;
     bar.innerHTML = `
       <input type="search" id="spools-search" class="input" autocomplete="off" value="${esc(v.q)}"
-        placeholder="${pl ? "Szukaj: marka, materiał, kolor, notatka…  ( / )" : "Search brand, material, color, notes…  ( / )"}" />
+        placeholder="${pl ? "Szukaj szpuli, materiału, koloru…" : "Search spools, material, color…"}" />
       <div class="spool-filter-chips" role="group">
         ${["all", "low", "ams", "with_spool", "refill", "wet", "archived"]
           .map((f) => `<button type="button" class="btn btn-ghost btn-sm spool-filter-chip" data-spool-filter="${f}"></button>`)
@@ -4706,7 +4709,7 @@ window.syncPcSidebarSubGroups = () => {
     spools: state._spoolsSub || "inventory",
     studio: state._studioSub || "library",
     maintenance: state._maintSub || "orders",
-    settings: state._settingsCat || "all",
+    settings: state._settingsCat || "printers",
   };
   document.querySelectorAll(".nav-sub-btn[data-sub-target]").forEach((btn) => {
     const [p, sub] = String(btn.dataset.subTarget || "").split(":");
@@ -4806,7 +4809,7 @@ window.setPcMaintSub = (sub) => {
 };
 
 window.setPcSettingsCat = (cat) => {
-  const target = String(cat || "all");
+  const target = String(cat || "printers");
   state._settingsCat = target;
   const fInp = document.getElementById("settings-inline-filter");
   if (fInp && fInp.value) fInp.value = "";
@@ -4835,7 +4838,7 @@ window.setPcSettingsCat = (cat) => {
 window.filterPcSettingsCards = (rawQ) => {
   const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (!q) {
-    window.setPcSettingsCat(state._settingsCat || "all");
+    window.setPcSettingsCat(state._settingsCat || "printers");
     return;
   }
   const tokens = q.split(/\s+/).filter(Boolean);
@@ -10281,6 +10284,33 @@ window.openQuoteModal = async (title = "", grams = 50, durationSec = 3600) => {
   await recalculateQuoteLive();
 };
 
+function renderQuoteResultsBox(res) {
+  const box = $("#quote-results-box");
+  if (!box || !res || !res.breakdown_unit) return;
+  const pl = isPlLang();
+  const b = res.breakdown_unit;
+  box.innerHTML = `
+      <div class="quote-tiers">
+        <div class="quote-tier-card">
+          <div class="muted-line">${pl ? "🤝 Cena „po koleżeńsku” (dla znajomego)" : "🤝 Friend / Maker Price"}</div>
+          <div class="quote-price-big">${fmtPln(res.friend_total_pln)}</div>
+          <div class="muted-line">${fmtPln(res.friend_unit_pln)} / ${pl ? "szt. (materiał, prąd, zużycie drukarki + bufor)" : "pc (material, power, wear + buffer)"}</div>
+        </div>
+        <div class="quote-tier-card highlight">
+          <div class="muted-line">${pl ? "💼 Cena dla klienta / komercyjna" : "💼 Client / Commercial Price"}</div>
+          <div class="quote-price-big">${fmtPln(res.client_total_pln)}</div>
+          <div class="muted-line">${fmtPln(res.client_unit_gross_pln)} / ${pl ? "szt. • Czysty zysk" : "pc • Net profit"}: <strong style="color:#4ade80">+${fmtPln(res.estimated_profit_pln)}</strong></div>
+        </div>
+      </div>
+      <div class="spool-sub-grid" style="font-size:0.78rem">
+        <span>${pl ? "Koszt filamentu (+odpad)" : "Filament (+purge)"}: <strong>${fmtPln(b.filament_pln)}</strong></span>
+        <span>${pl ? "Koszt prądu" : "Electricity"} (${b.energy_kwh} kWh): <strong>${fmtPln(b.energy_pln)}</strong></span>
+        <span>${pl ? "Amortyzacja" : "Wear"} (${esc(resolvePrinterSpec().model)}): <strong>${fmtPln(b.machine_wear_pln)}</strong></span>
+        <span>${pl ? "Ryzyko + obróbka" : "Risk + labor"}: <strong>${fmtPln(b.risk_buffer_pln + b.labor_pln)}</strong></span>
+      </div>
+    `;
+}
+
 async function recalculateQuoteLive() {
   const reqSeq = (state._quoteReqSeq = (state._quoteReqSeq || 0) + 1);
   try {
@@ -10308,28 +10338,7 @@ async function recalculateQuoteLive() {
     if (reqSeq !== state._quoteReqSeq) return false;
     state.lastQuoteResult = res;
     state.lastQuoteShareText = res.share_text;
-    const pl = isPlLang();
-    const b = res.breakdown_unit;
-    $("#quote-results-box").innerHTML = `
-      <div class="quote-tiers">
-        <div class="quote-tier-card">
-          <div class="muted-line">${pl ? "🤝 Cena „po koleżeńsku” (dla znajomego)" : "🤝 Friend / Maker Price"}</div>
-          <div class="quote-price-big">${fmtPln(res.friend_total_pln)}</div>
-          <div class="muted-line">${fmtPln(res.friend_unit_pln)} / ${pl ? "szt. (materiał, prąd, zużycie drukarki + bufor)" : "pc (material, power, wear + buffer)"}</div>
-        </div>
-        <div class="quote-tier-card highlight">
-          <div class="muted-line">${pl ? "💼 Cena dla klienta / komercyjna" : "💼 Client / Commercial Price"}</div>
-          <div class="quote-price-big">${fmtPln(res.client_total_pln)}</div>
-          <div class="muted-line">${fmtPln(res.client_unit_gross_pln)} / ${pl ? "szt. • Czysty zysk" : "pc • Net profit"}: <strong style="color:#4ade80">+${fmtPln(res.estimated_profit_pln)}</strong></div>
-        </div>
-      </div>
-      <div class="spool-sub-grid" style="font-size:0.78rem">
-        <span>${pl ? "Koszt filamentu (+odpad)" : "Filament (+purge)"}: <strong>${fmtPln(b.filament_pln)}</strong></span>
-        <span>${pl ? "Koszt prądu" : "Electricity"} (${b.energy_kwh} kWh): <strong>${fmtPln(b.energy_pln)}</strong></span>
-        <span>${pl ? "Amortyzacja" : "Wear"} (${esc(resolvePrinterSpec().model)}): <strong>${fmtPln(b.machine_wear_pln)}</strong></span>
-        <span>${pl ? "Ryzyko + obróbka" : "Risk + labor"}: <strong>${fmtPln(b.risk_buffer_pln + b.labor_pln)}</strong></span>
-      </div>
-    `;
+    renderQuoteResultsBox(res);
     return true;
   } catch (_) {
     if (reqSeq === state._quoteReqSeq) {
@@ -13177,6 +13186,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof window.applyLanguage === "function") {
       const code = window.applyLanguage(e.target.value, true);
       if (typeof window.localizePcVirtualRfidHub === "function") window.localizePcVirtualRfidHub();
+      if (state.lastQuoteResult && typeof renderQuoteResultsBox === "function") {
+        renderQuoteResultsBox(state.lastQuoteResult);
+      }
       const meta = window.I18N_LANGS?.[code];
       toast(_t("toast.lang_changed", { lang: meta ? `${meta.flag} ${meta.name}` : code.toUpperCase() }));
     }
@@ -15563,7 +15575,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.85";
+    const curVer = info?.current_version || "8.3.86";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

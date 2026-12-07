@@ -396,6 +396,160 @@
     #mob-scan-fab {
       display: none !important;
     }
+    /* ==========================================================================
+       v8.3.86 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       ========================================================================== */
+    :root {
+      --bg: #090e15;
+      --card: #111822;
+      --elev: #17202e;
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #f1f5f9;
+      --muted: #9cb0c7;
+    }
+    body {
+      background: var(--bg);
+      padding: 10px 11px calc(86px + env(safe-area-inset-bottom, 0px));
+      line-height: 1.45;
+    }
+    .hdr {
+      margin: -10px -11px 10px;
+      padding: 9px 11px;
+      background: #0c121b;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .hdr-actions {
+      gap: 4px;
+    }
+    .hdr-actions .btn-sm {
+      min-width: 34px;
+      min-height: 34px;
+      padding: 4px 7px;
+      border-radius: 9px;
+    }
+    .mob-gsearch-bar {
+      position: sticky;
+      top: 52px;
+      z-index: 88;
+      margin: -4px -11px 9px;
+      padding: 7px 11px;
+      background: #0d141e;
+      border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .mob-gsearch-bar.is-collapsed {
+      display: none !important;
+    }
+    .card, .mob-fold-card {
+      background: var(--card);
+      border: 1px solid rgba(148, 163, 184, 0.13);
+      border-radius: 13px;
+      padding: 12px 13px;
+      margin-bottom: 10px;
+      box-shadow: none;
+    }
+    .card.mob-live-offline {
+      border-color: rgba(239, 68, 68, 0.3);
+      background: linear-gradient(180deg, rgba(28, 19, 24, 0.72), var(--card));
+    }
+    /* Remove redundant second OFFLINE badge next to Offline pill */
+    .card.mob-live-offline #pr-state {
+      display: none !important;
+    }
+    .card.mob-live-offline #pr-pct {
+      color: #94a3b8 !important;
+      font-size: 1.05rem !important;
+    }
+    .mob-subtabs {
+      background: #0e151f;
+      border: 1px solid rgba(148, 163, 184, 0.13);
+      border-radius: 11px;
+      padding: 3px;
+      margin-bottom: 9px;
+    }
+    .mob-subtab {
+      font-size: 0.75rem;
+      padding: 7px 6px;
+      border-radius: 8px;
+    }
+    .mob-subtab.act {
+      background: rgba(0, 174, 66, 0.2);
+      color: #bbf7d0;
+      border: 1px solid rgba(0, 174, 66, 0.38);
+      box-shadow: none;
+    }
+    /* Sleek 1-row warehouse strip */
+    .mob-wh-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: var(--card);
+      border: 1px solid rgba(148, 163, 184, 0.13);
+      border-radius: 11px;
+      padding: 8px 11px;
+      margin-bottom: 8px;
+    }
+    /* Cleaner, higher-readability Spool card */
+    .spool {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      padding: 11px 12px;
+      background: var(--card);
+      border: 1px solid rgba(148, 163, 184, 0.13);
+      border-radius: 13px;
+      margin-bottom: 8px;
+    }
+    .spool-top-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .spool-bar-mini {
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.07);
+      overflow: hidden;
+      margin-top: 5px;
+    }
+    .spool-bar-mini > div {
+      height: 100%;
+      border-radius: 99px;
+      background: var(--accent);
+    }
+    .spool-bar-mini > div.low {
+      background: var(--amber);
+    }
+    .spool-bar-mini > div.crit {
+      background: var(--danger);
+    }
+    .spool-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.09);
+    }
+    .spool-actions-inline {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .spool-actions-inline .btn-sm {
+      min-height: 30px;
+      padding: 4px 8px;
+      font-size: 0.72rem;
+      border-radius: 8px;
+    }
+    .card, .mob-fold-card, .sec-hdr {
+      scroll-margin-top: 66px;
+    }
   </style>
 </head>
 <body>
@@ -410,13 +564,14 @@
       <div class="muted hidden" id="sub-conn" data-i18n="hdr_sub">Universal Workshop Companion: Wi-Fi LAN • Tailscale VPN • 4G/5G LTE</div>
     </div>
     <div class="hdr-actions">
+      <button type="button" class="btn btn-sm" id="btn-top-search" onclick="toggleMobGlobalSearch()" title="Search features, spools, guides &amp; models">🔍</button>
       <button class="btn btn-sm" id="btn-top-qr" onclick="openQrScannerModal()" title="Scan QR to Pair PC or Open Spool">📷</button>
       <button class="btn btn-sm" onclick="openSettingsModal()" title="Settings &amp; Backups">⚙️</button>
       <button class="btn btn-sm btn-p" id="btn-top-cloud-sync" onclick="syncBambuCloudNow(false, true)" title="Sync">🔄</button>
     </div>
   </div>
-  <!-- GLOBAL 1-TAP FEATURE SEARCH BAR AT TOP OF WINDOW -->
-  <div class="mob-gsearch-bar" id="mob-global-search-wrap">
+  <!-- GLOBAL 1-TAP FEATURE SEARCH BAR (COLLAPSIBLE VIA TOP 🔍 ICON) -->
+  <div class="mob-gsearch-bar is-collapsed" id="mob-global-search-wrap">
     <span class="mob-gsearch-ico" aria-hidden="true">🔍</span>
     <input
       type="search"
@@ -1040,7 +1195,7 @@
           <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">+ Spool</button>
         </div>
       </div>
-      <div id="mob-warehouse-summary" class="grid2" style="gap:6px;margin-bottom:8px"></div>
+      <div id="mob-warehouse-summary"></div>
       <div class="row" style="gap:6px;margin-bottom:7px;align-items:center">
         <input id="spool-search-inp" class="inp" style="margin:0;flex:1;min-width:0" data-i18n-ph="ph_spool_search" placeholder="Search brand, material, color, #ID…" oninput="renderSpoolsInventory()" />
         <select id="mob-spool-sort" class="inp" style="width:auto;min-width:112px;max-width:136px;margin:0;flex-shrink:0;font-size:0.76rem" onchange="renderSpoolsInventory()" aria-label="Sort spools">
@@ -2274,7 +2429,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.85",
+      getAppVersion: () => "8.3.86",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -6970,7 +7125,7 @@
         pill.textContent = "📴 Offline ▾";
         pill.className = "badge warn";
       } else {
-        pill.textContent = "🏠 Wi-Fi Standalone ▾";
+        pill.textContent = "🏠 Wi-Fi ▾";
         pill.className = "badge info";
       }
     }
@@ -10085,16 +10240,14 @@
           totalVal += (rem / 1000) * ck;
         });
         whBox.innerHTML = `
-          <div class="card" style="margin:0;padding:8px 10px;cursor:pointer" onclick="setSpoolFilter('all')">
-            <div class="muted" style="font-size:0.7rem">${pl ? "📦 Magazyn filamentów" : "📦 Filament Warehouse"}</div>
-            <strong style="font-size:0.9rem;display:block;margin-top:2px">${all.length} ${pl ? "szpul" : "spools"} • ${(totalRemG / 1000).toFixed(2)} kg</strong>
-            <div class="muted" style="font-size:0.71rem">~${totalVal.toFixed(0)} ${escM(cur)}</div>
-          </div>
-          <div class="card" style="margin:0;padding:8px 10px">
-            <div class="muted" style="font-size:0.7rem">${pl ? "Format szpul (kliknij filtr)" : "Spool format (tap to filter)"}</div>
-            <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap">
-              <button type="button" class="badge ${activeSpoolFilter === "with_spool" ? "info" : ""}" style="border:1px solid rgba(59,130,246,.4);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='with_spool'?'all':'with_spool')">🧵 ${withSpoolCount}</button>
-              <button type="button" class="badge ${activeSpoolFilter === "refill" ? "ok" : ""}" style="border:1px solid rgba(16,185,129,.4);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='refill'?'all':'refill')">♻️ ${refillCount}</button>
+          <div class="mob-wh-bar">
+            <div style="cursor:pointer;min-width:0" onclick="setSpoolFilter('all')">
+              <strong style="font-size:0.84rem">${all.length} ${pl ? "szpul" : "spools"} • ${(totalRemG / 1000).toFixed(2)} kg</strong>
+              <span class="muted" style="margin-left:6px;font-size:0.74rem">~${totalVal.toFixed(0)} ${escM(cur)}</span>
+            </div>
+            <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+              <button type="button" class="badge ${activeSpoolFilter === "with_spool" ? "info" : ""}" style="border:1px solid rgba(59,130,246,.35);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='with_spool'?'all':'with_spool')">🧵 ${withSpoolCount}</button>
+              <button type="button" class="badge ${activeSpoolFilter === "refill" ? "ok" : ""}" style="border:1px solid rgba(16,185,129,.35);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='refill'?'all':'refill')">♻️ ${refillCount}</button>
               ${lowCount > 0 ? `<button type="button" class="badge warn" style="cursor:pointer;border:none" onclick="setSpoolFilter(activeSpoolFilter==='low'?'all':'low')">⚠️ ${lowCount}</button>` : ""}
               ${dryDueCount > 0 ? `<button type="button" class="badge info" style="cursor:pointer;border:none" onclick="setSpoolFilter(activeSpoolFilter==='dry'?'all':'dry')">💧 ${dryDueCount}</button>` : ""}
             </div>
@@ -10194,27 +10347,35 @@
         const qInfo = Number(sp.reserved_queue_g) > 0 ? ` (${escM(tM("in_queue_lbl"))}: -${Number(sp.reserved_queue_g).toFixed(0)}g)` : "";
         const isRef = Boolean(sp.is_refill);
         const refillPill = `<button type="button" class="badge" style="cursor:pointer;border:1px solid ${isRef ? "rgba(16,185,129,.45)" : "rgba(59,130,246,.38)"};background:${isRef ? "rgba(16,185,129,.16)" : "rgba(59,130,246,.12)"};color:${isRef ? "#6ee7b7" : "#93c5fd"}" onclick="event.stopPropagation();mobSetRefill(${idNum}, ${!isRef})" title="${pl ? "Dotknij, aby przełączyć: Refill ↔ Ze szpulą" : "Tap to toggle: Refill ↔ With spool"}">${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")}</button>`;
+        const barCls = pct < 10 ? "crit" : (rem < lowThr || pct < 22 ? "low" : "");
         return `<div class="spool" onclick="openSpoolSheet(${idNum})">
-          <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
-          <div style="flex:1;min-width:0">
-            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-              <strong style="font-size:0.85rem">#${idNum} ${escM(sp.brand)} ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
-              ${slotTag}
-              ${refillPill}
+          <div class="spool-top-row">
+            <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px">
+                <strong style="font-size:0.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${idNum} ${escM(sp.brand)} ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
+                <strong style="font-size:0.85rem;color:${rem < lowThr ? '#fcd34d' : '#4ade80'};flex-shrink:0">${rem.toFixed(0)} g</strong>
+              </div>
+              <div class="muted" style="font-size:0.74rem;display:flex;justify-content:space-between;gap:6px">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(sp.color_name)}${calTxt ? " • " + escM(calTxt) : ""}${qInfo}</span>
+                <span style="flex-shrink:0">${pct}% • ~${valLeft} ${escM(cur)}</span>
+              </div>
+              <div class="spool-bar-mini"><div class="${barCls}" style="width:${pct}%"></div></div>
             </div>
-            <div class="muted">${escM(sp.color_name)} • <strong style="color:${rem < lowThr ? '#fcd34d' : '#4ade80'}">${rem.toFixed(0)} g</strong> (${pct}% • ~${valLeft} ${escM(cur)})${qInfo}</div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px">
-              <span class="dry-badge ${escM(dr.state || 'dry')}">${escM(dr.lbl)}</span>
-              ${sp.notes ? `<span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(sp.notes)}</span>` : ""}
-            </div>
-            ${calTxt ? `<div class="cal-line-mob">${escM(calTxt)}</div>` : ""}
-            ${buildMobSpoolForecastStrip(sp)}
           </div>
-          <div style="display:flex;flex-direction:column;gap:4px;align-items:center;flex-shrink:0">
-            ${(rem < lowThr || pct <= 15) ? `<button class="btn btn-sm btn-w" onclick="event.stopPropagation();mobFinishSpool(${idNum})" title="${pl ? "Skończył się (0 g → Archiwum + Nauka)" : "Spool Empty (0 g → Archive & Learn)"}">🏁</button>` : ""}
-            <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolSheet(${idNum}, 'usage')" title="${pl ? "Historia użycia" : "Usage history"}">📊</button>
-            <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})" title="Edit">✏️</button>
-            <button class="btn btn-sm" onclick="event.stopPropagation();mobShopAddFromSpool(${idNum})" title="${pl ? "Do listy zakupów" : "Add to shopping list"}">🛒</button>
+          <div class="spool-meta-row">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;flex:1">
+              ${slotTag}
+              <span class="dry-badge ${escM(dr.state || 'dry')}">${escM(dr.lbl)}</span>
+              ${refillPill}
+              ${buildMobSpoolForecastStrip(sp)}
+            </div>
+            <div class="spool-actions-inline">
+              ${(rem < lowThr || pct <= 15) ? `<button class="btn btn-sm btn-w" onclick="event.stopPropagation();mobFinishSpool(${idNum})" title="${pl ? "Skończył się (0 g → Archiwum + Nauka)" : "Spool Empty (0 g → Archive & Learn)"}">🏁</button>` : ""}
+              <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolSheet(${idNum}, 'usage')" title="${pl ? "Historia użycia" : "Usage history"}">📊</button>
+              <button class="btn btn-sm" onclick="event.stopPropagation();openSpoolEditorModal(${idNum})" title="Edit">✏️</button>
+              <button class="btn btn-sm" onclick="event.stopPropagation();mobShopAddFromSpool(${idNum})" title="${pl ? "Do listy zakupów" : "Add to shopping list"}">🛒</button>
+            </div>
           </div>
         </div>`;
       }).join("");
@@ -13642,6 +13803,7 @@
               dueSpools.map(s => `#${Number(s.id)} ${escM(s.material)} ${escM(s.color_name)}`).join(", ") + `</div>`;
           } else alertBox.classList.add("hidden");
         }
+        renderLive();
         renderAmsSlotsSection();
         renderMobileDiscoverLocal();
       } else if (tabName === "spools") {
@@ -17886,7 +18048,9 @@
         return;
       }
       if (__persistDirty) flushPersistNow();
-      Bridge.startMqtt(store.printer.ip_address || "", 8883, "bblp", store.printer.access_code || "", store.printer.serial_number || "", "Auto");
+      if (typeof Bridge !== "undefined" && typeof Bridge.startMqtt === "function") {
+        Bridge.startMqtt(store.printer.ip_address || "", 8883, "bblp", store.printer.access_code || "", store.printer.serial_number || "", "Auto");
+      }
     }
 
     function armBedCooldown() { bedWatchArmed = !bedWatchArmed; vibrateIfEnabled(); renderLive(); }
@@ -19273,7 +19437,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.85";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.86";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -20838,11 +21002,27 @@
       inp.placeholder = phMap[lg] || phMap.en;
     };
 
+    window.toggleMobGlobalSearch = function (forceOpen) {
+      const wrap = document.getElementById("mob-global-search-wrap");
+      const inp = document.getElementById("mob-global-feature-search");
+      if (!wrap) return;
+      const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : wrap.classList.contains("is-collapsed");
+      wrap.classList.toggle("is-collapsed", !shouldOpen);
+      if (shouldOpen) {
+        if (inp) { inp.focus(); }
+        window.renderMobGlobalSearch();
+      } else {
+        document.getElementById("mob-global-search-results")?.classList.add("hidden");
+        if (inp) inp.blur();
+      }
+    };
+
     window.clearMobGlobalSearch = function () {
       const inp = document.getElementById("mob-global-feature-search");
       if (inp) inp.value = "";
       document.getElementById("mob-global-search-clear")?.classList.add("hidden");
       document.getElementById("mob-global-search-results")?.classList.add("hidden");
+      document.getElementById("mob-global-search-wrap")?.classList.add("is-collapsed");
     };
 
     window.executeMobFeatureJump = function (id) {

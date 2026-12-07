@@ -277,10 +277,10 @@ def _find_system_machine_dirs() -> List[Path]:
     bs_root = _get_bambu_studio_root()
     if bs_root is not None:
         dirs.append(bs_root / "system" / "BBL" / "machine")
-    exe = _get_bambu_exe()
-    if exe is not None:
-        dirs.append(exe.parent / "resources" / "profiles" / "BBL" / "machine")
-    dirs.append(Path(r"C:\Program Files\Bambu Studio\resources\profiles\BBL\machine"))
+    if not (os.environ.get("BAMBUSPOOL_STUDIO_APPDATA_DIR") or "").strip():
+        exe = _get_bambu_exe()
+        if exe is not None:
+            dirs.append(exe.parent / "resources" / "profiles" / "BBL" / "machine")
     return [d for d in dirs if d.exists()]
 
 

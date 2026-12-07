@@ -4,6 +4,23 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.86] - 2026-12-07
+
+### Changed
+- **Simpler, Cleaner Windows PC GUI (100% Features Preserved):**
+  - Defaulted Settings to the focused **Printers & Cloud** category (keeping **All** and cross-category instant search), cutting initial view height by 69% and visible inputs by 84%.
+  - Eliminated duplicate offline badges and bright-green `OFF` text on the Dashboard, kept cooldown watchers on a single aligned row, and compacted Spool cards into a cleaner 3-column layout with calmer elevation contrast and zero clipped placeholders.
+- **Simpler, Cleaner Android Companion GUI (100% Features Preserved):**
+  - Converted the always-visible sticky Global Search bar into a 1-tap `🔍` header toggle (reclaiming 48 px on every pane and removing double search bars).
+  - Compacted the Spools warehouse summary into a single bar and redesigned spool cards with inline progress bars and horizontal action buttons.
+  - Collapsed G-code Studio's `Apply to File` dock into an auto-expanding fold and paginated presets (15 per page + **Show more / Show all**), cutting G-code Studio scroll height from 20,622 px (24.4 screens) to ~2,590 px (~3 screens).
+
+### Fixed
+- Fixed PC sidebar `.nav-tabs` horizontal flex-wrap overflow bug when contextual sub-groups expand.
+- Fixed Android Dashboard stuck Quick Start onboarding card by calling `renderLive()` inside `renderTabContent("live")` and guarded `Bridge.startMqtt(...)`.
+- Fixed stale Polish/English text in PC Quote Calculator after `PL ↔ EN` language switch via synchronous `renderQuoteResultsBox()`.
+- Enforced strict HTTP 400 validation on `POST /api/gcode-studio/install-process` and isolated Bambu Studio system profile directory lookup via `_get_bambu_exe()`.
+
 ## [8.3.73] - 2026-12-06
 
 ### Added
