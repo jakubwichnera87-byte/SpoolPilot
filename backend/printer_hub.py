@@ -92,6 +92,115 @@ def _safe_float_pref(prefs: dict[str, Any] | None, key: str, default: float) -> 
     except (TypeError, ValueError):
         return default
 
+
+# Bambu Lab Authorization Control (HMS_0500_0500_0001_0007):
+# On locked Cloud-mode firmware (without LAN-Only + Developer Mode), Bambu printers explicitly
+# allow read-only telemetry + `system/ledctrl` (Chamber LED ON/OFF & blink), while cryptographically
+# rejecting unsigned write commands (`ams_filament_setting`, `gcode_line`, `pause`, etc.).
+BAMBU_MQTT_WHITELIST_COMMANDS: frozenset[str] = frozenset(
+    {"ledctrl", "pushall", "get_version", "get_accessories"}
+)
+BAMBU_MQTT_RESTRICTED_COMMANDS: frozenset[str] = frozenset(
+    {
+        "ams_filament_setting",
+        "ams_user_setting",
+        "ams_get_rfid",
+        "extrusion_cali_set",
+        "print_option",
+        "gcode_line",
+        "pause",
+        "resume",
+        "stop",
+        "print_speed",
+        "skip_objects",
+        "project_file",
+        "unload_filament",
+        "ams_change_filament",
+    }
+)
+HMS_MQTT_VERIFY_FAILED_ATTR: int = 0x05000500  # 83887360
+HMS_MQTT_VERIFY_FAILED_CODE: int = 0x00010007  # 65543
+MQTT_VERIFY_FAILED_ERR_CODES: frozenset[int] = frozenset({84033547, 0x0502050B})
+
+
+def _parse_fw_tuple(fw: str) -> tuple[int, ...] | None:
+    raw = str(fw or "").strip()
+    if not raw:
+        return None
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?", raw)
+    if not m:
+        return None
+    return tuple(int(g or 0) for g in m.groups())
+
+
+def is_bambu_auth_locked_firmware(model: str, fw: str) -> bool:
+    """Returns True when the reported Bambu firmware version is at or above Bambu's Authorization Control
+    enforcement threshold (informational — Developer Mode on LAN-Only still allows writes)."""
+    ver = _parse_fw_tuple(fw)
+    if not ver:
+        return False
+    m = str(model or "").upper()
+    if any(tag in m for tag in ("H2D", "H2C", "H2S", "P2S")):
+        return True
+    if "A1" in m:
+        return ver >= (1, 5, 0, 0)
+    if "P1" in m:
+        return ver >= (1, 8, 2, 0)
+    if "X1" in m:
+        return ver >= (1, 8, 3, 0)
+    return False
+
+
+def _hms_has_mqtt_verify_failed(hms_list: Any) -> bool:
+    """Detect HMS_0500_0500_0001_0007 ('MQTT command verification failed') inside print.hms."""
+    if not isinstance(hms_list, list):
+        return False
+    for entry in hms_list:
+        if not isinstance(entry, dict):
+            continue
+        attr_raw = entry.get("attr")
+        code_raw = entry.get("code")
+        try:
+            a_int = int(attr_raw, 16) if isinstance(attr_raw, str) and attr_raw.lower().startswith("0x") else int(attr_raw)
+            c_int = int(code_raw, 16) if isinstance(code_raw, str) and code_raw.lower().startswith("0x") else int(code_raw)
+            if a_int == HMS_MQTT_VERIFY_FAILED_ATTR and c_int == HMS_MQTT_VERIFY_FAILED_CODE:
+                return True
+        except (TypeError, ValueError):
+            pass
+        joined = f"{attr_raw}_{code_raw}".replace("-", "_").upper()
+        if "0500_0500_0001_0007" in joined or "05000500_00010007" in joined:
+            return True
+    return False
+
+
+def _payload_has_mqtt_verify_failed(data: dict[str, Any]) -> tuple[bool, str]:
+    """Inspect an incoming Bambu MQTT report/reply for command verification rejection."""
+    for sec_key in ("print", "system", "mc_print", "xcam"):
+        sec = data.get(sec_key)
+        if not isinstance(sec, dict):
+            continue
+        cmd = str(sec.get("command") or "").strip().lower()
+        res = str(sec.get("result") or "").strip().lower()
+        reason = str(sec.get("reason") or sec.get("err_msg") or "").strip().lower()
+        err_code = sec.get("err_code") if sec.get("err_code") is not None else sec.get("return_code")
+        err_int = None
+        if err_code is not None:
+            try:
+                err_int = int(err_code, 16) if isinstance(err_code, str) and err_code.lower().startswith("0x") else int(err_code)
+            except (TypeError, ValueError):
+                err_int = None
+        if err_int in MQTT_VERIFY_FAILED_ERR_CODES:
+            return True, cmd
+        if res in ("fail", "failed", "error") and (
+            "verif" in reason
+            or "authoriz" in reason
+            or "0500_0500_0001_0007" in reason
+            or "0500-0500-0001-0007" in reason
+        ):
+            return True, cmd
+    return False, ""
+
+
 STATE_PL: dict[str, str] = {
     "IDLE": "Gotowa",
     "RUNNING": "Drukowanie",
@@ -481,6 +590,10 @@ class PrinterHub:
         self._had_confirmed_online: bool = False
         self._last_status_notif_mono: float = 0.0
 
+        # Bambu Authorization Control (HMS_0500_0500_0001_0007) & Cloud-Safe write gate
+        self._mqtt_auth_lock_notified: bool = False
+        self._mqtt_cloud_safe_setting: str = "auto"
+
         self.state: dict[str, Any] = {
             "printer_id": None,
             "name": "Bambu Lab A1 Mini",
@@ -504,6 +617,13 @@ class PrinterHub:
             "ht_count": 0,
             "printer_spec": get_printer_spec("A1 Mini"),
             "firmware_version": "",
+            "auth_locked_fw_suspected": False,
+            "mqtt_write_blocked": False,
+            "mqtt_write_blocked_source": "",
+            "mqtt_write_blocked_cmd": "",
+            "mqtt_write_blocked_at": None,
+            "mqtt_cloud_safe_mode": "auto",
+            "mqtt_allowed_commands": ["ledctrl", "pushall", "get_version"],
             # Extra printer report fields (v8.3.14): nozzle, SD card, timelapse, download %, speed %, error,
             # firmware update, MakerWorld ids, AI camera settings. Filled by _parse_printer_info().
             "printer_info": {},
@@ -856,6 +976,7 @@ class PrinterHub:
             self._last_rx_mono = 0.0
             self._offline_since_mono = None
             self._had_confirmed_online = False
+            self._mqtt_auth_lock_notified = False
             self.state.update(
                 {
                     "connected": False,
@@ -915,6 +1036,11 @@ class PrinterHub:
                     "skipped_objects_count": 0,
                     "skipped_object_names": [],
                     "firmware_version": "",
+                    "auth_locked_fw_suspected": False,
+                    "mqtt_write_blocked": False,
+                    "mqtt_write_blocked_source": "",
+                    "mqtt_write_blocked_cmd": "",
+                    "mqtt_write_blocked_at": None,
                     "ams_backup_groups": [],
                     "ams_auto_switch": None,
                     "ams_rfid_insert_read": None,
@@ -1079,6 +1205,11 @@ class PrinterHub:
             self.state["prints_since_pei_wash"] = max(
                 0, int(_safe_float_pref(self._notif_prefs, "prints_since_pei_wash", 0.0))
             )
+            cs_mode = str(self._notif_prefs.get("bambu_mqtt_cloud_safe_mode") or "auto").strip().lower()
+            if cs_mode not in ("auto", "on", "off"):
+                cs_mode = "auto"
+            self._mqtt_cloud_safe_setting = cs_mode
+            self.state["mqtt_cloud_safe_mode"] = cs_mode
             gstate = str(self.state.get("gcode_state") or "OFFLINE").upper()
             self.state["state_pl"] = self._state_label(gstate)
             self.state["speed_label_pl"] = self._speed_label(int(self.state.get("speed_level") or 2))
@@ -1096,6 +1227,120 @@ class PrinterHub:
         if not self._notif_prefs or (time.monotonic() - self._prefs_loaded_mono > 30.0):
             await self.refresh_prefs()
         return self._notif_prefs
+
+    # --- Bambu Authorization Control (HMS_0500_0500_0001_0007) & Cloud-Safe Mode ---
+
+    def is_mqtt_write_restricted(self) -> bool:
+        """True when unsigned Bambu MQTT write commands should be suppressed to prevent
+        HMS_0500_0500_0001_0007 popups on locked Cloud-mode firmware.
+        Whitelisted commands (`ledctrl`, `pushall`, `get_version`) remain 100% allowed."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        mode = str(getattr(self, "_mqtt_cloud_safe_setting", "auto") or "auto").strip().lower()
+        if mode == "on":
+            return True
+        if mode == "off":
+            return False
+        return bool(self.state.get("mqtt_write_blocked"))
+
+    def get_mqtt_capabilities(self) -> dict[str, Any]:
+        restricted = self.is_mqtt_write_restricted()
+        fw = str(self.state.get("firmware_version") or "")
+        model = str(self.state.get("model") or "")
+        suspected = is_bambu_auth_locked_firmware(model, fw)
+        self.state["auth_locked_fw_suspected"] = suspected
+        return {
+            "driver_type": str(self.state.get("driver_type") or "bambu").lower(),
+            "model": model,
+            "firmware_version": fw,
+            "auth_locked_fw_suspected": suspected,
+            "mqtt_write_blocked": bool(self.state.get("mqtt_write_blocked")),
+            "mqtt_write_blocked_source": str(self.state.get("mqtt_write_blocked_source") or ""),
+            "mqtt_write_blocked_cmd": str(self.state.get("mqtt_write_blocked_cmd") or ""),
+            "mqtt_write_blocked_at": self.state.get("mqtt_write_blocked_at"),
+            "mqtt_cloud_safe_mode": str(self.state.get("mqtt_cloud_safe_mode") or "auto"),
+            "mqtt_write_restricted": restricted,
+            "ledctrl_allowed": True,
+            "telemetry_allowed": True,
+            "ftps_allowed": True,
+            "camera_allowed": True,
+            "write_commands_allowed": not restricted,
+            "bambu_connect_supported": True,
+        }
+
+    async def mark_mqtt_write_blocked(self, source: str, cmd: str = "") -> None:
+        """Record live detection of Bambu Authorization Control (HMS_0500_0500_0001_0007)."""
+        already = bool(self.state.get("mqtt_write_blocked"))
+        self.state["mqtt_write_blocked"] = True
+        self.state["mqtt_write_blocked_source"] = str(source or "hms_0500_0500_0001_0007")
+        if cmd:
+            self.state["mqtt_write_blocked_cmd"] = str(cmd)
+        if not self.state.get("mqtt_write_blocked_at"):
+            self.state["mqtt_write_blocked_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        if not self._mqtt_auth_lock_notified:
+            self._mqtt_auth_lock_notified = True
+            is_pl = self._is_pl()
+            try:
+                await emit_notification(
+                    category="info",
+                    severity="warning",
+                    title=(
+                        "🛡️ Tryb Cloud-Safe aktywny (Bambu Authorization Control)"
+                        if is_pl
+                        else "🛡️ Cloud-Safe Mode Active (Bambu Authorization Control)"
+                    ),
+                    body=(
+                        "Drukarka odrzuciła komendę zapisu MQTT (HMS 0500_0500_0001_0007). "
+                        "SpoolPilot automatycznie wstrzymał blokowane komendy, aby uniknąć komunikatów błędu — "
+                        "Światło LED (ledctrl), Telemetria, Kamera, FTPS, Licznik gramów, Spool-Finisher 3MF "
+                        "i Podajnik z suszarki (tryb programowy) działają dalej bez przeszkód."
+                        if is_pl
+                        else "Printer rejected an unsigned MQTT write command (HMS 0500_0500_0001_0007). "
+                        "SpoolPilot automatically suppressed blocked writes to stop printer popups — "
+                        "Chamber LED (ledctrl), Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF, "
+                        "and Dryer Feed Bypass (software mode) continue working seamlessly."
+                    ),
+                    broadcast_ws_cb=self.broadcast_raw,
+                )
+            except Exception as exc:
+                logger.debug("Auth-lock notification skipped: %s", exc)
+        if not already:
+            logger.warning(
+                "Bambu Authorization Control detected (%s, cmd=%s) — switching to Cloud-Safe MQTT write gate (ledctrl stays allowed).",
+                source,
+                cmd or "-",
+            )
+        await self.broadcast("state")
+
+    async def clear_mqtt_write_blocked(self) -> None:
+        self.state["mqtt_write_blocked"] = False
+        self.state["mqtt_write_blocked_source"] = ""
+        self.state["mqtt_write_blocked_cmd"] = ""
+        self.state["mqtt_write_blocked_at"] = None
+        self._mqtt_auth_lock_notified = False
+        await self.broadcast("state")
+
+    async def set_mqtt_cloud_safe_mode(self, mode: str, clear_block: bool = False) -> dict[str, Any]:
+        norm = str(mode or "auto").strip().lower()
+        if norm not in ("auto", "on", "off"):
+            norm = "auto"
+        conn = await get_db()
+        try:
+            await set_setting(conn, "bambu_mqtt_cloud_safe_mode", norm)
+            await conn.commit()
+        finally:
+            await conn.close()
+        self._mqtt_cloud_safe_setting = norm
+        self._notif_prefs["bambu_mqtt_cloud_safe_mode"] = norm
+        self.state["mqtt_cloud_safe_mode"] = norm
+        if clear_block or norm == "off":
+            self.state["mqtt_write_blocked"] = False
+            self.state["mqtt_write_blocked_source"] = ""
+            self.state["mqtt_write_blocked_cmd"] = ""
+            self.state["mqtt_write_blocked_at"] = None
+            self._mqtt_auth_lock_notified = False
+        await self.broadcast("state")
+        return self.get_mqtt_capabilities()
 
     SWEEP_STEP_INTERVAL_SEC: float = 4.0
 
@@ -1321,11 +1566,20 @@ class PrinterHub:
             col = "FFFFFFFF"
         t_min = max(160, min(320, int(nozzle_temp_min or 190)))
         t_max = max(t_min, min(340, int(nozzle_temp_max or 230)))
+        aid_i = int(ams_id)
+        tid_i = int(tray_id)
+        if aid_i in (EXTERNAL_AMS_ID, 255):
+            wire_ams_id, wire_tray_id = 255, 254
+        elif aid_i == EXTERNAL_AMS_ID_2:
+            wire_ams_id, wire_tray_id = 255, 253
+        else:
+            wire_ams_id = max(0, aid_i)
+            wire_tray_id = max(0, tid_i)
         inner: dict[str, Any] = {
             "sequence_id": self._next_seq(),
             "command": "ams_filament_setting",
-            "ams_id": max(0, int(ams_id)),
-            "tray_id": max(0, int(tray_id)),
+            "ams_id": wire_ams_id,
+            "tray_id": wire_tray_id,
             "tray_info_idx": str(tray_info_idx or "GFL99"),
             "tray_color": col,
             "nozzle_temp_min": t_min,
@@ -1942,6 +2196,37 @@ class PrinterHub:
                 "active_bed_cooling": False,
             }
 
+        if self.is_mqtt_write_restricted():
+            self._bed_cooldown_armed = True
+            self._bed_cooldown_target_c = eff_target
+            self._bed_cooldown_target_override = eff_target if target_c is not None else None
+            self._bed_cooldown_title = self.state.get("subtask_name") or self.state.get("last_finished_title") or ""
+            self.state["bed_cooldown_waiting"] = True
+            self.state["bed_cooldown_target"] = eff_target
+            self.state["active_bed_cooling"] = False
+            self.state["active_bed_sweep"] = False
+            self.state["stage_pl"] = (
+                f"❄️ Ciche chłodzenie pasywne (Cloud-Safe): {bed_c:.0f}°C → {eff_target:.0f}°C"
+                if self._is_pl()
+                else f"❄️ Passive cooldown watch (Cloud-Safe): {bed_c:.0f}°C → {eff_target:.0f}°C"
+            )
+            await self.broadcast("state")
+            return {
+                "ok": True,
+                "armed": True,
+                "passive_only": True,
+                "mqtt_write_blocked": True,
+                "target_c": eff_target,
+                "current_bed_c": bed_c,
+                "active_bed_cooling": False,
+                "active_bed_sweep": False,
+                "message": (
+                    f"Tryb Cloud-Safe: uzbrojono pasywny alert chłodzenia stołu ({eff_target:.0f}°C) + miganie LED bez wysyłania zablokowanego G-code."
+                    if self._is_pl()
+                    else f"Cloud-Safe mode: armed passive bed cooldown alert ({eff_target:.0f}°C) + LED blink without sending blocked G-code."
+                ),
+            }
+
         # Ensure bed & nozzle heaters are explicitly turned off before blasting cooling fans
         self._publish_command(
             {
@@ -2087,6 +2372,19 @@ class PrinterHub:
         serial = self.state.get("serial_number")
         if cl is None or not serial:
             return False
+        cmd = ""
+        for section_val in payload.values():
+            if isinstance(section_val, dict) and section_val.get("command"):
+                cmd = str(section_val.get("command") or "").strip().lower()
+                break
+        # Whitelisted commands (`ledctrl`, `pushall`, `get_version`, `get_accessories`) are ALWAYS allowed!
+        if cmd not in BAMBU_MQTT_WHITELIST_COMMANDS and self.is_mqtt_write_restricted():
+            if cmd in BAMBU_MQTT_RESTRICTED_COMMANDS or bool(cmd):
+                logger.info(
+                    "Cloud-Safe gate: suppressed restricted Bambu MQTT write '%s' to prevent HMS_0500_0500_0001_0007.",
+                    cmd,
+                )
+                return False
         try:
             info = cl.publish(f"device/{serial}/request", json.dumps(payload), qos=1)
             return info.rc == mqtt.MQTT_ERR_SUCCESS
@@ -2161,6 +2459,11 @@ class PrinterHub:
         return ok
 
     async def _bambu_print_action(self, action: str) -> tuple[bool, str]:
+        if self.is_mqtt_write_restricted():
+            return (
+                False,
+                "Blocked by Bambu Authorization Control (Cloud-Safe mode active — use Bambu Handy or enable LAN Developer Mode).",
+            )
         ok = self._publish_command(
             {
                 "print": {
@@ -2227,6 +2530,16 @@ class PrinterHub:
         }
         if preset not in gcodes:
             return {"ok": False, "error": "Unknown workshop command"}
+        if self.is_mqtt_write_restricted():
+            return {
+                "ok": False,
+                "mqtt_write_blocked": True,
+                "error": (
+                    "Tryb Cloud-Safe: firmware Bambu blokuje zdalne G-code bez trybu Developer Mode. Użyj Bambu Handy lub panelu drukarki."
+                    if self._is_pl()
+                    else "Cloud-Safe mode: Bambu firmware blocks unsigned remote G-code without Developer Mode. Use Bambu Handy or the printer screen."
+                ),
+            }
 
         gcode_line, desc_pl = gcodes[preset]
         ok = self._publish_command(
@@ -3116,14 +3429,27 @@ class PrinterHub:
                     sw = mod.get("sw_ver") or ""
                     if sw:
                         self.state["firmware_version"] = sw
+                        self.state["auth_locked_fw_suspected"] = is_bambu_auth_locked_firmware(
+                            str(self.state.get("model") or ""), sw
+                        )
                         if mod.get("name") == "ota":
                             break
             await self.broadcast("state")
             return
 
+        # Live detection of Bambu Authorization Control MQTT command rejection
+        # (result=fail with verify/authorization reason or err_code=84033547)
+        verify_failed, failed_cmd = _payload_has_mqtt_verify_failed(data)
+        if verify_failed:
+            await self.mark_mqtt_write_blocked("mqtt_verify_failed", failed_cmd)
+
         pr = data.get("print")
         if not isinstance(pr, dict):
             return
+
+        # Detect HMS_0500_0500_0001_0007 ("MQTT command verification failed") directly from telemetry
+        if _hms_has_mqtt_verify_failed(pr.get("hms")):
+            await self.mark_mqtt_write_blocked("hms_0500_0500_0001_0007")
 
         if "nozzle_temper" in pr:
             self.state["nozzle_temp"] = _float_or_none(pr.get("nozzle_temper")) or 0.0
@@ -3480,7 +3806,7 @@ class PrinterHub:
                     ),
                     broadcast_ws_cb=self.broadcast_raw,
                 )
-            if was_active_fan and (prefs.get("blink_led_on_finish") or "false").lower() == "true" and self.supports_chamber_light():
+            if (was_active_fan or self.is_mqtt_write_restricted()) and (prefs.get("blink_led_on_finish") or "false").lower() == "true" and self.supports_chamber_light():
                 try:
                     asyncio.create_task(self.blink_chamber_light(3))
                 except Exception as exc:
@@ -5983,8 +6309,19 @@ class PrinterHub:
             engaged_fan = False
             used_aux_only = False
             passive_tall = False
+            passive_cloud_safe = False
             if wants_active_cool:
-                if is_tall_no_overhead:
+                if self.is_mqtt_write_restricted():
+                    # Cloud-Safe firmware blocks gcode_line (M106/G1) -> passive watch + 35°C alert + allowed LED blink!
+                    passive_cloud_safe = True
+                    self.state["active_bed_cooling"] = False
+                    self.state["active_bed_sweep"] = False
+                    self.state["stage_pl"] = (
+                        f"❄️ Ciche chłodzenie pasywne (Cloud-Safe): {bed_c:.0f}°C → {target_c:.0f}°C"
+                        if is_pl
+                        else f"❄️ Passive cooldown watch (Cloud-Safe): {bed_c:.0f}°C → {target_c:.0f}°C"
+                    )
+                elif is_tall_no_overhead:
                     if self._is_enclosed_bambu():
                         # CoreXY: run ONLY Aux (P2) + Chamber (P3); keep P1 OFF over purge chute!
                         used_aux_only = True
@@ -6016,6 +6353,12 @@ class PrinterHub:
                     f" Wysoki model: chłodzenie CoreXY wyłącznie Aux P2 + Komora P3 (P1 wyłączony) z {bed_c:.0f}°C do {target_c:.0f}°C."
                     if is_pl
                     else f" Tall model: CoreXY Aux P2 + Chamber P3 cooling only (P1 off) from {bed_c:.0f}°C to {target_c:.0f}°C."
+                )
+            elif passive_cloud_safe:
+                bed_note = (
+                    f" Tryb Cloud-Safe: pasywne chłodzenie stołu ({bed_c:.0f}°C → {target_c:.0f}°C) + powiadomienie i mrugnięcie LED po ostygnięciu."
+                    if is_pl
+                    else f" Cloud-Safe mode: passive bed cooldown watch ({bed_c:.0f}°C → {target_c:.0f}°C) + alert and LED blink once cool."
                 )
             elif passive_tall:
                 bed_note = (

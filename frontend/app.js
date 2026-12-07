@@ -1181,6 +1181,7 @@ function renderPrinterLive(pr) {
   const portSuffix = !isBambu && (pr.port || state.dashboard?.printer_config?.port) ? `:${pr.port || state.dashboard?.printer_config?.port}` : "";
   $("#live-printer-ip").textContent = pr.ip_address ? `${pr.ip_address}${portSuffix}` : _t("live.no_ip", "No IP");
   $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : drvMeta.proto;
+  if (typeof renderMqttAuthLockBanner === "function") renderMqttAuthLockBanner(pr);
   if (connected && pr.wifi_signal) {
     $("#live-wifi-wrap").classList.remove("hidden");
     $("#live-printer-wifi").textContent = pr.wifi_signal;
@@ -4950,6 +4951,111 @@ window.analyzePcSpoolFinisher = async () => {
   }
 };
 
+function renderMqttAuthLockBanner(pr) {
+  const pl = isPlLang();
+  const banner = document.getElementById("mqtt-auth-lock-banner");
+  const modeSel = document.getElementById("sel-mqtt-cloud-safe-mode");
+  const badge = document.getElementById("mqtt-cloud-safe-status-badge");
+  const lblTitle = document.getElementById("lbl-mqtt-cloud-safe-title");
+  const lblSub = document.getElementById("lbl-mqtt-cloud-safe-sub");
+  const retryBtn = document.getElementById("btn-mqtt-retry-writes");
+  const mode = String(pr?.mqtt_cloud_safe_mode || "auto").toLowerCase();
+  const restricted = Boolean(pr?.mqtt_write_restricted || pr?.mqtt_write_blocked || mode === "on");
+  if (modeSel && modeSel.value !== mode) modeSel.value = mode;
+  if (lblTitle) lblTitle.textContent = pl ? "🛡️ Tryb sterowania Bambu MQTT" : "🛡️ Bambu MQTT Control Mode";
+  if (lblSub) {
+    lblSub.textContent = pl
+      ? "Światło LED (ledctrl), Telemetria, Kamera, FTPS, Licznik gramów, Spool-Finisher 3MF i Podajnik z suszarki (programowy) działają zawsze — nawet na zablokowanym firmware w chmurze."
+      : "Chamber LED (ledctrl), Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF & software Dryer Feed Bypass always work — even on locked Cloud firmware.";
+  }
+  if (retryBtn) retryBtn.textContent = pl ? "🔄 Ponów zapis MQTT" : "🔄 Retry Writes";
+  if (badge) {
+    if (restricted) {
+      badge.className = "badge warn";
+      badge.textContent = pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)";
+    } else if (mode === "off") {
+      badge.className = "badge";
+      badge.textContent = pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)";
+    } else {
+      badge.className = "badge";
+      badge.textContent = pl ? "✅ Auto (Pełny MQTT)" : "✅ Auto (Full MQTT)";
+    }
+  }
+  if (!banner) return;
+  const isBambu = String(pr?.driver_type || "bambu").toLowerCase() === "bambu";
+  if (!isBambu || !restricted) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+  banner.classList.remove("hidden");
+  const srcNote = pr?.mqtt_write_blocked_source === "hms_0500_0500_0001_0007"
+    ? "HMS 0500_0500_0001_0007"
+    : (mode === "on" ? (pl ? "tryb ręczny Cloud-Safe" : "manual Cloud-Safe") : "Bambu Authorization Control");
+  banner.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%">
+      <div style="min-width:220px;flex:1;font-size:0.84rem;line-height:1.45">
+        <strong>🛡️ ${pl ? "Tryb Cloud-Safe aktywny" : "Cloud-Safe Mode Active"}</strong>
+        <span class="badge warn" style="margin-left:6px">${esc(srcNote)}</span>
+        <div class="muted-line" style="margin-top:4px;font-size:0.79rem">
+          ${pl
+            ? "✅ Działają w 100% bez błędów: <strong>💡 Światło LED (ledctrl)</strong>, Telemetria na żywo, Kamera, FTPS, Licznik gramów, Spool-Finisher 3MF (→ Bambu Connect), Podajnik z suszarki i Smart Plug. Zablokowane komendy zapisu MQTT zostały wyciszone (zero popupów na drukarce)."
+            : "✅ Working 100% popup-free: <strong>💡 Chamber LED (ledctrl)</strong>, Live Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF (→ Bambu Connect), Software Dryer Feed Bypass &amp; Smart Plug. Restricted MQTT write packets are muted so the printer never pops up errors."}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="setPcMqttCloudSafeMode('auto', true)">🔄 ${pl ? "Ponów zapis MQTT" : "Retry MQTT Writes"}</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="switchTab('settings');setPcSettingsCat('printers')">⚙️ ${pl ? "Ustawienia MQTT" : "MQTT Settings"}</button>
+      </div>
+    </div>
+  `;
+}
+
+window.setPcMqttCloudSafeMode = async (mode, clearBlock = false) => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/printer/mqtt-cloud-safe", {
+      method: "POST",
+      body: JSON.stringify({ mode: String(mode || "auto"), clear_block: Boolean(clearBlock) }),
+    });
+    await loadDashboard();
+    toast(
+      res.mqtt_write_restricted
+        ? (pl ? "🛡️ Włączono tryb Cloud-Safe (LED + odczyt, zero błędów na drukarce)" : "🛡️ Cloud-Safe mode enabled (LED + read-only, zero popups)")
+        : (pl ? "🔄 Odblokowano pełne komendy MQTT (Auto / Developer Mode)" : "🔄 MQTT writes re-enabled (Auto / Developer Mode)")
+    );
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.openInBambuConnect = async (localFilePath, displayName, fallbackUrl) => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/printer/bambu-connect-open", {
+      method: "POST",
+      body: JSON.stringify({
+        file_path: String(localFilePath || ""),
+        name: String(displayName || ""),
+        launch_local: true,
+      }),
+    });
+    if (res && res.launched_local) {
+      toast(pl ? "🚀 Otwarto plik w Bambu Connect!" : "🚀 Opened file in Bambu Connect!");
+      return;
+    }
+    if (res && res.bambu_connect_url) {
+      window.location.href = res.bambu_connect_url;
+      return;
+    }
+  } catch (_) {}
+  if (fallbackUrl) {
+    window.location.href = fallbackUrl;
+  } else {
+    toast(pl ? "⚠️ Zainstaluj oficjalną aplikację Bambu Connect, aby wysyłać pliki 1-klikiem." : "⚠️ Install official Bambu Connect to send files in 1 click.", "error");
+  }
+};
+
 window.buildPcSpoolFinisher = async () => {
   const pl = isPlLang();
   const file = document.getElementById("inp-sf-3mf-file")?.files?.[0];
@@ -4976,9 +5082,12 @@ window.buildPcSpoolFinisher = async () => {
     if (box) {
       box.classList.remove("hidden", "warn");
       box.classList.add("ok");
+      const bcBtn = d.bambu_connect_url
+        ? ` <button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="openInBambuConnect(${esc(JSON.stringify(d.local_file_path || ""))}, ${esc(JSON.stringify(d.output_filename || ""))}, ${esc(JSON.stringify(d.bambu_connect_url || ""))})">🚀 ${pl ? "Otwórz w Bambu Connect" : "Open in Bambu Connect"}</button>`
+        : "";
       box.innerHTML = pl
-        ? `🎉 <strong>Gotowe! Wygenerowano ${esc(d.output_filename)}</strong><br>Automatyczna zmiana <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> na warstwie <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Pobierz ${esc(d.output_filename)}</a>`
-        : `🎉 <strong>Ready! Generated ${esc(d.output_filename)}</strong><br>Automatic switch <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> at layer <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Download ${esc(d.output_filename)}</a>`;
+        ? `🎉 <strong>Gotowe! Wygenerowano ${esc(d.output_filename)}</strong><br>Automatyczna zmiana <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> na warstwie <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Pobierz ${esc(d.output_filename)}</a>${bcBtn}</div>`
+        : `🎉 <strong>Ready! Generated ${esc(d.output_filename)}</strong><br>Automatic switch <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> at layer <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Download ${esc(d.output_filename)}</a>${bcBtn}</div>`;
     }
     toast(pl ? "✅ Wygenerowano Spool-Finisher .gcode.3mf!" : "✅ Generated Spool-Finisher .gcode.3mf!");
   } catch (err) {
@@ -5151,7 +5260,14 @@ window.activatePcSmartAutoRefill = async () => {
     if (box) {
       box.classList.remove("hidden", "ok", "warn");
       const sp = res.spoof || {};
-      if (res.strategy === "instant_backup_clone") {
+      if (res.strategy === "cloud_safe_guided") {
+        box.classList.add("ok");
+        const steps = pl ? (res.manual_steps_pl || []) : (res.manual_steps_en || []);
+        const listHtml = steps.map((s) => `<div style="margin-top:4px">${esc(s)}</div>`).join("");
+        box.innerHTML = pl
+          ? `🛡️ <strong>Tryb Cloud-Safe (zero błędów na drukarce!)</strong> — zapisano parę <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> do automatycznego podziału gramów.${listHtml}`
+          : `🛡️ <strong>Cloud-Safe Mode (zero printer popups!)</strong> — armed <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> for live gram-splitting.${listHtml}`;
+      } else if (res.strategy === "instant_backup_clone") {
         box.classList.add("ok");
         box.innerHTML = pl
           ? `✅ <strong>Gotowe bez dotykania drukarki!</strong> Włączono <em>AMS Filament Backup</em> i sklonowano profil <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}). Gdy ${esc(sp.source_label)} zejdzie do 0 g, drukarka sama przełączy się na ${esc(sp.backup_label)}!`
@@ -5329,7 +5445,11 @@ window.enablePcDryerFeed = async () => {
     if (box) {
       box.classList.remove("hidden", "ok", "warn");
       const prof = res.profile || {};
-      if (res.requires_tip_reinsert) {
+      if (res.cloud_safe_applied) {
+        box.classList.add("ok");
+        const hint = pl ? (res.manual_printer_hint_pl || "") : (res.manual_printer_hint_en || "");
+        box.innerHTML = `🛡️ <strong>${pl ? `Wlot ${esc(res.slot_label)} zasilany z suszarki (tryb Cloud-Safe — zero błędów)!` : `Inlet ${esc(res.slot_label)} in Dryer Feed Bypass (Cloud-Safe — zero popups)!`}</strong><br>${esc(hint)}`;
+      } else if (res.requires_tip_reinsert) {
         box.classList.add("warn");
         box.innerHTML = pl
           ? `⏳ <strong>Wlot ${esc(res.slot_label)} przełączony na suszarkę (szpula z uchwytu zapamiętana)!</strong> Ponieważ uchwyt miał wczytany chip Bambu RFID, wysuń stary filament z wlotu <strong>${esc(res.slot_label)}</strong> i wsuń filament z suszarki — SpoolPilot automatycznie wgra profil <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong> bez skanowania RFID!`
@@ -5366,9 +5486,13 @@ window.disablePcDryerFeed = async (amsId, slotId) => {
     if (box) {
       box.classList.remove("hidden", "warn");
       box.classList.add("ok");
-      box.textContent = pl
-        ? `↩️ Zakończono tryb suszarki na wlocie ${res.slot_label} — przywrócono szpulę z uchwytu i auto-odczyt RFID!`
-        : `↩️ Ended Dryer Feed on ${res.slot_label} — restored parked hub spool and automatic RFID read!`;
+      box.textContent = res.cloud_safe_applied
+        ? (pl
+          ? `🛡️ Zakończono tryb suszarki na wlocie ${res.slot_label} — przywrócono zaparkowaną szpulę z uchwytu (Cloud-Safe, zero błędów)!`
+          : `🛡️ Ended Dryer Feed on ${res.slot_label} — restored parked hub spool (Cloud-Safe, zero popups)!`)
+        : (pl
+          ? `↩️ Zakończono tryb suszarki na wlocie ${res.slot_label} — przywrócono szpulę z uchwytu i auto-odczyt RFID!`
+          : `↩️ Ended Dryer Feed on ${res.slot_label} — restored parked hub spool and automatic RFID read!`);
     }
     toast(pl ? `↩️ Przywrócono uchwyt na ${res.slot_label}!` : `↩️ Restored hub spool on ${res.slot_label}!`);
     await loadDashboard();
@@ -15439,7 +15563,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.84";
+    const curVer = info?.current_version || "8.3.85";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

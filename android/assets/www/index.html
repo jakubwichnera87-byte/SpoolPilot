@@ -578,6 +578,8 @@
       </div>
     </div>
 
+    <div id="mob-mqtt-auth-lock-banner" class="card hidden" style="border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.10);margin-bottom:8px;padding:10px 12px"></div>
+
     <!-- MULTI-AMS SLOTS CARD (Core printer telemetry right below live strip) -->
     <div class="card">
       <div class="row" style="margin-bottom:6px;flex-wrap:wrap">
@@ -2272,7 +2274,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.84",
+      getAppVersion: () => "8.3.85",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4481,6 +4483,12 @@
         return;
       }
 
+      if (bundle.mqtt_capabilities && typeof bundle.mqtt_capabilities === "object") {
+        store.mqtt_capabilities = bundle.mqtt_capabilities;
+      }
+      if (bundle.mqtt_write_blocked !== undefined) store.mqtt_write_blocked = Boolean(bundle.mqtt_write_blocked);
+      if (bundle.mqtt_write_restricted !== undefined) store.mqtt_write_restricted = Boolean(bundle.mqtt_write_restricted);
+      if (bundle.mqtt_cloud_safe_mode) store.mqtt_cloud_safe_mode = String(bundle.mqtt_cloud_safe_mode);
       const prevLan = store.lan_base_url;
       const prevRem = store.remote_base_url;
       const prevTts = store.tts_on;
@@ -5201,10 +5209,85 @@
       img.src = snapUrl;
     }
 
+    const MOB_MQTT_WHITELIST = new Set(["ledctrl", "pushall", "get_version", "get_accessories"]);
+    function isMobMqttWriteRestricted() {
+      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
+      if (drv !== "bambu") return false;
+      const mode = String(store.mqtt_cloud_safe_mode || "auto").toLowerCase();
+      if (mode === "on") return true;
+      if (mode === "off") return false;
+      return Boolean(store.mqtt_write_restricted || store.mqtt_write_blocked || window._mobLocalMqttWriteBlocked);
+    }
+
+    function markMobMqttWriteBlocked(source, cmd) {
+      const already = Boolean(window._mobLocalMqttWriteBlocked || store.mqtt_write_blocked);
+      window._mobLocalMqttWriteBlocked = true;
+      store.mqtt_write_blocked = true;
+      store.mqtt_write_restricted = true;
+      if (!already) {
+        const pl = isMobPl();
+        showMobToast(
+          pl
+            ? "🛡️ Tryb Cloud-Safe: wykryto blokadę zapisu MQTT (HMS 0500_0500_0001_0007). 💡 Światło LED i telemetria działają bez błędów!"
+            : "🛡️ Cloud-Safe: detected MQTT write lock (HMS 0500_0500_0001_0007). 💡 Chamber LED & telemetry keep working popup-free!",
+          "warn"
+        );
+      }
+      renderMobMqttAuthLockBanner();
+    }
+
+    async function retryMobMqttWrites() {
+      window._mobLocalMqttWriteBlocked = false;
+      store.mqtt_write_blocked = false;
+      store.mqtt_write_restricted = false;
+      store.mqtt_cloud_safe_mode = "auto";
+      await callPcIfReachable("POST", "/api/printer/mqtt-cloud-safe", { mode: "auto", clear_block: true }, { force: true }).catch(() => null);
+      renderMobMqttAuthLockBanner();
+      const pl = isMobPl();
+      showMobToast(pl ? "🔄 Odblokowano próby zapisu MQTT (Auto)" : "🔄 Re-enabled MQTT write attempts (Auto)", "ok");
+    }
+
+    function renderMobMqttAuthLockBanner() {
+      const el = document.getElementById("mob-mqtt-auth-lock-banner");
+      if (!el) return;
+      if (!isMobMqttWriteRestricted()) {
+        el.classList.add("hidden");
+        el.innerHTML = "";
+        return;
+      }
+      const pl = isMobPl();
+      el.classList.remove("hidden");
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="flex:1;min-width:180px;font-size:0.78rem;line-height:1.4">
+            <strong>🛡️ ${pl ? "Tryb Cloud-Safe aktywny" : "Cloud-Safe Mode Active"}</strong>
+            <div class="muted" style="margin-top:3px;font-size:0.72rem">
+              ${pl
+                ? "✅ Działają: 💡 Światło LED (ledctrl), Telemetria, Kamera, Licznik gramów i Podajnik Suszarki (programowy). Zablokowane komendy MQTT wyciszone (zero błędów na drukarce)."
+                : "✅ Active: 💡 Chamber LED (ledctrl), Telemetry, Camera, Gram Tracking &amp; Software Dryer Feed. Blocked MQTT writes are muted (zero printer popups)."}
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="retryMobMqttWrites()">🔄 ${pl ? "Ponów MQTT" : "Retry MQTT"}</button>
+        </div>
+      `;
+    }
+
     function sendBambuMqttDirect(payloadObj) {
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
       const sn = String(store.printer?.serial_number || "").trim();
       if (drv !== "bambu" || !sn || !Bridge || typeof Bridge.sendMqttCommand !== "function") return false;
+      let cmd = "";
+      try {
+        for (const v of Object.values(payloadObj || {})) {
+          if (v && typeof v === "object" && v.command) {
+            cmd = String(v.command).trim().toLowerCase();
+            break;
+          }
+        }
+      } catch (_) {}
+      if (cmd && !MOB_MQTT_WHITELIST.has(cmd) && isMobMqttWriteRestricted()) {
+        return false;
+      }
       try {
         return Boolean(Bridge.sendMqttCommand(sn, JSON.stringify(payloadObj)));
       } catch (_) {
@@ -14226,6 +14309,7 @@
       if (hdrDot) {
         hdrDot.textContent = isOnline ? "🟢" : (live.connStatus === "connecting" || (live.brokerConnected && live.connStatus !== "offline") ? "🟡" : "🔴");
       }
+      renderMobMqttAuthLockBanner();
       const liveCardEl = document.getElementById("mob-live-strip-card");
       if (liveCardEl) {
         liveCardEl.classList.toggle("mob-live-online", isOnline);
@@ -17511,6 +17595,28 @@
         const parsed = safeJsonParse(jsonStr, null);
         if (!parsed || typeof parsed !== "object") return;
         const pr = parsed.print;
+        for (const sk of ["print", "system", "mc_print", "xcam"]) {
+          const sec = parsed[sk];
+          if (sec && typeof sec === "object") {
+            const res = String(sec.result || "").toLowerCase();
+            const rsn = String(sec.reason || sec.err_msg || "").toLowerCase();
+            const ec = Number(sec.err_code ?? sec.return_code ?? 0);
+            if (ec === 84033547 || ec === 0x0502050B || ((res === "fail" || res === "failed" || res === "error") && (rsn.includes("verif") || rsn.includes("authoriz") || rsn.includes("0500_0500_0001_0007")))) {
+              markMobMqttWriteBlocked("mqtt_verify_failed", String(sec.command || ""));
+            }
+          }
+        }
+        if (pr && Array.isArray(pr.hms)) {
+          const hit = pr.hms.some((h) => {
+            if (!h || typeof h !== "object") return false;
+            const a = Number(h.attr);
+            const c = Number(h.code);
+            if (a === 83887360 && c === 65543) return true;
+            const j = `${h.attr}_${h.code}`.replace(/-/g, "_").toUpperCase();
+            return j.includes("0500_0500_0001_0007") || j.includes("05000500_00010007");
+          });
+          if (hit) markMobMqttWriteBlocked("hms_0500_0500_0001_0007", "");
+        }
         if (pr || parsed.info) {
           live.online = true;
           live.brokerConnected = true;
@@ -19167,7 +19273,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.84";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.85";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -20117,7 +20223,10 @@
         try { d = JSON.parse(r.body || "{}"); } catch (_) {}
         if (box) {
           box.classList.remove("hidden");
-          if (d.strategy === "rfid_tip_unlock") {
+          if (d.strategy === "cloud_safe_guided") {
+            const steps = pl ? (d.manual_steps_pl || []) : (d.manual_steps_en || []);
+            box.textContent = (pl ? "🛡️ Tryb Cloud-Safe (zero błędów na drukarce): " : "🛡️ Cloud-Safe mode (zero printer popups): ") + steps.join(" ");
+          } else if (d.strategy === "rfid_tip_unlock") {
             box.textContent = pl
               ? `🔓 Oba sloty mają RFID Bambu. Bez przekładania szpul: wysuń końcówkę filamentu z ${d.spoofed_label} na 3 cm i wsuń z powrotem — SpoolPilot sam sklonuje profil!`
               : `🔓 Both slots have Bambu RFID. No spool swap: pull filament tip 3 cm out of ${d.spoofed_label} and reinsert — SpoolPilot will auto-clone!`;
@@ -20127,8 +20236,12 @@
               : `✅ Ready with zero touch! Enabled AMS Filament Backup and paired slots (${d.strategy === "instant_source_clone" ? "smart RFID auto-direction" : "backup clone"}).`;
           }
         }
-        showMobToast(d.requires_tip_reinsert ? (pl ? `🔓 Wysuń/wsuń końcówkę 3 cm w ${d.spoofed_label}!` : `🔓 Pull/reinsert tip 3 cm in ${d.spoofed_label}!`) : (pl ? "⚡ 1-Klik 0 g Auto-Refill aktywny!" : "⚡ 1-Click 0 g Auto-Refill active!"), d.requires_tip_reinsert ? "warn" : "ok");
+        showMobToast(d.requires_tip_reinsert ? (pl ? `🔓 Wysuń/wsuń końcówkę 3 cm w ${d.spoofed_label}!` : `🔓 Pull/reinsert tip 3 cm in ${d.spoofed_label}!`) : (d.strategy === "cloud_safe_guided" ? (pl ? "🛡️ Cloud-Safe Auto-Refill gotowy (zero błędów)!" : "🛡️ Cloud-Safe Auto-Refill armed (zero popups)!") : (pl ? "⚡ 1-Klik 0 g Auto-Refill aktywny!" : "⚡ 1-Click 0 g Auto-Refill active!")), d.requires_tip_reinsert ? "warn" : "ok");
         openMobAmsSwapModal();
+        return;
+      }
+      if (isMobMqttWriteRestricted()) {
+        showMobToast(pl ? "🛡️ Tryb Cloud-Safe: ustaw identyczny kolor w Bambu Handy i włącz AMS Filament Backup (zero popupów)." : "🛡️ Cloud-Safe: match color in Bambu Handy & enable AMS Filament Backup (zero popups).", "warn");
         return;
       }
       // Standalone Direct LAN MQTT fallback: enable auto_switch_filament + mirror source spool onto backup
@@ -20165,28 +20278,36 @@
         try { d = JSON.parse(r.body || "{}"); } catch (_) {}
         if (box) {
           box.classList.remove("hidden");
-          box.textContent = d.requires_tip_reinsert
-            ? (pl ? `⏳ Wlot ${d.slot_label} przełączony na suszarkę! Wyjmij końcówkę starego filamentu i wsuń filament z suszarki — SpoolPilot sam wgra profil!` : `⏳ Inlet ${d.slot_label} switched to Dryer Feed! Pull old tip out & insert dryer filament — SpoolPilot will auto-inject profile!`)
-            : (pl ? `✅ Wlot ${d.slot_label} zasilany z suszarki! Gramy i Pre-Flight rozliczą szpulę z suszarki.` : `✅ Inlet ${d.slot_label} now uses Dryer Feed! Grams & Pre-Flight now track the dryer spool.`);
+          if (d.cloud_safe_applied) {
+            box.textContent = "🛡️ " + (pl ? (d.manual_printer_hint_pl || `Wlot ${d.slot_label} zasilany z suszarki (Cloud-Safe, zero błędów)!`) : (d.manual_printer_hint_en || `Inlet ${d.slot_label} in Dryer Feed Bypass (Cloud-Safe, zero popups)!`));
+          } else {
+            box.textContent = d.requires_tip_reinsert
+              ? (pl ? `⏳ Wlot ${d.slot_label} przełączony na suszarkę! Wyjmij końcówkę starego filamentu i wsuń filament z suszarki — SpoolPilot sam wgra profil!` : `⏳ Inlet ${d.slot_label} switched to Dryer Feed! Pull old tip out & insert dryer filament — SpoolPilot will auto-inject profile!`)
+              : (pl ? `✅ Wlot ${d.slot_label} zasilany z suszarki! Gramy i Pre-Flight rozliczą szpulę z suszarki.` : `✅ Inlet ${d.slot_label} now uses Dryer Feed! Grams & Pre-Flight now track the dryer spool.`);
+          }
         }
         showMobToast(pl ? `🔥 Włączono suszarkę na ${d.slot_label}!` : `🔥 Dryer Feed enabled on ${d.slot_label}!`, "ok");
         refreshMobDryerFeedList();
         pullSilentBundleFromPc(true);
         return;
       }
-      // Standalone Direct LAN fallback
-      sendBambuMqttDirect({
-        print: { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: aid, tray_read_option: false, startup_read_option: false },
-      });
+      // Standalone Direct LAN / Cloud-Safe software fallback
       const slObj = (store.slots || []).find(x => Number(x.ams_id) === aid && Number(x.slot_id) === sid);
       if (slObj) {
         const parkedId = slObj.spool_id && Number(slObj.spool_id) !== Number(spIdRaw) ? Number(slObj.spool_id) : (slObj.dryer_feed?.parked_spool_id || null);
-        slObj.dryer_feed = { mode: "dryer_feed", dryer_spool_id: Number(spIdRaw), parked_spool_id: parkedId, dryer_label: note || "External Dryer" };
+        slObj.dryer_feed = { mode: "dryer_feed", dryer_spool_id: Number(spIdRaw), parked_spool_id: parkedId, dryer_label: note || "External Dryer", cloud_safe: isMobMqttWriteRestricted() };
         slObj.spool_id = Number(spIdRaw);
         save();
         renderAll();
       }
-      await pushMobVirtualRfid(Number(spIdRaw), aid, sid, { silentAssign: true });
+      if (!isMobMqttWriteRestricted()) {
+        sendBambuMqttDirect({
+          print: { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: aid, tray_read_option: false, startup_read_option: false },
+        });
+        await pushMobVirtualRfid(Number(spIdRaw), aid, sid, { silentAssign: true });
+      } else {
+        showMobToast(pl ? "🛡️ Włączono podawanie z suszarki (Cloud-Safe, zero błędów)!" : "🛡️ Dryer Feed enabled (Cloud-Safe, zero popups)!", "ok");
+      }
       refreshMobDryerFeedList();
     }
 
@@ -20206,7 +20327,7 @@
         pullSilentBundleFromPc(true);
         return;
       }
-      // Standalone Direct LAN fallback
+      // Standalone Direct LAN / Cloud-Safe fallback
       const slObj = (store.slots || []).find(x => Number(x.ams_id) === aid && Number(x.slot_id) === sid);
       if (slObj) {
         const parkedId = slObj.dryer_feed?.parked_spool_id || null;
@@ -20215,10 +20336,12 @@
         save();
         renderAll();
       }
-      sendBambuMqttDirect({
-        print: { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: aid, tray_read_option: true, startup_read_option: true },
-      });
-      showMobToast(pl ? "↩️ Przywrócono uchwyt (Direct LAN)!" : "↩️ Restored hub spool (Direct LAN)!", "ok");
+      if (!isMobMqttWriteRestricted()) {
+        sendBambuMqttDirect({
+          print: { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: aid, tray_read_option: true, startup_read_option: true },
+        });
+      }
+      showMobToast(pl ? "↩️ Przywrócono uchwyt!" : "↩️ Restored hub spool!", "ok");
       refreshMobDryerFeedList();
     }
 
@@ -20384,12 +20507,23 @@
       const tMin = Number(sp.nozzle_temp_min || defTemps[0]);
       const tMax = Number(sp.nozzle_temp_max || defTemps[1]);
       const idx = _mobResolveTrayInfoIdx(sp);
+      if (isMobMqttWriteRestricted()) {
+        showMobToast(
+          pl
+            ? `🛡️ Tryb Cloud-Safe: przypisano szpulę do ${slotLbl} w SpoolPilot (bez wysyłania zablokowanego zapisu MQTT).`
+            : `🛡️ Cloud-Safe: assigned spool to ${slotLbl} in SpoolPilot (no blocked MQTT write sent).`,
+          "ok"
+        );
+        return;
+      }
+      const wireAms = (numAms === 255 || numAms === 254) ? 255 : numAms;
+      const wireTray = numAms === 255 ? 254 : (numAms === 254 ? 253 : numSlot);
       const sent1 = sendBambuMqttDirect({
         print: {
           sequence_id: String(Date.now() % 900000),
           command: "ams_filament_setting",
-          ams_id: numAms,
-          tray_id: numSlot,
+          ams_id: wireAms,
+          tray_id: wireTray,
           tray_info_idx: idx,
           tray_color: rgba8,
           nozzle_temp_min: tMin,

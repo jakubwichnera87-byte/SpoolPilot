@@ -664,7 +664,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.84", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.85", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -2660,7 +2660,13 @@ async def get_dashboard(request: Request, lang: str = ""):
                 if isinstance(pr_item, dict):
                     pr_item["access_code"] = ""
         active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints, lang=ui_lang, settings=settings)
-        printer_live_out = {**hub.state, "active_print_filament": active_print_filament}
+        mqtt_caps = hub.get_mqtt_capabilities()
+        printer_live_out = {
+            **hub.state,
+            "active_print_filament": active_print_filament,
+            "mqtt_write_restricted": bool(mqtt_caps.get("mqtt_write_restricted")),
+            "mqtt_capabilities": mqtt_caps,
+        }
 
         sync_info = get_last_sync_info()
         fil_cost = round(float(st["total_cost_pln"] or 0.0), 2)
@@ -2929,6 +2935,77 @@ async def camera_snapshot():
 # --- Printer Live Controls ---
 
 
+def build_bambu_connect_url(abs_path: Path, name: str = "") -> str:
+    """Build official Bambu Lab Bambu Connect URL scheme for 1-click .gcode.3mf handoff on locked Cloud-mode printers.
+    Documented by Bambu Lab wiki: bambu-connect://import-file?path=<encoded_path>&name=<encoded_name>&version=1.0.0"""
+    from urllib.parse import quote
+
+    resolved = str(abs_path.resolve())
+    display_name = str(name or abs_path.name).strip() or abs_path.name
+    return (
+        f"bambu-connect://import-file?path={quote(resolved, safe='')}"
+        f"&name={quote(display_name, safe='')}&version=1.0.0"
+    )
+
+
+class MqttCloudSafeRequest(BaseModel):
+    mode: str = Field("auto", pattern="^(auto|on|off)$")
+    clear_block: bool = False
+
+
+class BambuConnectOpenRequest(BaseModel):
+    file_path: str = Field(..., min_length=1, max_length=1024)
+    name: str = Field(default="", max_length=256)
+    launch_local: bool = False
+
+
+@app.get("/api/printer/mqtt-capabilities")
+async def get_printer_mqtt_capabilities():
+    """Return live Bambu Authorization Control capability matrix (ledctrl/telemetry/FTPS/camera vs MQTT writes)."""
+    return {"ok": True, **hub.get_mqtt_capabilities()}
+
+
+@app.post("/api/printer/mqtt-cloud-safe")
+async def set_printer_mqtt_cloud_safe(payload: MqttCloudSafeRequest):
+    """Switch Bambu MQTT write policy: auto (detect HMS 0500_0500_0001_0007), on (Cloud-Safe read-only + LED), or off (Developer Mode)."""
+    caps = await hub.set_mqtt_cloud_safe_mode(payload.mode, clear_block=bool(payload.clear_block))
+    return {"ok": True, **caps}
+
+
+@app.post("/api/printer/bambu-connect-open")
+async def open_file_in_bambu_connect(payload: BambuConnectOpenRequest):
+    """Validate a local SpoolPilot-managed .3mf/.gcode file and return official bambu-connect:// handoff URL
+    (optionally launching Bambu Connect on the local Windows desktop via os.startfile)."""
+    raw_in = str(payload.file_path or "").strip()
+    if not raw_in or ".." in Path(raw_in).parts:
+        raise HTTPException(status_code=400, detail="Invalid file path.")
+    data_root = get_data_dir().resolve()
+    cand = Path(raw_in)
+    if not cand.is_absolute():
+        cand = (data_root / cand).resolve()
+    else:
+        cand = cand.resolve()
+    if not cand.is_relative_to(data_root) or not cand.is_file():
+        raise HTTPException(status_code=404, detail="File not found inside SpoolPilot data directory.")
+    if cand.suffix.lower() not in (".3mf", ".gcode"):
+        raise HTTPException(status_code=400, detail="Only .3mf and .gcode files can be sent to Bambu Connect.")
+    url = build_bambu_connect_url(cand, payload.name or cand.name)
+    launched = False
+    if payload.launch_local and hasattr(os, "startfile"):
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+            launched = True
+        except OSError as exc:
+            logger.warning("Bambu Connect local launch failed: %s", exc)
+    return {
+        "ok": True,
+        "bambu_connect_url": url,
+        "local_file_path": str(cand),
+        "filename": cand.name,
+        "launched_local": launched,
+    }
+
+
 @app.post("/api/printer/light")
 async def control_printer_light(payload: PrinterLightRequest):
     ok = await hub.set_chamber_light(payload.on)
@@ -2939,6 +3016,11 @@ async def control_printer_light(payload: PrinterLightRequest):
 
 @app.post("/api/printer/speed")
 async def control_printer_speed(payload: PrinterSpeedRequest):
+    if hub.is_mqtt_write_restricted():
+        raise HTTPException(
+            status_code=409,
+            detail="Blocked by Bambu Authorization Control (Cloud-Safe mode active — change speed in Bambu Handy or enable LAN Developer Mode).",
+        )
     ok = await hub.set_speed_level(payload.level)
     if not ok:
         raise HTTPException(status_code=400, detail="Failed to send the speed change")
@@ -2947,6 +3029,11 @@ async def control_printer_speed(payload: PrinterSpeedRequest):
 
 @app.post("/api/printer/action")
 async def control_printer_action(payload: PrinterActionRequest):
+    if hub.is_mqtt_write_restricted():
+        raise HTTPException(
+            status_code=409,
+            detail="Blocked by Bambu Authorization Control (Cloud-Safe mode active — pause/resume/stop in Bambu Handy or enable LAN Developer Mode).",
+        )
     ok = await hub.send_print_action(payload.action)
     if not ok:
         raise HTTPException(status_code=400, detail="Failed to send the control command")
@@ -8060,6 +8147,10 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             "ams_slot_overrides": hub.state.get("ams_slot_overrides") or {},
             "ams_backup_groups": hub.state.get("ams_backup_groups") or [],
             "ams_auto_switch": hub.state.get("ams_auto_switch"),
+            "mqtt_capabilities": hub.get_mqtt_capabilities(),
+            "mqtt_write_blocked": bool(hub.state.get("mqtt_write_blocked")),
+            "mqtt_write_restricted": bool(hub.is_mqtt_write_restricted()),
+            "mqtt_cloud_safe_mode": str(hub.state.get("mqtt_cloud_safe_mode") or "auto"),
             "slot_assignments": all_slot_assignments,
             "spools": spools,
             "archived_spools": archived_spools,
@@ -8187,7 +8278,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.84.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.85.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -8289,10 +8380,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.84.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.84.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.85.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.85.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.84.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.72.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.71.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.70.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.69.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.68.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.67.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.66.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.85.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.72.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.71.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.70.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.69.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.68.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.67.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.66.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -8326,24 +8417,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.84.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.85.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.84.apk",
+        filename="SpoolPilot-v8.3.85.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.84.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.85.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.84.exe",
+        filename="SpoolPilot_Setup_v8.3.85.exe",
         media_type="application/octet-stream",
     )
 
@@ -12442,6 +12533,8 @@ async def api_ams_spool_finisher_build(
         "ok": True,
         "output_filename": out_name,
         "download_url": f"/api/ams/spool-finisher/download/{out_name}",
+        "local_file_path": str(out_path.resolve()),
+        "bambu_connect_url": build_bambu_connect_url(out_path, out_name),
         "size_bytes": len(out_bytes),
         **plan,
     }
@@ -12894,8 +12987,12 @@ async def api_ams_virtual_rfid(payload: VirtualRfidWriteRequest):
         "k_value": round(float(k_val), 4) if (payload.send_k_factor and k_val is not None) else None,
     }
 
+    cloud_safe = hub.is_mqtt_write_restricted()
     unlock_state = None
-    if payload.ams_lite_unlock and rfid_locked and aid < 254:
+    if cloud_safe:
+        sent_filament = False
+        sent_k = False
+    elif payload.ams_lite_unlock and rfid_locked and aid < 254:
         unlock_state = await hub.arm_ams_lite_unlock_watch(
             ams_id=aid,
             slot_id=sid,
@@ -12926,7 +13023,12 @@ async def api_ams_virtual_rfid(payload: VirtualRfidWriteRequest):
             )
 
     warning = None
-    if rfid_locked and not payload.ams_lite_unlock:
+    if cloud_safe:
+        warning = (
+            f"Cloud-Safe mode: spool assigned to {slot_label} in SpoolPilot (manual lock). "
+            f"Bambu firmware blocks unsigned MQTT Virtual RFID writes — set {tray_type} #{rgba[:6]} on the printer screen or Bambu Handy if needed (zero error popups)."
+        )
+    elif rfid_locked and not payload.ams_lite_unlock:
         warning = (
             f"Slot {slot_label} currently has a Bambu RFID tag locked in {'AMS Lite' if 'lite' in ams_type else 'AMS'}. "
             "Use 'AMS Lite Unlock' (pull filament 3 cm & reinsert while RFID read is OFF) to overwrite it."
@@ -12941,6 +13043,8 @@ async def api_ams_virtual_rfid(payload: VirtualRfidWriteRequest):
         "sent_filament": bool(sent_filament),
         "sent_k_factor": bool(sent_k),
         "rfid_locked": bool(rfid_locked),
+        "mqtt_write_blocked": bool(cloud_safe),
+        "cloud_safe_applied": bool(cloud_safe),
         "unlock_state": unlock_state,
         "warning": warning,
         "profile": profile,
@@ -13142,6 +13246,7 @@ class DryerFeedEnableRequest(BaseModel):
     dryer_label: str = Field(default="", max_length=80)
     send_k_factor: bool = True
     suppress_rfid: bool = True
+    cloud_safe_only: bool = False
 
 
 class DryerFeedDisableRequest(BaseModel):
@@ -13154,12 +13259,14 @@ class DryerFeedDisableRequest(BaseModel):
 @app.post("/api/ams/filament-backup-toggle")
 async def api_ams_filament_backup_toggle(payload: AmsFilamentBackupToggleRequest):
     """Toggle Bambu firmware `print_option.auto_switch_filament` (AMS Filament Backup) via LAN MQTT."""
-    sent = await hub.send_print_option(auto_switch_filament=bool(payload.enabled))
+    cloud_safe = hub.is_mqtt_write_restricted()
+    sent = False if cloud_safe else await hub.send_print_option(auto_switch_filament=bool(payload.enabled))
     await hub.broadcast("state")
     return {
         "ok": True,
         "enabled": bool(payload.enabled),
         "sent": bool(sent),
+        "mqtt_write_blocked": bool(cloud_safe),
         "ams_auto_switch": hub.state.get("ams_auto_switch"),
     }
 
@@ -13168,11 +13275,14 @@ async def api_ams_filament_backup_toggle(payload: AmsFilamentBackupToggleRequest
 async def api_ams_smart_auto_refill(payload: SmartAutoRefillRequest):
     """Easiest 1-Click 0 g AMS Auto-Refill Any-Color + RFID Solver (zero physical spool swapping!).
     Automatically picks the zero-touch direction:
+      0. `cloud_safe_guided`: Bambu Authorization Control is active -> sends ZERO blocked MQTT packets
+         (zero HMS_0500_0500_0001_0007 popups!), tracks live `filam_bak` + `tray_log` gram-splitting,
+         and returns the exact 2-tap profile recipe for Bambu Handy / Printer Screen (or Spool-Finisher 3MF -> Bambu Connect).
       1. `instant_backup_clone`: Backup is editable (non-RFID) -> clones Source's exact profile onto Backup via MQTT.
       2. `instant_source_clone`: Backup is Bambu RFID, Source is editable -> clones Backup's exact RFID profile onto Source!
       3. `rfid_tip_unlock`: BOTH Source and Backup have Bambu RFID in RAM -> turns off `tray_read_option` and arms
          live re-insert watcher on Backup (pull filament tip 3 cm out & push back in — 2 seconds, zero spool swapping!).
-    Always enables firmware `auto_switch_filament: true` and auto-restores the masked slot when the print finishes."""
+    Always enables firmware `auto_switch_filament: true` (when writes allowed) and auto-restores the masked slot when the print finishes."""
     src_aid = int(payload.source_ams_id)
     src_sid = int(payload.source_slot_id)
     bak_aid = int(payload.backup_ams_id)
@@ -13187,6 +13297,7 @@ async def api_ams_smart_auto_refill(payload: SmartAutoRefillRequest):
 
     src_lbl = f"{chr(ord('A') + src_aid)}{src_sid + 1}"
     bak_lbl = f"{chr(ord('A') + bak_aid)}{bak_sid + 1}"
+    cloud_safe = hub.is_mqtt_write_restricted()
 
     conn = await get_db()
     try:
@@ -13211,67 +13322,101 @@ async def api_ams_smart_auto_refill(payload: SmartAutoRefillRequest):
         src_prof = _build_bambu_profile_from_tray_or_spool(src_tray, src_sp, fallback_color="FFFFFFFF")
         bak_prof = _build_bambu_profile_from_tray_or_spool(bak_tray, bak_sp, fallback_color="3B82F6FF")
 
-        sent_backup_toggle = await hub.send_print_option(auto_switch_filament=True)
+        sent_backup_toggle = False
         sent_filament = False
         unlock_state = None
         requires_tip_reinsert = False
+        manual_steps_pl: list[str] = []
+        manual_steps_en: list[str] = []
 
-        if not bak_rfid:
-            # Strategy 1: Backup slot is editable -> clone Source profile straight onto Backup (0 physical touch!)
-            strategy = "instant_backup_clone"
-            spoofed_side = "backup"
-            spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
-            target_prof = src_prof
-            orig_prof = bak_prof
+        if cloud_safe:
+            strategy = "cloud_safe_guided"
+            if not bak_rfid:
+                spoofed_side = "backup"
+                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
+                target_prof = src_prof
+                orig_prof = bak_prof
+            elif not src_rfid:
+                spoofed_side = "source"
+                spoof_aid, spoof_sid, spoof_lbl = src_aid, src_sid, src_lbl
+                target_prof = bak_prof
+                orig_prof = src_prof
+            else:
+                spoofed_side = "backup"
+                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
+                target_prof = src_prof
+                orig_prof = bak_prof
             rfid_disabled = False
-            sent_filament = await hub.send_ams_filament_setting(
-                ams_id=spoof_aid,
-                tray_id=spoof_sid,
-                tray_info_idx=target_prof["tray_info_idx"],
-                tray_color_rgba=target_prof["tray_color"],
-                nozzle_temp_min=target_prof["nozzle_temp_min"],
-                nozzle_temp_max=target_prof["nozzle_temp_max"],
-                tray_type=target_prof["tray_type"],
-            )
-        elif not src_rfid:
-            # Strategy 2: Backup is Bambu RFID, Source is editable -> clone Backup's RFID profile onto Source (0 physical touch!)
-            strategy = "instant_source_clone"
-            spoofed_side = "source"
-            spoof_aid, spoof_sid, spoof_lbl = src_aid, src_sid, src_lbl
-            target_prof = bak_prof
-            orig_prof = src_prof
-            rfid_disabled = False
-            sent_filament = await hub.send_ams_filament_setting(
-                ams_id=spoof_aid,
-                tray_id=spoof_sid,
-                tray_info_idx=target_prof["tray_info_idx"],
-                tray_color_rgba=target_prof["tray_color"],
-                nozzle_temp_min=target_prof["nozzle_temp_min"],
-                nozzle_temp_max=target_prof["nozzle_temp_max"],
-                tray_type=target_prof["tray_type"],
-            )
+            hex_c = "#" + str(target_prof["tray_color"])[:6]
+            manual_steps_pl = [
+                f"1) W Bambu Handy / na ekranie drukarki ustaw na slocie {spoof_lbl}: {target_prof['tray_type']} {hex_c} (identyczny z drugim slotem).",
+                "2) Włącz 'AMS Filament Backup' w ustawieniach AMS w Bambu Handy — SpoolPilot automatycznie wykryje grupę filam_bak i precyzyjnie podzieli zużycie gramów między obie szpule.",
+                "💡 Jeśli obie szpule mają chip RFID Bambu: użyj powyżej Spool-Finisher .gcode.3mf → 'Otwórz w Bambu Connect' (działa w 100% na zablokowanym firmware bez ruszania szpul!).",
+            ]
+            manual_steps_en = [
+                f"1) In Bambu Handy / on the printer screen, set slot {spoof_lbl} to: {target_prof['tray_type']} {hex_c} (matching the paired slot).",
+                "2) Turn ON 'AMS Filament Backup' in Bambu Handy — SpoolPilot automatically confirms the live filam_bak group and splits exact grams across both spools.",
+                "💡 If both spools have Bambu RFID tags: use Spool-Finisher .gcode.3mf above → 'Open in Bambu Connect' (works 100% on locked firmware with zero spool swapping!).",
+            ]
         else:
-            # Strategy 3: BOTH slots hold Bambu RFID tags in RAM -> disable RFID auto-read + live 3 cm tip reinsert watcher!
-            strategy = "rfid_tip_unlock"
-            spoofed_side = "backup"
-            spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
-            target_prof = src_prof
-            orig_prof = bak_prof
-            rfid_disabled = True
-            requires_tip_reinsert = True
-            unlock_state = await hub.arm_ams_lite_unlock_watch(
-                ams_id=spoof_aid,
-                slot_id=spoof_sid,
-                target_profile=target_prof,
-                mode="auto_refill",
-            )
-            sent_filament = bool(unlock_state.get("sent"))
+            sent_backup_toggle = await hub.send_print_option(auto_switch_filament=True)
+            if not bak_rfid:
+                # Strategy 1: Backup slot is editable -> clone Source profile straight onto Backup (0 physical touch!)
+                strategy = "instant_backup_clone"
+                spoofed_side = "backup"
+                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
+                target_prof = src_prof
+                orig_prof = bak_prof
+                rfid_disabled = False
+                sent_filament = await hub.send_ams_filament_setting(
+                    ams_id=spoof_aid,
+                    tray_id=spoof_sid,
+                    tray_info_idx=target_prof["tray_info_idx"],
+                    tray_color_rgba=target_prof["tray_color"],
+                    nozzle_temp_min=target_prof["nozzle_temp_min"],
+                    nozzle_temp_max=target_prof["nozzle_temp_max"],
+                    tray_type=target_prof["tray_type"],
+                )
+            elif not src_rfid:
+                # Strategy 2: Backup is Bambu RFID, Source is editable -> clone Backup's RFID profile onto Source (0 physical touch!)
+                strategy = "instant_source_clone"
+                spoofed_side = "source"
+                spoof_aid, spoof_sid, spoof_lbl = src_aid, src_sid, src_lbl
+                target_prof = bak_prof
+                orig_prof = src_prof
+                rfid_disabled = False
+                sent_filament = await hub.send_ams_filament_setting(
+                    ams_id=spoof_aid,
+                    tray_id=spoof_sid,
+                    tray_info_idx=target_prof["tray_info_idx"],
+                    tray_color_rgba=target_prof["tray_color"],
+                    nozzle_temp_min=target_prof["nozzle_temp_min"],
+                    nozzle_temp_max=target_prof["nozzle_temp_max"],
+                    tray_type=target_prof["tray_type"],
+                )
+            else:
+                # Strategy 3: BOTH slots hold Bambu RFID tags in RAM -> disable RFID auto-read + live 3 cm tip reinsert watcher!
+                strategy = "rfid_tip_unlock"
+                spoofed_side = "backup"
+                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
+                target_prof = src_prof
+                orig_prof = bak_prof
+                rfid_disabled = True
+                requires_tip_reinsert = True
+                unlock_state = await hub.arm_ams_lite_unlock_watch(
+                    ams_id=spoof_aid,
+                    slot_id=spoof_sid,
+                    target_profile=target_prof,
+                    mode="auto_refill",
+                )
+                sent_filament = bool(unlock_state.get("sent"))
 
         spoof_record = {
             "active": True,
             "printer_id": pr_id,
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             "strategy": strategy,
+            "cloud_safe": bool(cloud_safe),
             "auto_restore_on_finish": bool(payload.auto_restore_on_finish),
             "source_ams_id": src_aid,
             "source_slot_id": src_sid,
@@ -13305,6 +13450,8 @@ async def api_ams_smart_auto_refill(payload: SmartAutoRefillRequest):
     return {
         "ok": True,
         "strategy": strategy,
+        "cloud_safe_applied": bool(cloud_safe),
+        "mqtt_write_blocked": bool(cloud_safe),
         "spoofed_side": spoofed_side,
         "spoofed_label": spoof_lbl,
         "source_rfid": bool(src_rfid),
@@ -13313,6 +13460,8 @@ async def api_ams_smart_auto_refill(payload: SmartAutoRefillRequest):
         "sent_backup_toggle": bool(sent_backup_toggle),
         "sent_filament": bool(sent_filament),
         "firmware_group_confirmed": hub.is_pair_in_backup_group(src_aid, src_sid, bak_aid, bak_sid),
+        "manual_steps_pl": manual_steps_pl,
+        "manual_steps_en": manual_steps_en,
         "unlock_state": unlock_state,
         "spoof": spoof_record,
     }
@@ -13399,6 +13548,7 @@ async def api_ams_dryer_feed_status():
     return {
         "ok": True,
         "printer_id": pr_id,
+        "mqtt_capabilities": hub.get_mqtt_capabilities(),
         "active_bypasses": active_bypasses,
         "eligible_spools": eligible,
     }
@@ -13413,8 +13563,10 @@ async def api_ams_dryer_feed_enable(payload: DryerFeedEnableRequest):
       - Reassigns the slot in SpoolPilot to the dryer spool (`manual_lock=1`) so live gram tracking,
         print finalization deduction, Pre-Flight, Slicer Sync, Stream Deck, and Android all charge the dryer spool!
       - Blocks `_sync_rfid_slot` from letting the parked spool's RFID overwrite the slot.
-      - Suppresses AMS auto-RFID read and pushes the dryer spool's Virtual RFID + K-factor via MQTT
-        (or arms the live 3 cm re-insert watcher if the parked spool's RFID is still cached in AMS RAM)."""
+      - On LAN Developer Mode / pre-lock firmware: suppresses AMS auto-RFID read and pushes the dryer spool's
+        Virtual RFID + K-factor via MQTT (or arms the live 3 cm re-insert watcher if RFID is cached).
+      - On locked Cloud-mode firmware (Cloud-Safe): performs 100% of SpoolPilot software accounting with
+        ZERO blocked MQTT writes and ZERO HMS_0500_0500_0001_0007 popups!"""
     aid = int(payload.ams_id)
     sid = int(payload.slot_id)
     dryer_sp_id = int(payload.spool_id)
@@ -13483,6 +13635,7 @@ async def api_ams_dryer_feed_enable(payload: DryerFeedEnableRequest):
         dryer_spool_label = f"{dryer_sp['brand'] or ''} {dryer_sp['material'] or ''} {dryer_sp['color_name'] or ''}".strip()
         slot_label = format_slot_label(aid, sid, ams_type)
 
+        cloud_safe = bool(payload.cloud_safe_only or hub.is_mqtt_write_restricted())
         dry_temp_hint = f"Dryer {int(dryer_sp['drying_target_temp'])}°C" if (dryer_sp["drying_target_temp"]) else ""
         override_rec = {
             "mode": "dryer_feed",
@@ -13497,7 +13650,8 @@ async def api_ams_dryer_feed_enable(payload: DryerFeedEnableRequest):
             "parked_spool_label": parked_spool_label,
             "parked_was_rfid": parked_was_rfid,
             "parked_orig_profile": parked_orig_profile,
-            "rfid_suppressed": bool(payload.suppress_rfid),
+            "rfid_suppressed": bool(payload.suppress_rfid and not cloud_safe),
+            "cloud_safe": bool(cloud_safe),
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         }
         ov_all[ov_key] = override_rec
@@ -13522,8 +13676,24 @@ async def api_ams_dryer_feed_enable(payload: DryerFeedEnableRequest):
     sent_filament = False
     sent_k = False
     rfid_disabled = False
+    manual_printer_hint_pl = ""
+    manual_printer_hint_en = ""
 
-    if rfid_locked and payload.suppress_rfid:
+    if cloud_safe:
+        # Cloud-Safe software mode: 100% of SpoolPilot accounting, RFID overwrite protection, gram tracking,
+        # Pre-Flight, Slicer Sync & 1-click Restore are active with ZERO blocked MQTT writes!
+        hex_c = "#" + str(dryer_profile["tray_color"])[:6]
+        manual_printer_hint_pl = (
+            f"Tryb Cloud-Safe aktywny na {slot_label}: zaparkowana szpula zapamiętana, blokada RFID SpoolPilot włączona, "
+            f"gramy liczone z suszarki ({dryer_spool_label}). Jeśli drukujesz inny materiał niż na uchwycie, "
+            f"wybierz {dryer_profile['tray_type']} ({hex_c}) na slocie {slot_label} w Bambu Studio / Bambu Handy."
+        )
+        manual_printer_hint_en = (
+            f"Cloud-Safe mode active on {slot_label}: parked hub spool remembered, SpoolPilot RFID overwrite lock ON, "
+            f"grams deducted from dryer ({dryer_spool_label}). If material differs from the parked spool, "
+            f"select {dryer_profile['tray_type']} ({hex_c}) for {slot_label} in Bambu Studio / Bambu Handy."
+        )
+    elif rfid_locked and payload.suppress_rfid:
         unlock_state = await hub.arm_ams_lite_unlock_watch(
             ams_id=aid,
             slot_id=sid,
@@ -13564,10 +13734,14 @@ async def api_ams_dryer_feed_enable(payload: DryerFeedEnableRequest):
         "ok": True,
         "slot_label": slot_label,
         "rfid_locked": bool(rfid_locked),
-        "requires_tip_reinsert": bool(rfid_locked and payload.suppress_rfid and unlock_state and unlock_state.get("status") != "completed"),
+        "cloud_safe_applied": bool(cloud_safe),
+        "mqtt_write_blocked": bool(hub.is_mqtt_write_restricted()),
+        "requires_tip_reinsert": bool((not cloud_safe) and rfid_locked and payload.suppress_rfid and unlock_state and unlock_state.get("status") != "completed"),
         "rfid_disabled": bool(rfid_disabled),
         "sent_filament": bool(sent_filament),
         "sent_k_factor": bool(sent_k),
+        "manual_printer_hint_pl": manual_printer_hint_pl,
+        "manual_printer_hint_en": manual_printer_hint_en,
         "unlock_state": unlock_state,
         "override": override_rec,
         "profile": dryer_profile,
@@ -13634,31 +13808,37 @@ async def api_ams_dryer_feed_disable(payload: DryerFeedDisableRequest):
         hub._ams_lite_unlock_watch = None
         hub.state["ams_lite_unlock"] = None
 
-    # Restore original profile to printer if recorded
+    cloud_safe = bool(
+        hub.is_mqtt_write_restricted()
+        or (isinstance(removed_ov, dict) and bool(removed_ov.get("cloud_safe")))
+    )
     sent_restore = False
-    orig_prof = removed_ov.get("parked_orig_profile") if isinstance(removed_ov, dict) else None
-    if isinstance(orig_prof, dict) and orig_prof.get("tray_type"):
-        sent_restore = await hub.send_ams_filament_setting(
-            ams_id=aid,
-            tray_id=sid,
-            tray_info_idx=str(orig_prof.get("tray_info_idx") or "GFL99"),
-            tray_color_rgba=str(orig_prof.get("tray_color") or "FFFFFFFF"),
-            nozzle_temp_min=int(orig_prof.get("nozzle_temp_min") or 190),
-            nozzle_temp_max=int(orig_prof.get("nozzle_temp_max") or 230),
-            tray_type=str(orig_prof.get("tray_type") or "PLA"),
-        )
-
-    # Re-enable automatic RFID read ONLY if no other slot on this AMS unit is still in Dryer Feed Bypass
     rfid_re_enabled = False
     rfid_rescanned = False
-    if not hub.has_any_bypass_on_ams(pr_id, aid):
-        rfid_re_enabled = await hub.send_ams_user_setting(
-            ams_id=aid,
-            tray_read_option=True,
-            startup_read_option=True,
-        )
-        if payload.rescan_rfid:
-            rfid_rescanned = await hub.send_ams_get_rfid(aid, sid)
+
+    if not cloud_safe:
+        # Restore original profile to printer if recorded
+        orig_prof = removed_ov.get("parked_orig_profile") if isinstance(removed_ov, dict) else None
+        if isinstance(orig_prof, dict) and orig_prof.get("tray_type"):
+            sent_restore = await hub.send_ams_filament_setting(
+                ams_id=aid,
+                tray_id=sid,
+                tray_info_idx=str(orig_prof.get("tray_info_idx") or "GFL99"),
+                tray_color_rgba=str(orig_prof.get("tray_color") or "FFFFFFFF"),
+                nozzle_temp_min=int(orig_prof.get("nozzle_temp_min") or 190),
+                nozzle_temp_max=int(orig_prof.get("nozzle_temp_max") or 230),
+                tray_type=str(orig_prof.get("tray_type") or "PLA"),
+            )
+
+        # Re-enable automatic RFID read ONLY if no other slot on this AMS unit is still in Dryer Feed Bypass
+        if not hub.has_any_bypass_on_ams(pr_id, aid):
+            rfid_re_enabled = await hub.send_ams_user_setting(
+                ams_id=aid,
+                tray_read_option=True,
+                startup_read_option=True,
+            )
+            if payload.rescan_rfid:
+                rfid_rescanned = await hub.send_ams_get_rfid(aid, sid)
 
     # Clear cached RFID signature so fresh scan can match cleanly
     hub._last_rfid_sig.pop((aid, sid), None)
@@ -13668,6 +13848,8 @@ async def api_ams_dryer_feed_disable(payload: DryerFeedDisableRequest):
         "slot_label": slot_label,
         "was_active": removed_ov is not None,
         "restored_spool_id": restored_spool_id,
+        "cloud_safe_applied": bool(cloud_safe),
+        "mqtt_write_blocked": bool(hub.is_mqtt_write_restricted()),
         "sent_restore_profile": bool(sent_restore),
         "rfid_re_enabled": bool(rfid_re_enabled),
         "rfid_rescanned": bool(rfid_rescanned),

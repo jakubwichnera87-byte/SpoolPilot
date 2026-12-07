@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PDF = ROOT / "docs" / "SpoolPilot_Instrukcja_PC_Windows.pdf"
-VERSION = "8.3.84"
+VERSION = "8.3.85"
 
 
 def build_manual_html() -> str:
@@ -501,6 +501,25 @@ def build_manual_html() -> str:
     <li><strong>Bambu Cloud Login (Email + Kod 2FA):</strong> bezpieczne logowanie w <em>Ustawienia → Drukarki → Bambu Cloud</em>. Umożliwia pobieranie historii zadań z chmury (także tych puszczonych z Bambu Handy gdy PC był wyłączony!), z mechanizmem <code>cloud_baseline_task_id</code> chroniącym przed podwójnym odliczeniem starych wydruków sprzed instalacji SpoolPilot.</li>
     <li><strong>Flota i Motogodziny:</strong> przełącznik w górnym pasku pozwala jednym kliknięciem zmieniać aktywną drukarkę. Dla każdej drukarki osobno liczone są realne motogodziny (<code>runtime_seconds</code>) narastające wyłącznie podczas aktywnego drukowania (<code>RUNNING</code>), zasilając harmonogram serwisowy.</li>
   </ul>
+
+  <h3>2.3 Bambu Authorization Control (HMS 0500_0500_0001_0007), Tryb Cloud-Safe i Bambu Connect</h3>
+  <p>
+    Nowe wersje firmware Bambu Lab w trybie Chmury (A1/A1 Mini &ge; 01.05, P1 &ge; 01.08.02, X1C &ge; 01.08.03, H2D/H2C/H2S)
+    wprowadzają mechanizm <em>Authorization Control</em>: drukarka zezwala zewnętrznym aplikacjom na pełny odczyt telemetrii
+    oraz sterowanie światłem komory (<code>system/ledctrl</code>), lecz odrzuca niepodpisane komendy zapisu MQTT
+    komunikatem <code>HMS_0500_0500_0001_0007</code> (<em>MQTT command verification failed</em>) — o ile nie włączono trybu
+    <em>LAN-Only + Developer Mode</em>.
+  </p>
+  <div class="callout info">
+    <div class="c-title">🛡️ Automatyczny Tryb Cloud-Safe (Zero błędów na drukarce!)</div>
+    Gdy SpoolPilot wykryje z telemetrii kod <code>HMS_0500_0500_0001_0007</code> (lub gdy użytkownik ustawi <em>Cloud-Safe</em>
+    w <em>Ustawienia → Drukarki → Tryb sterowania Bambu MQTT</em>), aplikacja automatycznie wycisza blokowane komendy zapisu,
+    dzięki czemu na ekranie drukarki nie pojawiają się żadne komunikaty błędu:
+    <ul>
+      <li><strong>Działają w 100% natywnie (bez Developer Mode):</strong> 💡 <strong>Światło LED komory i miganie po wydruku (<code>ledctrl</code>)</strong>, pełna telemetria na żywo (temperatury, warstwy, ETA, wilgotność AMS, grupy <code>filam_bak</code>), kamera TLS/RTSPS, pobieranie <code>.3mf</code> z karty SD (FTPS 990), dokładny licznik gramów i kosztów, AI Spaghetti Guard (alerty + gniazdko Smart Plug Auto-Off), <strong>Spool-Finisher <code>.gcode.3mf</code></strong> (z 1-klikiem <strong>🚀 Otwórz w Bambu Connect</strong> przez oficjalny protokół <code>bambu-connect://import-file</code>), <strong>Podajnik z Suszarki (Dryer Feed Bypass — pełna księgowość gramów i pamięć szpuli z uchwytu)</strong> oraz pasywne chłodzenie stołu z alertem 35&deg;C i mrugnięciem LED.</li>
+      <li><strong>Wymagają Bambu Handy / ekranu drukarki (lub LAN Developer Mode):</strong> zdalne Pauza/Stop/Prędkość, aktywny nadmuch wentylatora <code>gcode_line</code>, bezpośredni zapis koloru/K-factor przez MQTT (Wirtualny RFID) i przełącznik <code>ams_user_setting</code>.</li>
+    </ul>
+  </div>
 </section>
 
 <!-- ==================== ROZDZIAŁ 3 ==================== -->
@@ -630,7 +649,7 @@ def build_manual_html() -> str:
 
 <!-- ==================== ROZDZIAŁ 5 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Rozdział 05 • Nowość v8.3.84 — Zewnętrzna Suszarka</div>
+  <div class="ch-kicker">Rozdział 05 • Nowość v8.3.85 — Zewnętrzna Suszarka</div>
   <h2>Podawanie z Zewnętrznej Suszarki na Wlot AMS (Dryer Feed Bypass)</h2>
 
   <h3>5.1 Problem, który rozwiązuje AMS Dryer Feed Bypass</h3>

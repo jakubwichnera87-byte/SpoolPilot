@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.84 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.85 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.84</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.85</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -161,6 +161,7 @@
       <section id="tab-dashboard" class="tab-pane active">
         <div id="ai-emergency-banner" class="ai-alert-banner hidden"></div>
         <div id="drying-alerts-banner" class="drying-banner hidden"></div>
+        <div id="mqtt-auth-lock-banner" class="drying-banner hidden" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.10)"></div>
 
         <!-- FIRST-RUN ONBOARDING GUIDE FOR NEW USERS (EMPTY DB / UNCONFIGURED) -->
         <div id="onboarding-wizard-card" class="card onboarding-card hidden"></div>
@@ -1700,6 +1701,23 @@
               <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Fetch Access Code</button>
               <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Change Account</button>
             </div>
+            <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div style="min-width:220px;flex:1">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">🛡️ Bambu MQTT Control Mode</strong>
+                  <span id="mqtt-cloud-safe-status-badge" class="badge">Auto</span>
+                </div>
+                <div class="muted-line" id="lbl-mqtt-cloud-safe-sub" style="font-size:0.78rem;margin-top:3px">Chamber LED (ledctrl), Telemetry, Camera, FTPS &amp; Spool-Finisher 3MF always work even on locked Cloud firmware.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <select id="sel-mqtt-cloud-safe-mode" class="input" style="width:auto;min-width:230px;font-size:0.82rem" onchange="setPcMqttCloudSafeMode(this.value, this.value !== 'on')">
+                  <option value="auto">Auto (detect HMS 0500_0500_0001_0007)</option>
+                  <option value="on">Cloud-Safe Read-Only + LED (zero popups)</option>
+                  <option value="off">Full LAN Writes (Developer Mode / pre-lock)</option>
+                </select>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-mqtt-retry-writes" onclick="setPcMqttCloudSafeMode('auto', true)">🔄 Retry Writes</button>
+              </div>
+            </div>
           </div>
 
           <div class="card" data-settings-cat="workshop" style="grid-column: 1 / -1">
@@ -2098,7 +2116,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.84 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.85 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

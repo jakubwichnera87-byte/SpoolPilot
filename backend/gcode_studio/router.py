@@ -468,13 +468,20 @@ async def apply_presets_endpoint(
         except Exception:
             opened_studio = False
 
+    from urllib.parse import quote
+
     token = _register_download(out_path, out_filename)
+    bc_url = (
+        f"bambu-connect://import-file?path={quote(str(out_path.resolve()), safe='')}"
+        f"&name={quote(out_filename, safe='')}&version=1.0.0"
+    )
     return {
         "ok": True,
         "changes": changes,
         "output_filename": out_filename,
         "download_token": token,
         "download_url": f"/api/gcode-studio/download/{token}",
+        "bambu_connect_url": bc_url,
         "opened_in_studio": opened_studio,
     }
 
@@ -1076,11 +1083,18 @@ async def create_temp_tower(
                 cleanup_in.unlink()
             except OSError:
                 pass
+    from urllib.parse import quote
+
     token = _register_download(out_path, out_name)
+    bc_url = (
+        f"bambu-connect://import-file?path={quote(str(out_path.resolve()), safe='')}"
+        f"&name={quote(out_name, safe='')}&version=1.0.0"
+    )
     return {
         "ok": True,
         "changes": logs,
         "output_filename": out_name,
         "download_token": token,
         "download_url": f"/api/gcode-studio/download/{token}",
+        "bambu_connect_url": bc_url,
     }
