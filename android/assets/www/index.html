@@ -1501,6 +1501,9 @@
         <button class="btn btn-sm" onclick="closeSettingsModal()">✖</button>
       </div>
 
+      <div style="margin-bottom:8px">
+        <input type="search" id="st-settings-filter" class="inp" style="margin-bottom:0;font-size:0.8rem;padding:8px 11px" oninput="filterMobSettingsCards(this.value)" placeholder="🔍 Filter settings (calibration, cloud, backup, bed…)" />
+      </div>
       <div class="mob-subtabs" id="mob-settings-tabs" style="margin-bottom:10px">
         <button type="button" class="mob-subtab act" data-mset-tab="fleet" onclick="setMobSettingsTab('fleet')">🖨️ Fleet</button>
         <button type="button" class="mob-subtab" data-mset-tab="alerts" onclick="setMobSettingsTab('alerts')">🔔 Alerts</button>
@@ -2015,18 +2018,34 @@
         <strong id="more-drawer-title">☰ More Tools &amp; Modules</strong>
         <button class="btn btn-sm" onclick="closeMoreDrawer()">✖</button>
       </div>
-      <div class="more-sec-lbl">Workshop Modules</div>
-      <div class="grid2" style="gap:8px">
-        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('lib')">🧊 <span data-i18n="nav_lib">Library</span></button>
-        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('cfg')">📜 <span data-i18n="nav_cfg">History</span></button>
-        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
-        <button class="btn btn-lg" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
-        <button class="btn btn-lg" style="grid-column:1/-1" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
+      <div style="margin-bottom:10px">
+        <input type="search" id="mob-more-filter" class="inp" style="margin-bottom:0;font-size:0.8rem;padding:8px 11px" oninput="filterMobMoreDrawer(this.value)" placeholder="🔍 Find tool (calibration, queue, AMS, dryer, stats…)" />
       </div>
-      <div class="more-sec-lbl">Quick Tools &amp; Preferences</div>
+      <div class="more-sec-lbl" id="more-sec-workshop">Workshop &amp; Inventory</div>
       <div class="grid2" style="gap:8px">
-        <button class="btn btn-lg btn-c" onclick="closeMoreDrawer();openQrScannerModal()">📷 <span id="more-qr-lbl">Pair PC QR</span></button>
-        <button class="btn btn-lg btn-p" onclick="closeMoreDrawer();openMobileLabelScanner()">🤖 <span id="more-ai-scan-lbl">AI Label Scan</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="library biblioteka modele 3mf stl" onclick="closeMoreDrawer();mobTab('lib');setMobLibSub('lib')">🧊 <span data-i18n="nav_lib">Library</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="queue kolejka wydrukow zadania" onclick="closeMoreDrawer();mobTab('lib');setMobLibSub('queue')">📋 <span id="more-queue-lbl">Print Queue</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="history historia wydruki prints" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('prints')">📜 <span data-i18n="nav_cfg">History</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="shopping zakupy lista braki restock" onclick="closeMoreDrawer();mobTab('spools');setMobSpoolsSub('shop')">🛒 <span id="more-shop-lbl">Shopping List</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="dryer suszarka suszenie wilgoc" onclick="closeMoreDrawer();mobTab('spools');setMobSpoolsSub('dry')">🔥 <span id="more-dryer-lbl">Dryer &amp; Logs</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="maintenance serwis konserwacja smarowanie" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('maint')">🛠️ <span id="more-maint-lbl">Service</span></button>
+      </div>
+      <div class="more-sec-lbl" id="more-sec-smart">Smart Tools, AMS &amp; Analytics</div>
+      <div class="grid2" style="gap:8px">
+        <button class="btn btn-lg more-tile" data-more-kw="ams swap refill inny kolor pauza podmiana szpuli" onclick="closeMoreDrawer();openMobAmsSwapModal()">🔀 <span id="more-ams-swap-lbl">AMS Color Swap</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="calibration samokalibracja odpad straty waste ema waga" onclick="closeMoreDrawer();openSettingsModal('alerts');setTimeout(()=>document.getElementById('st-waste-cal-card')?.scrollIntoView({behavior:'smooth',block:'center'}),120)">🧠 <span id="more-cal-lbl">Self-Calibration</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="stats statystyki wykresy analytics heatmapa koszty" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('stats')">📊 <span id="more-stats-lbl">Analytics</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="quote wycena roi zlecenia orders kalkulator" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="guides sciagawki poradniki print doctor" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="sd card karta timelapse filmy" onclick="closeMoreDrawer();mobTab('lib');setMobLibSub('sd')">💾 <span id="more-sd-lbl">SD &amp; Timelapse</span></button>
+        <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="gcode studio presety profile dysz melodie wizard z-hop" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
+      </div>
+      <div class="more-sec-lbl" id="more-sec-quick">Quick Tools &amp; System</div>
+      <div class="grid2" style="gap:8px">
+        <button class="btn btn-lg btn-c more-tile" data-more-kw="qr parowanie pair pc skaner" onclick="closeMoreDrawer();openQrScannerModal()">📷 <span id="more-qr-lbl">Pair PC QR</span></button>
+        <button class="btn btn-lg btn-p more-tile" data-more-kw="ai label scan skaner etykiet aparat" onclick="closeMoreDrawer();openMobileLabelScanner()">🤖 <span id="more-ai-scan-lbl">AI Label Scan</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="backup kopia zapasowa przywroc eksport csv" onclick="closeMoreDrawer();openSettingsModal('backup')">💼 <span id="more-backup-lbl">Backups &amp; CSV</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="settings ustawienia drukarka chmura taryfy" onclick="closeMoreDrawer();openSettingsModal()">⚙️ <span id="more-settings-lbl">Settings</span></button>
         <select id="mob-lang" class="btn btn-lg" style="width:100%" onchange="setMobLang(this.value)" aria-label="Language">
           <option value="en">🇬🇧 EN</option>
           <option value="pl">🇵🇱 PL</option>
@@ -2036,11 +2055,65 @@
           <option value="cs">🇨🇿 CS</option>
         </select>
         <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
+        <button class="btn btn-lg btn-c more-tile" style="grid-column:1/-1" data-more-kw="update aktualizacja wersja apk" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
       </div>
-      <div class="more-sec-lbl">System</div>
-      <div class="grid2" style="gap:8px">
-        <button class="btn btn-lg" onclick="closeMoreDrawer();openSettingsModal()">⚙️ <span id="more-settings-lbl">Settings</span></button>
-        <button class="btn btn-lg btn-c" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
+    </div>
+  </div>
+
+  <!-- 9B. AMS COLOR CONTINUATION & MID-PRINT PAUSE SWAP MODAL (v8.3.80) -->
+  <div id="mob-ams-swap-modal" class="modal-bg hidden" onclick="if(event.target===this)closeMobAmsSwapModal()">
+    <div class="modal-sheet">
+      <div class="row modal-hdr-sticky">
+        <strong id="mob-ams-swap-title">🔀 AMS Color Swap &amp; Auto-Refill</strong>
+        <button class="btn btn-sm" onclick="closeMobAmsSwapModal()">✖</button>
+      </div>
+
+      <!-- 1. 1-Click MQTT Auto-Refill Any Color -->
+      <div class="card" style="background:var(--elev)">
+        <strong style="font-size:0.86rem" id="mob-refill-hdr">🥈 1-Click MQTT Auto-Refill Any Color</strong>
+        <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-refill-sub">Mirrors depleting slot's color onto a backup slot via PC LAN MQTT so Bambu Auto-Refill continues seamlessly.</div>
+        <div id="mob-refill-active-box" class="hidden" style="padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);margin-bottom:8px;font-size:0.76rem"></div>
+        <div class="grid2" style="gap:8px;margin-bottom:8px">
+          <label class="muted"><span id="mob-refill-src-lbl">Depleting slot</span>
+            <select id="mob-refill-src" class="inp" style="margin-bottom:0">
+              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
+            </select>
+          </label>
+          <label class="muted"><span id="mob-refill-bak-lbl">Backup slot</span>
+            <select id="mob-refill-bak" class="inp" style="margin-bottom:0">
+              <option value="0:1" selected>Slot A2</option><option value="0:0">Slot A1</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
+            </select>
+          </label>
+        </div>
+        <label class="chk-row" style="margin-bottom:8px;font-size:0.75rem"><span id="mob-refill-rfid-lbl">Temporarily disable RFID read on insert</span><input type="checkbox" id="mob-refill-disable-rfid" /></label>
+        <div class="grid2" style="gap:8px">
+          <button type="button" class="btn btn-p btn-sm" onclick="activateMobAmsAutoRefill()" id="mob-refill-btn-go">⚡ Activate Bridge</button>
+          <button type="button" class="btn btn-sm" onclick="restoreMobAmsAutoRefill()" id="mob-refill-btn-rst">↩️ Restore Color</button>
+        </div>
+      </div>
+
+      <!-- 2. Mid-Print Pause Spool Swap -->
+      <div class="card" style="background:var(--elev)">
+        <strong style="font-size:0.86rem" id="mob-pswap-hdr">🥉 Mid-Print Pause Spool Swap</strong>
+        <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-pswap-sub">Swapped spools during a runout pause? Archive the empty spool (+ self-calibrate) and split print grams cleanly at current %.</div>
+        <div class="grid2" style="gap:8px;margin-bottom:8px">
+          <label class="muted"><span id="mob-pswap-slot-lbl">AMS slot</span>
+            <select id="mob-pswap-slot" class="inp" style="margin-bottom:0">
+              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
+            </select>
+          </label>
+          <label class="muted"><span id="mob-pswap-pct-lbl">Progress (%)</span>
+            <input type="number" id="mob-pswap-pct" class="inp" style="margin-bottom:0" min="0" max="100" value="50" />
+          </label>
+        </div>
+        <label class="muted" style="display:block;margin-bottom:8px"><span id="mob-pswap-old-lbl">Depleted spool</span><select id="mob-pswap-old" class="inp" style="margin-bottom:0"></select></label>
+        <label class="muted" style="display:block;margin-bottom:8px"><span id="mob-pswap-new-lbl">Replacement spool</span><select id="mob-pswap-new" class="inp" style="margin-bottom:0"></select></label>
+        <label class="chk-row" style="margin-bottom:8px;font-size:0.75rem"><span id="mob-pswap-fin-lbl">Finish depleted spool (0 g → Archive + Calibration)</span><input type="checkbox" id="mob-pswap-finish-old" checked /></label>
+        <button type="button" class="btn btn-p btn-sm" style="width:100%" onclick="submitMobPauseSpoolSwap()" id="mob-pswap-btn-go">🔄 Swap Spool &amp; Split Grams</button>
+      </div>
+
+      <div class="card" style="background:var(--elev);font-size:0.74rem" id="mob-sf-tip-box">
+        <strong>🥇 Spool-Finisher 3MF (RFID &amp; AMS Lite):</strong> <span class="muted" id="mob-sf-tip-txt">For original Bambu RFID spools on AMS Lite, open Library &amp; Slicers → AMS Color Swap on your PC to inject an automatic color switch directly into your .gcode.3mf before printing.</span>
       </div>
     </div>
   </div>
@@ -2158,7 +2231,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.79",
+      getAppVersion: () => "8.3.80",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4971,6 +5044,9 @@
       setT("more-ai-scan-lbl", pl ? "Skanuj etykietę AI" : "AI Label Scan");
       setT("more-settings-lbl", pl ? "Ustawienia" : "Settings");
       setT("more-check-upd-btn", pl ? "🚀 Sprawdź aktualizacje SpoolPilot (GitHub)" : "🚀 Check for SpoolPilot Updates (GitHub)");
+      if (typeof _localizeMobMoreAndAmsModal === "function") _localizeMobMoreAndAmsModal();
+      const mf = document.getElementById("mob-more-filter");
+      if (mf) { mf.value = ""; filterMobMoreDrawer(""); }
       document.getElementById("mob-more-modal")?.classList.remove("hidden");
     }
     function closeMoreDrawer() {
@@ -13231,6 +13307,10 @@
 
     function setMobSettingsTab(tab) {
       const target = ["fleet", "alerts", "rates", "backup"].includes(tab) ? tab : "fleet";
+      window._mobActiveSettingsTab = target;
+      const sf = document.getElementById("st-settings-filter");
+      if (sf && sf.value) sf.value = "";
+      document.querySelectorAll("#settings-modal [data-set-pane] .card, #settings-modal [data-set-pane] .sec-hdr").forEach(el => el.classList.remove("hidden"));
       document.querySelectorAll("#mob-settings-tabs [data-mset-tab]").forEach(b => {
         b.classList.toggle("act", b.dataset.msetTab === target);
       });
@@ -13243,6 +13323,9 @@
 
     function openSettingsModal(scrollSec) {
       populateSettingsModalFields();
+      if (typeof _localizeMobMoreAndAmsModal === "function") _localizeMobMoreAndAmsModal();
+      const sf = document.getElementById("st-settings-filter");
+      if (sf) sf.value = "";
       document.getElementById("backup-result-box").classList.add("hidden");
       document.getElementById("settings-modal").classList.remove("hidden");
       if (scrollSec === "rates") {
@@ -18994,7 +19077,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.79";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.80";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -19741,8 +19824,183 @@
       { id: "m_cloud_sync", ico: "☁️", en: "Sync Bambu Cloud & PC Now", pl: "Synchronizuj teraz Bambu Cloud i PC", catEn: "Sync", catPl: "Sync", kw: "sync synchronizuj bambu cloud chmura pc", run: () => { _closeAllMobOverlaysForJump(); syncBambuCloudNow(false, true); } },
       { id: "m_set_fleet", ico: "🖨️", en: "Settings: Printer Fleet, PC Server & Bambu Cloud", pl: "Ustawienia: Drukarki, Serwer PC i Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip access code serwer pc chmura jezyk", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("fleet"); } },
       { id: "m_set_alerts", ico: "🔔", en: "Settings: Lock-Screen Bar, Cooldown & Alerts", pl: "Ustawienia: Pasek blokady, chłodzenie stołu i alerty", catEn: "Settings", catPl: "Ustawienia", kw: "alerts powiadomienia pasek ekranu blokady chlodzenie stolu taryfa prad", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("alerts"); } },
+      { id: "m_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal("alerts"); setTimeout(() => document.getElementById("st-waste-cal-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); } },
+      { id: "m_ams_swap", ico: "🔀", en: "AMS Color Swap, MQTT Auto-Refill & Pause Spool Swap", pl: "Zmiana koloru AMS, Auto-Refill MQTT i Podmiana w pauzie", catEn: "AMS", catPl: "AMS", kw: "ams swap refill inny kolor resztka pauza podmiana szpuli spool finisher rfid", run: () => { _closeAllMobOverlaysForJump(); openMobAmsSwapModal(); } },
+      { id: "m_cool_bed", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Live", catPl: "Start", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); mobCoolBedNow(); } },
       { id: "m_set_backup", ico: "💾", en: "Settings: Backups, Restore & App Updates", pl: "Ustawienia: Kopie zapasowe i aktualizacje APK", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc aktualizacja apk json", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); } },
     ];
+
+    function filterMobSettingsCards(rawQ) {
+      const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const modal = document.getElementById("settings-modal");
+      if (!modal) return;
+      if (!q) {
+        modal.querySelectorAll("[data-set-pane] .card, [data-set-pane] .sec-hdr").forEach(el => el.classList.remove("hidden"));
+        setMobSettingsTab(window._mobActiveSettingsTab || "fleet");
+        return;
+      }
+      const tokens = q.split(/\s+/).filter(Boolean);
+      modal.querySelectorAll("[data-set-pane]").forEach(pane => {
+        let paneMatched = false;
+        pane.querySelectorAll(".card").forEach(card => {
+          const hay = (card.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+          const ok = tokens.every(tk => hay.includes(tk));
+          card.classList.toggle("hidden", !ok);
+          if (ok) paneMatched = true;
+        });
+        pane.querySelectorAll(".sec-hdr").forEach(h => h.classList.toggle("hidden", !paneMatched));
+        pane.classList.toggle("hidden", !paneMatched);
+      });
+    }
+
+    function filterMobMoreDrawer(rawQ) {
+      const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      document.querySelectorAll("#mob-more-modal .more-tile").forEach(btn => {
+        if (!tokens.length) {
+          btn.classList.remove("hidden");
+          return;
+        }
+        const hay = `${btn.textContent || ""} ${btn.getAttribute("data-more-kw") || ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        btn.classList.toggle("hidden", !tokens.every(tk => hay.includes(tk)));
+      });
+    }
+
+    function _localizeMobMoreAndAmsModal() {
+      const pl = isMobPl();
+      const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      const setPh = (id, txt) => { const el = document.getElementById(id); if (el) el.placeholder = txt; };
+      setPh("st-settings-filter", pl ? "🔍 Filtruj ustawienia (kalibracja, chmura, backup, stół…)" : "🔍 Filter settings (calibration, cloud, backup, bed…)");
+      setPh("mob-more-filter", pl ? "🔍 Znajdź narzędzie (samokalibracja, kolejka, AMS, suszarka…)" : "🔍 Find tool (calibration, queue, AMS, dryer, stats…)");
+      setT("more-sec-workshop", pl ? "Warsztat i Magazyn" : "Workshop & Inventory");
+      setT("more-sec-smart", pl ? "Inteligentne Narzędzia, AMS i Statystyki" : "Smart Tools, AMS & Analytics");
+      setT("more-sec-quick", pl ? "Szybkie Akcje i System" : "Quick Tools & System");
+      setT("more-queue-lbl", pl ? "Kolejka wydruków" : "Print Queue");
+      setT("more-shop-lbl", pl ? "Lista zakupów" : "Shopping List");
+      setT("more-dryer-lbl", pl ? "Suszarka" : "Dryer & Logs");
+      setT("more-maint-lbl", pl ? "Serwis" : "Service");
+      setT("more-ams-swap-lbl", pl ? "Zmiana koloru AMS" : "AMS Color Swap");
+      setT("more-cal-lbl", pl ? "Samokalibracja" : "Self-Calibration");
+      setT("more-stats-lbl", pl ? "Statystyki" : "Analytics");
+      setT("more-sd-lbl", pl ? "SD i Timelapse" : "SD & Timelapse");
+      setT("more-backup-lbl", pl ? "Kopie i CSV" : "Backups & CSV");
+      setT("mob-ams-swap-title", pl ? "🔀 Zmiana koloru AMS i Auto-Refill" : "🔀 AMS Color Swap & Auto-Refill");
+      setT("mob-refill-hdr", pl ? "🥈 1-klik MQTT Auto-Refill dowolnym kolorem" : "🥈 1-Click MQTT Auto-Refill Any Color");
+      setT("mob-refill-sub", pl ? "Tymczasowo kopiuje kolor kończącego się slotu na slot zapasowy (przez LAN MQTT PC), aby Bambu Auto-Refill dokończył druk." : "Mirrors depleting slot's color onto a backup slot via PC LAN MQTT so Bambu Auto-Refill continues seamlessly.");
+      setT("mob-refill-src-lbl", pl ? "Kończący się slot" : "Depleting slot");
+      setT("mob-refill-bak-lbl", pl ? "Slot zapasowy" : "Backup slot");
+      setT("mob-refill-rfid-lbl", pl ? "Tymczasowo wyłącz odczyt RFID przy wkładaniu" : "Temporarily disable RFID read on insert");
+      setT("mob-refill-btn-go", pl ? "⚡ Aktywuj mostek" : "⚡ Activate Bridge");
+      setT("mob-refill-btn-rst", pl ? "↩️ Przywróć kolor" : "↩️ Restore Color");
+      setT("mob-pswap-hdr", pl ? "🥉 Podmiana szpuli podczas pauzy" : "🥉 Mid-Print Pause Spool Swap");
+      setT("mob-pswap-sub", pl ? "Podmieniłeś szpulę przy pauzie? Archiwizuje starą (+ samokalibracja) i dzieli gramy druku wg % postępu." : "Swapped spools during a runout pause? Archive the empty spool (+ self-calibrate) and split print grams cleanly at current %.");
+      setT("mob-pswap-slot-lbl", pl ? "Slot AMS" : "AMS slot");
+      setT("mob-pswap-pct-lbl", pl ? "Postęp (%)" : "Progress (%)");
+      setT("mob-pswap-old-lbl", pl ? "Kończąca się szpula" : "Depleted spool");
+      setT("mob-pswap-new-lbl", pl ? "Nowa szpula" : "Replacement spool");
+      setT("mob-pswap-fin-lbl", pl ? "Zakończ starą szpulę (0 g → Archiwum + Kalibracja)" : "Finish depleted spool (0 g → Archive + Calibration)");
+      setT("mob-pswap-btn-go", pl ? "🔄 Podmień szpulę i podziel gramy" : "🔄 Swap Spool & Split Grams");
+      setT("mob-sf-tip-txt", pl ? "Dla oryginalnych szpul Bambu RFID na AMS Lite otwórz na PC Biblioteka i Slicery → Zmiana koloru AMS, aby wstrzyknąć zmianę koloru w .gcode.3mf." : "For original Bambu RFID spools on AMS Lite, open Library & Slicers → AMS Color Swap on your PC to inject an automatic color switch directly into your .gcode.3mf.");
+    }
+
+    async function openMobAmsSwapModal() {
+      _localizeMobMoreAndAmsModal();
+      const pl = isMobPl();
+      const opts = `<option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>` +
+        (store.spools || []).map(s => {
+          const rem = Math.round(Number(s.remaining_g ?? Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0))));
+          return `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))} (${rem} g)</option>`;
+        }).join("");
+      ["mob-pswap-old", "mob-pswap-new"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = opts;
+      });
+      const pctEl = document.getElementById("mob-pswap-pct");
+      if (pctEl && Number(live?.progress || 0) > 0 && Number(live?.progress || 0) < 100) {
+        pctEl.value = String(Math.round(Number(live.progress)));
+      }
+      document.getElementById("mob-ams-swap-modal")?.classList.remove("hidden");
+      try {
+        const r = await callPcIfReachable("GET", "/api/ams/auto-refill-status", null, { force: true });
+        const box = document.getElementById("mob-refill-active-box");
+        if (r && r.ok && r.body && box) {
+          const d = JSON.parse(r.body);
+          if (d?.active && d?.spoof) {
+            box.textContent = pl
+              ? `⚡ Aktywny mostek: ${d.spoof.backup_label} udaje ${d.spoof.source_label} (${d.spoof.spoofed_type}). Po druku przywróć kolor!`
+              : `⚡ Active bridge: ${d.spoof.backup_label} mirrors ${d.spoof.source_label} (${d.spoof.spoofed_type}). Restore after print!`;
+            box.classList.remove("hidden");
+          } else {
+            box.classList.add("hidden");
+          }
+        }
+      } catch (_) {}
+    }
+
+    function closeMobAmsSwapModal() {
+      document.getElementById("mob-ams-swap-modal")?.classList.add("hidden");
+    }
+
+    async function activateMobAmsAutoRefill() {
+      const pl = isMobPl();
+      const [sa, ss] = String(document.getElementById("mob-refill-src")?.value || "0:0").split(":").map(Number);
+      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
+      const disableRfid = Boolean(document.getElementById("mob-refill-disable-rfid")?.checked);
+      const r = await callPcIfReachable("POST", "/api/ams/auto-refill-bridge", {
+        source_ams_id: sa,
+        source_slot_id: ss,
+        backup_ams_id: ba,
+        backup_slot_id: bs,
+        disable_rfid_read: disableRfid,
+      }, { force: true });
+      if (!r || !r.ok) {
+        showMobToast(pl ? "⚠️ Brak połączenia z PC LAN lub ten sam slot." : "⚠️ PC LAN unreachable or same slot selected.", "err");
+        return;
+      }
+      let d = {};
+      try { d = JSON.parse(r.body || "{}"); } catch (_) {}
+      showMobToast(d.warning ? `⚠️ ${d.warning}` : (pl ? "⚡ Mostek AMS Auto-Refill aktywny!" : "⚡ AMS Auto-Refill bridge active!"), d.warning ? "warn" : "ok");
+      openMobAmsSwapModal();
+    }
+
+    async function restoreMobAmsAutoRefill() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", "/api/ams/auto-refill-restore", {}, { force: true });
+      if (!r || !r.ok) {
+        showMobToast(pl ? "⚠️ Brak połączenia z PC LAN." : "⚠️ PC LAN unreachable.", "err");
+        return;
+      }
+      showMobToast(pl ? "↩️ Przywrócono prawdziwy kolor slotu AMS!" : "↩️ Restored real AMS slot color!", "ok");
+      document.getElementById("mob-refill-active-box")?.classList.add("hidden");
+    }
+
+    async function submitMobPauseSpoolSwap() {
+      const pl = isMobPl();
+      const [aid, sid] = String(document.getElementById("mob-pswap-slot")?.value || "0:0").split(":").map(Number);
+      const oldRaw = document.getElementById("mob-pswap-old")?.value || "";
+      const newRaw = document.getElementById("mob-pswap-new")?.value || "";
+      const pct = Number(document.getElementById("mob-pswap-pct")?.value || 50);
+      const finishOld = Boolean(document.getElementById("mob-pswap-finish-old")?.checked);
+      if (!newRaw) {
+        showMobToast(pl ? "⚠️ Wybierz nową szpulę." : "⚠️ Select the replacement spool.", "err");
+        return;
+      }
+      const r = await callPcIfReachable("POST", "/api/printer/pause-spool-swap", {
+        ams_id: aid,
+        slot_id: sid,
+        old_spool_id: oldRaw ? Number(oldRaw) : null,
+        new_spool_id: Number(newRaw),
+        finish_old_spool: finishOld,
+        progress_pct: pct,
+      }, { force: true });
+      if (!r || !r.ok) {
+        showMobToast(pl ? "⚠️ Wymagane połączenie z serwerem PC, aby zapisać podmianę w pauzie." : "⚠️ PC server connection required to record mid-print swap.", "err");
+        return;
+      }
+      showMobToast(pl ? "🔄 Podmiana szpuli w pauzie zapisana!" : "🔄 Mid-print spool swap saved!", "ok");
+      closeMobAmsSwapModal();
+      pullSilentBundleFromPc(true);
+    }
 
     const _buildDynamicMobOmniboxEntries = (rawTrimmed) => {
       const dyn = [];

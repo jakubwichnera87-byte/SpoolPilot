@@ -412,6 +412,8 @@ class ActivePrintSession:
     notified_milestones: set[int] = field(default_factory=set)
     notified_stages: set[int] = field(default_factory=set)
     wet_spool_checked: bool = False
+    mid_print_swaps: list[dict[str, Any]] = field(default_factory=list)
+    finished_swap_spools: set[int] = field(default_factory=set)
 
 
 class PrinterHub:
@@ -1252,6 +1254,100 @@ class PrinterHub:
                 self.state["active_bed_sweep"] = False
             await self.broadcast("state")
         return ok
+
+    async def send_ams_filament_setting(
+        self,
+        ams_id: int,
+        tray_id: int,
+        tray_info_idx: str,
+        tray_color_rgba: str,
+        nozzle_temp_min: int,
+        nozzle_temp_max: int,
+        tray_type: str,
+    ) -> bool:
+        """Send Bambu LAN MQTT `ams_filament_setting` to update an AMS slot's reported color/type/temps.
+        Used for 1-click Auto-Refill Any Color (spoof backup slot to match depleting slot) and restore."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        col = str(tray_color_rgba or "FFFFFFFF").strip().lstrip("#").upper()
+        if len(col) == 6:
+            col = col + "FF"
+        elif len(col) != 8:
+            col = "FFFFFFFF"
+        t_min = max(160, min(320, int(nozzle_temp_min or 190)))
+        t_max = max(t_min, min(340, int(nozzle_temp_max or 230)))
+        payload = {
+            "print": {
+                "sequence_id": self._next_seq(),
+                "command": "ams_filament_setting",
+                "ams_id": max(0, int(ams_id)),
+                "tray_id": max(0, int(tray_id)),
+                "tray_info_idx": str(tray_info_idx or "GFL99"),
+                "tray_color": col,
+                "nozzle_temp_min": t_min,
+                "nozzle_temp_max": t_max,
+                "tray_type": str(tray_type or "PLA").upper()[:16],
+            }
+        }
+        ok = self._publish_command(payload)
+        if ok:
+            # Request fresh pushall so UI reflects updated AMS tray immediately
+            self._publish_command({"pushing": {"sequence_id": self._next_seq(), "command": "pushall"}})
+        return ok
+
+    async def send_ams_user_setting(
+        self,
+        ams_id: int,
+        tray_read_option: bool | None = None,
+        startup_read_option: bool | None = None,
+        calibrate_remain_flag: bool | None = None,
+    ) -> bool:
+        """Send Bambu LAN MQTT `ams_user_setting` (e.g. temporarily toggle RFID read on insertion)."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        inner: dict[str, Any] = {
+            "sequence_id": self._next_seq(),
+            "command": "ams_user_setting",
+            "ams_id": max(0, int(ams_id)),
+        }
+        if tray_read_option is not None:
+            inner["tray_read_option"] = bool(tray_read_option)
+        if startup_read_option is not None:
+            inner["startup_read_option"] = bool(startup_read_option)
+        if calibrate_remain_flag is not None:
+            inner["calibrate_remain_flag"] = bool(calibrate_remain_flag)
+        return self._publish_command({"print": inner})
+
+    def record_mid_print_spool_swap(
+        self,
+        ams_id: int,
+        slot_id: int,
+        old_spool_id: int | None,
+        new_spool_id: int,
+        progress_pct: float | None = None,
+        old_spool_finished: bool = False,
+    ) -> dict[str, Any]:
+        """Record a user-initiated mid-print spool swap (e.g. during runout PAUSE) on the active session
+        so print finalization splits grams cleanly and never double-charges an already-finished old spool."""
+        sess = self._active_session
+        cur_layer = int(self.state.get("layer_num") or (sess.max_layer if sess else 0) or 1)
+        eff_pct = float(progress_pct) if progress_pct is not None else float(self.state.get("progress") or (sess.max_progress if sess else 0) or 0)
+        eff_pct = max(0.0, min(100.0, round(eff_pct, 1)))
+        rec = {
+            "ams_id": int(ams_id),
+            "slot_id": int(slot_id),
+            "old_spool_id": int(old_spool_id) if old_spool_id else None,
+            "new_spool_id": int(new_spool_id),
+            "layer": cur_layer,
+            "progress_pct": eff_pct,
+            "old_spool_finished": bool(old_spool_finished),
+        }
+        if sess is not None and not sess.finalized:
+            sess.assign_log.append((cur_layer, (int(ams_id), int(slot_id)), int(new_spool_id)))
+            sess.mid_print_swaps.append(rec)
+            if old_spool_finished and old_spool_id:
+                sess.finished_swap_spools.add(int(old_spool_id))
+        return rec
 
     async def _reconfirm_active_cool_fan(self) -> None:
         """Bambu firmware can briefly clear M106 right after entering FINISH/M18.
@@ -4969,17 +5065,18 @@ class PrinterHub:
                         sp_id = entry.get("spool_id")
                         g_used = float(entry.get("grams") or 0.0)
                         if sp_id and g_used > 0:
-                            await conn.execute(
-                                """
-                                UPDATE spools
-                                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
-                                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
-                                    last_used_at = ?,
-                                    updated_at = datetime('now')
-                                WHERE id = ?
-                                """,
-                                (g_used, g_used, now_iso, sp_id),
-                            )
+                            if int(sp_id) not in sess.finished_swap_spools:
+                                await conn.execute(
+                                    """
+                                    UPDATE spools
+                                    SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                        grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
+                                        last_used_at = ?,
+                                        updated_at = datetime('now')
+                                    WHERE id = ?
+                                    """,
+                                    (g_used, g_used, now_iso, sp_id),
+                                )
                             await conn.execute(
                                 """
                                 INSERT INTO spool_usage_logs (
@@ -5131,36 +5228,53 @@ class PrinterHub:
                         unassigned_g = round(g_used, 1)
                     if spool is not None and cur_claim_single.rowcount > 0:
                         sp_id = int(spool["id"])
-                        await conn.execute(
-                            """
-                            UPDATE spools
-                            SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
-                                grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
-                                last_used_at = ?,
-                                updated_at = datetime('now')
-                            WHERE id = ?
-                            """,
-                            (g_used, g_used, now_iso, sp_id),
-                        )
-                        await conn.execute(
-                            """
-                            INSERT INTO spool_usage_logs (
-                                spool_id, print_id, printer_id, print_title,
-                                grams_used, cost_pln, status, source, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                sp_id,
-                                sess.print_db_id,
-                                printer_id,
-                                final_title,
-                                g_used,
-                                total_cost,
-                                outcome,
-                                drv_type,
-                                now_iso,
-                            ),
-                        )
+                        last_swap = sess.mid_print_swaps[-1] if sess.mid_print_swaps else None
+                        if last_swap and int(last_swap.get("new_spool_id") or 0) == sp_id and last_swap.get("old_spool_id"):
+                            swap_pct = max(0.0, min(99.0, float(last_swap.get("progress_pct") or 0.0)))
+                            old_sp_id = int(last_swap["old_spool_id"])
+                            old_g = round(g_used * (swap_pct / 100.0), 2)
+                            new_g = round(max(0.0, g_used - old_g), 2)
+                            deduct_pairs = []
+                            if old_g > 0 and old_sp_id != sp_id:
+                                deduct_pairs.append((old_sp_id, old_g))
+                            if new_g > 0:
+                                deduct_pairs.append((sp_id, new_g))
+                        else:
+                            deduct_pairs = [(sp_id, g_used)]
+
+                        for target_sid, target_g in deduct_pairs:
+                            if target_sid not in sess.finished_swap_spools:
+                                await conn.execute(
+                                    """
+                                    UPDATE spools
+                                    SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                        grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
+                                        last_used_at = ?,
+                                        updated_at = datetime('now')
+                                    WHERE id = ?
+                                    """,
+                                    (target_g, target_g, now_iso, target_sid),
+                                )
+                            share_cost = round(total_cost * (target_g / g_used), 2) if g_used > 0 else total_cost
+                            await conn.execute(
+                                """
+                                INSERT INTO spool_usage_logs (
+                                    spool_id, print_id, printer_id, print_title,
+                                    grams_used, cost_pln, status, source, created_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    target_sid,
+                                    sess.print_db_id,
+                                    printer_id,
+                                    final_title,
+                                    target_g,
+                                    share_cost,
+                                    outcome,
+                                    drv_type,
+                                    now_iso,
+                                ),
+                            )
                         if low_thresh_g > 0:
                             cur_sp = await conn.execute(
                                 "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",

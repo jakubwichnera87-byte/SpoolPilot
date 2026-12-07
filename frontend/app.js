@@ -1008,6 +1008,8 @@ window.switchTab = function switchTab(tabName) {
   $("#nav-btn-queue")?.classList.toggle("active", tabName === "studio" && state._studioSub === "queue");
   $("#nav-btn-gcode")?.classList.toggle("active", tabName === "studio" && state._studioSub === "gcode");
   $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  if (typeof window.syncPcSidebarSubGroups === "function") window.syncPcSidebarSubGroups();
+  if (tabName === "dashboard" && typeof window.refreshPcAmsSpoofStatus === "function") window.refreshPcAmsSpoofStatus();
   try {
     window.scrollTo(0, 0);
     document.querySelector(".main-content")?.scrollTo(0, 0);
@@ -4546,6 +4548,7 @@ window.setPcSpoolsSub = (sub) => {
   } else if (target === "drying") {
     loadPcGlobalDryingHistory();
   }
+  if (typeof window.syncPcSidebarSubGroups === "function") window.syncPcSidebarSubGroups();
 };
 
 window.loadPcGlobalDryingHistory = async () => {
@@ -4660,8 +4663,27 @@ window.setPcModelsSub = (sub) => {
   });
 };
 
+window.syncPcSidebarSubGroups = () => {
+  const activeTab = state.activeTab || "dashboard";
+  document.querySelectorAll(".nav-sub-group[data-parent-tab]").forEach((grp) => {
+    const parent = grp.dataset.parentTab;
+    const isOpen = parent === activeTab && !(parent === "studio" && (state._studioSub === "queue" || state._studioSub === "gcode"));
+    grp.classList.toggle("open", isOpen);
+  });
+  const activeMap = {
+    spools: state._spoolsSub || "inventory",
+    studio: state._studioSub || "library",
+    maintenance: state._maintSub || "orders",
+    settings: state._settingsCat || "all",
+  };
+  document.querySelectorAll(".nav-sub-btn[data-sub-target]").forEach((btn) => {
+    const [p, sub] = String(btn.dataset.subTarget || "").split(":");
+    btn.classList.toggle("active", p === activeTab && activeMap[p] === sub);
+  });
+};
+
 window.setPcStudioSub = (sub) => {
-  const allowed = ["library", "queue", "slicers", "gcode", "cheatsheets", "sdcard"];
+  const allowed = ["library", "queue", "slicers", "ams_swap", "gcode", "cheatsheets", "sdcard"];
   const target = allowed.includes(sub) ? sub : "library";
   state._studioSub = target;
   document.querySelectorAll("#studio-subtabs [data-studio-sub]").forEach((b) => {
@@ -4675,8 +4697,12 @@ window.setPcStudioSub = (sub) => {
     document.getElementById("nav-btn-queue")?.classList.toggle("active", target === "queue");
     document.getElementById("nav-btn-gcode")?.classList.toggle("active", target === "gcode");
   }
+  window.syncPcSidebarSubGroups();
   if (target === "gcode" && typeof window.initGcodeStudioTab === "function") {
     window.initGcodeStudioTab();
+  }
+  if (target === "ams_swap" && typeof window.initPcAmsSwapPane === "function") {
+    window.initPcAmsSwapPane();
   }
 };
 
@@ -4690,6 +4716,12 @@ window.jumpToPcGcodeStudio = () => {
   state._studioSub = "gcode";
   window.switchTab("studio");
   window.setPcStudioSub("gcode");
+};
+
+window.jumpToPcAmsSwap = () => {
+  state._studioSub = "ams_swap";
+  window.switchTab("studio");
+  window.setPcStudioSub("ams_swap");
 };
 
 window.submitPcQuickQueueJob = async () => {
@@ -4738,11 +4770,15 @@ window.setPcMaintSub = (sub) => {
   allowed.forEach((key) => {
     document.getElementById(`maint-pane-${key}`)?.classList.toggle("hidden", key !== target);
   });
+  window.syncPcSidebarSubGroups();
 };
 
 window.setPcSettingsCat = (cat) => {
   const target = String(cat || "all");
   state._settingsCat = target;
+  const fInp = document.getElementById("settings-inline-filter");
+  if (fInp && fInp.value) fInp.value = "";
+  document.getElementById("settings-filter-empty")?.classList.add("hidden");
   document.querySelectorAll("#settings-cat-bar [data-set-filter]").forEach((b) => {
     b.classList.toggle("active", b.dataset.setFilter === target);
   });
@@ -4761,6 +4797,246 @@ window.setPcSettingsCat = (cat) => {
     card.classList.toggle("hidden", target !== "all" && c !== target);
   });
   syncBambuCloudCardVisibility();
+  window.syncPcSidebarSubGroups();
+};
+
+window.filterPcSettingsCards = (rawQ) => {
+  const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (!q) {
+    window.setPcSettingsCat(state._settingsCat || "all");
+    return;
+  }
+  const tokens = q.split(/\s+/).filter(Boolean);
+  let visibleCount = 0;
+  document.querySelectorAll("#tab-settings .settings-grid > .card").forEach((card) => {
+    const txt = (card.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const match = tokens.every((tk) => txt.includes(tk));
+    card.classList.toggle("hidden", !match);
+    if (match) visibleCount++;
+  });
+  document.getElementById("settings-filter-empty")?.classList.toggle("hidden", visibleCount > 0);
+};
+
+// --- AMS Multi-Color Continuation Suite (PC) ---
+window.refreshPcAmsSpoofStatus = async () => {
+  try {
+    const res = await api("/api/ams/auto-refill-status");
+    const active = Boolean(res?.active && res?.spoof);
+    const pl = isPlLang();
+    const sp = res?.spoof || {};
+    const txt = active
+      ? (pl
+        ? `⚡ Aktywny mostek Auto-Refill: slot ${sp.backup_label} udaje ${sp.source_label} (${sp.spoofed_type} #${String(sp.spoofed_color || "").slice(0, 6)}). Po druku przywróć prawdziwy kolor!`
+        : `⚡ Active Auto-Refill bridge: slot ${sp.backup_label} mirrors ${sp.source_label} (${sp.spoofed_type} #${String(sp.spoofed_color || "").slice(0, 6)}). Restore real color after print!`)
+      : "";
+    ["#dash-ams-spoof-banner", "#ams-mqtt-active-pill"].forEach((sel) => {
+      document.querySelector(sel)?.classList.toggle("hidden", !active);
+    });
+    ["#dash-ams-spoof-text", "#ams-mqtt-active-text"].forEach((sel) => {
+      const el = document.querySelector(sel);
+      if (el) el.textContent = txt;
+    });
+  } catch (_) {}
+};
+
+window.initPcAmsSwapPane = () => {
+  const pl = isPlLang();
+  const spools = (state.dashboard?.spools || []).filter((s) => !s.archived);
+  const optsHtml = `<option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>` +
+    spools.map((s) => {
+      const rem = Math.round(Number(s.remaining_g ?? Math.max(0, (s.label_weight || 1000) - (s.weight_used || 0))));
+      return `<option value="${Number(s.id)}" data-rem="${rem}">#${Number(s.id)} ${esc(s.brand || "")} ${esc(s.material || "")} ${esc(s.color_name || "")} (${rem} g)</option>`;
+    }).join("");
+  ["#sel-sf-source-spool", "#sel-sf-target-spool", "#sel-pswap-old-spool", "#sel-pswap-new-spool"].forEach((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = optsHtml;
+    if (prev && Array.from(el.options).some((o) => o.value === prev)) el.value = prev;
+  });
+  const srcSel = document.getElementById("sel-sf-source-spool");
+  if (srcSel && !srcSel.dataset.wiredSf) {
+    srcSel.dataset.wiredSf = "1";
+    srcSel.addEventListener("change", () => {
+      const opt = srcSel.options[srcSel.selectedIndex];
+      const rem = opt?.dataset?.rem;
+      if (rem !== undefined && rem !== "" && document.getElementById("inp-sf-remaining-g")) {
+        document.getElementById("inp-sf-remaining-g").value = rem;
+      }
+    });
+  }
+  const livePct = Number(state.dashboard?.printer?.progress ?? 0);
+  const pctInp = document.getElementById("inp-pswap-pct");
+  if (pctInp && livePct > 0 && livePct < 100) pctInp.value = String(Math.round(livePct));
+  window.refreshPcAmsSpoofStatus();
+};
+
+window.analyzePcSpoolFinisher = async () => {
+  const pl = isPlLang();
+  const fileInp = document.getElementById("inp-sf-3mf-file");
+  const file = fileInp?.files?.[0];
+  const box = document.getElementById("sf-result-box");
+  if (!file) {
+    toast(pl ? "⚠️ Wybierz pocięty plik .gcode.3mf." : "⚠️ Choose a sliced .gcode.3mf file first.", "error");
+    return;
+  }
+  const fd = new FormData();
+  fd.append("file", file);
+  const srcSid = document.getElementById("sel-sf-source-spool")?.value || "";
+  const remVal = document.getElementById("inp-sf-remaining-g")?.value || "";
+  if (srcSid) fd.append("source_spool_id", srcSid);
+  if (remVal !== "") fd.append("remaining_g", remVal);
+  fd.append("source_slot_idx", document.getElementById("sel-sf-source-slot")?.value || "0");
+  fd.append("safety_margin_g", document.getElementById("inp-sf-margin-g")?.value || "6");
+  try {
+    const r = await fetch("/api/ams/spool-finisher/analyze", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.detail || d.error || "Analysis failed");
+    if (box) {
+      box.classList.remove("hidden", "ok", "warn");
+      if (!d.switch_needed) {
+        box.classList.add("ok");
+        box.innerHTML = pl
+          ? `✅ <strong>Wystarczy filamentu na szpuli źródłowej!</strong> Projekt wymaga <strong>${d.total_source_g} g</strong>, a masz <strong>${d.remaining_g} g</strong> (zostanie ok. ${d.source_leftover_g} g). Przełączenie koloru nie jest konieczne.`
+          : `✅ <strong>Enough filament on source spool!</strong> Print needs <strong>${d.total_source_g} g</strong> and you have <strong>${d.remaining_g} g</strong> (~${d.source_leftover_g} g left). No color switch needed.`;
+      } else {
+        box.classList.add("warn");
+        box.innerHTML = pl
+          ? `🔀 <strong>Przełączenie zaplanowane na warstwie ${d.switch_layer} / ${d.total_layers} (${d.switch_pct}%)</strong><br>Ze szpuli źródłowej zejdzie <strong>${d.source_used_before_switch_g} g</strong> (bezpieczny zapas: ${d.source_leftover_g} g), a ze slotu docelowego <strong>${d.target_used_after_switch_g} g</strong>. Kliknij <em>Zbuduj i pobierz</em>, aby wygenerować gotowy .gcode.3mf!`
+          : `🔀 <strong>Cutover planned at layer ${d.switch_layer} / ${d.total_layers} (${d.switch_pct}%)</strong><br>Source spool uses <strong>${d.source_used_before_switch_g} g</strong> (safety leftover: ${d.source_leftover_g} g), target slot continues with <strong>${d.target_used_after_switch_g} g</strong>. Click <em>Build &amp; Download</em> to generate the ready .gcode.3mf!`;
+      }
+    }
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.buildPcSpoolFinisher = async () => {
+  const pl = isPlLang();
+  const file = document.getElementById("inp-sf-3mf-file")?.files?.[0];
+  const box = document.getElementById("sf-result-box");
+  if (!file) {
+    toast(pl ? "⚠️ Wybierz pocięty plik .gcode.3mf." : "⚠️ Choose a sliced .gcode.3mf file first.", "error");
+    return;
+  }
+  const fd = new FormData();
+  fd.append("file", file);
+  const srcSid = document.getElementById("sel-sf-source-spool")?.value || "";
+  const tgtSid = document.getElementById("sel-sf-target-spool")?.value || "";
+  const remVal = document.getElementById("inp-sf-remaining-g")?.value || "";
+  if (srcSid) fd.append("source_spool_id", srcSid);
+  if (tgtSid) fd.append("target_spool_id", tgtSid);
+  if (remVal !== "") fd.append("remaining_g", remVal);
+  fd.append("source_slot_idx", document.getElementById("sel-sf-source-slot")?.value || "0");
+  fd.append("target_slot_idx", document.getElementById("sel-sf-target-slot")?.value || "1");
+  fd.append("safety_margin_g", document.getElementById("inp-sf-margin-g")?.value || "6");
+  try {
+    const r = await fetch("/api/ams/spool-finisher/build", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.detail || d.error || "Build failed");
+    if (box) {
+      box.classList.remove("hidden", "warn");
+      box.classList.add("ok");
+      box.innerHTML = pl
+        ? `🎉 <strong>Gotowe! Wygenerowano ${esc(d.output_filename)}</strong><br>Automatyczna zmiana <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> na warstwie <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Pobierz ${esc(d.output_filename)}</a>`
+        : `🎉 <strong>Ready! Generated ${esc(d.output_filename)}</strong><br>Automatic switch <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> at layer <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Download ${esc(d.output_filename)}</a>`;
+    }
+    toast(pl ? "✅ Wygenerowano Spool-Finisher .gcode.3mf!" : "✅ Generated Spool-Finisher .gcode.3mf!");
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.activatePcAmsAutoRefill = async () => {
+  const pl = isPlLang();
+  const [sa, ss] = String(document.getElementById("sel-refill-src-slot")?.value || "0:0").split(":").map(Number);
+  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
+  const disableRfid = Boolean(document.getElementById("chk-refill-disable-rfid")?.checked);
+  const box = document.getElementById("ams-mqtt-result-box");
+  try {
+    const res = await api("/api/ams/auto-refill-bridge", {
+      method: "POST",
+      body: JSON.stringify({
+        source_ams_id: sa,
+        source_slot_id: ss,
+        backup_ams_id: ba,
+        backup_slot_id: bs,
+        disable_rfid_read: disableRfid,
+      }),
+    });
+    await window.refreshPcAmsSpoofStatus();
+    if (box) {
+      box.classList.remove("hidden", "ok", "warn");
+      box.classList.add(res.warning ? "warn" : "ok");
+      box.textContent = res.warning
+        ? `⚠️ ${res.warning}`
+        : (pl
+          ? `✅ Slot ${res.spoof.backup_label} tymczasowo udaje ${res.spoof.source_label} (${res.spoof.spoofed_type}). Włącz Auto-Refill i puść wydruk!`
+          : `✅ Slot ${res.spoof.backup_label} now mirrors ${res.spoof.source_label} (${res.spoof.spoofed_type}). Enable Auto-Refill and start printing!`);
+    }
+    toast(pl ? "⚡ Aktywowano mostek AMS Auto-Refill!" : "⚡ AMS Auto-Refill bridge activated!");
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.restorePcAmsAutoRefill = async () => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/ams/auto-refill-restore", { method: "POST" });
+    await window.refreshPcAmsSpoofStatus();
+    const box = document.getElementById("ams-mqtt-result-box");
+    if (box) {
+      box.classList.remove("hidden", "warn");
+      box.classList.add("ok");
+      box.textContent = res.restored
+        ? (pl ? `↩️ Przywrócono prawdziwy kolor slotu ${res.restored_slot}!` : `↩️ Restored real color on slot ${res.restored_slot}!`)
+        : (pl ? "Brak aktywnego mostka do przywrócenia." : "No active spoof bridge to restore.");
+    }
+    toast(res.restored ? (pl ? "↩️ Przywrócono kolor slotu AMS!" : "↩️ AMS slot color restored!") : (pl ? "Brak aktywnego mostka." : "No active bridge."));
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.submitPcPauseSpoolSwap = async () => {
+  const pl = isPlLang();
+  const [aid, sid] = String(document.getElementById("sel-pswap-slot")?.value || "0:0").split(":").map(Number);
+  const oldIdRaw = document.getElementById("sel-pswap-old-spool")?.value || "";
+  const newIdRaw = document.getElementById("sel-pswap-new-spool")?.value || "";
+  const pctVal = Number(document.getElementById("inp-pswap-pct")?.value || 50);
+  const finishOld = Boolean(document.getElementById("chk-pswap-finish-old")?.checked);
+  if (!newIdRaw) {
+    toast(pl ? "⚠️ Wybierz nową szpulę wkładaną w slot." : "⚠️ Select the replacement spool.", "error");
+    return;
+  }
+  try {
+    const res = await api("/api/printer/pause-spool-swap", {
+      method: "POST",
+      body: JSON.stringify({
+        ams_id: aid,
+        slot_id: sid,
+        old_spool_id: oldIdRaw ? Number(oldIdRaw) : null,
+        new_spool_id: Number(newIdRaw),
+        finish_old_spool: finishOld,
+        progress_pct: pctVal,
+      }),
+    });
+    const box = document.getElementById("pswap-result-box");
+    if (box) {
+      box.classList.remove("hidden", "warn");
+      box.classList.add("ok");
+      const split = res.estimated_split || {};
+      box.innerHTML = pl
+        ? `✅ <strong>Podmieniono slot ${esc(res.slot_label)} przy ${split.progress_pct}%!</strong>${res.old_spool_finished ? " Stara szpula zarchiwizowana (0 g + samokalibracja)." : ""} Po zakończeniu druku nowa szpula zostanie obciążona tylko pozostałą częścią (${100 - Number(split.progress_pct || 0)}%).`
+        : `✅ <strong>Swapped slot ${esc(res.slot_label)} at ${split.progress_pct}%!</strong>${res.old_spool_finished ? " Depleted spool archived (0 g + self-calibration)." : ""} When print completes, only the remaining ${100 - Number(split.progress_pct || 0)}% will be deducted from the replacement spool.`;
+    }
+    toast(pl ? "🔄 Podmiana szpuli w locie zapisana!" : "🔄 Mid-print spool swap recorded!");
+    await loadDashboard();
+    window.initPcAmsSwapPane();
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
 };
 
 document.addEventListener("click", (ev) => {
@@ -12582,9 +12858,50 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "set_smart_plug", ico: "🔌", en: "Wi-Fi Smart Plug & Night Auto-Off (<35°C)", pl: "Smart-Gniazdko Wi-Fi (Shelly / Tasmota / Auto-Off)", catEn: "Settings", catPl: "Ustawienia", kw: "smart plug gniazdko shelly tasmota wylacz po ostygnieciu waty", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-smart-plug"); } },
     { id: "set_ai_cfg", ico: "🤖", en: "AI Camera Guard Settings & Gemini Key", pl: "Konfiguracja Strażnika AI Kamery i klucza Gemini", catEn: "Settings", catPl: "Ustawienia", kw: "gemini api key klucz kamera ai ustawienia", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-ai-guard"); } },
     { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
+    { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#waste-calibration-status-box"); } },
+    { id: "ams_color_swap", ico: "🔀", en: "AMS Color Swap: Spool-Finisher 3MF, MQTT Auto-Refill & Pause Swap", pl: "Zmiana koloru AMS: Spool-Finisher 3MF, Auto-Refill MQTT i Podmiana w pauzie", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "ams swap refill inny kolor resztka spool finisher 3mf pauza podmiana szpuli rfid", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-spool-finisher"); } },
+    { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
     { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN / DE / ES / FR / CS)", pl: "Zmiana języka interfejsu (PL / EN / DE / ES / FR / CS)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english deutsch espanol francais cestina tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
   ];
+
+  window.openPcFeatureMapModal = () => {
+    const inp = document.getElementById("inp-feature-map-filter");
+    if (inp) inp.value = "";
+    window.renderPcFeatureMap("");
+    openModal("modal-feature-map");
+    setTimeout(() => inp?.focus(), 60);
+  };
+
+  window.renderPcFeatureMap = (rawQ = "") => {
+    const grid = document.getElementById("feature-map-grid");
+    if (!grid) return;
+    const pl = isPlLang();
+    const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const grouped = new Map();
+    PC_FEATURE_DIRECTORY.forEach((item) => {
+      const hay = `${item.pl} ${item.en} ${item.catPl} ${item.catEn} ${item.kw || ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      if (tokens.length && !tokens.every((tk) => hay.includes(tk))) return;
+      const cat = pl ? item.catPl : item.catEn;
+      if (!grouped.has(cat)) grouped.set(cat, []);
+      grouped.get(cat).push(item);
+    });
+    if (!grouped.size) {
+      grid.innerHTML = `<div class="muted-line" style="grid-column:1/-1;text-align:center;padding:20px">${pl ? "Brak pasujących funkcji." : "No matching features found."}</div>`;
+      return;
+    }
+    grid.innerHTML = Array.from(grouped.entries()).map(([cat, items]) => `
+      <div class="fmap-group">
+        <div class="fmap-group-title">${esc(cat)}</div>
+        ${items.map((it) => `
+          <button type="button" class="fmap-item-btn" onclick="closeModal('modal-feature-map');executePcFeatureJump('${esc(it.id)}')">
+            <span>${it.ico}</span><span>${esc(pl ? it.pl : it.en)}</span>
+          </button>
+        `).join("")}
+      </div>
+    `).join("");
+  };
 
   const _buildDynamicPcOmniboxEntries = (rawTrimmed) => {
     const dyn = [];
@@ -14643,7 +14960,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.79";
+    const curVer = info?.current_version || "8.3.80";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

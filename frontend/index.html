@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.79 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.80 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.79</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.80</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -28,10 +28,22 @@
         <div class="nav-group-label" data-i18n="nav.grp_workshop">Workshop</div>
         <button class="nav-tab active" data-tab="dashboard" data-i18n="nav.dashboard">Dashboard</button>
         <button class="nav-tab" data-tab="spools"><span data-i18n="nav.spools">Spools</span> <span id="nav-spools-count" class="tab-count">0</span></button>
+        <div class="nav-sub-group" data-parent-tab="spools">
+          <button type="button" class="nav-sub-btn active" data-sub-target="spools:inventory" onclick="switchTab('spools');setPcSpoolsSub('inventory')">🧵 <span data-i18n="spools.sub_inventory">Inventory</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="spools:shopping" onclick="switchTab('spools');setPcSpoolsSub('shopping')">🛒 <span data-i18n="spools.sub_shopping">Shopping List</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="spools:drying" onclick="switchTab('spools');setPcSpoolsSub('drying')">🔥 <span data-i18n="spools.sub_drying">Dryer &amp; History</span></button>
+        </div>
         <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">History</span> <span id="nav-prints-count" class="tab-count">0</span></button>
 
         <div class="nav-group-label" data-i18n="nav.grp_workflow">3D Workflow</div>
         <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">Library &amp; Slicers</button>
+        <div class="nav-sub-group" data-parent-tab="studio">
+          <button type="button" class="nav-sub-btn active" data-sub-target="studio:library" onclick="switchTab('studio');setPcStudioSub('library')">📦 <span data-i18n="studio.sub_library">Model Library</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="studio:slicers" onclick="switchTab('studio');setPcStudioSub('slicers')">🎨 <span data-i18n="studio.sub_slicers">Slicers &amp; Pre-Flight</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="studio:ams_swap" onclick="jumpToPcAmsSwap()">🔀 <span data-i18n="studio.sub_ams_swap">AMS Color Swap</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="studio:cheatsheets" onclick="switchTab('studio');setPcStudioSub('cheatsheets')">📘 <span data-i18n="studio.sub_cheatsheets">Cheat Sheets</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="studio:sdcard" onclick="switchTab('studio');setPcStudioSub('sdcard')">💾 <span data-i18n="studio.sub_sdcard">SD Card &amp; Timelapse</span></button>
+        </div>
         <button type="button" class="nav-tab" id="nav-btn-queue" onclick="jumpToPcQueue()"><span data-i18n="nav.queue">📋 Print Queue</span> <span id="nav-queue-count" class="tab-count">0</span></button>
         <button type="button" class="nav-tab" id="nav-btn-gcode" onclick="jumpToPcGcodeStudio()" data-i18n-title="nav.gcode_studio_title" title="G-code &amp; 120 Nozzle Profile Studio"><span>⚙️</span> <span data-i18n="nav.gcode_studio">G-code Studio</span></button>
 
@@ -40,11 +52,24 @@
         <button class="nav-tab rpg-nav-tab" data-tab="rpg" data-i18n="nav.rpg">RPG &amp; Community</button>
 
         <div class="nav-group-label" data-i18n="nav.grp_system">Business &amp; System</div>
-        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Orders &amp; Service</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
+        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Orders, Service &amp; Stats</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
+        <div class="nav-sub-group" data-parent-tab="maintenance">
+          <button type="button" class="nav-sub-btn active" data-sub-target="maintenance:orders" onclick="switchTab('maintenance');setPcMaintSub('orders')">💼 <span data-i18n="maint.sub_orders">Orders &amp; ROI</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="maintenance:service" onclick="switchTab('maintenance');setPcMaintSub('service')">🛠️ <span data-i18n="maint.sub_service">Service &amp; Maintenance</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="maintenance:analytics" onclick="switchTab('maintenance');setPcMaintSub('analytics')">📊 <span data-i18n="maint.sub_analytics">Analytics &amp; Costs</span></button>
+        </div>
         <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">Settings</button>
+        <div class="nav-sub-group" data-parent-tab="settings">
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:printers" onclick="switchTab('settings');setPcSettingsCat('printers')">🖨️ <span data-i18n="set.cat_printers">Printers &amp; Cloud</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:workshop" onclick="switchTab('settings');setPcSettingsCat('workshop')">🔔 <span data-i18n="set.cat_workshop">Alerts, Rates &amp; Calib</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:ai" onclick="switchTab('settings');setPcSettingsCat('ai')">🤖 <span data-i18n="set.cat_ai">AI &amp; Smart Plug</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:slicers" onclick="switchTab('settings');setPcSettingsCat('slicers')">🎨 <span data-i18n="set.cat_slicers">Slicers &amp; Phone</span></button>
+          <button type="button" class="nav-sub-btn" data-sub-target="settings:backups" onclick="switchTab('settings');setPcSettingsCat('backups')">💾 <span data-i18n="set.cat_backups">Backups &amp; Updates</span></button>
+        </div>
       </nav>
 
       <div class="sidebar-footer">
+        <button type="button" id="btn-open-feature-map" class="btn btn-secondary btn-sm sidebar-map-btn" onclick="openPcFeatureMapModal()" data-i18n="nav.all_features">🗺️ All Features</button>
         <select id="sel-lang" class="status-pill cloud-btn sidebar-lang-select" data-i18n-title="topbar.lang_title" title="Interface Language">
           <option value="en">🇬🇧 EN</option>
           <option value="pl">🇵🇱 PL</option>
@@ -278,9 +303,14 @@
                 <div class="muted-line" id="slots-card-sub" data-i18n="slots.sub">Auto Gram Deduction • Drying 🔥 • Kitchen Scale ⚖️ • QR/NFC Tags 🏷️</div>
               </div>
               <div class="btn-row wrap">
+                <button type="button" id="btn-dash-ams-swap" class="btn btn-secondary btn-sm" onclick="jumpToPcAmsSwap()" data-i18n="ams_swap.dash_btn">🔀 AMS Color Swap</button>
                 <a href="/spools/labels" target="_blank" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="slots.qr_labels">🏷️ QR/NFC Labels</a>
                 <button id="btn-launch-studio-top" class="btn btn-primary btn-sm" data-i18n="studio.launch_btn">🚀 Launch 3D Slicer</button>
               </div>
+            </div>
+            <div id="dash-ams-spoof-banner" class="ams-spoof-banner hidden">
+              <span id="dash-ams-spoof-text"></span>
+              <button type="button" class="btn btn-primary btn-sm" onclick="restorePcAmsAutoRefill()" data-i18n="ams_swap.restore_btn">↩️ Restore Real Color</button>
             </div>
             <div id="slots-container" class="slots-grid"></div>
           </div>
@@ -810,6 +840,9 @@
             <button type="button" class="subtab-pill" data-studio-sub="slicers" onclick="setPcStudioSub('slicers')">
               <span>🎨</span> <span data-i18n="studio.sub_slicers">Slicers &amp; Pre-Flight</span>
             </button>
+            <button type="button" class="subtab-pill" data-studio-sub="ams_swap" onclick="setPcStudioSub('ams_swap')">
+              <span>🔀</span> <span data-i18n="studio.sub_ams_swap">AMS Color Swap</span>
+            </button>
             <button type="button" class="subtab-pill" data-studio-sub="gcode" onclick="setPcStudioSub('gcode')">
               <span>⚙️</span> <span data-i18n="studio.sub_gcode">G-code &amp; Profiles</span>
             </button>
@@ -1005,6 +1038,156 @@
             </div>
             <div id="sdcard-files-list" class="logs-list">
               <p class="muted-line" data-i18n="studio.sd_hint">Click “📂 Load SD Card List” to browse your printer's microSD card.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Studio Sub-Pane 7: AMS Multi-Color Continuation Hub (Spool-Finisher 3MF + MQTT Auto-Refill + Pause Swap) -->
+        <div id="studio-pane-ams_swap" class="subtab-pane-stack hidden">
+          <!-- 1. Spool-Finisher 3MF (Works with Bambu RFID & AMS Lite!) -->
+          <div class="card" id="card-ams-spool-finisher">
+            <div class="card-header" style="margin-bottom:10px">
+              <div>
+                <h2 data-i18n="ams_swap.finisher_title">🥇 Spool-Finisher 3MF — Auto Switch to Another Color Before Runout</h2>
+                <div class="muted-line" data-i18n="ams_swap.finisher_sub">Works 100% with original Bambu RFID spools and AMS Lite! Injects a clean AMS toolchange right before your depleting spool runs dry — zero pause, zero physical spool swapping.</div>
+              </div>
+            </div>
+            <div class="form-row two-col" style="margin-bottom:10px">
+              <label>
+                <span data-i18n="ams_swap.lbl_3mf_file">Sliced .gcode.3mf File</span>
+                <input type="file" id="inp-sf-3mf-file" class="input" accept=".3mf" />
+              </label>
+              <label>
+                <span data-i18n="ams_swap.lbl_src_spool">Depleting Source Spool (auto-fills remaining g)</span>
+                <select id="sel-sf-source-spool" class="input"></select>
+              </label>
+            </div>
+            <div class="form-row two-col" style="margin-bottom:10px">
+              <label>
+                <span data-i18n="ams_swap.lbl_src_slot">Source AMS Slot (currently depleting)</span>
+                <select id="sel-sf-source-slot" class="input">
+                  <option value="0">Slot A1 (T0)</option>
+                  <option value="1">Slot A2 (T1)</option>
+                  <option value="2">Slot A3 (T2)</option>
+                  <option value="3">Slot A4 (T3)</option>
+                </select>
+              </label>
+              <label>
+                <span data-i18n="ams_swap.lbl_tgt_slot">Target AMS Slot (continuation color)</span>
+                <select id="sel-sf-target-slot" class="input">
+                  <option value="1" selected>Slot A2 (T1)</option>
+                  <option value="0">Slot A1 (T0)</option>
+                  <option value="2">Slot A3 (T2)</option>
+                  <option value="3">Slot A4 (T3)</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row two-col" style="margin-bottom:10px">
+              <label>
+                <span data-i18n="ams_swap.lbl_tgt_spool">Continuation Spool (sets nozzle temp &amp; color metadata)</span>
+                <select id="sel-sf-target-spool" class="input"></select>
+              </label>
+              <div class="form-row two-col" style="margin-bottom:0">
+                <label>
+                  <span data-i18n="ams_swap.lbl_rem_g">Remaining (g)</span>
+                  <input type="number" id="inp-sf-remaining-g" class="input" min="1" max="5000" step="0.5" placeholder="e.g. 42" />
+                </label>
+                <label>
+                  <span data-i18n="ams_swap.lbl_margin_g">Safety margin (g)</span>
+                  <input type="number" id="inp-sf-margin-g" class="input" min="1" max="50" step="0.5" value="6" />
+                </label>
+              </div>
+            </div>
+            <div class="btn-row wrap" style="margin-bottom:10px">
+              <button type="button" id="btn-sf-analyze" class="btn btn-secondary btn-sm" onclick="analyzePcSpoolFinisher()" data-i18n="ams_swap.btn_analyze">🔎 Analyze Cutover Layer</button>
+              <button type="button" id="btn-sf-build" class="btn btn-primary btn-sm" onclick="buildPcSpoolFinisher()" data-i18n="ams_swap.btn_build">✨ Build &amp; Download Spool-Finisher .gcode.3mf</button>
+            </div>
+            <div id="sf-result-box" class="ams-swap-result hidden"></div>
+          </div>
+
+          <div class="two-col-grid">
+            <!-- 2. 1-Click MQTT Auto-Refill Any Color (Spoof + Restore) -->
+            <div class="card" id="card-ams-mqtt-refill">
+              <div class="card-header" style="margin-bottom:10px">
+                <div>
+                  <h2 data-i18n="ams_swap.mqtt_title">🥈 1-Click MQTT Auto-Refill Any Color</h2>
+                  <div class="muted-line" data-i18n="ams_swap.mqtt_sub">Temporarily mirrors the depleting slot's color &amp; profile onto a backup slot so Bambu Auto-Refill uses it to the last centimeter. Restore real color in 1 click after printing.</div>
+                </div>
+              </div>
+              <div id="ams-mqtt-active-pill" class="ams-spoof-banner hidden" style="margin-bottom:10px">
+                <span id="ams-mqtt-active-text"></span>
+                <button type="button" class="btn btn-primary btn-sm" onclick="restorePcAmsAutoRefill()" data-i18n="ams_swap.restore_btn">↩️ Restore Real Color</button>
+              </div>
+              <div class="form-row two-col" style="margin-bottom:10px">
+                <label>
+                  <span data-i18n="ams_swap.lbl_src_slot">Depleting Slot</span>
+                  <select id="sel-refill-src-slot" class="input">
+                    <option value="0:0">Slot A1</option>
+                    <option value="0:1">Slot A2</option>
+                    <option value="0:2">Slot A3</option>
+                    <option value="0:3">Slot A4</option>
+                  </select>
+                </label>
+                <label>
+                  <span data-i18n="ams_swap.lbl_bak_slot">Backup Slot (Any Color)</span>
+                  <select id="sel-refill-bak-slot" class="input">
+                    <option value="0:1" selected>Slot A2</option>
+                    <option value="0:0">Slot A1</option>
+                    <option value="0:2">Slot A3</option>
+                    <option value="0:3">Slot A4</option>
+                  </select>
+                </label>
+              </div>
+              <label class="checkbox-row box-check" style="margin-bottom:10px">
+                <input type="checkbox" id="chk-refill-disable-rfid" />
+                <span data-i18n="ams_swap.chk_disable_rfid">Temporarily disable AMS RFID scan on insertion (helps on full AMS; on AMS Lite with Bambu RFID, use Spool-Finisher 3MF above).</span>
+              </label>
+              <div class="btn-row wrap">
+                <button type="button" id="btn-refill-activate" class="btn btn-primary btn-sm" onclick="activatePcAmsAutoRefill()" data-i18n="ams_swap.btn_activate_refill">⚡ Activate Auto-Refill Bridge</button>
+                <button type="button" id="btn-refill-restore" class="btn btn-secondary btn-sm" onclick="restorePcAmsAutoRefill()" data-i18n="ams_swap.restore_btn">↩️ Restore Real Color</button>
+              </div>
+              <div id="ams-mqtt-result-box" class="ams-swap-result hidden" style="margin-top:10px"></div>
+            </div>
+
+            <!-- 3. Mid-Print Pause Spool Swap Assistant -->
+            <div class="card" id="card-ams-pause-swap">
+              <div class="card-header" style="margin-bottom:10px">
+                <div>
+                  <h2 data-i18n="ams_swap.pause_title">🥉 Mid-Print Pause Spool Swap Assistant</h2>
+                  <div class="muted-line" data-i18n="ams_swap.pause_sub">When a print pauses on runout and you physically load another spool into the same slot: archives the empty spool (+ self-calibrates) and splits print grams proportionally at current %.</div>
+                </div>
+              </div>
+              <div class="form-row two-col" style="margin-bottom:10px">
+                <label>
+                  <span data-i18n="ams_swap.lbl_swap_slot">AMS Slot Swapped</span>
+                  <select id="sel-pswap-slot" class="input">
+                    <option value="0:0">Slot A1</option>
+                    <option value="0:1">Slot A2</option>
+                    <option value="0:2">Slot A3</option>
+                    <option value="0:3">Slot A4</option>
+                  </select>
+                </label>
+                <label>
+                  <span data-i18n="ams_swap.lbl_swap_pct">Print Progress at Swap (%)</span>
+                  <input type="number" id="inp-pswap-pct" class="input" min="0" max="100" step="1" value="50" />
+                </label>
+              </div>
+              <div class="form-row two-col" style="margin-bottom:10px">
+                <label>
+                  <span data-i18n="ams_swap.lbl_old_spool">Depleted Spool (leaving slot)</span>
+                  <select id="sel-pswap-old-spool" class="input"></select>
+                </label>
+                <label>
+                  <span data-i18n="ams_swap.lbl_new_spool">Replacement Spool (loaded now)</span>
+                  <select id="sel-pswap-new-spool" class="input"></select>
+                </label>
+              </div>
+              <label class="checkbox-row box-check" style="margin-bottom:10px">
+                <input type="checkbox" id="chk-pswap-finish-old" checked />
+                <span data-i18n="ams_swap.chk_finish_old">Mark depleted spool as empty (0 g → Archive + Auto Self-Calibration)</span>
+              </label>
+              <button type="button" id="btn-pswap-submit" class="btn btn-primary btn-sm" onclick="submitPcPauseSpoolSwap()" data-i18n="ams_swap.btn_pause_swap">🔄 Swap Spool &amp; Split Grams</button>
+              <div id="pswap-result-box" class="ams-swap-result hidden" style="margin-top:10px"></div>
             </div>
           </div>
         </div>
@@ -1256,13 +1439,21 @@
 
       <!-- TAB 7: GAMIFICATION SWITCH, BACKUP CENTER, APK / EXE, STUDIO SYNC, AI GUARD, SMART PLUG & CLOUD SETTINGS -->
       <section id="tab-settings" class="tab-pane">
-        <div class="subtab-pills settings-cat-bar" id="settings-cat-bar" role="tablist">
-          <button type="button" class="subtab-pill active" data-set-filter="all" onclick="setPcSettingsCat('all')" data-i18n="set.cat_all">All</button>
-          <button type="button" class="subtab-pill" data-set-filter="printers" onclick="setPcSettingsCat('printers')" data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</button>
-          <button type="button" class="subtab-pill" data-set-filter="backups" onclick="setPcSettingsCat('backups')" data-i18n="set.cat_backups">💾 Backups &amp; Updates</button>
-          <button type="button" class="subtab-pill" data-set-filter="slicers" onclick="setPcSettingsCat('slicers')" data-i18n="set.cat_slicers">🎨 Slicers &amp; Phone</button>
-          <button type="button" class="subtab-pill" data-set-filter="ai" onclick="setPcSettingsCat('ai')" data-i18n="set.cat_ai">🤖 AI &amp; Smart Plug</button>
-          <button type="button" class="subtab-pill" data-set-filter="workshop" onclick="setPcSettingsCat('workshop')" data-i18n="set.cat_workshop">🔔 Alerts &amp; RPG</button>
+        <div class="section-toolbar settings-sticky-bar">
+          <div class="subtab-pills settings-cat-bar" id="settings-cat-bar" role="tablist">
+            <button type="button" class="subtab-pill active" data-set-filter="all" onclick="setPcSettingsCat('all')" data-i18n="set.cat_all">All</button>
+            <button type="button" class="subtab-pill" data-set-filter="printers" onclick="setPcSettingsCat('printers')" data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</button>
+            <button type="button" class="subtab-pill" data-set-filter="workshop" onclick="setPcSettingsCat('workshop')" data-i18n="set.cat_workshop">🔔 Alerts, Rates &amp; Calib</button>
+            <button type="button" class="subtab-pill" data-set-filter="ai" onclick="setPcSettingsCat('ai')" data-i18n="set.cat_ai">🤖 AI &amp; Smart Plug</button>
+            <button type="button" class="subtab-pill" data-set-filter="slicers" onclick="setPcSettingsCat('slicers')" data-i18n="set.cat_slicers">🎨 Slicers &amp; Phone</button>
+            <button type="button" class="subtab-pill" data-set-filter="backups" onclick="setPcSettingsCat('backups')" data-i18n="set.cat_backups">💾 Backups &amp; Updates</button>
+          </div>
+          <div class="settings-filter-wrap">
+            <input type="search" id="settings-inline-filter" class="input settings-inline-input" oninput="filterPcSettingsCards(this.value)" data-i18n-placeholder="set.filter_ph" placeholder="🔍 Filter settings (calibration, cloud, plug…)" />
+          </div>
+        </div>
+        <div id="settings-filter-empty" class="card hidden" style="text-align:center;padding:20px">
+          <div class="muted-line" data-i18n="set.filter_empty">No matching settings found. Try another keyword or clear the filter.</div>
         </div>
         <div class="settings-grid">
           <!-- GAMIFICATION MASTER SWITCH & SMART REORDER LEAD DAYS -->
@@ -1395,7 +1586,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.79 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.80 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2444,6 +2635,23 @@
           <button type="button" id="btn-updater-install-modal" class="btn btn-primary" data-i18n="updater.update_now">⬇️ Update Now</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Visual All-Features Map & Directory (v8.3.80) -->
+  <div id="modal-feature-map" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:920px;width:94vw">
+      <div class="modal-header">
+        <div>
+          <h3 data-i18n="fmap.title">🗺️ All SpoolPilot Features &amp; Quick Map</h3>
+          <div class="muted-line" data-i18n="fmap.sub">Every tool, module, and setting in one place — click any card to jump straight there.</div>
+        </div>
+        <button class="modal-close" data-close-modal="modal-feature-map">✕</button>
+      </div>
+      <div style="margin-bottom:12px">
+        <input type="search" id="inp-feature-map-filter" class="input" oninput="renderPcFeatureMap(this.value)" data-i18n-placeholder="fmap.filter_ph" placeholder="🔍 Filter all features (calibration, AMS, backup, analytics, drying…)" />
+      </div>
+      <div id="feature-map-grid" class="feature-map-grid"></div>
     </div>
   </div>
 
